@@ -21,7 +21,7 @@ import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.j
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
 import { readRun } from '../src/index.js';
 import { lockRun, writeRun } from '../src/workflow/runtime/store.js';
-import { workflowExitCodes } from '../src/cli/workflow-errors.js';
+import { workflowErrorDocument, workflowExitCodes } from '../src/cli/workflow-errors.js';
 import { harnessConfigDigest } from '../src/workflow/loader/harness-selection.js';
 
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -242,6 +242,12 @@ describe('source-aware loader recovery', { timeout: 60_000 }, () => {
     if (refused.ok) throw new Error('expected a refusal');
     expect(workflowExitCodes[refused.code]).toBe(3);
     expect(refused.message).not.toContain('re-finalize');
+    expect(refused.next).toEqual([
+      {
+        why: 'Step effect: callback changed on a completed step. Fork a new run that reruns it and reuses the other matching steps.',
+        argv: (refused.details as { next: string[][] }).next[0],
+      },
+    ]);
     expect(await runFiles('source')).toEqual(bytes);
     const kept = await readRun({ stateDir, runId: 'source' });
     expect(kept).toMatchObject({ status: 'completed', output: 'fixed' });
@@ -304,6 +310,12 @@ describe('source-aware loader recovery', { timeout: 60_000 }, () => {
       expect(refused.message).toContain('nothing was changed');
       expect(refused.message).toContain(`--fork-from source --reuse matching --invalidate ${id}`);
       expect(refused.message).not.toContain('re-finalize');
+      expect(refused.next).toEqual([
+        {
+          why: `The changed workflow skipped ${noun}. Fork a new run under the current code, reusing matching completed steps.`,
+          argv: next,
+        },
+      ]);
       expect(await runFiles('source')).toEqual(bytes);
       const kept = await readRun({ stateDir, runId: 'source' });
       expect(kept.status).toBe('completed');
@@ -318,6 +330,8 @@ describe('source-aware loader recovery', { timeout: 60_000 }, () => {
       });
       expect(preview).toMatchObject({ ok: false, code: refused.code, message: refused.message });
       expect(preview.ok ? null : preview.details).toEqual(refused.details);
+      // The message and details name the fork, but a rehearsal offers no runnable command.
+      expect(preview).not.toHaveProperty('next');
       expect(await runFiles('source')).toEqual(bytes);
     },
   );
@@ -466,6 +480,16 @@ try {
       expect(refused.message).toContain('nothing was changed');
       expect(refused.message).toContain('--fork-from source --reuse matching --invalidate reviews');
       expect(refused.message).not.toContain('re-finalize');
+      expect(refused.next).toEqual([
+        {
+          why: `${
+            'legacy' in rest
+              ? 'Settled map reviews changed after an item completed; its journal predates per-component fingerprints, so the changed component is unknown.'
+              : `Settled map reviews: ${components.join(', ')} changed after an item completed.`
+          } Fork a new run that runs the map again and reuses matching completed steps.`,
+          argv: next,
+        },
+      ]);
       expect(await runFiles('source')).toEqual(bytes);
       const kept = await readRun({ stateDir, runId: 'source' });
       expect(kept.status).toBe('completed');
@@ -480,6 +504,8 @@ try {
       });
       expect(preview).toMatchObject({ ok: false, code: refused.code, message: refused.message });
       expect(preview.ok ? null : preview.details).toEqual(refused.details);
+      // The message and details name the fork, but a rehearsal offers no runnable command.
+      expect(preview).not.toHaveProperty('next');
       expect(await runFiles('source')).toEqual(bytes);
     },
   );
@@ -573,6 +599,18 @@ return approved ? scan.output : 'rejected';
     expect(next.slice(-4)).toEqual(['--run-id', '<NEW_RUN_ID>', '--state-dir', stateDir]);
     expect(refused.message).toContain('--fork-from ops2 --reuse matching --invalidate scan');
     expect(refused.message).not.toContain('re-finalize');
+    // The nested execution fills the entry, the resume passes it on, and the CLI document has it
+    // beside the unchanged details.
+    expect(workflowErrorDocument(refused, { compact: true })).toMatchObject({
+      exitCode: 3,
+      error: { code: 'run.incompatible', message: refused.message, details },
+      next: [
+        {
+          why: `Step scan: ${details.divergent[0]?.components.join(', ') ?? ''} changed on a completed step. Fork a new run that reruns it and reuses the other matching steps.`,
+          argv: next,
+        },
+      ],
+    });
     expect(await runFiles('ops2')).toEqual(bytes);
     const kept = await readRun({ stateDir, runId: 'ops2' });
     expect(kept.status).toBe('suspended');
@@ -582,7 +620,9 @@ return approved ? scan.output : 'rejected';
 
     const preview = await resume({ dryRun: true });
     expect(preview).toMatchObject({ ok: false, code: refused.code, message: refused.message });
-    expect(preview.ok ? null : preview.details).toEqual(refused.details);
+    if (preview.ok) throw new Error(JSON.stringify(preview));
+    expect(preview.details).toEqual(refused.details);
+    expect(workflowErrorDocument(preview)).toMatchObject({ next: [] });
     expect(await runFiles('ops2')).toEqual(bytes);
 
     const check = await executor().execute({

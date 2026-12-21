@@ -1,13 +1,16 @@
-import { formatArgv } from './next-commands.js';
-import { workflowArgv, type CommandLauncher } from '../runtime/commands.js';
+import {
+  formatArgv,
+  workflowArgv,
+  type CommandLauncher,
+  type NextCommand,
+} from '../runtime/commands.js';
+import type { JsonValue } from '../runtime/model.js';
 import {
   ReplaySkippedError,
   RunRefusedError,
   SettledMapChangedError,
   type StepIdentityChangedError,
 } from '../runtime/run-errors.js';
-
-const divergenceRefusals = new WeakSet<Error>();
 
 /** The singular `skipped` value of a `details.divergent` entry for each kind of skipped record. */
 const skippedEntry = { steps: 'step', maps: 'map', 'child-frames': 'child-frame' } as const;
@@ -62,68 +65,93 @@ export function forkCommand(
   );
 }
 
+/** What a refusal says about one divergence. */
+interface DivergenceReport {
+  /** The sentence naming what diverged. */
+  readonly finding: string;
+  /** What `--accept-code-change` does not accept, read after the flag's name. */
+  readonly rule: string;
+  /** Why to run the fork command: the kind and status that diverged, and what the fork redoes. */
+  readonly why: string;
+  /** The `details.divergent` entries. */
+  readonly divergent: JsonValue[];
+}
+
+/**
+ * Describe a divergence. Each kind's prose, `why` and details are built in one branch, so they
+ * cannot name different kinds or statuses.
+ */
+function divergenceReport(
+  change: StepIdentityChangedError | ReplaySkippedError | SettledMapChangedError,
+): DivergenceReport {
+  if (change instanceof SettledMapChangedError) {
+    const finding = change.legacy
+      ? `Settled map ${change.mapId} changed after an item completed; its journal predates per-component fingerprints, so the changed component is unknown.`
+      : `Settled map ${change.mapId}: ${change.components.join(', ') || 'identity'} changed after an item completed.`;
+    return {
+      finding,
+      rule: 'accepts only a mapper change',
+      why: `${finding} Fork a new run that runs the map again and reuses matching completed steps.`,
+      divergent: [
+        {
+          stepId: change.mapId,
+          components: [...change.components],
+          map: true,
+          ...(change.legacy ? { legacy: true } : {}),
+        },
+      ],
+    };
+  }
+  if (change instanceof ReplaySkippedError) {
+    const noun = skippedNoun[change.kind];
+    const others = change.skipped.length - 1;
+    return {
+      finding: `The changed workflow skipped ${noun} (${change.skipped.join(', ')})${change.healed.length ? ` after healed steps (${change.healed.join(', ')})` : ''}.`,
+      rule: 'still requires the body to revisit every completed step, settled map and child frame',
+      // The message and details list every skipped ID; the entry names the one the fork invalidates.
+      why: `The changed workflow skipped ${noun} (${invalidatedId(change)}${others > 0 ? ` and ${String(others)} more` : ''}). Fork a new run under the current code, reusing matching completed steps.`,
+      divergent: change.skipped.map((stepId) => ({ stepId, skipped: skippedEntry[change.kind] })),
+    };
+  }
+  const finding = `Step ${change.stepId}: ${change.components.join(', ') || 'identity'} changed on a ${change.status} step.`;
+  return {
+    finding,
+    rule: `never reuses a changed ${change.status} step`,
+    why: `${finding} Fork a new run that reruns it and reuses the other matching steps.`,
+    divergent: [{ stepId: change.stepId, components: [...change.components] }],
+  };
+}
+
+/** A divergence refusal with the `next` entry that replaces the refused resume. @internal */
+export interface DivergenceRefusal {
+  readonly error: RunRefusedError;
+  readonly next: NextCommand;
+}
+
 /**
  * The `run.incompatible` refusal for an accepted resume whose replay would fail on a changed
  * completed step, on recorded work the changed body skips, or on a settled map changed beyond its
  * mapper. `details.divergent` names the changed step (`{stepId, components}`), the changed settled
  * map (`{stepId, components, map: true}`, plus `legacy: true` and no components for a journal that
  * predates per-component fingerprints) or each skipped ID (`{stepId, skipped}`, where `skipped` is
- * `step`, `map` or `child-frame`), and `details.next` the fork command. @internal
+ * `step`, `map` or `child-frame`), and `details.next` holds the fork command's bare argv. `next` is
+ * the same argv with a `why` naming what diverged, for the failure's top-level `next`. @internal
  */
 export function divergenceRefusal(
   change: StepIdentityChangedError | ReplaySkippedError | SettledMapChangedError,
   target: ForkTarget,
   launcher?: CommandLauncher,
-): RunRefusedError {
-  const next = forkCommand(change, target, launcher);
-  const error =
-    change instanceof SettledMapChangedError
-      ? new RunRefusedError(
-          'run.incompatible',
-          target.runId,
-          `${change.legacy ? `Settled map ${change.mapId} changed after an item completed; its journal predates per-component fingerprints, so the changed component is unknown.` : `Settled map ${change.mapId}: ${change.components.join(', ') || 'identity'} changed after an item completed.`} --accept-code-change accepts only a mapper change, so this resume would record the change, clear the saved outcome and then fail; nothing was changed. Fork a new run instead: ${formatArgv(next)}`,
-          {
-            divergent: [
-              {
-                stepId: change.mapId,
-                components: [...change.components],
-                map: true,
-                ...(change.legacy ? { legacy: true } : {}),
-              },
-            ],
-            next: [next],
-          },
-          { cause: change },
-        )
-      : change instanceof ReplaySkippedError
-        ? new RunRefusedError(
-            'run.incompatible',
-            target.runId,
-            `The changed workflow skipped ${skippedNoun[change.kind]} (${change.skipped.join(', ')})${change.healed.length ? ` after healed steps (${change.healed.join(', ')})` : ''}. --accept-code-change still requires the body to revisit every completed step, settled map and child frame, so this resume would record the change, clear the saved outcome and then fail; nothing was changed. Fork a new run instead: ${formatArgv(next)}`,
-            {
-              divergent: change.skipped.map((stepId) => ({
-                stepId,
-                skipped: skippedEntry[change.kind],
-              })),
-              next: [next],
-            },
-            { cause: change },
-          )
-        : new RunRefusedError(
-            'run.incompatible',
-            target.runId,
-            `Step ${change.stepId}: ${change.components.join(', ') || 'identity'} changed on a ${change.status} step. --accept-code-change never reuses a changed ${change.status} step, so this resume would record the change, clear the saved outcome and then fail; nothing was changed. Fork a new run instead: ${formatArgv(next)}`,
-            {
-              divergent: [{ stepId: change.stepId, components: [...change.components] }],
-              next: [next],
-            },
-            { cause: change },
-          );
-  divergenceRefusals.add(error);
-  return error;
-}
-
-/** Whether an error is a refusal built by {@link divergenceRefusal}. @internal */
-export function isDivergenceRefusal(error: unknown): boolean {
-  return error instanceof Error && divergenceRefusals.has(error);
+): DivergenceRefusal {
+  const argv = forkCommand(change, target, launcher);
+  const { finding, rule, why, divergent } = divergenceReport(change);
+  return {
+    error: new RunRefusedError(
+      'run.incompatible',
+      target.runId,
+      `${finding} --accept-code-change ${rule}, so this resume would record the change, clear the saved outcome and then fail; nothing was changed. Fork a new run instead: ${formatArgv(argv)}`,
+      { divergent, next: [argv] },
+      { cause: change },
+    ),
+    next: { why, argv },
+  };
 }

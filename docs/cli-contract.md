@@ -600,8 +600,11 @@ version or cwd changed after an item completed (a `SettledMapChangedError`; a ma
 accepted), the refusal is the same except that `error.details.divergent` is
 `[{stepId, components, map: true}]` with the map ID as `stepId`, plus `legacy: true` and an empty
 `components` for a journal saved before per-component digests, and the fork command invalidates the
-map ID. `execute --dry-run --resume --accept-code-change` returns the same code, message and
-details. A missing run includes `details.runId` (the run that was not found, which is a
+map ID. The failure's top-level `next` has one entry with that argv, whose `why` says what diverged:
+the changed step with its components and status (completed or settled-failed), the changed map with
+its components, or the kind of skipped record with the first skipped ID and the count of the others.
+`execute --dry-run --resume --accept-code-change` returns the same code, message and details, with
+an empty `next`. A missing run includes `details.runId` (the run that was not found, which is a
 `--fork-from` source when that is what is missing), `details.stateDir`, sorted `details.available`
 (at most 20 IDs), `details.count`, and `details.candidates`: at most 10 other runs containers that
 hold the ID, as `{stateDir, cwd}` sorted by `stateDir`, or an empty array. The search covers every
@@ -878,7 +881,7 @@ placeholders. Text inspect and human failure messages print each entry as
 | `worktree.locked`                                     | `unlock --worktree-admin DIR`, with `--force-remote` for a foreign holder, from `error.details.next`                      |
 | `run.incompatible`, code or schema change only        | `resume … --accept-code-change` (unless the run completed), then a fork                                                   |
 | `run.incompatible`, other run-level changes           | a fork from the stored entrypoint; none when the workflow name changed or for a legacy checkpoint                         |
-| `run.incompatible`, divergent, skipped or map path    | the fork command from `error.details.next`                                                                                |
+| `run.incompatible`, divergent, skipped or map path    | the fork command from `error.details.next`; its `why` names what diverged                                                 |
 | `run.incompatible`, different requested FILE          | `resume` with the stored entrypoint, then a fork from the requested FILE                                                  |
 | `run.incompatible`, `entrypoint_missing`              | `execute <ENTRYPOINT> --fork-from RUN --run-id <NEW_RUN_ID> --state-dir DIR`                                              |
 | `run.incompatible`, `record_schema`                   | none: upgrade quiet-choir                                                                                                 |
