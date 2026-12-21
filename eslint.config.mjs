@@ -5,6 +5,13 @@ import globals from 'globals';
 import { builtinModules } from 'node:module';
 import tseslint from 'typescript-eslint';
 
+// Import boundaries use two rules, one per layer. `no-restricted-imports` holds the boundary of a
+// whole area (src/integrations, src/std, src/workflow) and rejects type imports too;
+// `@typescript-eslint/no-restricted-imports` holds the narrower guard of a pure module, which allows
+// `import type`. A later entry for the same rule and file replaces the earlier one instead of
+// merging with it, so a new guard must not reuse the rule name of one that already covers the file.
+// Both rules read static imports and re-exports, never a dynamic import().
+// test/import-boundaries.test.ts checks the boundaries and that no entry replaces a guard.
 export default defineConfig(
   {
     // Comparison snapshots use their own migration tsconfig and fixture checks.
@@ -80,7 +87,8 @@ export default defineConfig(
   },
   {
     // quiet-choir/std is built only on the public entry point: its modules import values and types
-    // from ../index.js, their own siblings and Node built-ins, never runtime internals.
+    // from ../index.js, their own siblings and Node built-ins, never a package (zod included: z
+    // comes from the entry point, so std and the workflow share one instance) or runtime internals.
     files: ['src/std/**/*.ts'],
     rules: {
       'no-restricted-imports': [
@@ -88,9 +96,33 @@ export default defineConfig(
         {
           patterns: [
             {
-              regex: '^(?:\\.\\./(?!index\\.js$)|\\./(?![a-z-]+\\.js$))',
+              // An allowlist: rejects every specifier that is not one of the three permitted forms.
+              regex: '^(?!\\.\\./index\\.js$|\\./[a-z-]+\\.js$|node:)',
               message:
-                'quiet-choir/std must use the public quiet-choir entry point (../index.js) and its sibling modules, not runtime internals.',
+                'quiet-choir/std must import only the public quiet-choir entry point (../index.js, which also exports z), its sibling modules and node: built-ins, not packages or runtime internals.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // The reverse boundary: the runtime and the rest of the workflow layer (prompts, packages,
+    // loader, typecheck) never import what is built on them, not even a type. Harness declarations,
+    // processes and worktrees stay allowed.
+    files: ['src/workflow/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              // A path that leaves the layer for one of these areas (the runtime's own ./commands.js
+              // stays allowed), the package subpaths that publish them, or oclif itself.
+              regex:
+                '(?:^|/)\\.\\./(?:std|integrations|cli|commands)/|^quiet-choir/(?:std|decision|github)$|^(?:@oclif/|oclif(?:/|$))',
+              message:
+                'The workflow runtime and loader must not import quiet-choir/std, the integrations, the CLI, its commands or oclif: those layers build on src/workflow. Move the shared code into src/workflow/runtime, or pass it in from the caller.',
             },
           ],
         },

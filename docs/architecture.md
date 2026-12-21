@@ -34,12 +34,13 @@ definitions to a particular agent harness.
   tiers, limits, personas, roles, rosters and `Bash` allowlist rules), Zod schemas for recurring
   agent outputs, lens catalogs, pure data and text helpers, durable exec and Git helpers, team-free
   control flow (`std.flow`) and the team-typed patterns (`std.patterns`). Its modules import only
-  the public entry point (`../index.js`), their siblings and Node built-ins, never runtime
-  internals, which an ESLint rule enforces, so the directory stays flat; `std/patterns.ts`
-  re-exports the pattern modules. `committedArtifact`'s write step is version-identified
-  (`committed-artifact/1`) through the step definition's internal `identity` field, as the built-in
-  helpers are, so its identity does not follow the library's callback text. The durability lint does
-  not read std, so its patterns follow the lint's rules by convention and by test.
+  the public entry point (`../index.js`), their siblings and Node built-ins, never another package
+  (`zod` included) or runtime internals, which an ESLint rule enforces, so the directory stays flat;
+  `std/patterns.ts` re-exports the pattern modules. `committedArtifact`'s write step is
+  version-identified (`committed-artifact/1`) through the step definition's internal `identity`
+  field, as the built-in helpers are, so its identity does not follow the library's callback text.
+  The durability lint does not read std, so its patterns follow the lint's rules by convention and
+  by test.
 - `src/application/` contains framework-independent execution contracts and small executors.
 - `src/workflow/` contains workflow-specific plans, results, analysis, and executors.
 - `src/workflow/runtime/` defines the typed workflow API and local checkpoint/replay engine.
@@ -83,6 +84,13 @@ As the engine grows, keep the workflow model and orchestration policy independen
 storage, transport, and model-provider integrations. Integrations should depend on the core
 contracts; the core should not import integrations. This keeps workflows portable and makes
 deterministic unit testing possible.
+
+`eslint.config.mjs` owns the import boundaries and `npm run lint` enforces them. `src/workflow/`,
+the runtime included, imports neither values nor types from `src/std/`, `src/integrations/`,
+`src/cli/`, `src/commands/` or oclif; the harness declarations, processes and worktrees the runtime
+uses stay allowed. `test/import-boundaries.test.ts` lints forbidden and permitted cases of this
+boundary and of the `src/std/` one, and fails when a later ESLint entry replaces a guard on a file
+the guard names.
 
 Record consequential design choices as short architecture decision records under `docs/decisions/`.
 
