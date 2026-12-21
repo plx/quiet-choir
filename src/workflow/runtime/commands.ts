@@ -50,10 +50,11 @@ export function answerArgv(
   );
 }
 
-/** The `--harness` specifiers that reproduce a recorded harness policy, unnamed fixture first. @internal */
-export function harnessSpecifiers(
-  harness: NonNullable<WorkflowLaunch['policy']>['harness'],
-): string[] {
+/**
+ * The `--harness` specifiers that reproduce a recorded harness policy, unnamed fixture first. Only
+ * emitted commands need them: a resume in this process loads the recorded files directly.
+ */
+function harnessSpecifiers(harness: NonNullable<WorkflowLaunch['policy']>['harness']): string[] {
   const fixtures = harness.fixtures ?? [];
   return [
     ...fixtures.flatMap(({ name, path }) => (name === undefined ? [`fixture:${path}`] : [])),

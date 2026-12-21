@@ -2,6 +2,12 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Load a run's recorded fixture files from their recorded paths on resume, instead of rebuilding
+  `--harness` flags and parsing them again (#819). A plain `resume`, `answer --resume` or `tick` of
+  a run whose named fixture (`--harness name=fixture:FILE`) resolved to a path containing a newline
+  no longer fails with `Named --harness must be name=fixture:<JSON file>`. Errors in the `--harness`
+  values themselves, a repeated name included, are now reported before any fixture file is read, so
+  one of them is reported ahead of a missing or invalid file named earlier on the command line.
 - Parse a supplied workflow input from its canonical (key-sorted) copy, as a resume without input
   already parses the saved copy (ADR 0017). A `z.record` or other JSON-keyed input now reaches the
   body in the same key order on a fresh run and on `workflow resume RUN`, so a prompt or schema

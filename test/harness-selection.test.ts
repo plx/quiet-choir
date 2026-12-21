@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,6 +12,7 @@ import {
   readHarnessSelection,
   type HarnessSelection,
 } from '../src/workflow/loader/harness-selection.js';
+import type { LaunchPolicy } from '../src/workflow/runtime/question-model.js';
 import { workflowLaunchSchema } from '../src/workflow/runtime/question-schema.js';
 
 const directories: string[] = [];
@@ -267,6 +268,16 @@ describe('launch policy of a harness selection', () => {
       },
     ],
     [
+      'two unnamed fixtures',
+      {
+        kind: 'fixture',
+        fixtures: [
+          { path: '/f', sha256: 'a'.repeat(64) },
+          { path: '/g', sha256: 'a'.repeat(64) },
+        ],
+      },
+    ],
+    [
       'a relative path',
       { kind: 'fixture', fixtures: [{ path: 'f.json', sha256: 'a'.repeat(64) }] },
     ],
@@ -351,6 +362,176 @@ describe('inheritHarnessSelection', () => {
     const failure = inheritHarnessSelection(undefined, recorded.harness, () => undefined);
     await expect(failure).rejects.toThrow(join(cwd, 'f.json'));
     await expect(failure).rejects.toThrow(/ENOENT.*pass --harness explicitly/u);
+  });
+});
+
+describe('direct and inherited selections of the same fixture files', () => {
+  const unexpected = (message: string) => {
+    throw new Error(`unexpected warning: ${message}`);
+  };
+
+  interface Selected {
+    readonly directory?: string;
+    readonly specifiers: readonly string[];
+    readonly kind: LaunchPolicy['harness']['kind'];
+    /** The files the specifiers name, in the order both selections load and record them. */
+    readonly files: readonly { readonly name?: string; readonly file: string }[];
+  }
+
+  /**
+   * Compare `specifiers` read under a working directory with the inheritance of the policy they
+   * record. The policy is written out here, not derived from a selection or its rendered flags, so
+   * neither path can hide the other's mistake.
+   */
+  async function expectAgreement({ directory = 'plain', specifiers, kind, files }: Selected) {
+    const root = await mkdtemp(join(tmpdir(), 'choir-selection-'));
+    directories.push(root);
+    const cwd = join(root, directory);
+    await mkdir(cwd);
+    const content = (file: string) =>
+      JSON.stringify({ version: 1, calls: [{ step: 'call', text: file }] });
+    for (const { file } of files) await writeFile(join(cwd, file), content(file));
+    const recorded: LaunchPolicy['harness'] = {
+      kind,
+      ...(files.length
+        ? {
+            fixtures: files.map(({ name, file }) => ({
+              ...(name === undefined ? {} : { name }),
+              path: join(cwd, file),
+              sha256: sha256(content(file)),
+            })),
+          }
+        : {}),
+    };
+    const config = '{"maxOutputBytes":2048,"harnesses":{"third":{"token":"t"}}}';
+    const direct = await readHarnessSelection(specifiers, config, cwd);
+    expect(launchPolicyOf(direct, 'suspend')?.harness).toEqual(recorded);
+    expect(direct.fixtures?.calls[0]?.text).toBe(files.find(({ name }) => !name)?.file);
+    const named = (selection: HarnessSelection) =>
+      Object.entries(selection.named ?? {}).map(([name, { calls }]) => [name, calls[0]?.text]);
+    expect(named(direct)).toEqual(
+      files.flatMap(({ name, file }) => (name === undefined ? [] : [[name, file]])),
+    );
+    const invocation = await readHarnessSelection('cli', config, cwd);
+    const inherited = await inheritHarnessSelection(invocation, recorded, unexpected);
+    expect(inherited).toEqual(direct);
+    expect(named(inherited)).toEqual(named(direct));
+    expect(launchPolicyOf(inherited, 'suspend')?.harness).toEqual(recorded);
+    expect(harnessConfigDigest(inherited)).toBe(harnessConfigDigest(direct));
+  }
+
+  it.each<[string, Selected]>([
+    ['cli', { specifiers: ['cli'], kind: 'cli', files: [] }],
+    ['no specifier', { specifiers: [], kind: 'cli', files: [] }],
+    [
+      'a global fixture',
+      { specifiers: ['fixture:f.json'], kind: 'fixture', files: [{ file: 'f.json' }] },
+    ],
+    [
+      'named fixtures under cli, in the order given',
+      {
+        specifiers: ['third=fixture:t.json', 'cli', 'fourth=fixture:u.json'],
+        kind: 'cli',
+        files: [
+          { name: 'third', file: 't.json' },
+          { name: 'fourth', file: 'u.json' },
+        ],
+      },
+    ],
+    [
+      'mixed fixtures, global first wherever it was given',
+      {
+        specifiers: ['third=fixture:t.json', 'fixture:f.json', 'fourth=fixture:u.json'],
+        kind: 'fixture',
+        files: [
+          { file: 'f.json' },
+          { name: 'third', file: 't.json' },
+          { name: 'fourth', file: 'u.json' },
+        ],
+      },
+    ],
+    [
+      'paths with spaces and equals signs',
+      {
+        directory: 'a = b',
+        specifiers: ['fixture:x=f 1.json', 'third=fixture:t = 1.json'],
+        kind: 'fixture',
+        files: [{ file: 'x=f 1.json' }, { name: 'third', file: 't = 1.json' }],
+      },
+    ],
+  ])('agree on %s', async (_label, selected) => {
+    await expectAgreement(selected);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'agree on relative files under a working directory containing a newline',
+    async () => {
+      await expectAgreement({
+        directory: 'line one\nline two',
+        specifiers: ['fixture:f.json', 'third=fixture:t.json'],
+        kind: 'fixture',
+        files: [{ file: 'f.json' }, { name: 'third', file: 't.json' }],
+      });
+    },
+  );
+
+  it('inherits the global file first whatever order the policy lists', async () => {
+    const { cwd, global, third } = await fixtureDirectory();
+    // An embedder can state a policy in any order; only names and kind are constrained.
+    const recorded: LaunchPolicy['harness'] = {
+      kind: 'fixture',
+      fixtures: [
+        { name: 'third', path: join(cwd, 'third.json'), sha256: 'b'.repeat(64) },
+        { path: join(cwd, 'f.json'), sha256: 'a'.repeat(64) },
+      ],
+    };
+    const warnings: string[] = [];
+    const inherited = await inheritHarnessSelection(undefined, recorded, (message) =>
+      warnings.push(message),
+    );
+    expect(inherited.sources).toEqual([
+      { path: join(cwd, 'f.json'), sha256: sha256(global) },
+      { name: 'third', path: join(cwd, 'third.json'), sha256: sha256(third) },
+    ]);
+    expect(warnings).toEqual([
+      expect.stringContaining(`Fixture ${join(cwd, 'f.json')} changed`),
+      expect.stringContaining(`Fixture ${join(cwd, 'third.json')} (third) changed`),
+    ]);
+    await rm(join(cwd, 'f.json'));
+    await rm(join(cwd, 'third.json'));
+    await expect(inheritHarnessSelection(undefined, recorded, unexpected)).rejects.toThrow(
+      `The run's recorded fixture ${join(cwd, 'f.json')} cannot be read (ENOENT); pass --harness explicitly to choose the harness for this resume.`,
+    );
+  });
+
+  it.each([
+    ['exec', '"exec":[{"step":"x","stdout":""}]', 'has exec rules or a commands mode'],
+    ['decisions', '"decisions":{"ask":{"answers":{"ok":{"noul":1}}}}', 'has decisions'],
+  ])('refuses a recorded named file that has gained %s', async (_label, member, reason) => {
+    const { cwd, third } = await fixtureDirectory();
+    const path = join(cwd, 'third.json');
+    await writeFile(path, `{"version":1,"calls":[],${member}}`);
+    await expect(
+      inheritHarnessSelection(
+        undefined,
+        { kind: 'cli', fixtures: [{ name: 'third', path, sha256: sha256(third) }] },
+        unexpected,
+      ),
+    ).rejects.toThrow(`Named fixture file ${path} for harness third ${reason}`);
+  });
+});
+
+describe('--harness specifier errors', () => {
+  it.each([
+    ['a malformed named specifier', ['third=unknown:x'], 'Named --harness must be name=fixture'],
+    ['a repeated name', ['third=fixture:t.json', 'third=fixture:u.json'], 'Duplicate --harness'],
+  ])('reports %s before reading any fixture file', async (_label, named, message) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'choir-selection-'));
+    directories.push(cwd);
+    // No fixture file exists, so a file read first would fail with ENOENT instead.
+    await expect(
+      readHarnessSelection(['fixture:f.json', ...named], undefined, cwd),
+    ).rejects.toThrow(message);
   });
 });
 
