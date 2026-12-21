@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, expectTypeOf, vi } from 'vitest';
@@ -420,6 +420,13 @@ const reportText =
 const storedText =
   '{"author":{"id":7,"name":"Ada"},"counts":{"alpha":2,"zeta":1},"title":"Weekly"}';
 
+/**
+ * The snapshot a finished run leaves on disk, its journal compacted into it. `readRun` sorts every
+ * key again as it reads, so only these bytes show the order the checkpoint stores.
+ */
+const storedRun = (target: { readonly stateDir: string; readonly runId: string }) =>
+  readFile(join(target.stateDir, target.runId, 'run.json'), 'utf8');
+
 /** Change `value` in place at every level, so any copy that still shares part of it shows it. */
 function scribble(value: object): void {
   const members: unknown[] = Object.values(value);
@@ -484,9 +491,9 @@ it.for<ProducingEffect>([
     });
     const options = { ...target, input: {}, harness, processRunner };
     await expect(runs.run(definition, options)).rejects.toThrow('tail');
+    // Only the effect's output can hold this text: a runner's own text is stored escaped.
+    expect(await storedRun(target)).toContain(storedText);
     const before = await readRun(target);
-    // An agent step stores its result envelope around the value.
-    expect(JSON.stringify(before.steps['produce']?.output)).toContain(storedText);
 
     fail = false;
     const after = await runs.run(definition, { ...options, resume: true });
@@ -557,7 +564,7 @@ it.for(
       },
     });
     await expect(runs.run(definition, { ...target, input })).rejects.toThrow('tail');
-    expect(JSON.stringify((await readRun(target)).input)).toBe(savedText);
+    expect(await storedRun(target)).toContain(`"input":${savedText}`);
     fail = false;
 
     // The report and the resume agree on a refusal, which never reaches the body.
@@ -579,7 +586,7 @@ it.for(
     expect(resumed.output).toBe(bodyText);
     expect(seen).toEqual([bodyText, bodyText]);
     expect(JSON.stringify(resumed.input)).toBe(savedText);
-    expect(JSON.stringify((await readRun(target)).input)).toBe(savedText);
+    expect(await storedRun(target)).toContain(`"input":${savedText}`);
   },
 );
 
