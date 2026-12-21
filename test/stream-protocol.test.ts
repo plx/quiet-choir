@@ -88,20 +88,22 @@ const claudeResult = {
   modelUsage: { haiku: { inputTokens: 7, outputTokens: 3, costUSD: 0.01 } },
   total_cost_usd: 0.01,
 };
+const claudeResultUsage = { inputTokens: null, outputTokens: 3, costUsd: 0.01 };
 
+// Success and failure carry the usage too: a step records theirs ahead of the stream's.
 it.each([
-  ['text', false, {}, { kind: 'success', response: { text: 'hello' } }],
+  ['text', false, {}, { kind: 'success', response: { text: 'hello', usage: claudeResultUsage } }],
   [
     'structured',
     true,
     { structured_output: { answer: 42 } },
-    { kind: 'success', response: { text: '{"answer":42}' } },
+    { kind: 'success', response: { text: '{"answer":42}', usage: claudeResultUsage } },
   ],
   [
     'failed',
     false,
     { subtype: 'error_max_turns', errors: ['maximum turns reached'] },
-    { kind: 'failure', failure: { reason: 'maximum turns reached' } },
+    { kind: 'failure', failure: { reason: 'maximum turns reached', usage: claudeResultUsage } },
   ],
   [
     'malformed',
@@ -124,29 +126,36 @@ it.each([
     const outcome = state.finish();
     expect(outcome).toMatchObject(expected);
     expect(claudeUsage).toHaveBeenCalledTimes(1);
-    expect(state.usage).toMatchObject({ inputTokens: null, outputTokens: 3, costUsd: 0.01 });
+    expect(state.usage).toMatchObject(claudeResultUsage);
   },
 );
 
 it('keeps the session, usage and text of a malformed Claude result past later events', () => {
   const state = new ClaudeProtocol(true);
+  // Plain values: a mismatch on the instance itself fails on its private fields, showing no diff.
+  const retained = () => ({ sessionId: state.sessionId, text: state.text, usage: state.usage });
+  const malformed = {
+    kind: 'unparseable',
+    reason: 'Claude did not return structured_output for the requested schema.',
+  };
   state.feed({ type: 'system', subtype: 'init', session_id: 'first' });
   state.feed({ ...claudeResult, future: 'x'.repeat(65536) });
   state.feed({ type: 'system', subtype: 'session_state_changed', session_id: 'later' });
-  expect(state.finish()).toEqual({
-    kind: 'unparseable',
-    reason: 'Claude did not return structured_output for the requested schema.',
-  });
-  expect(state).toMatchObject({ sessionId: 'first', text: 'hello', usage: { costUsd: 0.01 } });
+  expect(state.finish()).toEqual(malformed);
+  expect(retained()).toMatchObject({ sessionId: 'first', text: 'hello', usage: { costUsd: 0.01 } });
   // Only the outcome is retained, never the envelope it came from.
   expect(state.retainedBytes).toBeLessThan(2048);
-  // A later usable result replaces the outcome and names its own session; the first one stays.
-  state.feed({ ...claudeResult, structured_output: null });
+  // A later result replaces the outcome, with its own session and usage; the first session stays.
+  state.feed({ ...claudeResult, structured_output: null, total_cost_usd: 0.02 });
   expect(state.finish()).toMatchObject({
     kind: 'success',
-    response: { text: 'null', sessionId: 'terminal' },
+    response: { text: 'null', sessionId: 'terminal', usage: { costUsd: 0.02 } },
   });
-  expect(state).toMatchObject({ sessionId: 'first', text: 'null' });
+  expect(retained()).toMatchObject({ sessionId: 'first', text: 'null', usage: { costUsd: 0.02 } });
+  // So does a malformed one: an earlier answer never stands in for it.
+  state.feed({ ...claudeResult, total_cost_usd: 0.03 });
+  expect(state.finish()).toEqual(malformed);
+  expect(retained()).toMatchObject({ sessionId: 'first', text: 'hello', usage: { costUsd: 0.03 } });
 });
 
 it('frames split UTF-8, CRLF and a final line without newline', async () => {
