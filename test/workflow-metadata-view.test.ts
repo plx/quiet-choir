@@ -5,7 +5,7 @@ import {
   withoutHarnessOptions,
   type CompactWorkflowMetadataView,
 } from '../src/cli/workflow-metadata-view.js';
-import { defineRoster, defineWorkflow, z } from '../src/index.js';
+import { defineRoster, defineWorkflow, z, type WorkflowDeclaration } from '../src/index.js';
 import type { WorkflowDescription } from '../src/workflow/runtime/child-model.js';
 import { describeWorkflow } from '../src/workflow/runtime/definition.js';
 
@@ -180,6 +180,134 @@ it('omits only the root entrypoint that equals the document copy', () => {
   const view = compactWorkflowMetadata(full, '/work/root.workflow.ts');
   expect(view.children[0]?.entrypoint).toBe(full.children[0]?.entrypoint);
   expect(view.children[0]).toHaveProperty('entrypoint');
+});
+
+/** A branching tree: `left` holds a grandchild, `right` declares itself and a childless `deep`. */
+function branching(): WorkflowDescription {
+  const deep = leaf('deep', {
+    roster: defineRoster({ Deep: { harness: 'codex', env: { set: { D: '1' } } } }),
+  });
+  const left = leaf('left', {
+    defaults: { claude: { env: { set: { C: '1' } } } },
+    children: [deep],
+  });
+  const declared: WorkflowDeclaration[] = [];
+  const right = leaf('right', { children: declared });
+  declared.push(right, deep);
+  const full = describeWorkflow(
+    leaf('root', {
+      roster: defineRoster({ Vault: { harness: 'claude', env: { set: { R: '1' } } } }),
+      children: [left, right],
+    }),
+    '/work/root.workflow.ts',
+  );
+  // One child shares the document's entrypoint and one has its own; only the root's is ever omitted.
+  const [first, second] = full.children;
+  if (first === undefined || second === undefined) throw new Error('Expected two children.');
+  return {
+    ...full,
+    children: [
+      { ...first, entrypoint: '/work/root.workflow.ts' },
+      { ...second, entrypoint: '/work/right.workflow.ts' },
+    ],
+  };
+}
+
+type ViewNode = Omit<CompactWorkflowMetadataView, 'capabilities' | 'children'> & {
+  readonly children: readonly ViewNode[];
+};
+
+/** Every node of a view with the node it projects, by path; fails when the trees differ in shape. */
+function pairs(
+  view: ViewNode,
+  full: WorkflowDescription,
+  path = full.name,
+): { path: string; view: ViewNode; full: WorkflowDescription }[] {
+  expect(view.children.length, path).toBe(full.children.length);
+  return [
+    { path, view, full },
+    ...full.children.flatMap((child, i) => {
+      const projected = view.children[i];
+      if (projected === undefined) throw new Error(`${path} lost child ${child.name}.`);
+      return pairs(projected, child, `${path}/${child.name}`);
+    }),
+  ];
+}
+
+it.each([
+  { view: 'full', entrypoint: null, omits: false },
+  { view: 'compact', entrypoint: '/work/root.workflow.ts', omits: true },
+  { view: 'compact', entrypoint: '/elsewhere.workflow.ts', omits: false },
+  { view: 'compact', entrypoint: null, omits: false },
+])(
+  'prints every node of a branching tree in its own field order ($view view, document $entrypoint)',
+  ({ view, entrypoint, omits }) => {
+    const tree = branching();
+    // The registry cache serves the same facts in another key order; the view keeps whichever it gets.
+    const reordered = Object.fromEntries(Object.entries(tree).reverse()) as typeof tree;
+    for (const full of [tree, reordered]) {
+      const before = structuredClone(full);
+      const nodes = pairs(
+        view === 'full' ? withoutHarnessOptions(full) : compactWorkflowMetadata(full, entrypoint),
+        full,
+      );
+      expect(
+        nodes.map((node) => [node.path, node.view.recursive, node.view.children.length]),
+      ).toEqual([
+        ['root', false, 2],
+        ['root/left', false, 1],
+        ['root/left/deep', false, 0],
+        ['root/right', false, 2],
+        ['root/right/right', true, 0],
+        ['root/right/deep', false, 0],
+      ]);
+      for (const node of nodes) {
+        const omitted = omits && node.full === full;
+        expect(Object.keys(node.view), node.path).toEqual(
+          Object.keys(node.full).filter((key) => !(omitted && key === 'entrypoint')),
+        );
+        expect(node.view.entrypoint, node.path).toBe(omitted ? undefined : node.full.entrypoint);
+        expect(node.full.harnesses.length, node.path).toBeGreaterThan(0);
+        expect(node.view.harnesses.map((entry) => Object.entries(entry))).toEqual(
+          node.full.harnesses.map((entry) =>
+            Object.entries(entry).filter(([key]) => key !== 'options'),
+          ),
+        );
+      }
+      expect(full).toStrictEqual(before);
+    }
+    expect(expand(compactWorkflowMetadata(tree, entrypoint), entrypoint)).toEqual(
+      withoutHarnessOptions(tree),
+    );
+  },
+);
+
+it('projects each node of a nested chain once', () => {
+  // Every projection copies the retained harness name, so its reads count projections of the node.
+  const projections = Array.from({ length: 8 }, () => 0);
+  const chain = (depth: number): WorkflowDescription => {
+    const node = describeWorkflow(leaf(`node-${String(depth)}`));
+    return {
+      ...node,
+      harnesses: node.harnesses.slice(0, 1).map((entry) => ({
+        ...entry,
+        get name() {
+          projections[depth] = (projections[depth] ?? 0) + 1;
+          return entry.name;
+        },
+      })),
+      children: depth + 1 < projections.length ? [chain(depth + 1)] : [],
+    };
+  };
+  const tree = chain(0);
+  for (const project of [
+    () => withoutHarnessOptions(tree),
+    () => compactWorkflowMetadata(tree, null),
+  ]) {
+    projections.fill(0);
+    project();
+    expect(projections).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+  }
 });
 
 it('leaves a manifest without a matching default role unchanged and never mutates input', () => {
