@@ -110,8 +110,13 @@ describe('workflow runtime import boundary', () => {
     '../../integrations/github.js',
     '../../cli/launcher.js',
     '../../commands/workflow/execute.js',
+    // Longer spellings of the same modules, and their compiled copies.
+    '../../../src/std/index.js',
+    '../.././std/types.js',
+    '../../../dist/cli/launcher.js',
     '@oclif/core',
     '@oclif/core/flags',
+    'oclif',
     ...publishedSubpaths,
   ];
   const allowed = [

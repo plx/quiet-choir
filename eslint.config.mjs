@@ -117,10 +117,11 @@ export default defineConfig(
         {
           patterns: [
             {
-              // A path that leaves the layer for one of these areas (the runtime's own ./commands.js
-              // stays allowed), the package subpaths that publish them, or oclif itself.
+              // A relative path through a directory with one of these names, however it is spelled
+              // (the runtime's own ./commands.js stays allowed), the package subpaths that publish
+              // them, or oclif itself.
               regex:
-                '(?:^|/)\\.\\./(?:std|integrations|cli|commands)/|^quiet-choir/(?:std|decision|github)$|^(?:@oclif/|oclif(?:/|$))',
+                '^\\.\\.?/(?:.*/)?(?:std|integrations|cli|commands)/|^quiet-choir/(?:std|decision|github)$|^(?:@oclif/|oclif(?:/|$))',
               message:
                 'The workflow runtime and loader must not import quiet-choir/std, the integrations, the CLI, its commands or oclif: those layers build on src/workflow. Move the shared code into src/workflow/runtime, or pass it in from the caller.',
             },
