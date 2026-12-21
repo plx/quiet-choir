@@ -322,7 +322,11 @@ for (const pkg of PACKAGES) await checkSources(pkg);
 // The workers share one iterator, so each takes the next task when it finishes its last.
 const tasks = [
   ...PACKAGES.map((pkg) => () => checkValidate(pkg)),
-  ...selected.map(({ pkg, name }) => () => rehearse(pkg, name)),
+  ...selected.map(
+    ({ pkg, name }) =>
+      () =>
+        rehearse(pkg, name),
+  ),
 ].values();
 await Promise.all(
   Array.from({ length: concurrency }, async () => {
