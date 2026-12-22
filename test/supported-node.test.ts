@@ -23,6 +23,8 @@ describe('inCaretRange', () => {
     ['26.3.9', '^26.4.2', false],
     ['24.24.0', '^26.0.0', false],
     ['27.0.0', '^26.0.0', false],
+    // Numbers, not strings.
+    ['26.10.0', '^26.9.0', true],
     ['27.0.0-nightly20261222', '^26.0.0', false],
     ['24.1.0', '^24.0.0 || ^26.0.0', true],
     ['25.9.8', '^24.0.0 || ^26.0.0', false],
@@ -64,8 +66,9 @@ describe('the launchers', () => {
       expect(refused.status).toBe(78);
       expect(refused.stdout).toBe('');
       expect(refused.stderr).toContain(
-        `quiet-choir needs Node.js 99.x, but ${process.execPath} is ${process.version}. Nothing was run.`,
+        `quiet-choir needs Node.js 99.0.0 or a newer 99.x, but ${process.execPath} is ${process.version}. Nothing was run.`,
       );
+      expect(refused.stderr).toContain(`run: /full/path/to/node ${join(root, 'bin', name)} ...`);
       expect(refused.stderr).not.toContain('ERR_MODULE_NOT_FOUND');
 
       // With a supported version the same copy goes on to load the CLI, which is not there.

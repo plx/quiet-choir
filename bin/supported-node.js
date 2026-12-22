@@ -22,11 +22,14 @@ export function requireSupportedNode() {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const range = manifest.engines.node;
   if (inCaretRange(process.versions.node, range)) return;
-  // A whole major reads better as 26.x than as npm's ^26.0.0.
-  const wanted = range.replace(/\^(\d+)\.0\.0/gu, '$1.x');
+  // npm's ^26.2.0 in words.
+  const wanted = range.replace(/\^((\d+)\.\d+\.\d+)/gu, '$1 or a newer $2.x');
+  // An installed `quiet-choir` is a script that Node.js cannot find by its bare name.
+  const script = /\s/u.test(process.argv[1]) ? JSON.stringify(process.argv[1]) : process.argv[1];
   console.error(
     `quiet-choir needs Node.js ${wanted}, but ${process.execPath} is ${process.version}. Nothing was run.\n` +
-      'Put a supported Node.js first on PATH, or start this command with the full path of one. A version manager can select another version in this directory.',
+      `Put a supported Node.js first on PATH, or run: /full/path/to/node ${script} ...\n` +
+      'A version manager can select another version in this directory.',
   );
   process.exit(78);
 }

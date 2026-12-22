@@ -35,27 +35,28 @@ table when you add one.
 `test:cli` first runs `test/cli-smoke-runner.test.mjs` (the runner's own `node:test` checks) and
 then `scripts/run-cli-smokes.mjs`, which runs every `test/*smoke.mjs` against the built CLI, four at
 a time by default. A new smoke needs no CI or `package.json` edit; CI runs `npm run test:cli` in a
-separate CLI smokes job, alongside Quality and package. Each smoke gets its own temporary
-`XDG_STATE_HOME` and none of the caller's `QUIET_CHOIR_*` variables, and the runner fails if the
-real state directory (`${XDG_STATE_HOME:-~/.local/state}/quiet-choir`) gains entries during the run.
-Pass name filters and `--concurrency N` after `--` to iterate on a subset
-(`npm run test:cli -- worktrees`; a smoke's exact name, such as `cli-smoke`, selects only that
-smoke); a failing smoke prints the tail of its output and keeps its state directory. The Vitest
-suite has a similar guard (`test/setup/state-guard.ts`). CI runs the suite once, on Node 26 with V8
-coverage, in three shard jobs (`vitest --shard`, files assigned by path hash), each saving a Vitest
-blob report with its own thresholds turned off; the coverage-gate job merges the blobs
-(`vitest --merge-reports --coverage`) and is the only CI step that enforces the `vitest.config.ts`
-thresholds (locally, `npm run test:coverage` and `npm run check` still enforce them). Coverage slows
-the in-process TypeScript compiles of the tick, loader, launch-policy and lint suites about 2.5x,
-not subprocesses: coverage-v8 collects precise coverage through the inspector in the Vitest workers
-and never instruments spawned children (it sets no `NODE_V8_COVERAGE`). On `74bf584` the unsharded
-Node 24 job took 13m57s (Vitest 819 s, `test/tick.test.ts` alone 527 s) against 5m48s without
-coverage on Node 26. A shared program cache in every compile-heavy suite (see below) cut the local
-Node 24 coverage run from 268 s to 134 s and `test/tick.test.ts` from 226 s to 98 s. On that
-change's CI run the three shard jobs took 2m17s to 4m22s and have a 10-minute limit; the first shard
-start to the end of coverage-gate (about 20 s, limit 10) took 4m43s. `test/tick.test.ts` is the
-slowest file and bounds its shard, so keep new compile-heavy tests on the suite's cache rather than
-adding shards.
+separate CLI smokes job, alongside Quality and package, on the oldest supported Node.js and on the
+newest 26.x. Each smoke gets its own temporary `XDG_STATE_HOME` and none of the caller's
+`QUIET_CHOIR_*` variables, and the runner fails if the real state directory
+(`${XDG_STATE_HOME:-~/.local/state}/quiet-choir`) gains entries during the run. Pass name filters
+and `--concurrency N` after `--` to iterate on a subset (`npm run test:cli -- worktrees`; a smoke's
+exact name, such as `cli-smoke`, selects only that smoke); a failing smoke prints the tail of its
+output and keeps its state directory. The Vitest suite has a similar guard
+(`test/setup/state-guard.ts`). CI runs the suite once, on Node 26 with V8 coverage, in three shard
+jobs (`vitest --shard`, files assigned by path hash), each saving a Vitest blob report with its own
+thresholds turned off; the coverage-gate job merges the blobs (`vitest --merge-reports --coverage`)
+and is the only CI step that enforces the `vitest.config.ts` thresholds (locally,
+`npm run test:coverage` and `npm run check` still enforce them). Coverage slows the in-process
+TypeScript compiles of the tick, loader, launch-policy and lint suites about 2.5x, not subprocesses:
+coverage-v8 collects precise coverage through the inspector in the Vitest workers and never
+instruments spawned children (it sets no `NODE_V8_COVERAGE`). On `74bf584` the unsharded Node 24 job
+took 13m57s (Vitest 819 s, `test/tick.test.ts` alone 527 s) against 5m48s without coverage on
+Node 26. A shared program cache in every compile-heavy suite (see below) cut the local Node 24
+coverage run from 268 s to 134 s and `test/tick.test.ts` from 226 s to 98 s. On that change's CI run
+the three shard jobs took 2m17s to 4m22s, and they have a 15-minute limit; the first shard start to
+the end of coverage-gate (about 20 s, limit 10) took 4m43s. `test/tick.test.ts` is the slowest file
+and bounds its shard, so keep new compile-heavy tests on the suite's cache rather than adding
+shards.
 
 Cookbook changes must update `examples/patterns/` and the corresponding named fences in both
 physical skill copies. `skills:check` enforces source equality and the 30-line workflow limit;
@@ -173,7 +174,7 @@ fixers. Each note is one line:
 needs no test edit. `.github/dependabot.yml` applies the same policy.
 
 - `@types/node` tracks the lowest supported Node.js `major.minor` in `engines.node` (currently
-  26.0), so the bundled runtime type-check never offers an API the oldest supported Node.js lacks.
+  26.2), so the bundled runtime type-check never offers an API the oldest supported Node.js lacks.
   Dependabot ignores its major and minor updates; patch updates are fine. Raise it together with the
   `engines.node` floor.
 - `typescript` is an npm alias to `@typescript/typescript6`, the compiler behind the runtime
@@ -255,7 +256,7 @@ the compile-dominated tests were slowest. Since the Node 24 leg gained coverage 
 leg: on `81c3f5a`, before the program cache, the replay-loader symlink case took 30.0 s on Node
 22.13 and 60.6 s on Node 24, the registry doctor case 30.3 s and 60.3 s, registry cache invalidation
 13.1 s and 28.3 s, and typecheck schema-only inference 8.1 s and 15.8 s. Raised timeouts must cover
-twice the Node 24 value.
+twice the slowest coverage shard's value.
 
 Compile-heavy suites share one internal `TypecheckProgramCache`
 (`src/workflow/typecheck/program-cache.ts`) per file, passed as `typecheckCache` to
@@ -279,11 +280,11 @@ about 6 s. The CLI passes no cache.
 Timeout rule: a test or suite timeout above Vitest's 5 s default needs an adjacent comment of the
 form `// measured: 1.2 s alone, 4.1 s in the full coverage run (dominated by tsImport compile)`.
 Measure in a full parallel `npm run test:coverage` run and check the per-test durations in the CI
-logs, where the Node 24 coverage shard jobs are usually slowest. Remove the raise when the test fits
-the default with at least 3x headroom, and otherwise set the value to about 3x the local full-run
-time and at least 2x the slowest CI leg. A timeout that flakes on a CI leg gets a new measured value
-and comment, not the old number. Subprocess, `tsImport`, typecheck and Git suites usually keep a
-raised value because compiles and process startup, not fsync, dominate them.
+logs, where the coverage shard jobs are usually slowest. Remove the raise when the test fits the
+default with at least 3x headroom, and otherwise set the value to about 3x the local full-run time
+and at least 2x the slowest CI leg. A timeout that flakes on a CI leg gets a new measured value and
+comment, not the old number. Subprocess, `tsImport`, typecheck and Git suites usually keep a raised
+value because compiles and process startup, not fsync, dominate them.
 
 ## Per-test state directories
 

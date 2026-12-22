@@ -166,45 +166,47 @@ try {
   assert.equal(existsSync(join(stateDir, 'locked.json.lock')), false);
 
   // Behind an installed quiet-choir on PATH (a symlink to this checkout's bin/run.js), the same
-  // refusal names the bare program word.
+  // refusal names the bare program word, but only when PATH also leads it to this Node.js.
   const installed = join(root, 'installed-bin');
   mkdirSync(installed);
   symlinkSync(cli, join(installed, 'quiet-choir'));
   plantLocks();
-  // Node is started on the symlink itself, the way a shebang or an npm shim would.
-  const viaPath = spawnSync(
-    process.execPath,
-    [
-      join(installed, 'quiet-choir'),
+  for (const [path, launcher] of [
+    [`${installed}:${dirname(process.execPath)}:${env.PATH}`, ['quiet-choir']],
+    [`${installed}:${env.PATH}`, [process.execPath, cli]],
+  ]) {
+    // Node is started on the symlink itself, the way a shebang or an npm shim would.
+    const viaPath = spawnSync(
+      process.execPath,
+      [
+        join(installed, 'quiet-choir'),
+        'workflow',
+        'resume',
+        'locked',
+        '--state-dir',
+        stateDir,
+        '--json',
+      ],
+      { cwd: elsewhere, env: { ...env, PATH: path }, encoding: 'utf8', timeout },
+    );
+    const installedLocked = documentOf(viaPath, 3);
+    assert.equal(installedLocked.error.code, 'run.locked');
+    assert.deepEqual(installedLocked.next, installedLocked.error.details.next);
+    assert.deepEqual(installedLocked.next[0].argv, [
+      ...launcher,
       'workflow',
-      'resume',
+      'unlock',
       'locked',
       '--state-dir',
       stateDir,
-      '--json',
-    ],
-    {
-      cwd: elsewhere,
-      env: { ...env, PATH: `${installed}:${env.PATH}` },
-      encoding: 'utf8',
-      timeout,
-    },
-  );
-  const installedLocked = documentOf(viaPath, 3);
-  assert.equal(installedLocked.error.code, 'run.locked');
-  assert.deepEqual(installedLocked.next, installedLocked.error.details.next);
-  assert.deepEqual(installedLocked.next[0].argv, [
-    'quiet-choir',
-    'workflow',
-    'unlock',
-    'locked',
-    '--state-dir',
-    stateDir,
-    '--force-remote',
-  ]);
-  assert.ok(
-    installedLocked.error.message.includes('quiet-choir workflow unlock locked --state-dir'),
-  );
+      '--force-remote',
+    ]);
+    assert.ok(
+      installedLocked.error.message.includes(
+        `${launcher.join(' ')} workflow unlock locked --state-dir`,
+      ),
+    );
+  }
 
   // The early usage.flag refusal also spells its example behind the launcher in use.
   const usage = spawnSync(process.execPath, [cli, 'workflow', '--json', 'inspect', 'x'], {

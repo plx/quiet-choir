@@ -2,12 +2,17 @@
 
 ## Unreleased — 0.0.0 prototype
 
-- Support Node.js 26 only. `engines.node` is `^26.0.0`, so `npm ci` in a checkout refuses 22.x and
-  24.x, which were supported before, and the CLI exits 78 with an explanation when another Node.js
-  starts it. Node.js 22 leaves support in April 2027, and from 22.23 on some `.mts` workflows that
-  import a local `.ts` module already failed to load there. The bundled `@types/node` for the
-  workflow type check moves from 22.13 to 26.0. Existing runs resume: the record's Node.js version
-  is informational.
+- Support Node.js 26 only, from 26.2. `engines.node` is `^26.2.0`, so `npm ci` in a checkout refuses
+  22.x and 24.x, which were supported before, and the CLI exits 78 with an explanation when another
+  Node.js starts it. Node.js 22 leaves support in April 2027. On 22.23 and later, and on 26.0 and
+  26.1, an `.mts` workflow could fail to load a local `.ts` module that imports quiet-choir. An
+  installed `quiet-choir` now prints follow-up commands with the full path of the running Node.js
+  when PATH's `node` is another one. The bundled `@types/node` moves from 22.13 to 26.2, which
+  changes two checks. The type check refuses APIs that Node.js has removed since, such as
+  `Dirent.path`, and `workflow validate` now reports `statSync` and `lstatSync` in a workflow body
+  (QC002), which it missed. The Node.js version in a record does not block a resume, but a resume
+  type-checks again: a workflow that used a removed API must be corrected first, and a completed
+  step that changes with it needs a fork.
 - Parse a supplied workflow input from its canonical (key-sorted) copy, as a resume without input
   already parses the saved copy (ADR 0017). A `z.record` or other JSON-keyed input now reaches the
   body in the same key order on a fresh run and on `workflow resume RUN`, so a prompt or schema

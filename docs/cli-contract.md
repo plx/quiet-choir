@@ -933,15 +933,15 @@ out: `resume RUN --state-dir DIR --kill-orphans` in the unlock, rm and prune orp
 tick's orphans entries, tick's crash-loop `resume`, the `workflow rm` suggestions of prune's skipped
 entries, rm's `workflow clean` retry hint and the `usage.flag` example. A state directory that needs
 quoting is shell-quoted there. When `process.argv[1]` is an installed `quiet-choir` that a PATH
-lookup resolves to the same file, the launcher is `quiet-choir`. Otherwise, including
-`node "$QC_CHECKOUT/bin/run.js"`, npx and `node_modules/.bin` shims, it is
-`[node, realpath(bin/run.js)]` with absolute paths (development mode keeps the tsx loader flags), so
-the commands run from any directory without `quiet-choir` on PATH. Embedders and in-process callers
-that pass no `commandLauncher` keep `['quiet-choir']`. A `workflow start` failure that propagates
-the runner's refusal rebuilds its `next` entries behind start's launcher (see above). Commands are
-computed for each invocation and never saved, so a later `pending` or `inspect` regenerates them for
-the current Node and checkout. `resumeCommand` and every `resume` entry end with the run's recorded
-launch policy flags (below); `answerCommand` and fork entries do not.
+lookup resolves to the same file, and the first `node` on PATH is the one running, the launcher is
+`quiet-choir`. Otherwise, including `node "$QC_CHECKOUT/bin/run.js"`, npx and `node_modules/.bin`
+shims, it is `[node, realpath(bin/run.js)]` with absolute paths (development mode keeps the tsx
+loader flags), so the commands run from any directory without `quiet-choir` on PATH. Embedders and
+in-process callers that pass no `commandLauncher` keep `['quiet-choir']`. A `workflow start` failure
+that propagates the runner's refusal rebuilds its `next` entries behind start's launcher (see
+above). Commands are computed for each invocation and never saved, so a later `pending` or `inspect`
+regenerates them for the current Node and checkout. `resumeCommand` and every `resume` entry end
+with the run's recorded launch policy flags (below); `answerCommand` and fork entries do not.
 
 ## Launch policy
 
