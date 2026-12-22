@@ -45,7 +45,6 @@
 import {
   defineTeam,
   z,
-  type JsonValue,
   type MapStepError,
   type Prompt,
   type Settled,
@@ -62,19 +61,10 @@ import {
   settledMap,
   statusOf,
   type CallDefaults,
+  type PromptRecord,
 } from './pattern-kit.js';
 import { brief, bullets, fence, promptText } from './text.js';
 import { Task, WorkReport, type TaskList } from './types.js';
-
-/**
- * A settled-map item that carries its key, the rendered prompt the mapper sends, and where the call
- * runs (see `placement`).
- */
-interface PromptRecord {
-  readonly key: string;
-  readonly prompt: string;
-  readonly placement?: JsonValue;
-}
 
 /** `### <title>` followed by `body`, a subsection inside a `std.text.brief` section. */
 function subsection(title: string, body: string): string {
@@ -209,7 +199,7 @@ export interface MapReduceResult<P> {
    * `'complete'` when every chunk succeeded (or there were no items), else `'degraded'`; when every
    * chunk failed the reducer was not called and `result` is empty.
    */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**
@@ -538,7 +528,7 @@ export interface DecomposeResult {
   /** Always 0: the planner calls are required, so a failure throws instead of being tolerated. */
   readonly failures: number;
   /** Always `'complete'`: decompose tolerates no failed call. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /** The schema of a {@link DecomposeResult}, for a workflow `output` or a saved result. */
