@@ -5,7 +5,7 @@ import { canonicalCwd } from './compatibility.js';
 import { digest } from './json.js';
 import { commandSchema, execOptionsSchema, execResultSchema } from './exec-schema.js';
 import { ConfigurationError } from './configuration-error.js';
-import { ExecError } from './exec-error.js';
+import { ExecError, commandFailure, type CommandFailureOrigin } from './exec-error.js';
 import type {
   Command,
   ExecOptions,
@@ -84,19 +84,21 @@ export function processRequest(
 
 /**
  * The message of a command whose exit code is outside its `okExitCodes`, or that ended by a signal
- * or without a code. Fixture export matches it to tell a reproducible exit failure from other
- * `process` failures. @internal
+ * or without a code. Like every message here it is only text to read: a saved attempt's
+ * `failureOrigin` tells the rejections apart. Fixture export keeps its own copy of the text that
+ * records from before that field hold.
  */
-export function execExitFailureMessage(exit: string): string {
+function execExitFailureMessage(exit: string): string {
   return `Command exited with ${exit}.`;
 }
 
 /**
- * The prefix of an `exec.json` failure (kind `schema`) whose stdout did not parse after exit 0, or
- * parsed but did not match the schema; the parse or validation message follows. Fixture export
- * matches it. @internal
+ * The message of an `exec.json` failure (kind `schema`) whose stdout did not parse after exit 0, or
+ * parsed but did not match the schema. `detail` is the parse or validation message.
  */
-export const EXEC_SCHEMA_FAILURE_PREFIX = 'Command stdout did not match its JSON schema: ';
+function execSchemaFailureMessage(detail: string): string {
+  return `Command stdout did not match its JSON schema: ${detail}`;
+}
 
 /**
  * The message of an `exec.json` failure whose nonzero exit code was accepted (listed in
@@ -104,27 +106,19 @@ export const EXEC_SCHEMA_FAILURE_PREFIX = 'Command stdout did not match its JSON
  * partial output after a dropped connection. The command failed and printed no body, so the failure
  * is kind `process`, not `schema`; the decision reads only the exit code and whether `JSON.parse`
  * succeeded, never message text (ADR 0007, ADR 0021 as amended by #349). `detail` is the parse
- * error message. Fixture export matches the message through {@link isExecNoJsonFailureMessage}.
- * @internal
+ * error message.
  */
-export function execNoJsonFailureMessage(code: number, detail: string): string {
-  return `${execNoJsonFailurePrefix(code)}${detail}`;
-}
-
-/** Whether a message is {@link execNoJsonFailureMessage} for `code`. @internal */
-export function isExecNoJsonFailureMessage(message: string, code: number): boolean {
-  return message.startsWith(execNoJsonFailurePrefix(code));
-}
-
-function execNoJsonFailurePrefix(code: number): string {
-  return `Command exited with ${String(code)} without JSON on stdout: `;
+function execNoJsonFailureMessage(code: number, detail: string): string {
+  return `Command exited with ${String(code)} without JSON on stdout: ${detail}`;
 }
 
 /**
  * Execute and validate inside the runtime's single tracked effect. A rejected exit or signal is kind
  * `process`; for `exec.json`, a truncated capture is `output-limit`, stdout that is not JSON after an
  * accepted nonzero exit is `process` ({@link execNoJsonFailureMessage}), and any other stdout that
- * does not parse or match the schema is `schema`. @internal
+ * does not parse or match the schema is `schema`. Each rejection the same result would repeat is
+ * marked with its `CommandFailureOrigin`; the runner's own rejections pass through unmarked.
+ * @internal
  */
 export async function executeCommand<T>(
   runner: ProcessRunner | undefined,
@@ -146,17 +140,21 @@ export async function executeCommand<T>(
     result.signal !== null ||
     (accepted !== 'any' && !accepted.includes(result.code))
   )
-    throw new ExecError(
-      execExitFailureMessage(result.signal ?? String(result.code)),
-      'process',
-      result,
-      failure(),
+    throw commandFailure(
+      'command-exit',
+      new ExecError(
+        execExitFailureMessage(result.signal ?? String(result.code)),
+        'process',
+        result,
+        failure(),
+      ),
     );
   if (!schema) return result;
   if (result.truncated)
     throw new ExecError('Structured command output was truncated.', 'output-limit', result);
-  const reject = (cause: unknown, kind: 'process' | 'schema', message: string): never => {
-    throw new ExecError(message, kind, result, { cause, ...failure() });
+  const reject = (cause: unknown, origin: CommandFailureOrigin, message: string): never => {
+    const kind = origin === 'command-schema' ? 'schema' : 'process';
+    throw commandFailure(origin, new ExecError(message, kind, result, { cause, ...failure() }));
   };
   const detail = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
   let json: JsonValue;
@@ -166,13 +164,13 @@ export async function executeCommand<T>(
     // An accepted nonzero exit with no JSON body is a failed command, not a contract violation:
     // the caller accepted that code only to read a body. Exit 0 with no JSON stays `schema`.
     return result.code === 0
-      ? reject(cause, 'schema', `${EXEC_SCHEMA_FAILURE_PREFIX}${detail(cause)}`)
-      : reject(cause, 'process', execNoJsonFailureMessage(result.code, detail(cause)));
+      ? reject(cause, 'command-schema', execSchemaFailureMessage(detail(cause)))
+      : reject(cause, 'command-no-json', execNoJsonFailureMessage(result.code, detail(cause)));
   }
   try {
     return schema.parse(json);
   } catch (cause) {
-    return reject(cause, 'schema', `${EXEC_SCHEMA_FAILURE_PREFIX}${detail(cause)}`);
+    return reject(cause, 'command-schema', execSchemaFailureMessage(detail(cause)));
   }
 }
 

@@ -28,7 +28,7 @@
  * @module
  */
 import type { MapStepError, WorkflowContext } from '../index.js';
-import { fresh, topoWaves, uniqueKeys } from './data.js';
+import { fresh, topoWaves, uniqueKeys, type Health } from './data.js';
 import { DEFAULT_CONCURRENCY, positiveInt } from './pattern-kit.js';
 
 /** What one {@link untilDry} round reports. */
@@ -199,7 +199,7 @@ export interface WavesResult<T, U> {
   /** The planned waves as item keys, in run order; skipped items stay in their wave. */
   readonly waves: string[][];
   /** `'complete'` when every item is done, else `'degraded'`. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**
@@ -340,7 +340,7 @@ export interface EachResult<T, U> {
   /** The failed items, in input order. */
   readonly failed: EachFailure<T>[];
   /** `'complete'` when nothing failed, else `'degraded'`. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**

@@ -78,12 +78,12 @@
     }
   },
   "engines": {
-    "node": "^22.13.0 || ^24.0.0 || ^26.0.0",
+    "node": "^26.2.0",
     "npm": ">=10.9.0"
   },
   "scripts": {
     "build": "rimraf dist && tsc --project tsconfig.build.json",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm run skills:check && npm run test:coverage && npm run build && npm run packages:rehearse && npm run comparisons:check && npm run durability:check && npm run test:cli && npm run docs:check && npm run package:check",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run skills:check && npm run test:coverage && npm run build && npm run cycles:check && npm run packages:rehearse && npm run comparisons:check && npm run durability:check && npm run test:cli && npm run docs:check && npm run package:check",
     "ci": "npm run check",
     "clean": "rimraf coverage dist docs/api oclif.manifest.json",
     "cli": "node ./bin/run.js",
@@ -104,6 +104,7 @@
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "typecheck": "tsc --project tsconfig.json && tsc --project packages/merge-down.quiet-choir/tsconfig.json && tsc --project packages/execute-epic-ticket.quiet-choir/tsconfig.json",
+    "cycles:check": "node scripts/check-import-cycles.mjs && node --test test/import-cycles.test.mjs",
     "durability:check": "node --import tsx scripts/check-durability-lint.mjs",
     "packages:rehearse": "node scripts/rehearse-packages.mjs",
     "comparisons:check": "node comparisons/scripts/check-source-hashes.mjs && node comparisons/scripts/check-api-snapshot.mjs && node --test comparisons/scripts/api-snapshot.test.mjs comparisons/scripts/source-hashes.test.mjs && tsc -p comparisons/batches/01-direct-ports/tsconfig.json && tsc -p comparisons/batches/02-idiomatic-ports/tsconfig.json && node --import tsx comparisons/scripts/verify-ports.mjs --check && node --import tsx comparisons/scripts/verify-idiomatic-ports.mjs --check",
@@ -133,7 +134,7 @@
   },
   "dependencies": {
     "@oclif/core": "4.13.3",
-    "@types/node": "22.13.17",
+    "@types/node": "26.2.0",
     "minijinja-js": "3.0.1",
     "smol-toml": "1.9.0",
     "tsx": "4.23.11",

@@ -257,6 +257,8 @@ it('types each entry from its own harness options', () => {
       maxBudgetUsd: 1,
       appendSystemPrompt: 'x',
       addDirs: ['docs'],
+      timeoutMs: 1,
+      idleTimeoutMs: 1,
       isolation: 'restricted',
     },
   });
@@ -284,6 +286,22 @@ it('types each entry from its own harness options', () => {
     defineRoster({
       // @ts-expect-error -- cwd is per call.
       Reviewer: { harness: 'claude', cwd: 'pkg' },
+    });
+    defineRoster({
+      // @ts-expect-error -- the schema is per call.
+      Reviewer: { harness: 'claude', schema: Review },
+    });
+    defineRoster({
+      // @ts-expect-error -- worktree is per call.
+      Reviewer: { harness: 'claude', worktree: true },
+    });
+    defineRoster({
+      // @ts-expect-error -- onError is per call.
+      Reviewer: { harness: 'claude', onError: 'throw' },
+    });
+    defineRoster({
+      // @ts-expect-error -- retry is per call.
+      Reviewer: { harness: 'claude', retry: { maxAttempts: 2 } },
     });
     defineRoster({
       // @ts-expect-error -- an entry is the role; it names no profile.

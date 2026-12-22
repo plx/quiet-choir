@@ -67,6 +67,7 @@ import {
   settledMap,
   statusOf,
   type CallDefaults,
+  type PromptRecord,
 } from './pattern-kit.js';
 import { brief, bullets, fence, promptText, section } from './text.js';
 import {
@@ -77,16 +78,6 @@ import {
   Refutation,
   Severity,
 } from './types.js';
-
-/**
- * A settled-map item that carries its key, the rendered prompt the mapper sends, and where the call
- * runs (see `placement`).
- */
-interface PromptRecord {
-  readonly key: string;
-  readonly prompt: string;
-  readonly placement?: JsonValue;
-}
 
 /** The settled-map options every panel map uses. */
 type SettledOptions = MapOptions<PromptRecord> & { readonly onError: 'return' };
@@ -182,7 +173,7 @@ export interface LensPanelResult<O> {
   /** How many lens calls failed: the length of `failed`. */
   readonly failures: number;
   /** `'complete'` when every lens answered, else `'degraded'`. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**
@@ -377,7 +368,7 @@ export interface VoteResult {
   /** How many seat calls failed: the same as `missing`. */
   readonly failures: number;
   /** `'complete'` when every seat answered, else `'degraded'`. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /** The schema of a {@link VoteResult}, for a workflow `output` or a saved result. */
@@ -599,7 +590,7 @@ export interface VerifyResult<T> {
   /** How many seat calls failed: the same as `failedVotes`. */
   readonly failures: number;
   /** `'complete'` when every seat answered, else `'degraded'`. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**
@@ -930,7 +921,7 @@ export interface HuntResult {
    * `'complete'` when every finder and seat answered, else `'degraded'`; a call cap that left work
    * out shows in `ended` and `unverified`, not here.
    */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /** The schema of a {@link HuntResult}, for a workflow `output` or a saved result. */

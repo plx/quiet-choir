@@ -4,7 +4,16 @@
 // process starts except the repository's fake claude where a test switches to the CLI harness.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -358,6 +367,32 @@ describe('sticky launch policy', { timeout: 60_000 }, () => {
     expect(missing.ok ? '' : missing.message).toContain(path);
     expect(missing.ok ? '' : missing.message).toContain('--harness');
     expect((await f.record()).status).toBe('suspended');
+  });
+
+  it('resumes a named fixture recorded under a directory containing a newline', async () => {
+    const f = await setup();
+    // The definition stays under an ordinary root; only the recorded fixture path has the newline.
+    const cwd = join(f.root, 'line one\nline two');
+    await mkdir(cwd);
+    const path = join(cwd, 'named.json');
+    await writeFile(path, fixtureText('from named'));
+    const harness = await readHarnessSelection(['claude=fixture:named.json'], undefined, cwd);
+    const suspended = ok(await f.execute({ harness }));
+    expect(suspended.status).toBe('suspended');
+    const policy: LaunchPolicy = {
+      harness: {
+        kind: 'cli',
+        fixtures: [{ name: 'claude', path, sha256: sha256(fixtureText('from named')) }],
+      },
+      waitMode: 'suspend',
+    };
+    expect((await f.record()).launch?.policy).toEqual(policy);
+    expect(suspended.resumeCommand?.slice(-2)).toEqual(['--harness', `claude=fixture:${path}`]);
+    f.state.mode = 'advance';
+    const completed = ok(await f.resume({}, { waitMode: 'block' }));
+    expect(completed.status).toBe('completed');
+    expect(completed.output).toBe('from named');
+    expect((await f.record()).launch?.policy).toEqual({ ...policy, waitMode: 'block' });
   });
 
   it('inherits the policy on answer --resume', async () => {

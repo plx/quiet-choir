@@ -7,21 +7,14 @@ import type {
   SelectBranch,
 } from './model.js';
 import { removedProfileSurface } from './configuration-error.js';
+import { perCallOnlyKeys } from './per-call-keys.js';
 
 // ADR 0063 sections 1-2. A bound agent is partial application over the client it was bound from:
 // each call merges its options over the bound ones and calls that client, so naming, roles,
 // policy, fingerprints and records see exactly the object a raw call would have spelled.
 
 /** Keys only a call may set; `bind` rejects them. */
-const perCallOnly: ReadonlySet<string> = new Set([
-  'prompt',
-  'schema',
-  'cwd',
-  'worktree',
-  'onError',
-  'retry',
-  'images',
-]);
+const perCallOnly: ReadonlySet<string> = new Set(perCallOnlyKeys);
 /** Keys both `bind` and a call may set; the only keys a bound agent binds again. */
 const bothSides: ReadonlySet<string> = new Set(['addDirs', 'timeoutMs', 'idleTimeoutMs']);
 

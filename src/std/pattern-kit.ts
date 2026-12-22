@@ -28,7 +28,7 @@ import {
   type JsonValue,
   type MapOptions,
 } from '../index.js';
-import { canonicalJson, uniqueKeys } from './data.js';
+import { canonicalJson, uniqueKeys, type Health } from './data.js';
 
 /**
  * Options applied to every agent call a pattern makes; the pattern sets the prompt, schema and error
@@ -180,6 +180,20 @@ export function keyed<T>(
   }));
 }
 
+/**
+ * A settled-map item that carries its key, the rendered prompt the mapper sends, and where the call
+ * runs (see {@link placement}), so the map fingerprint covers all three. A map whose reply schema
+ * depends on the item extends it with what the schema is built from.
+ */
+export interface PromptRecord {
+  /** The map key: unique among the records and ID-safe (see {@link keyed}). */
+  readonly key: string;
+  /** The rendered prompt, as `std.text.promptText` returns it. */
+  readonly prompt: string;
+  /** Where the call runs; absent when the pattern's `calls` set no placement. */
+  readonly placement?: JsonValue;
+}
+
 /** The fan-out options a pattern forwards to {@link settledMap}. */
 export interface FanOutOptions {
   /** The settled map's mapper bound; defaults to {@link DEFAULT_CONCURRENCY}. */
@@ -219,7 +233,7 @@ export function settledMap<T extends { readonly key: string }>(
  * @param failed - How many tolerated failures occurred.
  * @returns The status string.
  */
-export function statusOf(failed: number): 'complete' | 'degraded' {
+export function statusOf(failed: number): Health {
   return failed === 0 ? 'complete' : 'degraded';
 }
 

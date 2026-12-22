@@ -601,6 +601,17 @@ test('the bundled GitHub reference keeps its anchors and the docs write, gate an
       );
   }
 });
+test('the bundled std reference keeps the docs example of custom pattern values', async () => {
+  const docs = await readFile(join(repository, 'docs/std.md'), 'utf8');
+  for (const pkg of packages) {
+    const file = join(repository, pkg, 'skills/quiet-choir/references/std.md');
+    assert.equal(
+      fenceAfter(await readFile(file, 'utf8'), file, '### Custom values').code,
+      fenceAfter(docs, 'docs/std.md', '### Value types').code,
+      `${file}: the custom value example differs from docs/std.md`,
+    );
+  }
+});
 test('a drifted bundled GitHub example is caught by the fence comparison', async () => {
   const docs = await readFile(join(repository, 'docs/github.md'), 'utf8');
   const file = join(repository, packages[0], 'skills/quiet-choir/references/github.md');

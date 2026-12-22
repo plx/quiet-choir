@@ -32,9 +32,21 @@ function installedOnPath(probe: LauncherProbe): string | undefined {
   return undefined;
 }
 
+/** Whether the `node` that an installed `quiet-choir` would start under is the one running now. */
+function nodeOnPath(probe: LauncherProbe): boolean {
+  for (const directory of (probe.pathEnv ?? '').split(delimiter)) {
+    if (!directory || packageShimDirectory(directory)) continue;
+    const candidate = join(directory, 'node');
+    if (probe.isExecutable(candidate))
+      return probe.realpath(candidate) === probe.realpath(probe.execPath);
+  }
+  return false;
+}
+
 /**
  * The program words that rerun this CLI from any directory. An installed `quiet-choir` that PATH
- * resolves to this very script stays `['quiet-choir']`; anything else (a checkout's `bin/run.js`,
+ * resolves to this very script stays `['quiet-choir']` when PATH's `node` is the one running, since
+ * another one could be refused (`bin/supported-node.js`); anything else (a checkout's `bin/run.js`,
  * an npx or `node_modules/.bin` shim, a PATH entry for another checkout) becomes
  * `[execPath, realpath(script)]`, with development loader flags in between. An unknown script
  * keeps the default. @internal
@@ -50,10 +62,10 @@ export function detectCommandLauncher(probe: LauncherProbe): CommandLauncher {
   if (basename(probe.argv1) === 'quiet-choir') {
     const installed = installedOnPath(probe);
     try {
-      if (installed !== undefined && probe.realpath(installed) === script)
+      if (installed !== undefined && probe.realpath(installed) === script && nodeOnPath(probe))
         return defaultCommandLauncher;
     } catch {
-      /* A dangling PATH entry is not this installation. */
+      /* A dangling PATH entry is neither this installation nor this Node.js. */
     }
   }
   return [probe.execPath, ...(probe.development ? probe.execArgv : []), script];

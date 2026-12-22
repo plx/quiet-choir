@@ -2,7 +2,7 @@ import { isolationIdentity } from './worktree-identity.js';
 import { resolveIsolation } from './agent-isolation.js';
 import { environmentEdits } from './agent-environment.js';
 import { jsonValue } from './json.js';
-import { stepIdentity, type StepIdentity } from './identity.js';
+import { stepIdentity, type StepIdentity } from './step-identity.js';
 import type { BuiltinHarnessRequestInput as HarnessRequestInput, JsonValue } from './model.js';
 
 /** Explicit request identity before any authorized execution overrides. @internal */

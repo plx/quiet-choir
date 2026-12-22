@@ -52,7 +52,14 @@ import { profileOverrideSchema, grantsSchema, capabilityManifestSchema } from '.
 import type { CapabilityManifest, ProfileOverride } from './profiles-model.js';
 import { jsonValue } from './json.js';
 import { RunRefusedError } from './run-errors.js';
-import { errorKindSchema, retryOnSchema, stepErrorSchema } from './step-error.js';
+import {
+  errorKindSchema,
+  failureOriginSchema,
+  retryOnSchema,
+  stepErrorSchema,
+  type FailureOrigin,
+} from './step-error.js';
+export type { FailureOrigin } from './step-error.js';
 import type { MapStepError, RootCause } from './fan-out.js';
 import type { RecoveryCause } from './recovery-hint.js';
 import type { StepIdentity } from './identity.js';
@@ -114,6 +121,14 @@ export interface AttemptRecord extends AttemptPolicy {
   error: string | null;
   /** Classified failure for this attempt, when it failed. */
   errorKind?: ErrorKind;
+  /**
+   * Where this attempt's error came from, saved with `errorKind` whenever an attempt fails or is
+   * cancelled. Only `workflow fixtures` reads it; it is never part of step identity, and no retry,
+   * settlement, replay, resume or fork reuse reads it. Absent on an attempt that has not failed and
+   * on attempts saved before schema revision 22, whose origin export infers from their recorded
+   * message and stack.
+   */
+  failureOrigin?: FailureOrigin;
 }
 
 /** Earlier identity of an unfinished effect that was explicitly redefined. */
@@ -794,6 +809,8 @@ const stepSchema = z
             status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),
             error: z.string().nullable(),
             errorKind: errorKindSchema.optional(),
+            // Revision 22 (#831): the origin of the attempt's error.
+            failureOrigin: failureOriginSchema.optional(),
             policy: executionPolicySchema.extend({
               retry: z.object({
                 maxAttempts: z.number().int().positive(),
@@ -1377,9 +1394,11 @@ export function withProjectInstructions(
  * Revision 20 (#582) changed only a nested shape: the optional `promptTemplate` of a request
  * summary in `steps` (step and attempt `request`).
  * Revision 21 (#584) changed only a nested shape: the optional `package` of `launch`.
+ * Revision 22 (#831) changed only a nested shape: the optional `failureOrigin` of attempt history
+ * entries in `steps`.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 21;
+export const SUPPORTED_SCHEMA_REVISION = 22;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

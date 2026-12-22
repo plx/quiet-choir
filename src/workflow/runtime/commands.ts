@@ -50,10 +50,11 @@ export function answerArgv(
   );
 }
 
-/** The `--harness` specifiers that reproduce a recorded harness policy, unnamed fixture first. @internal */
-export function harnessSpecifiers(
-  harness: NonNullable<WorkflowLaunch['policy']>['harness'],
-): string[] {
+/**
+ * The `--harness` specifiers that reproduce a recorded harness policy, unnamed fixture first. Only
+ * emitted commands need them: a resume in this process loads the recorded files directly.
+ */
+function harnessSpecifiers(harness: NonNullable<WorkflowLaunch['policy']>['harness']): string[] {
   const fixtures = harness.fixtures ?? [];
   return [
     ...fixtures.flatMap(({ name, path }) => (name === undefined ? [`fixture:${path}`] : [])),
@@ -83,13 +84,19 @@ export function launchPolicyFlags(launch: WorkflowLaunch | undefined): string[] 
 
 /**
  * One runnable follow-up: why it applies and the exact argument vector to run, built behind the
- * launcher of the invocation that produced it. `<ANSWER_JSON>`, `<NEW_RUN_ID>`, `<ENTRYPOINT>`,
- * `<PACKAGE_DIR>` and `<LIMIT>` are placeholders to substitute first. @internal
+ * launcher of the invocation that produced it. `<ANSWER_JSON>`, `<INPUT_JSON>`, `<NEW_RUN_ID>`,
+ * `<ENTRYPOINT>`, `<PACKAGE_DIR>` and `<LIMIT>` are placeholders to substitute first. @internal
  */
 export interface NextCommand {
   readonly why: string;
   readonly argv: readonly string[];
 }
+
+/**
+ * The words that supply an input to an emitted `workflow execute`, for a run whose saved input the
+ * current schema cannot restore (ADR 0017). @internal
+ */
+export const inputFlag = ['--input', '<INPUT_JSON>'] as const;
 
 const placeholder = /^(?:[a-z]+:)?<[A-Z][A-Z_]*>$/u;
 

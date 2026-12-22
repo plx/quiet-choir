@@ -27,6 +27,7 @@ import {
 } from '../src/integrations/decision.js';
 import { fixturesFromRun } from '../src/workflow/loader/fixtures.js';
 import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
+import { GrantRequiredError } from '../src/workflow/runtime/configuration-error.js';
 import { fixtureDecisionBody } from '../src/workflow/runtime/decision-protocol.js';
 import { errorKind } from '../src/workflow/runtime/step-error.js';
 import { it } from './setup/state-dir.js';
@@ -391,6 +392,145 @@ describe('decision fixtures', () => {
     }
     expect(broken.factory).toHaveBeenCalledTimes(2);
     expect(live.factory).toHaveBeenCalledTimes(1);
+  });
+
+  it('export by the recorded failure origin, not by class names in the stack or message (#831)', async ({
+    stateDir,
+    runs,
+  }) => {
+    /** Another library's error that only shares the name, so its stack starts with the same text. */
+    class SdkError extends Error {
+      public constructor(message: string) {
+        super(message);
+        this.name = 'ConfigurationError';
+        Error.captureStackTrace(this, SdkError);
+      }
+    }
+    /** A quiet-choir configuration error under a name of its own. */
+    class TenantError extends ConfigurationError {
+      public constructor(message: string) {
+        super(message);
+        this.name = 'TenantError';
+        Error.captureStackTrace(this, TenantError);
+      }
+    }
+    const failures: Record<string, () => Error> = {
+      configuration: () => new ConfigurationError('missing token'),
+      grant: () => new GrantRequiredError('Decider', 'read'),
+      tenant: () => new TenantError('no tenant'),
+      sdk: () => new SdkError('socket closed'),
+      ordinary: () => new Error('ConfigurationError: socket hang up'),
+    };
+    const fatal = ['configuration', 'grant', 'tenant'];
+    const names = Object.keys(failures);
+    const providers = names.map(
+      (name) =>
+        guarded(name, () => () => Promise.reject(failures[name]?.() ?? expect.fail())).provider,
+    );
+    const definition = workflow(providers, async (ctx) => {
+      const branches: Record<string, string> = {};
+      for (const provider of names)
+        branches[provider] = await ctx
+          .decide(provider, { provider, state: null, questions: { refund } })
+          .then(
+            () => 'answered',
+            (error: unknown) => (error instanceof ConfigurationError ? 'fatal' : 'caught'),
+          );
+      return branches;
+    });
+    const original = await runs.run(definition, { runId: 'origins', stateDir, input: null });
+    expect(original.output).toEqual(
+      Object.fromEntries(names.map((name) => [name, fatal.includes(name) ? 'fatal' : 'caught'])),
+    );
+    for (const name of names) {
+      const step = original.steps[name];
+      expect(step?.status).toBe('failed');
+      expect(step?.attemptHistory).toHaveLength(1);
+      expect(step?.attemptHistory?.[0]).toMatchObject({
+        errorKind: 'unknown',
+        failureOrigin: fatal.includes(name) ? 'configuration' : 'other',
+      });
+    }
+    // The class name heading the stack would misread both of these.
+    expect(original.steps['sdk']?.errorStack).toMatch(/^ConfigurationError: /u);
+    expect(original.steps['tenant']?.errorStack).toMatch(/^TenantError: /u);
+    const exported = fixturesFromRun(original);
+    expect(exported.decisions).toEqual({
+      sdk: { error: 'socket closed' },
+      ordinary: { error: 'ConfigurationError: socket hang up' },
+    });
+    const replay = await runs.run(
+      definition,
+      fixtureOptions(stateDir, exported, { runId: 'origins-replay' }),
+    );
+    expect(replay.output).toEqual(original.output);
+    expect(fixturesFromRun(replay)).toEqual(exported);
+    // Rewording changes at most the exported text, never which failures have an entry.
+    const reworded = structuredClone(original);
+    for (const [name, step] of Object.entries(reworded.steps)) {
+      step.error = 'reworded';
+      step.errorStack = fatal.includes(name) ? 'Error: reworded' : 'GrantRequiredError: reworded';
+      for (const attempt of step.attemptHistory ?? [])
+        Object.assign(attempt, { error: step.error, errorStack: step.errorStack });
+    }
+    expect(fixturesFromRun(reworded).decisions).toEqual({
+      sdk: { error: 'reworded' },
+      ordinary: { error: 'reworded' },
+    });
+    // Attempts saved before the origin still go by the class name heading the stack, the step's or
+    // else its last attempt's, and so misread the same two failures as before.
+    expect(original.steps['grant']?.errorStack).toMatch(/^GrantRequiredError: /u);
+    const old = structuredClone(original);
+    const steps = Object.values(old.steps);
+    for (const step of steps)
+      for (const attempt of step.attemptHistory ?? []) delete attempt.failureOrigin;
+    const byStack = {
+      tenant: { error: 'no tenant' },
+      ordinary: { error: 'ConfigurationError: socket hang up' },
+    };
+    expect(fixturesFromRun(old).decisions).toEqual(byStack);
+    for (const step of steps) delete step.errorStack;
+    expect(fixturesFromRun(old).decisions).toEqual(byStack);
+  });
+
+  it('export a decision by its latest attempt across retries and resumes (#831)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const failures = [
+      new ConfigurationError('missing token'),
+      new Error('socket hang up'),
+      new Error('socket hang up'),
+      new ConfigurationError('revoked token'),
+    ];
+    const { provider } = guarded(
+      'flaky',
+      () => () => Promise.reject(failures.shift() ?? expect.fail()),
+    );
+    const definition = (caught: boolean) =>
+      workflow([provider], async (ctx) => {
+        const call = ctx.decide('ask', {
+          state: null,
+          questions: { refund },
+          retry: { maxAttempts: 2, delayMs: 0 },
+        });
+        return caught ? call.catch(() => 'caught') : call;
+      });
+    const origins = async (runId: string) =>
+      (await readRun({ stateDir, runId })).steps['ask']?.attemptHistory?.map(
+        (attempt) => attempt.failureOrigin,
+      );
+    const run = { runId: 'flaky', stateDir, input: null, fingerprint: 'flaky' };
+    // Fatal, so the run ends on its first attempt; the resume then fails twice as an ordinary error.
+    await expect(runs.run(definition(false), run)).rejects.toThrow('missing token');
+    const resumed = await runs.run(definition(true), { ...run, resume: true });
+    expect(await origins('flaky')).toEqual(['configuration', 'other', 'other']);
+    expect(fixturesFromRun(resumed).decisions).toEqual({ ask: { error: 'socket hang up' } });
+    // The other order: an ordinary failure is retried, and the retry is refused as configuration.
+    failures.unshift(new Error('socket hang up'));
+    const refused = await runs.run(definition(true), { ...run, runId: 'refused' });
+    expect(await origins('refused')).toEqual(['other', 'configuration']);
+    expect(fixturesFromRun(refused)).not.toHaveProperty('decisions');
   });
 
   it('export a caught cancellation as kind cancelled, so its replay is fatal and unretried', async ({

@@ -45,7 +45,6 @@
 import {
   defineTeam,
   z,
-  type JsonValue,
   type MapStepError,
   type Prompt,
   type Settled,
@@ -64,19 +63,10 @@ import {
   statusOf,
   type CallDefaults,
   type Keyed,
+  type PromptRecord,
 } from './pattern-kit.js';
 import { brief, bullets, numbered, promptText } from './text.js';
 import { Citation, Claims, Falsification, Hypotheses, Hypothesis, Lead, Leads } from './types.js';
-
-/**
- * A settled-map item that carries its key, the rendered prompt the mapper sends, and where the call
- * runs (see `placement`).
- */
-interface PromptRecord {
-  readonly key: string;
-  readonly prompt: string;
-  readonly placement?: JsonValue;
-}
 
 /** `### <title>` followed by `body`, a subsection inside a `std.text.brief` section. */
 function subsection(title: string, body: string): string {
@@ -218,7 +208,7 @@ export interface FalsifyResult {
   /** How many falsifier calls failed; the failures are saved, so a resume does not retry them. */
   readonly failures: number;
   /** `'complete'` when every falsifier answered, else `'degraded'`. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /** The schema of a {@link FalsifyResult}, for a workflow `output` or a saved result. */
@@ -518,7 +508,7 @@ export interface ResearchResult {
    * `'complete'` when every scout and reader answered, else `'degraded'` (the answer, if any, rests
    * on the rest). Whether there is an answer is `answered`.
    */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /** The schema of a {@link ResearchResult}, for a workflow `output` or a saved result. */

@@ -5,6 +5,7 @@ import type { JsonValue } from './model.js';
 import type { RoleLayer } from './profiles-model.js';
 import type { CheckedRosterEntries, Roster, RosterEntries, RosterOptions } from './roster-model.js';
 import { jsonValue } from './json.js';
+import { perCallOnlyKeys } from './per-call-keys.js';
 import { promptOptionsAsText } from '../prompts/prompt.js';
 
 // ADR 0063 sections 3-4. A roster entry compiles to a role layer under its own name, pinned to one
@@ -40,13 +41,7 @@ const reservedNames: ReadonlySet<string> = new Set([
  * machinery an entry replaces (`profile`, `extends`, `access`) and the cross-harness blocks.
  */
 const forbiddenKeys: Readonly<Record<string, string>> = {
-  prompt: 'it is a per-call option',
-  schema: 'it is a per-call option',
-  cwd: 'it is a per-call option',
-  worktree: 'it is a per-call option',
-  onError: 'it is a per-call option',
-  retry: 'it is a per-call option',
-  images: 'it is a per-call option',
+  ...Object.fromEntries(perCallOnlyKeys.map((key) => [key, 'it is a per-call option'])),
   profile: 'an entry is itself the role',
   extends: 'entries have no inheritance; spread a shared entry instead',
   access: 'access is derived from the entry',

@@ -25,6 +25,7 @@ const typeQueryRule = '@typescript-eslint/consistent-type-imports';
 
 const ordinaryRuntimeModule = 'src/workflow/runtime/runner.ts';
 const pureRuntimeModule = 'src/workflow/runtime/replay-decision.ts';
+const perCallKeysModule = 'src/workflow/runtime/per-call-keys.ts';
 const stdModule = 'src/std/aggregate.ts';
 
 /**
@@ -182,6 +183,18 @@ describe('workflow runtime import boundary', () => {
     expect(await lint(pureRuntimeModule, importForms['a value import']('./step-error.js'))).toEqual(
       [],
     );
+  });
+
+  it('keeps the per-call-only keys free of every value import', async () => {
+    const guard: unknown = expect.stringMatching(
+      /^@typescript-eslint\/no-restricted-imports: .*The per-call-only keys must stay a dependency-free leaf/u,
+    );
+    for (const specifier of ['zod', 'node:crypto', './step-error.js', '../prompts/error.js']) {
+      expect(await lint(perCallKeysModule, importForms['a value import'](specifier))).toEqual([
+        guard,
+      ]);
+      expect(await lint(perCallKeysModule, importForms['a type import'](specifier))).toEqual([]);
+    }
   });
 });
 

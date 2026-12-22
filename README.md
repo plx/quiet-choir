@@ -21,8 +21,8 @@ trusted definitions for execution by name.
 
 ## Try it without an agent subscription
 
-Use Node.js 24.x (recommended), 22.x from 22.13, or 26.x, and npm 10.9+. Node 23.x and 25.x are
-unsupported. Run these bundled examples from the checkout root.
+Use Node.js 26.2 or a newer 26.x, and npm 10.9+. Other Node.js versions are unsupported: `npm ci`
+and the CLI refuse them. Run these bundled examples from the checkout root.
 
 ```sh
 npm ci
@@ -241,6 +241,43 @@ saved `JsonValue` remains strict JSON. Undefined array elements and holes are er
 path; use `null` with `.nullable()`, or filter them out. Root undefined, bigint, functions, symbols,
 special numbers (including negative zero), cycles, getters, and class instances still fail.
 
+An omitted input on a resume or fork restores the saved copy, which the schema already parsed once.
+It is parsed again and must come back unchanged; otherwise the resume or fork is refused before the
+body, any effect or any write (`error.details.reason` is `input_not_restorable`). An input schema is
+best kept idempotent: with one that is not, supply the original input again, and it resumes when it
+still parses to the saved value.
+
+```ts
+import { defineWorkflow, runWorkflow, z } from 'quiet-choir';
+
+let offline = true; // the first attempt fails
+const publish = defineWorkflow({
+  name: 'publish',
+  version: '1',
+  input: z.object({ round: z.number().overwrite((round) => round + 1) }),
+  output: z.number(),
+  async run(ctx, input) {
+    await ctx.step('prepare', { input, schema: z.null(), run: () => null });
+    if (offline) throw new Error('offline');
+    return input.round;
+  },
+});
+
+// Fails after `prepare`. The body saw round 2, and the checkpoint holds round 2.
+await runWorkflow(publish, { runId: 'r1', input: { round: 1 } }).catch(console.error);
+offline = false;
+// Refused with run.input_changed: the schema would turn the saved 2 into 3.
+await runWorkflow(publish, { runId: 'r1', resume: true }).catch(console.error);
+// Resumes with round 2 and reuses `prepare`.
+await runWorkflow(publish, { runId: 'r1', resume: true, input: { round: 1 } });
+// Forks with round 2 and records no input difference.
+await runWorkflow(publish, { runId: 'r2', forkFrom: { runId: 'r1' }, input: { round: 1 } });
+```
+
+On the command line that is `workflow execute --resume --run-id r1 --input '{"round":1}'`; `resume`,
+`tick`, `answer --resume` and `check-resume` take no `--input`. See
+[ADR 0017](docs/decisions/0017-schema-first-values.md).
+
 Without a project tsconfig, CLI typechecking uses strict Node/ES2023 defaults with
 `noUncheckedIndexedAccess`; it does not enable `exactOptionalPropertyTypes`. `workflow typecheck`
 prints effective compiler flags and includes `compilerOptions` in JSON (under `error.details` on
@@ -321,9 +358,10 @@ only when the source steps that settled before it launched were copied too. A mi
 launched after it settled run live, while same-tick siblings and the sibling items of a named map
 stay reusable. `--reuse matching` explicitly reuses all matching terminal IDs, which requires
 accounting for undeclared workspace dependencies. Repeat `--invalidate 'path/**'` to force effects
-live. Forks inherit source input when omitted, accept new explicit input/version, and require the
-same workflow name. Inspect `forkedFrom` and each copied step's `reusedFrom` for provenance. Resume
-the target normally after interruption; source changes close further reuse.
+live. Forks inherit source input when omitted (refused when the current input schema would change or
+reject it), accept new explicit input/version, and require the same workflow name. Inspect
+`forkedFrom` and each copied step's `reusedFrom` for provenance. Resume the target normally after
+interruption; source changes close further reuse.
 
 `--accept-code-change` waives only source/run-schema gates, keeping name/version, engine, cwd,
 validated input, terminal-step identity, and replay checks. Each use that actually changes code,
@@ -697,7 +735,8 @@ contract without calling `run`; importing either command's workflow **executes m
 code**. `typecheck` performs no imports or effects. `inspect` reads a saved run without importing
 workflow code. A missing run reports the absolute storage directory and available run IDs. Use
 `--state-dir PATH` for alternate storage. With `--json`, validate, execute, inspect, typecheck, and
-check-resume emit exactly one JSON document on stdout, including argument and execution errors.
+check-resume emit exactly one JSON document on stdout, including argument and execution errors (an
+unsupported Node.js, which stops the CLI before it loads, is the exception: exit 78, stderr only).
 `inspect --watch --json` is the JSONL exception; `--summary` selects its compact dashboard data.
 Success has one shape per command: a compact result for execute, resume and `answer --resume`
 (`{kind:"workflow.run.result", ok, exitCode, runId, stateDir, status, output, usage, counts, rootCause, warnings}`;

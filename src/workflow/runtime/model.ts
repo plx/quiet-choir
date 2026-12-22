@@ -45,6 +45,7 @@ import type { MapStepError } from './fan-out.js';
 import type { ModelUsage, TokenCounts } from './usage-model.js';
 import type { ChildOptions, WorkflowDeclaration, WorkflowPhase } from './child-model.js';
 import type { AnyRoster, EmptyRoster, RosterAgents } from './roster-model.js';
+import type { perCallOnlyKeys } from './per-call-keys.js';
 import type {
   DecideOptions,
   DecisionAnswers,
@@ -491,8 +492,7 @@ export interface AgentResult<T> {
  * and `cwd`, `worktree`, `onError`, `retry` and Codex `images` are chosen per invocation. `bind`
  * rejects them, at typecheck through {@link BindOptions} and at runtime with a `TypeError`.
  */
-export type PerCallOnlyKey =
-  'prompt' | 'schema' | 'cwd' | 'worktree' | 'onError' | 'retry' | 'images';
+export type PerCallOnlyKey = (typeof perCallOnlyKeys)[number];
 
 /**
  * What a call to an {@link Agent} may pass (ADR 0063 section 1): the prompt, placement (`cwd`,

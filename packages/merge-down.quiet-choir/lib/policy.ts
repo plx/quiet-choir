@@ -314,7 +314,7 @@ export function ciItem(input: {
     title: `CI failed: ${names}`,
     severity: 'major',
     complexity: 'mechanical',
-    plan: `Diagnose with \`gh pr checks ${String(input.pr)} -R ${input.repo}\` and \`gh run view <run-id> -R ${input.repo} --log-failed\`, reproduce locally if possible (CI runs Node 22.13, 24, and 26), and fix the cause.${survived} If the failing code is outside this PR's changes, make the narrowest fix and say so in notes.`,
+    plan: `Diagnose with \`gh pr checks ${String(input.pr)} -R ${input.repo}\` and \`gh run view <run-id> -R ${input.repo} --log-failed\`, reproduce locally if possible (CI runs Node 26), and fix the cause.${survived} If the failing code is outside this PR's changes, make the narrowest fix and say so in notes.`,
     detail: '',
     files: [],
   };

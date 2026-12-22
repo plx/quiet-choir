@@ -16,6 +16,7 @@
   "excludeInternal": true,
   "excludePrivate": true,
   "excludeProtected": true,
+  "intentionallyNotExported": ["src/workflow/runtime/per-call-keys.ts:perCallOnlyKeys"],
   "categorizeByGroup": true,
   "cleanOutputDir": true,
   "githubPages": true,

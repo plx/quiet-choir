@@ -30,7 +30,13 @@ function run(args, input) {
     input,
     timeout: 30_000,
   });
-  assert.equal(result.error, undefined, result.error?.message);
+  // The CLI reports each stage on stderr and prints its document last, so what a command had
+  // written when it hit the timeout shows where it hung.
+  if (result.error)
+    throw new Error(
+      `${result.error.message}\nCommand: workflow ${args.join(' ')} --json\nstdout: ${result.stdout || '(empty)'}\nstderr: ${result.stderr || '(empty)'}`,
+      { cause: result.error },
+    );
   assert.equal(result.signal, null, result.stderr);
   assert.equal(result.stdout.trim().split('\n').length, 1, result.stdout);
   return { ...result, document: JSON.parse(result.stdout) };

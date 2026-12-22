@@ -26,6 +26,7 @@
  */
 import { createHash } from 'node:crypto';
 import { stepId, z, type Settled } from '../index.js';
+import { dependencyWaves, invalidDependencies } from './dependency-waves.js';
 
 /** Severity order used by {@link bySeverity}, most severe first. */
 const SEVERITIES: readonly ['critical', 'high', 'medium', 'low'] = Object.freeze([
@@ -718,59 +719,7 @@ export function topoWaves<T>(
   key: (item: T) => string,
   dependsOn: (item: T) => readonly string[],
 ): T[][] {
-  const nodes: WaveNode<T>[] = items.map((item) => ({ item, key: key(item), deps: [], wave: -1 }));
-  const byKey = new Map<string, WaveNode<T>>();
-  const problems: string[] = [];
-  const repeated = new Set<string>();
-  for (const node of nodes) {
-    if (!byKey.has(node.key)) byKey.set(node.key, node);
-    else if (!repeated.has(node.key)) {
-      repeated.add(node.key);
-      problems.push(`duplicate key ${JSON.stringify(node.key)}`);
-    }
-  }
-  for (const node of nodes) {
-    for (const dep of dependsOn(node.item)) {
-      const target = byKey.get(dep);
-      if (target === undefined) {
-        problems.push(`${JSON.stringify(node.key)} depends on unknown ${JSON.stringify(dep)}`);
-      } else if (!node.deps.includes(target)) {
-        node.deps.push(target);
-      }
-    }
-  }
-  if (problems.length > 0) throw new Error(`Invalid dependencies: ${problems.join('; ')}.`);
-  const waves: T[][] = [];
-  let pending = nodes;
-  while (pending.length > 0) {
-    const ready = pending.filter((node) => node.deps.every((dep) => dep.wave >= 0));
-    if (ready.length === 0) throw new Error(`Invalid dependencies: ${describeCycle(pending)}.`);
-    for (const node of ready) node.wave = waves.length;
-    waves.push(ready.map((node) => node.item));
-    pending = pending.filter((node) => node.wave < 0);
-  }
-  return waves;
-}
-
-/** A {@link topoWaves} graph node; `wave` is -1 until the node is scheduled. */
-interface WaveNode<T> {
-  readonly item: T;
-  readonly key: string;
-  readonly deps: WaveNode<T>[];
-  wave: number;
-}
-
-/**
- * Describe one cycle among `pending` nodes, each of which has an unscheduled dependency: walk from
- * the first node along unscheduled dependencies until a node repeats.
- */
-function describeCycle<T>(pending: readonly WaveNode<T>[]): string {
-  const path: WaveNode<T>[] = [];
-  let current: WaveNode<T> | undefined = pending[0];
-  while (current !== undefined && !path.includes(current)) {
-    path.push(current);
-    current = current.deps.find((dep) => dep.wave < 0);
-  }
-  const cycle = current === undefined ? path : [...path.slice(path.indexOf(current)), current];
-  return `cycle ${cycle.map((node) => JSON.stringify(node.key)).join(' -> ')}`;
+  const analysis = dependencyWaves(items, key, dependsOn);
+  if (!analysis.ok) throw new Error(invalidDependencies(analysis.problems));
+  return analysis.waves;
 }

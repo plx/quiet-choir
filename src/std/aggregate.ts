@@ -45,14 +45,19 @@
 import {
   defineTeam,
   z,
-  type JsonValue,
   type MapStepError,
   type Prompt,
   type Settled,
   type TeamOf,
   type WorkflowContext,
 } from '../index.js';
-import { Coverage, Health, assertUnique, chunk, coverage, topoWaves, uniqueKeys } from './data.js';
+import { Coverage, Health, assertUnique, chunk, coverage, uniqueKeys } from './data.js';
+import {
+  dependencyWaves,
+  invalidDependencies,
+  type DependencyAnalysis,
+  type DependencyProblem,
+} from './dependency-waves.js';
 import { json } from './exec.js';
 import {
   Count,
@@ -62,19 +67,10 @@ import {
   settledMap,
   statusOf,
   type CallDefaults,
+  type PromptRecord,
 } from './pattern-kit.js';
 import { brief, bullets, fence, promptText } from './text.js';
 import { Task, WorkReport, type TaskList } from './types.js';
-
-/**
- * A settled-map item that carries its key, the rendered prompt the mapper sends, and where the call
- * runs (see `placement`).
- */
-interface PromptRecord {
-  readonly key: string;
-  readonly prompt: string;
-  readonly placement?: JsonValue;
-}
 
 /** `### <title>` followed by `body`, a subsection inside a `std.text.brief` section. */
 function subsection(title: string, body: string): string {
@@ -140,8 +136,15 @@ export interface MapReducePrompts<T, P> {
     ((parts: readonly MapReducePart<P>[], coverage: Coverage) => string | Prompt) | undefined;
 }
 
-/** Options of {@link mapReduce}. */
-export interface MapReduceOptions<T, P = string> {
+/**
+ * Options of {@link mapReduce} with a `schema`. A helper that is generic in `P` and leaves out some
+ * of the options takes `Omit<MapReduceSchemaOptions<T, P>, 'id'>`; TypeScript cannot resolve the
+ * same `Omit` of {@link MapReduceOptions} until it knows `P`.
+ *
+ * @typeParam T - The item type; it does not depend on `schema`.
+ * @typeParam P - The type of each chunk's answer, the output of `schema`.
+ */
+export interface MapReduceSchemaOptions<T, P> {
   /** The scope for every step this pattern records. */
   readonly id: string;
   /** The agents filling the `mapper` and `reducer` slots. */
@@ -167,8 +170,8 @@ export interface MapReduceOptions<T, P = string> {
    * with the item's key as a whole word (such as `<sha> <subject>`) is shown without repeating it.
    */
   readonly describe?: ((item: T, index: number) => string) | undefined;
-  /** The schema of each chunk's answer, such as `std.types.Changes`; omitted, answers are text. */
-  readonly schema?: z.ZodType<P> | undefined;
+  /** The schema of each chunk's answer, such as `std.types.Changes`. */
+  readonly schema: z.ZodType<P>;
   /**
    * The reducer's task, such as `Write release notes from these entries.`; defaults to combining
    * the parts into one complete answer to `task`.
@@ -187,6 +190,28 @@ export interface MapReduceOptions<T, P = string> {
   /** Options applied to every agent call (placement, retry, deadlines). */
   readonly calls?: CallDefaults | undefined;
 }
+
+/**
+ * Options of {@link mapReduce}.
+ *
+ * `P` covers every answer a mapper can return, so `prompts.reduce` handles all of them. Without
+ * `schema` an answer is text, so `schema` is required unless `P` includes `string`. For options
+ * whose schema may be missing, name both, as in `MapReduceOptions<Item, Answer | string>`.
+ *
+ * @typeParam T - The item type; it does not depend on `schema`.
+ * @typeParam P - The type of each chunk's answer.
+ */
+export type MapReduceOptions<T, P = string> =
+  | MapReduceSchemaOptions<T, P>
+  | (Omit<MapReduceSchemaOptions<T, P>, 'schema'> & {
+      /** The schema of each chunk's answer; omitted, answers are text. */
+      readonly schema?: z.ZodType<P> | undefined;
+      /** The same `task`, typed so that `schema` is required when `P` leaves out `string`. */
+      // No task is then both a string and false, so TypeScript drops this member of the union. The
+      // condition is on a field, not around the member, so that TypeScript still checks what a
+      // helper generic in P overrides when it spreads its options.
+      readonly task: string extends P ? unknown : false;
+    });
 
 /** Result of {@link mapReduce}. */
 export interface MapReduceResult<P> {
@@ -209,7 +234,7 @@ export interface MapReduceResult<P> {
    * `'complete'` when every chunk succeeded (or there were no items), else `'degraded'`; when every
    * chunk failed the reducer was not called and `result` is empty.
    */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**
@@ -320,13 +345,15 @@ export function mapReduce<T>(
   options: MapReduceOptions<T> & { readonly schema?: undefined },
 ): Promise<MapReduceResult<string>>;
 /**
- * Answer a task over many items in chunks with a schema for each chunk's answer, and combine the
- * answers; see the text overload for the steps, the coverage and the failure handling.
+ * Answer a task over many items in chunks with a schema for each chunk's answer, or with options
+ * typed as {@link MapReduceOptions}, and combine the answers; see the text overload for the steps,
+ * the coverage and the failure handling.
  *
  * @typeParam T - The item type.
- * @typeParam P - The answer type of `schema`.
+ * @typeParam P - The answer type, the output of `schema`.
  * @param ctx - The workflow context the team was bound from.
- * @param options - The scope, the team, the items, the task and the answer schema.
+ * @param options - The scope, the team, the items, the task and the answer schema, which may be
+ * left out only when `P` includes `string`.
  * @returns The reducer's text, the parsed parts, the coverage, the chunk and failure counts and the
  * status.
  * @throws TypeError - Before any effect, when the `mapper` or `reducer` slot is not filled, `task`
@@ -337,13 +364,13 @@ export function mapReduce<T>(
  */
 export function mapReduce<T, P>(
   ctx: WorkflowContext,
-  options: MapReduceOptions<T, P> & { readonly schema: z.ZodType<P> },
+  options: MapReduceOptions<T, P>,
 ): Promise<MapReduceResult<P>>;
 /**
- * Answer a task over many items in chunks with options whose `schema` may or may not be set, such
- * as a value typed as {@link MapReduceOptions}; see the text overload for the steps, the coverage
- * and the failure handling. The two narrower overloads give a precise part type when the schema is
- * known at the call.
+ * Answer a task over many items in chunks with options whose `schema` may or may not be set; see
+ * the text overload for the steps, the coverage and the failure handling. Without a schema a part
+ * is text, so `prompts.reduce` handles both, and the result's part type includes it. The two
+ * narrower overloads give a precise part type once the schema is known to be set or not.
  *
  * @typeParam T - The item type.
  * @typeParam P - The answer type of `schema`, when it is set.
@@ -359,8 +386,17 @@ export function mapReduce<T, P>(
  */
 export function mapReduce<T, P>(
   ctx: WorkflowContext,
-  options: MapReduceOptions<T, P>,
+  options: MapReduceOptions<T, P | string>,
 ): Promise<MapReduceResult<P | string>>;
+/**
+ * The second overload again: TypeScript explains a rejected call by its last overload, and this one
+ * names the mistake instead of blaming a reducer prompt that is right for its `schema`.
+ */
+// eslint-disable-next-line @typescript-eslint/unified-signatures -- The order decides the message.
+export function mapReduce<T, P = string>(
+  ctx: WorkflowContext,
+  options: MapReduceOptions<T, P>,
+): Promise<MapReduceResult<P>>;
 export async function mapReduce<T, P>(
   ctx: WorkflowContext,
   options: MapReduceOptions<T, P>,
@@ -538,7 +574,7 @@ export interface DecomposeResult {
   /** Always 0: the planner calls are required, so a failure throws instead of being tolerated. */
   readonly failures: number;
   /** Always `'complete'`: decompose tolerates no failed call. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /** The schema of a {@link DecomposeResult}, for a workflow `output` or a saved result. */
@@ -562,50 +598,30 @@ function taskListSchema(maxTasks: number): z.ZodType<TaskList> {
   });
 }
 
-/**
- * Every problem with a task list's IDs and dependencies: repeated IDs, dependencies on IDs outside
- * the list, and (when there are neither) a dependency cycle.
- */
-function planProblems(tasks: readonly Task[]): string[] {
-  const problems: string[] = [];
-  const ids = new Set<string>();
-  const repeated = new Set<string>();
-  for (const task of tasks) {
-    if (ids.has(task.id)) repeated.add(task.id);
-    ids.add(task.id);
-  }
-  for (const id of repeated)
-    problems.push(`The task ID ${JSON.stringify(id)} is used by more than one task.`);
-  for (const task of tasks) {
-    for (const dep of task.dependsOn) {
-      if (!ids.has(dep)) {
-        problems.push(
-          `Task ${JSON.stringify(task.id)} depends on ${JSON.stringify(dep)}, which is not in the list.`,
-        );
-      }
-    }
-  }
-  // A dependency listed twice is one problem.
-  if (problems.length > 0) return [...new Set(problems)];
-  try {
-    topoWaves(
-      tasks,
-      (task) => task.id,
-      (task) => task.dependsOn,
-    );
-  } catch (error) {
-    problems.push(error instanceof Error ? error.message : String(error));
-  }
-  return problems;
-}
-
-/** The dependency waves of a valid task list. */
-function wavesOf(tasks: readonly Task[]): Task[][] {
-  return topoWaves(
+/** The dependency waves of a task list, or the problems with its IDs and dependencies. */
+function analyzeTasks(tasks: readonly Task[]): DependencyAnalysis<Task> {
+  return dependencyWaves(
     tasks,
     (task) => task.id,
     (task) => task.dependsOn,
   );
+}
+
+/** A problem with a task list, as the planner is told of it. */
+function planProblem(problem: DependencyProblem): string {
+  switch (problem.kind) {
+    case 'duplicate':
+      return `The task ID ${JSON.stringify(problem.key)} is used by more than one task.`;
+    case 'unknown':
+      return `Task ${JSON.stringify(problem.key)} depends on ${JSON.stringify(problem.dependency)}, which is not in the list.`;
+    case 'cycle':
+      return invalidDependencies([problem]);
+  }
+}
+
+/** The planner's list of `problems`: a dependency a task lists twice is one problem. */
+function planProblems(problems: readonly DependencyProblem[]): string[] {
+  return [...new Set(problems.map(planProblem))];
 }
 
 /** The goal, with any background under its own heading. */
@@ -658,9 +674,9 @@ function repairPrompt(
  * writes the list as `<id>/plan` (schema `std.types.TaskList` with at most `maxTasks` tasks); the
  * IDs and dependencies are then checked in code: every ID unique, every dependency an ID in the
  * list, and no cycle. When a check fails, the problems are logged with `ctx.log` and the planner is
- * asked for one repair as `<id>/repair`, given the list and the problems. The waves are computed
- * with `std.data.topoWaves`, so `std.flow.waves` can run the tasks in dependency order (pass
- * {@link taskCall} to have an implementer do each one).
+ * asked for one repair as `<id>/repair`, given the list and the problems. The check also gives the
+ * waves, the same as `std.data.topoWaves` of the tasks, so `std.flow.waves` can run the tasks in
+ * dependency order (pass {@link taskCall} to have an implementer do each one).
  *
  * The default prompts (`std.text.brief`) ask for small, grounded tasks with observable acceptance
  * conditions and only the dependencies that are needed, so independent tasks can run in parallel.
@@ -698,17 +714,18 @@ export async function decompose(
           : custom.plan(goal, maxTasks, context),
       schema,
     });
-    const problems = planProblems(plan.tasks);
-    if (problems.length === 0) {
+    const planned = analyzeTasks(plan.tasks);
+    if (planned.ok) {
       return {
         tasks: plan.tasks,
-        waves: wavesOf(plan.tasks),
+        waves: planned.waves,
         repaired: false,
-        problems,
+        problems: [],
         failures: 0,
         status: 'complete',
       };
     }
+    const problems = planProblems(planned.problems);
     ctx.log(
       `${options.id}: the task list has ${String(problems.length)} problem(s); asking the planner for one repair.`,
       { problems },
@@ -721,15 +738,15 @@ export async function decompose(
           : custom.repair(plan.tasks, problems),
       schema,
     });
-    const remaining = planProblems(repaired.tasks);
-    if (remaining.length > 0) {
+    const replanned = analyzeTasks(repaired.tasks);
+    if (!replanned.ok) {
       throw new Error(
-        `decompose ${options.id}: the repaired task list is still invalid: ${remaining.join(' ')}`,
+        `decompose ${options.id}: the repaired task list is still invalid: ${planProblems(replanned.problems).join(' ')}`,
       );
     }
     return {
       tasks: repaired.tasks,
-      waves: wavesOf(repaired.tasks),
+      waves: replanned.waves,
       repaired: true,
       problems,
       failures: 0,
