@@ -454,9 +454,13 @@ describe('failureNextCommands', () => {
   const reruns = 'Fork a new run that reruns it and reuses the other matching steps.';
   const remaps = 'Fork a new run that runs the map again and reuses matching completed steps.';
   const reuses = 'Fork a new run under the current code, reusing matching completed steps.';
+  const revisits =
+    '--accept-code-change still requires the body to revisit every completed step, settled map and child frame';
   it.for<{
     name: string;
     change: StepIdentityChangedError | ReplaySkippedError | SettledMapChangedError;
+    /** The refusal message, up to the sentence every divergence shares. */
+    refused: string;
     why: string;
     invalidate: string;
     divergent: JsonValue;
@@ -468,6 +472,8 @@ describe('failureNextCommands', () => {
         components: ['prompt', 'schema'],
         status: 'completed',
       }),
+      refused:
+        'Step review: prompt, schema changed on a completed step. --accept-code-change never reuses a changed completed step',
       why: `Step review: prompt, schema changed on a completed step. ${reruns}`,
       invalidate: 'review',
       divergent: [{ stepId: 'review', components: ['prompt', 'schema'] }],
@@ -479,6 +485,8 @@ describe('failureNextCommands', () => {
         components: ['callback'],
         status: 'settled-failed',
       }),
+      refused:
+        'Step review: callback changed on a settled-failed step. --accept-code-change never reuses a changed settled-failed step',
       why: `Step review: callback changed on a settled-failed step. ${reruns}`,
       invalidate: 'review',
       divergent: [{ stepId: 'review', components: ['callback'] }],
@@ -490,6 +498,8 @@ describe('failureNextCommands', () => {
         components: [],
         status: 'completed',
       }),
+      refused:
+        'Step review: identity changed on a completed step. --accept-code-change never reuses a changed completed step',
       why: `Step review: identity changed on a completed step. ${reruns}`,
       invalidate: 'review',
       divergent: [{ stepId: 'review', components: [] }],
@@ -501,6 +511,8 @@ describe('failureNextCommands', () => {
         components: ['items', 'keys'],
         legacy: false,
       }),
+      refused:
+        'Settled map round/reviews: items, keys changed after an item completed. --accept-code-change accepts only a mapper change',
       why: `Settled map round/reviews: items, keys changed after an item completed. ${remaps}`,
       invalidate: 'round/reviews',
       divergent: [{ stepId: 'round/reviews', components: ['items', 'keys'], map: true }],
@@ -512,6 +524,8 @@ describe('failureNextCommands', () => {
         components: [],
         legacy: true,
       }),
+      refused:
+        'Settled map round/reviews changed after an item completed; its journal predates per-component fingerprints, so the changed component is unknown. --accept-code-change accepts only a mapper change',
       why: `Settled map round/reviews changed after an item completed; its journal predates per-component fingerprints, so the changed component is unknown. ${remaps}`,
       invalidate: 'round/reviews',
       divergent: [{ stepId: 'round/reviews', components: [], map: true, legacy: true }],
@@ -519,6 +533,7 @@ describe('failureNextCommands', () => {
     {
       name: 'a skipped step',
       change: new ReplaySkippedError('skipped', { kind: 'steps', skipped: ['scan'] }),
+      refused: `The changed workflow skipped recorded steps (scan). ${revisits}`,
       why: `The changed workflow skipped recorded steps (scan). ${reuses}`,
       invalidate: 'scan',
       divergent: [{ stepId: 'scan', skipped: 'step' }],
@@ -530,6 +545,7 @@ describe('failureNextCommands', () => {
         skipped: ['scan', 'fallback', 'report'],
         healed: ['build'],
       }),
+      refused: `The changed workflow skipped recorded steps (scan, fallback, report) after healed steps (build). ${revisits}`,
       why: `The changed workflow skipped recorded steps (scan and 2 more). ${reuses}`,
       invalidate: 'scan',
       divergent: ['scan', 'fallback', 'report'].map((stepId) => ({ stepId, skipped: 'step' })),
@@ -537,6 +553,7 @@ describe('failureNextCommands', () => {
     {
       name: 'a skipped map',
       change: new ReplaySkippedError('skipped', { kind: 'maps', skipped: ['reviews'] }),
+      refused: `The changed workflow skipped settled maps (reviews). ${revisits}`,
       why: `The changed workflow skipped settled maps (reviews). ${reuses}`,
       invalidate: 'reviews',
       divergent: [{ stepId: 'reviews', skipped: 'map' }],
@@ -547,11 +564,12 @@ describe('failureNextCommands', () => {
         kind: 'child-frames',
         skipped: ['release', 'audit'],
       }),
+      refused: `The changed workflow skipped completed or settled child frames (release, audit). ${revisits}`,
       why: `The changed workflow skipped completed or settled child frames (release and 1 more). ${reuses}`,
       invalidate: 'release',
       divergent: ['release', 'audit'].map((stepId) => ({ stepId, skipped: 'child-frame' })),
     },
-  ])('explains the fork for $name', ({ change, why, invalidate, divergent }) => {
+  ])('explains the fork for $name', ({ change, refused, why, invalidate, divergent }) => {
     const argv = [
       ...prefix,
       'execute',
@@ -574,6 +592,9 @@ describe('failureNextCommands', () => {
     );
     expect(next).toEqual({ why, argv });
     expect(error.code).toBe('run.incompatible');
+    expect(error.message).toBe(
+      `${refused}, so this resume would record the change, clear the saved outcome and then fail; nothing was changed. Fork a new run instead: ${formatArgv(argv)}`,
+    );
     expect(error.details).toEqual({ divergent, next: [argv] });
     // A failure that kept only the details keeps the argv and claims no kind or status.
     expect(

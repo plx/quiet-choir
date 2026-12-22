@@ -19,7 +19,7 @@ import { ThresholdLogger } from '../src/application/execution.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
-import { readRun } from '../src/index.js';
+import { FileRunStore, readRun, type RunStore } from '../src/index.js';
 import { lockRun, writeRun } from '../src/workflow/runtime/store.js';
 import { workflowErrorDocument, workflowExitCodes } from '../src/cli/workflow-errors.js';
 import { harnessConfigDigest } from '../src/workflow/loader/harness-selection.js';
@@ -270,6 +270,13 @@ describe('source-aware loader recovery', { timeout: 60_000 }, () => {
         "await ctx.map('reviews', [0, 1], { concurrency: 2, onError: 'return' }, (item) => Promise.resolve(item * 2));",
       noun: 'settled maps (reviews)',
     },
+    {
+      kind: 'child-frame',
+      id: 'audit',
+      recorded:
+        "await ctx.workflow('audit', defineWorkflow({ name: 'audit', version: '1', input: z.null(), output: z.string(), run: () => Promise.resolve('a') }), null);",
+      noun: 'completed or settled child frames (audit)',
+    },
   ] as const)(
     'refuses an accepted resume whose edit skips a completed $kind, without changes and alike in a dry run',
     async ({ kind, id, recorded, noun }) => {
@@ -335,6 +342,110 @@ describe('source-aware loader recovery', { timeout: 60_000 }, () => {
       expect(await runFiles('source')).toEqual(bytes);
     },
   );
+
+  it('names a changed settled-failed step as settled-failed, without changes and alike in a dry run', async () => {
+    const settled = (message: string) =>
+      source(
+        undefined,
+        undefined,
+        `await ctx.step('probe', { input: null, schema: z.string(), onError: 'return', run: () => { throw new Error(${JSON.stringify(message)}); } });\nreturn value;`,
+      );
+    await writeFile(file, settled('one'));
+    expect(await execute('source')).toMatchObject({
+      ok: true,
+      run: { status: 'completed', steps: { probe: { status: 'settled-failed' } } },
+    });
+    await writeFile(file, settled('two'));
+    const bytes = await runFiles('source');
+    const refused = await execute('source', { resume: true, acceptCodeChange: true });
+    if (refused.ok) throw new Error(JSON.stringify(refused));
+    expect(refused).toMatchObject({
+      code: 'run.incompatible',
+      message: expect.stringContaining(
+        'Step probe: callback changed on a settled-failed step. --accept-code-change never reuses a changed settled-failed step',
+      ) as unknown,
+      details: { divergent: [{ stepId: 'probe', components: ['callback'] }] },
+    });
+    const argv = (refused.details as { next: string[][] }).next[0] ?? [];
+    expect(argv.slice(argv.indexOf('--invalidate'), argv.indexOf('--run-id'))).toEqual([
+      '--invalidate',
+      'probe',
+    ]);
+    expect(refused.next).toEqual([
+      {
+        why: 'Step probe: callback changed on a settled-failed step. Fork a new run that reruns it and reuses the other matching steps.',
+        argv,
+      },
+    ]);
+    const preview = await execute('source', { resume: true, acceptCodeChange: true, dryRun: true });
+    expect(preview).toMatchObject({ ok: false, code: refused.code, message: refused.message });
+    expect(preview.ok ? null : preview.details).toEqual(refused.details);
+    expect(preview).not.toHaveProperty('next');
+    expect(await runFiles('source')).toEqual(bytes);
+  });
+
+  it('offers the saved suspension instead of the fork when an interrupt outranks the refusal', async () => {
+    const asking = (callback: string) =>
+      source(
+        callback,
+        undefined,
+        "await ctx.ask('approve', { prompt: 'Approve?', schema: z.boolean() });\nreturn value;",
+      );
+    await writeFile(file, asking('() => "one"'));
+    expect(await execute('source')).toMatchObject({ ok: true, run: { status: 'suspended' } });
+    await writeFile(file, asking('() => "two"'));
+    const bytes = await runFiles('source');
+    // The signal arrives after the preflight has refused, while the runner releases its ownership.
+    const interrupt = new AbortController();
+    const files = new FileRunStore(stateDir);
+    const store: RunStore = {
+      stateDir: files.stateDir,
+      read: (id) => files.read(id),
+      list: () => files.list(),
+      open: async (id, options) => {
+        const owned = await files.open(id, options);
+        const release = owned.release.bind(owned);
+        return Object.assign(owned, {
+          release: async () => {
+            await release();
+            interrupt.abort(new Error('SIGTERM'));
+          },
+        });
+      },
+    };
+    const interrupted = await new WorkflowExecutor({
+      logger: new ThresholdLogger('silent', () => undefined),
+      typecheckCache,
+      store,
+      signal: interrupt.signal,
+    }).execute({
+      kind: 'workflow.execute',
+      typecheck: plan(),
+      runId: 'source',
+      stateDir,
+      cwd: root,
+      resume: true,
+      acceptCodeChange: true,
+    });
+    if (interrupted.ok) throw new Error(JSON.stringify(interrupted));
+    expect(interrupted.code).toBe('workflow.interrupted');
+    // The refusal did happen: without the interrupt this failure would offer its fork.
+    expect(interrupted.message).toContain('callback changed on a completed step');
+    expect(interrupted.next).toEqual([
+      {
+        why: 'Answer approve: substitute <ANSWER_JSON>.',
+        argv: [
+          ...['quiet-choir', 'workflow', 'answer', 'source', 'approve'],
+          ...['--state-dir', stateDir, '--json', '<ANSWER_JSON>'],
+        ],
+      },
+      {
+        why: 'Resume once its waits are answered or due; an unanswered wait suspends it again.',
+        argv: ['quiet-choir', 'workflow', 'resume', 'source', '--state-dir', stateDir],
+      },
+    ]);
+    expect(await runFiles('source')).toEqual(bytes);
+  });
 
   it('refuses an accepted resume whose body catches the changed completed step and falls back (#502)', async () => {
     const caught = (callback: string) =>
