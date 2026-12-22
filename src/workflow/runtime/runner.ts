@@ -136,7 +136,6 @@ import {
   RunInterruptedError,
   RunRefusedError,
   StepIdentityChangedError,
-  WorkflowInputError,
   WorkflowRunError,
 } from './run-errors.js';
 import { missingRunError, unreadableRunError } from './read-required-run.js';
@@ -234,7 +233,8 @@ import {
   type MapItemScope,
   type ReplayInput,
 } from './replay-decision.js';
-import { canonicalInput, digest, jsonValue } from './json.js';
+import { digest, jsonValue } from './json.js';
+import { forkInputError, prepareInput } from './prepare-input.js';
 import { recordWarnings } from './record-warnings.js';
 import { summarizeDecisionStep, type DecisionStepSummary } from './decision-summary.js';
 import type {
@@ -533,7 +533,11 @@ export interface RunOptions extends WorkflowCodeOptions {
   readonly stateDir?: string;
   /** Workflow working directory; defaults to process.cwd(). */
   readonly cwd?: string;
-  /** Untrusted input, validated by the workflow schema. Resume uses saved input when omitted. */
+  /**
+   * Untrusted input, parsed once by the workflow schema. When omitted, a resume restores its saved
+   * input and a fork its source's; both are refused if the current schema rejects that value or
+   * parses it to a different one, and the original input must then be supplied again.
+   */
   readonly input?: unknown;
   /** Resume an existing run; new execution refuses to overwrite an existing run. */
   readonly resume?: boolean;
@@ -1055,31 +1059,14 @@ export async function runWorkflow<
         configRefusal.message,
         configRefusal.details,
       );
-    function parseInput(raw: unknown): TInput {
-      try {
-        return definition.input.parse(raw);
-      } catch (cause) {
-        if (!(cause instanceof z.ZodError)) throw cause;
-        let details: JsonValue;
-        try {
-          details = jsonValue(cause.issues);
-        } catch {
-          details = cause.issues.map((issue) => ({
-            code: issue.code,
-            message: issue.message,
-            path: issue.path.map((part) => (typeof part === 'symbol' ? String(part) : part)),
-          }));
-        }
-        throw new WorkflowInputError(details, cause);
-      }
-    }
-    // A supplied input is parsed from its canonical (key-sorted) copy, as a resume without input
-    // parses the saved copy, so record keys reach the body in the same order on both runs.
-    const suppliedInput =
-      options.input === undefined ? undefined : parseInput(canonicalInput(options.input));
+    // Parsed once, here: the run gates, the body, the saved record and a fork's differences all use
+    // this result. A resume restores its own saved input when the caller omits it, a fork its
+    // source's (ADR 0017).
+    const input = prepareInput(definition.input, options.input, existing ?? forkSource);
+    if (!input.ok && input.origin === 'supplied' && input.reason === 'invalid') throw input.error;
     let compatibility: ResumeCheck | undefined;
     if (existing) {
-      compatibility = compareResume(definition, options, cwd, existing);
+      compatibility = compareResume(definition, options, cwd, existing, input);
       if (!compatibility.compatible)
         throw new RunRefusedError(
           compatibility.changed.length === 1 && compatibility.changed[0] === 'input'
@@ -1090,6 +1077,11 @@ export async function runWorkflow<
           jsonValue(compatibility),
         );
     }
+    // A compatible resume has its input, so only a fresh run or a fork can still be without one.
+    if (!input.ok)
+      throw input.origin === 'restored' && fork && forkStateDir
+        ? forkInputError(options.runId, { runId: fork.runId, stateDir: forkStateDir }, input)
+        : input.error;
     const allowModelOverride =
       options.allowModelOverride ??
       (options.policyReset ? false : (existing?.allowModelOverride ?? false));
@@ -1162,15 +1154,6 @@ export async function runWorkflow<
       }
     }
     const matchedPolicy = new Set<number>();
-    const input =
-      options.input === undefined
-        ? parseInput(existing ? existing.input : forkSource?.input)
-        : (suppliedInput as TInput);
-    const savedInput = jsonValue(input, 'Workflow input');
-    // The body gets a noncanonical JSON copy of the once-parsed input: schema field order (record
-    // keys sorted, as parsed above) without undefined members, and no second pass through
-    // non-idempotent schema overwrites.
-    const bodyInput = jsonValue(input, 'Workflow input', { canonical: false }) as TInput;
     const legacyReplay = existing?.formatVersion === 1;
     const migrating = existing !== undefined && existing.formatVersion !== 7;
     const engine = recordedEngine();
@@ -1424,7 +1407,7 @@ export async function runWorkflow<
       id: options.runId,
       workflow: { name: definition.name, version: definition.version, ...snapshot },
       cwd,
-      input: savedInput,
+      input: input.saved,
       output: null,
       status: 'running',
       error: null,
@@ -1493,7 +1476,7 @@ export async function runWorkflow<
         fingerprint: forkSource.workflow.fingerprint,
         reuse: fork.reuse ?? 'prefix',
         invalidate: [...(fork.invalidate ?? [])],
-        differences: [...compareResume(definition, { ...options, input }, cwd, forkSource).changed],
+        differences: [...compareResume(definition, options, cwd, forkSource, input).changed],
         at: now,
         cursor: 0,
         reuseClosed: false,
@@ -4206,7 +4189,7 @@ export async function runWorkflow<
         observations.run(() =>
           definition.run(
             context as unknown as WorkflowContext<WorkflowHarnesses<H>, TStrict, TChildren>,
-            bodyInput,
+            input.body,
           ),
         ),
       );

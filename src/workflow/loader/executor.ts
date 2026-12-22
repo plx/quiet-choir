@@ -43,7 +43,7 @@ import { checkWorktreeKeep, checkWorktreeRoot } from '../runtime/worktree-policy
 import { FixtureHarness } from '../../harnesses/fixture.js';
 import { FixtureProcessRunner } from '../../harnesses/fixture-exec.js';
 import { RehearsalHarness, rehearsalState } from './rehearsal.js';
-import { divergenceRefusal, isDivergenceRefusal } from './code-change-preflight.js';
+import { divergenceRefusal } from './code-change-preflight.js';
 import { isAcceptedReplayRefusal } from '../runtime/accepted-replay-preflight.js';
 import { jsonValue } from '../runtime/json.js';
 import {
@@ -117,6 +117,7 @@ import {
 } from '../runtime/inbox.js';
 import { selectPendingRows } from './pending-listing.js';
 import { canonicalCwd, compareResume, workflowSnapshot } from '../runtime/compatibility.js';
+import { prepareInput, savedInputUnrestorable } from '../runtime/prepare-input.js';
 import type {
   ExecuteWorkflowPlan,
   ExportFixturesPlan,
@@ -308,26 +309,31 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
 
   public async execute(plan: WorkflowExecutorPlan): Promise<WorkflowCommandResult> {
     const result = await this.#execute(plan);
-    // Nested executions (resume, answer --resume, execution by name) may already carry theirs.
-    if (result.ok || result.next !== undefined) return result;
-    const next = failureNextCommands({
-      code: result.code,
-      details: result.details,
-      run: result.run,
-      runId: result.runId,
-      stateDir: result.stateDir,
-      launcher: this.#options.commandLauncher,
-      // An rm or prune dry run previews a removal, not a workflow: its refusals keep their
-      // follow-ups.
-      rehearsal:
-        result.rehearsal !== undefined ||
-        (plan.kind !== 'workflow.rm' &&
-          plan.kind !== 'workflow.prune' &&
-          'dryRun' in plan &&
-          plan.dryRun),
-    });
+    if (result.ok) return result;
+    const { next: early, ...failure } = result;
+    // An rm or prune dry run previews a removal, not a workflow: its refusals keep their follow-ups.
+    const rehearsal =
+      result.rehearsal !== undefined ||
+      (plan.kind !== 'workflow.rm' &&
+        plan.kind !== 'workflow.prune' &&
+        'dryRun' in plan &&
+        plan.dryRun);
+    // A divergence refusal and a nested execution (resume, answer --resume, execution by name) may
+    // already carry their entries. A rehearsal drops them: failureNextCommands gives it none.
+    const next =
+      early !== undefined && !rehearsal
+        ? early
+        : failureNextCommands({
+            code: result.code,
+            details: result.details,
+            run: result.run,
+            runId: result.runId,
+            stateDir: result.stateDir,
+            launcher: this.#options.commandLauncher,
+            rehearsal,
+          });
     // Absent means none; the CLI document always renders an array.
-    return next.length ? { ...result, next } : result;
+    return next.length ? { ...failure, next } : failure;
   }
 
   async #execute(plan: WorkflowExecutorPlan): Promise<WorkflowCommandResult> {
@@ -349,6 +355,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
     // turns its interruption into a cancellation (ADR 0039).
     let cancellable: CancellableRunSignal | undefined;
     let runSignal = this.#options.signal;
+    // Whether the fork command of a refused accepted resume must carry --input (ADR 0017).
+    let inputRequired = false;
     /**
      * Stop before the runtime on an abort. A honoured cancel request continues instead: the runtime
      * then saves `cancelled` before the workflow body starts, which covers tick's claim window.
@@ -1072,6 +1080,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           },
           await canonicalCwd(plan.cwd),
           run,
+          // The command takes no --input, so it checks a resume that omits it.
+          prepareInput(definition.input, undefined, run),
         );
         if (!check.compatible)
           return workflowFailure('run.incompatible', check.message, {
@@ -1145,6 +1155,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         )),
         policy: policy ?? null,
       };
+      if (saved && plan.acceptCodeChange && plan.input !== undefined)
+        inputRequired = savedInputUnrestorable(definition.input, saved);
       if (plan.resume && plan.acceptCodeChange && !plan.dryRun)
         // runWorkflow replays an accepted change on a disposable copy before it changes the run.
         this.#options.logger.log(
@@ -1284,7 +1296,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
               ? thrown
               : undefined
           : undefined;
-      const error =
+      const refusal =
         divergence && plan.kind === 'workflow.execute'
           ? divergenceRefusal(
               divergence,
@@ -1295,16 +1307,19 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
                     entrypoint: await realpath(plan.typecheck.entrypoint).catch(
                       () => plan.typecheck.entrypoint,
                     ),
+                    inputRequired,
                   }
                 : {
                     runId: plan.runId,
                     stateDir: resolveStateDir({ stateDir: plan.stateDir }),
                     entrypoint: packageSelection.root,
                     workflow: packageSelection.workflow,
+                    inputRequired,
                   },
               this.#options.commandLauncher,
             )
-          : thrown;
+          : undefined;
+      const error = refusal?.error ?? thrown;
       // A bounded watch reports what it observed: re-reading could attach a record created after
       // the deadline, or a newer status than the one the watch timed out on.
       const run =
@@ -1343,12 +1358,11 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
                     : stage;
       return workflowFailure(
         code,
-        // Only this invocation's saved failure carries its hint, never a dry-run, and a divergence
-        // refusal must not advertise the path it refused.
+        // Only this invocation's saved failure carries its hint, never a dry-run. A divergence
+        // refusal is not one, so it never advertises the path it refused.
         error instanceof WorkflowRunError &&
           error.run.recoveryHint &&
-          !('dryRun' in plan && plan.dryRun) &&
-          !isDivergenceRefusal(error)
+          !('dryRun' in plan && plan.dryRun)
           ? `${message} ${error.run.recoveryHint}`
           : message,
         {
@@ -1361,6 +1375,9 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
                 stack: thrown instanceof Error ? (thrown.stack ?? thrown.message) : String(thrown),
               }),
           stepId: error instanceof WorkflowRunError ? error.stepId : null,
+          // The typed divergence is known only here. An interrupt outranks the refusal's code, and
+          // then the saved run decides the entries.
+          ...(refusal?.error.code === code ? { next: [refusal.next] } : {}),
           details:
             code === 'workflow.failed' && error instanceof WorkflowRunError
               ? failureKind(rootCauseErrorKind(error.run))

@@ -59,6 +59,7 @@ import {
   settledMap,
   statusOf,
   type CallDefaults,
+  type PromptRecord,
 } from './pattern-kit.js';
 import { brief, bullets, promptText, section } from './text.js';
 import {
@@ -70,16 +71,6 @@ import {
   Refutation,
   type CheckStatus,
 } from './types.js';
-
-/**
- * A settled-map item that carries its key, the rendered prompt the mapper sends, and where the call
- * runs (see `placement`).
- */
-interface PromptRecord {
-  readonly key: string;
-  readonly prompt: string;
-  readonly placement?: JsonValue;
-}
 
 /**
  * The settled-map item of one blocker's skeptic panel: its key, one prompt per seat, and where the
@@ -194,7 +185,7 @@ export interface ChecklistResult {
   /** How many checker calls failed; the failures are saved, so a resume does not retry them. */
   readonly failures: number;
   /** `'complete'` when every checker call succeeded, else `'degraded'`. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /** The schema of a {@link ChecklistResult}, for a workflow `output` or a saved result. */
@@ -502,7 +493,7 @@ export interface GateResult {
   /** How many assessor and skeptic calls failed: `failed.length + failedVotes`. */
   readonly failures: number;
   /** `'complete'` when every assessor and seat answered, else `'degraded'`. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /** The schema of a {@link GateResult}, for a workflow `output` or a saved result. */
