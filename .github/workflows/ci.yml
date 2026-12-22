@@ -50,6 +50,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Reject import cycles in the build
+        run: npm run cycles:check
+
       - name: Check Workflow Lab comparisons
         run: npm run comparisons:check
 

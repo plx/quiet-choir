@@ -38,6 +38,7 @@ import { epicSnapshotRead } from '../src/integrations/github-epic-model.js';
 import { digest } from '../src/workflow/runtime/json.js';
 import { agentIdentity, type StepIdentity } from '../src/workflow/runtime/identity.js';
 import type { HarnessDeclaration } from '../src/workflow/runtime/harness-model.js';
+import { legacyAgentIdentity } from '../src/workflow/runtime/legacy-agent.js';
 import { claudeDefinition } from '../src/harnesses/builtins/definitions.js';
 
 // The golden fingerprints include the cwd digest, so the cwd is fixed and never a temp directory.
@@ -1027,6 +1028,47 @@ describe('merge effect identity', () => {
     expect(bare?.fingerprint).not.toBe(configured?.fingerprint);
     expect(bare?.fingerprint).not.toBe(plain?.fingerprint);
   });
+});
+
+describe('agent call identity components', () => {
+  // Captured on main before stepIdentity moved out of identity.ts (#826). Built-in calls at
+  // revision one keep the legacy components; a later revision and every registered harness hash the
+  // current ones. Both implementations share the component digest.
+  const noValue = '74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b';
+  const names = {
+    claude: '389432cbf83f3d1b64029a75864ec96f8fd06451b4c99d7b28385d395d480bfa',
+    codex: '08f6b585592467d20717e8abd8dd02b9fb430ba65eb4b745c373ce3001ef5dae',
+  };
+  const request = { cwd, outputSchema: null, options: { prompt: 'x' } };
+
+  it.each(['claude', 'codex'] as const)(
+    'pins the legacy and the current components of a default %s call',
+    (harness) => {
+      const legacy = legacyAgentIdentity({ harness, ...request }, null);
+      pinned(`${harness} defaults, legacy`, legacy, {
+        kind: names[harness],
+        'option.isolation': 'cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03',
+        prompt: 'ba2df4903a2c14e86dc3bcca58911b44ac1d2514b7227bf6eb08cfb978f55a1b',
+        model: noValue,
+        reasoningEffort: noValue,
+        onError: sharedComponents.onError,
+        cwd: sharedComponents.cwd,
+        schema: noValue,
+      });
+      expect(agentIdentity({ harness, ...request }, null)).toEqual(legacy);
+      expect(agentIdentity({ harness, revision: 1, ...request }, null)).toEqual(legacy);
+
+      const current = agentIdentity({ harness, revision: 2, ...request }, null);
+      pinned(`${harness} defaults, revision 2`, current, {
+        kind: '7649b444a37e5ea51af536af65bdde29d549803a064bdd0707db6a00c9285673',
+        harness: names[harness],
+        revision: 'd4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35',
+        options: 'b2c6fa432c7431184bb3a2e6a832348f92d09418f9dafb8f08bca2d429282ce2',
+        cwd: legacy['cwd'],
+        schema: legacy['schema'],
+      });
+    },
+  );
 });
 
 describe('idle deadline identity', () => {

@@ -92,6 +92,10 @@ uses stay allowed. `test/import-boundaries.test.ts` lints forbidden and permitte
 boundary and of the `src/std/` one, and fails when a later ESLint entry replaces a guard on a file
 the guard names.
 
+The modules the build emits form no static import cycle, so none runs before what it imports.
+`npm run cycles:check` reads `dist/` after the build and fails on any cycle of evaluated imports and
+re-exports; type-only imports, which the compiler erases, may still point both ways.
+
 Record consequential design choices as short architecture decision records under `docs/decisions/`.
 
 ## Workflow execution
