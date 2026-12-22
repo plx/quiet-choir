@@ -13,6 +13,7 @@ import {
   runWorkflow,
   stepId,
   z,
+  type Agent,
   type HarnessRequest,
   type WorkflowContext,
   type WorkflowDefinition,
@@ -624,6 +625,163 @@ describe('decompose', () => {
       'decompose plan: the repaired task list is still invalid: Invalid dependencies: cycle "T1" -> "T2" -> "T1".',
     );
     expect(harness.prompt('plan/repair')).toContain('- Invalid dependencies: cycle "T1" -> "T1".');
+  });
+
+  it.each([
+    [
+      'a repeated ID once, in the order the IDs first repeat',
+      [task('T1'), task('T2'), task('T2'), task('T1'), task('T2')],
+      [
+        'The task ID "T2" is used by more than one task.',
+        'The task ID "T1" is used by more than one task.',
+      ],
+    ],
+    [
+      'repeated IDs before missing dependencies, each of those once per task ID',
+      [task('T3', ['T9', 'T1', 'T9']), task('T1', ['T9', 'T8']), task('T1', ['T8'])],
+      [
+        'The task ID "T1" is used by more than one task.',
+        'Task "T3" depends on "T9", which is not in the list.',
+        'Task "T1" depends on "T9", which is not in the list.',
+        'Task "T1" depends on "T8", which is not in the list.',
+      ],
+    ],
+    [
+      'no cycle beside another problem',
+      [task('T1', ['T1']), task('T2', ['T9'])],
+      ['Task "T2" depends on "T9", which is not in the list.'],
+    ],
+    [
+      'a cycle, following repeated edges once',
+      [task('T1'), task('T2', ['T3', 'T3']), task('T3', ['T1', 'T4']), task('T4', ['T2'])],
+      ['Invalid dependencies: cycle "T2" -> "T3" -> "T4" -> "T2".'],
+    ],
+    [
+      'a self-dependency',
+      [task('T1'), task('T2', ['T1', 'T2'])],
+      ['Invalid dependencies: cycle "T2" -> "T2".'],
+    ],
+  ])(
+    'asks for one repair of %s, and throws when the repair keeps it',
+    async (_name, tasks, found) => {
+      const harness = planner({ plan: tasks, repair: tasks });
+      const definition = plan();
+      let thrown: unknown;
+      const result = await run(
+        workflow('decompose', async (ctx) => {
+          await definition.run(ctx, null).catch((error: unknown) => {
+            thrown = error;
+          });
+          return null;
+        }),
+        harness,
+      );
+      expect(Object.getPrototypeOf(thrown)).toBe(Error.prototype);
+      expect(thrown).toHaveProperty(
+        'message',
+        `decompose plan: the repaired task list is still invalid: ${found.join(' ')}`,
+      );
+      expect(logs(result)).toEqual([
+        [
+          `plan: the task list has ${String(found.length)} problem(s); asking the planner for one repair.`,
+          { problems: found },
+        ],
+      ]);
+      expect(harness.ids()).toEqual(['plan/plan', 'plan/repair']);
+      // The whole prompt: it is part of the repair step's identity.
+      expect(harness.prompt('plan/repair')).toBe(
+        [
+          'Repair the task list below: fix every listed problem with its task IDs and dependencies, and change as little else as possible.',
+          '## Context',
+          '### Goal',
+          'Add a --json flag to the export command.',
+          '### Task list',
+          `\`\`\`json\n${JSON.stringify({ tasks }, null, 2)}\n\`\`\``,
+          '### Problems',
+          found.map((problem) => `- ${problem}`).join('\n'),
+          '## Guidance',
+          '- Keep every task ID unique.\n- List in dependsOn only IDs of tasks in the list, and leave no dependency cycle.\n- Keep the tasks that have no problem as they are.',
+          '## Output',
+          'The complete repaired task list, including the tasks you did not change.',
+        ].join('\n\n'),
+      );
+    },
+  );
+
+  it('accepts independent tasks and repeated edges, in list order within a wave', async () => {
+    const tasks = [task('T4', ['T2', 'T2']), task('T3'), task('T2'), task('T1', ['T3', 'T2'])];
+    const harness = planner({ plan: tasks });
+    const result = await run(plan(), harness);
+    expect(result.output).toMatchObject({
+      waves: [
+        [tasks[1], tasks[2]],
+        [tasks[0], tasks[3]],
+      ],
+      repaired: false,
+      problems: [],
+    });
+    expect(harness.ids()).toEqual(['plan/plan']);
+
+    // The schema refuses an empty list, so it is a failed planner call and not one to repair.
+    const empty = planner({ plan: [] });
+    await expect(run(plan(), empty, 'empty')).rejects.toThrow('plan/plan');
+    expect(empty.ids()).toEqual(['plan/plan']);
+  });
+
+  it('reads the dependencies of each submitted list once', async () => {
+    /** `agent`, with the `dependsOn` reads of every task it returns counted in `reads`, by call. */
+    const counting = (agent: Agent, reads: Record<string, number[]>): Agent => {
+      const value = async (
+        id: string,
+        options: { readonly prompt: string; readonly schema: z.ZodType<types.TaskList> },
+      ) => {
+        const list = await agent.value(id, options);
+        const counts = list.tasks.map(() => 0);
+        reads[id] = counts;
+        for (const [index, { dependsOn }] of list.tasks.entries()) {
+          Object.defineProperty(list.tasks[index], 'dependsOn', {
+            enumerable: true,
+            get() {
+              counts[index] = (counts[index] ?? 0) + 1;
+              return dependsOn;
+            },
+          });
+        }
+        return list;
+      };
+      return { ...agent, value: value as Agent['value'] };
+    };
+    const decomposed = (lists: Readonly<Record<string, readonly types.Task[]>>, runId: string) =>
+      run(
+        workflow('decompose', async (ctx) => {
+          const reads: Record<string, number[]> = {};
+          const decomposition = await aggregate
+            .decompose(ctx, {
+              id: 'plan',
+              team: { planner: counting(ctx.claude.bind({}), reads) },
+              goal: 'Add a --json flag to the export command.',
+              // The default repair prompt shows each task, which reads its dependencies again.
+              prompts: { repair: (_tasks, problems) => problems.join(' ') },
+            })
+            // A repair that is still invalid is refused; its reads count too.
+            .catch(() => null);
+          const waves = decomposition?.waves.map((wave) => wave.map((item) => item.id)) ?? null;
+          return { reads, waves };
+        }),
+        planner(lists),
+        runId,
+      );
+    const valid = [task('T1'), task('T2', ['T1'])];
+    const cyclic = [task('T1', ['T2']), task('T2', ['T1'])];
+    const planned = await decomposed({ plan: valid }, 'planned');
+    const repaired = await decomposed({ plan: cyclic, repair: valid }, 'repaired');
+    const refused = await decomposed({ plan: cyclic, repair: cyclic }, 'refused');
+    const waves = [['T1'], ['T2']];
+    expect([planned.output, repaired.output, refused.output]).toEqual([
+      { reads: { plan: [1, 1] }, waves },
+      { reads: { plan: [1, 1], repair: [1, 1] }, waves },
+      { reads: { plan: [1, 1], repair: [1, 1] }, waves: null },
+    ]);
   });
 
   it('replaces both default prompts and validates maxTasks before any effect', async () => {
