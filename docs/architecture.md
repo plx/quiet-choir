@@ -94,7 +94,7 @@ the guard names.
 
 The modules the build emits form no static import cycle, so none runs before what it imports.
 `npm run cycles:check` reads `dist/` after the build and fails on any cycle of evaluated imports and
-re-exports; type-only imports, which the compiler erases, may still point both ways.
+re-exports; `import type` statements, which the compiler erases, may still point both ways.
 
 Record consequential design choices as short architecture decision records under `docs/decisions/`.
 

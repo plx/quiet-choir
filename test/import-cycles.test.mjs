@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -53,7 +53,7 @@ describe('static import cycles', () => {
         ],
       ],
     });
-    // The same text is acyclic when './a.js' is the importer's own sibling.
+    // './a.js' in nested/ names the importer's own sibling, not the root a.js, so this is acyclic.
     assert.deepEqual(
       cycles({ ...files, 'nested/c.js': "export * from './a.js';\n", 'nested/a.js': '' }),
       [],
@@ -68,15 +68,14 @@ describe('static import cycles', () => {
   });
 
   it('accepts a diamond', () => {
-    assert.deepEqual(
-      cycles({
-        'top.js': "import './left.js';\nimport './right.js';\n",
-        'left.js': "import './shared.js';\n",
-        'right.js': "export * from './shared.js';\n",
-        'shared.js': '',
-      }),
-      [],
-    );
+    const directory = build({
+      'top.js': "import './left.js';\nimport './right.js';\n",
+      'left.js': "import './shared.js';\n",
+      'right.js': "export * from './shared.js';\n",
+      'shared.js': '',
+    });
+    // The import count proves that both sides, the `export *` one included, reach shared.js.
+    assert.deepEqual(checkImportCycles(directory), { modules: 4, imports: 4, cycles: [] });
   });
 
   it('lists every separate cycle, and not the modules that only lead to one', () => {
@@ -91,6 +90,20 @@ describe('static import cycles', () => {
       [
         ['a.js', 'b.js'],
         ['c.js', 'd.js'],
+      ],
+    );
+  });
+
+  it('lists both cycles that share a module', () => {
+    assert.deepEqual(
+      cycles({
+        'a.js': "import './hub.js';\n",
+        'hub.js': "import './a.js';\nimport './z.js';\n",
+        'z.js': "import './hub.js';\n",
+      }),
+      [
+        ['a.js', 'hub.js'],
+        ['z.js', 'hub.js'],
       ],
     );
   });
@@ -159,10 +172,9 @@ describe('a type-only back edge', () => {
 });
 
 describe('the gate', () => {
-  const run = (directory, checkout = repository) =>
-    spawnSync(process.execPath, [join(checkout, 'scripts/check-import-cycles.mjs'), directory], {
-      encoding: 'utf8',
-    });
+  const script = 'scripts/check-import-cycles.mjs';
+  const run = (directories, checkout = repository) =>
+    spawnSync(process.execPath, [join(checkout, script), ...directories], { encoding: 'utf8' });
 
   it('fails with the source modules and the emitted lines of each import', () => {
     const directory = build({
@@ -175,13 +187,13 @@ describe('the gate', () => {
       '  src/area/b.ts imports src/area/a.ts (dist/area/b.js:2)',
     ].join('\n');
     assert.deepEqual(checkImportCycles(directory).cycles.map(describeCycle), [report]);
-    const { status, stderr } = run(directory);
+    const { status, stderr } = run([directory]);
     assert.equal(status, 1);
     assert.ok(stderr.startsWith(`${report}\nImport cycle check failed: 1 cycle(s).`), stderr);
   });
 
   it('passes an acyclic build and says how much it read', () => {
-    const { status, stdout } = run(build({ 'a.js': "import './b.js';\n", 'b.js': '' }));
+    const { status, stdout } = run([build({ 'a.js': "import './b.js';\n", 'b.js': '' })]);
     assert.equal(status, 0);
     assert.equal(stdout, 'Import cycle check passed: 2 modules, 1 static imports, no cycle.\n');
   });
@@ -189,7 +201,7 @@ describe('the gate', () => {
   it('still checks when it is started through a symlinked checkout', () => {
     const checkout = join(build({}), 'checkout');
     symlinkSync(repository, checkout, 'dir');
-    assert.equal(run(build({ 'self.js': "import './self.js';\n" }), checkout).status, 1);
+    assert.equal(run([build({ 'self.js': "import './self.js';\n" })], checkout).status, 1);
   });
 
   it('fails instead of passing on a build it cannot see', () => {
@@ -198,10 +210,47 @@ describe('the gate', () => {
       [build({ 'only.d.ts': '' }), /No \.js modules in /u],
       [build({ 'a.js': "import './gone.js';\n" }), /a\.js:1: .*'\.\/gone\.js'/u],
     ]) {
-      const { status, stderr } = run(directory);
+      const { status, stderr } = run([directory]);
       assert.equal(status, 1);
       assert.match(stderr, problem);
       assert.match(stderr, /npm run build/u);
+    }
+  });
+
+  it('checks dist/ by default, and only when it is the build of the current src/', () => {
+    const text = "import './b.js';\n";
+    const map = (source) => JSON.stringify({ version: 3, sourcesContent: [source] });
+    const current = {
+      'src/a.ts': text,
+      'src/b.ts': '',
+      'src/ambient.d.ts': '',
+      'dist/a.js': text,
+      'dist/a.js.map': map(text),
+      'dist/b.js': '',
+      'dist/b.js.map': map(''),
+    };
+    /** Run the gate, without DIR, in a checkout that holds these files. */
+    const runIn = (files) => {
+      const checkout = build({ ...files, [script]: readFileSync(join(repository, script)) });
+      symlinkSync(join(repository, 'node_modules'), join(checkout, 'node_modules'), 'dir');
+      return run([], checkout);
+    };
+    const { status, stdout } = runIn(current);
+    assert.equal(status, 0);
+    assert.match(stdout, /passed: 2 modules, 1 static imports/u);
+
+    for (const [change, problem] of [
+      // The edit that closes a cycle after the build is the one a stale dist/ would hide.
+      [{ 'src/b.ts': "import './a.js';\n" }, 'dist/b.js was not built from the current src/b.ts'],
+      [{ 'src/new.ts': '' }, 'src/new.ts has no module dist/new.js'],
+      [{ 'dist/area/old.js': '' }, 'dist/area/old.js has no source src/area/old.ts'],
+    ]) {
+      const { status, stderr } = runIn({ ...current, ...change });
+      assert.equal(status, 1);
+      assert.equal(
+        stderr,
+        `Import cycle check failed: ${problem}. Run it on a clean build (npm run build).\n`,
+      );
     }
   });
 });

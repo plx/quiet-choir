@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-// Import cycle gate for the built package (#826): no module may reach itself through static imports.
+// Import cycle gate for the built package (#826): no module may reach itself by static imports.
 //
 //   node scripts/check-import-cycles.mjs [DIR]
 //
-// DIR is dist by default; run `npm run build` first. The check reads the emitted JavaScript, not
-// src/, so the compiler decides which type imports disappear and only the edges that Node.js
-// evaluates remain. Every static form is an edge: imports with or without names, and re-exports.
-// Package and node: specifiers, dynamic import(), declarations and source maps are not part of the
-// graph. It checks this repository only and has no exceptions; `workflow validate` and the
-// durability lint never run it on a workflow.
+// DIR is dist by default, which must then be the build of the current src/: run `npm run build`
+// first. A DIR given by name is checked as it is. The check reads the emitted JavaScript, not src/,
+// so the compiler decides which type imports disappear and only the edges that Node.js evaluates
+// remain. Every static form is an edge: imports with or without names, and re-exports. Package and
+// node: specifiers, dynamic import(), declarations and source maps are not part of the graph. It
+// checks this repository only and has no exceptions; `workflow validate` and the durability lint
+// never run it on a workflow.
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +45,28 @@ function importGraph(directory) {
     if (!graph.has(to))
       throw new Error(`${from}:${String(line)}: no .js module of the build is '${specifier}'`);
   return graph;
+}
+
+/**
+ * Throw unless the checkout's dist/ is the build of its current src/, because a stale or partial
+ * build can hide a cycle. Each source map records the text that its module was compiled from
+ * (inlineSources in tsconfig.build.json), so this compares contents, not timestamps.
+ */
+function assertCurrentBuild(checkout) {
+  const names = (directory, pattern) =>
+    readdirSync(join(checkout, directory), { recursive: true, encoding: 'utf8' })
+      .filter((file) => pattern.test(file))
+      .map((file) => file.replace(pattern, '').replaceAll('\\', '/'));
+  const sources = new Set(names('src', /(?<!\.d)\.ts$/u));
+  const modules = new Set(names('dist', /\.js$/u));
+  for (const name of modules)
+    if (!sources.has(name)) throw new Error(`dist/${name}.js has no source src/${name}.ts`);
+  for (const name of sources) {
+    if (!modules.has(name)) throw new Error(`src/${name}.ts has no module dist/${name}.js`);
+    const map = JSON.parse(readFileSync(join(checkout, `dist/${name}.js.map`), 'utf8'));
+    if (map.sourcesContent?.[0] !== readFileSync(join(checkout, `src/${name}.ts`), 'utf8'))
+      throw new Error(`dist/${name}.js was not built from the current src/${name}.ts`);
+  }
 }
 
 /** The shortest chain of imports that leads from `start` back to it, if any. */
@@ -99,9 +122,9 @@ if (
   realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 ) {
   try {
-    const { modules, imports, cycles } = checkImportCycles(
-      process.argv[2] ?? join(repository, 'dist'),
-    );
+    const directory = process.argv[2];
+    if (directory === undefined) assertCurrentBuild(repository);
+    const { modules, imports, cycles } = checkImportCycles(directory ?? join(repository, 'dist'));
     if (cycles.length > 0) {
       for (const cycle of cycles) console.error(describeCycle(cycle));
       console.error(
