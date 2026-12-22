@@ -13,19 +13,23 @@ export type WorkflowMetadataView<T extends WorkflowDescription> = Omit<
   readonly children: readonly WorkflowMetadataView<WorkflowDescription>[];
 };
 
+/** The harness projection both views share: every declared fact except the option JSON Schema. */
+function harnessViews(harnesses: WorkflowDescription['harnesses']): HarnessMetadataView[] {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Naming `options` is what omits it from the rest.
+  return harnesses.map(({ options, ...view }) => view);
+}
+
 /**
  * Print-time view of workflow metadata: drops each harness's option JSON Schema, at every depth of
- * the child tree, and keeps everything else. The input, and the registry cache it came from, is
- * not modified. @internal
+ * the child tree, and keeps everything else, in the input's field order. The input, and the
+ * registry cache it came from, is not modified. @internal
  */
 export function withoutHarnessOptions<T extends WorkflowDescription>(
   value: T,
 ): WorkflowMetadataView<T> {
   return {
     ...value,
-    harnesses: value.harnesses.map((harness) =>
-      Object.fromEntries(Object.entries(harness).filter(([key]) => key !== 'options')),
-    ) as HarnessMetadataView[],
+    harnesses: harnessViews(value.harnesses),
     children: value.children.map((child) => withoutHarnessOptions(child)),
   };
 }
@@ -92,25 +96,25 @@ export function compactCapabilityManifest(manifest: CapabilityManifest): Compact
 }
 
 /**
- * Print-time view for `validate --json` and `list-defs --json`: {@link withoutHarnessOptions}
- * plus {@link compactCapabilityManifest} at every depth, and the root `entrypoint` omitted when it equals `entrypoint`, the document's own copy. Child
- * nodes keep theirs. Nothing is modified in place. @internal
+ * Print-time view for `validate --json` and `list-defs --json`: at every depth of the child tree,
+ * no harness option JSON Schemas and a {@link compactCapabilityManifest}, in the input's field
+ * order. The root `entrypoint` is omitted when it equals `entrypoint`, the document's own copy;
+ * child nodes keep theirs. Nothing is modified in place. @internal
  */
 export function compactWorkflowMetadata(
   value: WorkflowDescription,
   entrypoint: string | null,
 ): CompactWorkflowMetadataView {
   const node = compactNode(value);
-  if (value.entrypoint !== entrypoint) return node;
-  return Object.fromEntries(
-    Object.entries(node).filter(([key]) => key !== 'entrypoint'),
-  ) as unknown as CompactWorkflowMetadataView;
+  const { entrypoint: own, ...withoutEntrypoint } = node;
+  return own === entrypoint ? withoutEntrypoint : node;
 }
 
+/** One node and, through its children, each descendant: every node is projected exactly once. */
 function compactNode(value: WorkflowDescription): CompactWorkflowMetadataView {
-  const base = withoutHarnessOptions(value);
   return {
-    ...base,
+    ...value,
+    harnesses: harnessViews(value.harnesses),
     capabilities: compactCapabilityManifest(value.capabilities),
     children: value.children.map((child) => compactNode(child)),
   };
