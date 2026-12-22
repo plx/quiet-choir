@@ -9,7 +9,12 @@
 import type { ErrorKind, ErrorMode } from './model.js';
 import { PromptError } from '../prompts/error.js';
 import { ConfigurationError } from './configuration-error.js';
-import { errorKind, isTransientErrorKind } from './step-error.js';
+import {
+  errorKind,
+  failureOrigin,
+  isTransientErrorKind,
+  type FailureOrigin,
+} from './step-error.js';
 
 /** Facts about one failed attempt, all gathered by the runner before classification. @internal */
 export interface AttemptFailureInput {
@@ -40,6 +45,11 @@ export interface AttemptFailure {
   readonly status: 'cancelled' | 'failed';
   /** The failure kind used for retry filtering: `'cancelled'` for a scope cancellation. */
   readonly errorKind: ErrorKind;
+  /**
+   * The origin recorded on the attempt for fixture export: `'other'` for a scope cancellation,
+   * whose recorded error is the cancellation. It decides nothing here.
+   */
+  readonly origin: FailureOrigin;
   /** The failure is this run's own storage failure or a configuration failure. */
   readonly infrastructure: boolean;
   /**
@@ -88,6 +98,7 @@ export function classifyAttemptFailure(input: AttemptFailureInput): AttemptFailu
     scoped,
     status: scoped ? 'cancelled' : 'failed',
     errorKind: kind,
+    origin: scoped ? 'other' : failureOrigin(cause),
     infrastructure,
     markFatal,
     fatal,

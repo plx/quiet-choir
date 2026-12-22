@@ -524,7 +524,22 @@ nested-only: `launch` gains the optional `package`, `{root, name, version}` with
 the `*.quiet-choir` directory a run was launched from ([packages](packages.md#records-and-resume));
 `launch.entrypoint` stays the selected workflow's module. Revision-20 records read and resume
 unchanged without it. A revision-20 build reads a revision-21 record and drops `package` from its
-view (its launch parse strips unknown keys), and refuses to rewrite it.
+view (its launch parse strips unknown keys), and refuses to rewrite it. Revision 22 (#831) is
+nested-only: an attempt in `steps[].attemptHistory` gains the optional `failureOrigin`, saved with
+its `errorKind` whenever it fails or is cancelled. It is `configuration` (a `ConfigurationError`,
+including a missing grant), `command-exit` (a command's exit code outside `okExitCodes`, or a
+signal), `command-no-json` (an `exec.json` accepted nonzero exit without JSON on stdout),
+`command-schema` (an `exec.json` stdout that did not parse after exit 0 or did not match its schema)
+or `other` for every other failure
+([ADR 0007](decisions/0007-durable-failure-outcomes.md#amendment-recorded-failure-origins-831)).
+Only `workflow fixtures` reads it ([rehearsal](rehearsal.md)); it is outside step identity, and
+retry, settlement, events, usage, replay, resume and fork reuse ignore it. It appears wherever a
+whole record is printed (`inspect --json`, a full run result), and in no summary or event. A fork
+copies a reused step's attempts as they are, and nothing backfills the field. Revision-21 records
+read, replay and resume unchanged, and export infers the origin of their attempts from the recorded
+message and stack as it did before, even beside newer attempts in one resumed or forked run. A
+revision-21 build reads a revision-22 record and drops the field from its view (its attempt parse
+strips unknown keys), and refuses to rewrite it.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

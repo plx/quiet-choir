@@ -2447,6 +2447,7 @@ export async function runWorkflow<
               step.errorStack = errorStack(error);
               attemptRecord.errorStack = step.errorStack;
               attemptRecord.errorKind = outcome.kind;
+              attemptRecord.failureOrigin = classification.origin;
               attemptRecord.status = classification.status;
               step.finishedAt = attemptRecord.finishedAt = new Date().toISOString();
               step.durationMs = attemptRecord.durationMs = Math.max(

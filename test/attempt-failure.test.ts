@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import {
   classifyAttemptFailure,
@@ -6,10 +7,25 @@ import {
   type AttemptFailureInput,
 } from '../src/workflow/runtime/attempt-failure.js';
 import { CheckpointError } from '../src/workflow/runtime/checkpoint.js';
-import { ConfigurationError } from '../src/workflow/runtime/configuration-error.js';
+import {
+  ConfigurationError,
+  GrantRequiredError,
+} from '../src/workflow/runtime/configuration-error.js';
+import { ExecError } from '../src/workflow/runtime/exec-error.js';
+import type {
+  ExecResult,
+  ProcessRunner,
+  ProcessRunRequest,
+} from '../src/workflow/runtime/exec-model.js';
+import { executeCommand } from '../src/workflow/runtime/exec.js';
+import type { HarnessInvocation } from '../src/workflow/runtime/model.js';
 import { CancelledError } from '../src/workflow/runtime/fan-out.js';
 import { PromptError } from '../src/workflow/prompts/error.js';
-import { stepError } from '../src/workflow/runtime/step-error.js';
+import {
+  failureOriginSchema,
+  stepError,
+  type FailureOrigin,
+} from '../src/workflow/runtime/step-error.js';
 
 // A second module instance, as `workflow execute` gives workflow and custom-adapter code (ADR 0028).
 vi.resetModules();
@@ -73,9 +89,79 @@ function abortError(): Error {
   return error;
 }
 
+const commandRequest: ProcessRunRequest = {
+  command: ['fixture-tool'],
+  cwd: '/',
+  env: {},
+  inheritEnv: true,
+  input: '',
+  timeoutMs: 1000,
+  maxOutputBytes: 1000,
+  capture: 'truncate',
+  schema: null,
+};
+const invocation: HarnessInvocation = {
+  signal: new AbortController().signal,
+  runId: 'run',
+  stepId: 'step',
+  attempt: 1,
+  trackProcess: () => Promise.resolve({ release: () => Promise.resolve() }),
+};
+
+/** The error `executeCommand` raises for what the process runner returns or throws. */
+function commandError(
+  outcome: Partial<ExecResult> | Error,
+  { structured = false, accepted = [0] as readonly number[] | 'any' } = {},
+): Promise<unknown> {
+  const runner: ProcessRunner = {
+    run: () =>
+      outcome instanceof Error
+        ? Promise.reject(outcome)
+        : Promise.resolve({
+            code: 0,
+            signal: null,
+            stdout: '',
+            stderr: '',
+            truncated: false,
+            durationMs: 0,
+            ...outcome,
+          }),
+  };
+  return executeCommand<unknown>(
+    runner,
+    commandRequest,
+    invocation,
+    accepted,
+    structured ? z.object({ n: z.number() }) : null,
+  ).then(
+    () => {
+      throw new Error('the command must fail');
+    },
+    (error: unknown) => error,
+  );
+}
+
+/** Another library's error class that shares only the name, so its stack starts with the same text. */
+class SdkError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = 'ConfigurationError';
+    Error.captureStackTrace(this, SdkError);
+  }
+}
+
+/** A user's own configuration error, whose name no text rule knows. */
+class TenantError extends ConfigurationError {
+  public constructor(message: string) {
+    super(message);
+    this.name = 'TenantError';
+  }
+}
+
 const retrying = {
   scoped: false,
   status: 'failed',
+  origin: 'other',
   infrastructure: false,
   markFatal: false,
   fatal: false,
@@ -88,6 +174,7 @@ const exhausted = { ...retrying, retry: false } as const;
 const fatalFailure = {
   scoped: false,
   status: 'failed',
+  origin: 'other',
   infrastructure: false,
   markFatal: false,
   fatal: true,
@@ -150,6 +237,7 @@ const rows: Row[] = [
     input: { cause: new ConfigurationError('bad config'), onError: 'return' },
     expected: {
       ...fatalFailure,
+      origin: 'configuration',
       infrastructure: true,
       markFatal: true,
       errorKind: 'unknown',
@@ -163,6 +251,7 @@ const rows: Row[] = [
     },
     expected: {
       ...fatalFailure,
+      origin: 'configuration',
       infrastructure: true,
       markFatal: true,
       errorKind: 'unknown',
@@ -350,5 +439,145 @@ describe('classifyAttemptFailure (ADR 0007)', () => {
     // The classified kind matches what the runner persists for the error it actually records.
     const recorded = result.scoped ? new CancelledError(null, full.cause, 'run') : full.cause;
     expect(result.errorKind).toBe(stepError(recorded, 1).kind);
+  });
+});
+
+describe('the recorded failure origin (#831)', () => {
+  const exit = { code: 4, stdout: 'out', stderr: 'err' };
+  const json = { structured: true };
+  // Causes paired with the kind each already had, which the origin never changes.
+  const origins: readonly [
+    string,
+    () => unknown,
+    { origin: FailureOrigin; errorKind: AttemptFailure['errorKind'] },
+  ][] = [
+    [
+      'a missing grant',
+      () => new GrantRequiredError('Fixer', 'write'),
+      { origin: 'configuration', errorKind: 'unknown' },
+    ],
+    [
+      'a ConfigurationError subclass with its own name',
+      () => new TenantError('no tenant'),
+      { origin: 'configuration', errorKind: 'unknown' },
+    ],
+    [
+      "another library's error named ConfigurationError",
+      () => new SdkError('socket closed'),
+      { origin: 'other', errorKind: 'unknown' },
+    ],
+    [
+      'an error that only wraps a ConfigurationError',
+      () => new Error('wrapped', { cause: new ConfigurationError('inner') }),
+      { origin: 'other', errorKind: 'unknown' },
+    ],
+    [
+      'a missing process runner',
+      () =>
+        executeCommand(undefined, commandRequest, invocation, [0], null).catch(
+          (error: unknown) => error,
+        ),
+      { origin: 'configuration', errorKind: 'unknown' },
+    ],
+    [
+      'a rejected exit code',
+      () => commandError(exit),
+      { origin: 'command-exit', errorKind: 'process' },
+    ],
+    [
+      'a rejected exit code that printed schema-valid JSON',
+      () => commandError({ code: 2, stdout: '{"n":1}' }, json),
+      { origin: 'command-exit', errorKind: 'process' },
+    ],
+    [
+      'a signal, whose export the signal guard refuses',
+      () => commandError({ code: null, signal: 'SIGKILL' }),
+      { origin: 'command-exit', errorKind: 'process' },
+    ],
+    [
+      'an accepted nonzero exit without JSON',
+      () => commandError({ code: 1 }, { ...json, accepted: 'any' }),
+      { origin: 'command-no-json', errorKind: 'process' },
+    ],
+    [
+      'exit 0 with stdout that is not JSON',
+      () => commandError({ stdout: 'not json' }, json),
+      { origin: 'command-schema', errorKind: 'schema' },
+    ],
+    [
+      'JSON that does not match the schema',
+      () => commandError({ stdout: '{"n":"x"}' }, json),
+      { origin: 'command-schema', errorKind: 'schema' },
+    ],
+    [
+      'JSON that does not match the schema after an accepted nonzero exit',
+      () => commandError({ code: 1, stdout: '{"n":"x"}' }, { ...json, accepted: [0, 1] }),
+      { origin: 'command-schema', errorKind: 'schema' },
+    ],
+    [
+      'truncated structured output',
+      () => commandError({ stdout: '{"n":1}', truncated: true }, json),
+      { origin: 'other', errorKind: 'output-limit' },
+    ],
+    [
+      'a spawn failure',
+      () => commandError(spawnFailure()),
+      { origin: 'other', errorKind: 'process' },
+    ],
+    [
+      "a runner's own ExecError with the text of a rejected exit",
+      () =>
+        commandError(
+          new ExecError('Command exited with 4.', 'process', {
+            ...exit,
+            signal: null,
+            truncated: false,
+            durationMs: 0,
+          }),
+        ),
+      { origin: 'other', errorKind: 'process' },
+    ],
+    [
+      "a step callback's own schema failure",
+      () => z.string().safeParse(1).error,
+      { origin: 'other', errorKind: 'schema' },
+    ],
+    [
+      'a thrown value that is not an error',
+      () => 'nope',
+      { origin: 'other', errorKind: 'unknown' },
+    ],
+  ];
+
+  it.each(origins)('%s', async (_name, raise, expected) => {
+    const cause = await raise();
+    expect(classifyAttemptFailure({ ...defaults, cause })).toMatchObject(expected);
+    // Rewording the error, its name and its stack changes nothing.
+    if (cause instanceof Error) {
+      cause.message = 'ConfigurationError: Command exited with 9.';
+      cause.name = 'ConfigurationError';
+      cause.stack = 'GrantRequiredError: reworded';
+      expect(classifyAttemptFailure({ ...defaults, cause }).origin).toBe(expected.origin);
+    }
+    // The recorded error of a scope cancellation is the cancellation, whatever it interrupted.
+    expect(classifyAttemptFailure({ ...defaults, cause, aborted: true })).toMatchObject({
+      status: 'cancelled',
+      origin: 'other',
+    });
+  });
+
+  it('leaves nothing on the public ExecError', async () => {
+    const error = await commandError(exit);
+    expect(error).toBeInstanceOf(ExecError);
+    expect(Reflect.ownKeys(error as object).sort()).toEqual(
+      Reflect.ownKeys(new ExecError('Command exited with 4.', 'process')).sort(),
+    );
+  });
+
+  it('validates exactly the declared origins', () => {
+    expectTypeOf<z.infer<typeof failureOriginSchema>>().toEqualTypeOf<FailureOrigin>();
+    expect(new Set(origins.map(([, , { origin }]) => origin))).toEqual(
+      new Set(failureOriginSchema.options),
+    );
   });
 });

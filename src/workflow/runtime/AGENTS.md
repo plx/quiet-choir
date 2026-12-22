@@ -36,7 +36,12 @@ adapter, plus a `ConfigurationError` thrown by an adapter or worktree isolation 
 fails before launch. A `PromptError` (ADR 0064) is fatal the same way, but is not infrastructure.
 Retry filtering remains policy; retain every attempt's diagnostics. Do not infer handling from
 JavaScript error identity/cause chains. `attempt-failure.ts` is the single place these attempt rules
-are encoded. See [ADR 0007](../../../docs/decisions/0007-durable-failure-outcomes.md).
+are encoded. It also returns the attempt's `failureOrigin`, a recorded fact for fixture export that
+no retry, settlement, replay or reuse rule may read. Every failed attempt gets one, `other` when
+nothing more is known; take it from the error's class or the site that raised it (`commandFailure`
+marks a rejection in `executeCommand`), never from a message, name or stack. Text is read only for
+attempts saved before the field, in `loader/fixtures.ts`. See
+[ADR 0007](../../../docs/decisions/0007-durable-failure-outcomes.md).
 
 Settled maps require explicit journal IDs. Each committed item owns its leaf and nested-map IDs;
 replay must claim those identities without re-executing the mapper. Keep the aggregate map

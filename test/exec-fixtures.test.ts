@@ -16,6 +16,7 @@ import {
   z,
   type Command,
   type ExecResult,
+  type FailureOrigin,
   type HarnessFixtures,
   type JsonValue,
   type ProcessRunner,
@@ -25,6 +26,7 @@ import {
 } from '../src/index.js';
 import { ThresholdLogger } from '../src/application/execution.js';
 import { FixtureExecRules, FixtureProcessRunner } from '../src/harnesses/fixture-exec.js';
+import type { FixtureExecCall } from '../src/harnesses/fixture.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { fixturesFromRun } from '../src/workflow/loader/fixtures.js';
 import { readHarnessSelection } from '../src/workflow/loader/harness-selection.js';
@@ -1357,6 +1359,272 @@ describe('fixture export of settled and absorbed exec failures', () => {
       stepId: 'missing',
       message: expect.stringContaining('No exec fixture matches step missing') as unknown,
     });
+  });
+});
+
+describe('fixture export by the recorded failure origin (#831)', () => {
+  type Outcome = Partial<ExecResult> | Error;
+  /** Answers each step's attempts in order, the last one again for later ones, without a process. */
+  const table = (answers: Record<string, readonly Outcome[]>): ProcessRunner => ({
+    run: (_request, { stepId, attempt }) => {
+      const outcomes = answers[stepId.replace(/^(?:settled|thrown)-/u, '')] ?? [];
+      const outcome = outcomes[attempt - 1] ?? outcomes.at(-1);
+      if (outcome === undefined) throw new Error(`no answer for ${stepId}`);
+      return outcome instanceof Error
+        ? Promise.reject(outcome)
+        : Promise.resolve({ ...base, ...outcome });
+    },
+  });
+  const base: ExecResult = {
+    code: 0,
+    signal: null,
+    stdout: '',
+    stderr: '',
+    truncated: false,
+    durationMs: 0,
+  };
+  const spawn = () =>
+    Object.assign(new Error('spawn tool ENOENT'), { code: 'ENOENT', phase: 'spawn' });
+  /** A process runner's own error with the text of a rejection `executeCommand` never made. */
+  const lookalike = (message: string, kind: 'process' | 'schema', result: Partial<ExecResult>) =>
+    new ExecError(message, kind, { ...base, ...result });
+  interface Case {
+    readonly answers: readonly Outcome[];
+    readonly origin: FailureOrigin;
+    /** The rule's fields beyond its key, or null when the failure exports none. */
+    readonly rule: Partial<FixtureExecCall> | null;
+    readonly plain?: true;
+    /** Whether the text rules for older attempts would export it. */
+    readonly byText?: boolean;
+  }
+  const cases: Record<string, Case> = {
+    exit: {
+      plain: true,
+      answers: [{ code: 4, stdout: 'out', stderr: 'err' }],
+      origin: 'command-exit',
+      rule: { stdout: 'out', stderr: 'err', code: 4 },
+    },
+    'exit-json': {
+      answers: [{ code: 2, stdout: '{"n":1}' }],
+      origin: 'command-exit',
+      rule: { code: 2 },
+    },
+    'no-json': {
+      answers: [{ code: 1, stderr: 'dropped' }],
+      origin: 'command-no-json',
+      rule: { stdout: '', stderr: 'dropped', code: 1 },
+    },
+    malformed: {
+      answers: [{ stdout: 'not json' }],
+      origin: 'command-schema',
+      rule: { stdout: 'not json' },
+    },
+    mismatch: { answers: [{ stdout: '{"n":"x"}' }], origin: 'command-schema', rule: {} },
+    // The guards on what a result rule can carry stay in force whatever the origin.
+    signal: {
+      plain: true,
+      answers: [{ code: null, signal: 'SIGTERM' }],
+      origin: 'command-exit',
+      rule: null,
+    },
+    'wide-code': { plain: true, answers: [{ code: 300 }], origin: 'command-exit', rule: null },
+    'truncated-exit': {
+      answers: [{ code: 2, stdout: '{"n":1}', truncated: true }],
+      origin: 'command-exit',
+      rule: null,
+    },
+    'full-tail': {
+      answers: [{ code: 2, stdout: `x${' '.repeat(1100)}{"n":1}` }],
+      origin: 'command-exit',
+      rule: null,
+    },
+    'large-parsed': {
+      answers: [{ code: 2, stdout: `[${'1e20,'.repeat(2999)}1e20]` }],
+      origin: 'command-exit',
+      rule: null,
+    },
+    'output-limit': {
+      answers: [{ stdout: '{"n":1}', truncated: true }],
+      origin: 'other',
+      rule: null,
+    },
+    spawn: { answers: [spawn()], origin: 'other', rule: null },
+    'like-exit': {
+      plain: true,
+      answers: [lookalike('Command exited with 3.', 'process', { code: 3 })],
+      origin: 'other',
+      rule: null,
+      byText: true,
+    },
+    'like-no-json': {
+      answers: [
+        lookalike('Command exited with 1 without JSON on stdout: x', 'process', { code: 1 }),
+      ],
+      origin: 'other',
+      rule: null,
+      byText: true,
+    },
+    'like-schema': {
+      answers: [lookalike('Command stdout did not match its JSON schema: x', 'schema', {})],
+      origin: 'other',
+      rule: null,
+      byText: true,
+    },
+    // The latest attempt decides, in either order.
+    'spawn-then-exit': {
+      plain: true,
+      answers: [spawn(), { code: 5 }],
+      origin: 'command-exit',
+      rule: { stdout: '', code: 5 },
+    },
+    'exit-then-spawn': {
+      plain: true,
+      answers: [{ code: 5 }, spawn()],
+      origin: 'other',
+      rule: null,
+    },
+  };
+  const names = Object.keys(cases);
+  const modes = ['settled', 'thrown'] as const;
+  const failing = definition(z.json(), async (ctx) => {
+    const kinds: Record<string, string> = {};
+    for (const mode of modes)
+      for (const name of names) {
+        const id = `${mode}-${name}`;
+        const { plain, answers } = cases[name] ?? expect.fail();
+        const retry = { retry: { maxAttempts: answers.length, delayMs: 0 } };
+        const structured = { ...retry, schema: z.object({ n: z.number() }), okExitCodes: [0, 1] };
+        if (mode === 'thrown') {
+          const call = plain
+            ? ctx.exec(id, ['tool', name], retry)
+            : ctx.exec.json(id, ['tool', name], structured);
+          kinds[id] = await call.then(
+            () => 'ok',
+            (error: unknown) => (error instanceof ExecError ? error.kind : 'plain'),
+          );
+          continue;
+        }
+        const result = plain
+          ? await ctx.exec(id, ['tool', name], { ...retry, onError: 'return' })
+          : await ctx.exec.json(id, ['tool', name], { ...structured, onError: 'return' });
+        kinds[id] = result.ok ? 'ok' : result.error.kind;
+      }
+    return kinds;
+  });
+  const run = () =>
+    runWorkflow(failing, {
+      ...options('source'),
+      harness: new FixtureHarness({ version: 1, calls: [] }),
+      processRunner: table(
+        Object.fromEntries(Object.entries(cases).map(([name, { answers }]) => [name, answers])),
+      ),
+    });
+  const exportedSteps = (record: RunRecord) =>
+    fixturesFromRun(record).exec?.map((rule) => rule.step) ?? [];
+  const stepIds = (select: (value: Case) => boolean) =>
+    modes.flatMap((mode) =>
+      names.filter((name) => select(cases[name] ?? expect.fail())).map((name) => `${mode}-${name}`),
+    );
+  /** A copy of the record with each step's text, and then its attempts, edited. */
+  function edited(
+    record: RunRecord,
+    edit: (step: RunRecord['steps'][string], id: string) => void,
+  ): RunRecord {
+    const copy = structuredClone(record);
+    for (const [id, step] of Object.entries(copy.steps)) edit(step, id);
+    return copy;
+  }
+
+  it('records the origin of settled and thrown failures and exports exactly the rejected results', async () => {
+    const source = await run();
+    for (const mode of modes)
+      for (const name of names) {
+        const step = source.steps[`${mode}-${name}`];
+        const { origin, answers } = cases[name] ?? expect.fail();
+        expect(step?.status, `${mode}-${name}`).toBe(
+          mode === 'settled' ? 'settled-failed' : 'failed',
+        );
+        expect(step?.attemptHistory).toHaveLength(answers.length);
+        expect(step?.attemptHistory?.at(-1)?.failureOrigin, `${mode}-${name}`).toBe(origin);
+      }
+    const exported = fixturesFromRun(source);
+    expect(exported.commands).toBe('fixture');
+    expect(exportedSteps(source)).toEqual(stepIds(({ rule }) => rule !== null));
+    for (const rule of exported.exec ?? [])
+      expect(rule).toMatchObject(cases[rule.step.replace(/^\w+-/u, '')]?.rule ?? expect.fail());
+    // The file is the same after a replay, whose failures `executeCommand` raises again.
+    const spawned: string[] = [];
+    const replayed = exported.exec?.map((rule) => rule.step) ?? [];
+    const replay = await runWorkflow(
+      definition(z.json(), async (ctx) => {
+        for (const id of replayed) {
+          const name = id.replace(/^\w+-/u, '');
+          const structured = { schema: z.object({ n: z.number() }), okExitCodes: [0, 1] };
+          const settled = { onError: 'return' } as const;
+          if (id.startsWith('settled-')) {
+            if (cases[name]?.plain) await ctx.exec(id, ['tool', name], settled);
+            else await ctx.exec.json(id, ['tool', name], { ...structured, ...settled });
+          } else
+            await (
+              cases[name]?.plain
+                ? ctx.exec(id, ['tool', name])
+                : ctx.exec.json(id, ['tool', name], structured)
+            ).catch(() => undefined);
+        }
+        return null;
+      }),
+      {
+        ...options('replay'),
+        harness: new FixtureHarness(exported),
+        execRunner: new FixtureProcessRunner(exported, {
+          run: (_request, { stepId }) => {
+            spawned.push(stepId);
+            return Promise.reject(new Error('spawned a real command'));
+          },
+        }),
+      },
+    );
+    expect(spawned).toEqual([]);
+    expect(fixturesFromRun(replay)).toEqual(exported);
+  });
+
+  it('ignores reworded and misleading text wherever the latest attempt has an origin', async () => {
+    const source = await run();
+    const exported = fixturesFromRun(source);
+    const reworded = edited(source, (step, id) => {
+      // A rejection loses its text; every other failure gets the text of one with its own code.
+      const other = cases[id.replace(/^\w+-/u, '')]?.origin === 'other';
+      const text = other
+        ? `Command exited with ${String(step.execError?.code ?? 3)}.`
+        : 'The tool was unhappy.';
+      step.error = text;
+      step.errorStack = `ConfigurationError: ${text}`;
+      if (step.settledError) step.settledError = { ...step.settledError, message: text };
+      for (const attempt of step.attemptHistory ?? [])
+        Object.assign(attempt, { error: text, errorStack: step.errorStack });
+    });
+    expect(fixturesFromRun(reworded)).toEqual(exported);
+  });
+
+  it('reads only the latest attempt of a history that mixes old and new attempts', async () => {
+    const source = await run();
+    const exported = fixturesFromRun(source);
+    // A run resumed from an older record: its first attempt has no origin, its latest has one.
+    const resumed = edited(source, (step) => {
+      for (const attempt of step.attemptHistory?.slice(0, -1) ?? []) delete attempt.failureOrigin;
+    });
+    expect(fixturesFromRun(resumed)).toEqual(exported);
+    // An untouched old step beside new ones falls back to its text, whatever came before it.
+    const old = edited(source, (step, id) => {
+      const latest = step.attemptHistory?.at(-1);
+      if (id.startsWith('settled-')) delete latest?.failureOrigin;
+    });
+    expect(exportedSteps(old)).toEqual([
+      ...names
+        .filter((name) => cases[name]?.rule !== null || cases[name].byText === true)
+        .map((name) => `settled-${name}`),
+      ...names.filter((name) => cases[name]?.rule !== null).map((name) => `thrown-${name}`),
+    ]);
   });
 });
 
