@@ -215,6 +215,13 @@ stamps. The runner keeps the migration writes, saves, events, frame attribution 
 abort, and the same ESLint import guard covers the module. `test/replay-decision.test.ts` is the
 executable table of these rules.
 
+A run's workflow input is parsed in one function, `prepareInput` in
+`src/workflow/runtime/prepare-input.ts`. A supplied input is parsed as new data; an input omitted on
+a resume or fork is the saved, already parsed value, which the current schema must parse back
+unchanged, or the command is refused before the body runs. The resume gate, the body, the saved
+record, a fork's differences, `checkResume` and `workflow check-resume` all use its result, and
+`test/schema-values.test.ts` covers the rule ([ADR 0017](decisions/0017-schema-first-values.md)).
+
 The recovery rules for runs whose owner may be gone live in
 `src/workflow/runtime/recovery-decision.ts`. `classifyRecovery` sorts an ownership observation into
 free, reclaimable, orphans or held; the inspection stale display and `workflow tick` both use it.
