@@ -1,13 +1,20 @@
 // Type-level contract for constructing a fresh durable effect (#828). Typecheck
-// (`npm run typecheck`) is the assertion: `expectTypeOf` pins which metadata every kind requires and
-// allows, and `@ts-expect-error` marks rejected specifications. Every rejected object is held in a
-// variable first, where excess-property checks do not apply.
+// (`npm run typecheck`) is the assertion: `expectTypeOf` pins the metadata every kind requires, by name
+// and type, and the names it allows; `@ts-expect-error` marks rejected specifications. Every rejected
+// object is held in a variable first, where excess-property checks do not apply.
 import { expect, expectTypeOf, it } from 'vitest';
 
 import { z } from '../src/index.js';
 import type { EffectSpec } from '../src/workflow/runtime/effect-spec.js';
 import type { ExecSummary } from '../src/workflow/runtime/exec-model.js';
-import type { AttemptPolicy, ErrorMode, StepDefinition } from '../src/workflow/runtime/model.js';
+import type { StepIdentity } from '../src/workflow/runtime/identity.js';
+import type {
+  AttemptPolicy,
+  ErrorMode,
+  JsonInput,
+  JsonValue,
+  StepDefinition,
+} from '../src/workflow/runtime/model.js';
 import type { RequestSummary } from '../src/workflow/runtime/observability-model.js';
 import type { StepRecord } from '../src/workflow/runtime/record.js';
 
@@ -94,10 +101,15 @@ function construct<T, TMode extends ErrorMode = 'throw'>(spec: EffectSpec<T, TMo
 
 type Fields = typeof fields;
 type Minimal = typeof minimal;
-/** Fields whose removal from the least specification of `K` makes it unassignable. */
+/**
+ * Fields whose removal from the least specification of `K` makes it unassignable, with the type `K`
+ * declares: a field widened to accept undefined or null is still required, but supplies nothing.
+ */
 type RequiredFields<K extends FreshKind> = {
-  [F in keyof Fields & keyof Minimal[K]]: Omit<Minimal[K], F> extends Spec ? never : F;
-}[keyof Fields & keyof Minimal[K]];
+  -readonly [
+    F in keyof Fields & keyof Minimal[K] as Omit<Minimal[K], F> extends Spec ? never : F
+  ]: Extract<Spec, { readonly kind: K }>[F];
+};
 /** Fields that can be added to the least specification of `K`; every other field is refused. */
 type OptionalFields<K extends FreshKind> = {
   [F in Exclude<keyof Fields, keyof Minimal[K]>]: Minimal[K] & Pick<Fields, F> extends Spec
@@ -138,22 +150,31 @@ it('pins what each kind requires and allows, and refuses every other field', () 
     [K in FreshKind]: { required: RequiredFields<K>; optional: OptionalFields<K> };
   }>().toEqualTypeOf<{
     agent: {
-      required: 'dependencies' | 'identity' | 'request' | 'legacyDependencies' | 'legacySchema';
+      required: {
+        dependencies: JsonInput;
+        identity: StepIdentity;
+        request: RequestSummary;
+        legacyDependencies: JsonValue;
+        legacySchema: z.ZodType;
+      };
       optional: 'onError' | 'isolation' | 'rehearsalSynthesized';
     };
     exec: {
-      required: 'identity' | 'exec';
+      required: { identity: StepIdentity; exec: ExecSummary };
       optional: 'meta' | 'onError' | 'isolation' | 'rehearsalSynthesized';
     };
     step: {
-      required: 'dependencies' | 'local';
+      required: { dependencies: JsonInput; local: StepDefinition<null> };
       optional: 'onError' | 'isolation' | 'rehearsalSynthesized';
     };
-    'read-file': { required: 'identity'; optional: 'onError' };
-    'write-file': { required: 'identity'; optional: 'onError' };
-    merge: { required: 'dependencies'; optional: 'onError' | 'rehearsalSynthesized' };
-    worktree: { required: 'dependencies'; optional: 'rehearsalSynthesized' };
-    sleep: { required: 'dependencies' | 'wakeAt'; optional: never };
+    'read-file': { required: { identity: StepIdentity }; optional: 'onError' };
+    'write-file': { required: { identity: StepIdentity }; optional: 'onError' };
+    merge: {
+      required: { dependencies: JsonInput };
+      optional: 'onError' | 'rehearsalSynthesized';
+    };
+    worktree: { required: { dependencies: JsonInput }; optional: 'rehearsalSynthesized' };
+    sleep: { required: { dependencies: JsonInput; wakeAt: number }; optional: never };
   }>();
 });
 
@@ -175,9 +196,15 @@ it('rejects a specification without the metadata of its kind', () => {
   const command = { ...base, kind: 'exec' as const, identity };
   // @ts-expect-error a command needs its exec summary.
   construct(command);
+  const nullExec = { ...command, exec: null };
+  // @ts-expect-error null is not an exec summary.
+  construct(nullExec);
   const step = { ...base, kind: 'step' as const, dependencies };
   // @ts-expect-error a local step needs its definition.
   construct(step);
+  const nullLocal = { ...step, local: null };
+  // @ts-expect-error null is not a step definition.
+  construct(nullLocal);
   const readFile = { ...base, kind: 'read-file' as const };
   // @ts-expect-error a read needs the identity naming its path.
   construct(readFile);
