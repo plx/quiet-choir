@@ -3,6 +3,7 @@
 // compaction would delete them; reads tolerate both and report the hidden field names. Nested
 // shapes are pinned too (#374): digests of the run-level and step JSON Schemas per revision.
 import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -2971,6 +2972,15 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
     lookalike: 'ordinary',
   };
   const attemptsOf = (record: RunRecord, id: string) => record.steps[id]?.attemptHistory ?? [];
+  /** Every failed or cancelled attempt has an origin beside its error kind, and no other attempt. */
+  function expectOriginsOnFailures(record: RunRecord): void {
+    for (const id of Object.keys(record.steps))
+      for (const attempt of attemptsOf(record, id)) {
+        const failed = attempt.status === 'failed' || attempt.status === 'cancelled';
+        expect(attempt.failureOrigin !== undefined, id).toBe(failed);
+        expect(attempt.errorKind !== undefined, id).toBe(failed);
+      }
+  }
   const exportedSteps = (fixtures: HarnessFixtures) => ({
     exec: fixtures.exec?.map((rule) => rule.step),
     decisions: Object.keys(fixtures.decisions ?? {}),
@@ -3154,10 +3164,7 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
       },
     });
     const { run: full, summary } = await inspectRun({ stateDir, runId: 'fresh' });
-    // Every failed attempt has one, and only a failed attempt.
-    for (const [id, step] of Object.entries(full.steps))
-      for (const attempt of step.attemptHistory ?? [])
-        expect(attempt.failureOrigin !== undefined, id).toBe(attempt.status === 'failed');
+    expectOriginsOnFailures(full);
     expect(attemptsOf(full, 'rejected').map((attempt) => attempt.failureOrigin)).toEqual([
       'command-exit',
       'command-exit',
@@ -3173,6 +3180,51 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
       full.steps['rejected']?.settledError,
     ])
       expect(JSON.stringify(projection)).not.toContain('failureOrigin');
+  });
+
+  it('save an origin on a cancelled attempt too: other, whatever the cancellation interrupted', async () => {
+    let started = (): void => undefined;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const cancelling = defineWorkflow({
+      name: 'schema-revision',
+      version: '1',
+      input: z.null(),
+      output: z.string(),
+      run: (ctx) =>
+        ctx
+          .map('items', ['root', 'sibling'], { concurrency: 2, cancelSiblings: true }, (item) =>
+            ctx.step('work', {
+              input: item,
+              schema: z.null(),
+              run: async ({ signal }) => {
+                if (item === 'root') {
+                  await running;
+                  throw new Error('root failure');
+                }
+                const aborted = once(signal, 'abort');
+                started();
+                await aborted;
+                throw new ConfigurationError('raised while stopping');
+              },
+            }),
+          )
+          .then(
+            () => 'completed',
+            () => 'absorbed',
+          ),
+    });
+    const run = { ...options, stateDir, runId: 'cancelled', input: null };
+    expect((await runWorkflow(cancelling, run)).output).toBe('absorbed');
+    const saved = await readRun({ stateDir, runId: 'cancelled' });
+    expect(attemptsOf(saved, 'items/0/work')).toMatchObject([
+      { status: 'failed', errorKind: 'unknown', failureOrigin: 'other' },
+    ]);
+    expect(attemptsOf(saved, 'items/1/work')).toMatchObject([
+      { status: 'cancelled', errorKind: 'cancelled', failureOrigin: 'other' },
+    ]);
+    expectOriginsOnFailures(saved);
   });
 
   it('accept every declared origin and refuse an unknown one', async () => {

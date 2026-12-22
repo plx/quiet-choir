@@ -592,8 +592,8 @@ tests in `test/record-schema-revision.test.ts` still run (`failingSteps` there),
 contacted.
 
 It carries `schemaRevision: 21`, the completed `ctx.now` effect `prepare` and ten failed or settled
-steps, none with a `failureOrigin`. Together they reach each text rule that export applies to such a
-record, by message or by the class name heading the recorded stack:
+steps, none with a `failureOrigin`. Together they reach the three message rules that export applies
+to such a record and the `ConfigurationError` stack heading:
 
 - `refused` (absorbed): a decision whose transport factory threw, so a `ConfigurationError`.
 - `sdk` (absorbed): a decision whose transport rejected with another library's error class, also
@@ -606,6 +606,11 @@ record, by message or by the class name heading the recorded stack:
 - `spawn` (settled): a runner that rejected with a spawn error.
 - `lookalike` (absorbed): a runner that rejected with its own `ExecError`, whose message has the
   text of an exit failure.
+
+The fixture does not reach the rest of those rules: the `GrantRequiredError` heading, the last
+attempt's stack for a step without one, and the conditions beside the messages.
+`test/decision-fixtures.test.ts` and `test/exec-fixtures.test.ts` cover them by removing the origin
+from new records.
 
 The journal was empty, so only `run.json` is checked in. Stack paths are scrubbed to `/fixture/...`
 and the file was formatted with Prettier; nothing else was edited. Its read-view digest and the

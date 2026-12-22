@@ -490,7 +490,7 @@ describe('the recorded failure origin (#831)', () => {
       { origin: 'command-exit', errorKind: 'process' },
     ],
     [
-      'a signal, whose export the signal guard refuses',
+      'a signal',
       () => commandError({ code: null, signal: 'SIGKILL' }),
       { origin: 'command-exit', errorKind: 'process' },
     ],

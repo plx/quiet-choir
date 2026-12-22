@@ -477,6 +477,20 @@ describe('decision fixtures', () => {
       sdk: { error: 'reworded' },
       ordinary: { error: 'reworded' },
     });
+    // Attempts saved before the origin still go by the class name heading the stack, the step's or
+    // else its last attempt's, and so misread the same two failures as before.
+    expect(original.steps['grant']?.errorStack).toMatch(/^GrantRequiredError: /u);
+    const old = structuredClone(original);
+    const steps = Object.values(old.steps);
+    for (const step of steps)
+      for (const attempt of step.attemptHistory ?? []) delete attempt.failureOrigin;
+    const byStack = {
+      tenant: { error: 'no tenant' },
+      ordinary: { error: 'ConfigurationError: socket hang up' },
+    };
+    expect(fixturesFromRun(old).decisions).toEqual(byStack);
+    for (const step of steps) delete step.errorStack;
+    expect(fixturesFromRun(old).decisions).toEqual(byStack);
   });
 
   it('export a decision by its latest attempt across retries and resumes (#831)', async ({

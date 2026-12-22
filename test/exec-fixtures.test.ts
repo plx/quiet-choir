@@ -1427,6 +1427,13 @@ describe('fixture export by the recorded failure origin (#831)', () => {
       origin: 'command-exit',
       rule: null,
     },
+    // A runner may report the shell's code beside the signal; only the signal guard refuses this one.
+    'signal-code': {
+      plain: true,
+      answers: [{ code: 143, signal: 'SIGTERM' }],
+      origin: 'command-exit',
+      rule: null,
+    },
     'wide-code': { plain: true, answers: [{ code: 300 }], origin: 'command-exit', rule: null },
     'truncated-exit': {
       answers: [{ code: 2, stdout: '{"n":1}', truncated: true }],
@@ -1469,6 +1476,27 @@ describe('fixture export by the recorded failure origin (#831)', () => {
       origin: 'other',
       rule: null,
       byText: true,
+    },
+    // The text rules take the no-JSON and schema texts only from `exec.json`, and the no-JSON text
+    // only with a nonzero code.
+    'like-no-json-plain': {
+      plain: true,
+      answers: [
+        lookalike('Command exited with 1 without JSON on stdout: x', 'process', { code: 1 }),
+      ],
+      origin: 'other',
+      rule: null,
+    },
+    'like-no-json-zero': {
+      answers: [lookalike('Command exited with 0 without JSON on stdout: x', 'process', {})],
+      origin: 'other',
+      rule: null,
+    },
+    'like-schema-plain': {
+      plain: true,
+      answers: [lookalike('Command stdout did not match its JSON schema: x', 'schema', {})],
+      origin: 'other',
+      rule: null,
     },
     // The latest attempt decides, in either order.
     'spawn-then-exit': {

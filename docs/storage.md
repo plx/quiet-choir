@@ -538,8 +538,8 @@ whole record is printed (`inspect --json`, a full run result), and in no summary
 copies a reused step's attempts as they are, and nothing backfills the field. Revision-21 records
 read, replay and resume unchanged, and export infers the origin of their attempts from the recorded
 message and stack as it did before, even beside newer attempts in one resumed or forked run. A
-revision-21 build reads a revision-22 record and drops the field from its view (its attempt parse
-strips unknown keys), and refuses to rewrite it.
+revision-21 build reads a revision-22 record with the field still in it, unvalidated, because steps
+are checked but not stripped, and refuses to resume, fork or rewrite it.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record
