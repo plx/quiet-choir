@@ -2,6 +2,18 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Record where a failed attempt's error came from, and export fixtures by it instead of by error
+  text (#831; ADR 0007). Every failed or cancelled attempt in `steps[].attemptHistory` now carries
+  `failureOrigin`: `configuration`, `command-exit`, `command-no-json`, `command-schema` or `other`.
+  `workflow fixtures` reads it from a step's latest attempt, so three misread failures export
+  correctly: a decision that failed with another library's error named `ConfigurationError` gets its
+  error entry, one that failed with a renamed subclass of quiet-choir's `ConfigurationError` gets
+  none, and a custom `ProcessRunner`'s own `ExecError` whose message reads like a rejected exit gets
+  no result rule. Rewording a message no longer changes which failures export or which rule a
+  command failure gets; agent and decision error entries still carry the recorded message. The
+  fixture format, step identity, retry, settlement, error kinds and events are unchanged. Record
+  schema revision 22: older records read, resume and export as before, attempts without the field
+  still by their text, and an older build refuses to rewrite a newer record.
 - Type the callbacks of `std.patterns.escalate` (`accept`, `prompts.work`) and
   `std.patterns.mapReduce` (`prompts.reduce`) for the values the calls really return (#830; see
   [value types](docs/std.md#value-types)). Without `schema`, `escalate<string>(...)` compiled and

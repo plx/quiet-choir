@@ -241,8 +241,11 @@ source files and schemas.
 
 A `settled-failed` step is terminal: `settledError` saves `message`, `kind`, and total `attempts`.
 Failed `attemptHistory` entries retain `errorKind`, and failure documents and summaries now surface
-it (see below). A run may complete with settled failures. `step.settled` follows a committed
-outcome; `replay.divergence` can include `healedStepId` and later `skippedStepIds`.
+it (see below). Since schema revision 22 they also retain `failureOrigin` (`configuration`,
+`command-exit`, `command-no-json`, `command-schema` or `other`), shown only in the full record; just
+`workflow fixtures` reads it, so branch on `errorKind` instead. A run may complete with settled
+failures. `step.settled` follows a committed outcome; `replay.divergence` can include `healedStepId`
+and later `skippedStepIds`.
 
 ## Watching and listing
 

@@ -131,6 +131,7 @@ export type {
   InnerCommands,
   FailedAttempt,
   AttemptRecord,
+  FailureOrigin,
   StepRedefinition,
   ReadRunOptions,
 } from './workflow/runtime/store.js';

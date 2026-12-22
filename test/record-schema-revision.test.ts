@@ -3,32 +3,43 @@
 // compaction would delete them; reads tolerate both and report the hidden field names. Nested
 // shapes are pinned too (#374): digests of the run-level and step JSON Schemas per revision.
 import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   checkResume,
+  ConfigurationError,
   defineHarness,
   defineRoster,
   defineWorkflow,
+  ExecError,
   FileRunStore,
   FixtureHarness,
   listPending,
   readRun,
   RunRefusedError,
   runWorkflow,
+  summarizeUsage,
   writeAnswer,
   z,
   type Harness,
+  type HarnessFixtures,
   type OwnedRunStore,
+  type ProcessRunner,
   type RunRecord,
   type RunStore,
   type WorkflowClock,
 } from '../src/index.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
+import { FixtureProcessRunner } from '../src/harnesses/fixture-exec.js';
+import { defineDecisionProvider, noul } from '../src/integrations/decision.js';
 import { rootCauseErrorKind } from '../src/workflow/loader/failure-kind.js';
+import { fixturesFromRun } from '../src/workflow/loader/fixtures.js';
+import { recordEventLines } from '../src/workflow/loader/event-follow.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
+import { summarizeRunResult } from '../src/workflow/loader/run-result.js';
 import { runNextCommands } from '../src/workflow/loader/next-commands.js';
 import { rehearsalState } from '../src/workflow/loader/rehearsal.js';
 import { JournalWriter } from '../src/workflow/runtime/journal.js';
@@ -38,6 +49,7 @@ import { digest } from '../src/workflow/runtime/json.js';
 import { pollIdentityKey } from '../src/workflow/runtime/poll-identity.js';
 import { profileGrantDigest, resolveCapabilities } from '../src/workflow/runtime/profiles.js';
 import { ReplayDivergenceError } from '../src/workflow/runtime/run-errors.js';
+import { failureOriginSchema } from '../src/workflow/runtime/step-error.js';
 import {
   hiddenRecordFields,
   RECORD_FIELD_KEYS,
@@ -94,6 +106,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '20': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 21 (#584) changed only the nested launch shape (package), so it repeats 20.
   '21': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 22 (#831) changed only the nested attempt history shape (failureOrigin), so it repeats 21.
+  '22': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -144,6 +158,12 @@ const revisionNineteenReadDigest =
   '3ab6aab1a745e9812f9959ab091ddc77ad06df748ff5b9245da03990de25fa30';
 // digest(readRun(...)) of the installed revision-twenty fixture, computed on unmodified main a3a9d6b.
 const revisionTwentyReadDigest = '5bab275ae089d60b51d48e2dda40fce519589c8c94ab479ff51d10125dc6efa3';
+// digest(readRun(...)) of the installed revision-twenty-one fixture, computed on unmodified main a67092f.
+const revisionTwentyOneReadDigest =
+  '7d8106830f81216c8270d284f7f781dc9aaeb17f4bc8bebd2e2321e70e88db2d';
+// digest(fixturesFromRun(readRun(...))) of the same fixture, computed on the same unmodified main.
+const revisionTwentyOneExportDigest =
+  '7b6131c5503cec62ec0f150b471bcc5441ad760d8f89f87ea914e7e6b14336ef';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -174,6 +194,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.5.4',
     run: 'fa3e766e6462e7e909803a11dade69afc3f72408cc7178e8cfa986244a4929f2',
     steps: '37b78a978b4ed153dc6e76715de70e397b4db12812e6e7f794ff8b5ce5ff17cb',
+  },
+  '22': {
+    zod: '4.5.4',
+    run: 'fa3e766e6462e7e909803a11dade69afc3f72408cc7178e8cfa986244a4929f2',
+    steps: '86334862b3dbc08a937feba5d656675d23c892fc0efdf7b7e0270cdf27a5398c',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -1842,7 +1867,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(21);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(22);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -2819,6 +2844,419 @@ describe('revision-twenty records (a launch before launch.package, #584)', () =>
       (raw['launch'] as Record<string, unknown>)['package'] = value;
     });
     await expect(readRun({ stateDir, runId })).rejects.toThrow();
+  });
+});
+
+describe('revision-twenty-one records (failed attempts before failureOrigin, #831)', () => {
+  const runId = 'revision-twenty-one';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/revision-twenty-one-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+
+  /** Another library's error class: only its name, and so its stack heading, is ConfigurationError. */
+  class SdkError extends Error {
+    public constructor(message: string) {
+      super(message);
+      this.name = 'ConfigurationError';
+      Error.captureStackTrace(this, SdkError);
+    }
+  }
+  const provider = (name: string, transport: () => () => Promise<never>) =>
+    defineDecisionProvider({
+      name,
+      revision: 1,
+      capabilities: { kinds: ['noul'], maxOptions: 2, levels: [2, 2], idempotencyKey: false },
+      defaultModel: 'fixture-1',
+      transport,
+    });
+  /** The answers of the generating run's `execRunner`, by the command's second argument. */
+  const results: Record<string, { code: number; stdout: string; stderr: string } | Error> = {
+    rejected: { code: 4, stdout: 'out', stderr: 'err' },
+    absorbed: { code: 2, stdout: '', stderr: 'nope' },
+    'no-json': { code: 1, stdout: '', stderr: 'dropped' },
+    malformed: { code: 0, stdout: 'not json', stderr: '' },
+    mismatch: { code: 0, stdout: '{"n":"x"}', stderr: '' },
+    spawn: Object.assign(new Error('spawn fixture-tool ENOENT'), {
+      code: 'ENOENT',
+      phase: 'spawn',
+    }),
+    // A runner's own error with the text of an exit failure.
+    lookalike: new ExecError('Command exited with 3.', 'process', {
+      code: 3,
+      signal: null,
+      stdout: 'custom',
+      stderr: '',
+      truncated: false,
+      durationMs: 0,
+    }),
+  };
+  const ran: string[] = [];
+  const execRunner: ProcessRunner = {
+    run: ({ command }) => {
+      const name = Array.isArray(command) ? String(command[1]) : '';
+      ran.push(name);
+      const result = results[name];
+      if (result === undefined) throw new Error(`unknown fixture command ${name}`);
+      return result instanceof Error
+        ? Promise.reject(result)
+        : Promise.resolve({ ...result, signal: null, truncated: false, durationMs: 0 });
+    },
+  };
+  beforeEach(() => {
+    ran.length = 0;
+  });
+  // The generating run's definition: every identity is versioned or callback-free, so a test
+  // transformer cannot change it.
+  const failingSteps = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.record(z.string(), z.string()),
+    decisions: [
+      provider('broken', () => {
+        throw new Error('missing token');
+      }),
+      provider('sdk', () => () => Promise.reject(new SdkError('socket closed'))),
+      provider('plain', () => () => Promise.reject(new Error('socket hang up'))),
+    ],
+    async run(ctx) {
+      await ctx.now('prepare');
+      const absorbed = (call: Promise<unknown>) =>
+        call.then(
+          () => 'ok',
+          (error: unknown) => (error instanceof ConfigurationError ? 'configuration' : 'ordinary'),
+        );
+      const settled = async (call: Promise<{ ok: boolean; error?: { kind: string } }>) => {
+        const result = await call;
+        return result.error?.kind ?? 'ok';
+      };
+      const ask = { state: null, questions: { go: noul({ instructions: 'Go?' }) } };
+      const again = { retry: { maxAttempts: 2, delayMs: 0 } };
+      const json = { schema: z.object({ n: z.number() }), onError: 'return' } as const;
+      return {
+        refused: await absorbed(
+          ctx.decide('refused', { ...ask, ...again, provider: 'broken', onError: 'return' }),
+        ),
+        sdk: await absorbed(ctx.decide('sdk', { ...ask, provider: 'sdk' })),
+        plain: await settled(ctx.decide('plain', { ...ask, provider: 'plain', onError: 'return' })),
+        rejected: await settled(
+          ctx.exec('rejected', ['fixture-tool', 'rejected'], { ...again, onError: 'return' }),
+        ),
+        absorbed: await absorbed(ctx.exec('absorbed', ['fixture-tool', 'absorbed'])),
+        noJson: await settled(
+          ctx.exec.json('no-json', ['fixture-tool', 'no-json'], { ...json, okExitCodes: [0, 1] }),
+        ),
+        malformed: await settled(ctx.exec.json('malformed', ['fixture-tool', 'malformed'], json)),
+        mismatch: await settled(ctx.exec.json('mismatch', ['fixture-tool', 'mismatch'], json)),
+        spawn: await settled(ctx.exec('spawn', ['fixture-tool', 'spawn'], { onError: 'return' })),
+        lookalike: await absorbed(ctx.exec('lookalike', ['fixture-tool', 'lookalike'])),
+      };
+    },
+  });
+  const output = {
+    refused: 'configuration',
+    sdk: 'ordinary',
+    plain: 'unknown',
+    rejected: 'process',
+    absorbed: 'ordinary',
+    noJson: 'process',
+    malformed: 'schema',
+    mismatch: 'schema',
+    spawn: 'process',
+    lookalike: 'ordinary',
+  };
+  const attemptsOf = (record: RunRecord, id: string) => record.steps[id]?.attemptHistory ?? [];
+  /** Every failed or cancelled attempt has an origin beside its error kind, and no other attempt. */
+  function expectOriginsOnFailures(record: RunRecord): void {
+    for (const id of Object.keys(record.steps))
+      for (const attempt of attemptsOf(record, id)) {
+        const failed = attempt.status === 'failed' || attempt.status === 'cancelled';
+        expect(attempt.failureOrigin !== undefined, id).toBe(failed);
+        expect(attempt.errorKind !== undefined, id).toBe(failed);
+      }
+  }
+  const exportedSteps = (fixtures: HarnessFixtures) => ({
+    exec: fixtures.exec?.map((rule) => rule.step),
+    decisions: Object.keys(fixtures.decisions ?? {}),
+  });
+
+  it('read exactly as on main, with no failureOrigin on any attempt', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(21);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(revisionTwentyOneReadDigest);
+    expect(record.output).toEqual(output);
+    for (const id of Object.keys(record.steps))
+      for (const attempt of attemptsOf(record, id))
+        expect(attempt).not.toHaveProperty('failureOrigin');
+  });
+
+  it('export exactly as on main, by message and stack heading, lookalikes included', async () => {
+    await install();
+    const exported = fixturesFromRun(await readRun({ stateDir, runId }));
+    expect(digest(exported)).toBe(revisionTwentyOneExportDigest);
+    expect(exportedSteps(exported)).toEqual({
+      // `lookalike` is taken for an exit failure.
+      exec: ['rejected', 'absorbed', 'no-json', 'malformed', 'mismatch', 'lookalike'],
+      // `sdk` is taken for a configuration failure like `refused`, and so left out.
+      decisions: ['plain'],
+    });
+  });
+
+  it('replay from that export takes the branches of the old run', async () => {
+    await install();
+    const exported = fixturesFromRun(await readRun({ stateDir, runId }));
+    // Export describes no spawn failure (#507), so its rule is written by hand.
+    const fixtures: HarnessFixtures = {
+      ...exported,
+      exec: [
+        ...(exported.exec ?? []),
+        { step: 'spawn', error: 'spawn fixture-tool ENOENT', kind: 'process' },
+      ],
+    };
+    const harness = new FixtureHarness(fixtures);
+    const replay = await runWorkflow(failingSteps, {
+      ...options,
+      stateDir,
+      runId: 'replay',
+      input: null,
+      harness,
+      decisionFixture: (request) => harness.decide(request),
+      execRunner: new FixtureProcessRunner(fixtures, execRunner),
+    });
+    expect(ran).toEqual([]);
+    // The old record cannot tell the SDK's error from quiet-choir's, so its replay is unmatched.
+    expect(replay.output).toEqual({ ...output, sdk: 'configuration' });
+  });
+
+  it('keep every attempt and the export when the completed run is saved again', async () => {
+    await install();
+    const original = await readRun({ stateDir, runId });
+    // Resuming a completed run never runs its body; resetting the policy makes it save the record.
+    await runWorkflow(failingSteps, {
+      ...options,
+      stateDir,
+      runId,
+      resume: true,
+      policyReset: true,
+      execRunner,
+    });
+    expect(ran).toEqual([]);
+    const saved = await readRun({ stateDir, runId });
+    expect(saved.schemaRevision).toBe(SUPPORTED_SCHEMA_REVISION);
+    expect(recordSchemaDrift(saved)).toBeUndefined();
+    expect(saved.steps).toEqual(original.steps);
+    expect(digest(fixturesFromRun(saved))).toBe(revisionTwentyOneExportDigest);
+  });
+
+  it('resume with the old attempts kept as saved, and export each step by its latest one', async () => {
+    await install();
+    // The same run, had its body thrown after the last step.
+    await editSnapshot(runId, (raw) => {
+      raw['status'] = 'failed';
+      raw['error'] = 'fixture tail';
+      raw['output'] = null;
+    });
+    const original = await readRun({ stateDir, runId });
+    const resumed = await runWorkflow(failingSteps, {
+      ...options,
+      stateDir,
+      runId,
+      resume: true,
+      execRunner,
+    });
+    expect(resumed.output).toEqual(output);
+    // Settled failures are terminal and replay; absorbed ones run again, as before.
+    expect(ran).toEqual(['absorbed', 'lookalike']);
+    const saved = await readRun({ stateDir, runId });
+    const origins: Record<string, unknown> = {};
+    for (const [id, step] of Object.entries(saved.steps)) {
+      const before = attemptsOf(original, id);
+      expect(step.attemptHistory?.slice(0, before.length), id).toEqual(before);
+      expect(step.identity, id).toEqual(original.steps[id]?.identity);
+      expect(step.fingerprint, id).toBe(original.steps[id]?.fingerprint);
+      const added = step.attemptHistory?.slice(before.length) ?? [];
+      if (added.length === 0) expect(step, id).toEqual(original.steps[id]);
+      else origins[id] = added.map((attempt) => attempt.failureOrigin);
+    }
+    expect(origins).toEqual({
+      refused: ['configuration'],
+      sdk: ['other'],
+      absorbed: ['command-exit'],
+      lookalike: ['other'],
+    });
+    expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
+    // Replayed steps still export by their text; the lookalikes that ran again no longer mislead.
+    expect(exportedSteps(fixturesFromRun(saved))).toEqual({
+      exec: ['rejected', 'absorbed', 'no-json', 'malformed', 'mismatch'],
+      decisions: ['plain', 'sdk'],
+    });
+  });
+
+  it('fork with reused old attempts copied as saved, exported by their text', async () => {
+    await install();
+    const source = await readRun({ stateDir, runId });
+    const fork = await runWorkflow(failingSteps, {
+      ...options,
+      stateDir,
+      runId: 'fork',
+      input: null,
+      forkFrom: { runId, reuse: 'matching' },
+      execRunner,
+    });
+    expect(fork.output).toEqual(output);
+    expect(ran).toEqual(['absorbed', 'lookalike']);
+    const reused = Object.keys(fork.steps).filter((id) => fork.steps[id]?.reusedFrom);
+    expect(reused.sort()).toEqual([
+      'malformed',
+      'mismatch',
+      'no-json',
+      'plain',
+      'prepare',
+      'rejected',
+      'spawn',
+    ]);
+    for (const id of reused) expect(attemptsOf(fork, id)).toEqual(attemptsOf(source, id));
+    expect(exportedSteps(fixturesFromRun(fork))).toEqual({
+      exec: ['rejected', 'absorbed', 'no-json', 'malformed', 'mismatch'],
+      decisions: ['plain', 'sdk'],
+    });
+    // A fork of the fork copies the recorded origins of settled failures as well.
+    const settled = defineWorkflow({
+      name: 'schema-revision',
+      version: '1',
+      input: z.null(),
+      output: z.boolean(),
+      run: async (ctx) =>
+        (await ctx.exec('exit', ['fixture-tool', 'rejected'], { onError: 'return' })).ok,
+    });
+    const run = { ...options, stateDir, input: null, execRunner } as const;
+    await runWorkflow(settled, { ...run, runId: 'settled' });
+    ran.length = 0;
+    const copy = await runWorkflow(settled, {
+      ...run,
+      runId: 'settled-fork',
+      forkFrom: { runId: 'settled' },
+    });
+    expect(ran).toEqual([]);
+    expect(copy.steps['exit']?.reusedFrom).toMatchObject({ runId: 'settled' });
+    expect(attemptsOf(copy, 'exit').at(-1)?.failureOrigin).toBe('command-exit');
+    expect(fixturesFromRun(copy).exec).toMatchObject([{ step: 'exit', code: 4 }]);
+  });
+
+  it('show a new origin in the full record only, not in summaries, events or usage', async () => {
+    const events: unknown[] = [];
+    const run = await runWorkflow(failingSteps, {
+      ...options,
+      stateDir,
+      runId: 'fresh',
+      input: null,
+      execRunner,
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+    const { run: full, summary } = await inspectRun({ stateDir, runId: 'fresh' });
+    expectOriginsOnFailures(full);
+    expect(attemptsOf(full, 'rejected').map((attempt) => attempt.failureOrigin)).toEqual([
+      'command-exit',
+      'command-exit',
+    ]);
+    expect(events).not.toHaveLength(0);
+    for (const projection of [
+      summary,
+      events,
+      recordEventLines(full, null, 'all').lines,
+      summarizeRunResult(run, stateDir),
+      summarizeUsage(full),
+      // A caught or settled error the body sees is unchanged too.
+      full.steps['rejected']?.settledError,
+    ])
+      expect(JSON.stringify(projection)).not.toContain('failureOrigin');
+  });
+
+  it('save an origin on a cancelled attempt too: other, whatever the cancellation interrupted', async () => {
+    let started = (): void => undefined;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const cancelling = defineWorkflow({
+      name: 'schema-revision',
+      version: '1',
+      input: z.null(),
+      output: z.string(),
+      run: (ctx) =>
+        ctx
+          .map('items', ['root', 'sibling'], { concurrency: 2, cancelSiblings: true }, (item) =>
+            ctx.step('work', {
+              input: item,
+              schema: z.null(),
+              run: async ({ signal }) => {
+                if (item === 'root') {
+                  await running;
+                  throw new Error('root failure');
+                }
+                const aborted = once(signal, 'abort');
+                started();
+                await aborted;
+                throw new ConfigurationError('raised while stopping');
+              },
+            }),
+          )
+          .then(
+            () => 'completed',
+            () => 'absorbed',
+          ),
+    });
+    const run = { ...options, stateDir, runId: 'cancelled', input: null };
+    expect((await runWorkflow(cancelling, run)).output).toBe('absorbed');
+    const saved = await readRun({ stateDir, runId: 'cancelled' });
+    expect(attemptsOf(saved, 'items/0/work')).toMatchObject([
+      { status: 'failed', errorKind: 'unknown', failureOrigin: 'other' },
+    ]);
+    expect(attemptsOf(saved, 'items/1/work')).toMatchObject([
+      { status: 'cancelled', errorKind: 'cancelled', failureOrigin: 'other' },
+    ]);
+    expectOriginsOnFailures(saved);
+  });
+
+  it('accept every declared origin and refuse an unknown one', async () => {
+    await install();
+    const setOrigin = (origin: string, revision: number) =>
+      editSnapshot(runId, (raw) => {
+        raw['schemaRevision'] = revision;
+        const steps = raw['steps'] as Record<string, { attemptHistory: Record<string, unknown>[] }>;
+        const attempt = steps['absorbed']?.attemptHistory[0];
+        if (attempt === undefined) throw new Error('fixture has no absorbed attempt');
+        attempt['failureOrigin'] = origin;
+      });
+    for (const origin of failureOriginSchema.options) {
+      await setOrigin(origin, SUPPORTED_SCHEMA_REVISION);
+      const record = await readRun({ stateDir, runId });
+      expect(attemptsOf(record, 'absorbed')[0]?.failureOrigin).toBe(origin);
+    }
+    await setOrigin('future', SUPPORTED_SCHEMA_REVISION);
+    await expect(readRun({ stateDir, runId })).rejects.toThrow();
+    // An origin a later revision adds is the ordinary upgrade refusal, and nothing is written.
+    await setOrigin('future', SUPPORTED_SCHEMA_REVISION + 1);
+    const before = await bytes(runId);
+    for (const attempt of [
+      readRun({ stateDir, runId }),
+      runWorkflow(failingSteps, { ...options, stateDir, runId, resume: true, execRunner }),
+    ]) {
+      const error = await refusal(attempt);
+      expect(error.code).toBe('run.incompatible');
+      expect(error.message).toContain('Upgrade quiet-choir');
+    }
+    expect(ran).toEqual([]);
+    expect(await bytes(runId)).toEqual(before);
   });
 });
 
