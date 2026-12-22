@@ -5,7 +5,7 @@
 // validation before any effect, and the Codex schema check of every schema the patterns send.
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 import {
   checkCodexSchema,
   definePrompts,
@@ -330,6 +330,284 @@ describe('mapReduce', () => {
     expect(harness.prompt('mr/map/d/part')).toBe('map d+e as d,e');
     expect(harness.prompt('mr/reduce')).toBe('reduce 2 parts covering abcde');
     expect(result.output).toMatchObject({ result: 'joined', status: 'complete' });
+  });
+
+  it('gives a reducer prompt text or parsed parts, whichever the options ran with', async () => {
+    const Letters = z.object({ letters: z.array(z.string()) });
+    type Letters = z.infer<typeof Letters>;
+    // Options whose schema may be missing name both answers, and their reducer handles both.
+    const summary = (ctx: WorkflowContext, id: string, schema?: z.ZodType<Letters>) => {
+      const options: aggregate.MapReduceOptions<string, Letters | string> = {
+        id,
+        team: { mapper: ctx.claude.bind({}), reducer: ctx.claude.bind({}) },
+        items: letters,
+        task: 'List the letters.',
+        chunk: 3,
+        schema,
+        prompts: {
+          reduce: (parts) =>
+            parts
+              .map(({ value }) => (typeof value === 'string' ? value : value.letters.join('+')))
+              .join('; '),
+        },
+      };
+      return aggregate.mapReduce(ctx, options);
+    };
+    const harness = scripted((request) => {
+      if (request.stepId.endsWith('/reduce')) return promptOf(request);
+      const found = listed(promptOf(request));
+      return request.outputSchema === null ? found.join('') : { letters: found };
+    });
+    const definition = workflow('map-reduce-either', async (ctx) => {
+      const text = await summary(ctx, 'text');
+      const parsed = await summary(ctx, 'parsed', Letters);
+      expectTypeOf(parsed).toEqualTypeOf<aggregate.MapReduceResult<Letters | string>>();
+      return [text.result, parsed.result];
+    });
+    expect((await run(definition, harness)).output).toEqual(['abc; de', 'a+b+c; d+e']);
+  });
+
+  it('types the reducer prompt for every answer a mapper can return', () => {
+    interface Commit {
+      readonly sha: string;
+    }
+    const { Changes } = types;
+    type Changes = types.Changes;
+    type Result<P> = Promise<aggregate.MapReduceResult<P>>;
+    type Parts<P> = readonly aggregate.MapReducePart<P>[];
+    /** A `prompts.reduce` that handles exactly `P`. */
+    const reduces = <P>() => ({
+      prompts: { reduce: (parts: Parts<P>) => String(parts[0]?.value) },
+    });
+    /** Marks compile-only values as used. */
+    const keep = (...values: unknown[]) => values;
+    // Built, never run: `npm run typecheck` is the assertion.
+    const typed = (
+      ctx: WorkflowContext,
+      team: aggregate.MapReduceTeam,
+      items: readonly Commit[],
+      maybe: z.ZodType<Changes> | undefined,
+    ) => {
+      const base = { id: 'mr', team, items, task: 'Summarize.' };
+
+      // Without a schema, or with an explicit undefined, every part is text.
+      const omitted = aggregate.mapReduce(ctx, {
+        ...base,
+        key(item) {
+          expectTypeOf(item).toEqualTypeOf<Commit>();
+          return item.sha;
+        },
+        prompts: {
+          map(chunk) {
+            expectTypeOf(chunk).toEqualTypeOf<readonly Commit[]>();
+            return '';
+          },
+          reduce(parts) {
+            expectTypeOf(parts).toEqualTypeOf<Parts<string>>();
+            return '';
+          },
+        },
+      });
+      expectTypeOf(omitted).toEqualTypeOf<Result<string>>();
+      expectTypeOf(
+        aggregate.mapReduce(ctx, {
+          ...base,
+          schema: undefined,
+          prompts: { reduce: (parts) => parts.map(({ value }) => value.trim()).join() },
+        }),
+      ).toEqualTypeOf<Result<string>>();
+      expectTypeOf(aggregate.mapReduce<Commit>(ctx, base)).toEqualTypeOf<Result<string>>();
+      expectTypeOf(
+        aggregate.mapReduce<Commit, string>(ctx, { ...base, ...reduces<string>() }),
+      ).toEqualTypeOf<Result<string>>();
+      expectTypeOf(
+        aggregate.mapReduce(ctx, { ...base, ...reduces<Changes | string>() }),
+      ).toEqualTypeOf<Result<string>>();
+
+      // With a schema, every part is its output; the items keep their own type.
+      const required = aggregate.mapReduce(ctx, {
+        ...base,
+        schema: z.object({ count: z.number() }),
+        key(item) {
+          expectTypeOf(item).toEqualTypeOf<Commit>();
+          return item.sha;
+        },
+        describe(item) {
+          expectTypeOf(item).toEqualTypeOf<Commit>();
+          return item.sha;
+        },
+        prompts: {
+          map(chunk) {
+            expectTypeOf(chunk).toEqualTypeOf<readonly Commit[]>();
+            return '';
+          },
+          reduce(parts) {
+            expectTypeOf(parts).toEqualTypeOf<Parts<{ count: number }>>();
+            return '';
+          },
+        },
+      });
+      expectTypeOf(required).toEqualTypeOf<Result<{ count: number }>>();
+      expectTypeOf(
+        aggregate.mapReduce<Commit, Changes>(ctx, {
+          ...base,
+          schema: Changes,
+          prompts: { reduce: (parts) => String(parts[0]?.value.changes.length) },
+        }),
+      ).toEqualTypeOf<Result<Changes>>();
+      expectTypeOf(
+        aggregate.mapReduce(ctx, { ...base, schema: Changes, ...reduces<Changes | string>() }),
+      ).toEqualTypeOf<Result<Changes>>();
+
+      // With a schema that may be missing, a part is either; the items keep their own type.
+      const possible = aggregate.mapReduce(ctx, {
+        ...base,
+        schema: maybe,
+        key(item) {
+          expectTypeOf(item).toEqualTypeOf<Commit>();
+          return item.sha;
+        },
+        prompts: {
+          map(chunk) {
+            expectTypeOf(chunk).toEqualTypeOf<readonly Commit[]>();
+            return '';
+          },
+          reduce(parts) {
+            expectTypeOf(parts).toEqualTypeOf<Parts<Changes | string>>();
+            return '';
+          },
+        },
+      });
+      expectTypeOf(possible).toEqualTypeOf<Result<Changes | string>>();
+      expectTypeOf(
+        aggregate.mapReduce<Commit, Changes>(ctx, {
+          ...base,
+          schema: maybe,
+          ...reduces<Changes | string>(),
+        }),
+      ).toEqualTypeOf<Result<Changes | string>>();
+      // Narrowing the schema first gives each branch its own answer.
+      if (maybe === undefined)
+        keep(aggregate.mapReduce(ctx, { ...base, schema: maybe, ...reduces<string>() }));
+      else keep(aggregate.mapReduce(ctx, { ...base, schema: maybe, ...reduces<Changes>() }));
+
+      // Variables typed as the exported options follow the same rule, whatever schema they hold.
+      const typedOmitted: aggregate.MapReduceOptions<Commit> = {
+        ...base,
+        prompts: { reduce: (parts) => parts.map(({ value }) => value.trim()).join() },
+      };
+      const typedUndefined: aggregate.MapReduceOptions<Commit> = {
+        ...base,
+        schema: undefined,
+        ...reduces<string>(),
+      };
+      const typedRequired: aggregate.MapReduceOptions<Commit, number[]> = {
+        ...base,
+        schema: z.array(z.number()),
+        prompts: { reduce: (parts) => parts.flatMap(({ value }) => value).join() },
+      };
+      const typedPossible: aggregate.MapReduceOptions<Commit, Changes | string> = {
+        ...base,
+        schema: maybe,
+        prompts: {
+          reduce: (parts) =>
+            parts.map(({ value }) => (typeof value === 'string' ? value : 'parsed')).join(),
+        },
+      };
+      expectTypeOf(aggregate.mapReduce(ctx, typedOmitted)).toEqualTypeOf<Result<string>>();
+      expectTypeOf(aggregate.mapReduce(ctx, typedUndefined)).toEqualTypeOf<Result<string>>();
+      // The schema is known to be set, so the result leaves out the default text.
+      expectTypeOf(aggregate.mapReduce(ctx, typedRequired)).toEqualTypeOf<Result<number[]>>();
+      expectTypeOf(aggregate.mapReduce<Commit, number[]>(ctx, typedRequired)).toEqualTypeOf<
+        Result<number[]>
+      >();
+      expectTypeOf(aggregate.mapReduce(ctx, typedPossible)).toEqualTypeOf<
+        Result<Changes | string>
+      >();
+      // So do generic helpers over them.
+      const pass = <T, P>(options: aggregate.MapReduceOptions<T, P>): Result<P> =>
+        aggregate.mapReduce(ctx, { ...options, id: 'inner' });
+      const build = <P>(schema: z.ZodType<P>): Result<P> =>
+        aggregate.mapReduce(ctx, { ...base, schema });
+      const rest = <T, P>({
+        items: all,
+        ...options
+      }: aggregate.MapReduceOptions<T, P>): Result<P> =>
+        aggregate.mapReduce(ctx, { ...options, items: all.slice(1) });
+      const omit = <T, P>(
+        options: Omit<aggregate.MapReduceSchemaOptions<T, P>, 'id' | 'team'>,
+      ): Result<P> => aggregate.mapReduce(ctx, { ...options, id: 'inner', team });
+      const omitText = <T>(options: Omit<aggregate.MapReduceOptions<T>, 'id'>): Result<string> =>
+        aggregate.mapReduce(ctx, { ...options, id: 'inner' });
+      const omitChanges = (
+        options: Omit<aggregate.MapReduceOptions<Commit, Changes>, 'id'>,
+      ): Result<Changes> => aggregate.mapReduce(ctx, { ...options, id: 'inner' });
+      keep(pass, build, rest, omit, omitText, omitChanges);
+
+      // A reducer prompt that handles only the custom answer needs the schema.
+      const only = { ...base, ...reduces<Changes>() };
+      // @ts-expect-error -- the parts would be text.
+      keep(aggregate.mapReduce(ctx, only));
+      // @ts-expect-error -- the parts would be text.
+      keep(aggregate.mapReduce<Commit, Changes>(ctx, only));
+      // @ts-expect-error -- the parts would be text.
+      keep(aggregate.mapReduce(ctx, { ...only, schema: undefined }));
+      // @ts-expect-error -- the parts would be text.
+      keep(aggregate.mapReduce<Commit, Changes>(ctx, { ...only, schema: undefined }));
+      // @ts-expect-error -- the parts would be text when the schema is missing.
+      keep(aggregate.mapReduce(ctx, { ...only, schema: maybe }));
+      // @ts-expect-error -- the parts would be text when the schema is missing.
+      keep(aggregate.mapReduce<Commit, Changes>(ctx, { ...only, schema: maybe }));
+      // @ts-expect-error -- the parts would be Changes when the schema is set.
+      keep(aggregate.mapReduce(ctx, { ...base, schema: maybe, ...reduces<string>() }));
+      // @ts-expect-error -- the schema returns Changes, not text.
+      keep(aggregate.mapReduce(ctx, { ...base, schema: Changes, ...reduces<string>() }));
+      const numbers = z.array(z.number());
+      // @ts-expect-error -- the schema returns numbers, not Changes.
+      keep(aggregate.mapReduce(ctx, { ...only, schema: numbers }));
+      // @ts-expect-error -- the schema returns numbers, not Changes.
+      keep(aggregate.mapReduce<Commit, Changes>(ctx, { ...only, schema: numbers }));
+      // A variable, too, needs the schema of an answer type that leaves out text.
+      // @ts-expect-error -- the schema is missing.
+      const noSchema: aggregate.MapReduceOptions<Commit, Changes> = only;
+      // @ts-expect-error -- the schema is undefined.
+      const unset: aggregate.MapReduceOptions<Commit, Changes> = { ...only, schema: undefined };
+      // @ts-expect-error -- the schema may be undefined.
+      const unsure: aggregate.MapReduceOptions<Commit, Changes> = { ...only, schema: maybe };
+      // @ts-expect-error -- the schema returns numbers, not Changes.
+      const other: aggregate.MapReduceOptions<Commit, Changes> = { ...only, schema: numbers };
+      // A helper cannot replace a field of generic options with one of another type.
+      const replace = <T, P>(options: aggregate.MapReduceOptions<T, P>) => {
+        // @ts-expect-error -- the parts would hold a P.
+        keep(aggregate.mapReduce(ctx, { ...options, ...reduces<number>() }));
+        // @ts-expect-error -- the parts would hold a P.
+        keep(aggregate.mapReduce<T, P>(ctx, { ...options, ...reduces<number>() }));
+        // @ts-expect-error -- the schema returns numbers, not a P.
+        keep(aggregate.mapReduce<T, P>(ctx, { ...options, schema: numbers }));
+        // @ts-expect-error -- the reducer prompt, which handles a P, would receive text.
+        keep(aggregate.mapReduce(ctx, { ...options, schema: undefined }));
+        // @ts-expect-error -- key would receive a T.
+        keep(aggregate.mapReduce<T, P>(ctx, { ...options, key: (item: Commit) => item.sha }));
+        // @ts-expect-error -- the parts would hold a P.
+        const typed: aggregate.MapReduceOptions<T, P> = { ...options, ...reduces<number>() };
+        return typed;
+      };
+      const replaceSchema = <T, P>(options: aggregate.MapReduceSchemaOptions<T, P>) =>
+        // @ts-expect-error -- the parts would hold a P.
+        aggregate.mapReduce(ctx, { ...options, ...reduces<number>() });
+      // The error is at the mistake, not at the reducer prompt, which is right for the schema.
+      keep(
+        aggregate.mapReduce(ctx, {
+          ...base,
+          schema: Changes,
+          // @ts-expect-error -- misspelled.
+          chunks: 3,
+          prompts: { reduce: (parts) => String(parts[0]?.value.changes.length) },
+        }),
+      );
+      return keep(noSchema, unset, unsure, other, replace, replaceSchema);
+    };
+    expect(typed).toBeTypeOf('function');
   });
 
   it('refuses to replay chunk answers after a prompt or version change', async () => {

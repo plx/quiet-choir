@@ -2,6 +2,25 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Type the callbacks of `std.patterns.escalate` (`accept`, `prompts.work`) and
+  `std.patterns.mapReduce` (`prompts.reduce`) for the values the calls really return (#830; see
+  [value types](docs/std.md#value-types)). Without `schema`, `escalate<string>(...)` compiled and
+  then passed `accept` a `std.types.WorkReport`, and a reducer prompt typed for custom parts
+  received text. Now a missing or `undefined` schema gives callbacks the default, a schema gives
+  them its output, and one that may be missing gives them either. `EscalateOptions<V>` requires
+  `schema` unless `V` includes `WorkReport`, and `MapReduceOptions<T, P>` unless `P` includes
+  `string`, so a call with `EscalateOptions<Answer>` now returns `EscalateResult<Answer>`, without
+  `WorkReport`. To migrate, pass the schema of the custom value, or handle both values and type the
+  options `EscalateOptions<Answer | WorkReport>` or `MapReduceOptions<Item, Answer | string>`; the
+  guide has an example of each. A `mapReduce` that replaces `prompts.map` also needs a new `version`
+  when it gains a schema, because its saved items do not show the change. Both option types are now
+  type aliases for a union: write `EscalateOptions<V> & { ... }` where an interface extended one,
+  and in a helper that is generic in the value write `Omit<EscalateSchemaOptions<V>, 'id'>` or
+  `Omit<MapReduceSchemaOptions<T, P>, 'id'>`, both new, where it took an `Omit` or `Pick` of the
+  options. A CLI resume type-checks the workflow source first, so an affected workflow needs the
+  source change before its saved runs resume (`load.typecheck`, exit 4), and then
+  `--accept-code-change`. Defaults, prompts, schemas, step IDs and the emitted JavaScript are
+  unchanged, so completed calls still replay.
 - Tell an input the caller supplies from a saved input it leaves out (#829, ADR 0017). An omitted
   input on a resume or fork is the checkpoint's own, already parsed value: the current schema parses
   it again and must return it unchanged, or the command is refused before the body, any effect or
