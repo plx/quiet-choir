@@ -2,7 +2,7 @@
 
 ## Development workflow
 
-1. Use Node.js 24 (`nvm use`) and install the locked dependency graph with `npm ci`.
+1. Use Node.js 26 (`nvm use`) and install the locked dependency graph with `npm ci`.
 2. Make focused changes in `src/` and add behavior-focused tests in `test/`.
 3. Document each public export with TypeDoc-compatible comments and re-export it from
    `src/index.ts`.
@@ -41,22 +41,21 @@ real state directory (`${XDG_STATE_HOME:-~/.local/state}/quiet-choir`) gains ent
 Pass name filters and `--concurrency N` after `--` to iterate on a subset
 (`npm run test:cli -- worktrees`; a smoke's exact name, such as `cli-smoke`, selects only that
 smoke); a failing smoke prints the tail of its output and keeps its state directory. The Vitest
-suite has a similar guard (`test/setup/state-guard.ts`). The Node 22.13 and 26 legs run `npm test`.
-Node 24 runs the suite with V8 coverage in three shard jobs (`vitest --shard`, files assigned by
-path hash), each saving a Vitest blob report with its own thresholds turned off; the coverage-gate
-job merges the blobs (`vitest --merge-reports --coverage`) and is the only CI step that enforces the
-`vitest.config.ts` thresholds (locally, `npm run test:coverage` and `npm run check` still enforce
-them). Coverage slows the in-process TypeScript compiles of the tick, loader, launch-policy and lint
-suites about 2.5x, not subprocesses: coverage-v8 collects precise coverage through the inspector in
-the Vitest workers and never instruments spawned children (it sets no `NODE_V8_COVERAGE`). On
-`74bf584` the unsharded Node 24 job took 13m57s (Vitest 819 s, `test/tick.test.ts` alone 527 s)
-against 7m25s on 22.13 and 5m48s on 26. A shared program cache in every compile-heavy suite (see
-below) cut the local Node 24 coverage run from 268 s to 134 s and `test/tick.test.ts` from 226 s to
-98 s. On that change's CI run the three shard jobs took 2m17s to 4m22s and have a 10-minute limit;
-the first shard start to the end of coverage-gate (about 20 s, limit 10) took 4m43s. The 22.13 and
-26 test jobs took 5m49s and 4m09s, and keep a 15-minute limit because 22.13 is still above 5
-minutes. `test/tick.test.ts` is the slowest file and bounds its shard, so keep new compile-heavy
-tests on the suite's cache rather than adding shards.
+suite has a similar guard (`test/setup/state-guard.ts`). CI runs the suite once, on Node 26 with V8
+coverage, in three shard jobs (`vitest --shard`, files assigned by path hash), each saving a Vitest
+blob report with its own thresholds turned off; the coverage-gate job merges the blobs
+(`vitest --merge-reports --coverage`) and is the only CI step that enforces the `vitest.config.ts`
+thresholds (locally, `npm run test:coverage` and `npm run check` still enforce them). Coverage slows
+the in-process TypeScript compiles of the tick, loader, launch-policy and lint suites about 2.5x,
+not subprocesses: coverage-v8 collects precise coverage through the inspector in the Vitest workers
+and never instruments spawned children (it sets no `NODE_V8_COVERAGE`). On `74bf584` the unsharded
+Node 24 job took 13m57s (Vitest 819 s, `test/tick.test.ts` alone 527 s) against 5m48s without
+coverage on Node 26. A shared program cache in every compile-heavy suite (see below) cut the local
+Node 24 coverage run from 268 s to 134 s and `test/tick.test.ts` from 226 s to 98 s. On that
+change's CI run the three shard jobs took 2m17s to 4m22s and have a 10-minute limit; the first shard
+start to the end of coverage-gate (about 20 s, limit 10) took 4m43s. `test/tick.test.ts` is the
+slowest file and bounds its shard, so keep new compile-heavy tests on the suite's cache rather than
+adding shards.
 
 Cookbook changes must update `examples/patterns/` and the corresponding named fences in both
 physical skill copies. `skills:check` enforces source equality and the 30-line workflow limit;
@@ -174,7 +173,7 @@ fixers. Each note is one line:
 needs no test edit. `.github/dependabot.yml` applies the same policy.
 
 - `@types/node` tracks the lowest supported Node.js `major.minor` in `engines.node` (currently
-  22.13), so the bundled runtime type-check never offers an API the oldest supported Node.js lacks.
+  26.0), so the bundled runtime type-check never offers an API the oldest supported Node.js lacks.
   Dependabot ignores its major and minor updates; patch updates are fine. Raise it together with the
   `engines.node` floor.
 - `typescript` is an npm alias to `@typescript/typescript6`, the compiler behind the runtime

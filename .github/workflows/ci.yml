@@ -28,7 +28,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: package-lock.json
 
@@ -78,7 +78,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: package-lock.json
 
@@ -112,7 +112,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: package-lock.json
 
@@ -125,56 +125,19 @@ jobs:
       - name: Rehearse the workflow packages
         run: npm run packages:rehearse
 
-  test:
-    name: Tests / Node.js ${{ matrix.node-version }}
-    runs-on: ubuntu-latest
-    # measured: on 74bf584 (before the per-suite program caches in #286) the 22.13 job took 7m25s
-    # (Vitest 429 s) and the 26 job 5m48s (331 s). On #286's CI run 22.13 took 5m49s (Vitest 333 s)
-    # and 26 took 4m09s (229 s); 22.13 is still above 5 minutes, so the matrix keeps 15.
-    timeout-minutes: 15
-
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: ['22.13.0', '26']
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ matrix.node-version }}
-          cache: npm
-          cache-dependency-path: package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Test
-        run: npm test
-
-      - name: Check that tests left no real quiet-choir state
-        run: |
-          d="${XDG_STATE_HOME:-$HOME/.local/state}/quiet-choir"
-          if [ -e "$d" ]; then find "$d" -maxdepth 3; exit 1; fi
-
-  # Node 24 runs the suite under V8 coverage, split across shards that each save a Vitest blob
+  # The suite runs once, under V8 coverage, split across shards that each save a Vitest blob
   # report; coverage-gate merges them and is the only place the coverage thresholds apply. Vitest
   # assigns files to shards by path hash, and tick.test.ts (the slowest file) shares its shard with
   # worktrees and replay-loader, so 2 shards would leave one near 6 minutes.
   coverage:
-    name: Tests / Node.js 24 coverage (${{ matrix.shard }}/3)
+    name: Tests / Node.js 26 coverage (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     # measured: unsharded, this leg took 13m57s on 74bf584 (Vitest 819 s, tick.test.ts 527 s).
     # Sharded on #286's CI run the jobs took 2m17s, 4m22s and 2m40s; the slowest, shard 2 (Vitest
     # 247 s), holds tick.test.ts (206 s) and replay-loader (131 s), so 10 minutes leaves over 2x
     # headroom. With the package tests (#585) shard 1 hit the 10 minutes on a run in which
     # workflow-package-cli.test.ts alone took 421 s under coverage and prompts-cli.test.ts 122 s;
-    # 15 matches the plain test matrix above.
+    # 15 gives that shard room.
     timeout-minutes: 15
 
     strategy:
@@ -191,7 +154,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: package-lock.json
 
@@ -222,7 +185,7 @@ jobs:
           retention-days: 1
 
   coverage-gate:
-    name: Coverage thresholds / Node.js 24
+    name: Coverage thresholds / Node.js 26
     needs: coverage
     runs-on: ubuntu-latest
     # measured: merging the three local blob reports took about 2 s; the job is setup plus that.
@@ -237,7 +200,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: package-lock.json
 

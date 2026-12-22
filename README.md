@@ -21,8 +21,8 @@ trusted definitions for execution by name.
 
 ## Try it without an agent subscription
 
-Use Node.js 24.x (recommended), 22.x from 22.13, or 26.x, and npm 10.9+. Node 23.x and 25.x are
-unsupported. Run these bundled examples from the checkout root.
+Use Node.js 26.x and npm 10.9+. Other Node.js versions are unsupported, and `npm ci` refuses them.
+Run these bundled examples from the checkout root.
 
 ```sh
 npm ci

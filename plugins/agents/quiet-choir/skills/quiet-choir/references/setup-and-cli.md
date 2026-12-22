@@ -8,8 +8,8 @@ quiet-choir is a private, unpublished package. Use an existing checkout of
 installed a local checkout or tarball can use its `quiet-choir` executable and import from
 `quiet-choir`.
 
-Use Node.js 24.x (recommended), 22.x from 22.13, or 26.x, with npm 10.9+. Node 23.x and 25.x are
-unsupported. From a fresh checkout:
+Use Node.js 26.x with npm 10.9+. Other Node.js versions are unsupported, and `npm ci` in the
+checkout refuses them. From a fresh checkout:
 
 ```sh
 npm ci
@@ -35,6 +35,11 @@ that project's `workflow.ts`):
 cd /path/to/target-project
 node /absolute/path/to/quiet-choir/bin/run.js workflow execute workflow.ts --run-id project-run
 ```
+
+That `node` must be 26.x too, but a version manager can select the target project's own version in
+that directory. If `node --version` there prints another version, start the command with the
+absolute path of a Node.js 26 binary instead of `node`. The commands quiet-choir prints and the runs
+it detaches reuse the binary that launched it, and `ctx.exec` commands still use the project's PATH.
 
 Where the package is already installed, `npx --no-install quiet-choir workflow …` also preserves the
 project directory. `npm run cli` runs `dist/`, so rebuild after changing `src/`. `cli:dev` also

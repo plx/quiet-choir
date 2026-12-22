@@ -79,11 +79,11 @@ describe('dependency pin policy', () => {
   });
 
   it('derives the lowest major.minor across the engines ranges', () => {
-    expect(enginesFloor('^22.13.0 || ^24.0.0 || ^26.0.0')).toBe('22.13');
+    expect(enginesFloor('^26.0.0')).toBe('26.0');
     expect(enginesFloor('^24.2.0 || ^22.14.1')).toBe('22.14');
   });
 
-  it.each(['25.9.8', '22.14.0', '22.12.4', '^22.13.0'])(
+  it.each(['25.9.8', '26.1.0', '27.0.0', '^26.0.0'])(
     'rejects @types/node %s, which is off the engines floor',
     (version) => {
       expect(pinPolicyViolations(mutate({ '@types/node': version }))).toEqual([
@@ -93,7 +93,7 @@ describe('dependency pin policy', () => {
   );
 
   it('accepts a @types/node patch bump', () => {
-    expect(pinPolicyViolations(mutate({ '@types/node': '22.13.99' }))).toEqual([]);
+    expect(pinPolicyViolations(mutate({ '@types/node': '26.0.99' }))).toEqual([]);
   });
 
   it('accepts an @oclif/core bump but requires an exact runtime pin', () => {
