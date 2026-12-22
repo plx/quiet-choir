@@ -14,8 +14,9 @@ acceptance retains completed step checks. Fork sources are read-only. Prefix reu
 reads the reused copies and live settlements already in the target, so a reused copy must be
 inserted synchronously after the decision, before awaits allow concurrent launches; named-map items
 are independent of their siblings. `replay-decision.ts` is the single place the replay and
-redefinition rules are encoded. See
-[ADR 0006](../../../docs/decisions/0006-code-change-recovery.md).
+redefinition rules are encoded. `effect-spec.ts` is the single place that says which metadata a call
+to the runner's `effect()` must, may and must not supply for its kind; it describes fresh effects
+only, never a saved record. See [ADR 0006](../../../docs/decisions/0006-code-change-recovery.md).
 
 An effect can succeed externally before its checkpoint commits. Preserve the at-least-once contract
 and stable run/step idempotency keys; atomic checkpoint writes cannot make external actions atomic.
