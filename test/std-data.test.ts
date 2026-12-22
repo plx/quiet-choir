@@ -1,9 +1,11 @@
 // quiet-choir/std data helpers: pure functions for settled results, voting, deduplication,
 // ranking, map keys, checks, hashing and dependency waves. None of them takes a context.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { stepId, type JsonValue, type Settled } from '../src/index.js';
 import * as data from '../src/std/data.js';
+import * as graph from '../src/std/dependency-waves.js';
 import type { GateResult } from '../src/std/gates.js';
+import * as std from '../src/std/index.js';
 import { digest as runtimeDigest } from '../src/workflow/runtime/json.js';
 
 describe('settled results', () => {
@@ -457,6 +459,25 @@ describe('topoWaves', () => {
       plan([task('d', 'b', 'c'), task('a'), task('b', 'a', 'a'), task('c', 'a'), task('e')]),
     ).toEqual([['a', 'e'], ['b', 'c'], ['d']]);
     expect(plan([])).toEqual([]);
+    expect(plan([task('c'), task('a'), task('b')])).toEqual([['c', 'a', 'b']]);
+  });
+
+  it('returns the items themselves and calls key, then dependsOn, once per item', () => {
+    const items = [task('b', 'a', 'a'), task('a')];
+    const calls: string[] = [];
+    const waves = data.topoWaves(
+      items,
+      (item) => {
+        calls.push(`key ${item.id}`);
+        return item.id;
+      },
+      (item) => {
+        calls.push(`dependsOn ${item.id}`);
+        return item.deps;
+      },
+    );
+    expect(waves.map((wave) => wave.map((item) => items.indexOf(item)))).toEqual([[1], [0]]);
+    expect(calls).toEqual(['key b', 'key a', 'dependsOn b', 'dependsOn a']);
   });
 
   it('reports every duplicate key and unknown dependency together', () => {
@@ -474,5 +495,66 @@ describe('topoWaves', () => {
     expect(() => plan([task('x', 'y'), task('y', 'z'), task('z', 'y')])).toThrow(
       'Invalid dependencies: cycle "y" -> "z" -> "y".',
     );
+  });
+
+  it.each([
+    [
+      'a duplicate key once, in the order the keys first repeat',
+      [task('a'), task('b'), task('b'), task('a'), task('b')],
+      'duplicate key "b"; duplicate key "a"',
+    ],
+    [
+      'an unknown dependency as often as it is listed',
+      [task('a', 'x', 'x'), task('b', 'x'), task('b', 'x')],
+      'duplicate key "b"; "a" depends on unknown "x"; "a" depends on unknown "x"; "b" depends on unknown "x"; "b" depends on unknown "x"',
+    ],
+    [
+      'no cycle beside another problem',
+      [task('s', 's'), task('a', 'b'), task('b', 'a', 'x')],
+      '"b" depends on unknown "x"',
+    ],
+    [
+      'a cycle, following repeated edges once',
+      [task('a'), task('b', 'c', 'c'), task('c', 'a', 'd'), task('d', 'b')],
+      'cycle "b" -> "c" -> "d" -> "b"',
+    ],
+    ['a self-dependency', [task('a'), task('s', 'a', 's')], 'cycle "s" -> "s"'],
+    [
+      'only the first of two cycles',
+      [task('c', 'd'), task('d', 'c'), task('a', 'b'), task('b', 'a')],
+      'cycle "c" -> "d" -> "c"',
+    ],
+    [
+      'keys as JSON strings',
+      [task('say "hi"', 'a\nb')],
+      '"say \\"hi\\"" depends on unknown "a\\nb"',
+    ],
+  ])('reports %s', (_name, tasks, problems) => {
+    let thrown: unknown;
+    try {
+      plan(tasks);
+    } catch (error) {
+      thrown = error;
+    }
+    // A plain Error, not a TypeError or a subclass with extra fields.
+    expect(Object.getPrototypeOf(thrown)).toBe(Error.prototype);
+    expect(thrown).toHaveProperty('message', `Invalid dependencies: ${problems}.`);
+    expect(Object.keys(thrown as Error)).toEqual([]);
+  });
+
+  it('keeps the analysis it shares with decompose out of std, std.data and std.patterns', () => {
+    const areas = { ...std, ...std.data, ...std.patterns };
+    expect(Object.keys(graph)).toContain('dependencyWaves');
+    expect(Object.keys(graph).filter((name) => name in areas)).toEqual([]);
+    expect(Object.values(areas)).not.toContain(graph.dependencyWaves);
+    // Each directive covers one name lookup, so exporting the type leaves it unused.
+    // @ts-expect-error -- not public.
+    expectTypeOf<std.data.DependencyAnalysis<string>>();
+    // @ts-expect-error -- not public.
+    expectTypeOf<std.data.DependencyProblem>();
+    // @ts-expect-error -- not public.
+    expectTypeOf<std.patterns.DependencyAnalysis<string>>();
+    // @ts-expect-error -- not public.
+    expectTypeOf<std.patterns.DependencyProblem>();
   });
 });

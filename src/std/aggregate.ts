@@ -51,7 +51,13 @@ import {
   type TeamOf,
   type WorkflowContext,
 } from '../index.js';
-import { Coverage, Health, assertUnique, chunk, coverage, topoWaves, uniqueKeys } from './data.js';
+import { Coverage, Health, assertUnique, chunk, coverage, uniqueKeys } from './data.js';
+import {
+  dependencyWaves,
+  invalidDependencies,
+  type DependencyAnalysis,
+  type DependencyProblem,
+} from './dependency-waves.js';
 import { json } from './exec.js';
 import {
   Count,
@@ -552,50 +558,30 @@ function taskListSchema(maxTasks: number): z.ZodType<TaskList> {
   });
 }
 
-/**
- * Every problem with a task list's IDs and dependencies: repeated IDs, dependencies on IDs outside
- * the list, and (when there are neither) a dependency cycle.
- */
-function planProblems(tasks: readonly Task[]): string[] {
-  const problems: string[] = [];
-  const ids = new Set<string>();
-  const repeated = new Set<string>();
-  for (const task of tasks) {
-    if (ids.has(task.id)) repeated.add(task.id);
-    ids.add(task.id);
-  }
-  for (const id of repeated)
-    problems.push(`The task ID ${JSON.stringify(id)} is used by more than one task.`);
-  for (const task of tasks) {
-    for (const dep of task.dependsOn) {
-      if (!ids.has(dep)) {
-        problems.push(
-          `Task ${JSON.stringify(task.id)} depends on ${JSON.stringify(dep)}, which is not in the list.`,
-        );
-      }
-    }
-  }
-  // A dependency listed twice is one problem.
-  if (problems.length > 0) return [...new Set(problems)];
-  try {
-    topoWaves(
-      tasks,
-      (task) => task.id,
-      (task) => task.dependsOn,
-    );
-  } catch (error) {
-    problems.push(error instanceof Error ? error.message : String(error));
-  }
-  return problems;
-}
-
-/** The dependency waves of a valid task list. */
-function wavesOf(tasks: readonly Task[]): Task[][] {
-  return topoWaves(
+/** The dependency waves of a task list, or the problems with its IDs and dependencies. */
+function analyzeTasks(tasks: readonly Task[]): DependencyAnalysis<Task> {
+  return dependencyWaves(
     tasks,
     (task) => task.id,
     (task) => task.dependsOn,
   );
+}
+
+/** A problem with a task list, as the planner is told of it. */
+function planProblem(problem: DependencyProblem): string {
+  switch (problem.kind) {
+    case 'duplicate':
+      return `The task ID ${JSON.stringify(problem.key)} is used by more than one task.`;
+    case 'unknown':
+      return `Task ${JSON.stringify(problem.key)} depends on ${JSON.stringify(problem.dependency)}, which is not in the list.`;
+    case 'cycle':
+      return invalidDependencies([problem]);
+  }
+}
+
+/** The planner's list of `problems`: a dependency a task lists twice is one problem. */
+function planProblems(problems: readonly DependencyProblem[]): string[] {
+  return [...new Set(problems.map(planProblem))];
 }
 
 /** The goal, with any background under its own heading. */
@@ -648,9 +634,9 @@ function repairPrompt(
  * writes the list as `<id>/plan` (schema `std.types.TaskList` with at most `maxTasks` tasks); the
  * IDs and dependencies are then checked in code: every ID unique, every dependency an ID in the
  * list, and no cycle. When a check fails, the problems are logged with `ctx.log` and the planner is
- * asked for one repair as `<id>/repair`, given the list and the problems. The waves are computed
- * with `std.data.topoWaves`, so `std.flow.waves` can run the tasks in dependency order (pass
- * {@link taskCall} to have an implementer do each one).
+ * asked for one repair as `<id>/repair`, given the list and the problems. The check also gives the
+ * waves, the same as `std.data.topoWaves` of the tasks, so `std.flow.waves` can run the tasks in
+ * dependency order (pass {@link taskCall} to have an implementer do each one).
  *
  * The default prompts (`std.text.brief`) ask for small, grounded tasks with observable acceptance
  * conditions and only the dependencies that are needed, so independent tasks can run in parallel.
@@ -688,17 +674,18 @@ export async function decompose(
           : custom.plan(goal, maxTasks, context),
       schema,
     });
-    const problems = planProblems(plan.tasks);
-    if (problems.length === 0) {
+    const planned = analyzeTasks(plan.tasks);
+    if (planned.ok) {
       return {
         tasks: plan.tasks,
-        waves: wavesOf(plan.tasks),
+        waves: planned.waves,
         repaired: false,
-        problems,
+        problems: [],
         failures: 0,
         status: 'complete',
       };
     }
+    const problems = planProblems(planned.problems);
     ctx.log(
       `${options.id}: the task list has ${String(problems.length)} problem(s); asking the planner for one repair.`,
       { problems },
@@ -711,15 +698,15 @@ export async function decompose(
           : custom.repair(plan.tasks, problems),
       schema,
     });
-    const remaining = planProblems(repaired.tasks);
-    if (remaining.length > 0) {
+    const replanned = analyzeTasks(repaired.tasks);
+    if (!replanned.ok) {
       throw new Error(
-        `decompose ${options.id}: the repaired task list is still invalid: ${remaining.join(' ')}`,
+        `decompose ${options.id}: the repaired task list is still invalid: ${planProblems(replanned.problems).join(' ')}`,
       );
     }
     return {
       tasks: repaired.tasks,
-      waves: wavesOf(repaired.tasks),
+      waves: replanned.waves,
       repaired: true,
       problems,
       failures: 0,
