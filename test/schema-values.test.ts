@@ -1,8 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, expectTypeOf, it, vi } from 'vitest';
+import { afterEach, expect, expectTypeOf, vi } from 'vitest';
 import {
+  checkResume,
   defineWorkflow,
   readRun,
   runWorkflow,
@@ -12,10 +13,12 @@ import {
   type ErrorMode,
   type Harness,
   type HarnessRequest,
+  type ProcessRunner,
   type Settled,
   type WorkflowContext,
   type WorkflowEvent,
 } from '../src/index.js';
+import { it } from './setup/state-dir.js';
 
 const roots: string[] = [];
 async function setup() {
@@ -392,6 +395,200 @@ it('passes record input keys in the order a resume without input parses them bac
   expect(seen).toEqual(['{"table":{"a":2,"z":1}}', '{"table":{"a":2,"z":1}}']);
   expect(invoke).toHaveBeenCalledTimes(1);
 });
+
+/**
+ * A value whose JSON text differs in every copy: as produced (`raw`), as the body reads it
+ * (`reportText`: schema field order, record keys sorted), and as stored (`storedText`: every key
+ * sorted). `raw` also carries undefined members, which only a local callback can return; a JSON
+ * runner prints it without them.
+ */
+const reportSchema = z.object({
+  title: z.string(),
+  counts: z.record(z.string(), z.number()),
+  note: z.string().optional(),
+  author: z.object({ name: z.string(), email: z.string().optional(), id: z.number() }),
+});
+type Report = z.infer<typeof reportSchema>;
+const raw: Report = {
+  counts: { zeta: 1, alpha: 2 },
+  note: undefined,
+  author: { id: 7, email: undefined, name: 'Ada' },
+  title: 'Weekly',
+};
+const reportText =
+  '{"title":"Weekly","counts":{"alpha":2,"zeta":1},"author":{"name":"Ada","id":7}}';
+const storedText =
+  '{"author":{"id":7,"name":"Ada"},"counts":{"alpha":2,"zeta":1},"title":"Weekly"}';
+
+/**
+ * The snapshot a finished run leaves on disk, its journal compacted into it. `readRun` sorts every
+ * key again as it reads, so only these bytes show the order the checkpoint stores.
+ */
+const storedRun = (target: { readonly stateDir: string; readonly runId: string }) =>
+  readFile(join(target.stateDir, target.runId, 'run.json'), 'utf8');
+
+/** Change `value` in place at every level, so any copy that still shares part of it shows it. */
+function scribble(value: object): void {
+  const members: unknown[] = Object.values(value);
+  for (const member of members) if (typeof member === 'object' && member !== null) scribble(member);
+  Object.assign(value, { scribbled: true });
+}
+
+/** One way to run `raw` through a durable effect, as a callback or through a fixture runner. */
+interface ProducingEffect {
+  readonly effect: string;
+  readonly launch: (ctx: WorkflowContext, produce: () => Report) => Promise<Report>;
+}
+it.for<ProducingEffect>([
+  {
+    effect: 'a local step',
+    launch: (ctx, produce) =>
+      ctx.step('produce', { input: null, schema: reportSchema, run: () => produce() }),
+  },
+  {
+    effect: 'a structured agent',
+    launch: (ctx) => ctx.claude.value('produce', { prompt: 'report', schema: reportSchema }),
+  },
+  {
+    effect: 'exec.json',
+    launch: (ctx) => ctx.exec.json('produce', ['report', '--json'], { schema: reportSchema }),
+  },
+])(
+  'gives downstream work the same JSON text live and replayed, detached from the stored copy: $effect',
+  async ({ launch }, { stateDir, runs }) => {
+    const target = { stateDir, runId: 'durable' };
+    // Every launch, whether the callback or a runner makes it, counts here.
+    const produce = vi.fn(() => structuredClone(raw));
+    const harness: Harness = {
+      invoke: () => Promise.resolve({ ...reply, text: JSON.stringify(produce()) }),
+    };
+    const processRunner: ProcessRunner = {
+      run: () =>
+        Promise.resolve({
+          code: 0,
+          signal: null,
+          stdout: JSON.stringify(produce()),
+          stderr: '',
+          truncated: false,
+          durationMs: 1,
+        }),
+    };
+    let fail = true;
+    const downstream = vi.fn((text: string) => {
+      if (fail) throw new Error('tail');
+      return text;
+    });
+    const definition = workflow(async (ctx) => {
+      const value = await launch(ctx, produce);
+      const text = JSON.stringify(value);
+      // Before the next checkpoint, so a stored copy that shares the value would save the change.
+      scribble(value);
+      return ctx.step('downstream', {
+        input: text,
+        schema: z.string(),
+        run: () => downstream(text),
+      });
+    });
+    const options = { ...target, input: {}, harness, processRunner };
+    await expect(runs.run(definition, options)).rejects.toThrow('tail');
+    // Only the effect's output can hold this text: a runner's own text is stored escaped.
+    expect(await storedRun(target)).toContain(storedText);
+    const before = await readRun(target);
+
+    fail = false;
+    const after = await runs.run(definition, { ...options, resume: true });
+    expect(downstream.mock.calls).toEqual([[reportText], [reportText]]);
+    expect(after.output).toBe(reportText);
+    expect(produce).toHaveBeenCalledTimes(1);
+    expect(after.steps['produce']).toEqual(before.steps['produce']);
+    expect((await readRun(target)).steps['produce']).toEqual(before.steps['produce']);
+  },
+);
+
+/** An input whose saved copy its schema parses back unchanged, so a resume may omit it. */
+interface RestorableInput {
+  readonly label: string;
+  readonly schema: z.ZodType<object>;
+  readonly input: object;
+  /** What the body reads, and what the checkpoint stores. */
+  readonly bodyText: string;
+  readonly savedText: string;
+  readonly changed: object;
+}
+const restorableInputs: readonly RestorableInput[] = [
+  {
+    label: 'field order, omitted members, a record',
+    schema: reportSchema,
+    input: raw,
+    bodyText: reportText,
+    savedText: storedText,
+    changed: { ...raw, counts: { zeta: 1, alpha: 3 } },
+  },
+  {
+    label: 'a schema default',
+    schema: z.object({ name: z.string(), attempts: z.number().default(3) }),
+    input: { name: 'x' },
+    bodyText: '{"name":"x","attempts":3}',
+    savedText: '{"attempts":3,"name":"x"}',
+    changed: { name: 'x', attempts: 4 },
+  },
+];
+it.for(
+  restorableInputs.flatMap((row) => [
+    { ...row, resume: 'omitted', supplied: {} },
+    { ...row, resume: 'resupplied', supplied: { input: row.input } },
+  ]),
+)(
+  'restores the input as checkResume reports when a resume has it $resume: $label',
+  async ({ schema, input, bodyText, savedText, changed, supplied }, { stateDir, runs }) => {
+    const target = { stateDir, runId: 'input' };
+    const seen: string[] = [];
+    let fail = true;
+    const definition = defineWorkflow({
+      name: 'restored-input',
+      version: '1',
+      input: schema,
+      output: z.string(),
+      async run(ctx, value) {
+        const text = JSON.stringify(value);
+        seen.push(text);
+        scribble(value);
+        return ctx.step('downstream', {
+          input: text,
+          schema: z.string(),
+          run() {
+            if (fail) throw new Error('tail');
+            return text;
+          },
+        });
+      },
+    });
+    await expect(runs.run(definition, { ...target, input })).rejects.toThrow('tail');
+    expect(await storedRun(target)).toContain(`"input":${savedText}`);
+    fail = false;
+
+    // The report and the resume agree on a refusal, which never reaches the body.
+    const refusal = await checkResume(definition, { ...target, input: changed });
+    expect(refusal).toMatchObject({ compatible: false, changed: ['input'] });
+    await expect(
+      runs.run(definition, { ...target, input: changed, resume: true }),
+    ).rejects.toMatchObject({
+      code: 'run.input_changed',
+      message: refusal.message,
+      details: refusal,
+    });
+    expect(seen).toEqual([bodyText]);
+
+    // They agree on the eligible input too, and the body reads the same text again.
+    const eligible = await checkResume(definition, { ...target, ...supplied });
+    expect(eligible).toMatchObject({ compatible: true, changed: [] });
+    const resumed = await runs.run(definition, { ...target, ...supplied, resume: true });
+    expect(resumed.output).toBe(bodyText);
+    expect(seen).toEqual([bodyText, bodyText]);
+    expect(JSON.stringify(resumed.input)).toBe(savedText);
+    expect(await storedRun(target)).toContain(`"input":${savedText}`);
+  },
+);
 
 it.each([
   [
