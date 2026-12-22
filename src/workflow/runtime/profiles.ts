@@ -1,9 +1,17 @@
 import type { HarnessDeclaration } from './harness-model.js';
-import { commonControlFields, claudeControlFields, codexControlFields } from './agent-controls.js';
+import {
+  agyControlFields,
+  agyModeValues,
+  agyTextDeniedPermissions,
+  agyToolPermissionValues,
+  commonControlFields,
+  claudeControlFields,
+  codexControlFields,
+} from './agent-controls.js';
 import { validateAgentOptions } from './options.js';
 import { GrantRequiredError, removedProfileSurface, setsOwnKey } from './configuration-error.js';
 import { z } from 'zod';
-import type { ClaudeOptions, CodexOptions, JsonValue } from './model.js';
+import type { AgyOptions, ClaudeOptions, CodexOptions, JsonValue } from './model.js';
 import type {
   AccessClass,
   AgentDefaults,
@@ -66,6 +74,13 @@ const fields = {
       structuredOutput: z.enum(['strict', 'compat']).optional(),
     })
     .optional(),
+  agy: z
+    .strictObject({
+      ...profileControlFields,
+      ...agyControlFields,
+      model: z.string().min(1).optional(),
+    })
+    .optional(),
 };
 const layerSchema = z.strictObject(fields);
 /** Checkpoint/launch profile rule validator. @internal */
@@ -82,6 +97,12 @@ export const profileOverrideSchema = z
 /** Checkpoint/launch grant validator. @internal */
 export const grantsSchema = z.array(nameSchema);
 
+const agyBaseline = (): NonNullable<ResolvedRole['agy']> => ({
+  mode: 'default',
+  toolPermission: 'strict',
+  permissions: { deny: [...agyTextDeniedPermissions] },
+});
+
 /** The text baseline: the default role, and the layer every roster entry starts from. */
 const textBaseline: RoleLayer = {
   maxTurns: 10,
@@ -89,6 +110,7 @@ const textBaseline: RoleLayer = {
   timeoutMs: 300_000,
   claude: { tools: [] },
   codex: { sandbox: 'read-only' },
+  agy: agyBaseline(),
 };
 /**
  * Names no role may take: `text`, the removed presets, which old records still name in manifests,
@@ -164,6 +186,7 @@ function merge(base: RoleLayer, layer: RoleLayer): RoleLayer {
       : {}),
     claude,
     codex: { ...base.codex, ...shared, ...isolationParts(layer.codex ?? {}) },
+    agy: { ...base.agy, ...shared, ...isolationParts(layer.agy ?? {}) },
   };
 }
 
@@ -277,21 +300,30 @@ export function resolveCapabilities(
     if (pin !== undefined) {
       if (pin !== 'claude') data.claude = { tools: [] };
       if (pin !== 'codex') data.codex = { sandbox: 'read-only' };
-      const own = pin === 'claude' || pin === 'codex' ? undefined : data.harnesses?.[pin];
+      if (pin !== 'agy') data.agy = agyBaseline();
+      const own =
+        pin === 'claude' || pin === 'codex' || pin === 'agy' ? undefined : data.harnesses?.[pin];
       if (own === undefined) delete data.harnesses;
       else data.harnesses = { [pin]: own };
     }
     data.claude = resolveIsolation(data.claude ?? {});
     data.codex = resolveIsolation(data.codex ?? {});
+    data.agy = resolveIsolation(data.agy ?? {});
     const tools = data.claude.tools ?? [];
     const allowedTools = data.claude.allowedTools ?? tools;
     checkAllowedTools(tools, allowedTools);
     const claudeAccess = controlAccess('claude', { ...data.claude, tools });
     const sandbox = data.codex.sandbox ?? 'read-only';
     const codexAccess = controlAccess('codex', { ...data.codex, sandbox });
+    const mode = data.agy.mode ?? 'default';
+    const toolPermission = data.agy.toolPermission ?? 'strict';
+    const agyResolved: NonNullable<ResolvedRole['agy']> = { ...data.agy, mode, toolPermission };
+    const agyAccess = controlAccess('agy', agyResolved);
     validateAgentOptions('claude', { ...data.claude, tools, allowedTools, prompt: '' });
     validateAgentOptions('codex', { ...data.codex, sandbox, prompt: '' });
+    validateAgentOptions('agy', { ...agyResolved, prompt: '' });
     let access = rank[claudeAccess] > rank[codexAccess] ? claudeAccess : codexAccess;
+    if (rank[agyAccess] > rank[access]) access = agyAccess;
     for (const registered of Object.keys(data.harnesses ?? {}))
       if (!registrations.has(registered))
         throw new Error(`Role ${name} configures undeclared harness ${registered}.`);
@@ -326,7 +358,9 @@ export function resolveCapabilities(
           ? claudeAccess
           : pin === 'codex'
             ? codexAccess
-            : (harnessAccess[pin] ?? 'exec');
+            : pin === 'agy'
+              ? agyAccess
+              : (harnessAccess[pin] ?? 'exec');
     if (assertion !== undefined && assertion !== access)
       throw new Error(
         `Role ${name} declares access ${assertion}, but its tools/sandbox infer ${access}.`,
@@ -338,26 +372,31 @@ export function resolveCapabilities(
       access,
       claudeAccess,
       codexAccess,
+      agyAccess,
       ...(registrations.size ? { harnesses, harnessAccess, harnessCapabilities } : {}),
-      // The text baseline (no Claude tools, Codex read-only) answers from the prompt; Codex
-      // read-only still has a shell, so plain access would make every text call expect tools. A
-      // roster entry looks at its pinned harness only.
+      // The text baseline (no Claude tools, Codex read-only, Antigravity all-denied) answers from
+      // the prompt; Codex read-only still has a shell, so plain access would make every text call
+      // expect tools. A roster entry looks at its pinned harness only.
       expectsToolUse:
         data.expectsToolUse ??
         (pin === undefined
-          ? claudeAccess !== 'none' || codexAccess !== 'read'
+          ? claudeAccess !== 'none' || codexAccess !== 'read' || agyAccess !== 'none'
           : pin === 'claude'
             ? claudeAccess !== 'none'
             : pin === 'codex'
               ? codexAccess !== 'read'
-              : access !== 'none'),
+              : pin === 'agy'
+                ? agyAccess !== 'none'
+                : access !== 'none'),
       onPermissionDenied: data.onPermissionDenied ?? 'warn',
       environment: {
         claude: environmentSummary(data.claude.env),
         codex: environmentSummary(data.codex.env),
+        agy: environmentSummary(data.agy.env),
       },
       claude: { ...data.claude, tools: [...tools], allowedTools: [...allowedTools] },
       codex: { ...data.codex, sandbox },
+      agy: agyResolved,
     };
   }
   // The default role is always the text baseline (#726).
@@ -422,6 +461,25 @@ export function parseProfileOverride(value: string): ProfileOverride {
   }) as ProfileOverride;
 }
 
+/** Whether a role's Antigravity block stays strictly at the text baseline (preserving legacy grant pins). */
+function isAgyBaseline(profile: ResolvedRole): boolean {
+  if (profile.harness === 'agy') return false;
+  const agy = profile.agy;
+  if (agy === undefined) return true;
+  const keys = Object.keys(agy).filter((key) =>
+    builtinCapabilityKeys.agy.some((field) => field === key),
+  );
+  return (
+    keys.every((key) => ['isolation', 'mode', 'toolPermission', 'permissions'].includes(key)) &&
+    (agy.isolation === undefined || agy.isolation === 'restricted') &&
+    agy.mode === 'default' &&
+    agy.toolPermission === 'strict' &&
+    agy.permissions?.allow === undefined &&
+    agy.permissions?.ask === undefined &&
+    JSON.stringify(agy.permissions?.deny ?? []) === JSON.stringify(agyTextDeniedPermissions)
+  );
+}
+
 /** Pin named grants to exact capabilities across source acceptance/resume. @internal */
 export function profileGrantDigest(profile: ResolvedRole): string {
   return digest({
@@ -431,6 +489,15 @@ export function profileGrantDigest(profile: ResolvedRole): string {
     // A roster entry's pin is part of what was granted; a role without one keeps its old digest.
     ...(profile.harness === undefined ? {} : { harness: profile.harness }),
     ...capabilityExtras(profile.claude, profile.codex),
+    ...(!isAgyBaseline(profile) && profile.agy !== undefined
+      ? {
+          agy: Object.fromEntries(
+            Object.entries(profile.agy).filter(([key]) =>
+              builtinCapabilityKeys.agy.some((field) => field === key),
+            ),
+          ),
+        }
+      : {}),
     ...(profile.harnessCapabilities
       ? { harnessCapabilities: profile.harnessCapabilities, harnessAccess: profile.harnessAccess }
       : {}),
@@ -474,7 +541,7 @@ export function resolveProfileCall(
   pins: Readonly<Record<string, string>>,
   requireGrants: boolean,
   definition?: HarnessDeclaration,
-): { profile: ResolvedRole; options: ClaudeOptions | CodexOptions } {
+): { profile: ResolvedRole; options: ClaudeOptions | CodexOptions | AgyOptions } {
   // `profile` is the internal role channel's spelling of a roster entry (#726).
   const name = call.profile ?? manifest.defaultProfile;
   const profile = manifest.profiles[name];
@@ -489,7 +556,7 @@ export function resolveProfileCall(
     profile.harness !== undefined && call.addDirs !== undefined && Array.isArray(declared)
       ? { addDirs: [...(declared as readonly string[]), ...call.addDirs] }
       : {};
-  if (harness !== 'claude' && harness !== 'codex') {
+  if (harness !== 'claude' && harness !== 'codex' && harness !== 'agy') {
     if (!definition) throw new Error(`Missing harness definition ${harness}.`);
     const raw = (definition.capabilityKeys ?? []).filter((key) => Object.hasOwn(call, key));
     if (manifest.strictProfiles && raw.length)
@@ -542,7 +609,11 @@ export function resolveProfileCall(
     throw new Error(`strictProfiles forbids call-site ${raw.join(', ')}; declare a roster entry.`);
   const overrides = isolationParts(call);
   Reflect.deleteProperty(overrides, 'profile');
-  const resolved = { ...profile[harness], ...overrides, ...appended(profile[harness].addDirs) };
+  const baseBlock =
+    harness === 'agy'
+      ? (profile.agy ?? { isolation: 'restricted', ...agyBaseline() })
+      : profile[harness];
+  const resolved = { ...baseBlock, ...overrides, ...appended(baseBlock.addDirs) };
   if (harness === 'claude') {
     const claude = resolved as ClaudeOptions;
     const tools = claude.tools ?? [];
@@ -559,13 +630,22 @@ export function resolveProfileCall(
         access,
         raw.length > 0,
       );
-  } else {
+  } else if (harness === 'codex') {
     if (requireGrants)
       requireGrant(
         profile,
         raw.length ? grants.filter((grant) => !Object.hasOwn(manifest.profiles, grant)) : grants,
         pins,
         controlAccess('codex', resolved),
+        raw.length > 0,
+      );
+  } else {
+    if (requireGrants)
+      requireGrant(
+        profile,
+        raw.length ? grants.filter((grant) => !Object.hasOwn(manifest.profiles, grant)) : grants,
+        pins,
+        controlAccess('agy', resolved),
         raw.length > 0,
       );
   }
@@ -589,7 +669,11 @@ const resolvedProfileSchema = z.strictObject({
   harnessCapabilities: z.record(z.string(), z.record(z.string(), z.json())).optional(),
   name: nameSchema,
   environment: z
-    .object({ claude: environmentSummarySchema, codex: environmentSummarySchema })
+    .object({
+      claude: environmentSummarySchema,
+      codex: environmentSummarySchema,
+      agy: environmentSummarySchema.optional(),
+    })
     .optional(),
   redacted: z
     .strictObject({
@@ -603,12 +687,15 @@ const resolvedProfileSchema = z.strictObject({
         })
         .optional(),
       codex: z.strictObject({ config: redactedControlSchema.optional() }).optional(),
+      agy: z.strictObject({ settings: redactedControlSchema.optional() }).optional(),
       harnesses: z.record(z.string(), z.record(z.string(), redactedControlSchema)).optional(),
     })
     .optional(),
   access: z.enum(['none', 'read', 'write', 'exec']),
   claudeAccess: z.enum(['none', 'read', 'write', 'exec']),
   codexAccess: z.enum(['read', 'write', 'exec']),
+  // Added in revision 22; optional so records written before revision 22 parse unchanged.
+  agyAccess: z.enum(['none', 'read', 'write', 'exec']).optional(),
   claude: fields.claude.unwrap().extend({
     tools: z.array(z.string()),
     allowedTools: z.array(z.string()),
@@ -621,6 +708,14 @@ const resolvedProfileSchema = z.strictObject({
     legacyEffort,
     fields.codex.unwrap().extend({ sandbox: z.enum(['read-only', 'workspace-write']) }),
   ),
+  // Added in revision 22; optional so records written before revision 22 parse unchanged.
+  agy: fields.agy
+    .unwrap()
+    .extend({
+      mode: z.enum(agyModeValues),
+      toolPermission: z.enum(agyToolPermissionValues),
+    })
+    .optional(),
 });
 /** Validate persisted manifests as plain declaration data, never executable authority. @internal */
 export const capabilityManifestSchema = z.strictObject({
@@ -639,6 +734,7 @@ const redactedClaudeControls = [
   'appendSystemPrompt',
 ] as const;
 const redactedCodexControls = ['config'] as const;
+const redactedAgyControls = ['settings'] as const;
 
 /** Move raw free-form controls out of one harness's options into names and digests. */
 function redactControls(
@@ -676,14 +772,14 @@ function isEnvDigest(value: unknown): boolean {
 /**
  * Snapshot for checkpoints and CLI diagnostics; live execution retains its private values. Drops
  * environment values (names and a digest stay in `environment`) and moves Claude settings, MCP
- * servers, subagents, system prompts, Codex config and each registered harness's declared
- * `sensitiveOptions` into `redacted` as digests with top-level names. `harnesses` are the
- * declarations the manifest was resolved from (the root definition's for a run record); the
- * parameter is required so no caller silently skips their sensitive options. Safe to apply to its
- * own output: every redaction is idempotent. A registered harness's `env` in `harnessCapabilities`
- * becomes `{ sha256 }` once, and a public manifest's digest is kept because the raw
- * `harnesses.<name>.env` copy a live manifest holds is gone; a live env that merely looks like a
- * digest is still digested. Grant pins and step identity use the live manifest.
+ * servers, subagents, system prompts, Codex config, Antigravity settings and each registered
+ * harness's declared `sensitiveOptions` into `redacted` as digests with top-level names.
+ * `harnesses` are the declarations the manifest was resolved from (the root definition's for a run
+ * record); the parameter is required so no caller silently skips their sensitive options. Safe to
+ * apply to its own output: every redaction is idempotent. A registered harness's `env` in
+ * `harnessCapabilities` becomes `{ sha256 }` once, and a public manifest's digest is kept because
+ * the raw `harnesses.<name>.env` copy a live manifest holds is gone; a live env that merely looks
+ * like a digest is still digested. Grant pins and step identity use the live manifest.
  * @internal
  */
 export function publicCapabilityManifest(
@@ -694,9 +790,15 @@ export function publicCapabilityManifest(
   for (const profile of [result.defaults, ...Object.values(result.profiles)]) {
     Reflect.deleteProperty(profile.claude, 'env');
     Reflect.deleteProperty(profile.codex, 'env');
+    if (profile.agy !== undefined) Reflect.deleteProperty(profile.agy, 'env');
     const claude = redactControls(profile.claude, redactedClaudeControls);
     const codex = redactControls(profile.codex, redactedCodexControls);
-    if (Object.keys(claude).length > 0 || Object.keys(codex).length > 0)
+    const agy = profile.agy ? redactControls(profile.agy, redactedAgyControls) : {};
+    if (
+      Object.keys(claude).length > 0 ||
+      Object.keys(codex).length > 0 ||
+      Object.keys(agy).length > 0
+    )
       Object.assign(profile, {
         redacted: {
           ...profile.redacted,
@@ -706,6 +808,7 @@ export function publicCapabilityManifest(
           ...(Object.keys(codex).length > 0
             ? { codex: { ...profile.redacted?.codex, ...codex } }
             : {}),
+          ...(Object.keys(agy).length > 0 ? { agy: { ...profile.redacted?.agy, ...agy } } : {}),
         },
       });
     for (const { name, sensitiveOptions } of harnesses ?? []) {
@@ -787,11 +890,32 @@ function capabilityExtras(
     ),
   );
 }
+
+const agyExecDenies = ['command(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)'] as const;
+const agyNonExecActions = new Set(['read_file', 'write_file', 'read_url']);
+
+/** Infer Antigravity access conservatively from mode, toolPermission and explicit deny wildcards. */
+function agyAccessClass(value: Partial<Omit<AgyOptions, 'effort'>>): AccessClass {
+  if (value.mode === 'auto' || value.toolPermission === 'proceed-in-sandbox') return 'exec';
+  const deny = new Set(value.permissions?.deny ?? []);
+  if (!agyExecDenies.every((rule) => deny.has(rule))) return 'exec';
+  for (const rule of [...(value.permissions?.allow ?? []), ...(value.permissions?.ask ?? [])]) {
+    const action = rule.slice(0, rule.indexOf('('));
+    if (!agyNonExecActions.has(action)) return 'exec';
+  }
+  if (!deny.has('write_file(*)')) return 'write';
+  if (!deny.has('read_file(*)') || !deny.has('read_url(*)') || (value.addDirs?.length ?? 0) > 0)
+    return 'read';
+  return 'none';
+}
+
 /** Classify configuration/escape hatches conservatively without interpreting native plugins. @internal */
 export function controlAccess(
-  harness: 'claude' | 'codex',
-  // Effort never affects access, and the two harnesses accept different effort levels.
-  value: Partial<Omit<ClaudeOptions & CodexOptions, 'effort'>>,
+  harness: 'claude' | 'codex' | 'agy',
+  // Effort never affects access, and the built-in harnesses accept different effort levels.
+  value: Partial<Omit<ClaudeOptions & CodexOptions & AgyOptions, 'effort' | 'sandbox'>> & {
+    readonly sandbox?: CodexOptions['sandbox'] | AgyOptions['sandbox'];
+  },
 ): AccessClass {
   if (
     value.isolation === 'inherit' ||
@@ -811,6 +935,7 @@ export function controlAccess(
     return value.sandbox === 'workspace-write' || (value.addDirs?.length ?? 0) > 0
       ? 'write'
       : 'read';
+  if (harness === 'agy') return agyAccessClass(value as Partial<Omit<AgyOptions, 'effort'>>);
   const tools = toolAccess(value.tools ?? []);
   if (tools === 'none' && (value.addDirs?.length ?? 0) > 0) return 'read';
   return tools;

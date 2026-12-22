@@ -10,8 +10,15 @@ import type {
   HarnessCapabilities,
   NativeHarnessCapabilities,
 } from './harness-model.js';
+import type { AgyOptions } from '../../harnesses/builtins/agy-options.js';
 import type { ClaudeOptions } from '../../harnesses/builtins/claude-options.js';
 import type { CodexOptions } from '../../harnesses/builtins/codex-options.js';
+export type {
+  AgyMode,
+  AgyOptions,
+  AgyPermissions,
+  AgyToolPermission,
+} from '../../harnesses/builtins/agy-options.js';
 export type { ClaudeOptions } from '../../harnesses/builtins/claude-options.js';
 export type { CodexOptions } from '../../harnesses/builtins/codex-options.js';
 import type { AgentEnvironment, HostEnvironmentSummary } from './agent-environment-model.js';
@@ -138,9 +145,10 @@ export interface InstructionSource {
   readonly scope: 'user' | 'project';
   /**
    * Plain AGENTS.md, an AGENTS.override.md that replaces it in its directory, a skill description
-   * file (SKILL.md), or the user-level CLAUDE.md that Claude loads in inherit mode.
+   * file (SKILL.md), the user-level CLAUDE.md that Claude loads in inherit mode, a GEMINI.md
+   * instruction file, or a markdown rule file (`.agents/rules/*.md`, `~/.gemini/config/rules/*.md`).
    */
-  readonly kind: 'agents' | 'agents-override' | 'skill' | 'claude-md';
+  readonly kind: 'agents' | 'agents-override' | 'skill' | 'claude-md' | 'gemini-md' | 'rule';
   /** Absolute path of the file. */
   readonly path: string;
   /** SHA-256 hex digest of the file bytes. */
@@ -308,6 +316,12 @@ export type BuiltinHarnessRequestInput = (
       readonly harness: 'codex';
       /** Codex-specific invocation options. */
       readonly options: PromptText<CodexOptions>;
+    }
+  | {
+      /** Antigravity CLI integration. */
+      readonly harness: 'agy';
+      /** Antigravity-specific invocation options. */
+      readonly options: PromptText<AgyOptions>;
     }
 ) & {
   /** Absolute execution directory. */
@@ -1015,6 +1029,8 @@ export interface WorkflowContext<
   readonly claude: AgentClient<CallOptions<'claude', BuiltInHarnesses['claude'], TStrict>>;
   /** Codex-specific headless API; a strict workflow omits role-owned keys (see {@link CallOptions}). */
   readonly codex: AgentClient<CallOptions<'codex', BuiltInHarnesses['codex'], TStrict>>;
+  /** Antigravity-specific headless API; a strict workflow omits role-owned keys (see {@link CallOptions}). */
+  readonly agy: AgentClient<CallOptions<'agy', BuiltInHarnesses['agy'], TStrict>>;
   /** Save a JSON result and reuse it on resume when its inputs match. */
   step<T>(
     id: string,

@@ -5,8 +5,8 @@
  *
  * Roster inventory, composed by spread into a `defineRoster` entry:
  *
- * - {@link claude} and {@link codex}: per-harness capability fragments (text, read-only, edit,
- *   web, and allowlisted shells).
+ * - {@link claude}, {@link codex} and {@link agy}: per-harness capability fragments (text,
+ *   read-only, edit, web, and allowlisted shells).
  * - {@link tiers}: Claude model and effort tiers.
  * - {@link limits}: Claude turn, spend and time limits.
  * - {@link personas}: standing system prompts for Claude roles.
@@ -44,6 +44,7 @@
  */
 export * as claude from './claude.js';
 export * as codex from './codex.js';
+export * as agy from './agy.js';
 export * as tiers from './tiers.js';
 export * as limits from './limits.js';
 export * as personas from './personas.js';

@@ -67,3 +67,32 @@ export function codexUsage(raw: unknown, requested: string | null): AgentUsage {
     reported: (raw ?? null) as JsonValue,
   });
 }
+
+/**
+ * Antigravity CLI result.usage normalizer. `output_tokens` already includes `thinking_tokens`;
+ * `input_tokens` and `cache_read_tokens` are preserved without guessing an uncached partition, and
+ * no USD estimate is reported. @internal
+ */
+export function agyUsage(
+  raw: unknown,
+  requested: string | null,
+  effectiveModel: string | null = null,
+): AgentUsage {
+  const value = usageObject(raw);
+  const inputTokens = measurement(value?.['input_tokens']);
+  const outputTokens = measurement(value?.['output_tokens']);
+  return normalizeUsage({
+    inputTokens,
+    outputTokens,
+    costUsd: null,
+    tokens: {
+      uncachedInput: null,
+      cacheRead: measurement(value?.['cache_read_tokens']),
+      cacheWrite: null,
+      output: outputTokens,
+      reasoning: measurement(value?.['thinking_tokens']),
+    },
+    model: { requested, effective: effectiveModel === null ? null : [effectiveModel] },
+    reported: (raw ?? null) as JsonValue,
+  });
+}

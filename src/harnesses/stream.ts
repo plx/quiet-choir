@@ -1,9 +1,21 @@
 import type { AgentDiagnostics, AgentProgress } from '../harness-kit.js';
 import type { HarnessInvocation, InvocationStream, JsonValue } from '../harness-kit.js';
 import { createInvocationStream } from '../harness-kit.js';
-import { ClaudeProtocol, CodexProtocol, type ProtocolOutcome } from './protocol.js';
+import {
+  AgyProtocol,
+  ClaudeProtocol,
+  CodexProtocol,
+  isAgyPermissionDenial,
+  type ProtocolOutcome,
+} from './protocol.js';
 import { parseClaudeRateLimitEvent } from '../workflow/runtime/rate-limit.js';
-import { codexItemHeader, irrelevantLine, JsonLines, retainedLimit } from './lines.js';
+import {
+  agyStepHeader,
+  codexItemHeader,
+  irrelevantLine,
+  JsonLines,
+  retainedLimit,
+} from './lines.js';
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -51,8 +63,32 @@ const claudeTargetKeys = [
   'path',
   'description',
 ] as const;
+/** Antigravity tool parameter keys a target may come from; never file contents or edit strings. */
+const agyTargetKeys = [
+  'AbsolutePath',
+  'TargetFile',
+  'DirectoryPath',
+  'SearchPath',
+  'file_path',
+  'path',
+  'CommandLine',
+  'command',
+  'Url',
+  'url',
+  'Query',
+  'query',
+  'pattern',
+] as const;
 /** Keys whose values are paths: bounding keeps their tail so the filename survives. */
-const pathTargetKeys = new Set<string>(['file_path', 'notebook_path', 'path']);
+const pathTargetKeys = new Set<string>([
+  'file_path',
+  'notebook_path',
+  'path',
+  'AbsolutePath',
+  'TargetFile',
+  'DirectoryPath',
+  'SearchPath',
+]);
 
 /**
  * A short, bounded progress target, or null. Only the first line is kept, with control characters
@@ -121,9 +157,9 @@ function withTarget(summary: string, found: string | null, more = 0): string {
 
 /** Native JSONL state, bounded diagnostics and lossy progress; no filesystem ownership. @internal */
 export class HarnessStream {
-  public readonly protocol: ClaudeProtocol | CodexProtocol;
+  public readonly protocol: ClaudeProtocol | CodexProtocol | AgyProtocol;
   readonly #lines: JsonLines;
-  readonly #harness: 'claude' | 'codex';
+  readonly #harness: 'claude' | 'codex' | 'agy';
   /** The shared onOutput tee, session-once and progress throttle of the public harness kit. */
   readonly #plumbing: InvocationStream;
   readonly #limit: number;
@@ -134,6 +170,9 @@ export class HarnessStream {
   #toolUsesUnknown = false;
   readonly #claudeToolIds = new Set<string>();
   readonly #codexInFlight = new Set<string>();
+  readonly #agyToolSteps = new Set<number>();
+  readonly #agyDeniedTools = new Set<string>();
+  #agyPermissionDenials = 0;
   readonly #diagnostics: Record<string, JsonValue> = { model: null, cliVersion: null };
   #skippedLines = 0;
   /** When the last thinking line was offered to progress (`performance.now()` clock). */
@@ -144,7 +183,7 @@ export class HarnessStream {
   #sawStdout = false;
 
   public constructor(
-    harness: 'claude' | 'codex',
+    harness: 'claude' | 'codex' | 'agy',
     structured: boolean,
     limit: number,
     context: HarnessInvocation,
@@ -156,7 +195,9 @@ export class HarnessStream {
     this.protocol =
       harness === 'claude'
         ? new ClaudeProtocol(structured, requested)
-        : new CodexProtocol(requested);
+        : harness === 'codex'
+          ? new CodexProtocol(requested)
+          : new AgyProtocol(structured, requested);
     this.#lines = new JsonLines(
       limit,
       (line) => this.#consume(line),
@@ -232,6 +273,13 @@ export class HarnessStream {
       if (/^\s*\{\s*"type"\s*:\s*"assistant"/u.test(prefix)) this.#toolUsesUnknown = true;
       return;
     }
+    if (this.#harness === 'agy') {
+      const header = agyStepHeader(prefix);
+      if (header === undefined) return;
+      if (header.stepType === 'tool') this.#countAgyTool(header.stepIndex, header.state);
+      else if (header.stepType === undefined) this.#toolUsesUnknown = true;
+      return;
+    }
     const header = codexItemHeader(prefix);
     if (header === undefined) return;
     if (codexToolItems.has(header.type))
@@ -261,7 +309,12 @@ export class HarnessStream {
         code: 'QUIET_CHOIR_PROTOCOL',
       });
     }
-    const progress = this.#harness === 'claude' ? this.#claude(data) : this.#codex(data);
+    const progress =
+      this.#harness === 'claude'
+        ? this.#claude(data)
+        : this.#harness === 'codex'
+          ? this.#codex(data)
+          : this.#agy(data);
     // Thinking lines track their own run; every other progress-producing line ends it.
     if (progress && !(this.#harness === 'claude' && thinkingLine(data)))
       this.#inThinkingRun = false;
@@ -390,6 +443,70 @@ export class HarnessStream {
     return undefined;
   }
 
+  #agy(data: Record<string, unknown>): AgentProgress | undefined {
+    const event = data['event'];
+    if (event === 'init') {
+      const init = object(data['init']);
+      const model = short(init?.['model']);
+      Object.assign(this.#diagnostics, {
+        model,
+        init: {
+          tools: names(init?.['tools']),
+          permissionMode: short(init?.['permission_mode']),
+          agent: short(init?.['agent']),
+        },
+      });
+      return {
+        kind: 'init',
+        summary: 'Antigravity session initialized',
+        ...(model === null ? {} : { model }),
+      };
+    }
+    if (event === 'step_update') {
+      const update = object(data['step_update']);
+      if (!update) return undefined;
+      const stepType = short(update['step_type']);
+      const state = short(update['state']);
+      const stepIndex = count(update['step_index']);
+      if (stepType === 'tool') {
+        this.#countAgyTool(stepIndex ?? undefined, state ?? undefined);
+        const toolInfo = object(update['tool_info']);
+        const name = short(update['tool_name'] ?? toolInfo?.['name'] ?? toolInfo?.['tool_name']);
+        if (state === 'DONE' && isAgyPermissionDenial(object(toolInfo?.['error']))) {
+          this.#agyPermissionDenials++;
+          if (name !== null && this.#agyDeniedTools.size < 128) this.#agyDeniedTools.add(name);
+        }
+        return {
+          kind: 'tool',
+          summary: withTarget(
+            `Antigravity tool: ${name ?? 'unknown'}`,
+            this.#agyTarget(toolInfo, name),
+          ),
+        };
+      }
+      if (stepType === 'agent_response')
+        return { kind: 'message', summary: 'Antigravity assistant message' };
+      if (stepType !== null)
+        return { kind: 'status', summary: `Antigravity: ${stepType.slice(0, 128)}` };
+      return undefined;
+    }
+    if (event === 'result') {
+      const res = object(data['result']) ?? data;
+      const seconds = count(res['duration_seconds']);
+      Object.assign(this.#diagnostics, {
+        turns: count(res['num_turns']),
+        durationMs: seconds === null ? null : Math.round(seconds * 1000),
+        terminalReason: short(res['status']),
+        permissionDenials: this.#agyPermissionDenials,
+        deniedTools: [...this.#agyDeniedTools],
+      });
+      return { kind: 'status', summary: 'Antigravity returned its terminal result' };
+    }
+    if (typeof event === 'string')
+      return { kind: 'status', summary: `Antigravity: ${event.slice(0, 128)}` };
+    return undefined;
+  }
+
   /**
    * The target of a Claude tool_use block, read only through {@link claudeTargetKeys}: never file
    * contents, edit strings or prompts. An MCP tool (`mcp__server__tool`) has none, whatever its
@@ -403,6 +520,18 @@ export class HarnessStream {
     if (!input) return null;
     for (const key of claudeTargetKeys) {
       const found = target(input[key], pathTargetKeys.has(key));
+      if (found !== null) return found;
+    }
+    return null;
+  }
+
+  /** Safe target of an Antigravity tool_info.parameters object, read only through {@link agyTargetKeys}. */
+  #agyTarget(toolInfo: Record<string, unknown> | undefined, name: string | null): string | null {
+    if (name?.startsWith('mcp_') === true) return null;
+    const params = object(toolInfo?.['parameters']) ?? object(toolInfo?.['args']);
+    if (!params) return null;
+    for (const key of agyTargetKeys) {
+      const found = target(params[key], pathTargetKeys.has(key));
       if (found !== null) return found;
     }
     return null;
@@ -453,5 +582,15 @@ export class HarnessStream {
       if (id !== undefined && this.#codexInFlight.delete(id)) return;
       this.#toolUses++;
     }
+  }
+
+  #countAgyTool(stepIndex: number | undefined, state: string | undefined): void {
+    if (stepIndex !== undefined) {
+      if (this.#agyToolSteps.has(stepIndex)) return;
+      if (this.#agyToolSteps.size < maxTrackedIds) this.#agyToolSteps.add(stepIndex);
+      this.#toolUses++;
+      return;
+    }
+    if (state === 'DONE') this.#toolUses++;
   }
 }

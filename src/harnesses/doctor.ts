@@ -10,11 +10,18 @@ import type {
   BuiltinHarnessRequestInput as HarnessRequestInput,
 } from '../harness-kit.js';
 import { childEnvironment } from './environment.js';
-import { effortValues, codexEffortValues, permissionModeValues } from '../harness-kit.js';
+import {
+  agyModeValues,
+  agyTextDeniedPermissions,
+  effortValues,
+  codexEffortValues,
+  permissionModeValues,
+} from '../harness-kit.js';
 import { prepareInvocation } from './invocation.js';
 import { runProcess, type ProcessResult } from './process.js';
-import { parseClaude, parseCodex } from './protocol.js';
+import { parseAgy, parseClaude, parseCodex } from './protocol.js';
 import { detectCodexInstructionSources } from './codex-instructions.js';
+import { detectAgyInstructionSources } from './agy-instructions.js';
 import { claudeConfigDirOf, detectClaudeUserInstructionSources } from './claude-instructions.js';
 import { userHomeOf } from './instruction-files.js';
 import { readInheritedCodexConfig, type InheritedCodexConfig } from './doctor-config.js';
@@ -43,21 +50,24 @@ export interface DoctorCheck {
 /**
  * Inputs for diagnostic probes. Probes use pre-inference rejections, never ordinary tasks: Claude
  * gets a nonexistent model and a spend cap; Codex, which has no per-request cost cap, gets a
- * nonexistent model and an invalid effort, so either rejection stops it before inference.
+ * nonexistent model and an invalid effort, so either rejection stops it before inference;
+ * Antigravity gets a nonexistent model that rejects before inference with `status: "ERROR"`.
  */
 export interface DoctorOptions {
   /** Optional live probe ownership for an embedder's force-stop handler; probes have no durable run. */
   readonly processSupervisor?: ProcessSupervisor;
   /** Probe TERM-to-KILL grace, defaults to 3000ms. */
   readonly killGraceMs?: number;
-  /** Harness to check; defaults to both. */
-  readonly harness?: 'claude' | 'codex' | 'all';
+  /** Harness to check; defaults to all built-in harnesses. */
+  readonly harness?: 'claude' | 'codex' | 'agy' | 'all';
   /** Working directory used for read-only help/version probes; exact argv uses a temporary directory. */
   readonly cwd?: string;
   /** Override the Claude executable for installation/contract testing. */
   readonly claudeBinary?: string;
   /** Override the Codex executable for installation/contract testing. */
   readonly codexBinary?: string;
+  /** Override the Antigravity CLI executable for installation/contract testing. */
+  readonly agyBinary?: string;
   /** Codex configuration directory; defaults to CODEX_HOME or ~/.codex. */
   readonly codexHome?: string;
   /** Native profile whose inherited model/effort should be inspected. */
@@ -97,6 +107,8 @@ export interface DoctorReport {
   readonly inherited?: InheritedCodexConfig;
   /** User-level Codex instruction files restricted calls still load, as paths and digests only. */
   readonly codexInstructions?: readonly InstructionSource[];
+  /** User-level Antigravity instruction/rule files restricted calls still load, as paths and digests only. */
+  readonly agyInstructions?: readonly InstructionSource[];
 }
 /** Message suffix that marks a version warning promoted to a failure by `strict`. */
 export const strictVersionFailure = '; --strict treats an untested patch version as a failure';
@@ -134,7 +146,7 @@ function choices(help: string, flag: string): string[] {
   const parentheses = /\((?:choices:\s*)?([^)]*)\)/u.exec(section)?.[1];
   return (parentheses ?? '')
     .replaceAll('"', '')
-    .split(/[,\s]+/u)
+    .split(/[,\s|]+/u)
     .filter(Boolean);
 }
 function noMeasuredSpend(stdout: string): boolean {
@@ -152,6 +164,7 @@ function noMeasuredSpend(stdout: string): boolean {
             'total_tokens',
             'cache_read_input_tokens',
             'cache_creation_input_tokens',
+            'cache_read_tokens',
             'thinking_tokens',
           ].includes(key) &&
           typeof child === 'number' &&
@@ -178,7 +191,7 @@ function noMeasuredSpend(stdout: string): boolean {
 export async function probeHarnessContracts(options: DoctorOptions = {}): Promise<DoctorReport> {
   const providers =
     options.harness === undefined || options.harness === 'all'
-      ? (['claude', 'codex'] as const)
+      ? (['claude', 'codex', 'agy'] as const)
       : [options.harness];
   const signal = options.signal ?? new AbortController().signal;
   const supervisor = options.processSupervisor ?? new ProcessSupervisor();
@@ -192,21 +205,27 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
   const harnesses: DoctorReport['harnesses'] = {};
   let inherited: InheritedCodexConfig | undefined;
   let codexInstructions: readonly InstructionSource[] | undefined;
+  let agyInstructions: readonly InstructionSource[] | undefined;
   let zeroInference = true;
   for (const harness of providers) {
     signal.throwIfAborted();
     const binary =
-      harness === 'claude' ? (options.claudeBinary ?? 'claude') : (options.codexBinary ?? 'codex');
+      harness === 'claude'
+        ? (options.claudeBinary ?? 'claude')
+        : harness === 'codex'
+          ? (options.codexBinary ?? 'codex')
+          : (options.agyBinary ?? 'agy');
     const probe = (
       args: readonly string[],
       cwd = options.cwd ?? process.cwd(),
       env?: Readonly<Record<string, string>>,
+      input = 'quiet-choir contract probe; do not perform any task',
     ): Promise<ProcessResult> =>
       runProcess({
         binary,
         args,
         cwd,
-        input: 'quiet-choir contract probe; do not perform any task',
+        input,
         timeoutMs,
         maxOutputBytes: 2 * 1024 * 1024,
         killGraceMs,
@@ -320,6 +339,7 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
         const invalidModel = `claude-quiet-choir-nonexistent-${randomUUID()}`;
         // No known family prefix (gpt-, o3, codex), so Codex applies no model-specific handling.
         const codexSentinel = `quiet-choir-nonexistent-${randomUUID()}`;
+        const agySentinel = `agy-quiet-choir-nonexistent-${randomUUID()}`;
         const request: HarnessRequestInput =
           harness === 'claude'
             ? {
@@ -354,40 +374,64 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
                   extraArgs: ['--no-chrome'],
                 },
               }
-            : {
-                harness,
-                cwd: directory,
-                outputSchema: {
-                  type: 'object',
-                  properties: { ok: { type: 'boolean' } },
-                  required: ['ok'],
-                  additionalProperties: false,
-                },
-                options: {
-                  prompt: '',
-                  sandbox: 'workspace-write',
-                  effort: 'low',
-                  // A nonexistent model cannot reach inference even if a future CLI stops
-                  // rejecting the invalid effort below.
-                  model: codexSentinel,
-                  // harnessProfile selects a config.toml profile, so probing it needs the
-                  // inherited role restricted mode would otherwise skip; CODEX_HOME still
-                  // points at the private probeHome copy, never the caller's real home.
-                  isolation: 'inherit',
-                  harnessProfile: 'quiet-choir-probe',
-                  skipGitRepoCheck: true,
-                  networkAccess: false,
-                  addDirs: [directory],
-                  images: [image],
-                  // codex exec also starts a curated-plugin git sync (ls-remote and fetch of
-                  // github.com/openai/plugins) and exits without waiting. Those processes stay in
-                  // the leader's group, so runProcess reaps them and warns, which fails this check.
-                  // Disabling plugins keeps the probe offline apart from the API it probes.
-                  config: { 'features.remote_models': false, 'features.plugins': false },
-                  env: { QUIET_CHOIR_DOCTOR: '1' },
-                  extraArgs: ['--strict-config'],
-                },
-              };
+            : harness === 'codex'
+              ? {
+                  harness,
+                  cwd: directory,
+                  outputSchema: {
+                    type: 'object',
+                    properties: { ok: { type: 'boolean' } },
+                    required: ['ok'],
+                    additionalProperties: false,
+                  },
+                  options: {
+                    prompt: '',
+                    sandbox: 'workspace-write',
+                    effort: 'low',
+                    // A nonexistent model cannot reach inference even if a future CLI stops
+                    // rejecting the invalid effort below.
+                    model: codexSentinel,
+                    // harnessProfile selects a config.toml profile, so probing it needs the
+                    // inherited role restricted mode would otherwise skip; CODEX_HOME still
+                    // points at the private probeHome copy, never the caller's real home.
+                    isolation: 'inherit',
+                    harnessProfile: 'quiet-choir-probe',
+                    skipGitRepoCheck: true,
+                    networkAccess: false,
+                    addDirs: [directory],
+                    images: [image],
+                    // codex exec also starts a curated-plugin git sync (ls-remote and fetch of
+                    // github.com/openai/plugins) and exits without waiting. Those processes stay in
+                    // the leader's group, so runProcess reaps them and warns, which fails this check.
+                    // Disabling plugins keeps the probe offline apart from the API it probes.
+                    config: { 'features.remote_models': false, 'features.plugins': false },
+                    env: { QUIET_CHOIR_DOCTOR: '1' },
+                    extraArgs: ['--strict-config'],
+                  },
+                }
+              : {
+                  harness,
+                  cwd: directory,
+                  outputSchema: {
+                    type: 'object',
+                    properties: { ok: { type: 'boolean' } },
+                    required: ['ok'],
+                    additionalProperties: false,
+                  },
+                  options: {
+                    prompt: '',
+                    model: agySentinel,
+                    effort: 'low',
+                    mode: 'default',
+                    toolPermission: 'strict',
+                    sandbox: true,
+                    permissions: { deny: [...agyTextDeniedPermissions] },
+                    agent: 'probe',
+                    settings: {},
+                    addDirs: [directory],
+                    env: { QUIET_CHOIR_DOCTOR: '1' },
+                  },
+                };
         const invocation = await prepareInvocation(request, signal);
         try {
           // Deliberately invalid effort is possible only in this diagnostic, after ordinary validation.
@@ -402,13 +446,26 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
             if (index < 0) throw new Error('Doctor could not locate the adapter effort argument.');
             invocation.args[index] = 'model_reasoning_effort="bogus"';
           }
+          if (harness === 'agy') {
+            const model = invocation.args.indexOf('--model');
+            if (model < 0 || invocation.args[model + 1] !== agySentinel)
+              throw new Error('Doctor could not locate the adapter model argument.');
+          }
           const env = {
             ...childEnvironment(request.options.env, undefined).env,
             ...(harness === 'codex' ? { CODEX_HOME: probeHome } : {}),
           };
-          exact = await probe(invocation.args, directory, env);
+          const probeInput =
+            harness === 'agy'
+              ? `${JSON.stringify({ event: 'user', message: { content: 'quiet-choir contract probe; do not perform any task' } })}\n`
+              : undefined;
+          exact = await probe(invocation.args, directory, env, probeInput);
           const parsed =
-            harness === 'claude' ? parseClaude(exact.stdout, true) : parseCodex(exact.stdout);
+            harness === 'claude'
+              ? parseClaude(exact.stdout, true)
+              : harness === 'codex'
+                ? parseCodex(exact.stdout)
+                : parseAgy(exact.stdout, true);
           rejection = parsed.kind === 'failure' ? parsed.failure.reason : '';
           const status = parsed.kind === 'failure' ? parsed.failure.apiStatus : null;
           const apiCode = parsed.kind === 'failure' ? (parsed.failure.apiCode ?? null) : null;
@@ -429,6 +486,11 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
                     (apiCode === 'model_not_found' || rejection.includes('does not exist'))
                   ? 'model'
                   : null;
+          const agyModelRejected =
+            harness === 'agy' &&
+            parsed.kind === 'failure' &&
+            parsed.failure.kind === 'invalid-request' &&
+            (rejection.includes(agySentinel) || /invalid model selection/iu.test(rejection));
           const zero =
             parsed.kind === 'failure' &&
             noMeasuredSpend(exact.stdout) &&
@@ -436,14 +498,16 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
               ? status === 404 &&
                 parsed.failure.usage?.costUsd === 0 &&
                 rejection.includes(invalidModel)
-              : codexRejection !== null);
+              : harness === 'codex'
+                ? codexRejection !== null
+                : agyModelRejected);
           // Retain earlier harness failures rather than allowing a later successful probe to erase them.
           zeroInference = zero && previousZeroInference;
           return {
             ok: zero && exact.code === 1 && exact.signal === null && !warning(exact),
             message: zero
-              ? `Verified pre-inference rejection${codexRejection === null ? '' : codexRejection === 'model' ? ' (sentinel model)' : ' (invalid effort)'} with zero reported spend${warning(exact) ? `; process/stderr warning: ${[...exact.warnings, exact.stderr.slice(-1024)].filter(Boolean).join('; ')}` : ''}.`
-              : `Expected zero-cost ${harness === 'claude' ? '404 invalid model' : '400 invalid effort or 400/404 unknown sentinel model'}; received ${parsed.kind === 'failure' ? rejection : parsed.kind}${exact.stderr ? `; stderr: ${exact.stderr.slice(-1024)}` : ''}`,
+              ? `Verified pre-inference rejection${codexRejection === null ? (harness === 'agy' ? ' (sentinel model)' : '') : codexRejection === 'model' ? ' (sentinel model)' : ' (invalid effort)'} with zero reported spend${warning(exact) ? `; process/stderr warning: ${[...exact.warnings, exact.stderr.slice(-1024)].filter(Boolean).join('; ')}` : ''}.`
+              : `Expected zero-cost ${harness === 'claude' ? '404 invalid model' : harness === 'codex' ? '400 invalid effort or 400/404 unknown sentinel model' : 'invalid model selection rejection'}; received ${parsed.kind === 'failure' ? rejection : parsed.kind}${exact.stderr ? `; stderr: ${exact.stderr.slice(-1024)}` : ''}`,
           };
         } finally {
           await invocation.dispose();
@@ -472,6 +536,29 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
           message: missing.length
             ? `Missing flags: ${missing.join(', ')}`
             : `Required exec plumbing flags present${warning(result) ? '; process/stderr warning' : ''}.`,
+        };
+      }
+      if (harness === 'agy') {
+        const result = await probe(['--help']);
+        help = result.stdout;
+        const missing = [
+          '--input-format',
+          '--output-format',
+          '--json-schema',
+          '--mode',
+          '--sandbox',
+          '--settings',
+          '--disable-slash-commands',
+          '--model',
+          '--effort',
+          '--agent',
+          '--add-dir',
+        ].filter((flag) => !help.includes(flag));
+        return {
+          ok: result.code === 0 && missing.length === 0 && !warning(result),
+          message: missing.length
+            ? `Missing flags: ${missing.join(', ')}`
+            : `Required headless plumbing flags present${warning(result) ? '; process/stderr warning' : ''}.`,
         };
       }
       const absent = join(tmpdir(), `quiet-choir-missing-${randomUUID()}`);
@@ -520,6 +607,22 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
           message: `Reported effort values: ${values.join(', ') || 'unavailable'}.`,
         };
       }
+      if (harness === 'agy') {
+        const result = help
+          ? { code: 0, stdout: help, stderr: '', warnings: [] }
+          : await probe(['--help']);
+        const text = help || result.stdout;
+        const efforts = choices(text, '--effort');
+        const modes = choices(text, '--mode');
+        return {
+          ok:
+            result.code === 0 &&
+            !(result.warnings.length > 0 || /\bwarn(?:ing)?\b/iu.test(result.stderr)) &&
+            same(efforts, effortValues) &&
+            same(modes, agyModeValues),
+          message: `Effort: ${efforts.join(', ')}; modes: ${modes.join(', ')}. Bypass flags and toolPermission 'always-proceed' remain unexposed.`,
+        };
+      }
       const result = await probe(['--help']);
       help = result.stdout;
       const efforts = choices(help, '--effort');
@@ -551,6 +654,24 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
           message: `Restricted mode skips user/project settings; omitted model/effort use remaining native defaults. Doctor does not read Claude authentication/settings secrets.${named.length ? ` Inherit-mode calls also load the user instruction file${named.length === 1 ? '' : 's'} ${named.join(', ')}; restricted calls skip ${named.length === 1 ? 'it' : 'them'}.` : ''}${claudeMd.warnings.length ? ` ${claudeMd.warnings.join(' ')}` : ''}`,
         };
       }
+      if (harness === 'agy') {
+        const detection = await detectAgyInstructionSources({
+          home: userHomeOf(process.env),
+          cwd: options.cwd ?? process.cwd(),
+          ...(options.signal ? { signal: options.signal } : {}),
+        });
+        agyInstructions = detection.sources.filter((source) => source.scope === 'user');
+        const found = agyInstructions.filter((source) => source.kind !== 'skill');
+        const skills = agyInstructions.length - found.length + detection.omittedSkills;
+        const named = [
+          ...found.map((source) => `${source.path} (sha256 ${source.sha256.slice(0, 12)})`),
+          ...(skills ? [`${String(skills)} skill description file${skills === 1 ? '' : 's'}`] : []),
+        ];
+        return {
+          ok: true,
+          message: `quiet-choir passes ephemeral --settings and pins --mode on every Antigravity call (overriding headless auto mode and user toolPermission/permissions). Doctor does not read ~/.gemini/antigravity-cli/settings.json secrets. agy has no --ignore-rules flag, so user-level ~/.gemini instruction/rule files and workspace AGENTS.md, GEMINI.md and rules directories load in every isolation mode. ${named.length ? `User-level instruction sources found: ${named.join(', ')}.` : 'No user-level instruction files were found.'}${detection.warnings.length ? ` ${detection.warnings.join(' ')}` : ''}`,
+        };
+      }
       const home = codexHome(options);
       inherited = await readInheritedCodexConfig(home, options.codexProfile);
       const detection = await detectCodexInstructionSources({
@@ -579,5 +700,6 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
     harnesses,
     ...(inherited ? { inherited } : {}),
     ...(codexInstructions ? { codexInstructions } : {}),
+    ...(agyInstructions ? { agyInstructions } : {}),
   };
 }

@@ -1,3 +1,4 @@
+import type { AgyOptions } from './agy-options.js';
 import type { ClaudeOptions } from './claude-options.js';
 import type { CodexOptions } from './codex-options.js';
 
@@ -65,8 +66,37 @@ export const codexCapabilityKeys: readonly [
   'isolation',
 ] as const satisfies readonly (keyof CodexOptions)[];
 
+/**
+ * Antigravity CLI options that roles own: under `strictProfiles` a call site may not set them (for
+ * isolation only `'inherit'` is rejected), and roster entries declare them instead.
+ */
+export const agyCapabilityKeys: readonly [
+  'mode',
+  'toolPermission',
+  'sandbox',
+  'permissions',
+  'agent',
+  'settings',
+  'addDirs',
+  'extraArgs',
+  'env',
+  'isolation',
+] = [
+  'mode',
+  'toolPermission',
+  'sandbox',
+  'permissions',
+  'agent',
+  'settings',
+  'addDirs',
+  'extraArgs',
+  'env',
+  'isolation',
+] as const satisfies readonly (keyof AgyOptions)[];
+
 /** The strict-profile capability keys of each built-in harness. @internal */
 export const builtinCapabilityKeys: {
   readonly claude: typeof claudeCapabilityKeys;
   readonly codex: typeof codexCapabilityKeys;
-} = { claude: claudeCapabilityKeys, codex: codexCapabilityKeys };
+  readonly agy: typeof agyCapabilityKeys;
+} = { claude: claudeCapabilityKeys, codex: codexCapabilityKeys, agy: agyCapabilityKeys };

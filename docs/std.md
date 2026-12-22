@@ -25,25 +25,26 @@ import * as std from 'quiet-choir/std';
 ```
 
 The recipes in this checkout import `../../src/std/index.js` instead, as they import
-`../../src/index.js` for `quiet-choir`. The library has fifteen namespaces:
+`../../src/index.js` for `quiet-choir`. The library has sixteen namespaces:
 
-| Namespace      | Holds                                                                                |
-| -------------- | ------------------------------------------------------------------------------------ |
-| `std.claude`   | Claude capability fragments: `Text`, `ReadOnly`, `Web`, `Edit`, `shell`, `editShell` |
-| `std.codex`    | Codex capability fragments: `Text`, `ReadOnly`, `Edit`                               |
-| `std.tiers`    | Claude model and effort tiers                                                        |
-| `std.limits`   | Claude turn, spend and time limits                                                   |
-| `std.personas` | Standing Claude system prompts, `join` and `ShellEtiquette`                          |
-| `std.roles`    | Complete roster entries that combine the four axes above, and shell factories        |
-| `std.rosters`  | `readers` and `standard`, rosters of the roles                                       |
-| `std.bash`     | `Bash(...)` allowlist and deny rules for shell entries                               |
-| `std.types`    | Zod schemas for agent outputs and workflow data                                      |
-| `std.lenses`   | Catalogs of named lenses, `designRubric` and `LensSchema`                            |
-| `std.data`     | Pure helpers: settled results, health, voting, deduplication, ranking, hashing       |
-| `std.text`     | Stable prompt text and Markdown reports                                              |
-| `std.exec`     | Durable command, Git and publication helpers                                         |
-| `std.flow`     | Team-free control flow: `untilDry`, `waves`, `each`                                  |
-| `std.patterns` | Team-typed patterns, their teams, option types and result schemas, `CallDefaults`    |
+| Namespace      | Holds                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------------------- |
+| `std.claude`   | Claude capability fragments: `Text`, `ReadOnly`, `Web`, `Edit`, `shell`, `editShell`                        |
+| `std.codex`    | Codex capability fragments: `Text`, `ReadOnly`, `Edit`                                                      |
+| `std.agy`      | Antigravity (`agy`) fragments (`Text`, `ReadOnly`, `Web`, `Edit`, `shell`, `editShell`) and `command` rules |
+| `std.tiers`    | Claude model and effort tiers                                                                               |
+| `std.limits`   | Claude turn, spend and time limits                                                                          |
+| `std.personas` | Standing Claude system prompts, `join` and `ShellEtiquette`                                                 |
+| `std.roles`    | Complete roster entries that combine the four axes above, and shell factories                               |
+| `std.rosters`  | `readers` and `standard`, rosters of the roles                                                              |
+| `std.bash`     | `Bash(...)` allowlist and deny rules for shell entries                                                      |
+| `std.types`    | Zod schemas for agent outputs and workflow data                                                             |
+| `std.lenses`   | Catalogs of named lenses, `designRubric` and `LensSchema`                                                   |
+| `std.data`     | Pure helpers: settled results, health, voting, deduplication, ranking, hashing                              |
+| `std.text`     | Stable prompt text and Markdown reports                                                                     |
+| `std.exec`     | Durable command, Git and publication helpers                                                                |
+| `std.flow`     | Team-free control flow: `untilDry`, `waves`, `each`                                                         |
+| `std.patterns` | Team-typed patterns, their teams, option types and result schemas, `CallDefaults`                           |
 
 The library follows these principles:
 
@@ -67,9 +68,9 @@ The library follows these principles:
 
 The roster inventory gives each common configuration one spelling. It composes by spread along four
 axes, in this order so each later `description` wins: a capability fragment (`std.claude`,
-`std.codex`), a model tier (`std.tiers`), limits (`std.limits`) and a persona (`std.personas`).
-Every value is frozen data. The fragments, tiers, limits, personas and `std.bash` rule sets are
-described in [standard library entries](roster.md#standard-library-entries); in short:
+`std.codex`, `std.agy`), a model tier (`std.tiers`), limits (`std.limits`) and a persona
+(`std.personas`). Every value is frozen data. The fragments, tiers, limits, personas and `std.bash`
+rule sets are described in [standard library entries](roster.md#standard-library-entries); in short:
 
 - `std.claude`: `Text` (no tools, `none`), `ReadOnly` and `Web` (`read`), `Edit` (`write`), and
   `shell(rules, deny?)` and `editShell(rules, deny?)`, which narrow `Bash` to an allowlist and deny
@@ -77,6 +78,10 @@ described in [standard library entries](roster.md#standard-library-entries); in 
   two shells.
 - `std.codex`: `Text` and `ReadOnly` (`sandbox: 'read-only'`) and `Edit` (`workspace-write`), with
   no turn or spend limits.
+- `std.agy`: `Text` (all seven action families denied, `none`), `ReadOnly` and `Web` (`read`),
+  `Edit` (`accept-edits`, `write`), `shell(rules, deny?)` and `editShell(rules, deny?)` (sandboxed
+  allowlisted commands, `exec`), plus `std.agy.command` rule builders (`rule`, `regex`, `npmRun`)
+  and rule sets in Antigravity `command(...)` syntax. Like Codex, no turn or spend limits.
 - `std.tiers` (type `Tier`): `Clerk`, `Copyist`, `Scribe`, `Mechanic`, `Planner`, `Skeptic`,
   `Surgeon` and `Judge`.
 - `std.limits` (type `Limits`): `Brief`, `Standard`, `Extended`, `Hour` and `Long`.
@@ -92,26 +97,30 @@ spread it to adjust it: `{ ...std.roles.Mechanic, ...std.limits.Long }`. Under `
 every `write` or `exec` entry in a roster needs a grant before the body runs, even one the body
 never calls.
 
-| Role            | Composition                                               | Use                                                         | Access  | Grant |
-| --------------- | --------------------------------------------------------- | ----------------------------------------------------------- | ------- | ----- |
-| `Clerk`         | `claude.Text` + `tiers.Clerk` + `personas.Clerk`          | Mechanical text work: copy, extract, format                 | `none`  | no    |
-| `Writer`        | `claude.Text` + `tiers.Scribe` + `personas.Scribe`        | Prose from the prompt alone; `expectsToolUse: false`        | `none`  | no    |
-| `Scout`         | `claude.ReadOnly` + `tiers.Copyist` + `personas.Scout`    | A quick, broad survey that returns leads                    | `read`  | no    |
-| `Reader`        | `claude.ReadOnly`                                         | Reads files; the workflow's defaults pick model and effort  | `read`  | no    |
-| `Researcher`    | `claude.Web` + `tiers.Scribe` + `personas.Researcher`     | Web and file research that cites primary sources            | `read`  | no    |
-| `Reviewer`      | `claude.ReadOnly` + opus, high + `personas.Reviewer`      | Code review, correctness first                              | `read`  | no    |
-| `Skeptic`       | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Skeptic`  | Refutes a claim; falls back to the prompt's safe default    | `read`  | no    |
-| `Critic`        | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Critic`   | Critiques a draft against its brief with concrete fixes     | `read`  | no    |
-| `Judge`         | `claude.ReadOnly` + `tiers.Judge` + `personas.Judge`      | The final, escalated judgement (opus, xhigh)                | `read`  | no    |
-| `Planner`       | `claude.ReadOnly` + `tiers.Planner` + `personas.Planner`  | Grounded implementation plans                               | `read`  | no    |
-| `Scribe`        | `claude.ReadOnly` + `tiers.Scribe` + `personas.Scribe`    | Prose from given facts; `expectsToolUse: false`             | `read`  | no    |
-| `Editor`        | `claude.Edit`                                             | Edits files; the workflow's defaults pick model and effort  | `write` | yes   |
-| `Mechanic`      | `claude.Edit` + `tiers.Mechanic` + `personas.Implementer` | Mechanical implementation of a plan                         | `write` | yes   |
-| `Surgeon`       | `claude.Edit` + `tiers.Surgeon` + `personas.Surgeon`      | Subtle changes; takes over when a mechanic fails            | `write` | yes   |
-| `CodexReader`   | `codex.ReadOnly`                                          | A Codex reader                                              | `read`  | no    |
-| `CodexReviewer` | `codex.ReadOnly` + `effort: 'high'`                       | A Codex reviewer; prepend `personas.Reviewer` to the prompt | `read`  | no    |
-| `CodexEditor`   | `codex.Edit`                                              | A Codex editor                                              | `write` | yes   |
-| `CodexMechanic` | `codex.Edit` + `effort: 'high'`                           | A Codex implementer; prepend `personas.Implementer`         | `write` | yes   |
+| Role            | Composition                                               | Use                                                            | Access  | Grant |
+| --------------- | --------------------------------------------------------- | -------------------------------------------------------------- | ------- | ----- |
+| `Clerk`         | `claude.Text` + `tiers.Clerk` + `personas.Clerk`          | Mechanical text work: copy, extract, format                    | `none`  | no    |
+| `Writer`        | `claude.Text` + `tiers.Scribe` + `personas.Scribe`        | Prose from the prompt alone; `expectsToolUse: false`           | `none`  | no    |
+| `Scout`         | `claude.ReadOnly` + `tiers.Copyist` + `personas.Scout`    | A quick, broad survey that returns leads                       | `read`  | no    |
+| `Reader`        | `claude.ReadOnly`                                         | Reads files; the workflow's defaults pick model and effort     | `read`  | no    |
+| `Researcher`    | `claude.Web` + `tiers.Scribe` + `personas.Researcher`     | Web and file research that cites primary sources               | `read`  | no    |
+| `Reviewer`      | `claude.ReadOnly` + opus, high + `personas.Reviewer`      | Code review, correctness first                                 | `read`  | no    |
+| `Skeptic`       | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Skeptic`  | Refutes a claim; falls back to the prompt's safe default       | `read`  | no    |
+| `Critic`        | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Critic`   | Critiques a draft against its brief with concrete fixes        | `read`  | no    |
+| `Judge`         | `claude.ReadOnly` + `tiers.Judge` + `personas.Judge`      | The final, escalated judgement (opus, xhigh)                   | `read`  | no    |
+| `Planner`       | `claude.ReadOnly` + `tiers.Planner` + `personas.Planner`  | Grounded implementation plans                                  | `read`  | no    |
+| `Scribe`        | `claude.ReadOnly` + `tiers.Scribe` + `personas.Scribe`    | Prose from given facts; `expectsToolUse: false`                | `read`  | no    |
+| `Editor`        | `claude.Edit`                                             | Edits files; the workflow's defaults pick model and effort     | `write` | yes   |
+| `Mechanic`      | `claude.Edit` + `tiers.Mechanic` + `personas.Implementer` | Mechanical implementation of a plan                            | `write` | yes   |
+| `Surgeon`       | `claude.Edit` + `tiers.Surgeon` + `personas.Surgeon`      | Subtle changes; takes over when a mechanic fails               | `write` | yes   |
+| `CodexReader`   | `codex.ReadOnly`                                          | A Codex reader                                                 | `read`  | no    |
+| `CodexReviewer` | `codex.ReadOnly` + `effort: 'high'`                       | A Codex reviewer; prepend `personas.Reviewer` to the prompt    | `read`  | no    |
+| `CodexEditor`   | `codex.Edit`                                              | A Codex editor                                                 | `write` | yes   |
+| `CodexMechanic` | `codex.Edit` + `effort: 'high'`                           | A Codex implementer; prepend `personas.Implementer`            | `write` | yes   |
+| `AgyReader`     | `agy.ReadOnly`                                            | An Antigravity reader                                          | `read`  | no    |
+| `AgyReviewer`   | `agy.ReadOnly` + `effort: 'high'`                         | An Antigravity reviewer; prepend `personas.Reviewer` to prompt | `read`  | no    |
+| `AgyEditor`     | `agy.Edit`                                                | An Antigravity editor                                          | `write` | yes   |
+| `AgyMechanic`   | `agy.Edit` + `effort: 'high'`                             | An Antigravity implementer; prepend `personas.Implementer`     | `write` | yes   |
 
 No role in the table has a shell, since an allowlist is project-specific. Three factories in
 `std.roles` give one from `std.bash` rules; `deny` defaults to `std.bash.noPush`:
@@ -127,19 +136,21 @@ entry equal to the hand-spelled spread; like any shell it is `exec`, so it needs
 `requireGrants`. `withShell` replaces the role's capability (tools, `allowedTools`,
 `disallowedTools` and the turn, spend and time limits) and keeps every other key, such as the tier,
 the persona and `expectsToolUse`; a description inherited from `claude.Text`, `ReadOnly` or `Edit`
-(as on `Reader` and `Editor`) becomes the shell's. It throws a `TypeError` for a Codex role (a Codex
-sandbox has no command allowlist), a role that already has `Bash`, or one with a tool outside Read,
-Grep, Glob, Edit and Write, such as `Researcher`'s web tools. `ShellableRole` is the type it accepts
-and `ShellFragment<T>` the shell a tools list gets. Codex has no standing system prompt, so a Codex
-role carries no persona; prepend the persona's `appendSystemPrompt` to the prompt with
-`std.personas.join`.
+(as on `Reader` and `Editor`) becomes the shell's. It throws a `TypeError` for a non-Claude role
+(use `std.agy.shell` / `std.agy.editShell` for Antigravity; a Codex sandbox has no command
+allowlist), a role that already has `Bash`, or one with a tool outside Read, Grep, Glob, Edit and
+Write, such as `Researcher`'s web tools. `ShellableRole` is the type it accepts and
+`ShellFragment<T>` the shell a tools list gets. Neither Codex nor Antigravity has a standing system
+prompt option, so those roles carry no persona; prepend the persona's `appendSystemPrompt` to the
+prompt with `std.personas.join`.
 
-`std.rosters.readers` declares the thirteen `none` and `read` roles (`Clerk`, `Writer`, `Scout`,
-`Reader`, `Researcher`, `Reviewer`, `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`, `CodexReader`
-and `CodexReviewer`; type `ReaderRole`), so it needs no grant. `std.rosters.standard` declares the
-eighteen roles of the table (type `StandardRole`; not the factories) and needs grants for `Editor`,
-`Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`. A `defineRoster` result cannot be spread
-into another roster; to add an entry, build your own roster from `std.roles`.
+`std.rosters.readers` declares the fifteen `none` and `read` roles (`Clerk`, `Writer`, `Scout`,
+`Reader`, `Researcher`, `Reviewer`, `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`,
+`CodexReader`, `CodexReviewer`, `AgyReader` and `AgyReviewer`; type `ReaderRole`), so it needs no
+grant. `std.rosters.standard` declares the twenty-two roles of the table (type `StandardRole`; not
+the factories) and needs grants for `Editor`, `Mechanic`, `Surgeon`, `CodexEditor`, `CodexMechanic`,
+`AgyEditor` and `AgyMechanic`. A `defineRoster` result cannot be spread into another roster; to add
+an entry, build your own roster from `std.roles`.
 
 ```ts
 import { defineRoster } from 'quiet-choir';

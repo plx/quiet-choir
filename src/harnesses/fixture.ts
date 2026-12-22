@@ -206,7 +206,7 @@ const rule = z
       .string()
       .regex(/^[a-z][a-z0-9-]{0,31}$/u)
       .optional(),
-    provider: z.enum(['claude', 'codex']).optional(),
+    provider: z.enum(['claude', 'codex', 'agy']).optional(),
     attempt: z.number().int().positive().optional(),
     output: z.json().optional(),
     text: z.string().optional(),

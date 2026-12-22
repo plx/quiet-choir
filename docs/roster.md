@@ -150,30 +150,38 @@ export const roster = defineRoster({
 The capability fragments carry the runtime's text, read-only and edit configurations per harness
 (ADR 0063 §3), plus a web reader and allowlisted shells:
 
-| Entry                       | Tools or sandbox                                    | Access  | `maxTurns` | `maxBudgetUsd` | `timeoutMs` |
-| --------------------------- | --------------------------------------------------- | ------- | ---------- | -------------- | ----------- |
-| `std.claude.Text`           | none                                                | `none`  | 10         | 0.5            | 300,000     |
-| `std.claude.ReadOnly`       | Read, Grep, Glob                                    | `read`  | 25         | 2              | 900,000     |
-| `std.claude.Web`            | Read, Grep, Glob, WebSearch, WebFetch               | `read`  | 25         | 2              | 900,000     |
-| `std.claude.Edit`           | Read, Grep, Glob, Edit, Write                       | `write` | 40         | 5              | 1,800,000   |
-| `std.claude.shell(rules)`   | Read, Grep, Glob, Bash narrowed to `rules`          | `exec`  | 25         | 2              | 900,000     |
-| `std.claude.editShell(...)` | Read, Grep, Glob, Edit, Write, Bash narrowed to ... | `exec`  | 40         | 5              | 1,800,000   |
-| `std.codex.Text`            | `sandbox: 'read-only'`                              | `read`  | -          | -              | 300,000     |
-| `std.codex.ReadOnly`        | `sandbox: 'read-only'`                              | `read`  | -          | -              | 900,000     |
-| `std.codex.Edit`            | `sandbox: 'workspace-write'`                        | `write` | -          | -              | 1,800,000   |
+| Entry                       | Tools, sandbox or permissions                                               | Access  | `maxTurns` | `maxBudgetUsd` | `timeoutMs` |
+| --------------------------- | --------------------------------------------------------------------------- | ------- | ---------- | -------------- | ----------- |
+| `std.claude.Text`           | none                                                                        | `none`  | 10         | 0.5            | 300,000     |
+| `std.claude.ReadOnly`       | Read, Grep, Glob                                                            | `read`  | 25         | 2              | 900,000     |
+| `std.claude.Web`            | Read, Grep, Glob, WebSearch, WebFetch                                       | `read`  | 25         | 2              | 900,000     |
+| `std.claude.Edit`           | Read, Grep, Glob, Edit, Write                                               | `write` | 40         | 5              | 1,800,000   |
+| `std.claude.shell(rules)`   | Read, Grep, Glob, Bash narrowed to `rules`                                  | `exec`  | 25         | 2              | 900,000     |
+| `std.claude.editShell(...)` | Read, Grep, Glob, Edit, Write, Bash narrowed to ...                         | `exec`  | 40         | 5              | 1,800,000   |
+| `std.codex.Text`            | `sandbox: 'read-only'`                                                      | `read`  | -          | -              | 300,000     |
+| `std.codex.ReadOnly`        | `sandbox: 'read-only'`                                                      | `read`  | -          | -              | 900,000     |
+| `std.codex.Edit`            | `sandbox: 'workspace-write'`                                                | `write` | -          | -              | 1,800,000   |
+| `std.agy.Text`              | `mode: 'default'`, `strict`, all 7 action families denied                   | `none`  | -          | -              | 300,000     |
+| `std.agy.ReadOnly`          | `mode: 'default'`, `strict`, `read_file(*)` allowed                         | `read`  | -          | -              | 900,000     |
+| `std.agy.Web`               | `mode: 'default'`, `strict`, `read_file(*)` + `read_url(*)` allowed         | `read`  | -          | -              | 900,000     |
+| `std.agy.Edit`              | `mode: 'accept-edits'`, `request-review`, file read/write allowed           | `write` | -          | -              | 1,800,000   |
+| `std.agy.shell(rules)`      | `mode: 'default'`, `sandbox: true`, `read_file(*)` + `command(...)` `rules` | `exec`  | -          | -              | 900,000     |
+| `std.agy.editShell(rules)`  | `mode: 'accept-edits'`, `sandbox: true`, file edits + `command(...)` rules  | `exec`  | -          | -              | 1,800,000   |
 
-A shell's `allowedTools` are its file tools followed by the rules, and its `disallowedTools` default
-to `std.bash.noPush` (`Bash(git push:*)`); the second argument replaces the deny list. A rule list
-must be non-empty, each rule a single `Bash(...)` rule, and a rule that a deny rule shadows is
-refused with a `TypeError`. `std.bash` holds the rule sets: `gitRead`, `ghRead`, `files`,
+A Claude shell's `allowedTools` are its file tools followed by the rules, and its `disallowedTools`
+default to `std.bash.noPush` (`Bash(git push:*)`); the second argument replaces the deny list. A
+rule list must be non-empty, each rule a single `Bash(...)` rule, and a rule that a deny rule
+shadows is refused with a `TypeError`. `std.bash` holds the rule sets: `gitRead`, `ghRead`, `files`,
 `nodeCheck`, `pythonCheck`, `cargoCheck`, `goCheck`, `gitCommit`, `gitRebase`, `npmInstall`,
 `npmRun(...scripts)` and `rule(...words)`, plus the deny sets `noPush` and `noRewrite`. A narrowed
 `Bash` still counts as a shell, so a shell entry is `exec` and needs a grant under `requireGrants`.
+`std.agy.shell` and `std.agy.editShell` follow the same pattern with Antigravity's OS `--sandbox`
+and `std.agy.command` (`rule`, `regex`, `npmRun`, and the matching frozen `command(...)` rule sets).
 
-The Codex fragments carry no `maxTurns` or `maxBudgetUsd`: those are Claude-only limits that
-`CodexOptions` does not have, so a Codex entry cannot set them (and a spread that adds one, or
-`tools`, fails typecheck like any other Claude key on a Codex entry). The tier, limits and persona
-fragments are Claude-only for the same reason.
+The Codex and Antigravity fragments carry no `maxTurns` or `maxBudgetUsd`: those are Claude-only
+limits that `CodexOptions` and `AgyOptions` do not have, so Codex and Antigravity entries cannot set
+them (and a spread that adds one, or `tools`, fails typecheck like any other Claude key on a
+non-Claude entry). The tier, limits and persona fragments are Claude-only for the same reason.
 
 `std.tiers` holds the model tiers of the native epic scripts. Each fixes only a Claude model and
 effort: `Clerk` (haiku, low), `Copyist` (sonnet, low), `Scribe` (sonnet, medium), `Mechanic`
@@ -187,9 +195,9 @@ minutes), `Hour` (100, 10, 1 hour) and `Long` (200, 25, 2 hours).
 `Reviewer`, `Skeptic`, `Critic`, `Judge`, `Planner`, `Implementer`, `Surgeon`, `Tester` and
 `Scribe`. The skeptical personas fall back to "the safe default the prompt names", so a prompt for
 them names one. An entry holds one `appendSystemPrompt`; `std.personas.join(a, b)` combines texts,
-such as a persona and `std.personas.ShellEtiquette` for a shell entry. Codex has no standing prompt:
-prepend the persona's text to the call's prompt instead. A persona's text is part of the request, so
-changing it changes the identity of the calls that use it.
+such as a persona and `std.personas.ShellEtiquette` for a shell entry. Neither Codex nor Antigravity
+has a standing prompt option: prepend the persona's text to the call's prompt instead. A persona's
+text is part of the request, so changing it changes the identity of the calls that use it.
 
 `std.roles` composes the axes into complete entries:
 
@@ -213,6 +221,10 @@ changing it changes the identity of the calls that use it.
 | `CodexReviewer` | `codex.ReadOnly` + `effort: 'high'`                       | `read`  |
 | `CodexEditor`   | `codex.Edit`                                              | `write` |
 | `CodexMechanic` | `codex.Edit` + `effort: 'high'`                           | `write` |
+| `AgyReader`     | `agy.ReadOnly`                                            | `read`  |
+| `AgyReviewer`   | `agy.ReadOnly` + `effort: 'high'`                         | `read`  |
+| `AgyEditor`     | `agy.Edit`                                                | `write` |
+| `AgyMechanic`   | `agy.Edit` + `effort: 'high'`                             | `write` |
 
 No role in the table has a shell, since an allowlist is project-specific. Three factories add one,
 each joining `std.personas.ShellEtiquette` to the persona and returning a frozen `exec` entry equal
@@ -225,18 +237,18 @@ to the hand-spelled spread: `std.roles.tester([...std.bash.gitRead, ...std.bash.
 | `std.roles.tester(rules, deny?)`          | `claude.shell` + `tiers.Mechanic` + `personas.Tester`                                              |
 | `std.roles.fixer(rules, deny?)`           | `withShell(Mechanic, rules, deny)`: `claude.editShell` + `tiers.Mechanic` + `personas.Implementer` |
 
-`deny` defaults to `std.bash.noPush`. `withShell` refuses a Codex role, a role that already has
-`Bash`, and a role with a tool outside Read, Grep, Glob, Edit and Write (such as `Researcher`'s web
-tools), with a `TypeError`.
+`deny` defaults to `std.bash.noPush`. `withShell` refuses a Codex or Antigravity role, a role that
+already has `Bash`, and a role with a tool outside Read, Grep, Glob, Edit and Write (such as
+`Researcher`'s web tools), with a `TypeError`.
 
 `Writer` and `Scribe` set `expectsToolUse: false`, since they write from the facts in the prompt.
 Spread a role to adjust it, `{ ...std.roles.Mechanic, ...std.limits.Long }`, or pick roles into your
 own roster. `std.rosters.readers` declares every `none` and `read` role, so it needs no grant under
 `requireGrants`; `std.rosters.standard` declares every role of the table (not the factories) and
-needs grants for `Editor`, `Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`, used or not. A
-`defineRoster` result cannot be spread into another roster, so build your own from `std.roles` to
-add an entry. Changing a role's tools, model, effort or persona changes the identity of the calls
-that use it; its limits do not.
+needs grants for `Editor`, `Mechanic`, `Surgeon`, `CodexEditor`, `CodexMechanic`, `AgyEditor` and
+`AgyMechanic`, used or not. A `defineRoster` result cannot be spread into another roster, so build
+your own from `std.roles` to add an entry. Changing a role's tools, model, effort or persona changes
+the identity of the calls that use it; its limits do not.
 
 The rest of the library (schemas, lenses, helpers, control flow and the team-typed
 [patterns](#teams)) is described in [the standard library](std.md). Every module imports only the

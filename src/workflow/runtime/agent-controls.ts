@@ -17,8 +17,35 @@ export const codexEffortValues: readonly [
 ] = ['none', 'minimal', ...effortValues] as const;
 /** Claude permission modes quiet-choir accepts; interactive and bypass modes are excluded. */
 export const permissionModeValues = ['dontAsk', 'acceptEdits', 'plan'] as const;
+/** Antigravity permission modes quiet-choir accepts. */
+export const agyModeValues = ['default', 'accept-edits', 'auto', 'plan'] as const;
+/** Antigravity toolPermission baselines quiet-choir accepts; bypass `'always-proceed'` is excluded. */
+export const agyToolPermissionValues = ['strict', 'request-review', 'proceed-in-sandbox'] as const;
+/** The seven action wildcards denied by Antigravity's text baseline. */
+export const agyTextDeniedPermissions: readonly [
+  'read_file(*)',
+  'write_file(*)',
+  'command(*)',
+  'read_url(*)',
+  'execute_url(*)',
+  'download_url(*)',
+  'mcp(*)',
+] = [
+  'read_file(*)',
+  'write_file(*)',
+  'command(*)',
+  'read_url(*)',
+  'execute_url(*)',
+  'download_url(*)',
+  'mcp(*)',
+] as const;
 const strings = z.array(z.string().min(1));
 const data = z.record(z.string(), z.json());
+const agyPermissionsSchema = z.strictObject({
+  allow: strings.optional(),
+  ask: strings.optional(),
+  deny: strings.optional(),
+});
 /** Shared optional controls, reused by call and profile validators. @internal */
 export const commonControlFields = {
   isolation: agentIsolationSchema.optional(),
@@ -61,13 +88,23 @@ export const codexControlFields = {
   images: strings.optional(),
   instructions: z.enum(['native', 'none']).optional(),
 };
+/** Antigravity-only semantic fields. @internal */
+export const agyControlFields = {
+  onPermissionDenied: z.enum(['warn', 'fail']).optional(),
+  mode: z.enum(agyModeValues).optional(),
+  toolPermission: z.enum(agyToolPermissionValues).optional(),
+  sandbox: z.boolean().optional(),
+  permissions: agyPermissionsSchema.optional(),
+  agent: z.string().min(1).optional(),
+  settings: data.optional(),
+};
 
 const commonOwners: Record<string, string> = {
   model: 'model',
   effort: 'effort',
   'add-dir': 'addDirs',
 };
-const owners: Record<'claude' | 'codex', Record<string, string>> = {
+const owners: Record<'claude' | 'codex' | 'agy', Record<string, string>> = {
   claude: {
     ...commonOwners,
     tools: 'tools',
@@ -139,8 +176,28 @@ const owners: Record<'claude' | 'codex', Record<string, string>> = {
     help: 'adapter execution',
     version: 'adapter execution',
   },
+  agy: {
+    ...commonOwners,
+    mode: 'mode',
+    sandbox: 'sandbox',
+    agent: 'agent',
+    settings: 'settings',
+    print: 'adapter output',
+    prompt: 'prompt',
+    'output-format': 'adapter output',
+    'input-format': 'adapter input',
+    'json-schema': 'schema',
+    'disable-slash-commands': 'adapter input',
+    'print-timeout': 'timeoutMs',
+    continue: 'adapter session',
+    conversation: 'adapter session',
+    'remote-control': 'adapter session',
+    'dangerously-skip-permissions': 'mode/permissions (bypass is unsupported)',
+    help: 'adapter execution',
+    version: 'adapter execution',
+  },
 };
-const aliases: Record<'claude' | 'codex', Record<string, string>> = {
+const aliases: Record<'claude' | 'codex' | 'agy', Record<string, string>> = {
   claude: { p: 'print', r: 'resume', c: 'continue', w: 'worktree', h: 'help', v: 'version' },
   codex: {
     c: 'config',
@@ -154,10 +211,14 @@ const aliases: Record<'claude' | 'codex', Record<string, string>> = {
     h: 'help',
     V: 'version',
   },
+  agy: { p: 'print', c: 'continue', h: 'help', v: 'version' },
 };
 const normalize = (value: string): string => value.replace(/[-_]/gu, '').toLowerCase();
 /** Reject protocol/typed-flag shadowing, including aliases, equals forms, and short clusters. @internal */
-export function validateExtraArgs(harness: 'claude' | 'codex', args: readonly string[]): void {
+export function validateExtraArgs(
+  harness: 'claude' | 'codex' | 'agy',
+  args: readonly string[],
+): void {
   for (const arg of args) {
     const flag = arg.split('=')[0] ?? '';
     let owner: string | undefined;
@@ -249,9 +310,48 @@ export function validateClaudeSettings(settings: Readonly<Record<string, JsonVal
     if (Object.hasOwn(settings, key))
       throw new Error(`Claude settings ${key} is owned by typed agent/permission/model options.`);
 }
+
+/** Reject alternate Antigravity settings routes to typed controls. @internal */
+export function validateAgySettings(settings: Readonly<Record<string, JsonValue>>): void {
+  for (const key of [
+    'model',
+    'effort',
+    'mode',
+    'sandbox',
+    'agent',
+    'permissions',
+    'toolPermission',
+    'env',
+  ])
+    if (Object.hasOwn(settings, key))
+      throw new Error(
+        `Antigravity settings ${key} is owned by typed agent/permission/model options.`,
+      );
+}
+
+const agyPermissionRulePattern = /^[a-z_]+\([^\p{Cc}]+\)$/u;
+/** Validate Antigravity permission rule lists: trimmed action(pattern) strings without control chars. @internal */
+export function validateAgyPermissions(permissions: {
+  readonly allow?: readonly string[] | undefined;
+  readonly ask?: readonly string[] | undefined;
+  readonly deny?: readonly string[] | undefined;
+}): void {
+  for (const bucket of ['allow', 'ask', 'deny'] as const) {
+    for (const rule of permissions[bucket] ?? []) {
+      if (rule !== rule.trim() || !agyPermissionRulePattern.test(rule))
+        throw new Error(
+          `Invalid agy permissions.${bucket} rule ${JSON.stringify(rule)}: use action(pattern), such as read_file(*) or command(git status).`,
+        );
+    }
+  }
+}
+
 /** Validate nested subagent data while leaving native, non-bypass subagent controls available. @internal */
 export function rejectBypass(value: JsonValue): void {
-  if (typeof value === 'string' && ['bypassPermissions', 'danger-full-access'].includes(value))
+  if (
+    typeof value === 'string' &&
+    ['bypassPermissions', 'danger-full-access', 'always-proceed'].includes(value)
+  )
     throw new Error('Bypass permission modes are unsupported.');
   if (Array.isArray(value)) value.forEach(rejectBypass);
   else if (value !== null && typeof value === 'object')

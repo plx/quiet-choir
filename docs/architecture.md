@@ -30,16 +30,17 @@ definitions to a particular agent harness.
   I/O, the clock, the process and runner state; `jevCompatible` (the `fetch` transport) lives in the
   subpath.
 - `src/std/` is `quiet-choir/std`, the opt-in standard library
-  ([ADR 0068](decisions/0068-standard-library-scope.md)): a roster inventory (capability fragments,
-  tiers, limits, personas, roles, rosters and `Bash` allowlist rules), Zod schemas for recurring
-  agent outputs, lens catalogs, pure data and text helpers, durable exec and Git helpers, team-free
-  control flow (`std.flow`) and the team-typed patterns (`std.patterns`). Its modules import only
-  the public entry point (`../index.js`), their siblings and Node built-ins, never runtime
-  internals, which an ESLint rule enforces, so the directory stays flat; `std/patterns.ts`
-  re-exports the pattern modules. `committedArtifact`'s write step is version-identified
-  (`committed-artifact/1`) through the step definition's internal `identity` field, as the built-in
-  helpers are, so its identity does not follow the library's callback text. The durability lint does
-  not read std, so its patterns follow the lint's rules by convention and by test.
+  ([ADR 0068](decisions/0068-standard-library-scope.md)): a roster inventory (capability fragments
+  for Claude, Codex and Antigravity, tiers, limits, personas, roles, rosters, `Bash` and Antigravity
+  `command(...)` allowlist rules), Zod schemas for recurring agent outputs, lens catalogs, pure data
+  and text helpers, durable exec and Git helpers, team-free control flow (`std.flow`) and the
+  team-typed patterns (`std.patterns`). Its modules import only the public entry point
+  (`../index.js`), their siblings and Node built-ins, never runtime internals, which an ESLint rule
+  enforces, so the directory stays flat; `std/patterns.ts` re-exports the pattern modules.
+  `committedArtifact`'s write step is version-identified (`committed-artifact/1`) through the step
+  definition's internal `identity` field, as the built-in helpers are, so its identity does not
+  follow the library's callback text. The durability lint does not read std, so its patterns follow
+  the lint's rules by convention and by test.
 - `src/application/` contains framework-independent execution contracts and small executors.
 - `src/workflow/` contains workflow-specific plans, results, analysis, and executors.
 - `src/workflow/runtime/` defines the typed workflow API and local checkpoint/replay engine.
@@ -90,18 +91,19 @@ Record consequential design choices as short architecture decision records under
 
 Workflow definitions combine ordinary TypeScript control flow with durable operations on a supplied
 context. Zod schemas alone infer callback types and validate workflow inputs/outputs, local step
-results, and structured agent responses. Typed registered clients and the Claude/Codex shorthands
-submit plain-data requests through named `HarnessAdapter` implementations or the compatibility
-`Harness` port; the runtime owns step identity, replay, and validation independently of the CLI
-processes that perform agent work. Direct-output `value()` calls use the same tracked effect and
-checkpoint as `object()`/`text()`. Undefined object members are omitted at durable boundaries; array
-holes and undefined elements remain errors. Fresh bodies and replayed results receive normalized
-checkpoint copies. See [ADR 0017](decisions/0017-schema-first-values.md). Registered strict option
-schemas validate explicit requests before recording an effect; adapters reuse the same validators
-and apply their own defaults. Optional `Harness.policyDefaults` reports execution limits without
-effects. The core resolves roster entries above adapter defaults, call-site policy, and sticky run
-overrides before invoking the adapter, and records per-attempt limits and provenance. `runWorkflow`
-and `readRun` share working-directory and storage resolution.
+results, and structured agent responses. Typed registered clients and the Claude/Codex/Antigravity
+([ADR 0069](decisions/0069-builtin-antigravity-harness.md)) shorthands submit plain-data requests
+through named `HarnessAdapter` implementations or the compatibility `Harness` port; the runtime owns
+step identity, replay, and validation independently of the CLI processes that perform agent work.
+Direct-output `value()` calls use the same tracked effect and checkpoint as `object()`/`text()`.
+Undefined object members are omitted at durable boundaries; array holes and undefined elements
+remain errors. Fresh bodies and replayed results receive normalized checkpoint copies. See
+[ADR 0017](decisions/0017-schema-first-values.md). Registered strict option schemas validate
+explicit requests before recording an effect; adapters reuse the same validators and apply their own
+defaults. Optional `Harness.policyDefaults` reports execution limits without effects. The core
+resolves roster entries above adapter defaults, call-site policy, and sticky run overrides before
+invoking the adapter, and records per-attempt limits and provenance. `runWorkflow` and `readRun`
+share working-directory and storage resolution.
 
 The plain-data roster publishes a capability manifest without running the body. Strict call sites,
 an opt-in (`strictProfiles: true`), prohibit raw capability replacements. Under the opt-in
@@ -113,9 +115,9 @@ controls remain identity. See [ADR 0010](decisions/0010-agent-profiles-and-grant
 
 The core resolves configuration isolation before agent identity, defaulting to `restricted`.
 Adapters enforce native flags and scrub host-session environment before explicit set/unset edits.
-Managed checkout selection remains above adapters. Environment values, Claude settings, MCP servers,
-subagents, system prompts and Codex config stay in live requests; public manifests and checkpoint
-diagnostics retain only names and hashes (see
+Managed checkout selection remains above adapters. Environment values, Claude/Antigravity settings,
+MCP servers, subagents, system prompts and Codex config stay in live requests; public manifests and
+checkpoint diagnostics retain only names and hashes (see
 [ADR 0033](decisions/0033-redact-free-form-controls-from-public-manifests.md)). Inherited host names
 are diagnostic, not semantic identity. See
 [ADR 0023](decisions/0023-restricted-harness-configuration.md).

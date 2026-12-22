@@ -4,7 +4,11 @@
  * @packageDocumentation
  */
 export { defineHarness } from './harnesses/definition.js';
-export { claudeCapabilityKeys, codexCapabilityKeys } from './harnesses/builtins/capability-keys.js';
+export {
+  agyCapabilityKeys,
+  claudeCapabilityKeys,
+  codexCapabilityKeys,
+} from './harnesses/builtins/capability-keys.js';
 export type {
   AgentRequest,
   HarnessAdapter,
@@ -73,6 +77,10 @@ export type {
   ProjectInstructions,
   ImageAttachment,
   AgentOptions,
+  AgyMode,
+  AgyOptions,
+  AgyPermissions,
+  AgyToolPermission,
   ClaudeOptions,
   CodexOptions,
   HarnessRequest,
@@ -140,7 +148,11 @@ export type { SchemaIssue } from './harnesses/codex-schema.js';
 export type { CliPlanArtifact, CliArgumentPlan } from './harnesses/invocation.js';
 export type { CliHarnessOptions, CliHarnessPlan } from './harnesses/cli.js';
 
-export { claudeOptionsSchema, codexOptionsSchema } from './workflow/runtime/options.js';
+export {
+  agyOptionsSchema,
+  claudeOptionsSchema,
+  codexOptionsSchema,
+} from './workflow/runtime/options.js';
 
 export { resolveStateDir } from './workflow/runtime/paths.js';
 export type { StateDirectoryOptions } from './workflow/runtime/paths.js';
@@ -386,5 +398,5 @@ export type {
   HarnessAdapters,
   HarnessConfigurations,
 } from './workflow/runtime/harness-registry.js';
-export { ClaudeAdapter, CodexAdapter } from './harnesses/builtins/adapters.js';
+export { AgyAdapter, ClaudeAdapter, CodexAdapter } from './harnesses/builtins/adapters.js';
 export type { BuiltinAdapter, BuiltinAdapterOptions } from './harnesses/builtins/adapters.js';

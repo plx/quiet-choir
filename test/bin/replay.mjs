@@ -38,12 +38,19 @@ export async function replay(provider) {
     const index = argv.indexOf(flag);
     return index < 0 ? undefined : argv[index + 1];
   };
+  const agySchemaArg = provider === 'agy' ? at('--json-schema') : undefined;
   const schema =
     provider === 'claude'
       ? at('--json-schema')
-      : at('--output-schema') === undefined
-        ? undefined
-        : await readFile(at('--output-schema'), 'utf8');
+      : provider === 'agy'
+        ? agySchemaArg === undefined
+          ? undefined
+          : agySchemaArg.startsWith('{')
+            ? agySchemaArg
+            : await readFile(agySchemaArg, 'utf8')
+        : at('--output-schema') === undefined
+          ? undefined
+          : await readFile(at('--output-schema'), 'utf8');
   const identity = {
     runId: process.env['QUIET_CHOIR_RUN_ID'] ?? null,
     stepId: process.env['QUIET_CHOIR_STEP_ID'] ?? null,

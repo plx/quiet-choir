@@ -12,6 +12,7 @@ import type {
 import { digest } from './json.js';
 import { compileRoster } from './roster.js';
 import {
+  controlAccess,
   declaredRoleNames,
   profileGrantDigest,
   requireGrant,
@@ -53,13 +54,37 @@ function narrows(rule: string, parent: string): boolean {
 }
 
 /** The effective denial policy a provider call gets from a role, before call options. */
-function denialPolicy(profile: ResolvedRole, provider: 'claude' | 'codex'): 'warn' | 'fail' {
+function denialPolicy(
+  profile: ResolvedRole,
+  provider: 'claude' | 'codex' | 'agy',
+): 'warn' | 'fail' {
   return (
-    (provider === 'claude' ? profile.claude.onPermissionDenied : undefined) ??
+    (provider === 'claude'
+      ? profile.claude.onPermissionDenied
+      : provider === 'agy'
+        ? profile.agy?.onPermissionDenied
+        : undefined) ??
     profile.onPermissionDenied ??
     'warn'
   );
 }
+
+/** Whether a child's Antigravity deny list enforces at least `parentRule`. */
+function agyDenyCovers(childDeny: readonly string[], parentRule: string): boolean {
+  if (childDeny.includes(parentRule)) return true;
+  const open = parentRule.indexOf('(');
+  if (open <= 0) return false;
+  const action = parentRule.slice(0, open);
+  if (childDeny.includes(`${action}(*)`)) return true;
+  if (action === 'write_file' && childDeny.includes('read_file(*)')) return true;
+  return false;
+}
+
+const agyToolPermissionRank = {
+  strict: 0,
+  'request-review': 1,
+  'proceed-in-sandbox': 2,
+} as const;
 
 /** A child's own top-level denial policy, ignoring the resolver's implicit warn default. */
 function declaredDenialPolicy(
@@ -99,9 +124,30 @@ function subset(child: ResolvedRole, parent: ResolvedRole, label: string): void 
     reject('allowedTools');
   if (child.codex.sandbox === 'workspace-write' && parent.codex.sandbox !== 'workspace-write')
     reject('sandbox');
-  for (const harness of ['claude', 'codex'] as const) {
+  if (runs('agy') && child.agy !== undefined && parent.agy !== undefined) {
+    if (rank[child.agyAccess ?? 'none'] > rank[parent.agyAccess ?? 'none']) reject('agy.access');
+    if (child.agy.mode !== 'default' && child.agy.mode !== parent.agy.mode) reject('agy.mode');
+    if (
+      agyToolPermissionRank[child.agy.toolPermission] >
+      agyToolPermissionRank[parent.agy.toolPermission]
+    )
+      reject('agy.toolPermission');
+    if (parent.agy.sandbox === true && child.agy.sandbox !== true) reject('agy.sandbox');
+    const childDeny = child.agy.permissions?.deny ?? [];
+    const parentDeny = parent.agy.permissions?.deny ?? [];
+    if (!parentDeny.every((rule) => agyDenyCovers(childDeny, rule))) reject('agy.permissions.deny');
+    const childAllow = child.agy.permissions?.allow ?? [];
+    const parentAllow = parent.agy.permissions?.allow ?? [];
+    if (!childAllow.every((rule) => parentAllow.includes(rule))) reject('agy.permissions.allow');
+    const childAsk = child.agy.permissions?.ask ?? [];
+    const parentAsk = parent.agy.permissions?.ask ?? [];
+    if (!parentAsk.every((rule) => childAsk.includes(rule) || agyDenyCovers(childDeny, rule)))
+      reject('agy.permissions.ask');
+  }
+  for (const harness of ['claude', 'codex', 'agy'] as const) {
     const wanted = child[harness];
     const allowed = parent[harness];
+    if (wanted === undefined || allowed === undefined) continue;
     if (wanted.isolation === 'inherit' && allowed.isolation !== 'inherit')
       reject(`${harness}.isolation`);
     // Literal membership is transitive: each level is checked against its parent's delegated roles.
@@ -141,7 +187,7 @@ function subset(child: ResolvedRole, parent: ResolvedRole, label: string): void 
   )
     reject('strictMcpConfig');
   // Failing on reported denials is a parent guarantee; a child may only keep it.
-  for (const provider of ['claude', 'codex'] as const)
+  for (const provider of ['claude', 'codex', 'agy'] as const)
     if (
       runs(provider) &&
       denialPolicy(parent, provider) === 'fail' &&
@@ -244,6 +290,11 @@ export function delegateCapabilities(
       ceiling.claude.onPermissionDenied === 'fail'
         ? { claude: { ...role.claude, onPermissionDenied: 'fail' as const } }
         : {}),
+      ...(role.agy !== undefined &&
+      role.agy.onPermissionDenied === undefined &&
+      ceiling.agy?.onPermissionDenied === 'fail'
+        ? { agy: { ...role.agy, onPermissionDenied: 'fail' as const } }
+        : {}),
     };
   };
   const checkProfile = (name: string, role: ResolvedRole): ResolvedRole => {
@@ -310,6 +361,19 @@ export function delegateCapabilities(
           ? { effort: ceiling.codex.effort }
           : {}),
       },
+      ...(clamped.agy === undefined
+        ? {}
+        : {
+            agy: {
+              ...clamped.agy,
+              ...(role.agy?.model === undefined && ceiling.agy?.model !== undefined
+                ? { model: ceiling.agy.model }
+                : {}),
+              ...(role.agy?.effort === undefined && ceiling.agy?.effort !== undefined
+                ? { effort: ceiling.agy.effort }
+                : {}),
+            },
+          }),
     };
     delegated[name] = inherited;
     grants.push(name);
@@ -330,6 +394,13 @@ export function delegateCapabilities(
       if (!role) throw new Error(`Unknown child role ${name}.`);
       if (harness === 'claude' || harness === 'codex') {
         checkProfile(name, { ...role, [harness]: { ...role[harness], ...call } });
+      } else if (harness === 'agy') {
+        const merged = { ...role.agy, ...call } as NonNullable<ResolvedRole['agy']>;
+        checkProfile(name, {
+          ...role,
+          agy: merged,
+          agyAccess: controlAccess('agy', merged),
+        });
       } else {
         if (!definition) throw new Error(`Missing harness definition ${harness}.`);
         const { access, controls } = registeredCapabilities(definition, call);

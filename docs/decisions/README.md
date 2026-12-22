@@ -140,3 +140,5 @@ part of the documentation.
 - [0067: Declare team structures as typed slots filled from the roster](0067-teams-as-typed-slots.md)
 
 - [0068: Scope the standard library as typed inventories and team-typed patterns](0068-standard-library-scope.md)
+
+- [0069: Built-in Antigravity CLI (`agy`) harness](0069-builtin-antigravity-harness.md)

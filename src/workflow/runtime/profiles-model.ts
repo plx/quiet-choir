@@ -1,4 +1,4 @@
-import type { AgentOptions, ClaudeOptions, CodexOptions, JsonValue } from './model.js';
+import type { AgyOptions, AgentOptions, ClaudeOptions, CodexOptions, JsonValue } from './model.js';
 import type { HarnessIsolation } from './agent-isolation.js';
 import type { EnvironmentSummary } from './agent-environment-model.js';
 
@@ -6,8 +6,8 @@ import type { EnvironmentSummary } from './agent-environment-model.js';
 export type AccessClass = 'none' | 'read' | 'write' | 'exec';
 
 /**
- * Resource limits of a role, which `--profile Name.limit=` launch overrides can change. Codex uses
- * only the two deadlines.
+ * Resource limits of a role, which `--profile Name.limit=` launch overrides can change. Codex and
+ * Antigravity use only the two deadlines.
  */
 export interface ProfileLimits {
   /** Wall-clock deadline, enforced by the harness. */
@@ -27,16 +27,16 @@ export interface ProfileLimits {
 export interface AgentDefaults extends ProfileLimits {
   /** Options for explicitly registered harnesses; prompt and per-call control fields stay at the call site. */
   readonly harnesses?: Readonly<Record<string, Readonly<Record<string, JsonValue>>>>;
-  /** Configuration policy for both providers; harness-specific settings can override it. */
+  /** Configuration policy for built-in providers; harness-specific settings can override it. */
   readonly isolation?: HarnessIsolation;
   /** Human-readable purpose, included in validate's manifest. */
   readonly description?: string;
-  /** Optional assertion of the inferred maximum access across both providers. */
+  /** Optional assertion of the inferred maximum access across built-in providers. */
   readonly access?: AccessClass;
   /**
    * Whether this role expects tools. A completed attempt with a known zero tool count then records
    * a `no-tool-use` step warning. Defaults to true when the role grants more than the text baseline
-   * (any Claude tool, or a Codex sandbox beyond read-only).
+   * (any Claude tool, a Codex sandbox beyond read-only, or Antigravity access beyond none).
    */
   readonly expectsToolUse?: boolean;
   /** Warn by default, or fail on reported permission denials. */
@@ -72,6 +72,14 @@ export interface AgentDefaults extends ProfileLimits {
     | 'isolation'
     | 'worktree'
     | keyof ProfileLimits
+  > & {
+    /** Overrides the workflow-wide configuration mode; checkout placement stays per call. */
+    readonly isolation?: HarnessIsolation;
+  };
+  /** Antigravity model, mode, permissions, sandbox, effort and native controls. */
+  readonly agy?: Omit<
+    AgyOptions,
+    'prompt' | 'cwd' | 'onError' | 'retry' | 'isolation' | 'worktree' | keyof ProfileLimits
   > & {
     /** Overrides the workflow-wide configuration mode; checkout placement stays per call. */
     readonly isolation?: HarnessIsolation;
@@ -118,7 +126,7 @@ export interface RedactedControl {
  * A fully resolved plain-data role, suitable for validation output: the text baseline or a roster
  * entry (ADR 0063 section 4), as public capability manifests list it.
  */
-export interface ResolvedRole extends Omit<AgentDefaults, 'access' | 'claude' | 'codex'> {
+export interface ResolvedRole extends Omit<AgentDefaults, 'access' | 'claude' | 'codex' | 'agy'> {
   /** Inferred access for each declared additional harness. */
   readonly harnessAccess?: Readonly<Record<string, AccessClass>>;
   /** Role-owned generic capability controls, used for grant pinning and child delegation. */
@@ -129,10 +137,12 @@ export interface ResolvedRole extends Omit<AgentDefaults, 'access' | 'claude' | 
     readonly claude: EnvironmentSummary;
     /** Codex environment edit names and digest. */
     readonly codex: EnvironmentSummary;
+    /** Antigravity environment edit names and digest; absent in records before revision 22. */
+    readonly agy?: EnvironmentSummary;
   };
   /**
    * Names and digests of free-form controls that public manifests (checkpoints, validate and
-   * check-resume output) omit from `claude` and `codex`, and of registered harness options a
+   * check-resume output) omit from `claude`, `codex` and `agy`, and of registered harness options a
    * declaration lists in `sensitiveOptions`. Absent when the role sets none of them.
    */
   readonly redacted?: {
@@ -153,6 +163,11 @@ export interface ResolvedRole extends Omit<AgentDefaults, 'access' | 'claude' | 
     readonly codex?: {
       /** Dotted native config overrides, by key. */
       readonly config?: RedactedControl;
+    };
+    /** Antigravity controls omitted from `agy`. */
+    readonly agy?: {
+      /** Native settings object. */
+      readonly settings?: RedactedControl;
     };
     /**
      * Registered harness options listed in the declaration's `sensitiveOptions`, by harness name
@@ -176,6 +191,8 @@ export interface ResolvedRole extends Omit<AgentDefaults, 'access' | 'claude' | 
   readonly claudeAccess: AccessClass;
   /** Codex sandbox classification; at least read, even for text. */
   readonly codexAccess: AccessClass;
+  /** Antigravity permissions/mode classification; absent in records before revision 22. */
+  readonly agyAccess?: AccessClass;
   /** Resolved Claude semantics, including both tool gates. */
   readonly claude: NonNullable<AgentDefaults['claude']> & {
     /** Exact exposed tools. */
@@ -187,6 +204,13 @@ export interface ResolvedRole extends Omit<AgentDefaults, 'access' | 'claude' | 
   readonly codex: NonNullable<AgentDefaults['codex']> & {
     /** Effective filesystem sandbox. */
     readonly sandbox: 'read-only' | 'workspace-write';
+  };
+  /** Resolved Antigravity semantics, including mode and toolPermission; absent in records before revision 22. */
+  readonly agy?: NonNullable<AgentDefaults['agy']> & {
+    /** Effective permission mode. */
+    readonly mode: 'default' | 'accept-edits' | 'auto' | 'plan';
+    /** Effective toolPermission baseline. */
+    readonly toolPermission: 'strict' | 'request-review' | 'proceed-in-sandbox';
   };
 }
 

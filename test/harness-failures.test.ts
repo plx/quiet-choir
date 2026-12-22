@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CliHarness, HarnessError, defineWorkflow, readRun, runWorkflow, z } from '../src/index.js';
 import type {
   AgentClient,
+  AgyOptions,
   ClaudeOptions,
   CodexOptions,
   HarnessRequestInput,
@@ -21,7 +22,7 @@ const directories: string[] = [];
 const signal = new AbortController().signal;
 const captureSchema = z
   .object({
-    provider: z.enum(['claude', 'codex']),
+    provider: z.enum(['claude', 'codex', 'agy']),
     version: z.string(),
     code: z.number(),
     stdout: z.string(),
@@ -66,7 +67,7 @@ async function binaryFor(
   return { directory, binary };
 }
 
-function request(provider: 'claude' | 'codex'): HarnessRequestInput {
+function request(provider: 'claude' | 'codex' | 'agy'): HarnessRequestInput {
   return {
     harness: provider,
     options: { prompt: 'fixture' },
@@ -90,14 +91,19 @@ describe('captured exit-1 failures', () => {
       directories.push(directory);
       const binary = fileURLToPath(new URL(`./bin/fake-${capture.harness}.mjs`, import.meta.url));
       vi.stubEnv('QUIET_CHOIR_FAKE_SCENARIO', capture.name.replace(/\.json$/u, ''));
-      const harness = new CliHarness({ claudeBinary: binary, codexBinary: binary });
+      const harness = new CliHarness({
+        claudeBinary: binary,
+        codexBinary: binary,
+        agyBinary: binary,
+      });
       const definition = defineWorkflow({
         name: 'failure-capture',
         version: '1',
         input: z.null(),
         output: z.string(),
         async run(ctx) {
-          const client: AgentClient<ClaudeOptions | CodexOptions> = ctx[capture.harness];
+          const client: AgentClient<ClaudeOptions | CodexOptions | AgyOptions> =
+            ctx[capture.harness];
           if (capture.structured)
             return (
               await client.object('agent', {
@@ -180,6 +186,23 @@ describe('captured exit-1 failures', () => {
               : null,
             costUsd: raw.total_cost_usd,
             reported: { usage: raw.usage },
+          });
+        } else if (capture.harness === 'agy') {
+          const raw = z
+            .object({
+              result: z.object({
+                usage: z.object({
+                  input_tokens: z.number(),
+                  output_tokens: z.number(),
+                }),
+              }),
+            })
+            .parse(JSON.parse(capture.stdout));
+          expect(error.usage).toMatchObject({
+            inputTokens: raw.result.usage.input_tokens,
+            outputTokens: raw.result.usage.output_tokens,
+            costUsd: null,
+            reported: raw.result.usage,
           });
         } else expect(error.usage).toBeNull();
       }

@@ -8,6 +8,7 @@ import type {
 import type {
   Agent,
   AgentClient,
+  AgyOptions,
   BindOptions,
   BoundOptionsOf,
   ClaudeOptions,
@@ -35,8 +36,8 @@ export interface RosterEntryCommon {
   /**
    * Whether this entry expects tools. A completed attempt with a known zero tool count then
    * records a `no-tool-use` step warning. Defaults to true when the pinned harness grants more
-   * than the text baseline: any Claude tool, a Codex sandbox beyond read-only, or a registered
-   * harness whose access is above `none`.
+   * than the text baseline: any Claude tool, a Codex sandbox beyond read-only, Antigravity access
+   * beyond `none`, or a registered harness whose access is above `none`.
    */
   readonly expectsToolUse?: boolean;
 }
@@ -87,10 +88,10 @@ export interface RosterDeciderEntry {
  * One roster entry: an agent pinned to a harness, or a decider ({@link RosterDeciderEntry}). An
  * agent entry is `{ harness, description?, expectsToolUse? }` plus that harness's own option type
  * minus the per-call-only keys and `profile` (ADR 0063 section 3). `harness` is the discriminant:
- * `'claude'` takes {@link ClaudeOptions}, `'codex'` takes {@link CodexOptions}, and a registered
- * harness in `H` takes its declared option schema. There is no cross-harness block and no
- * `extends`; spread a shared entry instead. An entry that sets both `harness` and `decider` fails
- * typecheck.
+ * `'claude'` takes {@link ClaudeOptions}, `'codex'` takes {@link CodexOptions}, `'agy'` takes
+ * {@link AgyOptions}, and a registered harness in `H` takes its declared option schema. There is
+ * no cross-harness block and no `extends`; spread a shared entry instead. An entry that sets both
+ * `harness` and `decider` fails typecheck.
  */
 export type RosterEntry<H extends readonly HarnessDeclaration[] = readonly []> =
   | ({
@@ -107,6 +108,13 @@ export type RosterEntry<H extends readonly HarnessDeclaration[] = readonly []> =
       readonly decider?: never;
     } & RosterEntryCommon &
       RosterEntryOptions<CodexOptions>)
+  | ({
+      /** Antigravity CLI. */
+      readonly harness: 'agy';
+      /** An agent entry names a harness, never a decision provider. */
+      readonly decider?: never;
+    } & RosterEntryCommon &
+      RosterEntryOptions<AgyOptions>)
   | (H[number] extends infer D
       ? D extends HarnessDeclaration
         ? {
@@ -224,12 +232,12 @@ export interface RosterDecider {
 /**
  * What `ctx.roster.Name` gives for entry `E`, typed against the registered harnesses `H`. A decider
  * entry gives a {@link RosterDecider}. An agent entry gives the type `bind` gives for the entry's
- * options ({@link RosterEntryBindOptions}). That is an {@link Agent} for Claude, the Codex bound
- * client (an `Agent` that also takes per-call `images`) for Codex, and for a registered harness `D` a
- * `RegisteredAgentClient` over `D`'s own bound call options and capabilities. A both-sides key the
- * schema requires stays required on calls unless the entry sets it, and a text-only registration
- * yields a text-only agent without `object` or a schema-bearing `value`. An entry whose harness is
- * not in `H` gives `Agent<HarnessCapabilities>`.
+ * options ({@link RosterEntryBindOptions}). That is an {@link Agent} for Claude and Antigravity,
+ * the Codex bound client (an `Agent` that also takes per-call `images`) for Codex, and for a
+ * registered harness `D` a `RegisteredAgentClient` over `D`'s own bound call options and
+ * capabilities. A both-sides key the schema requires stays required on calls unless the entry sets
+ * it, and a text-only registration yields a text-only agent without `object` or a schema-bearing
+ * `value`. An entry whose harness is not in `H` gives `Agent<HarnessCapabilities>`.
  */
 export type RosterAgentOf<E, H extends readonly HarnessDeclaration[]> = E extends {
   /** The decision provider of a decider entry. */
@@ -240,7 +248,7 @@ export type RosterAgentOf<E, H extends readonly HarnessDeclaration[]> = E extend
         /** The pinned harness. */
         readonly harness: infer N;
       }
-    ? N extends 'claude'
+    ? N extends 'claude' | 'agy'
       ? Agent
       : N extends 'codex'
         ? AgentClient<

@@ -95,6 +95,28 @@ describe('std.codex', () => {
   });
 });
 
+describe('std.agy', () => {
+  it.each([
+    ['Text', 'default', 'strict', 300_000, 'none', false],
+    ['ReadOnly', 'default', 'strict', 900_000, 'read', true],
+    ['Web', 'default', 'strict', 900_000, 'read', true],
+    ['Edit', 'accept-edits', 'request-review', 1_800_000, 'write', true],
+  ] as const)(
+    '%s carries the %s mode, %s toolPermission, %d ms timeout and %s access',
+    (name, mode, toolPermission, timeoutMs, access, expectsToolUse) => {
+      const entry = entryRow(defineRoster({ Entry: { ...std.agy[name] } }));
+      expect(entry.harness).toBe('agy');
+      expect(entry.agy?.mode).toBe(mode);
+      expect(entry.agy?.toolPermission).toBe(toolPermission);
+      expect(entry.timeoutMs).toBe(timeoutMs);
+      expect(entry.access).toBe(access);
+      expect(entry.expectsToolUse).toBe(expectsToolUse);
+      expect(Object.keys(std.agy[name])).not.toContain('maxTurns');
+      expect(Object.keys(std.agy[name])).not.toContain('maxBudgetUsd');
+    },
+  );
+});
+
 describe('std.tiers', () => {
   it('has the seven native tiers and Judge, each pinned to Claude with a model and effort', () => {
     const expected = {
@@ -150,6 +172,7 @@ it('freezes every data value of the roster and lens namespaces, nested lists too
   const groups = {
     claude: std.claude,
     codex: std.codex,
+    agy: std.agy,
     tiers: std.tiers,
     limits: std.limits,
     personas: std.personas,
@@ -174,6 +197,9 @@ it('freezes every data value of the roster and lens namespaces, nested lists too
     (std.claude.ReadOnly.tools as unknown as string[]).push('Bash');
   }).toThrow(TypeError);
   expect(() => {
+    (std.agy.command.gitRead as string[]).push('command(git push)');
+  }).toThrow(TypeError);
+  expect(() => {
     (std.bash.gitRead as string[]).push('Bash(git push:*)');
   }).toThrow(TypeError);
   expect(() => {
@@ -185,6 +211,7 @@ it('types spread entries as agents and keeps the per-harness option typing', () 
   const roster = defineRoster({
     Reviewer: { ...std.claude.ReadOnly, description: 'Reviews.' },
     Checker: { ...std.codex.ReadOnly, effort: 'high' },
+    Inspector: { ...std.agy.ReadOnly, effort: 'high' },
     Mechanic: { ...std.claude.Edit, ...std.tiers.Mechanic },
   });
   defineWorkflow({
@@ -194,6 +221,7 @@ it('types spread entries as agents and keeps the per-harness option typing', () 
     async run(ctx) {
       expectTypeOf(ctx.roster.Reviewer).toExtend<Agent>();
       expectTypeOf(ctx.roster.Checker).toExtend<Agent>();
+      expectTypeOf(ctx.roster.Inspector).toExtend<Agent>();
       expectTypeOf(ctx.roster.Mechanic).toExtend<Agent>();
       // The body never runs: these rejected entries are typecheck assertions only.
       defineRoster({
@@ -203,6 +231,14 @@ it('types spread entries as agents and keeps the per-harness option typing', () 
       defineRoster({
         // @ts-expect-error -- maxTurns is a Claude-only limit.
         Turns: { ...std.codex.ReadOnly, maxTurns: 3 },
+      });
+      defineRoster({
+        // @ts-expect-error -- an Antigravity entry has no Claude tools.
+        AgyTools: { ...std.agy.ReadOnly, tools: ['Read'] },
+      });
+      defineRoster({
+        // @ts-expect-error -- maxTurns is a Claude-only limit.
+        AgyTurns: { ...std.agy.ReadOnly, maxTurns: 3 },
       });
       await Promise.resolve();
       return null;

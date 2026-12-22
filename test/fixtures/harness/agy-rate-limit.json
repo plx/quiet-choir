@@ -1,0 +1,15 @@
+{
+  "provider": "agy",
+  "version": "1.6.1",
+  "code": 1,
+  "signal": null,
+  "structured": false,
+  "stdout": "{\"event\":\"result\",\"result\":{\"conversation_id\":\"00000000-0000-4000-8000-000000000000\",\"status\":\"ERROR\",\"error\":\"RESOURCE_EXHAUSTED: quota exceeded (HTTP 429)\",\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":0}}}\n",
+  "stderr": "",
+  "expected": {
+    "reason": "RESOURCE_EXHAUSTED",
+    "terminalReason": "ERROR",
+    "apiStatus": null,
+    "kind": "rate-limit"
+  }
+}

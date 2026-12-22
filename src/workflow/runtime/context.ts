@@ -55,6 +55,7 @@ export function bindContext(
   }
   const claude = client(context.claude, 'claude');
   const codex = client(context.codex, 'codex');
+  const agy = client(context.agy, 'agy');
   const readRoster = rosterReader(
     (harness, entry) =>
       bindRole(
@@ -62,7 +63,9 @@ export function bindContext(
           ? claude
           : harness === 'codex'
             ? codex
-            : client(context.agent(harness as Parameters<WorkflowContext['agent']>[0]), harness),
+            : harness === 'agy'
+              ? agy
+              : client(context.agent(harness as Parameters<WorkflowContext['agent']>[0]), harness),
         entry,
         scopedHooks(harness),
       ),
@@ -99,6 +102,7 @@ export function bindContext(
     map: bind(context.map.bind(context)),
     claude,
     codex,
+    agy,
     get roster() {
       return readRoster(roster()) as WorkflowContext['roster'];
     },

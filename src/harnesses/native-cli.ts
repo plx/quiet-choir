@@ -2,6 +2,7 @@ import { resolveIsolation, validateAgentOptions } from '../harness-kit.js';
 import { isAbsolute, resolve } from 'node:path';
 import type {
   AgentUsage,
+  AgyOptions,
   Harness,
   HarnessRequestInput,
   BuiltinHarnessRequestInput,
@@ -31,6 +32,11 @@ import {
   detectCodexProjectInstructionSources,
   detectCodexUserInstructionSources,
 } from './codex-instructions.js';
+import {
+  agyInstructionWarning,
+  detectAgyProjectInstructionSources,
+  detectAgyUserInstructionSources,
+} from './agy-instructions.js';
 import { claudeConfigDirOf, detectClaudeUserInstructionSources } from './claude-instructions.js';
 import { userHomeOf } from './instruction-files.js';
 import {
@@ -39,12 +45,12 @@ import {
   type ScrubEnvironment,
 } from './environment.js';
 
-type NativeRequest = HarnessRequestInput<ClaudeOptions | CodexOptions>;
+type NativeRequest = HarnessRequestInput<ClaudeOptions | CodexOptions | AgyOptions>;
 
 function assertBuiltinRequest(
   request: HarnessRequestInput,
 ): asserts request is BuiltinHarnessRequestInput {
-  if (request.harness !== 'claude' && request.harness !== 'codex')
+  if (request.harness !== 'claude' && request.harness !== 'codex' && request.harness !== 'agy')
     throw new Error(
       `CliHarness does not support harness ${request.harness}; register a named adapter.`,
     );
@@ -70,6 +76,8 @@ export interface CliHarnessOptions {
   readonly claudeBinary?: string;
   /** Codex executable, resolved through PATH by default. */
   readonly codexBinary?: string;
+  /** Antigravity CLI executable, resolved through PATH by default. */
+  readonly agyBinary?: string;
   /** Legacy alias for maxRetainedBytes. */
   readonly maxOutputBytes?: number;
   /** Retained parser state and single-line limit; defaults to 8 MiB. */
@@ -86,7 +94,7 @@ export interface CliHarnessPlan extends CliArgumentPlan {
   readonly binary: string;
   /** Absolute working directory. */
   readonly cwd: string;
-  /** Prompt sent through stdin. */
+  /** Prompt (or JSONL stream-json input frame for Antigravity) sent through stdin. */
   readonly stdin: string;
   /** Resolved per-call deadline in milliseconds. */
   readonly timeoutMs: number;
@@ -114,7 +122,7 @@ function timerDuration(value: number, name: string): number {
   return value;
 }
 
-/** Invoke installed Claude Code and Codex CLIs with subscription authentication and bounded processes. */
+/** Invoke installed Claude Code, Codex, and Antigravity CLIs with native auth and bounded processes. */
 export class NativeCliHarness implements Harness {
   /** Native CLI execution provenance. */
   public readonly kind = 'cli';
@@ -143,9 +151,17 @@ export class NativeCliHarness implements Harness {
     this.killGraceMs = timerDuration(options.killGraceMs ?? 3000, 'killGraceMs');
   }
 
+  #binary(harness: 'claude' | 'codex' | 'agy'): string {
+    return harness === 'claude'
+      ? (this.options.claudeBinary ?? 'claude')
+      : harness === 'codex'
+        ? (this.options.codexBinary ?? 'codex')
+        : (this.options.agyBinary ?? 'agy');
+  }
+
   /** Adapter-owned defaults exposed to the runtime for accurate per-attempt policy records. */
   public policyDefaults(harness: string): ExecutionPolicy {
-    if (harness !== 'claude' && harness !== 'codex')
+    if (harness !== 'claude' && harness !== 'codex' && harness !== 'agy')
       throw new Error(`CliHarness does not support harness ${harness}.`);
     return {
       timeoutMs: defaultTimeoutMs,
@@ -153,10 +169,7 @@ export class NativeCliHarness implements Harness {
       maxRetainedBytes: this.maxOutputBytes,
       maxStreamBytes: this.maxStreamBytes,
       killGraceMs: this.killGraceMs,
-      binary:
-        harness === 'claude'
-          ? (this.options.claudeBinary ?? 'claude')
-          : (this.options.codexBinary ?? 'codex'),
+      binary: this.#binary(harness),
       ...(harness === 'claude'
         ? { maxTurns: defaultMaxTurns, maxBudgetUsd: defaultMaxBudgetUsd }
         : {}),
@@ -175,12 +188,12 @@ export class NativeCliHarness implements Harness {
       throw new ConfigurationError('Harness cwd must be an absolute path.');
     return {
       ...planInvocation(request, context?.sessionId),
-      binary:
-        request.harness === 'claude'
-          ? (this.options.claudeBinary ?? 'claude')
-          : (this.options.codexBinary ?? 'codex'),
+      binary: this.#binary(request.harness),
       cwd: request.cwd,
-      stdin: request.options.prompt,
+      stdin:
+        request.harness === 'agy'
+          ? `${JSON.stringify({ event: 'user', message: { content: request.options.prompt } })}\n`
+          : request.options.prompt,
       timeoutMs: request.options.timeoutMs ?? defaultTimeoutMs,
       idleTimeoutMs: request.options.idleTimeoutMs ?? null,
       maxOutputBytes:
@@ -202,14 +215,11 @@ export class NativeCliHarness implements Harness {
   ): Promise<HarnessMetadata> {
     assertBuiltinRequest(request);
     const { signal } = context;
-    const binary =
-      request.harness === 'claude'
-        ? (this.options.claudeBinary ?? 'claude')
-        : (this.options.codexBinary ?? 'codex');
+    const binary = this.#binary(request.harness);
     const environment = childEnvironment(request.options.env, this.options.scrubEnv);
-    // Codex loads these files in every isolation mode, so detection never depends on it. Project
-    // files depend on the call's cwd and are reported by projectInstructions instead.
-    const instructions =
+    // Codex and Antigravity load user-level files in every isolation mode, so detection never
+    // depends on it. Project files depend on cwd and are reported by projectInstructions instead.
+    const codexInstructions =
       request.harness === 'codex'
         ? await detectCodexUserInstructionSources({
             codexHome: codexHomeOf(environment.env),
@@ -218,7 +228,18 @@ export class NativeCliHarness implements Harness {
             signal,
           })
         : undefined;
-    const instructionWarning = instructions && codexInstructionWarning(instructions);
+    const agyInstructions =
+      request.harness === 'agy'
+        ? await detectAgyUserInstructionSources({
+            home: userHomeOf(environment.env),
+            cwd: request.cwd,
+            signal,
+          })
+        : undefined;
+    const instructions = codexInstructions ?? agyInstructions;
+    const instructionWarning =
+      (codexInstructions && codexInstructionWarning(codexInstructions)) ??
+      (agyInstructions && agyInstructionWarning(agyInstructions));
     const instructionFields = (warnings: readonly string[]): Partial<HarnessMetadata> => {
       const all = [...warnings, ...(instructionWarning ? [instructionWarning] : [])];
       if (instructions) all.push(...instructions.warnings);
@@ -276,10 +297,10 @@ export class NativeCliHarness implements Harness {
 
   /**
    * Detect the instruction files one call loads that depend on the call, without spawning a
-   * process: for Codex, the project AGENTS and skill files for `request.cwd`; for an inherit-mode
-   * Claude call, the user CLAUDE.md in its configuration directory (and $HOME/.claude/CLAUDE.md
-   * when HOME is an ancestor of the cwd). A restricted Claude call
-   * reports nothing. Read problems become warnings; only an abort rejects.
+   * process: for Codex and Antigravity, the project instruction/rule/skill files for `request.cwd`;
+   * for an inherit-mode Claude call, the user CLAUDE.md in its configuration directory (and
+   * $HOME/.claude/CLAUDE.md when HOME is an ancestor of the cwd). A restricted Claude call reports
+   * nothing. Read problems become warnings; only an abort rejects.
    */
   public async projectInstructions(
     request: NativeRequest,
@@ -293,6 +314,12 @@ export class NativeCliHarness implements Harness {
     };
     if (request.harness === 'codex')
       detected = await detectCodexProjectInstructionSources({
+        cwd: request.cwd,
+        home: userHomeOf(environment),
+        signal: context.signal,
+      });
+    else if (request.harness === 'agy')
+      detected = await detectAgyProjectInstructionSources({
         cwd: request.cwd,
         home: userHomeOf(environment),
         signal: context.signal,

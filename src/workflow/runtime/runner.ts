@@ -237,8 +237,10 @@ import {
 import { canonicalInput, digest, jsonValue } from './json.js';
 import { recordWarnings } from './record-warnings.js';
 import { summarizeDecisionStep, type DecisionStepSummary } from './decision-summary.js';
+import { agyTextDeniedPermissions } from './agent-controls.js';
 import type {
   AgentClient,
+  AgyOptions,
   ErrorMode,
   EffectResult,
   Settled,
@@ -833,9 +835,21 @@ function promptTemplateField(request: RequestSummary | null | undefined): {
   return request?.promptTemplate === undefined ? {} : { promptTemplate: request.promptTemplate };
 }
 
-/** Whether an agent call could use a tool: Claude with an explicitly empty tool list cannot. */
-function exposesTools(harness: string, options: { readonly tools?: unknown }): boolean {
-  return !(harness === 'claude' && Array.isArray(options.tools) && options.tools.length === 0);
+/** Whether an agent call could use a tool: Claude with no tools or Antigravity with all wildcards denied cannot. */
+function exposesTools(
+  harness: string,
+  options: {
+    readonly tools?: unknown;
+    readonly permissions?: { readonly deny?: readonly string[] };
+  },
+): boolean {
+  if (harness === 'claude' && Array.isArray(options.tools) && options.tools.length === 0)
+    return false;
+  if (harness === 'agy') {
+    const deny = new Set(options.permissions?.deny ?? []);
+    if (agyTextDeniedPermissions.every((rule) => deny.has(rule))) return false;
+  }
+  return true;
 }
 
 /** Run or resume a workflow with local, at-least-once durable effects. Throws after saving failures. */
@@ -2891,7 +2905,11 @@ export async function runWorkflow<
         const id = names.qualify(leaf);
         const phase = observations.phase;
         return launch(id, harness, async () => {
-          let request: HarnessRequestInput<ClaudeOptions & CodexOptions>;
+          let request: HarnessRequestInput<
+            Omit<ClaudeOptions & CodexOptions & AgyOptions, 'sandbox'> & {
+              readonly sandbox?: CodexOptions['sandbox'] | AgyOptions['sandbox'];
+            }
+          >;
           let schema: z.ZodType<T>;
           let execution: AttemptPolicy;
           let profile: ResolvedRole;
@@ -2903,7 +2921,7 @@ export async function runWorkflow<
             );
           if (structured && registration.capabilities.structuredOutput === 'none')
             throw new Error(`Harness ${harness} does not support structured output.`);
-          const native = harness === 'claude' || harness === 'codex';
+          const native = harness === 'claude' || harness === 'codex' || harness === 'agy';
           // Top-level option keys of a registered harness; request options are filtered to them.
           const shape =
             registration.options instanceof z.ZodObject
@@ -3019,8 +3037,11 @@ export async function runWorkflow<
                 effort: profileEffort,
                 sources: { ...execution.sources, effort: `profile:${profile.name}` },
               };
-            // Claude effort is semantic only; record where it came from.
-            if (harness === 'claude' && resolvedProfile.options.effort !== undefined)
+            // Claude and Antigravity effort are semantic only; record where they came from.
+            if (
+              (harness === 'claude' || harness === 'agy') &&
+              resolvedProfile.options.effort !== undefined
+            )
               execution = {
                 ...execution,
                 sources: {
@@ -3040,7 +3061,11 @@ export async function runWorkflow<
                 outputSchema: structured ? schemaJson(schema) : null,
               },
               `Step "${id}" agent request`,
-            ) as unknown as HarnessRequestInput<ClaudeOptions & CodexOptions>;
+            ) as unknown as HarnessRequestInput<
+              Omit<ClaudeOptions & CodexOptions & AgyOptions, 'sandbox'> & {
+                readonly sandbox?: CodexOptions['sandbox'] | AgyOptions['sandbox'];
+              }
+            >;
           } catch (cause) {
             throw new Error(`Step ${id}: ${message(cause)}`, { cause });
           }
@@ -3074,8 +3099,8 @@ export async function runWorkflow<
           const identity = agentIdentity(request, schemaJson(identitySchema), registration);
           const resultSchema = identitySchema.extend({ usage: agentUsageSchema });
           const onPermissionDenied =
-            harness === 'claude'
-              ? ((request.options as ClaudeOptions).onPermissionDenied ??
+            harness === 'claude' || harness === 'agy'
+              ? ((request.options as ClaudeOptions | AgyOptions).onPermissionDenied ??
                 profile.onPermissionDenied)
               : profile.onPermissionDenied;
           if (onPermissionDenied === 'fail')
@@ -3829,7 +3854,9 @@ export async function runWorkflow<
             ? context.claude
             : harness === 'codex'
               ? context.codex
-              : (context.agent as (name: string) => AgentClient<AgentOptions>)(harness),
+              : harness === 'agy'
+                ? context.agy
+                : (context.agent as (name: string) => AgentClient<AgentOptions>)(harness),
           entry,
           bindHooks(harness),
         ),
@@ -4119,6 +4146,7 @@ export async function runWorkflow<
         ),
       claude: client<ClaudeOptions>('claude'),
       codex: client<CodexOptions>('codex'),
+      agy: client<AgyOptions>('agy'),
       // The running definition's roster, so an inline child sees its own entries (#579).
       get roster() {
         return readRoster(children.definition.roster) as WorkflowContext['roster'];

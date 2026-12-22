@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type {
   AgentClient,
   AgentOptions,
+  AgyOptions,
   BindExcess,
   BindOptions,
   BoundOptionsOf,
@@ -25,6 +26,7 @@ import type {
 import type { AccessClass } from './profiles-model.js';
 import type { HarnessIsolation } from './agent-isolation.js';
 import type {
+  agyCapabilityKeys,
   claudeCapabilityKeys,
   codexCapabilityKeys,
 } from '../../harnesses/builtins/capability-keys.js';
@@ -186,13 +188,13 @@ export interface HarnessDeclaration {
 /** Value-level registry used by the typed context; no global declaration merging. */
 export type HarnessMap = Readonly<Record<string, HarnessDeclaration>>;
 
-/** Shared native structured-output contract of the two built-in clients. */
+/** Shared native structured-output contract of the built-in clients. */
 export interface NativeHarnessCapabilities extends HarnessCapabilities {
   /** Structured output is provided by the native harness protocol. */
   readonly structuredOutput: 'native';
 }
 
-/** The two implicit clients available in every workflow. */
+/** The implicit clients available in every workflow. */
 // A type alias retains a closed key set while satisfying the registry index constraint.
 // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
 export type BuiltInHarnesses = {
@@ -209,6 +211,13 @@ export type BuiltInHarnesses = {
     CodexOptions,
     NativeHarnessCapabilities,
     typeof codexCapabilityKeys
+  >;
+  /** Antigravity CLI option and response contract. */
+  readonly agy: HarnessDefinition<
+    'agy',
+    AgyOptions,
+    NativeHarnessCapabilities,
+    typeof agyCapabilityKeys
   >;
 };
 
@@ -254,7 +263,7 @@ export type CapabilityKeysOf<D> = D extends {
  * When `TStrict` is exactly `true` (a
  * workflow that sets `strictProfiles` to a literal `true`; omitted infers `false`), the harness's
  * capability keys are forbidden as optional `never` properties, mirroring the runtime check: for
- * Claude and Codex every key except `isolation`, which is narrowed to exclude `'inherit'`; for a
+ * built-in harnesses every key except `isolation`, which is narrowed to exclude `'inherit'`; for a
  * registered harness every literal `capabilityKeys` entry. Forbidding the keys structurally, not only through
  * excess-property checks, also rejects a pre-built options variable and, with
  * `exactOptionalPropertyTypes`, an explicit `undefined`. A literal `false`, or a non-literal
@@ -263,7 +272,7 @@ export type CapabilityKeysOf<D> = D extends {
  */
 export type CallOptions<K extends string, D, TStrict extends boolean> = Extract<
   ([TStrict] extends [true]
-    ? K extends 'claude' | 'codex'
+    ? K extends 'claude' | 'codex' | 'agy'
       ? Omit<OptionsOf<D>, 'profile' | 'prompt' | 'isolation' | CapabilityKeysOf<D>> &
           Readonly<Partial<Record<Exclude<CapabilityKeysOf<D>, 'isolation'>, never>>> & {
             /** Native configuration mode; under strictProfiles roster entries own `'inherit'`. */

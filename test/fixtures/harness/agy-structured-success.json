@@ -1,0 +1,9 @@
+{
+  "provider": "agy",
+  "version": "1.6.1",
+  "code": 0,
+  "signal": null,
+  "structured": true,
+  "stdout": "{\"event\":\"init\",\"init\":{\"conversation_id\":\"00000000-0000-4000-8000-000000000000\",\"model\":\"gemini-4-hydrogen-medium\"}}\n{\"event\":\"result\",\"result\":{\"conversation_id\":\"00000000-0000-4000-8000-000000000000\",\"status\":\"SUCCESS\",\"response\":\"{\\\"answer\\\":\\\"captured answer\\\"}\",\"structured_output\":{\"answer\":\"captured answer\"},\"num_turns\":1,\"usage\":{\"input_tokens\":7,\"output_tokens\":3,\"cache_read_tokens\":0,\"total_tokens\":10}}}\n",
+  "stderr": ""
+}

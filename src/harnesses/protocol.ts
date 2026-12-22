@@ -1,6 +1,6 @@
 import type { ProtocolFailure } from '../harness-kit.js';
 import type { AgentUsage, ErrorKind, HarnessResponse } from '../harness-kit.js';
-import { claudeUsage, codexUsage } from './usage.js';
+import { agyUsage, claudeUsage, codexUsage } from './usage.js';
 
 /** Protocol classification, evaluated independently of the process exit code. */
 export type ProtocolOutcome =
@@ -347,6 +347,172 @@ export function parseCodex(stdout: string, requested: string | null = null): Pro
     const state = new CodexProtocol(requested);
     for (const line of stdout.split(/\r?\n/u).filter((line) => line.trim()))
       state.feed(parse(line, 'Codex'));
+    return state.finish();
+  });
+}
+
+const agyInvalidModel =
+  /^(?:invalid model selection|unknown model|model not found|invalid model)\b|\binvalid model selection\b|\bmodel_not_found\b/iu;
+const agyRateLimit = /\brate limit\b|\bresource_exhausted\b|\bquota exceeded\b|\bhttp 429\b/iu;
+const agyAuthError =
+  /\bunauthenticated\b|\bauthentication\b|\bnot logged in\b|\blogin required\b|\bhttp 401\b/iu;
+const agyPermissionError = /\bpermission denied\b|\baccess denied\b|\bdenied by policy\b/iu;
+const agyOverloaded = /\boverloaded\b|\bservice unavailable\b|\bhttp 503\b|\bhttp 502\b/iu;
+
+function agyErrorKind(status: string | null, error: ApiError): ErrorKind | undefined {
+  if (status === 'CANCELED' || status === 'INTERRUPTED') return 'cancelled';
+  if (status === 'INVALID' || agyInvalidModel.test(error.reason)) return 'invalid-request';
+  if (error.type === 'invalid_request_error' || error.code === 'model_not_found')
+    return 'invalid-request';
+  if (agyRateLimit.test(error.reason)) return 'rate-limit';
+  if (agyAuthError.test(error.reason)) return 'authentication';
+  if (agyOverloaded.test(error.reason)) return 'overloaded';
+  if (agyPermissionError.test(error.reason)) return 'permission';
+  return undefined;
+}
+
+/** Whether a step_update tool_info.error reports a denied tool permission. @internal */
+export function isAgyPermissionDenial(error: Record<string, unknown> | undefined): boolean {
+  if (error === undefined) return false;
+  const type = string(error['type']) ?? '';
+  const text = string(error['message']) ?? '';
+  return (
+    /permission|denied|blocked/iu.test(type) ||
+    /\bpermission denied\b|\bdenied by (?:policy|settings|permission|user)\b|\brequires? approval\b/iu.test(
+      text,
+    )
+  );
+}
+
+/** Incremental Antigravity CLI (`--output-format stream-json`) protocol state. @internal */
+export class AgyProtocol {
+  readonly #structured: boolean;
+  readonly #requested: string | null;
+  #outcome: ProtocolOutcome | undefined;
+  #sessionId: string | null = null;
+  #effectiveModel: string | null = null;
+  #usage: AgentUsage | null = null;
+  #text: string | null = null;
+  #permissionDenials = 0;
+
+  public constructor(structured: boolean, requested: string | null = null) {
+    this.#structured = structured;
+    this.#requested = requested;
+  }
+  public get sessionId(): string | null {
+    return this.#sessionId;
+  }
+  public get usage(): AgentUsage | null {
+    return this.#usage;
+  }
+  public get text(): string | null {
+    return this.#outcome?.kind === 'success' ? this.#outcome.response.text : this.#text;
+  }
+  public get retainedBytes(): number {
+    return Buffer.byteLength(
+      JSON.stringify({
+        outcome: this.#outcome,
+        sessionId: this.#sessionId,
+        effectiveModel: this.#effectiveModel,
+        usage: this.#usage,
+        text: this.#text,
+        permissionDenials: this.#permissionDenials,
+      }),
+    );
+  }
+
+  public feed(data: Record<string, unknown>): void {
+    const event = data['event'];
+    if (typeof event !== 'string') throw new Error('Antigravity event is missing its event type.');
+    const topConversation = string(data['conversation_id']);
+    if (topConversation !== null) this.#sessionId ??= topConversation;
+    if (event === 'init') {
+      const init = record(data['init']);
+      this.#sessionId ??= string(init?.['conversation_id']);
+      this.#effectiveModel ??= string(init?.['model']);
+      return;
+    }
+    if (event === 'step_update') {
+      const update = record(data['step_update']);
+      this.#sessionId ??= string(update?.['conversation_id']);
+      if (update?.['step_type'] === 'tool' && update['state'] === 'DONE') {
+        const toolError = record(record(update['tool_info'])?.['error']);
+        if (isAgyPermissionDenial(toolError)) this.#permissionDenials++;
+      }
+      return;
+    }
+    if (event !== 'result') return;
+    const res = record(data['result']) ?? data;
+    this.#sessionId ??= string(res['conversation_id']);
+    this.#usage = agyUsage(res['usage'], this.#requested, this.#effectiveModel);
+    const status = string(res['status']);
+    const turns = number(res['num_turns']);
+    const metadata = {
+      ...(turns === null ? {} : { turns }),
+      ...(this.#permissionDenials > 0 ? { permissionDenials: this.#permissionDenials } : {}),
+      sessionId: this.#sessionId,
+      usage: this.#usage,
+    };
+    if (status !== 'SUCCESS') {
+      const error = apiError(res['error'] ?? res['response'] ?? 'agent failure');
+      const kind = agyErrorKind(status, error);
+      this.#text = string(res['response']);
+      this.#outcome = {
+        kind: 'failure',
+        failure: {
+          ...metadata,
+          reason: error.reason,
+          subtype: status,
+          terminalReason: status,
+          apiStatus: error.status,
+          apiCode: error.code,
+          ...(kind === undefined ? {} : { kind }),
+        },
+      };
+      return;
+    }
+    this.#outcome = classify(() => {
+      let text: string;
+      if (this.#structured) {
+        if (!Object.hasOwn(res, 'structured_output'))
+          throw new Error('Antigravity did not return structured_output for the requested schema.');
+        text = JSON.stringify(res['structured_output']);
+      } else {
+        if (typeof res['response'] !== 'string')
+          throw new Error('Antigravity result is missing final response text.');
+        text = res['response'];
+      }
+      return { kind: 'success', response: { text, ...metadata } };
+    });
+    this.#text = this.#outcome.kind === 'success' ? null : string(res['response']);
+  }
+
+  /** The terminal outcome. */
+  public finish(): ProtocolOutcome {
+    return (
+      this.#outcome ?? {
+        kind: 'unparseable',
+        reason: 'Antigravity did not return a terminal result.',
+      }
+    );
+  }
+}
+
+/** Classify buffered Antigravity NDJSON or single JSON result through AgyProtocol. */
+export function parseAgy(
+  stdout: string,
+  structured: boolean,
+  requested: string | null = null,
+): ProtocolOutcome {
+  return classify(() => {
+    const state = new AgyProtocol(structured, requested);
+    for (const line of stdout.split(/\r?\n/u).filter((line) => line.trim())) {
+      const parsed = parse(line, 'Antigravity');
+      // Support flat --output-format json objects as well as stream-json envelopes.
+      if (parsed['event'] === undefined && typeof parsed['status'] === 'string')
+        state.feed({ event: 'result', result: parsed });
+      else state.feed(parsed);
+    }
     return state.finish();
   });
 }

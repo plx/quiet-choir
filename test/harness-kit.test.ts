@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineWorkflow, readRun, runWorkflow, type AgentProgress } from '../src/index.js';
-import { ClaudeAdapter, CodexAdapter } from '../src/harnesses/builtins/adapters.js';
+import { AgyAdapter, ClaudeAdapter, CodexAdapter } from '../src/harnesses/builtins/adapters.js';
 import {
   assertHarnessConformance,
   childEnvironment,
@@ -24,7 +24,7 @@ import {
   type HarnessInvocation,
 } from '../src/harness-kit.js';
 
-type Builtin = 'claude' | 'codex';
+type Builtin = 'claude' | 'codex' | 'agy';
 type ConformanceOptions = Parameters<typeof assertHarnessConformance>[0];
 const conformance = {
   text: 'hello',
@@ -73,6 +73,51 @@ function builtinEvents(harness: Builtin, scenario: HarnessConformanceCase): unkn
             session_id: 'fake-session',
           },
     ];
+  if (harness === 'agy')
+    return [
+      {
+        event: 'init',
+        init: { conversation_id: 'fake-conversation', model: 'fake-model' },
+      },
+      ...(burst
+        ? ['read_file', 'grep_search', 'write_file'].map((toolName, stepIndex) => ({
+            event: 'step_update',
+            step_update: {
+              step_index: stepIndex,
+              step_type: 'tool',
+              state: 'DONE',
+              tool_info: { tool_name: toolName, args: { path: 'a.ts' } },
+            },
+          }))
+        : []),
+      scenario === 'rate-limit'
+        ? {
+            event: 'result',
+            result: {
+              conversation_id: 'fake-conversation',
+              status: 'ERROR',
+              error: 'RESOURCE_EXHAUSTED: quota exceeded (HTTP 429)',
+            },
+          }
+        : failure
+          ? {
+              event: 'result',
+              result: {
+                conversation_id: 'fake-conversation',
+                status: 'ERROR',
+                error: 'fake native failure',
+              },
+            }
+          : {
+              event: 'result',
+              result: {
+                conversation_id: 'fake-conversation',
+                status: 'SUCCESS',
+                response: text,
+                ...(scenario === 'structured' ? { structured_output: { ok: true } } : {}),
+              },
+            },
+    ];
   return [
     { type: 'thread.started', thread_id: 'fake-thread' },
     ...(burst
@@ -108,7 +153,9 @@ function builtinFixture(
   makeAdapter: (binary: string) => HarnessAdapter = (binary) =>
     harness === 'claude'
       ? new ClaudeAdapter({ binary, killGraceMs: 25 })
-      : new CodexAdapter({ binary, killGraceMs: 25 }),
+      : harness === 'codex'
+        ? new CodexAdapter({ binary, killGraceMs: 25 })
+        : new AgyAdapter({ binary, killGraceMs: 25 }),
 ): ConformanceOptions['fixture'] {
   return async (scenario, probe) => {
     const hang = scenario === 'abort' || scenario === 'timeout';
@@ -171,7 +218,7 @@ const builtinSuiteTimeoutMs = 7_000;
 // three take 1.3-2.7 s ('leaks CLAUDECODE' is the slowest)
 const negativeSuiteTimeoutMs = 12_000;
 
-for (const harness of ['claude', 'codex'] as const)
+for (const harness of ['claude', 'codex', 'agy'] as const)
   it(
     `${harness} passes the public adapter conformance suite with fake binaries`,
     async () => {

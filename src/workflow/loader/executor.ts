@@ -1104,7 +1104,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         events.open();
       }
       const adapters = plan.dryRun ? {} : selectedAdapters(selection, harness);
-      const declaredNames = new Set<string>(['claude', 'codex']);
+      const declaredNames = new Set<string>(['claude', 'codex', 'agy']);
       const declaredDecisions = new Set<string>();
       const pendingDeclarations = [definition as unknown as WorkflowDeclaration];
       const visitedDeclarations = new Set<object>();

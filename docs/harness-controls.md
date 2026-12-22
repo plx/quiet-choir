@@ -1,19 +1,21 @@
 # Harness controls and contract checks
 
-Both providers take one `effort` field. Claude accepts `'low' | 'medium' | 'high' | 'xhigh' | 'max'`
-and maps it to `--effort`; Codex also accepts `'none'` and `'minimal'` and sends it as
-`model_reasoning_effort`. A raw call's `effort` replaces one inherited from `defaults`; a roster
-entry's `effort` is fixed, so a variant needs its own entry. Omission uses native defaults under the
-selected configuration mode. Accepted enum values do not guarantee support for every model. Each
-attempt records `requested.model` and `requested.effort`, using `"inherited"` for omissions.
+All three built-in providers take one `effort` field. Claude and Antigravity (`agy`) accept
+`'low' | 'medium' | 'high' | 'xhigh' | 'max'` and map it to `--effort`; Codex also accepts `'none'`
+and `'minimal'` and sends it as `model_reasoning_effort`. A raw call's `effort` replaces one
+inherited from `defaults`; a roster entry's `effort` is fixed, so a variant needs its own entry.
+Omission uses native defaults under the selected configuration mode. Accepted enum values do not
+guarantee support for every model. Each attempt records `requested.model` and `requested.effort`,
+using `"inherited"` for omissions.
 
 ## Typed controls
 
-| Provider | Controls                                                                                                                                                                                                                       |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Both     | `isolation`, `worktree`, `effort`, `addDirs`, `extraArgs`, `env`, alongside existing prompt/model/cwd/deadline                                                                                                                 |
-| Claude   | `disallowedTools`, `permissionMode` (`dontAsk`, `acceptEdits`, `plan`), `systemPrompt`, `appendSystemPrompt`, `agent`, `agents`, `mcpServers`, `strictMcpConfig`, `settings`, `plugins`, `fallbackModel`, `onPermissionDenied` |
-| Codex    | `networkAccess`, `harnessProfile`, `config`, `images`, `instructions`                                                                                                                                                          |
+| Provider    | Controls                                                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| All three   | `isolation`, `worktree`, `effort`, `addDirs`, `extraArgs`, `env`, alongside existing prompt/model/cwd/deadline                                                                                                                 |
+| Claude      | `disallowedTools`, `permissionMode` (`dontAsk`, `acceptEdits`, `plan`), `systemPrompt`, `appendSystemPrompt`, `agent`, `agents`, `mcpServers`, `strictMcpConfig`, `settings`, `plugins`, `fallbackModel`, `onPermissionDenied` |
+| Codex       | `networkAccess`, `harnessProfile`, `config`, `images`, `instructions`                                                                                                                                                          |
+| Antigravity | `mode` (`default`, `accept-edits`, `auto`, `plan`), `toolPermission` (`strict`, `request-review`, `proceed-in-sandbox`), `sandbox`, `permissions` (`allow`, `ask`, `deny`), `agent`, `settings`, `onPermissionDenied`          |
 
 `harnessProfile` selects Codex's native configuration profile (`--profile`). Native profile names
 contain letters, numbers, underscores or hyphens and start with a letter or number. `networkAccess`
@@ -165,12 +167,15 @@ unknown and nothing warns. See
 ```sh
 quiet-choir configuration doctor --json
 quiet-choir configuration doctor --harness codex --codex-home /path/to/.codex --codex-profile review
+quiet-choir configuration doctor --harness agy
 ```
 
 The exported `probeHarnessContracts(options)` runs the same checks for CI. It returns five checks
 per requested provider: tested version, exact adapter argv, hidden/plumbing flags, enum drift and
-inherited defaults. `testedHarnessVersions` is the contract-tested range, currently Claude 2.1.283
-and Codex 0.157.1..0.160.0 (minimum and maximum are inclusive and may differ).
+inherited defaults. `testedHarnessVersions` is the contract-tested range, currently Claude 2.1.283,
+Codex 0.157.1..0.160.0 and Antigravity (`agy`) 1.6.0..1.6.1 (minimum and maximum are inclusive and
+may differ; the Antigravity range is a documentation-derived baseline pending live verification on a
+host with `agy` installed).
 
 The version check grades what `--version` reports. Inside the range is `PASS`. Outside it but on the
 same major.minor as a bound (an untested patch such as 2.1.285) is `WARN`. Another major.minor, an
@@ -179,22 +184,23 @@ unparseable or prerelease/build-suffixed version, a nonzero exit and process or 
 version check and the Codex enums check (below) can warn. See
 [ADR 0040](decisions/0040-grade-harness-versions-against-a-tested-range.md).
 
-Exact-argv probes use a nonexistent Claude model (404, zero cost), or for Codex both a fresh
-nonexistent model (`quiet-choir-nonexistent-<uuid>`) and an invalid effort. Codex passes when the
-server rejects either one first: a 400 with the supported effort list, or a 400 or 404 naming the
-exact sentinel model with not-found wording (the API error code `model_not_found`, or
-`does not exist` in the message). After a model rejection the effort list is unavailable, so the
-Codex enums check reports `WARN` (enum drift unverified; nothing was spent) and `--strict` fails it.
-The Codex probe passes `features.plugins=false`: otherwise `codex exec` starts a background
-curated-plugin git sync (contacting github.com) that outlives the leader in its process group and
-would be reaped with a process warning, which fails the check. Other process warnings still fail it.
-The probes exercise all applicable typed flags through the production argument builder, with
-representative permission/effort choices. Codex's probe layers an empty native profile over
-temporary private copies of user config/auth files, sends the sentinel through the adapter's
-`--model` option (the doctor fails closed if the argv does not carry it), and removes those copies
-afterward. It does not modify user profile files. The inherited-defaults check reads selected native
-or legacy profile defaults separately. Project/managed layers can still change actual defaults; this
-inspection is not an effective-config resolver.
+Exact-argv probes use a nonexistent Claude model (404, zero cost), a nonexistent Antigravity
+sentinel model (`quiet-choir-nonexistent-<uuid>`) through `agy`'s production `stream-json`
+arguments, or for Codex both a fresh nonexistent model (`quiet-choir-nonexistent-<uuid>`) and an
+invalid effort. Codex passes when the server rejects either one first: a 400 with the supported
+effort list, or a 400 or 404 naming the exact sentinel model with not-found wording (the API error
+code `model_not_found`, or `does not exist` in the message). After a model rejection the effort list
+is unavailable, so the Codex enums check reports `WARN` (enum drift unverified; nothing was spent)
+and `--strict` fails it. The Codex probe passes `features.plugins=false`: otherwise `codex exec`
+starts a background curated-plugin git sync (contacting github.com) that outlives the leader in its
+process group and would be reaped with a process warning, which fails the check. Other process
+warnings still fail it. The probes exercise all applicable typed flags through the production
+argument builder, with representative permission/effort choices. Codex's probe layers an empty
+native profile over temporary private copies of user config/auth files, sends the sentinel through
+the adapter's `--model` option (the doctor fails closed if the argv does not carry it), and removes
+those copies afterward. It does not modify user profile files. The inherited-defaults check reads
+selected native or legacy profile defaults separately. Project/managed layers can still change
+actual defaults; this inspection is not an effective-config resolver.
 
 The exact-argv probe runs whenever the binary answered `--version`, whatever the version grade, and
 is reported independently of it. Authentication, transport, unknown flags, any stderr warning,
@@ -208,7 +214,8 @@ and the next step, or the unverified Codex effort values; or `blocked: ...`. `--
 warning) to the report, and `ok` is `verdict !== 'blocked'`. The exit code is 1 only when the
 verdict is `blocked`, so a warning exits 0. `--strict` (`DoctorOptions.strict`) turns an untested
 patch version or unverified Codex effort values into a failure, so scripts that want every fact
-verified exit 1. Executable overrides are available as `--claude-binary` and `--codex-binary`.
+verified exit 1. Executable overrides are available as `--claude-binary`, `--codex-binary` and
+`--agy-binary`.
 
 Probing an untested CLI carries a small residual risk. The Claude probe caps spend with
 `maxBudgetUsd: 0.01` and a nonexistent model. Codex has no per-request cost cap (codex-cli 0.160.0

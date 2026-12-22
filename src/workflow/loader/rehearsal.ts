@@ -278,7 +278,9 @@ export class RehearsalHarness extends FixtureHarness {
     for (const match of stubPatterns) policyOverrideSchema.parse({ match });
   }
   public policyDefaults(harness: HarnessRequest['harness']): ExecutionPolicy {
-    return harness === 'claude' || harness === 'codex' ? this.cli.policyDefaults(harness) : {};
+    return harness === 'claude' || harness === 'codex' || harness === 'agy'
+      ? this.cli.policyDefaults(harness)
+      : {};
   }
   public override async invoke(
     request: HarnessRequest,
@@ -305,7 +307,11 @@ export class RehearsalHarness extends FixtureHarness {
     };
     this.calls.push(call);
     try {
-      if (request.harness !== 'claude' && request.harness !== 'codex') {
+      if (
+        request.harness !== 'claude' &&
+        request.harness !== 'codex' &&
+        request.harness !== 'agy'
+      ) {
         call.wouldPay = true;
         call.limits = invocation.policy ?? {};
         this.warnings.add(`Harness ${request.harness} is synthesized without a native argv plan.`);

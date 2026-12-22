@@ -18,6 +18,13 @@ export const testedHarnessVersions = {
     /** Newest verified version. */
     maximum: '0.160.0',
   },
+  /** Documented Antigravity CLI (`agy`) baseline; confirm with live `npm run test:contract`. */
+  agy: {
+    /** Oldest supported documented version. */
+    minimum: '1.6.0',
+    /** Newest supported documented version. */
+    maximum: '1.6.1',
+  },
 } as const;
 
 /** Verdict for one observed harness version: inside the range, untested patch, or untrusted. */

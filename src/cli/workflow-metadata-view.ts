@@ -59,7 +59,7 @@ export type CompactWorkflowMetadataView = Omit<
   readonly entrypoint?: string | null;
 };
 
-const ENVIRONMENT_HARNESSES = ['claude', 'codex'] as const;
+const ENVIRONMENT_HARNESSES = ['claude', 'codex', 'agy'] as const;
 
 /**
  * Print-time view of a capability manifest that states each fact once. Removes `defaults` (the
@@ -78,9 +78,12 @@ export function compactCapabilityManifest(manifest: CapabilityManifest): Compact
       const { environment, ...others } = profile;
       if (environment === undefined) return [name, others];
       const differing = Object.fromEntries(
-        ENVIRONMENT_HARNESSES.filter(
-          (harness) => digest(environment[harness]) !== digest(baseline[harness]),
-        ).map((harness) => [harness, environment[harness]]),
+        ENVIRONMENT_HARNESSES.filter((harness) => {
+          const current = environment[harness];
+          const base = baseline[harness];
+          if (current === undefined) return false;
+          return base === undefined || digest(current) !== digest(base);
+        }).map((harness) => [harness, environment[harness]]),
       ) as Partial<EnvironmentPair>;
       return [
         name,

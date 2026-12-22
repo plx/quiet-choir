@@ -1,8 +1,8 @@
 /**
- * Complete roster entries for recurring roles: each spreads a capability (`std.claude` or
- * `std.codex`), a model tier (`std.tiers`) and a persona (`std.personas`), in that order, so it is
- * a valid `defineRoster` entry on its own. This is a plain frozen map, not a roster, so a workflow
- * picks the roles it calls and overrides any key by spreading after it.
+ * Complete roster entries for recurring roles: each spreads a capability (`std.claude`,
+ * `std.codex` or `std.agy`), a model tier (`std.tiers`) and a persona (`std.personas`), in that
+ * order, so it is a valid `defineRoster` entry on its own. This is a plain frozen map, not a
+ * roster, so a workflow picks the roles it calls and overrides any key by spreading after it.
  *
  * ```ts
  * import * as std from 'quiet-choir/std';
@@ -39,15 +39,19 @@
  * | `CodexReviewer` | `codex.ReadOnly`, high effort                               | `read`  |
  * | `CodexEditor`   | `codex.Edit`                                                | `write` |
  * | `CodexMechanic` | `codex.Edit`, high effort                                   | `write` |
+ * | `AgyReader`     | `agy.ReadOnly`                                              | `read`  |
+ * | `AgyReviewer`   | `agy.ReadOnly`, high effort                                 | `read`  |
+ * | `AgyEditor`     | `agy.Edit`                                                  | `write` |
+ * | `AgyMechanic`   | `agy.Edit`, high effort                                     | `write` |
  *
  * The limits are the capability's (`std.limits.Standard` for read-only roles, `Extended` for
  * editing ones); spread a larger `std.limits` fragment for long tasks. No role has a shell, since
  * its allowlist is project-specific: {@link withShell} gives a Claude role one built from
  * `std.bash` rules, keeping its tier and persona, and {@link tester} and {@link fixer} are the
- * common shell roles; or build one by hand with `std.claude.shell` or `std.claude.editShell`, then
- * spread a tier and a persona as in the example. Codex roles carry no persona,
- * because Codex has no standing system prompt: prepend a persona's `appendSystemPrompt` to the
- * prompt instead.
+ * common shell roles; or build one by hand with `std.claude.shell` / `std.claude.editShell` (for
+ * Claude) or `std.agy.shell` / `std.agy.editShell` (for Antigravity). Codex and Antigravity roles
+ * carry no persona, because neither harness has a standing system prompt option: prepend a
+ * persona's `appendSystemPrompt` to the prompt instead.
  *
  * ```ts
  * export const roster = defineRoster({
@@ -72,6 +76,7 @@
  *
  * @module
  */
+import * as agy from './agy.js';
 import { noPush } from './bash.js';
 import * as claude from './claude.js';
 import * as codex from './codex.js';
@@ -235,6 +240,40 @@ export const CodexMechanic: typeof codex.Edit & {
   ...codex.Edit,
   effort: 'high',
   description: 'Implements changes in a workspace-write Codex sandbox at high effort.',
+});
+
+/** `std.agy.ReadOnly` under a role name: a read-only Antigravity agent. */
+export const AgyReader: typeof agy.ReadOnly = Object.freeze({ ...agy.ReadOnly });
+
+/**
+ * An Antigravity reviewer: read-only file access at high effort. Antigravity has no standing system
+ * prompt option; prepend `std.personas.Reviewer.appendSystemPrompt` to the prompt for the
+ * reviewer's stance.
+ */
+export const AgyReviewer: typeof agy.ReadOnly & {
+  /** Antigravity reasoning effort. */
+  readonly effort: 'high';
+} = Object.freeze({
+  ...agy.ReadOnly,
+  effort: 'high',
+  description: 'Reviews through a read-only Antigravity session at high effort; never edits.',
+});
+
+/** `std.agy.Edit` under a role name: an editing Antigravity agent with commands and URLs denied. */
+export const AgyEditor: typeof agy.Edit = Object.freeze({ ...agy.Edit });
+
+/**
+ * An Antigravity implementer: file edits auto-accepted at high effort, with commands and URLs
+ * denied. Prepend `std.personas.Implementer.appendSystemPrompt` to the prompt for the implementer's
+ * stance.
+ */
+export const AgyMechanic: typeof agy.Edit & {
+  /** Antigravity reasoning effort. */
+  readonly effort: 'high';
+} = Object.freeze({
+  ...agy.Edit,
+  effort: 'high',
+  description: 'Implements changes in an Antigravity session at high effort.',
 });
 
 // ---------------------------------------------------------------------------------------------

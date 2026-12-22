@@ -1,9 +1,10 @@
 # quiet-choir
 
-Write agent workflows in TypeScript. Call Claude Code and Codex through dedicated typed APIs, use
-ordinary loops and branches, and resume from local checkpoints after a failure.
+Write agent workflows in TypeScript. Call Claude Code, Codex, and Antigravity (`agy`) through
+dedicated typed APIs, use ordinary loops and branches, and resume from local checkpoints after a
+failure.
 
-**Status: serious prototype spike, version 0.0.0, private package.** The CLI, runtime, and both
+**Status: serious prototype spike, version 0.0.0, private package.** The CLI, runtime, and built-in
 harness adapters work. This is a local execution engine with at-least-once effects, not a production
 service.
 
@@ -127,11 +128,11 @@ npm run cli -- workflow execute examples/duet.workflow.ts \
   --run-id duet --state-dir "$qc_duet_state_dir" --input '{"topic":"durable agent workflows"}'
 ```
 
-Install and sign in to `claude` and `codex` separately. The adapters invoke the installed CLIs and
-retain native authentication; restricted configuration loading is the default. No separate provider
-API key is required. See [harness isolation](docs/harness-isolation.md). The source examples import
-`../src/index.js` so they work directly in this private repository. An installed consumer imports
-`quiet-choir` as above.
+Install and sign in to `claude`, `codex`, or `agy` separately. The adapters invoke the installed
+CLIs and retain native authentication; restricted configuration loading is the default. No separate
+provider API key is required. See [harness isolation](docs/harness-isolation.md). The source
+examples import `../src/index.js` so they work directly in this private repository. An installed
+consumer imports `quiet-choir` as above.
 
 Several related workflows can share contracts, a roster and prompts as one package: a
 `<name>.quiet-choir` directory whose `package.ts` default-exports
@@ -144,10 +145,11 @@ runs its entry, `--workflow <name>` another declared workflow, and `validate`, `
 | API                                                                            | Behavior                                                                      |
 | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
 | `ctx.claude.value(id, { schema?, ...options })`                                | Schema-inferred output, or plain text without a schema                        |
-| `ctx.codex.value`                                                              | Equivalent Codex direct-output API                                            |
+| `ctx.codex.value` / `ctx.agy.value`                                            | Equivalent Codex and Antigravity (`agy`) direct-output APIs                   |
 | `ctx.claude.text(id, options)`                                                 | Durable Claude text result                                                    |
 | `ctx.claude.object(id, { schema, ...options })`                                | Durable, validated Claude structured result                                   |
 | `ctx.codex.text` / `ctx.codex.object`                                          | Equivalent Codex APIs with Codex-specific options                             |
+| `ctx.agy.text` / `ctx.agy.object`                                              | Equivalent Antigravity (`agy`) APIs with Antigravity-specific options         |
 | `ctx.step(id, { input, schema, run, retry? })`                                 | Checkpoint a local effect; explicit dependencies detect replay drift          |
 | `ctx.map(id, items, { concurrency, key?, onError?, cancelSiblings? }, mapper)` | Bounded fan-out; each item prefixes explicit leaf IDs with its map ID and key |
 | `ctx.ask(id, { prompt, schema, ... })`                                         | Durable external answer; suspends after active work drains                    |

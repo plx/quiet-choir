@@ -1071,7 +1071,7 @@ class DurabilityLinter {
 
   /**
    * The space an effect call's context receiver resolves to, through `.exec`, `.exec.json`,
-   * `.claude`, `.codex` and `.agent(x)`.
+   * `.claude`, `.codex`, `.agy` and `.agent(x)`.
    */
   #receiverSpace(node: ts.CallExpression, info: CallInfo, state: State): Space | undefined {
     const callee = skipParentheses(node.expression);
@@ -1089,7 +1089,9 @@ class DurabilityLinter {
     } else if (info.owner === 'AgentClient' || info.owner === 'RegisteredAgentClient') {
       if (
         ts.isPropertyAccessExpression(receiver) &&
-        (receiver.name.text === 'claude' || receiver.name.text === 'codex')
+        (receiver.name.text === 'claude' ||
+          receiver.name.text === 'codex' ||
+          receiver.name.text === 'agy')
       )
         receiver = skipParentheses(receiver.expression);
       else if (

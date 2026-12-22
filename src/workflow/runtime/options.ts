@@ -2,13 +2,16 @@ import {
   commonControlFields,
   claudeControlFields,
   codexControlFields,
+  agyControlFields,
   validateExtraArgs,
   validateConfig,
   instructionConfig,
   validateClaudeSettings,
+  validateAgySettings,
+  validateAgyPermissions,
   rejectBypass,
 } from './agent-controls.js';
-import type { ClaudeOptions, CodexOptions } from './model.js';
+import type { AgyOptions, ClaudeOptions, CodexOptions } from './model.js';
 import { z } from 'zod';
 
 import { retryPolicySchema } from './policy.js';
@@ -48,20 +51,31 @@ export const codexOptionsSchema: z.ZodType = z.strictObject({
   structuredOutput: z.enum(['strict', 'compat']).optional(),
 });
 
+/** Validate explicit Antigravity options without supplying CliHarness defaults. */
+export const agyOptionsSchema: z.ZodType = z.strictObject({
+  ...shared,
+  ...agyControlFields,
+});
+
 /**
- * Validate built-in Claude or Codex options with the same rules the runtime applies before a
- * checkpoint is created. Throws a descriptive error (redacting environment values) when invalid.
- * Pass `resolved: false` for authored options that profile defaults have not been merged into yet.
+ * Validate built-in Claude, Codex, or Antigravity options with the same rules the runtime applies
+ * before a checkpoint is created. Throws a descriptive error (redacting environment values) when
+ * invalid. Pass `resolved: false` for authored options that profile defaults have not been merged
+ * into yet.
  */
 export function validateAgentOptions(
-  harness: 'claude' | 'codex',
+  harness: 'claude' | 'codex' | 'agy',
   options: unknown,
   resolved = true,
 ): void {
   rejectRenamedEffort(`Invalid ${harness} options`, options);
-  const result = (harness === 'claude' ? claudeOptionsSchema : codexOptionsSchema).safeParse(
-    options,
-  );
+  const schema =
+    harness === 'claude'
+      ? claudeOptionsSchema
+      : harness === 'codex'
+        ? codexOptionsSchema
+        : agyOptionsSchema;
+  const result = schema.safeParse(options);
   if (!result.success) {
     const details = result.error.issues.map((issue) => {
       const path = issue.path.map(String).join('.') || 'options';
@@ -80,46 +94,50 @@ export function validateAgentOptions(
     });
     throw new Error(`Invalid ${harness} options: ${details.join('; ')}`);
   }
-  const controls = options as ClaudeOptions & CodexOptions;
+  const controls = options as ClaudeOptions | CodexOptions | AgyOptions;
   environmentEdits(controls.env);
   const isolation = resolveIsolation(controls).isolation;
   validateExtraArgs(harness, controls.extraArgs ?? []);
   if (harness === 'codex') {
+    const codex = options as CodexOptions;
     if (
-      controls.networkAccess !== undefined &&
-      controls.sandbox !== 'workspace-write' &&
-      (resolved || controls.sandbox !== undefined)
+      codex.networkAccess !== undefined &&
+      codex.sandbox !== 'workspace-write' &&
+      (resolved || codex.sandbox !== undefined)
     )
       throw new Error('networkAccess requires sandbox workspace-write.');
     if (
-      (resolved || controls.isolation === 'restricted') &&
+      (resolved || codex.isolation === 'restricted') &&
       isolation === 'restricted' &&
-      controls.harnessProfile !== undefined
+      codex.harnessProfile !== undefined
     )
       throw new Error(
         'harnessProfile selects a Codex user-config profile, which restricted isolation skips; select inherit or use config.',
       );
     // inherit loads config.toml, which can carry its own instructions; a private home drops it.
-    if (controls.instructions === 'none' && isolation === 'inherit')
+    if (codex.instructions === 'none' && isolation === 'inherit')
       throw new Error(
         "instructions 'none' requires restricted isolation; inherit loads CODEX_HOME configuration.",
       );
-    validateConfig(
-      controls.config ?? {},
-      controls.instructions === 'none' ? instructionConfig : {},
-    );
-  } else {
+    validateConfig(codex.config ?? {}, codex.instructions === 'none' ? instructionConfig : {});
+  } else if (harness === 'claude') {
+    const claude = options as ClaudeOptions;
     if (
-      (resolved || controls.isolation === 'restricted') &&
+      (resolved || claude.isolation === 'restricted') &&
       isolation === 'restricted' &&
-      controls.strictMcpConfig === false
+      claude.strictMcpConfig === false
     )
       throw new Error(
         'restricted isolation requires strictMcpConfig; select inherit to load other MCP sources.',
       );
-    validateClaudeSettings(controls.settings ?? {});
-    rejectBypass(controls.agents ?? {});
-    rejectBypass(controls.settings ?? {});
+    validateClaudeSettings(claude.settings ?? {});
+    rejectBypass(claude.agents ?? {});
+    rejectBypass(claude.settings ?? {});
+  } else {
+    const agy = options as AgyOptions;
+    if (agy.permissions !== undefined) validateAgyPermissions(agy.permissions);
+    validateAgySettings(agy.settings ?? {});
+    rejectBypass(agy.settings ?? {});
   }
 }
 

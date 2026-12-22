@@ -119,8 +119,33 @@ export function codexItemHeader(
   return { event: match[1] ?? '', id, type: match[3] ?? '' };
 }
 
+const agyStepHeaderPattern = /^\s*\{\s*"event"\s*:\s*"step_update"\s*[,}]/u;
+const agyStepTypePattern = /"step_type"\s*:\s*"(user_input|agent_response|tool|checkpoint)"/u;
+const agyStepIndexPattern = /"step_index"\s*:\s*(\d+)/u;
+const agyStepStatePattern = /"state"\s*:\s*"(ACTIVE|DONE)"/u;
+
+/** Recognized fields of an oversized Antigravity `step_update` line from its bounded prefix. @internal */
+export function agyStepHeader(prefix: string):
+  | {
+      readonly stepType: string | undefined;
+      readonly stepIndex: number | undefined;
+      readonly state: string | undefined;
+    }
+  | undefined {
+  if (!agyStepHeaderPattern.test(prefix)) return undefined;
+  const stepType = agyStepTypePattern.exec(prefix)?.[1];
+  const rawIndex = agyStepIndexPattern.exec(prefix)?.[1];
+  const stepIndex = rawIndex === undefined ? undefined : Number(rawIndex);
+  const state = agyStepStatePattern.exec(prefix)?.[1];
+  return {
+    stepType,
+    stepIndex: stepIndex !== undefined && Number.isSafeInteger(stepIndex) ? stepIndex : undefined,
+    state,
+  };
+}
+
 /** Only recognize the native outer header, never type-like text inside command output. @internal */
-export function irrelevantLine(harness: 'claude' | 'codex', prefix: string): boolean {
+export function irrelevantLine(harness: 'claude' | 'codex' | 'agy', prefix: string): boolean {
   if (harness === 'claude')
     return (
       /^\s*\{\s*"type"\s*:\s*"(?:assistant|user)"\s*[,}]/u.test(prefix) ||
@@ -128,5 +153,6 @@ export function irrelevantLine(harness: 'claude' | 'codex', prefix: string): boo
         prefix,
       )
     );
+  if (harness === 'agy') return agyStepHeaderPattern.test(prefix);
   return codexHeader.test(prefix);
 }

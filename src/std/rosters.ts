@@ -25,7 +25,7 @@
  * A `defineRoster` result cannot be spread into another roster, so neither can be extended. To
  * add or change an entry, build a roster from `std.roles` instead. Under `requireGrants`, every
  * `write` or `exec` entry needs a grant before the body runs, even when the body never calls it:
- * {@link readers} needs none, while {@link standard} needs grants for its five editing roles.
+ * {@link readers} needs none, while {@link standard} needs grants for its seven editing roles.
  *
  * @module
  */
@@ -46,12 +46,15 @@ export type ReaderRole =
   | 'Planner'
   | 'Scribe'
   | 'CodexReader'
-  | 'CodexReviewer';
+  | 'CodexReviewer'
+  | 'AgyReader'
+  | 'AgyReviewer';
 
 /**
  * Every `std.roles` entry that cannot change files: `Clerk` and `Writer` (`none`), and `Scout`,
  * `Reader`, `Researcher`, `Reviewer`, `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`,
- * `CodexReader` and `CodexReviewer` (`read`). It needs no grant under `requireGrants`.
+ * `CodexReader`, `CodexReviewer`, `AgyReader` and `AgyReviewer` (`read`). It needs no grant under
+ * `requireGrants`.
  */
 export const readers: Roster<Pick<typeof roles, ReaderRole>, readonly []> = defineRoster({
   Clerk: roles.Clerk,
@@ -67,6 +70,8 @@ export const readers: Roster<Pick<typeof roles, ReaderRole>, readonly []> = defi
   Scribe: roles.Scribe,
   CodexReader: roles.CodexReader,
   CodexReviewer: roles.CodexReviewer,
+  AgyReader: roles.AgyReader,
+  AgyReviewer: roles.AgyReviewer,
 });
 
 /**
@@ -74,11 +79,19 @@ export const readers: Roster<Pick<typeof roles, ReaderRole>, readonly []> = defi
  * `write` roles (not the shell factories such as `std.roles.tester`).
  */
 export type StandardRole =
-  ReaderRole | 'Editor' | 'Mechanic' | 'Surgeon' | 'CodexEditor' | 'CodexMechanic';
+  | ReaderRole
+  | 'Editor'
+  | 'Mechanic'
+  | 'Surgeon'
+  | 'CodexEditor'
+  | 'CodexMechanic'
+  | 'AgyEditor'
+  | 'AgyMechanic';
 
 /**
  * Every `std.roles` entry: those of {@link readers} plus the `write` roles `Editor`, `Mechanic`,
- * `Surgeon`, `CodexEditor` and `CodexMechanic`, which each need a grant under `requireGrants`.
+ * `Surgeon`, `CodexEditor`, `CodexMechanic`, `AgyEditor` and `AgyMechanic`, which each need a
+ * grant under `requireGrants`.
  */
 export const standard: Roster<Pick<typeof roles, StandardRole>, readonly []> = defineRoster({
   Clerk: roles.Clerk,
@@ -99,4 +112,8 @@ export const standard: Roster<Pick<typeof roles, StandardRole>, readonly []> = d
   CodexReviewer: roles.CodexReviewer,
   CodexEditor: roles.CodexEditor,
   CodexMechanic: roles.CodexMechanic,
+  AgyReader: roles.AgyReader,
+  AgyReviewer: roles.AgyReviewer,
+  AgyEditor: roles.AgyEditor,
+  AgyMechanic: roles.AgyMechanic,
 });

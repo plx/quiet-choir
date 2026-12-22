@@ -169,7 +169,7 @@ export class DoctorExecutor implements Executor<
       }
     }
     const harness = plan.harness ?? 'all';
-    if (harness !== 'all' && harness !== 'claude' && harness !== 'codex')
+    if (harness !== 'all' && harness !== 'claude' && harness !== 'codex' && harness !== 'agy')
       throw new Error(`Harness ${harness} requires --workflow to load its declared probe.`);
     return {
       kind: 'configuration.doctor.result',

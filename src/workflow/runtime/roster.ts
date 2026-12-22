@@ -52,6 +52,7 @@ const forbiddenKeys: Readonly<Record<string, string>> = {
   access: 'access is derived from the entry',
   claude: 'entries have no cross-harness blocks; the harness field selects the options',
   codex: 'entries have no cross-harness blocks; the harness field selects the options',
+  agy: 'entries have no cross-harness blocks; the harness field selects the options',
   harnesses: 'entries have no cross-harness blocks; the harness field selects the options',
   addDirRoots: 'rooted call-site directories were removed; list addDirs on the entry',
 };
@@ -118,7 +119,8 @@ function deepFreeze<T>(value: T): T {
 
 /**
  * Validate a roster value and copy each entry as plain JSON. `registered` lists the harness names
- * entries may use besides `claude` and `codex`; `unknown` words the refusal of any other one.
+ * entries may use besides `claude`, `codex` and `agy`; `unknown` words the refusal of any other
+ * one.
  */
 function checkedEntries(
   value: unknown,
@@ -150,7 +152,12 @@ function checkedEntries(
     const harness = entry['harness'];
     if (typeof harness !== 'string')
       throw new Error(`Roster entry ${name} must name its harness or decider.`);
-    if (harness !== 'claude' && harness !== 'codex' && !registered.has(harness))
+    if (
+      harness !== 'claude' &&
+      harness !== 'codex' &&
+      harness !== 'agy' &&
+      !registered.has(harness)
+    )
       throw new Error(unknown(name, harness));
     if (entry['description'] !== undefined && typeof entry['description'] !== 'string')
       throw new Error(`Roster entry ${name} description must be a string.`);
@@ -229,9 +236,9 @@ export interface CompiledRoster {
  * Compile a definition's roster to role layers (ADR 0063 section 4). Each entry layers on the text
  * baseline and workflow `defaults`: `description` and
  * `expectsToolUse` stay top-level, the four limits become role limits, and every other key goes
- * into the pinned harness's block (`claude`, `codex` or `harnesses.<name>`). Decider entries are
- * skipped and listed in `deciders`. The roster is validated again, since a definition need not have
- * come from `defineRoster`. @internal
+ * into the pinned harness's block (`claude`, `codex`, `agy` or `harnesses.<name>`). Decider
+ * entries are skipped and listed in `deciders`. The roster is validated again, since a definition
+ * need not have come from `defineRoster`. @internal
  */
 export function compileRoster(definition: {
   readonly name?: string;
@@ -267,7 +274,7 @@ export function compileRoster(definition: {
       }
     Reflect.deleteProperty(options, 'harness');
     const block =
-      entry.harness === 'claude' || entry.harness === 'codex'
+      entry.harness === 'claude' || entry.harness === 'codex' || entry.harness === 'agy'
         ? { [entry.harness]: options }
         : { harnesses: { [entry.harness]: options } };
     profiles[name] = { ...top, ...block };

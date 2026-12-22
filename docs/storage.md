@@ -524,7 +524,14 @@ nested-only: `launch` gains the optional `package`, `{root, name, version}` with
 the `*.quiet-choir` directory a run was launched from ([packages](packages.md#records-and-resume));
 `launch.entrypoint` stays the selected workflow's module. Revision-20 records read and resume
 unchanged without it. A revision-20 build reads a revision-21 record and drops `package` from its
-view (its launch parse strips unknown keys), and refuses to rewrite it.
+view (its launch parse strips unknown keys), and refuses to rewrite it. Revision 22
+([ADR 0069](decisions/0069-builtin-antigravity-harness.md)) is nested-only: resolved capability
+profiles gain optional `agy`, `agyAccess`, `environment.agy` and `redacted.agy` fields, and
+`InstructionSource.kind` gains `'gemini-md'` and `'rule'`. Revision-21 records read and resume
+unchanged without those fields, and existing Claude/Codex grant pins do not rotate. A revision-21
+build cannot parse a record whose capability manifest carries `agy` fields (strict profile parse) or
+whose instruction sources use `'gemini-md'`/`'rule'`, and refuses to rewrite any other revision-22
+record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

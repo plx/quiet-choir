@@ -114,6 +114,7 @@ it('publishes registry schemas and capabilities without constructing adapters or
   expect(describeWorkflow(workflow).harnesses).toMatchObject([
     { name: 'claude' },
     { name: 'codex' },
+    { name: 'agy' },
     {
       name: 'third',
       revision: 9,
@@ -161,6 +162,7 @@ it('doctor typechecks a trusted registry, forwards configuration, and invokes on
     checks: [
       { harness: 'claude', check: 'registry' },
       { harness: 'codex', check: 'registry' },
+      { harness: 'agy', check: 'registry' },
       { harness: 'third', check: 'version', message: 'fake-1' },
     ],
     harnesses: { third: { version: 'fake-1' } },
@@ -171,6 +173,7 @@ it('doctor typechecks a trusted registry, forwards configuration, and invokes on
     verdict: 'blocked',
     warnings: [],
     checks: [
+      { ok: true, status: 'pass' },
       { ok: true, status: 'pass' },
       { ok: true, status: 'pass' },
       { harness: 'third', ok: false, status: 'fail' },

@@ -13,6 +13,7 @@ interface DoctorFlags {
   readonly harness: string;
   readonly 'claude-binary': string | undefined;
   readonly 'codex-binary': string | undefined;
+  readonly 'agy-binary': string | undefined;
   readonly 'codex-home': string | undefined;
   readonly 'codex-profile': string | undefined;
 }
@@ -40,6 +41,7 @@ export default class ConfigurationDoctor extends BaseCommand {
     }),
     'claude-binary': Flags.string({ description: 'Claude executable override' }),
     'codex-binary': Flags.string({ description: 'Codex executable override' }),
+    'agy-binary': Flags.string({ description: 'Antigravity CLI executable override' }),
     'codex-home': Flags.directory({ description: 'Codex configuration directory' }),
     'codex-profile': Flags.string({ description: 'Native Codex configuration profile' }),
   };
@@ -76,6 +78,7 @@ export default class ConfigurationDoctor extends BaseCommand {
         ...(flags.strict ? { strict: true } : {}),
         ...(flags['claude-binary'] === undefined ? {} : { claudeBinary: flags['claude-binary'] }),
         ...(flags['codex-binary'] === undefined ? {} : { codexBinary: flags['codex-binary'] }),
+        ...(flags['agy-binary'] === undefined ? {} : { agyBinary: flags['agy-binary'] }),
         ...(flags['codex-home'] === undefined ? {} : { codexHome: flags['codex-home'] }),
         ...(flags['codex-profile'] === undefined ? {} : { codexProfile: flags['codex-profile'] }),
       });

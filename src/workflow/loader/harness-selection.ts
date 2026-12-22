@@ -3,6 +3,7 @@ import type { Harness } from '../runtime/model.js';
 import type { LaunchPolicy } from '../runtime/question-model.js';
 import { harnessSpecifiers } from '../runtime/commands.js';
 import {
+  AgyAdapter,
   ClaudeAdapter,
   CodexAdapter,
   type BuiltinAdapterOptions,
@@ -42,6 +43,7 @@ const configSchema = z
   .object({
     claudeBinary: z.string().min(1).optional(),
     codexBinary: z.string().min(1).optional(),
+    agyBinary: z.string().min(1).optional(),
     maxOutputBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
     maxRetainedBytes: z.number().int().positive().max(2_147_483_647).optional(),
     maxStreamBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
@@ -163,7 +165,7 @@ export async function readHarnessSelection(
       : Object.fromEntries(
           Object.entries(parsed).map(([name, value]) => [
             name,
-            (name === 'claude' || name === 'codex') &&
+            (name === 'claude' || name === 'codex' || name === 'agy') &&
             typeof value === 'object' &&
             value !== null &&
             !Array.isArray(value) &&
@@ -180,6 +182,7 @@ export async function readHarnessSelection(
       ? { claudeBinary: resolve(cwd, config.claudeBinary) }
       : {}),
     ...(config.codexBinary?.includes('/') ? { codexBinary: resolve(cwd, config.codexBinary) } : {}),
+    ...(config.agyBinary?.includes('/') ? { agyBinary: resolve(cwd, config.agyBinary) } : {}),
     ...(killGraceMs === undefined ? {} : { killGraceMs }),
   };
   // Constructor validation is shared with embedding callers and remains process-free.
@@ -301,12 +304,12 @@ export function selectedAdapters(
     const raw = selection?.configurations?.[name];
     if (raw === undefined) return {};
     return configSchema
-      .omit({ claudeBinary: true, codexBinary: true })
+      .omit({ claudeBinary: true, codexBinary: true, agyBinary: true })
       .extend({ binary: z.string().min(1).optional() })
       .parse(raw) as BuiltinAdapterOptions;
   };
   if (!fallback && selection?.kind !== 'fixture') {
-    const { claudeBinary, codexBinary, ...limits } = selection?.config ?? {};
+    const { claudeBinary, codexBinary, agyBinary, ...limits } = selection?.config ?? {};
     result['claude'] = new ClaudeAdapter({
       ...limits,
       ...(claudeBinary === undefined ? {} : { binary: claudeBinary }),
@@ -316,6 +319,11 @@ export function selectedAdapters(
       ...limits,
       ...(codexBinary === undefined ? {} : { binary: codexBinary }),
       ...nativeConfig('codex'),
+    });
+    result['agy'] = new AgyAdapter({
+      ...limits,
+      ...(agyBinary === undefined ? {} : { binary: agyBinary }),
+      ...nativeConfig('agy'),
     });
   }
   for (const [name, fixtures] of Object.entries(selection?.named ?? {})) {

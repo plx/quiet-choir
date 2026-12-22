@@ -1,11 +1,16 @@
 import type { BuiltInHarnesses } from '../../workflow/runtime/harness-model.js';
 import type { z } from 'zod';
 import { defineHarness } from '../definition.js';
+import type { AgyOptions } from './agy-options.js';
 import type { ClaudeOptions } from './claude-options.js';
 import type { CodexOptions } from './codex-options.js';
-import { claudeCapabilityKeys, codexCapabilityKeys } from './capability-keys.js';
-import { claudeOptionsSchema, codexOptionsSchema } from '../../workflow/runtime/options.js';
-import { toolAccess } from '../../workflow/runtime/profiles.js';
+import { agyCapabilityKeys, claudeCapabilityKeys, codexCapabilityKeys } from './capability-keys.js';
+import {
+  agyOptionsSchema,
+  claudeOptionsSchema,
+  codexOptionsSchema,
+} from '../../workflow/runtime/options.js';
+import { controlAccess, toolAccess } from '../../workflow/runtime/profiles.js';
 
 /** Pure Claude contract; execution adapters are supplied outside the workflow core. */
 export const claudeDefinition: BuiltInHarnesses['claude'] = defineHarness({
@@ -27,4 +32,15 @@ export const codexDefinition: BuiltInHarnesses['codex'] = defineHarness({
   policy: ['timeoutMs', 'idleTimeoutMs', 'retry'],
   capabilityKeys: codexCapabilityKeys,
   access: (options) => (options.sandbox === 'workspace-write' ? 'write' : 'read'),
+});
+
+/** Pure Antigravity CLI contract; execution adapters are supplied outside the workflow core. */
+export const agyDefinition: BuiltInHarnesses['agy'] = defineHarness({
+  name: 'agy',
+  revision: 1,
+  options: agyOptionsSchema as z.ZodType<AgyOptions>,
+  capabilities: { structuredOutput: 'native', sandbox: true, sessionResume: false },
+  policy: ['timeoutMs', 'idleTimeoutMs', 'retry'],
+  capabilityKeys: agyCapabilityKeys,
+  access: (options) => controlAccess('agy', options),
 });

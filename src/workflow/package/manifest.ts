@@ -110,7 +110,9 @@ function modelOf(profile: ResolvedRole, harness: string): string | null {
       ? profile.claude
       : harness === 'codex'
         ? profile.codex
-        : profile.harnesses?.[harness];
+        : harness === 'agy'
+          ? profile.agy
+          : profile.harnesses?.[harness];
   const model: unknown =
     typeof options === 'object' && options !== null ? Reflect.get(options, 'model') : undefined;
   return typeof model === 'string' ? model : null;

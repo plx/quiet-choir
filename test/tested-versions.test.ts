@@ -41,6 +41,11 @@ it.each([
   ['0.160.1', testedHarnessVersions.codex, 'warn'],
   ['0.161.0', testedHarnessVersions.codex, 'fail'],
   ['0.156.9', testedHarnessVersions.codex, 'fail'],
+  ['1.6.0', testedHarnessVersions.agy, 'pass'],
+  ['1.6.1', testedHarnessVersions.agy, 'pass'],
+  ['1.6.2', testedHarnessVersions.agy, 'warn'],
+  ['1.5.9', testedHarnessVersions.agy, 'fail'],
+  ['1.7.0', testedHarnessVersions.agy, 'fail'],
 ] as const)('grades %s against %j as %s', (version, bounds, grade) => {
   expect(gradeHarnessVersion(version, bounds)).toBe(grade);
 });
@@ -57,4 +62,7 @@ it('builds a deterministic untested-version warning that names the doctor', () =
     `${testedHarnessVersions.claude.minimum}..${testedHarnessVersions.claude.maximum}`,
   );
   expect(text).toContain('quiet-choir configuration doctor --harness claude');
+  const agyText = untestedVersionWarning('agy', 'agy', '1.6.9');
+  expect(agyText).toContain('agy@1.6.9');
+  expect(agyText).toContain('quiet-choir configuration doctor --harness agy');
 });

@@ -57,6 +57,9 @@ export {
   effortValues,
   codexEffortValues,
   permissionModeValues,
+  agyModeValues,
+  agyToolPermissionValues,
+  agyTextDeniedPermissions,
 } from './workflow/runtime/agent-controls.js';
 export { snapshotImages } from './workflow/runtime/images.js';
 export { resolveIsolation } from './workflow/runtime/agent-isolation.js';

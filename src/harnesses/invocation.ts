@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { BuiltinHarnessRequestInput as HarnessRequestInput } from '../harness-kit.js';
-import { validateAgentOptions } from '../harness-kit.js';
+import { agyTextDeniedPermissions, validateAgentOptions } from '../harness-kit.js';
 import { ConfigurationError } from '../harness-kit.js';
 import { checkAllowedTools } from '../harness-kit.js';
 import { tomlLiteral } from '../harness-kit.js';
@@ -145,7 +145,7 @@ export function planInvocation(
         );
       args.push('--json-schema', JSON.stringify(request.outputSchema));
     }
-  } else {
+  } else if (request.harness === 'codex') {
     const options = request.options;
     args.push(
       'exec',
@@ -199,6 +199,31 @@ export function planInvocation(
       // Attached values ensure a variadic image flag cannot swallow stdin's trailing '-'.
       args.push(`--image=${file(`image-${String(index)}.${suffix}`, bytes, 0)}`);
     }
+  } else {
+    const options = request.options;
+    // Pin --mode explicitly: agy defaults headless runs to `auto` when --mode is omitted.
+    args.push(
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--disable-slash-commands',
+      `--mode=${options.mode ?? 'default'}`,
+    );
+    if (options.sandbox === true) args.push('--sandbox');
+    const permissions =
+      options.permissions ??
+      (isolation === 'restricted' ? { deny: [...agyTextDeniedPermissions] } : undefined);
+    const effectiveSettings = {
+      ...options.settings,
+      toolPermission: options.toolPermission ?? 'strict',
+      ...(permissions === undefined ? {} : { permissions }),
+    };
+    args.push('--settings', file('settings.json', JSON.stringify(effectiveSettings)));
+    if (options.effort !== undefined) args.push('--effort', options.effort);
+    if (options.agent !== undefined) args.push('--agent', options.agent);
+    if (request.outputSchema !== null)
+      args.push('--json-schema', file('schema.json', JSON.stringify(request.outputSchema)));
   }
   for (const path of request.options.addDirs ?? [])
     args.push('--add-dir', resolve(request.cwd, path));

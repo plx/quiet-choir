@@ -93,6 +93,7 @@ function expand(view: CompactWorkflowMetadataView, entrypoint: string | null): u
         ? {
             claude: profile.environment?.claude ?? shared.claude,
             codex: profile.environment?.codex ?? shared.codex,
+            agy: profile.environment?.agy ?? shared.agy,
           }
         : profile.environment;
       return [name, merged ? { ...profile, environment: merged } : profile];

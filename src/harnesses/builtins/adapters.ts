@@ -1,6 +1,7 @@
 import type {
   AgentOptions,
   AgentRequest,
+  AgyOptions,
   HarnessAdapter,
   HarnessInvocation,
   HarnessRequestInput,
@@ -17,24 +18,25 @@ import { NativeCliHarness, type CliHarnessOptions, type CliHarnessPlan } from '.
 /** Native process configuration for one built-in adapter; outside replay identity. */
 export interface BuiltinAdapterOptions extends Omit<
   CliHarnessOptions,
-  'claudeBinary' | 'codexBinary'
+  'claudeBinary' | 'codexBinary' | 'agyBinary'
 > {
   /** Executable override; defaults to the registered name on PATH. */
   readonly binary?: string;
 }
 
 /**
- * Shared native implementation behind {@link ClaudeAdapter} and {@link CodexAdapter}; each public
- * adapter owns exactly one harness name. Exported as a type only: construct the public subclasses.
+ * Shared native implementation behind {@link ClaudeAdapter}, {@link CodexAdapter} and
+ * {@link AgyAdapter}; each public adapter owns exactly one harness name. Exported as a type only:
+ * construct the public subclasses.
  */
 export class BuiltinAdapter<O extends AgentOptions> implements HarnessAdapter<O> {
   /** Adapter category: built-ins launch an installed command-line harness. */
   public readonly kind = 'cli';
   readonly #native: NativeCliHarness;
   /** Single registered native harness supported by this adapter. */
-  public readonly name: 'claude' | 'codex';
+  public readonly name: 'claude' | 'codex' | 'agy';
   /** Bind the shared implementation to one harness name and its process configuration. */
-  public constructor(name: 'claude' | 'codex', options: BuiltinAdapterOptions = {}) {
+  public constructor(name: 'claude' | 'codex' | 'agy', options: BuiltinAdapterOptions = {}) {
     this.name = name;
     const { binary, ...limits } = options;
     this.#native = new NativeCliHarness({
@@ -77,7 +79,8 @@ export class BuiltinAdapter<O extends AgentOptions> implements HarnessAdapter<O>
   }
   /**
    * Report the instruction files this call loads that depend on the call, spawning nothing: Codex
-   * project files for `request.cwd`, or the user CLAUDE.md for an inherit-mode Claude call.
+   * or Antigravity project files for `request.cwd`, or the user CLAUDE.md for an inherit-mode
+   * Claude call.
    */
   public projectInstructions(
     request: AgentRequest<O>,
@@ -111,5 +114,13 @@ export class CodexAdapter extends BuiltinAdapter<CodexOptions> {
   /** Configure one Codex executable and its process limits. */
   public constructor(options: BuiltinAdapterOptions = {}) {
     super('codex', options);
+  }
+}
+
+/** Antigravity CLI adapter, using native authentication and the public ownership kit. */
+export class AgyAdapter extends BuiltinAdapter<AgyOptions> {
+  /** Configure one Antigravity executable and its process limits. */
+  public constructor(options: BuiltinAdapterOptions = {}) {
+    super('agy', options);
   }
 }

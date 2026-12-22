@@ -1,5 +1,9 @@
 import { defineHarness } from '../../harnesses/definition.js';
-import { claudeDefinition, codexDefinition } from '../../harnesses/builtins/definitions.js';
+import {
+  agyDefinition,
+  claudeDefinition,
+  codexDefinition,
+} from '../../harnesses/builtins/definitions.js';
 import type { AgentOptions, JsonValue, Harness, HarnessRequest } from './model.js';
 import type { WorkflowDeclaration } from './child-model.js';
 import type {
@@ -36,6 +40,7 @@ export function harnessDefinitions(
   const definitions = new Map<string, HarnessDeclaration>([
     ['claude', claudeDefinition],
     ['codex', codexDefinition],
+    ['agy', agyDefinition],
   ]);
   for (const registration of owner.harnesses ?? []) {
     const checked = defineHarness(
@@ -123,10 +128,15 @@ export class HarnessRegistry {
         this.#fallback?.kind ??
         (this.#fallback ? 'custom' : owner.harnesses?.length ? 'registered' : 'none')
       );
+    const names = new Set(named.map(([name]) => name));
     if (
       !this.#fallback &&
-      named.length === 2 &&
-      named.every(([name, adapter]) => ['claude', 'codex'].includes(name) && adapter.kind === 'cli')
+      named.every(
+        ([name, adapter]) => ['claude', 'codex', 'agy'].includes(name) && adapter.kind === 'cli',
+      ) &&
+      names.has('claude') &&
+      names.has('codex') &&
+      (names.size === 2 || names.has('agy'))
     )
       return 'cli';
     return `registered:${digest({ fallback: this.#fallback?.kind ?? (this.#fallback ? 'custom' : null), adapters: Object.fromEntries(named.map(([name, adapter]) => [name, adapter.kind ?? 'custom'])) }).slice(0, 32)}`;

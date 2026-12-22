@@ -16,6 +16,7 @@ import {
 } from '../src/index.js';
 import { digest } from '../src/workflow/runtime/json.js';
 import { capabilityManifest } from '../src/workflow/runtime/profiles.js';
+import * as agy from '../src/std/agy.js';
 import * as bash from '../src/std/bash.js';
 import * as claude from '../src/std/claude.js';
 import * as codex from '../src/std/codex.js';
@@ -537,6 +538,10 @@ const roleTable = {
   CodexReviewer: ['read', 'codex', undefined, 'high'],
   CodexEditor: ['write', 'codex', undefined, undefined],
   CodexMechanic: ['write', 'codex', undefined, 'high'],
+  AgyReader: ['read', 'agy', undefined, undefined],
+  AgyReviewer: ['read', 'agy', undefined, 'high'],
+  AgyEditor: ['write', 'agy', undefined, undefined],
+  AgyMechanic: ['write', 'agy', undefined, 'high'],
 } as const;
 type RoleName = keyof typeof roleTable;
 
@@ -560,6 +565,10 @@ const composition: Record<RoleName, readonly [object, personas.Persona | undefin
   CodexReviewer: [codex.ReadOnly, undefined],
   CodexEditor: [codex.Edit, undefined],
   CodexMechanic: [codex.Edit, undefined],
+  AgyReader: [agy.ReadOnly, undefined],
+  AgyReviewer: [agy.ReadOnly, undefined],
+  AgyEditor: [agy.Edit, undefined],
+  AgyMechanic: [agy.Edit, undefined],
 };
 
 const claudeOnlyKeys = [
@@ -579,6 +588,140 @@ const factories = ['fixer', 'tester', 'withShell'];
 /** The role entries of std.roles, without the factories. */
 const roleNames = Object.keys(roles).filter((name) => !factories.includes(name));
 
+describe('std.agy command and shells', () => {
+  it('builds literal token-prefix and regex command rules', () => {
+    expect(agy.command.rule('git', 'log')).toBe('command(git log)');
+    expect(agy.command.rule('ls')).toBe('command(ls)');
+    expect(agy.command.regex('npm run (build|lint)')).toBe('command(regex:npm run (build|lint))');
+    expect(agy.command.npmRun('build', 'lint')).toEqual([
+      'command(npm run build)',
+      'command(npm run lint)',
+    ]);
+    expect(Object.isFrozen(agy.command.npmRun('lint'))).toBe(true);
+  });
+
+  it('refuses invalid command words and regex patterns', () => {
+    for (const bad of ['', ' git', 'git ', 'git)', '(git', 'git*', 'git\nlog']) {
+      expect(() => agy.command.rule(bad)).toThrow(TypeError);
+      expect(() => agy.command.npmRun(bad)).toThrow(TypeError);
+    }
+    expect(() => {
+      Reflect.apply(agy.command.rule, undefined, []);
+    }).toThrow(TypeError);
+    expect(() => {
+      Reflect.apply(agy.command.npmRun, undefined, []);
+    }).toThrow(TypeError);
+    for (const bad of ['', ' foo', 'foo\nbar', '(unclosed', 'a)b(', '[unclosed'])
+      expect(() => agy.command.regex(bad)).toThrow(TypeError);
+  });
+
+  it('keeps every command set duplicate-free and unshadowed by noRewrite', () => {
+    const allow = [
+      agy.command.gitRead,
+      agy.command.ghRead,
+      agy.command.files,
+      agy.command.nodeCheck,
+      agy.command.pythonCheck,
+      agy.command.cargoCheck,
+      agy.command.goCheck,
+      agy.command.gitCommit,
+      agy.command.gitRebase,
+      agy.command.npmInstall,
+    ];
+    for (const set of [...allow, agy.command.noPush, agy.command.noRewrite])
+      expect(new Set(set).size).toBe(set.length);
+    const target = (rule: string): string => rule.slice('command('.length, -')'.length);
+    for (const denied of agy.command.noRewrite)
+      for (const allowed of allow.flat())
+        expect(target(allowed).startsWith(target(denied)), `${denied} denies ${allowed}`).toBe(
+          false,
+        );
+    expect(agy.command.noRewrite).toEqual(expect.arrayContaining([...agy.command.noPush]));
+  });
+
+  it('shell and editShell configure sandboxed allowlisted commands at exec access', () => {
+    const checker = agy.shell([...agy.command.gitRead, ...agy.command.files]);
+    expect(checker).toMatchObject({
+      harness: 'agy',
+      mode: 'default',
+      toolPermission: 'request-review',
+      sandbox: true,
+      timeoutMs: 900_000,
+    });
+    expect(checker.permissions.allow).toEqual([
+      'read_file(*)',
+      ...agy.command.gitRead,
+      ...agy.command.files,
+    ]);
+    expect(checker.permissions.deny).toEqual([
+      'write_file(*)',
+      'read_url(*)',
+      'execute_url(*)',
+      'download_url(*)',
+      'mcp(*)',
+      'command(git push)',
+    ]);
+    expectDeepFrozen(checker, 'agy.shell');
+    expect(entryRow(defineRoster({ Entry: checker })).access).toBe('exec');
+
+    const fixer = agy.editShell(
+      [...agy.command.nodeCheck, ...agy.command.gitCommit, ...agy.command.nodeCheck],
+      agy.command.noRewrite,
+    );
+    expect(fixer).toMatchObject({
+      harness: 'agy',
+      mode: 'accept-edits',
+      toolPermission: 'request-review',
+      sandbox: true,
+      timeoutMs: 1_800_000,
+    });
+    expect(fixer.permissions.allow).toEqual([
+      'read_file(*)',
+      'write_file(*)',
+      ...agy.command.nodeCheck,
+      ...agy.command.gitCommit,
+    ]);
+    expect(fixer.permissions.deny).toEqual([
+      'read_url(*)',
+      'execute_url(*)',
+      'download_url(*)',
+      'mcp(*)',
+      ...agy.command.noRewrite,
+    ]);
+    expectDeepFrozen(fixer, 'agy.editShell');
+    expect(entryRow(defineRoster({ Entry: fixer })).access).toBe('exec');
+    expect(agy.shell([agy.command.regex('npm run (build|lint)')], []).permissions.allow).toEqual([
+      'read_file(*)',
+      'command(regex:npm run (build|lint))',
+    ]);
+  });
+
+  it.each([
+    ['no rules', [], undefined, /needs at least one command\(\.\.\.\) rule/u],
+    ['wildcard command(*)', ['command(*)'], undefined, /must be a narrowed command/u],
+    ['another action', ['read_file(*)'], undefined, /must be a narrowed command/u],
+    ['empty target', ['command()'], undefined, /must be a narrowed command/u],
+    ['two rules in one string', ['command(ls), command(rm)'], undefined, /must be a narrowed/u],
+    ['non-string rule', [3], undefined, /must be a command/u],
+    ['denied rule', ['command(git push)'], undefined, /is both allowed and denied/u],
+    [
+      'prefix-shadowed rule',
+      ['command(git push --dry-run)'],
+      undefined,
+      /is both allowed and denied \(by command\(git push\)\)/u,
+    ],
+    ['wildcard deny', ['command(git log)'], ['command(*)'], /is both allowed and denied/u],
+    ['invalid deny rule', ['command(ls)'], ['not-a-rule'], /must be a nonempty action/u],
+    ['non-array deny', ['command(ls)'], 'command(rm)', /deny must be an array/u],
+  ])('refuses %s', (_label, rules, deny, message) => {
+    const call = (build: typeof agy.shell | typeof agy.editShell): unknown =>
+      Reflect.apply(build, undefined, deny === undefined ? [rules] : [rules, deny]);
+    expect(() => call(agy.shell)).toThrow(TypeError);
+    expect(() => call(agy.shell)).toThrow(message);
+    expect(() => call(agy.editShell)).toThrow(/^std\.agy\.editShell /u);
+  });
+});
+
 describe('std.roles', () => {
   it('has exactly the documented roles and shell factories', () => {
     expect(roleNames.sort()).toEqual(Object.keys(roleTable).sort());
@@ -593,9 +736,10 @@ describe('std.roles', () => {
       const entry = entryRow(defineRoster({ Entry: role }));
       expect(entry.access).toBe(access);
       expect(entry.harness).toBe(harness);
-      const block = harness === 'claude' ? entry.claude : entry.codex;
-      expect(block.model).toBe(model);
-      expect(block.effort).toBe(effort);
+      const block =
+        harness === 'claude' ? entry.claude : harness === 'codex' ? entry.codex : entry.agy;
+      expect(block?.model).toBe(model);
+      expect(block?.effort).toBe(effort);
       expect(entry.description).toBe(role.description);
       expect(role.description).not.toBe('');
     },
@@ -618,8 +762,17 @@ describe('std.roles', () => {
     },
   );
 
-  it('carries no Claude keys on a Codex role', () => {
-    for (const name of ['CodexReader', 'CodexReviewer', 'CodexEditor', 'CodexMechanic'] as const)
+  it('carries no Claude keys on a Codex or Antigravity role', () => {
+    for (const name of [
+      'CodexReader',
+      'CodexReviewer',
+      'CodexEditor',
+      'CodexMechanic',
+      'AgyReader',
+      'AgyReviewer',
+      'AgyEditor',
+      'AgyMechanic',
+    ] as const)
       for (const key of claudeOnlyKeys)
         expect(roles[name], `${name}.${key}`).not.toHaveProperty(key);
   });
@@ -635,6 +788,7 @@ describe('std.roles', () => {
       Planner: { ...roles.Planner, ...limits.Hour },
       Fixer: { ...roles.Mechanic, ...limits.Long, maxBudgetUsd: 15 },
       Checker: { ...roles.CodexReviewer, timeoutMs: 1_800_000 },
+      AgyChecker: { ...roles.AgyReviewer, timeoutMs: 1_800_000 },
     });
     expect(roster.Planner).toMatchObject({ model: 'opus', maxTurns: 100, timeoutMs: 3_600_000 });
     expect(roster.Fixer).toMatchObject({ maxTurns: 200, maxBudgetUsd: 15 });
@@ -646,6 +800,7 @@ describe('std.roles', () => {
         expectTypeOf(ctx.roster.Planner).toExtend<Agent>();
         expectTypeOf(ctx.roster.Fixer).toExtend<Agent>();
         expectTypeOf(ctx.roster.Checker).toExtend<Agent>();
+        expectTypeOf(ctx.roster.AgyChecker).toExtend<Agent>();
         // The body never runs: these rejected entries are typecheck assertions only.
         defineRoster({
           // @ts-expect-error -- maxTurns is a Claude-only limit.
@@ -658,6 +813,14 @@ describe('std.roles', () => {
         defineRoster({
           // @ts-expect-error -- a persona flips the harness to claude, leaving a Codex sandbox.
           Mixed: { ...codex.ReadOnly, ...personas.Skeptic },
+        });
+        defineRoster({
+          // @ts-expect-error -- maxTurns is a Claude-only limit.
+          AgyTurns: { ...roles.AgyReader, ...limits.Hour },
+        });
+        defineRoster({
+          // @ts-expect-error -- an Antigravity entry has no standing system prompt.
+          AgyPersona: { ...roles.AgyReader, appendSystemPrompt: 'x' },
         });
         await Promise.resolve();
         return null;
@@ -775,10 +938,13 @@ describe('std.roles shell factories', () => {
     expect([...resolved.requiredGrants].sort()).toEqual(['Auditor', 'Fixer', 'Tester']);
   });
 
-  it('refuses Codex, web and shell roles, and the shell errors of its rules', () => {
+  it('refuses Codex, Antigravity, web and shell roles, and the shell errors of its rules', () => {
     expect(() => {
       Reflect.apply(roles.withShell, undefined, [roles.CodexReviewer, checks]);
     }).toThrow(/^std\.roles\.withShell takes a Claude role; got harness "codex"/u);
+    expect(() => {
+      Reflect.apply(roles.withShell, undefined, [roles.AgyReviewer, checks]);
+    }).toThrow(/^std\.roles\.withShell takes a Claude role; got harness "agy"/u);
     expect(() => roles.withShell(roles.Researcher, checks)).toThrow(
       new TypeError(
         'std.roles.withShell would drop the tools ["WebSearch","WebFetch"]: it takes a role whose tools are among Read, Grep, Glob, Edit and Write.',
@@ -830,6 +996,8 @@ describe('std.roles shell factories', () => {
         // The body never runs: these rejected calls are typecheck assertions only.
         // @ts-expect-error -- a Codex role has no tools list, so it is not a shellable role.
         roles.withShell(roles.CodexReviewer, checks);
+        // @ts-expect-error -- an Antigravity role has no tools list, so it is not a shellable role.
+        roles.withShell(roles.AgyReviewer, checks);
         await Promise.resolve();
         return null;
       },
@@ -859,6 +1027,8 @@ describe('std.rosters', () => {
     for (const [name, [access]] of Object.entries(roleTable))
       expect(resolved.profiles[name]?.access, name).toBe(access);
     expect([...resolved.requiredGrants].sort()).toEqual([
+      'AgyEditor',
+      'AgyMechanic',
       'CodexEditor',
       'CodexMechanic',
       'Editor',
@@ -875,6 +1045,7 @@ describe('std.rosters', () => {
       async run(ctx) {
         expectTypeOf(ctx.roster.Skeptic).toExtend<Agent>();
         expectTypeOf(ctx.roster.CodexReviewer).toExtend<Agent>();
+        expectTypeOf(ctx.roster.AgyReviewer).toExtend<Agent>();
         // @ts-expect-error -- readers holds no editing role.
         expect(ctx.roster.Mechanic).toBeUndefined();
         await Promise.resolve();
@@ -888,6 +1059,7 @@ describe('std.rosters', () => {
       async run(ctx) {
         expectTypeOf(ctx.roster.Mechanic).toExtend<Agent>();
         expectTypeOf(ctx.roster.CodexMechanic).toExtend<Agent>();
+        expectTypeOf(ctx.roster.AgyMechanic).toExtend<Agent>();
         await Promise.resolve();
         return null;
       },

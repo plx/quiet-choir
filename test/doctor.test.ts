@@ -28,23 +28,42 @@ const codexHelp =
   '--json --output-schema --ephemeral --config --image --profile --add-dir --ignore-user-config --ignore-rules';
 const claudeHelp =
   '--effort <level> effort (choices: "low", "medium", "high", "xhigh", "max")\n  --permission-mode <mode> permissions (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")';
+const agyHelp = [
+  '  --input-format <format> input format',
+  '  --output-format <format> output format',
+  '  --json-schema <path> schema path',
+  '  --mode <mode> execution mode (choices: "default", "accept-edits", "auto", "plan")',
+  '  --sandbox enable sandbox',
+  '  --settings <path> settings json',
+  '  --disable-slash-commands disable slash commands',
+  '  --model <model> model name',
+  '  --effort <level> effort (choices: "low", "medium", "high", "xhigh", "max")',
+  '  --agent <name> agent name',
+  '  --add-dir <dir> extra dir',
+].join('\n');
+type BuiltinProvider = 'claude' | 'codex' | 'agy';
 /** The first untested patch above the tested maximum, on the same major.minor. */
-const untestedPatch = (provider: 'claude' | 'codex'): string => {
+const untestedPatch = (provider: BuiltinProvider): string => {
   const [major = '', minor = '', patch = ''] = testedHarnessVersions[provider].maximum.split('.');
   return `${major}.${minor}.${String(Number(patch) + 1)}`;
 };
-async function binary(provider: 'claude' | 'codex', mode = 'ok'): Promise<string> {
+async function binary(provider: BuiltinProvider, mode = 'ok'): Promise<string> {
   const fixture = JSON.parse(
     await readFile(
       join(
         projectRoot,
         'test/fixtures/harness',
-        provider === 'claude' ? 'claude-unknown-model.json' : 'codex-invalid-effort.json',
+        provider === 'claude'
+          ? 'claude-unknown-model.json'
+          : provider === 'codex'
+            ? 'codex-invalid-effort.json'
+            : 'agy-unknown-model.json',
       ),
       'utf8',
     ),
   ) as { stdout: string };
   const path = join(directory, provider);
+  const helpText = provider === 'claude' ? claudeHelp : provider === 'codex' ? codexHelp : agyHelp;
   await writeFile(
     path,
     `#!${process.execPath}
@@ -54,22 +73,24 @@ const has=(part)=>parts.includes(part), model=parts.find((part)=>part.startsWith
 fs.appendFileSync(${JSON.stringify(join(directory, 'calls'))},JSON.stringify({harness:provider,args:a})+'\\n');
 if(mode==='hang') {setInterval(()=>{},1000);return;}
 if(a.includes('--version')) {if(mode==='cleanup')require('node:child_process').spawn('/bin/sleep',['30'],{stdio:'ignore'}).unref();console.log(mode==='version'?'9.9.9':mode==='garbage'?'no version here':has('patch')?${JSON.stringify(untestedPatch(provider))}:${JSON.stringify(testedHarnessVersions[provider].minimum)});process.exit(0);}
-if(a.includes('--help')) {console.log(${JSON.stringify(provider === 'claude' ? claudeHelp : codexHelp)}.replace(mode==='enums'?'xhigh':'not-found', 'ultra'));process.exit(0);}
+if(a.includes('--help')) {let h=${JSON.stringify(helpText)};if(mode==='enums')h=h.replace('xhigh','ultra');if(mode==='hidden'&&provider==='agy')h=h.replace('--disable-slash-commands','');console.log(h);process.exit(0);}
 if(a.includes('abc')) {console.error(mode==='hidden'?'unknown option --max-turns':"argument 'abc' is invalid. must be a number");process.exit(1);}
 if(a.some(v=>v.includes('quiet-choir-missing-'))) {console.error('System prompt file not found');process.exit(1);}
 const paths = a.filter(v=>v.startsWith('--image=')).map(v=>v.slice(8));
-for(let i=0;i<a.length;i++) if(['--system-prompt-file','--append-system-prompt-file','--agents','--settings','--mcp-config','--output-schema'].includes(a[i])) paths.push(a[i+1]);
+for(let i=0;i<a.length;i++) if(['--system-prompt-file','--append-system-prompt-file','--agents','--settings','--mcp-config','--output-schema'].includes(a[i])||(provider==='agy'&&a[i]==='--json-schema')) paths.push(a[i+1]);
 if(provider==='codex') {paths.push(process.env.CODEX_HOME,process.env.CODEX_HOME+'/quiet-choir-probe.config.toml');if(fs.existsSync(process.env.CODEX_HOME+'/auth.json')) paths.push(process.env.CODEX_HOME+'/auth.json');}
 fs.writeFileSync(${JSON.stringify(join(directory, `${provider}-paths`))},JSON.stringify(paths.map(path=>({path, mode:fs.statSync(path).mode&511}))));
 if(provider==='codex'&&!(a.includes('model_reasoning_effort="bogus"')&&a.includes('--model')&&a[a.indexOf('--model')+1].startsWith('quiet-choir-nonexistent-'))) throw Error('probe could run inference');
 if(provider==='claude'&&!a[a.indexOf('--model')+1].startsWith('claude-quiet-choir-nonexistent-')) throw Error('probe could run inference');
+if(provider==='agy'&&!a[a.indexOf('--model')+1].startsWith('agy-quiet-choir-nonexistent-')) throw Error('probe could run inference');
 if(mode==='unknown') {console.error('unknown option --agents');process.exit(1);}
 let out=${JSON.stringify(fixture.stdout)};
 if(provider==='claude') out=out.replaceAll('claude-nonexistent-model-xyz',a[a.indexOf('--model')+1]);
-if(mode==='auth') out=JSON.stringify({type:'result',is_error:true,subtype:'error',api_error_status:401,result:'Authentication failed',total_cost_usd:0});
+if(provider==='agy') out=out.replaceAll('agy-quiet-choir-nonexistent-xyz',a[a.indexOf('--model')+1]);
+if(mode==='auth') out=provider==='agy'?JSON.stringify({event:'result',result:{status:'ERROR',error:'Unauthenticated (HTTP 401)',usage:{input_tokens:0,output_tokens:0,cache_read_tokens:0,total_tokens:0}}})+'\\n':JSON.stringify({type:'result',is_error:true,subtype:'error',api_error_status:401,result:'Authentication failed',total_cost_usd:0});
 if(mode==='cost') out=out.replace('"total_cost_usd":0','"total_cost_usd":0.25');
 if(mode==='tokens') out=out.replace('"input_tokens":0','"input_tokens":1');
-if(mode==='cache') out=out.replace('"cache_read_input_tokens":0','"cache_read_input_tokens":1');
+if(mode==='cache') out=provider==='agy'?out.replace('"cache_read_tokens":0','"cache_read_tokens":1'):out.replace('"cache_read_input_tokens":0','"cache_read_input_tokens":1');
 if(has('warning')) console.error('Warning: unknown value ignored');
 if(mode==='enums'&&provider==='codex') out=out.replaceAll("'xhigh'", "'ultra'");
 if(provider==='codex'&&model){
@@ -99,11 +120,12 @@ it('runs five checks per harness using full adapter argv and proves zero inferen
   const report = await probeHarnessContracts({
     claudeBinary: await binary('claude'),
     codexBinary: await binary('codex'),
+    agyBinary: await binary('agy'),
     codexHome: directory,
   });
   expect(report.ok, JSON.stringify(report.checks)).toBe(true);
   expect(report.zeroInference).toBe(true);
-  expect(report.checks).toHaveLength(10);
+  expect(report.checks).toHaveLength(15);
   expect(report.inherited).toMatchObject({
     model: 'configured-model',
     effort: 'xhigh',
@@ -118,6 +140,9 @@ it('runs five checks per harness using full adapter argv and proves zero inferen
   )?.args;
   const codex = calls.find(
     (call) => call.harness === 'codex' && call.args.includes('--output-schema'),
+  )?.args;
+  const agy = calls.find(
+    (call) => call.harness === 'agy' && call.args.includes('--json-schema'),
   )?.args;
   expect(claude).toEqual(
     expect.arrayContaining([
@@ -152,7 +177,24 @@ it('runs five checks per harness using full adapter argv and proves zero inferen
   expect(codex).not.toContain('--ignore-user-config');
   expect(codex).not.toContain('--ignore-rules');
   expect(codex?.slice(-2)).toEqual(['--', '-']);
-  for (const provider of ['claude', 'codex']) {
+  const agyArgs = agy ?? [];
+  expect(agyArgs[agyArgs.indexOf('--model') + 1]).toMatch(/^agy-quiet-choir-nonexistent-/u);
+  expect(agyArgs).toEqual(
+    expect.arrayContaining([
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      '--disable-slash-commands',
+      '--mode=default',
+      '--sandbox',
+      '--settings',
+      '--json-schema',
+      '--effort',
+      '--agent',
+      '--add-dir',
+    ]),
+  );
+  for (const provider of ['claude', 'codex', 'agy']) {
     const files = JSON.parse(await readFile(join(directory, `${provider}-paths`), 'utf8')) as {
       path: string;
       mode: number;
@@ -178,35 +220,55 @@ it.each(['auth', 'cost', 'tokens', 'cache', 'unknown', 'warning'])(
     expect(report.zeroInference).toBe(mode === 'warning');
   },
 );
-it.each(['claude', 'codex'] as const)('detects %s enum drift', async (provider) => {
+it.each(['auth', 'tokens', 'cache', 'unknown', 'warning'])(
+  'fails the agy exact-argv check for %s',
+  async (mode) => {
+    const report = await probeHarnessContracts({
+      harness: 'agy',
+      agyBinary: await binary('agy', mode),
+    });
+    expect(report.ok).toBe(false);
+    expect(report.checks.find((check) => check.check === 'argv')?.ok).toBe(false);
+    expect(report.zeroInference).toBe(mode === 'warning');
+  },
+);
+it.each(['claude', 'codex', 'agy'] as const)('detects %s enum drift', async (provider) => {
   const path = await binary(provider, 'enums');
   const report = await probeHarnessContracts({
     harness: provider,
     claudeBinary: path,
     codexBinary: path,
+    agyBinary: path,
     codexHome: directory,
   });
   expect(report.checks.find((check) => check.check === 'enums')?.ok).toBe(false);
   expect(report.ok).toBe(false);
 });
-it('detects hidden flag drift', async () => {
+it.each(['claude', 'agy'] as const)('detects %s hidden flag drift', async (provider) => {
+  const path = await binary(provider, 'hidden');
   const report = await probeHarnessContracts({
-    harness: 'claude',
-    claudeBinary: await binary('claude', 'hidden'),
+    harness: provider,
+    claudeBinary: path,
+    agyBinary: path,
   });
   expect(report.checks.find((check) => check.check === 'hidden-flags')?.ok).toBe(false);
 });
 const callsLog = async (): Promise<string> => readFile(join(directory, 'calls'), 'utf8');
-const probeArgv = { claude: '--json-schema', codex: '--output-schema' } as const;
+const probeArgv = {
+  claude: '--json-schema',
+  codex: '--output-schema',
+  agy: '--json-schema',
+} as const;
 const version = (report: DoctorReport) => report.checks.find((check) => check.check === 'version');
 const argv = (report: DoctorReport) => report.checks.find((check) => check.check === 'argv');
-const probeOptions = async (provider: 'claude' | 'codex', mode: string) => ({
+const probeOptions = async (provider: BuiltinProvider, mode: string) => ({
   harness: provider,
   claudeBinary: await binary('claude', mode),
   codexBinary: await binary('codex', mode),
+  agyBinary: await binary('agy', mode),
   codexHome: directory,
 });
-it.each(['claude', 'codex'] as const)(
+it.each(['claude', 'codex', 'agy'] as const)(
   'warns for an untested %s patch version, still runs the argv probe and stays usable',
   async (provider) => {
     const report = await probeHarnessContracts(await probeOptions(provider, 'patch'));
@@ -223,7 +285,7 @@ it.each(['claude', 'codex'] as const)(
     expect(report.harnesses[provider]?.version).toBe(untestedPatch(provider));
   },
 );
-it.each(['claude', 'codex'] as const)(
+it.each(['claude', 'codex', 'agy'] as const)(
   'fails an untested %s patch version under strict and keeps the probe result',
   async (provider) => {
     const report = await probeHarnessContracts({
@@ -360,12 +422,16 @@ it('retains an earlier cost failure across a later zero-cost provider', async ()
   const report = await probeHarnessContracts({
     claudeBinary: await binary('claude', 'cost'),
     codexBinary: await binary('codex'),
+    agyBinary: await binary('agy'),
     codexHome: directory,
   });
   expect(report.zeroInference).toBe(false);
   expect(
     report.checks.find((check) => check.harness === 'codex' && check.check === 'argv')?.ok,
   ).toBe(true);
+  expect(report.checks.find((check) => check.harness === 'agy' && check.check === 'argv')?.ok).toBe(
+    true,
+  );
 });
 it('bounds missing executables, timeouts, invalid deadlines, and cancellation', async () => {
   const missing = await probeHarnessContracts({
@@ -450,7 +516,7 @@ it('exports version discovery with nonfatal diagnostics and cancellation', async
   ).rejects.toThrow('cancelled');
 });
 async function runDoctor(
-  provider: 'claude' | 'codex',
+  provider: BuiltinProvider,
   mode: string,
   extra: readonly string[] = [],
 ): Promise<{ lines: string[]; error: unknown }> {
@@ -498,6 +564,14 @@ it.each([
     else expect(error).toMatchObject({ oclif: { exit: 1 } });
   },
 );
+it('prints machine-readable doctor JSON for --harness agy with --agy-binary', async () => {
+  const { lines, error } = await runDoctor('agy', 'ok', ['--json']);
+  const report = JSON.parse(lines.join('')) as DoctorReport;
+  expect(error).toBeUndefined();
+  expect(report).toMatchObject({ ok: true, zeroInference: true, verdict: 'ok' });
+  expect(report.checks).toHaveLength(5);
+  expect(report.harnesses['agy']?.version).toBe(testedHarnessVersions.agy.minimum);
+});
 it.each([
   ['ok', [], /^ok$/u, undefined],
   [
@@ -592,6 +666,46 @@ it('names user-level Codex instruction files in the inherited-defaults check wit
       kind: 'agents',
       path: join(home, 'AGENTS.md'),
       sha256: createHash('sha256').update(canary).digest('hex'),
+    },
+  ]);
+  expect(JSON.stringify(present)).not.toContain(canary);
+});
+
+it('names user-level Antigravity instruction files in the inherited-defaults check without leaking contents', async () => {
+  const home = join(directory, 'agy-home');
+  await mkdir(join(home, '.gemini', 'config', 'rules'), { recursive: true });
+  vi.stubEnv('HOME', home);
+  const options = { harness: 'agy', agyBinary: await binary('agy'), cwd: directory } as const;
+  const check = (report: DoctorReport) =>
+    report.checks.find((entry) => entry.check === 'inherited-defaults');
+
+  const absent = await probeHarnessContracts(options);
+  expect(check(absent)?.ok).toBe(true);
+  expect(check(absent)?.message).toContain('No user-level instruction files were found.');
+  expect(absent.agyInstructions).toEqual([]);
+
+  const canary = 'DOCTOR_AGY_GEMINI_CANARY_7742';
+  const geminiMd = join(home, '.gemini', 'GEMINI.md');
+  const ruleFile = join(home, '.gemini', 'config', 'rules', 'style.md');
+  await writeFile(geminiMd, canary);
+  await writeFile(ruleFile, 'rule canary');
+  const present = await probeHarnessContracts(options);
+  const message = check(present)?.message ?? '';
+  expect(check(present)?.ok).toBe(true);
+  expect(message).toContain(geminiMd);
+  expect(message).toContain(ruleFile);
+  expect(present.agyInstructions).toEqual([
+    {
+      scope: 'user',
+      kind: 'gemini-md',
+      path: geminiMd,
+      sha256: createHash('sha256').update(canary).digest('hex'),
+    },
+    {
+      scope: 'user',
+      kind: 'rule',
+      path: ruleFile,
+      sha256: createHash('sha256').update('rule canary').digest('hex'),
     },
   ]);
   expect(JSON.stringify(present)).not.toContain(canary);

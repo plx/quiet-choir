@@ -84,7 +84,9 @@ export const policyOverrideSchema = z
             ? ['maxTurns', 'maxBudgetUsd']
             : rule.kind === 'claude'
               ? ['effort']
-              : [];
+              : rule.kind === 'agy'
+                ? ['maxTurns', 'maxBudgetUsd', 'effort']
+                : [];
     if (rule.kind === 'step' || rule.kind === 'exec') invalid.push(...Object.keys(streaming));
     for (const key of invalid) {
       if (Reflect.get(rule, key) !== undefined)
@@ -143,14 +145,16 @@ const claudeLimitKeys = ['maxTurns', 'maxBudgetUsd'] as const;
 
 /**
  * The harness-specific limit keys an agent call records and passes on: `effort` for Codex,
- * `maxTurns` and `maxBudgetUsd` for Claude, and for a registered harness whichever of `maxTurns`
- * and `maxBudgetUsd` its options schema declares (`optionKeys` are that schema's top-level keys).
- * Keying on the registration rather than the adapter keeps records independent of whether an
- * adapter is available, as on replay or under rehearsal. Effort stays Codex-only. @internal
+ * `maxTurns` and `maxBudgetUsd` for Claude, none for Antigravity, and for a registered harness
+ * whichever of `maxTurns` and `maxBudgetUsd` its options schema declares (`optionKeys` are that
+ * schema's top-level keys). Keying on the registration rather than the adapter keeps records
+ * independent of whether an adapter is available, as on replay or under rehearsal. Effort stays
+ * Codex-only. @internal
  */
 export function agentLimitKeys(harness: string, optionKeys: readonly string[]): readonly string[] {
   if (harness === 'codex') return ['effort'];
   if (harness === 'claude') return claudeLimitKeys;
+  if (harness === 'agy') return [];
   return claudeLimitKeys.filter((key) => optionKeys.includes(key));
 }
 

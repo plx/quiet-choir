@@ -1,9 +1,9 @@
 # quiet-choir
 
 quiet-choir is a local TypeScript workflow engine for agents. Workflows use ordinary loops and
-branches around durable named effects: local callbacks, Claude Code calls, Codex calls, and sleeps.
-Zod schemas define the data contracts. The installed harness CLIs provide authentication and agent
-execution; quiet-choir owns checkpointing and replay.
+branches around durable named effects: local callbacks, Claude Code calls, Codex calls, Antigravity
+calls, and sleeps. Zod schemas define the data contracts. The installed harness CLIs provide
+authentication and agent execution; quiet-choir owns checkpointing and replay.
 
 This is a private, version 0.0.0 prototype. Resume restarts the workflow body and reuses completed
 effects; it does not restore a JavaScript continuation or a native agent conversation. Effects are

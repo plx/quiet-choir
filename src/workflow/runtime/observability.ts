@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto';
 import { digest, jsonValue } from './json.js';
 import { environmentSummary } from './agent-environment.js';
 import { resolveIsolation } from './agent-isolation.js';
-import type { JsonValue, HarnessRequestInput, ClaudeOptions, CodexOptions } from './model.js';
+import type {
+  AgyOptions,
+  JsonValue,
+  HarnessRequestInput,
+  ClaudeOptions,
+  CodexOptions,
+} from './model.js';
 import type { AttemptPolicy } from './policy.js';
 import type { RunRecord } from './store.js';
 import type {
@@ -56,7 +62,13 @@ export function requestSummary(
       maxTurns: request.harness === 'claude' ? (execution.policy.maxTurns ?? null) : null,
       maxBudgetUsd: request.harness === 'claude' ? (execution.policy.maxBudgetUsd ?? null) : null,
       sandbox:
-        request.harness === 'codex' ? ((request.options as CodexOptions).sandbox ?? null) : null,
+        request.harness === 'codex'
+          ? ((request.options as CodexOptions).sandbox ?? null)
+          : request.harness === 'agy'
+            ? (request.options as AgyOptions).sandbox === true
+              ? 'sandbox'
+              : null
+            : null,
       killGraceMs: execution.policy.killGraceMs ?? null,
     },
     tools:

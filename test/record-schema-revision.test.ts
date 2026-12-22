@@ -94,6 +94,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '20': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 21 (#584) changed only the nested launch shape (package), so it repeats 20.
   '21': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 22 (ADR 0069) changed only nested shapes (capabilities agy fields, instruction source kinds), so it repeats 21.
+  '22': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -144,6 +146,9 @@ const revisionNineteenReadDigest =
   '3ab6aab1a745e9812f9959ab091ddc77ad06df748ff5b9245da03990de25fa30';
 // digest(readRun(...)) of the installed revision-twenty fixture, computed on unmodified main a3a9d6b.
 const revisionTwentyReadDigest = '5bab275ae089d60b51d48e2dda40fce519589c8c94ab479ff51d10125dc6efa3';
+// digest(readRun(...)) of the installed revision-twenty-one fixture, computed on unmodified main afb4292.
+const revisionTwentyOneReadDigest =
+  'ea8920785f74ecfe22a9a2d74ca816d181ce27749c985c4836baa187be2ec748';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -173,6 +178,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   '21': {
     zod: '4.5.4',
     run: 'fa3e766e6462e7e909803a11dade69afc3f72408cc7178e8cfa986244a4929f2',
+    steps: '37b78a978b4ed153dc6e76715de70e397b4db12812e6e7f794ff8b5ce5ff17cb',
+  },
+  '22': {
+    zod: '4.5.4',
+    run: '12e41106c19078ce4c6469e53c037e64981adbc88387678355728e99ac2b70b5',
     steps: '37b78a978b4ed153dc6e76715de70e397b4db12812e6e7f794ff8b5ce5ff17cb',
   },
 };
@@ -1222,10 +1232,19 @@ describe('revision-three records (static addDirs before bounded call-site roots,
     expect(result.status).toBe('completed');
     const saved = await readRun({ stateDir, runId });
     expect(saved.steps['read']).toEqual(original.steps['read']);
-    // The stored role was unpinned; resume replaces it with the pinned entry.
-    expect(saved.capabilities?.profiles['reader']).toEqual({
+    // The stored role was unpinned; resume replaces it with the pinned entry and rev-22 agy baseline.
+    expect(saved.capabilities?.profiles['reader']).toMatchObject({
       ...original.capabilities?.profiles['reader'],
       harness: 'claude',
+      agyAccess: 'none',
+      environment: {
+        ...original.capabilities?.profiles['reader']?.environment,
+        agy: { set: [], unset: [] },
+      },
+    });
+    expect(saved.capabilities?.profiles['reader']?.agy).toMatchObject({
+      mode: 'default',
+      toolPermission: 'strict',
     });
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
   });
@@ -1842,7 +1861,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(21);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(22);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -2638,10 +2657,19 @@ describe('revision-eighteen records (a manifest before roster pins, #579)', () =
     expect(result.status).toBe('completed');
     const saved = await readRun({ stateDir, runId });
     expect(saved.steps['prepare']).toEqual(original.steps['prepare']);
-    // Resume replaces the stored unpinned role with the pinned entry.
-    expect(saved.capabilities?.profiles['scout']).toEqual({
+    // Resume replaces the stored unpinned role with the pinned entry and current rev-22 agy baseline.
+    expect(saved.capabilities?.profiles['scout']).toMatchObject({
       ...original.capabilities?.profiles['scout'],
       harness: 'claude',
+      agyAccess: 'none',
+      environment: {
+        ...original.capabilities?.profiles['scout']?.environment,
+        agy: { set: [], unset: [] },
+      },
+    });
+    expect(saved.capabilities?.profiles['scout']?.agy).toMatchObject({
+      mode: 'default',
+      toolPermission: 'strict',
     });
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
   });
@@ -2817,6 +2845,86 @@ describe('revision-twenty records (a launch before launch.package, #584)', () =>
     await editSnapshot(runId, (raw) => {
       raw['schemaRevision'] = 21;
       (raw['launch'] as Record<string, unknown>)['package'] = value;
+    });
+    await expect(readRun({ stateDir, runId })).rejects.toThrow();
+  });
+});
+
+describe('revision-twenty-one records (before built-in agy profiles and instruction kinds, ADR 0069)', () => {
+  const runId = 'revision-twenty-one';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/revision-twenty-one-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  const workflow = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.null(),
+    roster: defineRoster({
+      Scout: { harness: 'claude', tools: ['Read', 'Grep', 'Glob'] },
+    }),
+    async run(ctx) {
+      await ctx.now('prepare');
+      return null;
+    },
+  });
+
+  it('read exactly as on main, with capabilities carrying no agy block', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(21);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(revisionTwentyOneReadDigest);
+    expect(record.capabilities?.defaults).not.toHaveProperty('agy');
+    expect(record.capabilities?.profiles['Scout']).not.toHaveProperty('agy');
+    expect(record.status).toBe('failed');
+  });
+
+  it('resume, preserve completed steps and grant digests, and save revision 22', async () => {
+    await install();
+    const original = await readRun({ stateDir, runId });
+    const legacyScout = original.capabilities?.profiles['Scout'];
+    if (!legacyScout) throw new Error('missing Scout profile in rev-21 fixture');
+    const result = await runWorkflow(workflow, { ...options, stateDir, runId, resume: true });
+    expect(result.status).toBe('completed');
+    const saved = await readRun({ stateDir, runId });
+    expect(saved.steps['prepare']).toEqual(original.steps['prepare']);
+    const resumedScout = saved.capabilities?.profiles['Scout'];
+    if (!resumedScout) throw new Error('missing Scout profile after resume');
+    expect(resumedScout.agyAccess).toBe('none');
+    expect(resumedScout.agy?.mode).toBe('default');
+    expect(profileGrantDigest(resumedScout)).toBe(profileGrantDigest(legacyScout));
+    expect(recordSchemaDrift(saved)).toBeUndefined();
+    expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
+  });
+
+  it('refuse an unknown key in capabilities.defaults.agy or an invalid agyAccess', async () => {
+    await install();
+    await editSnapshot(runId, (raw) => {
+      raw['schemaRevision'] = 22;
+      const defaults = (raw['capabilities'] as Record<string, unknown>)['defaults'] as Record<
+        string,
+        unknown
+      >;
+      defaults['agy'] = { mode: 'default', unknownFlag: true };
+    });
+    await expect(readRun({ stateDir, runId })).rejects.toThrow();
+
+    await rm(join(stateDir, runId), { recursive: true, force: true });
+    await install();
+    await editSnapshot(runId, (raw) => {
+      raw['schemaRevision'] = 22;
+      const defaults = (raw['capabilities'] as Record<string, unknown>)['defaults'] as Record<
+        string,
+        unknown
+      >;
+      defaults['agyAccess'] = 'super';
     });
     await expect(readRun({ stateDir, runId })).rejects.toThrow();
   });

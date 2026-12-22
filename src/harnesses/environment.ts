@@ -18,10 +18,21 @@ const sessionNames = new Set([
   'CODEX_THREAD_ID',
   'CODEX_SESSION_ID',
   'CODEX_TURN_ID',
+  'ANTIGRAVITY_SESSION_ID',
+  'ANTIGRAVITY_CONVERSATION_ID',
+  'AGY_SESSION_ID',
+  'AGY_CONVERSATION_ID',
   'AI_AGENT',
   'TRACEPARENT',
 ]);
-const sessionPrefixes = ['CLAUDE_CODE_', 'CLAUDE_PLUGIN_', 'CODEX_INTERNAL_', 'CODEX_COMPANION_'];
+const sessionPrefixes = [
+  'CLAUDE_CODE_',
+  'CLAUDE_PLUGIN_',
+  'CODEX_INTERNAL_',
+  'CODEX_COMPANION_',
+  'ANTIGRAVITY_INTERNAL_',
+  'AGY_INTERNAL_',
+];
 /** `CLAUDE_CODE_*` names that select authentication or behavior rather than describe a session. */
 const keptClaudeCode = /^CLAUDE_CODE_(?:USE_.*|OAUTH_TOKEN|EFFORT_LEVEL|SUBAGENT_MODEL)$/u;
 
@@ -32,7 +43,7 @@ function hostSession(name: string): boolean {
   return !keptClaudeCode.test(name);
 }
 const behavior =
-  /^(?:ANTHROPIC_|CLAUDE_CODE_USE_|OPENAI_|CODEX_API_KEY$|CODEX_HOME$|CLAUDE_CODE_EFFORT_LEVEL$|CLAUDE_CODE_SUBAGENT_MODEL$|CLAUDE_CODE_OAUTH_TOKEN$|MAX_THINKING_TOKENS$|CLAUDE_CONFIG_DIR$)/u;
+  /^(?:ANTHROPIC_|CLAUDE_CODE_USE_|OPENAI_|CODEX_API_KEY$|CODEX_HOME$|CLAUDE_CODE_EFFORT_LEVEL$|CLAUDE_CODE_SUBAGENT_MODEL$|CLAUDE_CODE_OAUTH_TOKEN$|MAX_THINKING_TOKENS$|CLAUDE_CONFIG_DIR$|GEMINI_|GOOGLE_CLOUD_|GOOGLE_API_KEY$|AGY_CLI_MAC_OPTION_AS_ALT$)/u;
 
 /** Validate adapter configuration without reading the host environment. @internal */
 export function validateScrubEnvironment(scrub: ScrubEnvironment | undefined): void {
@@ -51,11 +62,14 @@ export function validateScrubEnvironment(scrub: ScrubEnvironment | undefined): v
  * environment.
  *
  * The scrub removes `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT`, `AI_AGENT`, `TRACEPARENT`,
- * `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `CODEX_TURN_ID`, and every `CLAUDE_PLUGIN_*`,
- * `CODEX_INTERNAL_*`, `CODEX_COMPANION_*` and `CLAUDE_CODE_*` name except `CLAUDE_CODE_USE_*`,
- * `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_CODE_SUBAGENT_MODEL`.
- * Credentials and configuration such as `ANTHROPIC_*`, `OPENAI_*`, `CODEX_HOME`, `CODEX_API_KEY`
- * and `CLAUDE_CONFIG_DIR` are kept. `scrub` adds exact names, or `false` disables scrubbing.
+ * `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `CODEX_TURN_ID`, `ANTIGRAVITY_SESSION_ID`,
+ * `ANTIGRAVITY_CONVERSATION_ID`, `AGY_SESSION_ID`, `AGY_CONVERSATION_ID`, and every
+ * `CLAUDE_PLUGIN_*`, `CODEX_INTERNAL_*`, `CODEX_COMPANION_*`, `ANTIGRAVITY_INTERNAL_*`,
+ * `AGY_INTERNAL_*` and `CLAUDE_CODE_*` name except `CLAUDE_CODE_USE_*`, `CLAUDE_CODE_OAUTH_TOKEN`,
+ * `CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_CODE_SUBAGENT_MODEL`. Credentials and configuration such
+ * as `ANTHROPIC_*`, `OPENAI_*`, `CODEX_HOME`, `CODEX_API_KEY`, `CLAUDE_CONFIG_DIR`, `GEMINI_*`,
+ * `GOOGLE_CLOUD_*`, `GOOGLE_API_KEY` and `AGY_CLI_MAC_OPTION_AS_ALT` are kept. `scrub` adds exact
+ * names, or `false` disables scrubbing.
  *
  * The summary lists names only, never values: `variables` are inherited authentication and
  * behavior names, and `scrubbed` every name removed.
