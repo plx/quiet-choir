@@ -3,16 +3,14 @@ import { legacyAgentIdentity } from './legacy-agent.js';
 import type { HarnessDeclaration } from './harness-model.js';
 import { environmentEdits } from './agent-environment.js';
 import { createHash } from 'node:crypto';
-import { digest, jsonValue } from './json.js';
+import { jsonValue } from './json.js';
 import type { HarnessRequestInput, BuiltinHarnessRequestInput, JsonValue } from './model.js';
+import { stepIdentity, type StepIdentity } from './step-identity.js';
 
-/** Component hashes explain drift without persisting prompts or dependencies. */
-export type StepIdentity = Readonly<Record<string, string>>;
-
-/** Hash each semantic component independently. @internal */
-export function stepIdentity(components: Record<string, JsonValue>): StepIdentity {
-  return Object.fromEntries(Object.entries(components).map(([key, value]) => [key, digest(value)]));
-}
+// The digest lives apart so that legacy-agent.ts, which this module imports, can share it.
+export type { StepIdentity } from './step-identity.js';
+/** @internal */
+export { stepIdentity } from './step-identity.js';
 
 /** Explicit request identity before any authorized execution overrides. @internal */
 export function agentIdentity(

@@ -32,6 +32,16 @@ fixture cases in `packages/rehearsals/merge-down/` and `packages/rehearsals/exec
 with its `.fixtures.json`, when a change alters a workflow's path, and a package to the script's
 table when you add one.
 
+`cycles:check` runs right after the build and rejects import cycles in the built package.
+`scripts/check-import-cycles.mjs` reads the static relative imports and re-exports of every module
+in `dist/` and fails when a module can reach itself, naming the source modules and the emitted line
+of each import; `test/import-cycles.test.mjs` holds its fixtures. It also fails when `dist/` is not
+the build of the current `src/`, so run `npm run build` first after an edit. It reads the emitted
+JavaScript because the compiler decides which type imports disappear: an `import type` back edge is
+not a cycle, but an inline `import { type X }` is one, since the compiler keeps the import. There is
+no exception list: move what the modules share into a module that imports none of them, as
+`src/workflow/runtime/step-identity.ts` does for the two agent identities.
+
 `test:cli` first runs `test/cli-smoke-runner.test.mjs` (the runner's own `node:test` checks) and
 then `scripts/run-cli-smokes.mjs`, which runs every `test/*smoke.mjs` against the built CLI, four at
 a time by default. A new smoke needs no CI or `package.json` edit; CI runs `npm run test:cli` in a
