@@ -44,7 +44,6 @@
 import {
   defineTeam,
   z,
-  type JsonValue,
   type MapStepError,
   type Prompt,
   type Settled,
@@ -63,19 +62,10 @@ import {
   settledMap,
   statusOf,
   type CallDefaults,
+  type PromptRecord,
 } from './pattern-kit.js';
 import { brief, bullets, fence, promptText } from './text.js';
 import { Proposal, Rationale, rubric } from './types.js';
-
-/**
- * A settled-map item that carries its key, the rendered prompt the mapper sends, and where the call
- * runs (see `placement`).
- */
-interface PromptRecord {
-  readonly key: string;
-  readonly prompt: string;
-  readonly placement?: JsonValue;
-}
 
 /**
  * A judge map item: its key, its rendered prompt, and what the reply schema is built from (the
@@ -356,7 +346,7 @@ export interface TournamentResult<K extends string = DesignCriterion> {
   /** How many proposer and judge calls failed: `failedEntrants.length + failedJudges`. */
   readonly failures: number;
   /** `'complete'` when every proposer and judge answered, else `'degraded'`. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**
@@ -888,7 +878,7 @@ export interface RankResult<T> {
   /** Always 0: the ranker call is required, so its failure throws instead of being tolerated. */
   readonly failures: number;
   /** Always `'complete'`: rank tolerates no failed call. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**
@@ -1076,7 +1066,7 @@ export interface RouteResult<K extends string> {
   /** How many router calls failed: 1 when the fallback was taken, else 0. */
   readonly failures: number;
   /** `'degraded'` when the router call failed and the fallback was taken, else `'complete'`. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**
@@ -1360,7 +1350,7 @@ export interface ClassifyResult<T, L extends string> {
   /** How many batch calls failed: the same as `failedChunks`. */
   readonly failures: number;
   /** `'complete'` when every batch call succeeded, else `'degraded'`. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**

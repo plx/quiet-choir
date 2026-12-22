@@ -144,7 +144,7 @@ export interface CritiqueReviseResult {
    * `'complete'` when every critic call answered, else `'degraded'`. Whether the draft was approved
    * is `approved`; open issues are in `issues`.
    */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /** The schema of a {@link CritiqueReviseResult}, for a workflow `output` or a saved result. */
@@ -482,7 +482,7 @@ export interface FixUntilGreenResult {
    * `'complete'` when every fix call answered, else `'degraded'`. Whether the check passed is
    * `outcome`: only the command decides it.
    */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**
@@ -734,7 +734,7 @@ export interface EscalateResult<V> {
    * `'complete'` when every attempt's call answered, else `'degraded'`. Whether an attempt was
    * accepted is `outcome`.
    */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /**

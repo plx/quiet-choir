@@ -1,15 +1,18 @@
 // quiet-choir/std pattern-kit: the internal helpers the pattern modules share (defaults, option
-// validation, ID-safe keyed records and settled-map options), exercised directly and through one
-// real settled map so their typing composes with ctx.map.
+// validation, ID-safe keyed records, the prompt record and settled-map options), exercised directly
+// and through one real settled map so their typing composes with ctx.map. Type assertions are
+// checked by `npm run typecheck`.
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 import {
   defineWorkflow,
   runWorkflow,
   stepId,
   z,
+  type JsonValue,
   type MapStepError,
   type Settled,
 } from '../src/index.js';
+import * as std from '../src/std/index.js';
 import * as kit from '../src/std/pattern-kit.js';
 import { ScriptedHarness, makeRoot, promptOf, removeRoot, runOptions } from './std-harness.js';
 
@@ -82,6 +85,35 @@ describe('keyed', () => {
     const records = kit.keyed(['a', 'a', 'src/x.ts'], (item) => item);
     expect(records.map((record) => record.key)).toEqual(['a', 'a.2', stepId('src/x.ts')]);
     expect(records.map((record) => record.label)).toEqual(['a', 'a', 'src/x.ts']);
+  });
+});
+
+describe('PromptRecord', () => {
+  it('is a key, a prompt and the placement, exactly what the prompt maps fingerprint', () => {
+    expectTypeOf<kit.PromptRecord>().toEqualTypeOf<{
+      readonly key: string;
+      readonly prompt: string;
+      readonly placement?: JsonValue;
+    }>();
+    const record = (calls?: kit.CallDefaults): kit.PromptRecord => ({
+      key: 'a',
+      prompt: 'p',
+      ...kit.placement(calls),
+    });
+    expect(JSON.stringify(record())).toBe('{"key":"a","prompt":"p"}');
+    expect(JSON.stringify(record({ cwd: 'pkg' }))).toBe(
+      '{"key":"a","prompt":"p","placement":{"cwd":"pkg","addDirs":null,"worktree":null}}',
+    );
+    expectTypeOf(kit.settledMap<kit.PromptRecord>({}).key)
+      .parameter(0)
+      .toEqualTypeOf<kit.PromptRecord>();
+  });
+
+  it('stays internal: std.patterns re-exports only CallDefaults from the kit', () => {
+    expectTypeOf<std.patterns.CallDefaults>().toEqualTypeOf<kit.CallDefaults>();
+    // @ts-expect-error -- the settled-map record is not part of the public barrel.
+    expectTypeOf<std.patterns.PromptRecord>().toEqualTypeOf<kit.PromptRecord>();
+    expect(Object.keys(kit).filter((name) => name in std.patterns)).toEqual([]);
   });
 });
 
