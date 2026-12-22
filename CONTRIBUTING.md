@@ -124,24 +124,28 @@ to them instead of restating them here or in a pull request.
 
 **Example: a round trip to remove.** The stream reader decodes each Claude output line, and
 `ClaudeProtocol.feed` in `src/harnesses/protocol.ts` receives the decoded event. Turning the
-terminal envelope back into text there, so that a text parser can decode it again
-([#817](https://github.com/plx/quiet-choir/issues/817)), protects nothing: the value has not changed
-and usage is computed twice. One classifier for the decoded envelope can serve both the streamed and
-the buffered path, and `test/stream-protocol.test.ts` checks that the two agree. Serializing only
-the requested `structured_output` is a real conversion, because `HarnessResponse.text` is text.
+terminal envelope back into text there, so that a text parser can decode it again, protects nothing:
+the value has not changed and usage is computed twice.
+[#817](https://github.com/plx/quiet-choir/issues/817) replaces that with one classifier for the
+decoded envelope, and makes `test/stream-protocol.test.ts` compare the streamed and buffered paths
+on it. Serializing only the requested `structured_output` is a real conversion, because
+`HarnessResponse.text` is text.
 
-**Example: a second validation to keep.** A step's result is parsed with its schema before it is
-saved, and the saved copy is parsed again before the workflow body sees it. In a pull request the
+**Example: a second validation to keep.** A local step's result is parsed with its schema before it
+is saved, and the saved copy is parsed again before the workflow body sees it. In a pull request the
 answers would be:
 
 - Owner: the effect path in `src/workflow/runtime/runner.ts` and `jsonValue` in
   `src/workflow/runtime/json.ts`, under [ADR 0017](docs/decisions/0017-schema-first-values.md).
-- Path: callback or agent result, step schema, key-sorted JSON in the record, step schema again, a
-  copy in schema field order for the body. The second parse is needed because a replay reads bytes
-  that another process wrote, and because key-sorted output could change a later prompt. A first run
-  takes the same path, so it sees what a replay will see.
+- Path: callback result, step schema, key-sorted JSON in the record, step schema again, a copy in
+  schema field order for the body. The second parse restores the field order, because key-sorted
+  output could change a later prompt. A first run takes the same path as a replay, so that both give
+  the body the same value.
 - Drift: the test in `test/schema-values.test.ts` whose name starts with
-  `preserves schema field order in returned values`.
+  `preserves schema field order in returned values`. It fails if a first run or a replay returns the
+  stored, key-sorted copy. It does not notice a first run that skips the second parse and returns
+  the once-parsed value, whose record keys can be in a different order from a replay's.
+  [#816](https://github.com/plx/quiet-choir/issues/816) covers that case.
 
 Similar-looking code, the number of casts and a possible JSON round trip are questions to ask in
 review, not reasons to block a pull request on their own. Do not add lint warnings for them.
