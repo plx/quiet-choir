@@ -518,6 +518,11 @@ describe('topoWaves', () => {
       [task('a'), task('b', 'c', 'c'), task('c', 'a', 'd'), task('d', 'b')],
       'cycle "b" -> "c" -> "d" -> "b"',
     ],
+    [
+      'a cycle through the first blocked dependency an item lists',
+      [task('a', 'c', 'b'), task('b', 'a'), task('c', 'a')],
+      'cycle "a" -> "c" -> "a"',
+    ],
     ['a self-dependency', [task('a'), task('s', 'a', 's')], 'cycle "s" -> "s"'],
     [
       'only the first of two cycles',
@@ -542,11 +547,24 @@ describe('topoWaves', () => {
     expect(Object.keys(thrown as Error)).toEqual([]);
   });
 
-  it('keeps the analysis it shares with decompose out of std, std.data and std.patterns', () => {
-    const areas = { ...std, ...std.data, ...std.patterns };
+  it('keeps the analysis it shares with decompose out of std', () => {
+    const inside = (entries: readonly [string, unknown][]) =>
+      entries.flatMap<[string, unknown]>(([, value]) =>
+        typeof value === 'object' && value !== null ? Object.entries(value) : [],
+      );
+    // The areas of std, what each area exports, and what a namespace among those exports holds.
+    const areas = Object.entries<unknown>(std);
+    const exported = inside(areas);
+    const all = [...areas, ...exported, ...inside(exported)];
+    /** The exports of `std` that have the name of one of `helpers`, or are one under any name. */
+    const found = (helpers: Readonly<Record<string, unknown>>) =>
+      Object.entries(helpers).flatMap(([helper, itself]) =>
+        all.filter(([name, value]) => name === helper || value === itself).map(([name]) => name),
+      );
+    // A public helper is found, so the empty result below means something.
+    expect(found({ topoWaves: data.topoWaves })).toEqual(['topoWaves']);
     expect(Object.keys(graph)).toContain('dependencyWaves');
-    expect(Object.keys(graph).filter((name) => name in areas)).toEqual([]);
-    expect(Object.values(areas)).not.toContain(graph.dependencyWaves);
+    expect(found(graph)).toEqual([]);
     // Each directive covers one name lookup, so exporting the type leaves it unused.
     // @ts-expect-error -- not public.
     expectTypeOf<std.data.DependencyAnalysis<string>>();

@@ -755,14 +755,18 @@ describe('decompose', () => {
       run(
         workflow('decompose', async (ctx) => {
           const reads: Record<string, number[]> = {};
-          const { waves } = await aggregate.decompose(ctx, {
-            id: 'plan',
-            team: { planner: counting(ctx.claude.bind({}), reads) },
-            goal: 'Add a --json flag to the export command.',
-            // The default repair prompt shows each task, which reads its dependencies again.
-            prompts: { repair: (_tasks, problems) => problems.join(' ') },
-          });
-          return { reads, waves: waves.map((wave) => wave.map((item) => item.id)) };
+          const decomposition = await aggregate
+            .decompose(ctx, {
+              id: 'plan',
+              team: { planner: counting(ctx.claude.bind({}), reads) },
+              goal: 'Add a --json flag to the export command.',
+              // The default repair prompt shows each task, which reads its dependencies again.
+              prompts: { repair: (_tasks, problems) => problems.join(' ') },
+            })
+            // A repair that is still invalid is refused; its reads count too.
+            .catch(() => null);
+          const waves = decomposition?.waves.map((wave) => wave.map((item) => item.id)) ?? null;
+          return { reads, waves };
         }),
         planner(lists),
         runId,
@@ -771,10 +775,12 @@ describe('decompose', () => {
     const cyclic = [task('T1', ['T2']), task('T2', ['T1'])];
     const planned = await decomposed({ plan: valid }, 'planned');
     const repaired = await decomposed({ plan: cyclic, repair: valid }, 'repaired');
+    const refused = await decomposed({ plan: cyclic, repair: cyclic }, 'refused');
     const waves = [['T1'], ['T2']];
-    expect([planned.output, repaired.output]).toEqual([
+    expect([planned.output, repaired.output, refused.output]).toEqual([
       { reads: { plan: [1, 1] }, waves },
       { reads: { plan: [1, 1], repair: [1, 1] }, waves },
+      { reads: { plan: [1, 1], repair: [1, 1] }, waves: null },
     ]);
   });
 
