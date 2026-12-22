@@ -7,7 +7,7 @@
   a run whose named fixture (`--harness name=fixture:FILE`) resolved to a path containing a newline
   no longer fails with `Named --harness must be name=fixture:<JSON file>`. Errors in the `--harness`
   values themselves, a repeated name included, are now reported before any fixture file is read, so
-  one of them is reported ahead of a missing or invalid file named earlier on the command line.
+  one of them is reported ahead of any missing or invalid fixture file.
 - Parse a supplied workflow input from its canonical (key-sorted) copy, as a resume without input
   already parses the saved copy (ADR 0017). A `z.record` or other JSON-keyed input now reaches the
   body in the same key order on a fresh run and on `workflow resume RUN`, so a prompt or schema

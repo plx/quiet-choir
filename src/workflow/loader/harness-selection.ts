@@ -114,10 +114,11 @@ function parseHarnessSpecifiers(
 
 /**
  * Read fixture files, the unnamed global one first whatever order they come in. Paths are used as
- * given, so a file selected by a flag and the same file inherited from a record load alike. At most
- * one file is unnamed and names are unique: `parseHarnessSpecifiers` ensures it for flags, and the
- * launch policy schema in `question-schema.ts` for a record. The rules on what a named file may
- * contain are checked here, because the content can change after it was recorded.
+ * given and both callers resolve them, so a file selected by a flag and the same file inherited from
+ * a record load alike. At most one file is unnamed and names are unique: `parseHarnessSpecifiers`
+ * ensures it for flags, and the launch policy schema in `question-schema.ts` for a record. The rules
+ * on what a named file may contain are checked here, because the content can change after it was
+ * recorded.
  */
 async function loadFixtureSelection(
   files: readonly FixtureFile[],
@@ -271,7 +272,10 @@ export async function inheritHarnessSelection(
   recorded: LaunchPolicy['harness'],
   warn: (message: string) => void,
 ): Promise<HarnessSelection> {
-  const fixturePart = await loadFixtureSelection(recorded.fixtures ?? [], (error) => {
+  // The paths of a policy that an embedder states are absolute but can be unnormalized. Resolve them
+  // like a flag's path, so this reads the file that the run's emitted `--harness` flags name.
+  const files = (recorded.fixtures ?? []).map((file) => ({ ...file, path: resolve(file.path) }));
+  const fixturePart = await loadFixtureSelection(files, (error) => {
     const path =
       error instanceof Error && 'path' in error && typeof error.path === 'string'
         ? error.path

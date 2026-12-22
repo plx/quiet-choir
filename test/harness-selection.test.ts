@@ -504,6 +504,22 @@ describe('direct and inherited selections of the same fixture files', () => {
     );
   });
 
+  it.each(['/./f.json', '//f.json', '/missing/../f.json', '/f.json/'])(
+    'inherits a path stated as DIR%s from the file its emitted specifier names',
+    async (suffix) => {
+      const { cwd, global } = await fixtureDirectory();
+      // `--harness` records resolved paths; a policy an embedder states only has to be absolute.
+      const path = `${cwd}${suffix}`;
+      const recorded: LaunchPolicy['harness'] = {
+        kind: 'fixture',
+        fixtures: [{ path, sha256: sha256(global) }],
+      };
+      const inherited = await inheritHarnessSelection(undefined, recorded, unexpected);
+      expect(inherited.sources).toEqual([{ path: join(cwd, 'f.json'), sha256: sha256(global) }]);
+      expect(inherited).toEqual(await readHarnessSelection(`fixture:${path}`, undefined, '/'));
+    },
+  );
+
   it.each([
     ['exec', '"exec":[{"step":"x","stdout":""}]', 'has exec rules or a commands mode'],
     ['decisions', '"decisions":{"ask":{"answers":{"ok":{"noul":1}}}}', 'has decisions'],
@@ -529,9 +545,11 @@ describe('--harness specifier errors', () => {
     const cwd = await mkdtemp(join(tmpdir(), 'choir-selection-'));
     directories.push(cwd);
     // No fixture file exists, so a file read first would fail with ENOENT instead.
-    await expect(
-      readHarnessSelection(['fixture:f.json', ...named], undefined, cwd),
-    ).rejects.toThrow(message);
+    for (const specifiers of [
+      ['fixture:f.json', ...named],
+      [...named, 'fixture:f.json'],
+    ])
+      await expect(readHarnessSelection(specifiers, undefined, cwd)).rejects.toThrow(message);
   });
 });
 
