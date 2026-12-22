@@ -139,7 +139,8 @@ export interface DivergenceRefusal {
  * map (`{stepId, components, map: true}`, plus `legacy: true` and no components for a journal that
  * predates per-component fingerprints) or each skipped ID (`{stepId, skipped}`, where `skipped` is
  * `step`, `map` or `child-frame`), and `details.next` holds the fork command's bare argv. `next` is
- * the same argv with a `why` naming what diverged, for the failure's top-level `next`. @internal
+ * the same argv with a `why` naming what diverged, for the failure's top-level `next`; when the fork
+ * needs an `--input`, the `why` says so too. @internal
  */
 export function divergenceRefusal(
   change: StepIdentityChangedError | ReplaySkippedError | SettledMapChangedError,
@@ -156,6 +157,11 @@ export function divergenceRefusal(
       { divergent, next: [argv] },
       { cause: change },
     ),
-    next: { why, argv },
+    next: {
+      why: target.inputRequired
+        ? `${why} Substitute <INPUT_JSON> with its input, because the current input schema cannot restore the saved one.`
+        : why,
+      argv,
+    },
   };
 }

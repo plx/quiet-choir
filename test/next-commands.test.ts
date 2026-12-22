@@ -527,10 +527,20 @@ describe('failureNextCommands', () => {
     const target = { runId: 'r1', stateDir, entrypoint };
     const plain = forkCommand(change, { ...target, inputRequired: false }, launcher);
     expect(plain).toEqual(forkCommand(change, target, launcher));
-    const refusal = divergenceRefusal(change, { ...target, inputRequired: true }, launcher);
+    const { next: without } = divergenceRefusal(change, target, launcher);
+    expect(without.why).not.toContain('<INPUT_JSON>');
+    const { error: refusal, next } = divergenceRefusal(
+      change,
+      { ...target, inputRequired: true },
+      launcher,
+    );
     const expected = [...plain, '--input', '<INPUT_JSON>'];
     expect(refusal.message).toContain(formatArgv(expected));
     expect(failure({ code: 'run.incompatible', details: refusal.details })).toEqual([expected]);
+    expect(next).toEqual({
+      why: `${without.why} Substitute <INPUT_JSON> with its input, because the current input schema cannot restore the saved one.`,
+      argv: expected,
+    });
   });
 
   it('carries a skip refusal fork command naming the first skipped ID, built with the same launcher', () => {
