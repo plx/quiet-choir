@@ -21,23 +21,34 @@ undocumented or unexported public symbol, so do not report missing API comments.
 ## Errors across module instances
 
 The CLI loader imports workflow code in its own module instance, with its own copy of `quiet-choir`,
-so the runtime recognizes public errors by registry-symbol brands (ADR 0028).
+so the runtime recognizes public errors by registry-symbol brands (ADR 0028). A branded class's
+`Symbol.hasInstance` checks the brand, so `instanceof` against it works across instances.
 
 - Every exported `Error` class is branded under its own name in a static block, parent first. The
   `Symbol.for` keys and the name chain change only with a stated compatibility plan.
 - `test/error-brand.test.ts` checks the classes of the root and `harness-kit` entry points
   automatically. A new error class exported from `github`, `decision` or `std` needs an explicit
   brand test there.
-- Runtime and loader code decides by brand or `kind`, never by `instanceof` on a public error or by
-  walking `cause` chains.
+- `instanceof` against an unbranded class, or a module-scoped `WeakMap` or identity lookup on
+  objects that can come from the workflow's module instance, silently fails under the CLI: a
+  finding. Errors replayed from fixtures keep their `kind` but not their class, so code that handles
+  them branches on `kind`. Handling never walks `cause` chains or reads message text.
 
 ## Layering
 
-- Nothing under `src/workflow/` or `src/application/` imports `src/integrations/`, `src/std/`, a
-  harness implementation or oclif. No lint rule enforces the core-to-integrations direction, so
-  review it: Important.
-- `src/std/` and `src/integrations/` use public context methods and import only the public entry
-  point (plus the named shared registries); ESLint enforces this, so do not report it.
+- ESLint enforces that `src/workflow/`, the runtime included, imports neither values nor types from
+  `src/std/`, `src/integrations/`, `src/cli/`, `src/commands/` or oclif, and that `src/std/` and
+  `src/integrations/` import only the public entry point (plus the named shared registries). Do not
+  report static imports it would reject.
+- Review what those rules cannot see, as Important: a dynamic `import()` across a boundary, the same
+  forbidden imports from `src/application/` (no boundary covers it), and core code that loads a
+  native harness implementation instead of resolving adapters lazily (harness declarations are
+  allowed; ADR 0027).
+- A new import guard goes under `no-restricted-imports` for an area boundary and under
+  `@typescript-eslint/no-restricted-imports` for a pure module, because a later flat-config entry
+  for the same rule and file replaces the earlier one. `test/import-boundaries.test.ts` catches a
+  replaced guard, so report only a guard whose patterns miss a spelling of the path they mean to
+  block.
 - Plans and results that cross the CLI executor boundary are plain JSON data. An error object,
   compiler object, file handle, logger, callback or class instance in a plan or result type is a
   finding.

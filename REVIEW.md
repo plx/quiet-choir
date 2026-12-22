@@ -45,12 +45,15 @@ code over style.
 ## Do not report
 
 - Anything the checks in `npm run check` already reject: Prettier formatting (Markdown is wrapped at
-  100 columns), ESLint (including the `no-restricted-imports` and `no-restricted-globals` guards in
-  `eslint.config.mjs` that keep pure decision and model modules free of I/O and keep `src/std/` and
-  `src/integrations/` off runtime internals), TypeScript across all three tsconfigs, coverage
-  thresholds, TypeDoc validation of exported API comments, `attw`/`publint`, `skills:check`,
-  `comparisons:check`, `durability:check`, `packages:rehearse`, and the Node-free model check in
-  `test/node-free-model.test.ts`.
+  100 columns), ESLint (including the import boundaries in `eslint.config.mjs`: `src/workflow/`
+  never imports `src/std/`, `src/integrations/`, `src/cli/`, `src/commands/` or oclif, not even a
+  type; `src/std/` imports only `../index.js`, its siblings and `node:` built-ins; pure decision and
+  model modules stay free of I/O; and `test/import-boundaries.test.ts` fails when one guard replaces
+  another), TypeScript across all three tsconfigs, coverage thresholds, TypeDoc validation of
+  exported API comments, `attw`/`publint`, `skills:check`, `comparisons:check`, `durability:check`,
+  `packages:rehearse`, and the Node-free model check in `test/node-free-model.test.ts`. The import
+  rules read static imports and re-exports only, so a dynamic `import()` across a boundary is still
+  for review.
 - Generated or locked files: `package-lock.json`, `dist/`, `docs/api/`, `coverage/`,
   `oclif.manifest.json`.
 - Upstream originals under `comparisons/batches/*/originals/`. They are immutable copies of upstream
@@ -83,8 +86,10 @@ code over style.
   `innerCommands`, storage sequence and engine versions.
 - A claim about how a failure is handled (retried, settled, fatal) must trace through
   `classifyAttemptFailure` in `src/workflow/runtime/attempt-failure.ts`. The runtime deliberately
-  does not decide handling from JavaScript error identity or `cause` chains, and recognizes public
-  errors by registry-symbol brands, not `instanceof` (ADR 0028).
+  does not decide handling from JavaScript error identity, `cause` chains or message text. Public
+  error classes carry registry-symbol brands whose `Symbol.hasInstance` makes `instanceof` work
+  across module instances (ADR 0028), so `instanceof` on a branded class is not a bug; on an
+  unbranded class it is.
 - A race or ordering claim must name the interleaving: which `await` lets which operation in, and
   what is observably wrong afterwards.
 - A claim about how the Claude Code or Codex CLI, `gh`, Git, the GitHub API, oclif or Zod behaves
@@ -133,6 +138,26 @@ These have been confirmed repeatedly in past reviews of this repository:
   a prompt root, a package file, an injected clock or CLI configuration.
 - A non-default setting honored on a fresh run but not repeated on `resume`, `tick` or a fork.
 
+### Internal contracts
+
+An internal contract is a rule that more than one module relies on: a type, a schema, a list of
+keys, a storage shape, or the way a raw value is parsed. "Internal contracts" in `CONTRIBUTING.md`
+asks a PR that adds or changes one to name its owner, the path from raw value to stored value, and
+the one test that fails if those layers drift apart. The PR template's "Internal contract" line
+holds those answers, or "no contract change". Check the answers against the code:
+
+- A PR that says "no contract change" but adds or changes such a rule, or that defines a second
+  owner for a rule that already has one (a redeclared record type, key list or schema, a value
+  parsed or cast again without a stated reason), is a finding. It is Important when the two
+  definitions can disagree about a persisted shape or an identity.
+- A named drift test that would still pass if the layers stopped agreeing is a finding.
+- Similar-looking code, the number of casts and a possible JSON round trip are questions to ask, Nit
+  at most, never a reason to block on their own. Do not suggest lint warnings for them:
+  `npm run lint` runs with `--max-warnings 0`, so a warning fails the build. A lint rule fits only
+  when every match is a defect, as with the import boundaries.
+- Identity and persisted-shape changes keep their own procedures (ADR 0005 and ADR 0006, and the
+  schema-revision steps). A contract answer does not replace them.
+
 ### Companion changes
 
 - A behavior change updates, in the same PR, the hand-written guide under `docs/` that describes it,
@@ -146,6 +171,11 @@ These have been confirmed repeatedly in past reviews of this repository:
 - A new public subpath updates `exports` and `typesVersions` in `package.json`, `entryPoints` in
   `typedoc.json`, and the specifier lists in `scripts/check-skills.mjs` together.
 - Lowering a coverage threshold in `vitest.config.ts` is a finding unless the PR explains why.
+- quiet-choir supports one Node.js line (`engines.node`, currently `^26.2.0`). A changed floor also
+  changes the CI smoke matrix's floor in `.github/workflows/ci.yml`, `.nvmrc`, the docs that name
+  the version, and text that tells agents which Node.js CI runs (the CI-failure plan in
+  `packages/merge-down.quiet-choir/lib/policy.ts`). `test/package.test.ts` ties `@types/node` to the
+  floor, but nothing checks the others.
 - A durable, cross-cutting design choice adds an ADR under `docs/decisions/`; a change that
   contradicts an accepted ADR amends that ADR or supersedes it with a new one.
 - A change to a runtime primitive that a Workflow Lab Batch 02 port exercises updates that port, its
@@ -179,16 +209,28 @@ Subdirectory review files are not read under `test/` or `examples/`, so their ch
   must never be wired into `npm run check`, `npm test` or CI.
 - A behavior change that deletes, skips or loosens the assertion that covered the old behavior,
   rather than updating it, is a finding.
+- A test that would still pass without the change it claims to cover. Recent PRs found:
+  - assertions on a value the test built itself;
+  - comparisons through a reader that normalizes again (`readRun` re-sorts every key, so key order
+    has to be checked against the stored `run.json` text);
+  - one `@ts-expect-error` covering two claims;
+  - type tables that compare field names but not declared types;
+  - cases that never reach the branch under test.
+
+  Read the test as if the fix were reverted; if it would still pass, that is a finding.
 
 ### Examples
 
 - `examples/` workflows must model current idioms. When a runtime primitive supersedes a workaround,
   the recipe and its traps change in the same PR.
 - `test/patterns.test.ts` imports recipes explicitly, so a new recipe in `examples/patterns/` needs
-  a failure/resume test added there by hand. (`skills:check` already enforces the `recipes.json`
-  schema, the 30-line limit and the fences in both skill copies.)
+  a failure/resume test added there by hand. (`skills:check` already enforces the
+  `examples/patterns/recipes.json` schema, the 30-line limit and the fences in both skill copies.)
 - `examples/local.workflow.ts` and `examples/duet.workflow.ts` back the README golden path and
   several CLI smokes; a change to them must keep the README walkthrough true.
 - A `// quiet-choir-ignore QCnnn <reason>` suppression must give a reason that is actually true of
   the code it suppresses.
+- A workflow in `examples/` or `packages/` whose `std.patterns.mapReduce` call has its own
+  `prompts.map` and gains a `schema` must change `version` in the same edit. Its saved items do not
+  show the schema, so a resume would pass the saved text to a reducer typed for the schema's output.
 - Files under `test/fixtures/durability-lint/` violate the lint on purpose; do not report them.

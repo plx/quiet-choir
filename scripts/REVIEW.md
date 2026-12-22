@@ -22,6 +22,9 @@ repository then relies on a check that no longer runs.
 
 ## Also check
 
+- `rehearse-packages.mjs` and `run-cli-smokes.mjs` run at most four CLI processes at once. Starting
+  every rehearsal together used about 14 GB and cost the package job its 16 GB runner, so a change
+  that raises or removes the bound needs a measurement.
 - Markdown handling in `skill-markdown.mjs` is hand-written. Past reviews confirmed regular
   expression bugs in link and fence parsing here. Check changes against fenced and indented code,
   reference-style links, angle-bracket destinations and HTML links.

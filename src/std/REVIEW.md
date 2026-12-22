@@ -6,9 +6,12 @@ lint would catch in a workflow must be caught here by review.
 
 ## Important here
 
-- An import of a bare package (`zod` included) instead of `../index.js`. The ESLint guard only
-  checks relative paths. `z` comes from the public entry point so that std and the workflow share
-  one module instance.
+- An unannounced change to the emitted JavaScript of a pattern's settled-map mapper. A settled map
+  fingerprints its mapper's source text, so the change alters the identity of every run that uses
+  the pattern: a resume then refuses its committed items without explicit code acceptance. A "types
+  only" refactor must leave the built JavaScript byte-identical, and a PR that claims so should say
+  it compared the build output. A deliberate change is an identity change, with the decision and
+  `CHANGELOG.md` entry that requires.
 - The durability lint's hazards in pattern code, which no tool checks here: a discarded effect
   promise (QC001); `Date.now()`, `Math.random()`, `performance.now()`, `crypto.randomUUID()`,
   `process.env` or a synchronous `fs` call outside a step (QC002); a durable call inside a step's
@@ -30,8 +33,14 @@ lint would catch in a workflow must be caught here by review.
 
 ## Results and schemas
 
-- `status` is `'degraded'` exactly when a tolerated call failed, and `failures` counts those calls.
-  Flag `status` used to report the pattern's outcome; the outcome goes in its named field.
+- `status` is typed `Health` (from `std.data`) and computed with `statusOf` in `pattern-kit.ts`. It
+  is `'degraded'` exactly when a tolerated call failed, and `failures` counts those calls. Flag
+  `status` used to report the pattern's outcome (that goes in a named field), or a result that
+  spells out its own status union.
+- Shared shapes have one owner: the settled-map item record is `PromptRecord` in `pattern-kit.ts`,
+  and dependency-graph analysis is `dependency-waves.ts` (behind `std.data.topoWaves` and
+  `decompose`). A pattern that redeclares the record or analyzes a graph again is a finding. Both
+  owners are internal, so neither may leak through `src/std/index.ts` or `std.patterns`.
 - Agent-output schemas avoid records, tuples, discriminated unions, loose or catchall objects, and
   regex or format validators (input-side schemas such as `Sha` and `Argv` are exempt).
 - `std.flow` passes the caller's callback as the mapper rather than wrapping it. Patterns never call
@@ -39,11 +48,12 @@ lint would catch in a workflow must be caught here by review.
 
 ## Already enforced; do not report
 
-The import guard and flat layout (ESLint), same-named result schemas and their digests
-(`test/std-result-schemas.test.ts`), output-schema restrictions and digests
-(`test/std-types.test.ts`), persona and lens digests, `readers` needing no grant and `git push`
-denied by default (`test/std-roster.test.ts`, `test/std-lenses.test.ts`), and the 30-line recipe
-limit.
+The import allowlist (ESLint accepts only `../index.js`, flat sibling modules and `node:` built-ins,
+so a bare package such as `zod` is rejected; `z` comes from the entry point), the flat layout,
+same-named result schemas and their digests (`test/std-result-schemas.test.ts`), output-schema
+restrictions and digests (`test/std-types.test.ts`), persona and lens digests, `readers` needing no
+grant and `git push` denied by default (`test/std-roster.test.ts`, `test/std-lenses.test.ts`), and
+the 30-line recipe limit.
 
 ## Also check
 

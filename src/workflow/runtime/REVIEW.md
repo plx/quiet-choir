@@ -10,15 +10,34 @@ Several rules are encoded in exactly one module: attempt failure handling (`atte
 replay, redefinition, fork reuse and healed dependents (`replay-decision.ts`), ownership recovery
 and the crash-loop cap (`recovery-decision.ts`), the harness configuration match that run and tick
 share (`harness-config-decision.ts`), child identity adoption (`child-identity.ts`), the settled map
-and settled frame predicate (`settled-outcome.ts`), and the cancelled-record transition without a
-running body (`run-cancellation.ts`).
+and settled frame predicate (`settled-outcome.ts`), the cancelled-record transition without a
+running body (`run-cancellation.ts`), the metadata each kind of fresh effect must and must not carry
+(`EffectSpec` in `effect-spec.ts`), and parsing a run's workflow input (`prepareInput` in
+`prepare-input.ts`).
 
 - Flag, as Important, code elsewhere (usually `runner.ts`, `map.ts`, `children.ts`, `fork.ts` or the
   loader's tick) that re-derives one of these decisions inline, so the two encodings can disagree.
 - `test/attempt-failure.test.ts`, `test/replay-decision.test.ts`, `test/recovery-decision.test.ts`,
   `test/harness-config-decision.test.ts` and `test/child-identity.test.ts` are the executable tables
-  of their modules. A rule change that adds no row there, or edits an existing row's expectation
+  of their modules, as `test/effect-spec-types.test.ts` is for `EffectSpec` (checked by
+  `npm run typecheck`). A rule change that adds no row there, or edits an existing row's expectation
   without saying why, is a finding.
+
+## Effects and input
+
+- Every effect except a question or a wait is built from an `EffectSpec`. A new kind, or new
+  metadata on one, is added to that union, with required fields required and crossed fields typed
+  `never`. A field made optional, or widened to accept `undefined` or `null`, lets a step be
+  recorded without its evidence, and the type table must catch it.
+- `EffectSpec` describes construction only. Replay, fork reuse and migration read the wider saved
+  `StepRecord`, which still holds the format-one `claude` and `codex` kinds and fields older builds
+  never wrote. Flag a reader narrowed to the construction union.
+- A supplied input is parsed once, as new data. An input omitted on a resume or fork is the saved,
+  already parsed value: the current schema must return it unchanged, or the command is refused
+  before the body, any effect or any write. Treating a restored input as new data (using the
+  re-parsed value in place of the saved one), or a path that parses input outside `prepareInput`
+  (resume gate, body, saved record, fork differences, `checkResume`), is Important: a non-idempotent
+  schema then changes the input on every resume.
 
 ## Error kinds
 
@@ -33,8 +52,16 @@ history. For every new `throw` and every new failure path, check which kind it b
 - A failure caused by the run or scope signal records as cancelled, not as a step failure.
 - Only the runner's own checkpoint save failures are checkpoint failures; storage failures win over
   a concurrent interruption, and the saved checkpoint status wins over an ambient abort.
-- Handling is decided by `kind` and brands, never by `instanceof` or the `cause` chain. Replayed
-  fixture errors keep their kind but not their class.
+- Handling never depends on which error object was seen before, on the `cause` chain or on message
+  text. `instanceof` is valid against branded classes only (ADR 0028). Replayed fixture errors keep
+  their kind but not their class, so code that handles them branches on `kind`.
+- An attempt's `failureOrigin` (`configuration`, `command-exit`, `command-no-json`,
+  `command-schema`, `other`) comes from the error's class or the mark `executeCommand` leaves on its
+  own rejections, never from a message, name or stack. It decides nothing about retry, settlement,
+  identity or replay, and `workflow fixtures` is its only reader. Flag a rule that reads it to
+  decide handling, or an origin derived from text. Text is read only for attempts saved before the
+  field (record schema revision 22), in `src/workflow/loader/fixtures.ts`, against the copy of that
+  text those records hold, so rewording a message must not change how old records export.
 
 ## Every entry path
 

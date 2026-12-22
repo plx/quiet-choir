@@ -10,10 +10,14 @@
   `pull_request_target` or `workflow_run` trigger that runs code from a pull request with secrets or
   write access, is Important.
 - `actions/checkout` without `persist-credentials: false`.
-- A required gate removed, made non-blocking (`continue-on-error`, `|| true`) or narrowed so it no
-  longer runs on every supported Node.js line (`engines.node` in `package.json`), or a coverage
+- A required gate removed or made non-blocking (`continue-on-error`, `|| true`), or a coverage
   threshold enforced nowhere. Coverage thresholds apply only in the `coverage-gate` job; the shard
   jobs turn them off on purpose.
+- quiet-choir supports one Node.js line. The test suite runs once, on Node 26 under coverage, and
+  the CLI smokes run on both the `engines.node` floor (`26.2.0`) and the newest 26.x, because
+  loading a workflow's own modules has broken on point releases in both directions. Dropping either
+  smoke leg, or a smoke floor that no longer equals the `engines.node` floor, is Important; no test
+  compares them.
 - A removed "left no real quiet-choir state" step after a job that runs tests or smokes.
 
 ## Also check

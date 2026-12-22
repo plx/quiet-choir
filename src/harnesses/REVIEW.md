@@ -30,9 +30,9 @@ breaks one of its rules is Important. These checks add to it.
 ## Also check
 
 - A change to argv construction, option mapping (`builtins/claude-options.ts`,
-  `builtins/codex-options.ts`) or `capability-keys.ts` that alters a request's resolved semantic
-  controls changes agent identity; it needs the same deliberate decision as any identity change.
-  Treat the frozen revision-one identities of the built-in adapters as gates.
+  `builtins/codex-options.ts`) or `builtins/capability-keys.ts` that alters a request's resolved
+  semantic controls changes agent identity; it needs the same deliberate decision as any identity
+  change. Treat the frozen revision-one identities of the built-in adapters as gates.
 - A doctor check recorded as verified without evidence. A skipped exact-argv probe proves nothing;
   it must be reported as unverified, not as a pass.
 - `tested-versions.ts` bounds widen only with evidence from `npm run test:contract` (and
