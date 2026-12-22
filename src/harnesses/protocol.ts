@@ -118,23 +118,17 @@ function codexKind(error: ApiError | undefined, notices: readonly string[]): Err
   return codexRateLimit.test(error.reason) ? 'rate-limit' : undefined;
 }
 
-/** Classify Claude's terminal envelope. Real agent failures normally accompany exit 1. */
-export function parseClaude(
-  stdout: string,
+/**
+ * Classify one decoded Claude `result` envelope; a malformed one is unparseable, never thrown. The
+ * caller computes `usage` from the same envelope, so a stream keeps it when the answer is unusable.
+ * Real agent failures normally accompany exit 1.
+ */
+function classifyClaudeResult(
+  data: Readonly<Record<string, unknown>>,
   structured: boolean,
-  requested: string | null = null,
+  usage: AgentUsage,
 ): ProtocolOutcome {
   return classify(() => {
-    let data: Record<string, unknown>;
-    try {
-      data = parse(stdout, 'Claude');
-    } catch {
-      const state = new ClaudeProtocol(structured, requested);
-      for (const line of stdout.split(/\r?\n/u).filter((line) => line.trim()))
-        state.feed(parse(line, 'Claude'));
-      return state.finish();
-    }
-    if (data['type'] !== 'result') throw new Error('Claude did not return a terminal result.');
     const turns = number(data['num_turns']);
     const metadata = {
       ...(turns === null ? {} : { turns }),
@@ -142,7 +136,7 @@ export function parseClaude(
         ? { permissionDenials: data['permission_denials'].length }
         : {}),
       sessionId: string(data['session_id']),
-      usage: claudeUsage(data, requested),
+      usage,
     };
     if (data['is_error'] === true || data['subtype'] !== 'success') {
       return {
@@ -167,6 +161,27 @@ export function parseClaude(
       text = data['result'];
     }
     return { kind: 'success', response: { text, ...metadata } };
+  });
+}
+
+/** Classify buffered Claude stdout: one terminal envelope, or stream-json lines with one. */
+export function parseClaude(
+  stdout: string,
+  structured: boolean,
+  requested: string | null = null,
+): ProtocolOutcome {
+  return classify(() => {
+    let data: Record<string, unknown>;
+    try {
+      data = parse(stdout, 'Claude');
+    } catch {
+      const state = new ClaudeProtocol(structured, requested);
+      for (const line of stdout.split(/\r?\n/u).filter((line) => line.trim()))
+        state.feed(parse(line, 'Claude'));
+      return state.finish();
+    }
+    if (data['type'] !== 'result') throw new Error('Claude did not return a terminal result.');
+    return classifyClaudeResult(data, structured, claudeUsage(data, requested));
   });
 }
 
@@ -202,12 +217,13 @@ export class ClaudeProtocol {
       }),
     );
   }
+  /** Consume one line decoded by `JSON.parse`. Its values are classified as they are. */
   public feed(data: Record<string, unknown>): void {
     if (typeof data['type'] !== 'string') throw new Error('Claude event is missing its type.');
     this.#sessionId ??= string(data['session_id']);
     if (data['type'] !== 'result') return;
     this.#usage = claudeUsage(data, this.#requested);
-    this.#outcome = parseClaude(JSON.stringify(data), this.#structured, this.#requested);
+    this.#outcome = classifyClaudeResult(data, this.#structured, this.#usage);
     this.#text = this.#outcome.kind === 'success' ? null : string(data['result']);
   }
   /**

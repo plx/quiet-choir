@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   ClaudeProtocol,
   CodexProtocol,
@@ -10,6 +10,10 @@ import {
 import { HarnessError } from '../src/index.js';
 import { errorKind } from '../src/workflow/runtime/step-error.js';
 import { irrelevantLine, ProtocolLines } from '../src/harnesses/lines.js';
+import { claudeUsage } from '../src/harnesses/usage.js';
+
+// Real implementations, with calls counted.
+vi.mock('../src/harnesses/usage.js', { spy: true });
 
 it.each([
   'claude-text-success',
@@ -25,12 +29,17 @@ it.each([
   async (name) => {
     const fixture = JSON.parse(
       await readFile(new URL(`./fixtures/harness-stream/${name}.json`, import.meta.url), 'utf8'),
-    ) as { stdout: string; structured: boolean };
+    ) as {
+      stdout: string;
+      structured: boolean;
+      expected?: { reason: string; terminalReason: string | null; apiStatus: number | null };
+    };
+    const lines = fixture.stdout.split('\n').filter(Boolean);
     const state = name.startsWith('claude')
       ? new ClaudeProtocol(fixture.structured)
       : new CodexProtocol();
     let firstSession: string | null = null;
-    for (const line of fixture.stdout.split('\n').filter(Boolean)) {
+    for (const line of lines) {
       state.feed(JSON.parse(line) as Record<string, unknown>);
       firstSession ??= state.sessionId;
     }
@@ -54,13 +63,100 @@ it.each([
     } else {
       expect(outcome.kind).toBe('failure');
       if (outcome.kind !== 'failure') throw new Error('Expected captured failure');
-      expect(outcome.failure.sessionId).toBe(firstSession);
+      expect(outcome.failure).toMatchObject({
+        ...fixture.expected,
+        reason: expect.stringContaining(
+          fixture.expected?.reason ?? 'missing expectation',
+        ) as unknown,
+        sessionId: firstSession,
+      });
     }
     expect(state.retainedBytes).toBeLessThan(8192);
+    // Buffered lines and the terminal envelope alone classify exactly as the stream did.
     if (name.startsWith('claude'))
-      expect(parseClaude(fixture.stdout, fixture.structured)).toEqual(outcome);
+      for (const stdout of [fixture.stdout, lines.at(-1) ?? ''])
+        expect(parseClaude(stdout, fixture.structured)).toEqual(outcome);
   },
 );
+
+const claudeResult = {
+  type: 'result',
+  subtype: 'success',
+  is_error: false,
+  result: 'hello',
+  session_id: 'terminal',
+  modelUsage: { haiku: { inputTokens: 7, outputTokens: 3, costUSD: 0.01 } },
+  total_cost_usd: 0.01,
+};
+const claudeResultUsage = { inputTokens: null, outputTokens: 3, costUsd: 0.01 };
+
+// Success and failure carry the usage too: a step records theirs ahead of the stream's.
+it.each([
+  ['text', false, {}, { kind: 'success', response: { text: 'hello', usage: claudeResultUsage } }],
+  [
+    'structured',
+    true,
+    { structured_output: { answer: 42 } },
+    { kind: 'success', response: { text: '{"answer":42}', usage: claudeResultUsage } },
+  ],
+  [
+    'failed',
+    false,
+    { subtype: 'error_max_turns', errors: ['maximum turns reached'] },
+    { kind: 'failure', failure: { reason: 'maximum turns reached', usage: claudeResultUsage } },
+  ],
+  [
+    'malformed',
+    false,
+    { result: 4 },
+    { kind: 'unparseable', reason: 'Claude result is missing final text.' },
+  ],
+] as const)(
+  'classifies a decoded %s Claude result without re-encoding it or computing its usage twice',
+  (_name, structured, changes, expected) => {
+    // Not enumerable and on the envelope only, so encoding a payload inside it stays allowed.
+    const event = Object.defineProperty({ ...claudeResult, ...changes }, 'toJSON', {
+      value: () => {
+        throw new Error('The decoded envelope was serialized.');
+      },
+    });
+    vi.mocked(claudeUsage).mockClear();
+    const state = new ClaudeProtocol(structured);
+    state.feed(event);
+    const outcome = state.finish();
+    expect(outcome).toMatchObject(expected);
+    expect(claudeUsage).toHaveBeenCalledTimes(1);
+    expect(state.usage).toMatchObject(claudeResultUsage);
+  },
+);
+
+it('keeps the session, usage and text of a malformed Claude result past later events', () => {
+  const state = new ClaudeProtocol(true);
+  // Plain values: a mismatch on the instance itself fails on its private fields, showing no diff.
+  const retained = () => ({ sessionId: state.sessionId, text: state.text, usage: state.usage });
+  const malformed = {
+    kind: 'unparseable',
+    reason: 'Claude did not return structured_output for the requested schema.',
+  };
+  state.feed({ type: 'system', subtype: 'init', session_id: 'first' });
+  state.feed({ ...claudeResult, future: 'x'.repeat(65536) });
+  state.feed({ type: 'system', subtype: 'session_state_changed', session_id: 'later' });
+  expect(state.finish()).toEqual(malformed);
+  expect(retained()).toMatchObject({ sessionId: 'first', text: 'hello', usage: { costUsd: 0.01 } });
+  // Only the outcome is retained, never the envelope it came from.
+  expect(state.retainedBytes).toBeLessThan(2048);
+  // A later result replaces the outcome, with its own session and usage; the first session stays.
+  state.feed({ ...claudeResult, structured_output: null, total_cost_usd: 0.02 });
+  expect(state.finish()).toMatchObject({
+    kind: 'success',
+    response: { text: 'null', sessionId: 'terminal', usage: { costUsd: 0.02 } },
+  });
+  expect(retained()).toMatchObject({ sessionId: 'first', text: 'null', usage: { costUsd: 0.02 } });
+  // So does a malformed one: an earlier answer never stands in for it.
+  state.feed({ ...claudeResult, total_cost_usd: 0.03 });
+  expect(state.finish()).toEqual(malformed);
+  expect(retained()).toMatchObject({ sessionId: 'first', text: 'hello', usage: { costUsd: 0.03 } });
+});
 
 it('frames split UTF-8, CRLF and a final line without newline', async () => {
   const lines: string[] = [];
