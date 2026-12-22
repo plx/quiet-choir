@@ -101,6 +101,73 @@ primitive supersedes a workaround, update its recipe and traps in the same PR.
   as `test/fixtures/schema-revision/` and `test/fixtures/codex-effort/` do, and keeps old records
   readable.
 
+## Internal contracts
+
+An internal contract is a rule that more than one module relies on: a type, a schema, a list of
+keys, a storage shape, or the way a raw value is parsed. Most pull requests change none. Say "no
+contract change" and stop there. When a pull request adds or changes one, its description answers
+three questions, and the reviewer checks the answers against the code:
+
+1. **Owner.** Which module already defines the rule? Extend it or derive from it. If you add a new
+   owner, say why the existing one does not fit.
+2. **Path.** Where does the raw value enter, where is it validated, and what is stored? Skip this
+   when no value flows through the rule. If the path parses, casts or defines something twice, say
+   what changed in between or what the second one protects.
+3. **Drift.** Which one test fails if those layers stop agreeing? A type test counts.
+
+Two kinds of change also need the procedure that already exists. A new or changed step identity
+needs an explicit decision under [ADR 0005](docs/decisions/0005-step-identity-and-policy.md) and
+[ADR 0006](docs/decisions/0006-code-change-recovery.md) before any [golden](#dependency-pin-policy)
+moves. A new or changed persisted shape follows the revision and fixture steps for
+[persisted run records](#typescript-and-package-conventions). Durable rules stay in their ADRs; link
+to them instead of restating them here or in a pull request.
+
+**Example: a round trip to remove.** The stream reader decodes each Claude output line, and
+`ClaudeProtocol.feed` in `src/harnesses/protocol.ts` receives the decoded event. Turning the
+terminal envelope back into text there, so that a text parser can decode it again, protects nothing:
+the value has not changed and usage is computed twice.
+[#817](https://github.com/plx/quiet-choir/issues/817) replaces that with one classifier for the
+decoded envelope, and makes `test/stream-protocol.test.ts` compare the streamed and buffered paths
+on it. Serializing only the requested `structured_output` is a real conversion, because
+`HarnessResponse.text` is text.
+
+**Example: a second validation to keep.** A local step's result is parsed with its schema before it
+is saved, and the saved copy is parsed again before the workflow body sees it. In a pull request the
+answers would be:
+
+- Owner: the effect path in `src/workflow/runtime/runner.ts` and `jsonValue` in
+  `src/workflow/runtime/json.ts`, under [ADR 0017](docs/decisions/0017-schema-first-values.md).
+- Path: callback result, step schema, key-sorted JSON in the record, step schema again, a copy in
+  schema field order for the body. The second parse restores the field order, because key-sorted
+  output could change a later prompt. A first run takes the same path as a replay, so that both give
+  the body the same value.
+- Drift: the test in `test/schema-values.test.ts` whose name starts with
+  `preserves schema field order in returned values`. It fails if a first run or a replay returns the
+  stored, key-sorted copy. It does not notice a first run that skips the second parse and returns
+  the once-parsed value, whose record keys can be in a different order from a replay's.
+  [#816](https://github.com/plx/quiet-choir/issues/816) covers that case.
+
+Similar-looking code, the number of casts and a possible JSON round trip are questions to ask in
+review, not reasons to block a pull request on their own. Do not add lint warnings for them.
+`npm run lint` runs ESLint with `--max-warnings 0`, in CI too, so a new warning fails the build just
+as an error does, and it would also fail on boundaries like the second example. Add a lint rule only
+when every match is a defect, as with the import boundaries in `eslint.config.mjs`.
+
+To give agents the same checklist, pass a pointer to this section in `standingNotes`. The
+[execute-epic-ticket](packages/execute-epic-ticket.quiet-choir/README.md#input) package puts these
+notes in the prompts of its planner and implementer and passes them on to
+[merge-down](packages/merge-down.quiet-choir/README.md#input), which gives them to its reviewers and
+fixers. Each note is one line:
+
+```json
+{
+  "epic": 815,
+  "standingNotes": [
+    "Read \"Internal contracts\" in CONTRIBUTING.md at the root of the worktree, and plan, implement and review against it."
+  ]
+}
+```
+
 ## Dependency pin policy
 
 `test/package.test.ts` enforces these relationships without naming versions, so an allowed bump
@@ -135,7 +202,9 @@ upgrade.
 
 Keep pull requests reviewable and explain observable behavior changes. CI must pass on every
 supported Node.js line. Update hand-written guides and API comments in the same change as the
-behavior they describe.
+behavior they describe. The [template](.github/pull_request_template.md) is a set of prompts, not a
+form: a line each is enough for a small fix. For its contract prompt, see
+[internal contracts](#internal-contracts).
 
 ## Test timeouts and storage sync
 
