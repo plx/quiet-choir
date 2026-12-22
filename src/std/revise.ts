@@ -674,22 +674,21 @@ export type AcceptCheck<V> = (
 ) => Promise<true | string> | true | string;
 
 /**
- * Options of {@link escalate}.
+ * Options of {@link escalate} with a `schema`. A helper that is generic in `V` and leaves out some
+ * of the options takes `Omit<EscalateSchemaOptions<V>, 'id'>`; TypeScript cannot resolve the same
+ * `Omit` of {@link EscalateOptions} until it knows `V`.
  *
- * `V` covers every value an attempt can return, so `accept` and `prompts.work` handle all of them.
- * Without `schema` that value is a `std.types.WorkReport`, so `schema` is required unless `V`
- * includes `WorkReport`. For options whose schema may be missing, name both, as in
- * `EscalateOptions<Answer | WorkReport>`.
- *
- * @typeParam V - The type of an attempt's value.
+ * @typeParam V - The type of an attempt's value, the output of `schema`.
  */
-export type EscalateOptions<V> = {
+export interface EscalateSchemaOptions<V> {
   /** The scope for every step this pattern records. */
   readonly id: string;
   /** The agents filling the mechanic and surgeon slots. */
   readonly team: EscalationTeam;
   /** The work to do, as the opening of every attempt's prompt. */
   readonly task: string;
+  /** The schema of an attempt's value. */
+  readonly schema: z.ZodType<V>;
   /** The caller's independent check of each attempt's value. */
   readonly accept: AcceptCheck<V>;
   /** The most attempts, a positive integer; defaults to 2. */
@@ -709,14 +708,28 @@ export type EscalateOptions<V> = {
    * or `{ base }`) would discard each attempt's changes, so share a `ctx.worktree` handle instead.
    */
   readonly calls?: CallDefaults | undefined;
-} & (WorkReport extends V
-  ? {
+}
+
+/**
+ * Options of {@link escalate}.
+ *
+ * `V` covers every value an attempt can return, so `accept` and `prompts.work` handle all of them.
+ * Without `schema` that value is a `std.types.WorkReport`, so `schema` is required unless `V`
+ * includes `WorkReport`. For options whose schema may be missing, name both, as in
+ * `EscalateOptions<Answer | WorkReport>`.
+ *
+ * @typeParam V - The type of an attempt's value.
+ */
+export type EscalateOptions<V> =
+  | EscalateSchemaOptions<V>
+  | (Omit<EscalateSchemaOptions<V>, 'schema'> & {
       /** The schema of an attempt's value; defaults to `std.types.WorkReport`. */
       readonly schema?: z.ZodType<V> | undefined;
-    }
-  : {
-      /** The schema of an attempt's value, which is not the default `std.types.WorkReport`. */
-      readonly schema: z.ZodType<V>;
+      /** The same `task`, typed so that `schema` is required when `V` leaves out `WorkReport`. */
+      // No task is then both a string and false, so TypeScript drops this member of the union. The
+      // condition is on a field, not around the member, so that TypeScript still checks what a
+      // helper generic in V overrides when it spreads its options.
+      readonly task: WorkReport extends V ? unknown : false;
     });
 
 /** Result of {@link escalate}. */
@@ -881,6 +894,15 @@ export function escalate<V>(
   ctx: WorkflowContext,
   options: EscalateOptions<V | WorkReport>,
 ): Promise<EscalateResult<V | WorkReport>>;
+/**
+ * The second overload again: TypeScript explains a rejected call by its last overload, and this one
+ * names the mistake instead of blaming a callback that is right for its `schema`.
+ */
+// eslint-disable-next-line @typescript-eslint/unified-signatures -- The order decides the message.
+export function escalate<V = WorkReport>(
+  ctx: WorkflowContext,
+  options: EscalateOptions<V>,
+): Promise<EscalateResult<V>>;
 export async function escalate<V>(
   ctx: WorkflowContext,
   options: EscalateOptions<V>,

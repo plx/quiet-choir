@@ -528,6 +528,20 @@ describe('mapReduce', () => {
         aggregate.mapReduce(ctx, { ...options, id: 'inner' });
       const build = <P>(schema: z.ZodType<P>): Result<P> =>
         aggregate.mapReduce(ctx, { ...base, schema });
+      const rest = <T, P>({
+        items: all,
+        ...options
+      }: aggregate.MapReduceOptions<T, P>): Result<P> =>
+        aggregate.mapReduce(ctx, { ...options, items: all.slice(1) });
+      const omit = <T, P>(
+        options: Omit<aggregate.MapReduceSchemaOptions<T, P>, 'id' | 'team'>,
+      ): Result<P> => aggregate.mapReduce(ctx, { ...options, id: 'inner', team });
+      const omitText = <T>(options: Omit<aggregate.MapReduceOptions<T>, 'id'>): Result<string> =>
+        aggregate.mapReduce(ctx, { ...options, id: 'inner' });
+      const omitChanges = (
+        options: Omit<aggregate.MapReduceOptions<Commit, Changes>, 'id'>,
+      ): Result<Changes> => aggregate.mapReduce(ctx, { ...options, id: 'inner' });
+      keep(pass, build, rest, omit, omitText, omitChanges);
 
       // A reducer prompt that handles only the custom answer needs the schema.
       const only = { ...base, ...reduces<Changes>() };
@@ -547,6 +561,11 @@ describe('mapReduce', () => {
       keep(aggregate.mapReduce(ctx, { ...base, schema: maybe, ...reduces<string>() }));
       // @ts-expect-error -- the schema returns Changes, not text.
       keep(aggregate.mapReduce(ctx, { ...base, schema: Changes, ...reduces<string>() }));
+      const numbers = z.array(z.number());
+      // @ts-expect-error -- the schema returns numbers, not Changes.
+      keep(aggregate.mapReduce(ctx, { ...only, schema: numbers }));
+      // @ts-expect-error -- the schema returns numbers, not Changes.
+      keep(aggregate.mapReduce<Commit, Changes>(ctx, { ...only, schema: numbers }));
       // A variable, too, needs the schema of an answer type that leaves out text.
       // @ts-expect-error -- the schema is missing.
       const noSchema: aggregate.MapReduceOptions<Commit, Changes> = only;
@@ -554,7 +573,38 @@ describe('mapReduce', () => {
       const unset: aggregate.MapReduceOptions<Commit, Changes> = { ...only, schema: undefined };
       // @ts-expect-error -- the schema may be undefined.
       const unsure: aggregate.MapReduceOptions<Commit, Changes> = { ...only, schema: maybe };
-      return keep(pass, build, noSchema, unset, unsure);
+      // @ts-expect-error -- the schema returns numbers, not Changes.
+      const other: aggregate.MapReduceOptions<Commit, Changes> = { ...only, schema: numbers };
+      // A helper cannot replace a field of generic options with one of another type.
+      const replace = <T, P>(options: aggregate.MapReduceOptions<T, P>) => {
+        // @ts-expect-error -- the parts would hold a P.
+        keep(aggregate.mapReduce(ctx, { ...options, ...reduces<number>() }));
+        // @ts-expect-error -- the parts would hold a P.
+        keep(aggregate.mapReduce<T, P>(ctx, { ...options, ...reduces<number>() }));
+        // @ts-expect-error -- the schema returns numbers, not a P.
+        keep(aggregate.mapReduce<T, P>(ctx, { ...options, schema: numbers }));
+        // @ts-expect-error -- the reducer prompt, which handles a P, would receive text.
+        keep(aggregate.mapReduce(ctx, { ...options, schema: undefined }));
+        // @ts-expect-error -- key would receive a T.
+        keep(aggregate.mapReduce<T, P>(ctx, { ...options, key: (item: Commit) => item.sha }));
+        // @ts-expect-error -- the parts would hold a P.
+        const typed: aggregate.MapReduceOptions<T, P> = { ...options, ...reduces<number>() };
+        return typed;
+      };
+      const replaceSchema = <T, P>(options: aggregate.MapReduceSchemaOptions<T, P>) =>
+        // @ts-expect-error -- the parts would hold a P.
+        aggregate.mapReduce(ctx, { ...options, ...reduces<number>() });
+      // The error is at the mistake, not at the reducer prompt, which is right for the schema.
+      keep(
+        aggregate.mapReduce(ctx, {
+          ...base,
+          schema: Changes,
+          // @ts-expect-error -- misspelled.
+          chunks: 3,
+          prompts: { reduce: (parts) => String(parts[0]?.value.changes.length) },
+        }),
+      );
+      return keep(noSchema, unset, unsure, other, replace, replaceSchema);
     };
     expect(typed).toBeTypeOf('function');
   });

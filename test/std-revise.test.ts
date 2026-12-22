@@ -1117,6 +1117,13 @@ describe('escalate', () => {
         });
       const build = <V>(schema: z.ZodType<V>): Result<V> =>
         revise.escalate(ctx, { ...base, schema, accept: () => true });
+      const rest = <V>({ id, ...options }: revise.EscalateOptions<V>): Result<V> =>
+        revise.escalate(ctx, { ...options, id: `${id}/inner` });
+      const omit = <V>(options: Omit<revise.EscalateSchemaOptions<V>, 'id'>): Result<V> =>
+        revise.escalate(ctx, { ...options, id: 'inner' });
+      const omitAnswer = (options: Omit<revise.EscalateOptions<Answer>, 'id'>): Result<Answer> =>
+        revise.escalate(ctx, { ...options, id: 'inner' });
+      keep(pass, build, rest, omit, omitAnswer);
 
       // A callback that handles only the custom value needs the schema, inferred or explicit.
       const accepting = { ...base, accept: () => true as const };
@@ -1152,7 +1159,38 @@ describe('escalate', () => {
       const untyped = { ...base, schema: maybe, ...answers };
       // @ts-expect-error -- so an inferred variable is refused at the call.
       keep(revise.escalate(ctx, untyped));
-      return keep(pass, build, noSchema, unset, unsure);
+      // A helper cannot replace a field of generic options with one of another type.
+      const replace = <V>(options: revise.EscalateOptions<V>) => {
+        // @ts-expect-error -- accept would receive a V.
+        keep(revise.escalate(ctx, { ...options, ...accepts<string>() }));
+        // @ts-expect-error -- accept would receive a V.
+        keep(revise.escalate<V>(ctx, { ...options, ...accepts<string>() }));
+        // @ts-expect-error -- previous would be a V.
+        keep(revise.escalate<V>(ctx, { ...options, ...works<string>() }));
+        // @ts-expect-error -- the schema returns numbers, not a V.
+        keep(revise.escalate<V>(ctx, { ...options, schema: z.number() }));
+        // @ts-expect-error -- accept, which handles a V, would receive a WorkReport.
+        keep(revise.escalate(ctx, { ...options, schema: undefined }));
+        // @ts-expect-error -- attempts is a number.
+        keep(revise.escalate<V>(ctx, { ...options, attempts: '3' }));
+        // @ts-expect-error -- accept would receive a V.
+        const typed: revise.EscalateOptions<V> = { ...options, ...accepts<string>() };
+        return typed;
+      };
+      const replaceSchema = <V>(options: revise.EscalateSchemaOptions<V>) =>
+        // @ts-expect-error -- accept would receive a V.
+        revise.escalate(ctx, { ...options, ...accepts<string>() });
+      // The error is at the mistake, not at the callback, which is right for the schema.
+      keep(
+        revise.escalate(ctx, {
+          ...base,
+          schema: Answer,
+          // @ts-expect-error -- misspelled.
+          attemps: 3,
+          accept: ({ answer }) => answer,
+        }),
+      );
+      return keep(noSchema, unset, unsure, replace, replaceSchema);
     };
     expect(types).toBeTypeOf('function');
   });

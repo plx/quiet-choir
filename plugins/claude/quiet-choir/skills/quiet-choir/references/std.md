@@ -75,7 +75,9 @@ contract (ADR 0068 §4), except the older `reviewRevise` and `tolerantPanel`, wh
   `previous`) and `mapReduce` (`prompts.reduce`) are typed for every value the calls can return: the
   output of `schema`, the default without one (a `types.WorkReport`, or text), or either when the
   schema may be missing. `schema` is required in `EscalateOptions<V>` and `MapReduceOptions<T, P>`
-  unless the type argument includes the default. See [custom values](#custom-values).
+  unless the type argument includes the default. A generic helper that leaves options out takes
+  `Omit<EscalateSchemaOptions<V>, 'id'>` or the same of `MapReduceSchemaOptions<T, P>`. See
+  [custom values](#custom-values).
 - **Fingerprints.** Settled-map items carry the rendered prompt and the calls' placement (`cwd`,
   `addDirs`, `worktree`), so changing a prompt, an input that a prompt shows, or where the calls run
   refuses to replay the completed calls. A change the items cannot show, such as a replacement
@@ -140,7 +142,9 @@ export const releaseNotes = (
 An older workflow whose callback is typed for a value its calls never return no longer type-checks.
 A CLI resume type-checks the source first, so a saved run of it stops with `load.typecheck` (exit 4)
 and keeps its record: correct the callback, then resume with `--accept-code-change`. Adding a
-`schema` instead changes the calls, and a completed one then needs a fork.
+`schema` instead changes the calls, and a completed one then needs a fork. If a `mapReduce` replaces
+`prompts.map`, change its `version` along with the schema: its items do not show the schema, so the
+resume would otherwise reuse the saved text.
 
 ## Roster inventory
 

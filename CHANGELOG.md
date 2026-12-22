@@ -10,12 +10,17 @@
   them its output, and one that may be missing gives them either. `EscalateOptions<V>` requires
   `schema` unless `V` includes `WorkReport`, and `MapReduceOptions<T, P>` unless `P` includes
   `string`, so a call with `EscalateOptions<Answer>` now returns `EscalateResult<Answer>`, without
-  `WorkReport`. Both are type aliases instead of interfaces. To migrate, pass the schema of the
-  custom value, or handle both values and type the options `EscalateOptions<Answer | WorkReport>` or
-  `MapReduceOptions<Item, Answer | string>`; the guide has an example of each. A CLI resume
-  type-checks the workflow source first, so an affected workflow needs the source change before its
-  saved runs resume (`load.typecheck`, exit 4), and then `--accept-code-change`. Defaults, prompts,
-  schemas, step IDs and the emitted JavaScript are unchanged, so completed calls still replay.
+  `WorkReport`. To migrate, pass the schema of the custom value, or handle both values and type the
+  options `EscalateOptions<Answer | WorkReport>` or `MapReduceOptions<Item, Answer | string>`; the
+  guide has an example of each. A `mapReduce` that replaces `prompts.map` also needs a new `version`
+  when it gains a schema, because its saved items do not show the change. Both option types are now
+  type aliases for a union: write `EscalateOptions<V> & { ... }` where an interface extended one,
+  and in a helper that is generic in the value write `Omit<EscalateSchemaOptions<V>, 'id'>` or
+  `Omit<MapReduceSchemaOptions<T, P>, 'id'>`, both new, where it took an `Omit` or `Pick` of the
+  options. A CLI resume type-checks the workflow source first, so an affected workflow needs the
+  source change before its saved runs resume (`load.typecheck`, exit 4), and then
+  `--accept-code-change`. Defaults, prompts, schemas, step IDs and the emitted JavaScript are
+  unchanged, so completed calls still replay.
 - Parse a supplied workflow input from its canonical (key-sorted) copy, as a resume without input
   already parses the saved copy (ADR 0017). A `z.record` or other JSON-keyed input now reaches the
   body in the same key order on a fresh run and on `workflow resume RUN`, so a prompt or schema

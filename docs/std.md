@@ -766,6 +766,12 @@ includes `string` (its default). So a call with `EscalateOptions<Answer>` return
 `EscalateOptions<Answer | WorkReport>`. To use a callback that handles only one of the values, check
 the schema first and make one call for each case.
 
+A helper that is generic in the value can take these options, replace some of them and pass them on,
+and TypeScript checks what it replaces. To leave options out, base its parameter on
+`EscalateSchemaOptions<V>` or `MapReduceSchemaOptions<T, P>`, which always have a schema, as in
+`Omit<std.patterns.EscalateSchemaOptions<V>, 'id'>`: TypeScript cannot resolve an `Omit` or `Pick`
+of `EscalateOptions<V>` before it knows `V`.
+
 ```ts
 import { z, type WorkflowContext } from 'quiet-choir';
 import * as std from 'quiet-choir/std';
@@ -813,7 +819,10 @@ calls never return, which is now a type error. A CLI resume type-checks the work
 running it, so a saved run of such a workflow stops with `load.typecheck` (exit 4) and keeps its
 record. Correct the source, then resume with `--accept-code-change`, because the workflow's code has
 changed. The run's completed calls returned the default, so correct the callback; adding a `schema`
-instead changes the calls, and a completed one then needs a fork.
+instead changes the calls, and a completed one then needs a fork. If a `mapReduce` replaces
+`prompts.map`, change its `version` along with the schema: its items do not show the schema, so the
+resume would otherwise reuse the saved text and pass it to a reducer prompt typed for the schema's
+output.
 
 ### Result schemas
 

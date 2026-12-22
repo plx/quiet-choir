@@ -131,16 +131,14 @@ export interface MapReducePrompts<T, P> {
 }
 
 /**
- * Options of {@link mapReduce}.
- *
- * `P` covers every answer a mapper can return, so `prompts.reduce` handles all of them. Without
- * `schema` an answer is text, so `schema` is required unless `P` includes `string`. For options
- * whose schema may be missing, name both, as in `MapReduceOptions<Item, Answer | string>`.
+ * Options of {@link mapReduce} with a `schema`. A helper that is generic in `P` and leaves out some
+ * of the options takes `Omit<MapReduceSchemaOptions<T, P>, 'id'>`; TypeScript cannot resolve the
+ * same `Omit` of {@link MapReduceOptions} until it knows `P`.
  *
  * @typeParam T - The item type; it does not depend on `schema`.
- * @typeParam P - The type of each chunk's answer.
+ * @typeParam P - The type of each chunk's answer, the output of `schema`.
  */
-export type MapReduceOptions<T, P = string> = {
+export interface MapReduceSchemaOptions<T, P> {
   /** The scope for every step this pattern records. */
   readonly id: string;
   /** The agents filling the `mapper` and `reducer` slots. */
@@ -166,6 +164,8 @@ export type MapReduceOptions<T, P = string> = {
    * with the item's key as a whole word (such as `<sha> <subject>`) is shown without repeating it.
    */
   readonly describe?: ((item: T, index: number) => string) | undefined;
+  /** The schema of each chunk's answer, such as `std.types.Changes`. */
+  readonly schema: z.ZodType<P>;
   /**
    * The reducer's task, such as `Write release notes from these entries.`; defaults to combining
    * the parts into one complete answer to `task`.
@@ -183,14 +183,28 @@ export type MapReduceOptions<T, P = string> = {
   readonly version?: string | undefined;
   /** Options applied to every agent call (placement, retry, deadlines). */
   readonly calls?: CallDefaults | undefined;
-} & (string extends P
-  ? {
+}
+
+/**
+ * Options of {@link mapReduce}.
+ *
+ * `P` covers every answer a mapper can return, so `prompts.reduce` handles all of them. Without
+ * `schema` an answer is text, so `schema` is required unless `P` includes `string`. For options
+ * whose schema may be missing, name both, as in `MapReduceOptions<Item, Answer | string>`.
+ *
+ * @typeParam T - The item type; it does not depend on `schema`.
+ * @typeParam P - The type of each chunk's answer.
+ */
+export type MapReduceOptions<T, P = string> =
+  | MapReduceSchemaOptions<T, P>
+  | (Omit<MapReduceSchemaOptions<T, P>, 'schema'> & {
       /** The schema of each chunk's answer; omitted, answers are text. */
       readonly schema?: z.ZodType<P> | undefined;
-    }
-  : {
-      /** The schema of each chunk's answer, such as `std.types.Changes`. */
-      readonly schema: z.ZodType<P>;
+      /** The same `task`, typed so that `schema` is required when `P` leaves out `string`. */
+      // No task is then both a string and false, so TypeScript drops this member of the union. The
+      // condition is on a field, not around the member, so that TypeScript still checks what a
+      // helper generic in P overrides when it spreads its options.
+      readonly task: string extends P ? unknown : false;
     });
 
 /** Result of {@link mapReduce}. */
@@ -368,6 +382,15 @@ export function mapReduce<T, P>(
   ctx: WorkflowContext,
   options: MapReduceOptions<T, P | string>,
 ): Promise<MapReduceResult<P | string>>;
+/**
+ * The second overload again: TypeScript explains a rejected call by its last overload, and this one
+ * names the mistake instead of blaming a reducer prompt that is right for its `schema`.
+ */
+// eslint-disable-next-line @typescript-eslint/unified-signatures -- The order decides the message.
+export function mapReduce<T, P = string>(
+  ctx: WorkflowContext,
+  options: MapReduceOptions<T, P>,
+): Promise<MapReduceResult<P>>;
 export async function mapReduce<T, P>(
   ctx: WorkflowContext,
   options: MapReduceOptions<T, P>,
