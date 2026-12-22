@@ -967,15 +967,30 @@ describe('restoring an omitted input', () => {
           expect(forked).toMatchObject({
             code: 'usage.input_schema',
             details: [{ code: 'too_small', path: ['name'] }],
+            // Text output prints no details, so the message names the failing member too.
+            message: expect.stringContaining(
+              ' schema. name: Too small: expected string to have >=2 characters. No fork',
+            ) as unknown,
           });
         } else expect(forked).toMatchObject({ code: 'run.input_changed' });
       } else expect(report).not.toHaveProperty('reason');
       expect(await files(stateDir)).toEqual(before);
 
       const original = { ...accepted, input };
-      const again = omitted === 'validate' ? undefined : await checkResume(edited, original);
-      if (again) expect(again).toMatchObject({ compatible: resupplied });
-      expect(again ?? {}).not.toHaveProperty('reason');
+      const again = await checkResume(edited, original);
+      expect(again).toMatchObject({
+        compatible: resupplied,
+        changed: resupplied ? ['input schema'] : ['input schema', 'input'],
+      });
+      // A supplied input is never a failed restoration, valid or not; the report only says that a
+      // resume or fork cannot leave it out.
+      expect(again).not.toHaveProperty('reason');
+      expect(again).not.toHaveProperty('canResupplyInput');
+      expect(again.inputRequired).toBe(omitted ? true : undefined);
+      expect(again.message.includes('Supply the input there too')).toBe(omitted !== undefined);
+      expect(again.message.includes('Supplied input does not validate.')).toBe(
+        omitted === 'validate',
+      );
       const resume = runs.run(edited, { ...original, resume: true });
       if (resupplied) {
         const resumed = await resume;
@@ -1004,6 +1019,11 @@ describe('restoring an omitted input', () => {
     const edited = { ...target, fingerprint: 'two', resume: true };
     const supplied = { ...edited, input: { n: 1 } };
     const accept = { acceptCodeChange: true };
+    const report = await checkResume(definition, supplied);
+    expect(report).toMatchObject({ canAcceptCodeChange: true, inputRequired: true });
+    expect(report.message).toMatch(
+      /or create a new run with --fork-from code\. Supply the input there too \(RunOptions\.input, or --input JSON on workflow execute\): the current input schema cannot restore the saved one\./u,
+    );
     for (const [options, changed] of [
       [edited, ['code', 'input']],
       [{ ...edited, ...accept }, ['code', 'input']],
@@ -1021,6 +1041,53 @@ describe('restoring an omitted input', () => {
     const resumed = await runs.run(definition, { ...supplied, ...accept });
     expect(resumed).toMatchObject({ status: 'completed', output: { n: 2 } });
     expect(effect).toHaveBeenCalledTimes(1);
+
+    // A completed run's outcome is final, so its advice names the fork first, as for code alone.
+    const again = await checkResume(definition, { ...target, fingerprint: 'three' });
+    expect(again).toMatchObject({ changed: ['code', 'input'], canResupplyInput: true });
+    expect(again.message).toMatch(
+      /parses it to a different value\. Create a new run with --fork-from code and --input JSON\. To re-finalize this run instead, .* workflow execute --resume --accept-code-change --run-id code --input JSON\.$/u,
+    );
+  });
+
+  it('refuses an input whose parse is not JSON as invalid when supplied and unrestorable when omitted', async ({
+    stateDir,
+    runs,
+  }) => {
+    const target = { stateDir, runId: 'not-json' };
+    const { state, seen, define } = tailWorkflow();
+    // Only the first parse of the original input has a JSON result.
+    const definition = define(
+      z.object({ n: z.number() }).overwrite(({ n }) => ({ n: n === 1 ? 2 : Number.NaN })),
+    );
+    await expect(runs.run(definition, { ...target, input: { n: 1 } })).rejects.toThrow('tail');
+    state.fail = false;
+    const before = await files(stateDir);
+    const restored = await checkResume(definition, target);
+    expect(restored).toMatchObject({ changed: ['input'], reason: 'input_not_restorable' });
+    expect(restored.message).toContain('parses it to a different value');
+    const invalid = await checkResume(definition, { ...target, input: { n: 5 } });
+    expect(invalid).toMatchObject({ changed: ['input'], inputRequired: true });
+    expect(invalid).not.toHaveProperty('reason');
+    expect(invalid.message).toContain('Supplied input does not validate.');
+    for (const [input, report] of [
+      [{}, restored],
+      [{ input: { n: 5 } }, invalid],
+    ] as const)
+      expect(
+        await refusal(runs.run(definition, { ...target, ...input, resume: true })),
+      ).toMatchObject({ code: 'run.input_changed', message: report.message, details: report });
+    // Without a checkpoint to compare, a supplied one is a plain boundary error, as on a new run.
+    const fork = { stateDir, runId: 'fork', forkFrom: { runId: 'not-json' } };
+    expect(await refusal(runs.run(definition, fork))).toMatchObject({
+      code: 'run.input_changed',
+      details: { reason: 'input_not_restorable' },
+    });
+    await expect(runs.run(definition, { ...fork, input: { n: 5 } })).rejects.toThrow(
+      /^Workflow input is not JSON at \$\.n/u,
+    );
+    expect(await files(stateDir)).toEqual(before);
+    expect(seen).toHaveLength(1);
   });
 
   it('offers no resume when another run gate would refuse the original input too', async ({
@@ -1143,6 +1210,30 @@ describe('restoring an omitted input', () => {
       expect(error.message).toBe(report.message);
     }
     expect(await files(stateDir)).toEqual(before);
+
+    // Formats 2-5 are readable but no input makes them resumable, so their refusal comes first too.
+    await writeFile(
+      join(stateDir, 'four.json'),
+      JSON.stringify({ ...snapshot, id: 'four', formatVersion: 4 }),
+    );
+    const four = await files(stateDir);
+    const older = { stateDir, runId: 'four' };
+    for (const input of [{}, { input: { n: 1 } }]) {
+      const old = await checkResume(definition, { ...older, ...input });
+      expect(old.changed).toContain('checkpoint format');
+      expect(old.message).toMatch(/^Checkpoint format version 4 cannot resume or fork /u);
+      for (const field of ['reason', 'canResupplyInput', 'inputRequired'])
+        expect(old).not.toHaveProperty(field);
+      for (const options of [
+        { ...older, resume: true },
+        { ...fork, forkFrom: { runId: 'four' } },
+      ])
+        expect(await refusal(runs.run(definition, { ...options, ...input }))).toMatchObject({
+          code: 'run.incompatible',
+          message: old.message,
+        });
+    }
+    expect(await files(stateDir)).toEqual(four);
   });
 
   it.for<[string, z.ZodType]>([

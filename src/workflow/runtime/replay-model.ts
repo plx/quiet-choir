@@ -143,6 +143,12 @@ export interface ResumeCheck {
    * original input is not saved, so this does not promise that it still parses to the saved value.
    */
   readonly canResupplyInput?: boolean;
+  /**
+   * Present, and true, when something changed and the current input schema cannot restore the saved
+   * input, whether the check omitted the input or supplied one. A resume that `message` advises, or a
+   * fork, is then refused unless it supplies an input.
+   */
+  readonly inputRequired?: boolean;
   /** The record's schema revision, when `reason` is `record_schema`. */
   readonly schemaRevision?: number;
   /** The newest schema revision this build supports, when `reason` is `record_schema`. */

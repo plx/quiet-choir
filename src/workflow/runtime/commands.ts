@@ -91,6 +91,12 @@ export interface NextCommand {
   readonly argv: readonly string[];
 }
 
+/**
+ * The words that supply an input to an emitted `workflow execute`, for a run whose saved input the
+ * current schema cannot restore (ADR 0017). @internal
+ */
+export const inputFlag = ['--input', '<INPUT_JSON>'] as const;
+
 const placeholder = /^(?:[a-z]+:)?<[A-Z][A-Z_]*>$/u;
 
 /**

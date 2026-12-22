@@ -213,6 +213,15 @@ const unrestored = (changed: string[], canResupplyInput = true): JsonValue => ({
   canAcceptCodeChange: false,
   reason: 'input_not_restorable',
   canResupplyInput,
+  inputRequired: true,
+});
+/** The report of a supplied input, for a run whose saved input the current schema cannot restore. */
+const supplied = (changed: string[], canAcceptCodeChange: boolean): JsonValue => ({
+  compatible: false,
+  changed,
+  unchanged: [],
+  canAcceptCodeChange,
+  inputRequired: true,
 });
 
 describe('failureNextCommands', () => {
@@ -422,6 +431,30 @@ describe('failureNextCommands', () => {
       [],
     ],
     [
+      'a supplied original input beside a code change, when the saved one cannot be restored',
+      { code: 'run.incompatible', details: supplied(['code', 'input schema'], true) },
+      [resumeInput('--accept-code-change'), forkInput],
+    ],
+    [
+      'a supplied original input beside a code change of a completed run',
+      {
+        code: 'run.incompatible',
+        details: supplied(['code'], true),
+        run: run({ status: 'completed' }),
+      },
+      [forkInput],
+    ],
+    [
+      'a supplied input that differs beside a code change, when the saved one cannot be restored',
+      { code: 'run.incompatible', details: supplied(['code', 'input'], false) },
+      [forkInput],
+    ],
+    [
+      'only a supplied input that differs, when the saved one cannot be restored',
+      { code: 'run.input_changed', details: supplied(['input'], false) },
+      [],
+    ],
+    [
       'an unrestorable input in a rehearsal',
       { code: 'run.input_changed', details: unrestored(['input']), rehearsal: true },
       [],
@@ -482,6 +515,21 @@ describe('failureNextCommands', () => {
     expect(expected.slice(0, 3)).toEqual(prefix);
     expect(refusal.message).toContain(formatArgv(expected));
     expect(next.argv).toEqual(expected);
+    expect(failure({ code: 'run.incompatible', details: refusal.details })).toEqual([expected]);
+  });
+
+  it('adds an input to a divergence fork command only when the saved one cannot be restored', () => {
+    const change = new StepIdentityChangedError('changed', {
+      stepId: 'review',
+      components: ['callback'],
+      status: 'completed',
+    });
+    const target = { runId: 'r1', stateDir, entrypoint };
+    const plain = forkCommand(change, { ...target, inputRequired: false }, launcher);
+    expect(plain).toEqual(forkCommand(change, target, launcher));
+    const refusal = divergenceRefusal(change, { ...target, inputRequired: true }, launcher);
+    const expected = [...plain, '--input', '<INPUT_JSON>'];
+    expect(refusal.message).toContain(formatArgv(expected));
     expect(failure({ code: 'run.incompatible', details: refusal.details })).toEqual([expected]);
   });
 
@@ -1252,6 +1300,16 @@ describe('package runs (#584)', () => {
         run: packageRun(),
       }),
     ).toEqual([resume('--accept-code-change'), packageFork(root, 'other')]);
+  });
+
+  it('forks a package run with an explicit input when its saved input cannot be restored', () => {
+    expect(
+      failure({
+        code: 'run.input_changed',
+        details: unrestored(['input']),
+        run: packageRun(),
+      }),
+    ).toEqual([resumeInput(), [...packageFork(root, 'other'), '--input', '<INPUT_JSON>']]);
   });
 
   it('keeps the resume entry and forks a requested package with its workflow', () => {

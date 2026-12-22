@@ -413,10 +413,16 @@ The CLI refusal is `run.input_changed` (`run.incompatible` when something else c
 true, `next` starts with `execute --resume --run-id RUN --state-dir DIR --input <INPUT_JSON>` (plus
 `--accept-code-change` when code or schemas changed): substitute the original input. It resumes only
 when the current schema still parses that input to the saved value, and is otherwise refused without
-changes. Then fork with an explicit `--input`, or restore the earlier schema. `--accept-code-change`
-accepts a schema edit but never skips this check. `resume`, `tick`, `answer --resume` and
-`check-resume` take no `--input`, so an unattended tick refuses such a run every time until it is
-resumed with its input.
+changes. Then fork with an explicit `--input`, or restore the earlier schema. For a completed run
+whose code or schemas also changed, `next` holds only that fork, as for any code change.
+`--accept-code-change` accepts a schema edit but never skips this check. When a resume that did
+supply its input is refused for another change, `error.details.inputRequired: true` says that the
+saved input cannot be restored, and the printed commands keep `--input`.
+
+`resume`, `tick`, `answer --resume` and `check-resume` take no `--input`. An unattended tick refuses
+a due suspended run every time, without changing it. For a stale `running` run it counts each
+refusal as a recovery, and after three skips the run as `crash-loop` ([waits](waits.md)); the
+`workflow resume` that skip names is refused too. Resume either run with `execute --resume --input`.
 
 A fork compares its once-parsed input with the source's: the original input is no difference, a
 changed one records `input` in `forkedFrom.differences`. Prefer an idempotent input schema (trimming

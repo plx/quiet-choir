@@ -117,7 +117,7 @@ import {
 } from '../runtime/inbox.js';
 import { selectPendingRows } from './pending-listing.js';
 import { canonicalCwd, compareResume, workflowSnapshot } from '../runtime/compatibility.js';
-import { prepareInput } from '../runtime/prepare-input.js';
+import { prepareInput, savedInputUnrestorable } from '../runtime/prepare-input.js';
 import type {
   ExecuteWorkflowPlan,
   ExportFixturesPlan,
@@ -355,6 +355,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
     // turns its interruption into a cancellation (ADR 0039).
     let cancellable: CancellableRunSignal | undefined;
     let runSignal = this.#options.signal;
+    // Whether the fork command of a refused accepted resume must carry --input (ADR 0017).
+    let inputRequired = false;
     /**
      * Stop before the runtime on an abort. A honoured cancel request continues instead: the runtime
      * then saves `cancelled` before the workflow body starts, which covers tick's claim window.
@@ -1153,6 +1155,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         )),
         policy: policy ?? null,
       };
+      if (saved && plan.acceptCodeChange && plan.input !== undefined)
+        inputRequired = savedInputUnrestorable(definition.input, saved);
       if (plan.resume && plan.acceptCodeChange && !plan.dryRun)
         // runWorkflow replays an accepted change on a disposable copy before it changes the run.
         this.#options.logger.log(
@@ -1303,12 +1307,14 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
                     entrypoint: await realpath(plan.typecheck.entrypoint).catch(
                       () => plan.typecheck.entrypoint,
                     ),
+                    inputRequired,
                   }
                 : {
                     runId: plan.runId,
                     stateDir: resolveStateDir({ stateDir: plan.stateDir }),
                     entrypoint: packageSelection.root,
                     workflow: packageSelection.workflow,
+                    inputRequired,
                   },
               this.#options.commandLauncher,
             )

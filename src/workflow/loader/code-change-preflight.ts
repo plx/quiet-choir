@@ -1,5 +1,6 @@
 import {
   formatArgv,
+  inputFlag,
   workflowArgv,
   type CommandLauncher,
   type NextCommand,
@@ -39,6 +40,8 @@ interface ForkTarget {
   readonly stateDir: string;
   readonly entrypoint: string;
   readonly workflow?: string;
+  /** The saved input would not restore, so the fork command needs an `--input`. */
+  readonly inputRequired?: boolean;
 }
 
 /** The fork command that replaces a refused accepted resume, spelled like `resumeCommand`. @internal */
@@ -62,6 +65,7 @@ export function forkCommand(
     '<NEW_RUN_ID>',
     '--state-dir',
     target.stateDir,
+    ...(target.inputRequired ? inputFlag : []),
   );
 }
 

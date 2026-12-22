@@ -563,9 +563,13 @@ input whose saved value the current input schema rejects or parses to a differen
 `error.details.reason` `input_not_restorable` and `canResupplyInput` (whether supplying the original
 input could pass the other run-level gates); when code, schemas or another component changed too,
 the code is `run.incompatible`, as `check-resume` always reports it. Nothing has run or been
-written. A fork that omits `--input` on such a source is refused without creating a run: with
-`usage.input_schema` when the saved value no longer validates, otherwise with `run.input_changed`,
-and the new run ID stays free; its message names `--input`, and `next` is empty. No message or
+written, except that `tick` first counts its recovery of a stale run ([waits](waits.md)). A resume
+refused for another difference although it supplied its input has no such `reason`; there, and with
+`input_not_restorable`, `error.details.inputRequired: true` says that the saved input cannot be
+restored, so the message and `next` keep `--input` on every command they advise. A fork that omits
+`--input` on such a source is refused without creating a run: with `usage.input_schema` when the
+saved value no longer validates, otherwise with `run.input_changed`, and the new run ID stays free;
+its message names `--input` and lists the validation issues, and `next` is empty. No message or
 detail repeats the value; validation issues are the schema's own
 ([ADR 0017](decisions/0017-schema-first-values.md)).
 
@@ -896,7 +900,8 @@ placeholders. Text inspect and human failure messages print each entry as
 | `run.incompatible`, different requested FILE          | `resume` with the stored entrypoint, then a fork from the requested FILE                                                  |
 | `run.incompatible`, `entrypoint_missing`              | `execute <ENTRYPOINT> --fork-from RUN --run-id <NEW_RUN_ID> --state-dir DIR`                                              |
 | `run.incompatible`, `record_schema`                   | none: upgrade quiet-choir                                                                                                 |
-| `input_not_restorable` on a resume, either code       | `execute --resume --run-id RUN --state-dir DIR --input <INPUT_JSON>` if `canResupplyInput`, then a fork with `--input`    |
+| `input_not_restorable` on a resume, either code       | `execute --resume --run-id RUN --state-dir DIR --input <INPUT_JSON>` if `canResupplyInput`, then a fork (exception below) |
+| `run.incompatible`, supplied input, `inputRequired`   | as for that change without `inputRequired`, with `--input <INPUT_JSON>` on each command                                   |
 | `run.not_found` with `details.candidates`             | `inspect RUN --state-dir CANDIDATE` for at most 5 candidates, RUN being `details.runId`                                   |
 | Failed summary                                        | as for `workflow.failed` with a saved failed run                                                                          |
 | Stale summary                                         | `resume RUN --state-dir DIR`                                                                                              |
@@ -913,6 +918,17 @@ recorded workflow, and `<PACKAGE_DIR>` the package's new directory) and `<LIMIT>
 for the stopping cap's flag, or `off`). `answer` refuses the unreplaced `human:<NAME>`, and the
 budget flags refuse an unreplaced `<LIMIT>`. A run without stored launch paths (an embedded run)
 gets no entries, since it cannot be resumed by ID.
+
+With `error.details.inputRequired`, every entry supplies the input: a fork ends with
+`--input <INPUT_JSON>`, and a resume is spelled `execute --resume`, because `resume` takes no
+`--input`. The resume carries `--accept-code-change` when code or schemas changed too, and is left
+out when they did and the run completed: `canResupplyInput` can then be true while `next` holds only
+the fork, and the message names the fork first. The fork command of a divergent accepted resume ends
+with `--input <INPUT_JSON>` too when the saved input cannot be restored. Entries chosen from the
+saved run alone (summaries, `workflow.failed`, an entrypoint that differs or is gone, tick's
+crash-loop command) do not say whether its input can be restored. If it cannot, a resume they name
+is refused without changes and its own `next` supplies the input, and a fork is refused without
+creating a run and its message names `--input`.
 
 A failed run's entries follow its saved `recoveryCause`, the same typed cause that chooses its
 `recoveryHint` ([ADR 0006](decisions/0006-code-change-recovery.md#cause-aware-next-entries-284)): a
@@ -1040,10 +1056,11 @@ not invent a saved run.
 `RunRefusedError` has a stable `run.*` code, run ID, plain details, and an optional underlying
 cause. `WorkflowInputError` has `usage.input_schema`, validation issues, and the validator cause;
 its message is the validator's, except for a fork whose inherited input no longer validates, where
-it says that no fork was created and to supply an input. `StepIdentityChangedError` names the
-`stepId`, changed `components` and terminal `status` of a replayed step whose identity changed. An
-embedded `runWorkflow({ resume: true, acceptCodeChange: true })` finds such a step on a disposable
-copy first and rejects with this error itself, before it changes the run (the CLI maps that to
+it lists the issues and says that no fork was created and to supply an input.
+`StepIdentityChangedError` names the `stepId`, changed `components` and terminal `status` of a
+replayed step whose identity changed. An embedded
+`runWorkflow({ resume: true, acceptCodeChange: true })` finds such a step on a disposable copy first
+and rejects with this error itself, before it changes the run (the CLI maps that to
 `run.incompatible`); otherwise, as in a plain resume, it is the cause of a saved run's
 `WorkflowRunError`. `isValidRunId` and `CliErrorCode` are exported for callers. `readRun` retains
 its low-level ENOENT contract. See [the changelog](../CHANGELOG.md) for the prototype API break.

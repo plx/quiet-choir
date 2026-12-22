@@ -156,11 +156,13 @@ export default defineWorkflow({name:'counter',version:'1',input:z.object({n:z.nu
   assert.equal(JSON.parse(changed.stdout).error.details.reason, undefined);
 
   // The printed commands run as they are once <INPUT_JSON> is the original input.
-  const [resumeNext, forkNext] = report.next.map(({ argv }) =>
-    argv
-      .slice(argv.indexOf('workflow') + 1)
-      .map((word) => ({ '<INPUT_JSON>': '{"n":1}', '<NEW_RUN_ID>': 'fork' })[word] ?? word),
-  );
+  const runnable = (entries, id) =>
+    entries.map(({ argv }) =>
+      argv
+        .slice(argv.indexOf('workflow') + 1)
+        .map((word) => ({ '<INPUT_JSON>': '{"n":1}', '<NEW_RUN_ID>': id })[word] ?? word),
+    );
+  const [resumeNext, forkNext] = runnable(report.next, 'fork');
   const fork = cli(...forkNext, '--json', '--full');
   assert.equal(fork.status, 0, fork.stderr);
   assert.deepEqual(JSON.parse(fork.stdout).forkedFrom.differences, []);
@@ -168,6 +170,48 @@ export default defineWorkflow({name:'counter',version:'1',input:z.object({n:z.nu
   assert.equal(explicit.status, 0, explicit.stderr);
   assert.equal(JSON.parse(explicit.stdout).output, 2);
   assert.equal(readFileSync(effects, 'utf8'), '2\n', 'The completed effect must be reused');
+
+  // After a code edit, a refusal of the supplied original input prints commands that supply it too.
+  rmSync(ready);
+  const edited = ['--run-id', 'edited', '--state-dir', stateDir, '--input', '{"n":1}', '--json'];
+  assert.equal(cli('execute', counter, ...edited).status, 1);
+  writeFileSync(ready, '');
+  writeFileSync(counter, `${readFileSync(counter, 'utf8')}\n// Edited.\n`);
+  const incompatible = cli('execute', counter, '--resume', ...edited);
+  assert.equal(incompatible.status, 3, incompatible.stderr);
+  const code = JSON.parse(incompatible.stdout);
+  assert.equal(code.error.code, 'run.incompatible');
+  assert.deepEqual(code.error.details.changed, ['code']);
+  assert.equal(code.error.details.inputRequired, true);
+  const [acceptNext, editedFork] = runnable(code.next, 'edited-fork');
+  assert.ok(acceptNext.includes('--accept-code-change'));
+  for (const command of [editedFork, acceptNext]) {
+    const done = cli(...command, '--json', '--full');
+    assert.equal(done.status, 0, done.stderr);
+    assert.equal(JSON.parse(done.stdout).output, 2);
+  }
+  assert.equal(readFileSync(effects, 'utf8'), '2\n2\n', 'Both must reuse the completed effect');
+
+  // Text output prints no details, so a refused fork's message names the member that failed.
+  const named = join(root, 'named.ts');
+  const write = (schema) =>
+    writeFileSync(
+      named,
+      `${header}export default defineWorkflow({name:'named',version:'1',input:z.object({name:${schema}}),output:z.string(),async run(ctx,input){await ctx.sleep('wait',0);return input.name;}});`,
+    );
+  const at = ['--state-dir', stateDir];
+  write('z.string()');
+  assert.equal(
+    cli('execute', named, '--run-id', 'named', ...at, '--input', '{"name":"x"}').status,
+    0,
+  );
+  write('z.string().min(3)');
+  const text = cli('execute', named, '--fork-from', 'named', '--run-id', 'named-fork', ...at);
+  assert.equal(text.status, 2, text.stderr);
+  assert.match(
+    text.stderr.replace(/\s*›\s+/gu, ' '),
+    /name: Too small: expected string to have >=3 characters\. No fork/u,
+  );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

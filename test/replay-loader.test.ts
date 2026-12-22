@@ -1028,6 +1028,74 @@ return (await ctx.ask('go', { prompt: 'Go?', schema: z.boolean() })) ? input : 0
     expect(await readFile(join(root, 'effects'), 'utf8')).toBe('2\n');
   });
 
+  it('repeats --input in the commands of a refusal whose supplied input hid an unrestorable saved one', async () => {
+    const counter = join(root, 'counter.ts');
+    const write = (callback: string) =>
+      writeFile(
+        counter,
+        `import { defineWorkflow, z } from ${JSON.stringify(join(repository, 'src/index.js'))};
+export default defineWorkflow({ name: 'counter', version: '1', input: z.object({ n: z.number().overwrite((n) => n + 1) }), output: z.string(), async run(ctx, input) {
+const value = await ctx.step('effect', { input, schema: z.string(), run: ${callback} });
+await ctx.step('tail', { input: null, schema: z.null(), run: () => { throw new Error('tail'); } });
+return value;
+}});`,
+      );
+    await write('() => "one"');
+    const launch = { kind: 'workflow.execute' as const, typecheck: plan(counter), cwd: root };
+    const first = { ...launch, runId: 'counter', stateDir, resume: false, input: { n: 1 } };
+    expect(await executor().execute(first)).toMatchObject({ ok: false, code: 'workflow.failed' });
+    expect((await readRun(first)).input).toEqual({ n: 2 });
+    const refuse = async (extra: object) => {
+      const result = await executor().execute({ ...first, resume: true, ...extra });
+      if (result.ok) throw new Error('expected a refusal');
+      expect(result.code).toBe('run.incompatible');
+      const next = (result.next ?? []).map(({ argv }) => argv.slice(argv.indexOf('workflow') + 1));
+      return { ...result, next };
+    };
+    const at = ['--state-dir', stateDir];
+    const input = ['--input', '<INPUT_JSON>'];
+    const source = ['execute', await realpath(counter), '--fork-from', 'counter'];
+    const fork = [...source, '--run-id', '<NEW_RUN_ID>', ...at, ...input];
+
+    // The step's callback changed too, so the accepted resume is refused by its preflight.
+    await write('() => "two"');
+    const before = await runFiles('counter');
+    const changed = await refuse({});
+    expect(changed).toMatchObject({ details: { changed: ['code'], inputRequired: true } });
+    expect(changed.details).not.toHaveProperty('reason');
+    expect(changed.message).toContain(
+      'Supply the input there too (RunOptions.input, or --input JSON on workflow execute): the current input schema cannot restore the saved one.',
+    );
+    expect(changed.next).toEqual([
+      ['execute', '--resume', '--run-id', 'counter', ...at, '--accept-code-change', ...input],
+      fork,
+    ]);
+    // A supplied input that differs as well leaves only the fork.
+    expect((await refuse({ input: { n: 2 } })).next).toEqual([fork]);
+    const diverged = [...source, '--reuse', 'matching', '--invalidate', 'effect'];
+    for (const extra of [{}, { dryRun: true }]) {
+      const refused = await refuse({ acceptCodeChange: true, ...extra });
+      const argv = [...diverged, '--run-id', '<NEW_RUN_ID>', ...at, ...input];
+      expect(refused.details).toMatchObject({ next: [expect.arrayContaining(argv)] });
+      expect(refused.next).toEqual('dryRun' in extra ? [] : [argv]);
+      expect(refused.message).toContain('--input <INPUT_JSON>');
+    }
+    expect(await runFiles('counter')).toEqual(before);
+
+    // An input schema that restores the saved input needs no --input, supplied or not.
+    await writeFile(
+      counter,
+      (await readFile(counter, 'utf8')).replace('.overwrite((n) => n + 1)', ''),
+    );
+    const restored = await refuse({ input: { n: 2 } });
+    expect(restored.details).not.toHaveProperty('inputRequired');
+    expect(restored.message).not.toContain('Supply the input');
+    expect(restored.next).toEqual([
+      ['resume', 'counter', ...at, '--accept-code-change'],
+      fork.slice(0, -2),
+    ]);
+  });
+
   it('refuses a resume or answer --resume under a changed harness configuration unless allowed', async () => {
     const ops = join(root, 'ops.ts');
     await writeFile(

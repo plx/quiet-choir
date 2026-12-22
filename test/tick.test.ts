@@ -1309,6 +1309,40 @@ export default defineWorkflow({ name: 'debounce', version: '1', input: z.null(),
     expect((await readRun(progressed.plan)).staleRecovery).toBeUndefined();
   });
 
+  it('counts each refusal of a stale run whose saved input cannot be restored, up to the cap', async () => {
+    const f = await fixture('increment');
+    await crashedWhileRunning(f.stateDir, 'run');
+    const steps = (await readRun(f.plan)).steps;
+    // The refusal is found only after the import, so the count tick saved before the resume stays.
+    for (let count = 1; count <= 3; count++) {
+      expect(oneEntryPerRun(await tick.execute(f.tickPlan))).toMatchObject({
+        resumed: [
+          {
+            runId: 'run',
+            outcome: 'failed',
+            message: expect.stringMatching(
+              /^The saved input of run run cannot be restored: /u,
+            ) as unknown,
+          },
+        ],
+        exitCode: 1,
+      });
+      expect(await readRun(f.plan)).toMatchObject({ status: 'running', staleRecovery: { count } });
+    }
+    const before = await runBytes(f.stateDir, 'run');
+    expect(oneEntryPerRun(await tick.execute(f.tickPlan))).toMatchObject({
+      resumed: [],
+      skipped: [{ runId: 'run', reason: 'crash-loop' }],
+      exitCode: 1,
+    });
+    expect(await runBytes(f.stateDir, 'run')).toEqual(before);
+    expect((await readRun(f.plan)).steps).toEqual(steps);
+    expect(
+      await new WorkflowExecutor({ logger, typecheckCache }).execute({ ...f.plan, resume: true }),
+    ).toMatchObject({ ok: true, run: { status: 'completed', input: 2 } });
+    expect((await readRun(f.plan)).staleRecovery).toBeUndefined();
+  });
+
   it('starts the crash-loop resume command with the detected command launcher', async () => {
     const f = await fixture();
     await crashedWhileRunning(f.stateDir, 'run', (completedSteps) => ({

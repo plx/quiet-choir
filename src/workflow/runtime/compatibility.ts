@@ -7,7 +7,12 @@ import { engineInfo, oldFormatMessage } from './engine.js';
 import { digest } from './json.js';
 import type { WorkflowDefinition } from './model.js';
 import type { StateDirectoryOptions } from './paths.js';
-import { prepareInput, restoreFailureMessage, type InputPreparation } from './prepare-input.js';
+import {
+  prepareInput,
+  restoreFailureMessage,
+  savedInputUnrestorable,
+  type InputPreparation,
+} from './prepare-input.js';
 import type { ResumeCheck, SourceFingerprint, WorkflowIdentity } from './replay-model.js';
 import { schemaJson } from './schema.js';
 import {
@@ -121,11 +126,25 @@ export function compareResume(
   const changes = described(changed);
   // Nobody supplied an input that differs: the saved one could not be restored. A record this build
   // cannot read or resume at all keeps that refusal, which no input could satisfy.
+  const readable = !drift && formatSupported;
   const unrestored =
-    !input.ok && input.origin === 'restored' && !drift && formatSupported
+    readable && !input.ok && input.origin === 'restored'
       ? { reason: input.reason, others: changed.filter((key) => key !== 'input') }
       : undefined;
   const canResupplyInput = unrestored?.others.every((key) => codeComponents.includes(key)) ?? false;
+  // A supplied input hides that the saved one would not restore, but the advice below must not lead
+  // to a command that leaves it out. Without a difference there is no advice, so nothing to parse.
+  const inputRequired =
+    unrestored !== undefined ||
+    (readable &&
+      changed.length > 0 &&
+      input.origin === 'supplied' &&
+      savedInputUnrestorable(definition.input, saved));
+  const canFork = !legacy && tests['name'] === true;
+  const resupply =
+    inputRequired && (canAcceptCodeChange || canFork)
+      ? ' Supply the input there too (RunOptions.input, or --input JSON on workflow execute): the current input schema cannot restore the saved one.'
+      : '';
   const hint = refinalizable
     ? ' All recorded effects have terminal outcomes; a tail/output fix can re-finalize with --resume --accept-code-change and zero repeated effects if step identities and replay order remain compatible.'
     : '';
@@ -134,12 +153,12 @@ export function compareResume(
     : !formatSupported
       ? oldFormatMessage(saved.formatVersion)
       : unrestored
-        ? `${legacy ? 'Checkpoint format version 1: ' : ''}${unrestored.others.length ? `Workflow ${described(unrestored.others)} changed; ${unchanged.join(', ')} unchanged. ` : ''}${restoreFailureMessage(saved.id, unrestored.reason)} ${resupplyAdvice(saved.id, { resume: canResupplyInput, accept: unrestored.others.length > 0, fork: !legacy && tests['name'] === true })}`
+        ? `${legacy ? 'Checkpoint format version 1: ' : ''}${unrestored.others.length ? `Workflow ${described(unrestored.others)} changed; ${unchanged.join(', ')} unchanged. ` : ''}${restoreFailureMessage(saved.id, unrestored.reason)} ${resupplyAdvice(saved, { resume: canResupplyInput, accept: unrestored.others.length > 0, fork: canFork })}`
         : legacy && changed.length > 0
-          ? `Checkpoint format version 1: workflow ${changes} changed. ${canAcceptCodeChange ? 'Its original aggregate cannot separate code from schema drift; --accept-code-change authorizes migration while preserving original per-step checks. Source hashes from older CLIs include engine files and absolute paths.' : 'Restore the original name, version, cwd and input, or start a new run.'}`
+          ? `Checkpoint format version 1: workflow ${changes} changed. ${canAcceptCodeChange ? 'Its original aggregate cannot separate code from schema drift; --accept-code-change authorizes migration while preserving original per-step checks. Source hashes from older CLIs include engine files and absolute paths.' : 'Restore the original name, version, cwd and input, or start a new run.'}${resupply}`
           : changed.length === 0
             ? `Run ${saved.id} is compatible at run level; step identity and replay checks still run during execution.${hint}`
-            : `Workflow ${changes} changed; ${unchanged.join(', ')} unchanged.${!input.ok ? ' Supplied input does not validate.' : ''} ${canAcceptCodeChange ? acceptAdvice(saved) : `Start a new run${tests['name'] ? `, optionally with --fork-from ${saved.id}` : ''}.`}${hint}`;
+            : `Workflow ${changes} changed; ${unchanged.join(', ')} unchanged.${!input.ok ? ' Supplied input does not validate.' : ''} ${canAcceptCodeChange ? acceptAdvice(saved) : `Start a new run${tests['name'] ? `, optionally with --fork-from ${saved.id}` : ''}.`}${resupply}${hint}`;
   return {
     compatible,
     changed,
@@ -160,6 +179,7 @@ export function compareResume(
       : unrestored
         ? { reason: 'input_not_restorable' as const, canResupplyInput }
         : {}),
+    ...(inputRequired ? { inputRequired } : {}),
   };
 }
 
@@ -178,15 +198,19 @@ function acceptAdvice(saved: Pick<RunRecord, 'id' | 'status'>): string {
  * Recovery advice when the saved input cannot be restored. Whether the original input still parses to
  * the saved value is unknown, because the raw input is never saved, so a resume with it is offered
  * only as a condition, and only when no other gate would refuse it. `check-resume`, `resume`, `tick`
- * and `answer --resume` take no `--input`, so the command named is `execute`.
+ * and `answer --resume` take no `--input`, so the command named is `execute`. As in
+ * {@link acceptAdvice}, a completed run whose code also changed is told to fork first.
  */
 function resupplyAdvice(
-  runId: string,
+  saved: Pick<RunRecord, 'id' | 'status'>,
   can: { readonly resume: boolean; readonly accept: boolean; readonly fork: boolean },
 ): string {
-  const fresh = `a new run${can.fork ? `, optionally with --fork-from ${runId} and --input JSON` : ''}.`;
+  const fresh = `a new run${can.fork ? `, optionally with --fork-from ${saved.id} and --input JSON` : ''}.`;
   if (!can.resume) return `Start ${fresh}`;
-  return `If that schema still parses the original input to the saved value, supply it again with RunOptions.input or workflow execute --resume${can.accept ? ' --accept-code-change' : ''} --run-id ${runId} --input JSON. Otherwise ${can.accept ? 'restore the earlier source, or ' : ''}start ${fresh}`;
+  const resume = `supply it again with RunOptions.input or workflow execute --resume${can.accept ? ' --accept-code-change' : ''} --run-id ${saved.id} --input JSON.`;
+  return can.accept && can.fork && saved.status === 'completed'
+    ? `Create a new run with --fork-from ${saved.id} and --input JSON. To re-finalize this run instead, if that schema still parses the original input to the saved value, ${resume}`
+    : `If that schema still parses the original input to the saved value, ${resume} Otherwise ${can.accept ? 'restore the earlier source, or ' : ''}start ${fresh}`;
 }
 
 /** Read compatibility without a writer lock or workflow-body execution; imports are the caller's responsibility. */

@@ -1,6 +1,7 @@
 import {
   answerArgv,
   formatArgv,
+  inputFlag,
   launchPolicyFlags,
   workflowArgv,
   type CommandLauncher,
@@ -303,14 +304,14 @@ export interface FailureNextContext {
 }
 
 /**
- * Follow-ups for a run whose saved input the current schema cannot restore (`details.reason`
- * `input_not_restorable`): resume with the original input when no other gate would refuse it
- * (`canResupplyInput`), then a fork with an explicit input, since a fork that inherits the same saved
- * value would be refused too. Only `workflow execute` and `start` take `--input`; `resume` and
- * `check-resume` do not. A completed run whose code also changed gets only the fork, as for a code
- * change alone.
+ * Follow-ups for a run whose saved input the current schema cannot restore (`details.inputRequired`),
+ * whether the refused command left the input out or supplied one: resume with the original input when
+ * no other gate would refuse it (`canResupplyInput` for an omitted input, `canAcceptCodeChange` for a
+ * supplied one that matched), then a fork with an explicit input. A command that left the input out
+ * would be refused again. `resume` and `check-resume` take no `--input`, so both use `execute`. A
+ * completed run whose code also changed gets only the fork, as for a code change alone.
  */
-function unrestoredInputNext(
+function inputRequiredNext(
   context: FailureNextContext,
   details: Record<string, JsonValue>,
   run: RunRecord,
@@ -318,10 +319,10 @@ function unrestoredInputNext(
   stateDir: string,
 ): NextCommand[] {
   const { launcher } = context;
-  const input = ['--input', '<INPUT_JSON>'];
   const accept = strings(details['changed'])?.some((component) => component !== 'input') ?? false;
+  const resumable = details['canResupplyInput'] === true || details['canAcceptCodeChange'] === true;
   return [
-    ...(details['canResupplyInput'] === true && !(accept && run.status === 'completed')
+    ...(resumable && !(accept && run.status === 'completed')
       ? [
           {
             why: `The saved input cannot be restored under the current input schema; substitute <INPUT_JSON> with the original input to resume${accept ? ' and accept the code or schema change' : ''}. It is refused without changes unless it still parses to the saved value.`,
@@ -334,7 +335,7 @@ function unrestoredInputNext(
               '--state-dir',
               stateDir,
               ...(accept ? ['--accept-code-change'] : []),
-              ...input,
+              ...inputFlag,
               ...launchPolicyFlags(run.launch),
             ),
           },
@@ -344,7 +345,10 @@ function unrestoredInputNext(
       ? [
           {
             why: 'Fork a new run under the current code with an explicit <INPUT_JSON>, reusing matching completed steps.',
-            argv: [...fork(launcher, launchSource(run, entrypoint), run.id, stateDir), ...input],
+            argv: [
+              ...fork(launcher, launchSource(run, entrypoint), run.id, stateDir),
+              ...inputFlag,
+            ],
           },
         ]
       : []),
@@ -419,8 +423,8 @@ function incompatibleNext(
   const changed = strings(details['changed']);
   const entrypoint = run?.launch?.entrypoint;
   if (!run || !changed || entrypoint === undefined || changed.includes('name')) return [];
-  if (details['reason'] === 'input_not_restorable')
-    return unrestoredInputNext(context, details, run, entrypoint, stateDir);
+  if (details['inputRequired'] === true)
+    return inputRequiredNext(context, details, run, entrypoint, stateDir);
   const forkEntry = {
     why: 'Fork a new run under the current code, reusing matching completed steps.',
     argv: fork(launcher, launchSource(run, entrypoint), runId, stateDir),

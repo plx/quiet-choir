@@ -15,6 +15,7 @@ export type RestoreFailure = 'invalid' | 'changed';
 export type InputPreparation<TInput> =
   | {
       readonly ok: true;
+      readonly origin: 'supplied' | 'restored';
       /** The canonical durable value: what the checkpoint stores, and what run gates compare. */
       readonly saved: JsonValue;
       /** The body's own copy: schema field order (record keys sorted), without undefined members. */
@@ -69,6 +70,7 @@ export function prepareInput<TInput>(
   source: { readonly input: JsonValue } | undefined,
 ): InputPreparation<TInput> {
   const restoring = supplied === undefined && source !== undefined;
+  const origin = restoring ? 'restored' : 'supplied';
   let parsed: TInput;
   try {
     // A copy, so a schema that edits its argument in place cannot reach the loaded record.
@@ -82,13 +84,25 @@ export function prepareInput<TInput>(
     if (restoring && digest(saved) !== digest(source.input))
       return { ok: false, origin: 'restored', reason: 'changed' };
     const body = jsonValue(parsed, 'Workflow input', { canonical: false }) as TInput;
-    return { ok: true, saved, body };
+    return { ok: true, origin, saved, body };
   } catch (error) {
     // The saved value was JSON, so a result that is not JSON is a changed one.
     return restoring
       ? { ok: false, origin: 'restored', reason: 'changed', error }
       : { ok: false, origin: 'supplied', reason: 'not-json', error };
   }
+}
+
+/**
+ * Whether the input of a resume or fork of `source` cannot be left out, because `schema` does not
+ * restore the saved one. Refusals of a run whose input was supplied use it, so that a command they
+ * print repeats `--input` exactly when it would otherwise be refused. @internal
+ */
+export function savedInputUnrestorable(
+  schema: z.ZodType,
+  source: { readonly input: JsonValue },
+): boolean {
+  return !prepareInput(schema, undefined, source).ok;
 }
 
 /** Explain a failed restoration without naming any part of the value. @internal */
@@ -103,14 +117,20 @@ export function restoreFailureMessage(runId: string, reason: RestoreFailure): st
 /**
  * The rejection for a fork that omits its input when the source's saved input cannot be restored.
  * It keeps the public codes a fork already had for its input: `usage.input_schema` with the
- * validation issues when the value no longer validates, otherwise `run.input_changed`. @internal
+ * validation issues (in the message too, since text output prints no details) when the value no
+ * longer validates, otherwise `run.input_changed`. @internal
  */
 export function forkInputError(
   runId: string,
   source: { readonly runId: string; readonly stateDir: string },
   failure: { readonly reason: RestoreFailure; readonly error?: unknown },
 ): Error {
-  const message = `${restoreFailureMessage(source.runId, failure.reason)} No fork was created. Supply an input with RunOptions.input, or with --input JSON beside --fork-from ${source.runId}: the original input, or a new one.`;
+  const cause = failure.error instanceof WorkflowInputError ? failure.error.cause : undefined;
+  const issues =
+    cause instanceof z.ZodError
+      ? ` ${cause.issues.map((issue) => `${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`).join('; ')}.`
+      : '';
+  const message = `${restoreFailureMessage(source.runId, failure.reason)}${issues} No fork was created. Supply an input with RunOptions.input, or with --input JSON beside --fork-from ${source.runId}: the original input, or a new one.`;
   if (failure.error instanceof WorkflowInputError)
     return new WorkflowInputError(failure.error.details, failure.error.cause, message);
   return new RunRefusedError(

@@ -8,13 +8,17 @@
   any write. The refusal explains that supplying the original input again (`RunOptions.input`,
   `workflow execute --resume … --input JSON`) resumes when it still parses to the saved value;
   `details` gain `reason: 'input_not_restorable'` and `canResupplyInput`, and `next` carries the
-  commands with an `<INPUT_JSON>` placeholder. Codes are unchanged. `checkResume` and
-  `workflow check-resume` share that one preparation with execution. Two behaviours change for
-  forks: a fork that supplies a non-idempotent schema's original input no longer records an `input`
-  difference, because it is parsed once; and a fork that omits its input is refused, where it ran
-  with a doubly parsed value, when the schema changes the saved input (a non-idempotent overwrite,
-  or an edit that adds a default or drops a member). Supply the input to that fork. Runs, resumes
-  and forks whose saved input parses back unchanged are unaffected, and no fingerprint moves.
+  commands with an `<INPUT_JSON>` placeholder. `inputRequired: true` marks such a run also when the
+  refused resume supplied its input, and keeps `--input` in every command that refusal advises.
+  Codes are unchanged. `checkResume` and `workflow check-resume` share that one preparation with
+  execution. Two behaviours change for forks: a fork that supplies a non-idempotent schema's
+  original input no longer records an `input` difference, because it is parsed once; and a fork that
+  omits its input is refused, where it ran with a doubly parsed value, when the schema changes the
+  saved input (a non-idempotent overwrite, or an edit that adds a default or drops a member). Supply
+  the input to that fork. One changes for resumes: a schema that edits its argument in place no
+  longer changes the loaded record too, so a resume without input that it wrongly accepted, saving
+  the changed input over the original, is refused. Runs, resumes and forks whose saved input parses
+  back unchanged are unaffected, and no fingerprint moves.
 - Explain what actually diverged in the fork command that replaces a refused `--accept-code-change`
   resume (#821). The `run.incompatible` failure's `next` entry (the `Next:` line of a text failure)
   said `A completed step changed` for every divergence, also when a settled-failed step or a settled
