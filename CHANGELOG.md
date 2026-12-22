@@ -3,10 +3,11 @@
 ## Unreleased — 0.0.0 prototype
 
 - Support Node.js 26 only. `engines.node` is `^26.0.0`, so `npm ci` in a checkout refuses 22.x and
-  24.x, which were supported before. Node.js 22 leaves support in April 2027, and from 22.23 on some
-  `.mts` workflows that import a local `.ts` module already failed to load there. The bundled
-  `@types/node` for the workflow type check moves from 22.13 to 26.0. Existing runs resume: the
-  record's Node.js version is informational.
+  24.x, which were supported before, and the CLI exits 78 with an explanation when another Node.js
+  starts it. Node.js 22 leaves support in April 2027, and from 22.23 on some `.mts` workflows that
+  import a local `.ts` module already failed to load there. The bundled `@types/node` for the
+  workflow type check moves from 22.13 to 26.0. Existing runs resume: the record's Node.js version
+  is informational.
 - Parse a supplied workflow input from its canonical (key-sorted) copy, as a resume without input
   already parses the saved copy (ADR 0017). A `z.record` or other JSON-keyed input now reaches the
   body in the same key order on a fresh run and on `workflow resume RUN`, so a prompt or schema

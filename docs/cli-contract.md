@@ -555,6 +555,10 @@ The error codes map to numeric exits in one CLI table:
 | 130  | `workflow.interrupted`                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | A first signal saved a resumable `suspended` run; the next tick or `resume` continues it. An owner stopped by `workflow cancel` saved `cancelled` instead.                                                                                          |
 | 124  | `start.timeout`                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | `workflow start` stopped a runner that owned no record within `--start-timeout`; read `launch.log`.                                                                                                                                                 |
 
+One exit is outside this table. On a Node.js outside the package's `engines.node`, the launcher
+exits 78 (`EX_CONFIG`) before it loads the CLI: nothing runs, the reason is on stderr, and stdout is
+empty even with `--json`.
+
 Typechecking and import are distinct from workflow execution. Imports can have arbitrary side
 effects; no exit status promises to undo them. Run-ID and input-JSON validation happen before
 import. Schema validation needs the imported workflow definition. Resume with a schema-invalid
