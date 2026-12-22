@@ -55,15 +55,16 @@ their original identity; saved recoveryHint and CLI diagnostics explain refinali
 opportunities.
 
 A fork creates a new checkpoint with the same workflow name and optional new input/version/source.
-It inherits source input when omitted, but starts with its own policy rules. It reads a source
-snapshot without locking or writing it. Only completed, revalidated, matching effects may be copied,
-with reusedFrom provenance. Default prefix reuse is causal (#145, below): a step is copied only when
-every source step that had settled before it launched was copied too, and no live step of the fork
-settled before the fork requested it. Sibling items of a named map do not count. Skipped, changed or
-invalidated source work therefore stops reuse for the steps launched after it settled, not for its
-same-tick siblings. Matching mode is explicit because later results may depend on filesystem side
-effects of earlier effects that reran. Neither mode restores workspace state or creates isolation.
-New live effects use the target run's idempotency keys.
+It inherits source input when omitted (if the current schema parses it back unchanged, ADR 0017),
+but starts with its own policy rules. It reads a source snapshot without locking or writing it. Only
+completed, revalidated, matching effects may be copied, with reusedFrom provenance. Default prefix
+reuse is causal (#145, below): a step is copied only when every source step that had settled before
+it launched was copied too, and no live step of the fork settled before the fork requested it.
+Sibling items of a named map do not count. Skipped, changed or invalidated source work therefore
+stops reuse for the steps launched after it settled, not for its same-tick siblings. Matching mode
+is explicit because later results may depend on filesystem side effects of earlier effects that
+reran. Neither mode restores workspace state or creates isolation. New live effects use the target
+run's idempotency keys.
 
 Fork provenance pins a digest, mode, invalidation globs, differences, and prefix progress. Copied
 results are durable in the target and do not require a live source later. On target resume, a

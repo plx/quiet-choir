@@ -114,6 +114,7 @@ async function fixture(
     | 'agent'
     | 'cancel'
     | 'versioned'
+    | 'increment'
     | 'gated'
     | 'twice' = 'due',
   notify: boolean | 'fail' = false,
@@ -150,7 +151,7 @@ import { defineWorkflow } from ${JSON.stringify(join(project, 'src/workflow/runt
 ${kind === 'cancel' ? `import { CancelledError } from ${JSON.stringify(join(project, 'src/workflow/runtime/fan-out.js'))};` : ''}
 appendFileSync(${JSON.stringify(imports)}, 'import\\n');
 export default defineWorkflow({ name: 'tick',
-  version: ${kind === 'versioned' ? "process.env['QC_TICK_TEST_VERSION'] ?? '1'" : "'1'"}, input: z.null(), output: z.null(),
+  version: ${kind === 'versioned' ? "process.env['QC_TICK_TEST_VERSION'] ?? '1'" : "'1'"}, input: ${kind === 'increment' ? 'z.number().overwrite((n) => n + 1)' : 'z.null()'}, output: z.null(),
   ${kind === 'agent' ? 'strictProfiles: false,' : ''}
   run: async (ctx) => {
     ${
@@ -198,7 +199,7 @@ export default defineWorkflow({ name: 'tick',
     stateDir,
     cwd: root,
     resume: false,
-    input: null,
+    input: kind === 'increment' ? 1 : null,
     ...(notify ? { notifyCommand } : {}),
     ...(kind === 'agent'
       ? {
@@ -1017,6 +1018,36 @@ export default defineWorkflow({ name: 'debounce', version: '1', input: z.null(),
     }
     expect((await readRun(f.plan)).status).toBe('suspended');
     expect((await readRun(f.plan)).steps).toEqual(saved.steps);
+  });
+
+  it('refuses a due run whose saved input cannot be restored, and leaves it to a supplied input', async () => {
+    const f = await fixture('increment');
+    const before = await runBytes(f.stateDir, 'run');
+    expect((await readRun(f.plan)).input).toBe(2);
+    // An unattended resume has no input to supply, so each tick refuses alike and changes nothing.
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect(oneEntryPerRun(await tick.execute(f.tickPlan))).toEqual({
+        kind: 'workflow.tick.result',
+        ok: true,
+        resumed: [
+          {
+            runId: 'run',
+            outcome: 'failed',
+            message: expect.stringMatching(
+              /^The saved input of run run cannot be restored: .* workflow execute --resume --run-id run --input JSON\./u,
+            ) as unknown,
+          },
+        ],
+        skipped: [],
+        observed: 0,
+        exitCode: 1,
+      });
+    expect(await runBytes(f.stateDir, 'run')).toEqual(before);
+    await expect(readFile(f.effects)).rejects.toHaveProperty('code', 'ENOENT');
+    expect(
+      await new WorkflowExecutor({ logger, typecheckCache }).execute({ ...f.plan, resume: true }),
+    ).toMatchObject({ ok: true, run: { status: 'completed', input: 2 } });
+    expect(await readFile(f.effects, 'utf8')).toBe('effect\n');
   });
 
   it('reports a cancelled resume as cancelled and exits 1 for it with --run', async () => {

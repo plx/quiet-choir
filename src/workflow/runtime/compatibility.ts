@@ -4,9 +4,10 @@ import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 import { engineInfo, oldFormatMessage } from './engine.js';
-import { canonicalInput, digest, jsonValue } from './json.js';
+import { digest } from './json.js';
 import type { WorkflowDefinition } from './model.js';
 import type { StateDirectoryOptions } from './paths.js';
+import { prepareInput, restoreFailureMessage, type InputPreparation } from './prepare-input.js';
 import type { ResumeCheck, SourceFingerprint, WorkflowIdentity } from './replay-model.js';
 import { schemaJson } from './schema.js';
 import {
@@ -28,7 +29,10 @@ export interface WorkflowCodeOptions {
 export interface CheckResumeOptions extends StateDirectoryOptions, WorkflowCodeOptions {
   /** Existing run to inspect. */
   readonly runId: string;
-  /** Optional replacement input, which must equal the saved validated input. */
+  /**
+   * The input the resume would supply, which must parse to the saved value. Omit it to check a resume
+   * that restores the saved input, which the current schema must parse back unchanged.
+   */
   readonly input?: unknown;
   /** Check explicit code/schema acceptance, keeping other run gates intact. */
   readonly acceptCodeChange?: boolean;
@@ -62,12 +66,20 @@ export function workflowSnapshot(
   return { fingerprint: digest(identity), identity };
 }
 
-/** Compare run gates without invoking effects or acquiring a lock. @internal */
+/** The components an explicit code acceptance waives; every other one must match. */
+const codeComponents = ['code', 'input schema', 'output schema'];
+
+/**
+ * Compare run gates without invoking effects or acquiring a lock. `input` is the run's prepared
+ * input ({@link prepareInput}), so the gate, the body and a fork's differences share one parse.
+ * @internal
+ */
 export function compareResume(
   definition: Pick<WorkflowDefinition<unknown, unknown>, 'name' | 'version' | 'input' | 'output'>,
-  options: WorkflowCodeOptions & { readonly input?: unknown; readonly acceptCodeChange?: boolean },
+  options: WorkflowCodeOptions & { readonly acceptCodeChange?: boolean },
   cwd: string,
   saved: RunRecord,
+  input: InputPreparation<unknown>,
 ): ResumeCheck {
   const current = workflowSnapshot(definition, options);
   // A record this build cannot fully read is refused by every writer, so a resume would fail on
@@ -82,20 +94,7 @@ export function compareResume(
     : [...new Set([...Object.keys(prior?.files ?? {}), ...Object.keys(current.identity.files)])]
         .filter((file) => prior?.files[file] !== current.identity.files[file])
         .sort();
-  let inputMatches = false;
-  let inputValid = false;
-  try {
-    // A supplied input is parsed from its canonical copy, as the run parses it (`canonicalInput`).
-    const input = jsonValue(
-      definition.input.parse(
-        options.input === undefined ? saved.input : canonicalInput(options.input),
-      ),
-    );
-    inputValid = true;
-    inputMatches = digest(input) === digest(saved.input);
-  } catch {
-    /* Return an incompatibility report rather than mutating the run. */
-  }
+  const formatSupported = [1, 6, 7].includes(saved.formatVersion);
   const tests: Record<string, boolean> = {
     name: saved.workflow.name === definition.name,
     version: saved.workflow.version === definition.version,
@@ -103,35 +102,44 @@ export function compareResume(
     'input schema': legacy ? legacyMatches : prior?.inputSchema === current.identity.inputSchema,
     'output schema': legacy ? legacyMatches : prior?.outputSchema === current.identity.outputSchema,
     cwd: saved.cwd === cwd,
-    input: inputMatches,
+    input: input.ok && digest(input.saved) === digest(saved.input),
     engine:
       legacy || (prior !== undefined && digest(prior.engine) === digest(current.identity.engine)),
-    'checkpoint format': [1, 6, 7].includes(saved.formatVersion),
+    'checkpoint format': formatSupported,
     'record schema': drift === undefined,
   };
   const changed = Object.keys(tests).filter((key) => !tests[key]);
   const unchanged = Object.keys(tests).filter((key) => tests[key]);
-  const canAcceptCodeChange = changed.every((key) =>
-    ['code', 'input schema', 'output schema'].includes(key),
-  );
+  const canAcceptCodeChange = changed.every((key) => codeComponents.includes(key));
   const compatible =
     changed.length === 0 || (options.acceptCodeChange === true && canAcceptCodeChange);
   const refinalizable = saved.status === 'failed' && hasTerminalOutcomes(saved);
-  const changes = changed
-    .map((key) => (key === 'code' && files.length ? `code (${files.join(', ')})` : key))
-    .join(', ');
+  const described = (keys: readonly string[]): string =>
+    keys
+      .map((key) => (key === 'code' && files.length ? `code (${files.join(', ')})` : key))
+      .join(', ');
+  const changes = described(changed);
+  // Nobody supplied an input that differs: the saved one could not be restored. A record this build
+  // cannot read or resume at all keeps that refusal, which no input could satisfy.
+  const unrestored =
+    !input.ok && input.origin === 'restored' && !drift && formatSupported
+      ? { reason: input.reason, others: changed.filter((key) => key !== 'input') }
+      : undefined;
+  const canResupplyInput = unrestored?.others.every((key) => codeComponents.includes(key)) ?? false;
   const hint = refinalizable
     ? ' All recorded effects have terminal outcomes; a tail/output fix can re-finalize with --resume --accept-code-change and zero repeated effects if step identities and replay order remain compatible.'
     : '';
   const message = drift
     ? recordSchemaRefusalMessage(saved.id, drift)
-    : ![1, 6, 7].includes(saved.formatVersion)
+    : !formatSupported
       ? oldFormatMessage(saved.formatVersion)
-      : legacy && changed.length > 0
-        ? `Checkpoint format version 1: workflow ${changes} changed. ${canAcceptCodeChange ? 'Its original aggregate cannot separate code from schema drift; --accept-code-change authorizes migration while preserving original per-step checks. Source hashes from older CLIs include engine files and absolute paths.' : 'Restore the original name, version, cwd and input, or start a new run.'}`
-        : changed.length === 0
-          ? `Run ${saved.id} is compatible at run level; step identity and replay checks still run during execution.${hint}`
-          : `Workflow ${changes} changed; ${unchanged.join(', ')} unchanged.${!inputValid ? ' Saved/supplied input does not validate.' : ''} ${canAcceptCodeChange ? acceptAdvice(saved) : `Start a new run${tests['name'] ? `, optionally with --fork-from ${saved.id}` : ''}.`}${hint}`;
+      : unrestored
+        ? `${legacy ? 'Checkpoint format version 1: ' : ''}${unrestored.others.length ? `Workflow ${described(unrestored.others)} changed; ${unchanged.join(', ')} unchanged. ` : ''}${restoreFailureMessage(saved.id, unrestored.reason)} ${resupplyAdvice(saved.id, { resume: canResupplyInput, accept: unrestored.others.length > 0, fork: !legacy && tests['name'] === true })}`
+        : legacy && changed.length > 0
+          ? `Checkpoint format version 1: workflow ${changes} changed. ${canAcceptCodeChange ? 'Its original aggregate cannot separate code from schema drift; --accept-code-change authorizes migration while preserving original per-step checks. Source hashes from older CLIs include engine files and absolute paths.' : 'Restore the original name, version, cwd and input, or start a new run.'}`
+          : changed.length === 0
+            ? `Run ${saved.id} is compatible at run level; step identity and replay checks still run during execution.${hint}`
+            : `Workflow ${changes} changed; ${unchanged.join(', ')} unchanged.${!input.ok ? ' Supplied input does not validate.' : ''} ${canAcceptCodeChange ? acceptAdvice(saved) : `Start a new run${tests['name'] ? `, optionally with --fork-from ${saved.id}` : ''}.`}${hint}`;
   return {
     compatible,
     changed,
@@ -149,7 +157,9 @@ export function compareResume(
           supportedSchemaRevision: drift.supportedSchemaRevision,
           hiddenFields: [...drift.hiddenFields],
         }
-      : {}),
+      : unrestored
+        ? { reason: 'input_not_restorable' as const, canResupplyInput }
+        : {}),
   };
 }
 
@@ -164,15 +174,33 @@ function acceptAdvice(saved: Pick<RunRecord, 'id' | 'status'>): string {
     : `Preview with --dry-run --resume --accept-code-change, then use --resume --accept-code-change (it refuses without changes when a completed step's identity, or a settled map's items, keys, version or cwd, changed), or create a new run with --fork-from ${saved.id}.`;
 }
 
+/**
+ * Recovery advice when the saved input cannot be restored. Whether the original input still parses to
+ * the saved value is unknown, because the raw input is never saved, so a resume with it is offered
+ * only as a condition, and only when no other gate would refuse it. `check-resume`, `resume`, `tick`
+ * and `answer --resume` take no `--input`, so the command named is `execute`.
+ */
+function resupplyAdvice(
+  runId: string,
+  can: { readonly resume: boolean; readonly accept: boolean; readonly fork: boolean },
+): string {
+  const fresh = `a new run${can.fork ? `, optionally with --fork-from ${runId} and --input JSON` : ''}.`;
+  if (!can.resume) return `Start ${fresh}`;
+  return `If that schema still parses the original input to the saved value, supply it again with RunOptions.input or workflow execute --resume${can.accept ? ' --accept-code-change' : ''} --run-id ${runId} --input JSON. Otherwise ${can.accept ? 'restore the earlier source, or ' : ''}start ${fresh}`;
+}
+
 /** Read compatibility without a writer lock or workflow-body execution; imports are the caller's responsibility. */
 export async function checkResume<TInput, TOutput>(
   definition: WorkflowDefinition<TInput, TOutput>,
   options: CheckResumeOptions,
 ): Promise<ResumeCheck> {
+  const cwd = await canonicalCwd(options.cwd);
+  const saved = await readRequiredRun(options);
   return compareResume(
     definition,
     options,
-    await canonicalCwd(options.cwd),
-    await readRequiredRun(options),
+    cwd,
+    saved,
+    prepareInput(definition.input, options.input, saved),
   );
 }

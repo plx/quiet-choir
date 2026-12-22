@@ -117,6 +117,7 @@ import {
 } from '../runtime/inbox.js';
 import { selectPendingRows } from './pending-listing.js';
 import { canonicalCwd, compareResume, workflowSnapshot } from '../runtime/compatibility.js';
+import { prepareInput } from '../runtime/prepare-input.js';
 import type {
   ExecuteWorkflowPlan,
   ExportFixturesPlan,
@@ -1077,6 +1078,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           },
           await canonicalCwd(plan.cwd),
           run,
+          // The command takes no --input, so it checks a resume that omits it.
+          prepareInput(definition.input, undefined, run),
         );
         if (!check.compatible)
           return workflowFailure('run.incompatible', check.message, {

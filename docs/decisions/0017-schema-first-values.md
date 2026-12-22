@@ -29,6 +29,27 @@ Revalidated return copies preserve schema field order: sorting them could change
 that embed JSON text. Storage/fingerprints still sort keys. Previously accepted values retain their
 canonical bytes and semantic fingerprints. No checkpoint epoch change is needed.
 
+Parse a workflow input once per execution, and tell supplied input from restored input (#829). Input
+the caller supplies, and a new run's missing input, is new data: its canonical copy is parsed, and
+the parsed value is what the body receives and the checkpoint stores. Input the caller omits on a
+resume or fork is the checkpoint's own value, already parsed. It is parsed again, because the schema
+may have changed, but must come back unchanged (canonical digests compared). Otherwise the omission
+is refused before the body, any effect or any write, and no fork record is created: a schema such as
+`z.number().overwrite((n) => n + 1)` would turn a saved `2` into a `3` that nobody supplied. The
+caller resolves it by supplying the original input again, which resumes when it still parses to the
+saved value, or by starting or forking a run with an explicit input. The raw input is not saved and
+a schema is not inverted, so the refusal can only state that condition; it never repeats a value.
+
+`prepareInput` (`src/workflow/runtime/prepare-input.ts`) owns this rule. Its one result feeds the
+resume gate, the body, the saved record, a fork's `forkedFrom.differences`, `checkResume` and
+`workflow check-resume`, so inspection and execution cannot disagree. The refusal keeps the existing
+codes: a resume reports `run.input_changed`, or `run.incompatible` when another component changed
+too, with `input` in `changed` and the added `reason: 'input_not_restorable'` and
+`canResupplyInput`; a fork reports `usage.input_schema` with the issues when the saved value no
+longer validates, otherwise `run.input_changed`. `--accept-code-change` waives code and schema
+drift, never this check, and a record-drift or old-format refusal comes first. This rule covers
+workflow input only; how a replayed step or agent output is revalidated has not changed.
+
 Wrap the whole workflow/local-step callback type in `NoInfer`. Schemas alone infer their contracts,
 while callbacks are checked against them. This placement preserves contextual enum returns in
 workflow callbacks with context parameters. Zero-parameter callbacks can still widen literals and
@@ -54,6 +75,11 @@ Previously invalid undefined object members are now accepted and omitted. Array 
 visible instead of silently becoming null. New callback/typecheck diagnostics can block an unchanged
 in-flight CLI resume before the body runs; explicit source-change recovery is available. Runtime
 validation remains necessary, and casts can still defeat TypeScript's checks.
+
+An edit that adds a default to the input schema, or drops a member the saved input holds, makes the
+saved value parse to a different one. A resume already refused it; a fork that omits its input now
+refuses too, instead of running with the edited value and recording an `input` difference. Supply
+the input to that fork.
 
 The active comparison batch stays gated; broad port cleanup and removal of output casts, catchalls,
 and JSON round-trips remain #65. Both distributed plugin copies teach the new authoring contract.

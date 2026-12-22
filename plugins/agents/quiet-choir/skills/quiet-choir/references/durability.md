@@ -202,17 +202,18 @@ change state after the check. For a completed run its message lists the fork fir
 checks with `execute --dry-run --resume --accept-code-change`.
 
 A fork never modifies its source checkpoint. `--fork-state-dir` selects alternate source storage;
-omitting `--input` inherits source input, while explicit input is validated for the new run. Forks
-do not inherit source policy overrides; the target's rules are independent. `--invalidate` accepts
-repeatable step-ID globs with the same `*`/`**` rules as policy. Invalidating a prefix effect runs
-it live and closes prefix reuse for the steps launched after it settled, outside sibling named-map
-items. `forkedFrom` records source identity/differences, mode, and globs; copied steps carry
-`reusedFrom` and emit `step.reused`. Failed/running/superseded source records are never copied.
-Resume the target with `--resume` alone after interruption. Reuse progress survives, because it is
-the copied steps themselves; if the source snapshot changed or disappeared, existing copied results
-remain and remaining work runs live with a warning instead of borrowing new source results. In
-`forkedFrom`, `reuseClosed` is true only in that case (or for a target an older build closed on a
-prefix miss), and `cursor` counts the steps prefix reuse copied.
+omitting `--input` inherits source input ([if the schema can restore it](#restoring-saved-input)),
+while explicit input is validated for the new run. Forks do not inherit source policy overrides; the
+target's rules are independent. `--invalidate` accepts repeatable step-ID globs with the same
+`*`/`**` rules as policy. Invalidating a prefix effect runs it live and closes prefix reuse for the
+steps launched after it settled, outside sibling named-map items. `forkedFrom` records source
+identity/differences, mode, and globs; copied steps carry `reusedFrom` and emit `step.reused`.
+Failed/running/superseded source records are never copied. Resume the target with `--resume` alone
+after interruption. Reuse progress survives, because it is the copied steps themselves; if the
+source snapshot changed or disappeared, existing copied results remain and remaining work runs live
+with a warning instead of borrowing new source results. In `forkedFrom`, `reuseClosed` is true only
+in that case (or for a target an older build closed on a prefix miss), and `cursor` counts the steps
+prefix reuse copied.
 
 Each use of `--accept-code-change` that actually changes code, schemas, or files records
 `codeChanges` with old/new fingerprints, changed files, components, and time, even if execution
@@ -265,8 +266,9 @@ helper keeps `decision/1`, so its completed steps still replay.
 
 Embedded equivalents are `forkFrom: { runId, stateDir?, reuse?, invalidate? }`,
 `resume: true, acceptCodeChange: true`, and `strictReplay: true`. Exported
-`checkResume(definition, { runId, stateDir, cwd, fingerprint?, source?, acceptCodeChange? })` checks
-run gates without executing the supplied definition. `forkFrom` and `resume` are mutually exclusive.
+`checkResume(definition, { runId, stateDir, cwd, fingerprint?, source?, acceptCodeChange?, input? })`
+checks run gates without executing the supplied definition; pass `input` to check a resume that
+supplies it, and omit it to check one that does not. `forkFrom` and `resume` are mutually exclusive.
 An embedded accepted resume runs the same preflight: on a changed completed or settled-failed step
 it rejects with a bare `StepIdentityChangedError` (not a `WorkflowRunError`), and on a skipped
 completed step, settled map or child frame with a bare `ReplaySkippedError` (`kind`, `skipped`,
@@ -365,10 +367,60 @@ npm run cli -- workflow execute examples/local.workflow.ts \
   --run-id recovery --state-dir "$qc_state_dir" --resume
 ```
 
-Omit `--input` on resume to reuse the saved value. Repeat `--state-dir PATH` if the original run
-used alternate storage, and launch from the same directory. The CLI has no `--cwd` flag; npm
-launches from the checkout, as described in [setup](setup-and-cli.md). Completed word steps replay;
-the summary executes on its next attempt.
+Omit `--input` on resume to [restore the saved value](#restoring-saved-input). Repeat
+`--state-dir PATH` if the original run used alternate storage, and launch from the same directory.
+The CLI has no `--cwd` flag; npm launches from the checkout, as described in
+[setup](setup-and-cli.md). Completed word steps replay; the summary executes on its next attempt.
+
+## Restoring saved input
+
+The checkpoint saves the workflow input after its schema parsed it once; the raw input is not saved.
+A supplied input is parsed as new data, and its parsed value must equal the saved one to resume. An
+omitted input restores the saved value: the current schema parses it again and must return it
+unchanged, or the resume or fork is refused before the body, any effect or any write. That happens
+when the schema is not idempotent, or was edited to add a default, drop a member or reject the
+value.
+
+```ts
+import { defineWorkflow, runWorkflow, z } from 'quiet-choir';
+
+let offline = true; // the first attempt fails
+const publish = defineWorkflow({
+  name: 'publish',
+  version: '1',
+  input: z.object({ round: z.number().overwrite((round) => round + 1) }),
+  output: z.number(),
+  async run(ctx, input) {
+    await ctx.step('prepare', { input, schema: z.null(), run: () => null });
+    if (offline) throw new Error('offline');
+    return input.round;
+  },
+});
+
+// Fails after `prepare`. The body saw round 2, and the checkpoint holds round 2.
+await runWorkflow(publish, { runId: 'r1', input: { round: 1 } }).catch(console.error);
+offline = false;
+// Refused with run.input_changed: the schema would turn the saved 2 into 3.
+await runWorkflow(publish, { runId: 'r1', resume: true }).catch(console.error);
+// Resumes with round 2 and reuses `prepare`.
+await runWorkflow(publish, { runId: 'r1', resume: true, input: { round: 1 } });
+// Forks with round 2 and records no input difference.
+await runWorkflow(publish, { runId: 'r2', forkFrom: { runId: 'r1' }, input: { round: 1 } });
+```
+
+The CLI refusal is `run.input_changed` (`run.incompatible` when something else changed too, and from
+`check-resume`) with `error.details.reason: "input_not_restorable"`. When `canResupplyInput` is
+true, `next` starts with `execute --resume --run-id RUN --state-dir DIR --input <INPUT_JSON>` (plus
+`--accept-code-change` when code or schemas changed): substitute the original input. It resumes only
+when the current schema still parses that input to the saved value, and is otherwise refused without
+changes. Then fork with an explicit `--input`, or restore the earlier schema. `--accept-code-change`
+accepts a schema edit but never skips this check. `resume`, `tick`, `answer --resume` and
+`check-resume` take no `--input`, so an unattended tick refuses such a run every time until it is
+resumed with its input.
+
+A fork compares its once-parsed input with the source's: the original input is no difference, a
+changed one records `input` in `forkedFrom.differences`. Prefer an idempotent input schema (trimming
+or lower-casing is; incrementing or appending is not) and derive such values in the body.
 
 ## Recovering a timeout or turn limit
 

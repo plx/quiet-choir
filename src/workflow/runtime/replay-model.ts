@@ -132,9 +132,17 @@ export interface ResumeCheck {
   /**
    * `record_schema` when this build cannot fully read the record (a newer `schemaRevision` or
    * unknown top-level fields), which no flag overrides; the next three fields then say why, as in
-   * the `run.incompatible` refusal a resume returns.
+   * the `run.incompatible` refusal a resume returns. `input_not_restorable` when the input was
+   * omitted and the current input schema rejects the saved value or parses it to a different one
+   * (`input` is then in `changed`), which only a supplied input can resolve.
    */
-  readonly reason?: 'record_schema';
+  readonly reason?: 'record_schema' | 'input_not_restorable';
+  /**
+   * When `reason` is `input_not_restorable`: whether a resume that supplies the original input could
+   * pass the other run-level gates, with `acceptCodeChange` when code or schemas changed too. The
+   * original input is not saved, so this does not promise that it still parses to the saved value.
+   */
+  readonly canResupplyInput?: boolean;
   /** The record's schema revision, when `reason` is `record_schema`. */
   readonly schemaRevision?: number;
   /** The newest schema revision this build supports, when `reason` is `record_schema`. */
