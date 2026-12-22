@@ -170,10 +170,14 @@ try {
   const installed = join(root, 'installed-bin');
   mkdirSync(installed);
   symlinkSync(cli, join(installed, 'quiet-choir'));
+  // Another node, never started: the system directories may hold this one.
+  const otherNode = join(root, 'other-node-bin');
+  mkdirSync(otherNode);
+  writeFileSync(join(otherNode, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   plantLocks();
   for (const [path, launcher] of [
     [`${installed}:${dirname(process.execPath)}:${env.PATH}`, ['quiet-choir']],
-    [`${installed}:${env.PATH}`, [process.execPath, cli]],
+    [`${installed}:${otherNode}:${env.PATH}`, [process.execPath, cli]],
   ]) {
     // Node is started on the symlink itself, the way a shebang or an npm shim would.
     const viaPath = spawnSync(
