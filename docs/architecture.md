@@ -168,6 +168,14 @@ guard compatibility without claiming to identify changes in external dependencie
 [ADR 0009](decisions/0009-scoped-step-ids.md) for stable scoped IDs, and
 [research notes](research.md) for the comparison to Claude's dynamic workflows.
 
+Every effect except a question or wait starts from an `EffectSpec`, the union in
+`src/workflow/runtime/effect-spec.ts` discriminated by `kind`: each kind names the metadata its call
+site must supply (an agent its request summary, a command its exec summary, a local step its
+definition, a sleep its deadline) and may supply, and refuses every other kind's. The union
+describes construction only. Saved records keep the wider `StepRecord`, including the original
+`claude` and `codex` kinds. `test/effect-spec-types.test.ts` is the table of the rules, checked by
+`npm run typecheck`.
+
 The attempt failure rules of [ADR 0007](decisions/0007-durable-failure-outcomes.md) live in one pure
 function, `classifyAttemptFailure` in `src/workflow/runtime/attempt-failure.ts`. Only an aborted
 signal that is not the run's own checkpoint failure is a scope cancellation. Cancellation (including
@@ -176,10 +184,13 @@ never retried and never settled; `ConfigurationError` is also marked fatal so it
 settled map data. `retry.on` omitted retries every kind except `invalid-request`, the `'transient'`
 filter expands to `rate-limit`, `overloaded`, `timeout` and `idle-timeout`, and `[]` disables retry,
 all bounded by `maxAttempts`. A failure settles only when it is not fatal, is exhausted or filtered
-out of retry, and the effect uses `onError: 'return'`. The runner gathers the facts, calls the
-function once and keeps saves, events, cancellation errors and backoff. An ESLint import guard keeps
-the module free of I/O by allowing value imports only from `step-error.ts` and
-`configuration-error.ts`, and `test/attempt-failure.test.ts` is the executable table of the rules.
+out of retry, and the effect uses `onError: 'return'`. The result also names the `failureOrigin` the
+runner saves on the attempt, which no rule here reads: `failureOrigin` in `step-error.ts` takes it
+from the error's class, or from the mark `executeCommand` left on a rejection, never from text, and
+`workflow fixtures` is its only reader. The runner gathers the facts, calls the function once and
+keeps saves, events, cancellation errors and backoff. An ESLint import guard keeps the module free
+of I/O by allowing value imports only from `step-error.ts` and `configuration-error.ts`, and
+`test/attempt-failure.test.ts` is the executable table of the rules.
 
 The replay and redefinition rules live in one pure function, `decideReplay` in
 `src/workflow/runtime/replay-decision.ts`, which returns an optional format-one migration and one
@@ -203,6 +214,13 @@ failure settled, by launch and failure stamps, falling back to `seq` order for a
 stamps. The runner keeps the migration writes, saves, events, frame attribution and the divergence
 abort, and the same ESLint import guard covers the module. `test/replay-decision.test.ts` is the
 executable table of these rules.
+
+A run's workflow input is parsed in one function, `prepareInput` in
+`src/workflow/runtime/prepare-input.ts`. A supplied input is parsed as new data; an input omitted on
+a resume or fork is the saved, already parsed value, which the current schema must parse back
+unchanged, or the command is refused before the body runs. The resume gate, the body, the saved
+record, a fork's differences, `checkResume` and `workflow check-resume` all use its result, and
+`test/schema-values.test.ts` covers the rule ([ADR 0017](decisions/0017-schema-first-values.md)).
 
 The recovery rules for runs whose owner may be gone live in
 `src/workflow/runtime/recovery-decision.ts`. `classifyRecovery` sorts an ownership observation into

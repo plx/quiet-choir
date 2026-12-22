@@ -120,15 +120,18 @@ its start and could replay as valid output or an invented `parsed`; an `exec.jso
 recorded as `truncated` gets no rule either, since a short tail can still be valid JSON that replay
 would turn into an invented `parsed`; and a `parsed` value whose compact form is over 16 KiB gets no
 rule, as the replay would drop it. Export still sets `"commands": "fixture"`, so the replay fails at
-that step. Spawn failures, timeouts, signal kills, `output-limit` failures and kinds from a custom
-process runner get no exported rule: [exec error rules](#command-fixtures) can describe them by
-hand, but export does not produce them yet. When the run has any completed, settled-failed or failed
-command, export also sets `"commands": "fixture"`, even when a failure produced no rule, so a replay
-whose argv or inputs drift, or that reaches such a failure, fails at that step instead of running
-the real command or synthesizing a success; shorten `argvPrefix` or drop a digest by hand when a
-value legitimately changes per run. A run without commands exports exactly as before. A message that
-already carries the same step's prefix is exported without it, so export, replay and export again
-give the same file. It does not modify the source checkpoint.
+that step. Spawn failures, timeouts, signal kills, `output-limit` failures and a custom process
+runner's own errors get no exported rule: [exec error rules](#command-fixtures) can describe them by
+hand, but export does not produce them yet. Export tells these apart by the `failureOrigin` recorded
+on the step's latest attempt, never by its message, so a custom runner's own `ExecError` gets no
+rule even when its text reads like a rejected exit. Attempts recorded before schema revision 22 have
+no origin; for those, export still goes by the recorded message. When the run has any completed,
+settled-failed or failed command, export also sets `"commands": "fixture"`, even when a failure
+produced no rule, so a replay whose argv or inputs drift, or that reaches such a failure, fails at
+that step instead of running the real command or synthesizing a success; shorten `argvPrefix` or
+drop a digest by hand when a value legitimately changes per run. A run without commands exports
+exactly as before. A message that already carries the same step's prefix is exported without it, so
+export, replay and export again give the same file. It does not modify the source checkpoint.
 
 Steps inside a child frame invoked with `onError: 'return'` export like any absorbed failure. The
 frame settles its error but leaves each failed step `failed`, so its agent and command rules appear
@@ -186,7 +189,10 @@ failed attempt's token counts and served model, the provider's other `usage` fie
 count are not kept. A decision failure the workflow caught that was a fatal `ConfigurationError`,
 such as a transport factory that threw, exports no entry, so its replay under `--harness fixture`
 meets an unmatched decision, which is fatal configuration as the original was, instead of an error
-entry that `onError: 'return'` would settle. A run without decisions exports no `decisions` key.
+entry that `onError: 'return'` would settle. That too is read from the latest attempt's
+`failureOrigin`, so another library's error class that happens to be named `ConfigurationError`
+exports as the ordinary failure it was; for an attempt recorded before schema revision 22, the class
+name that starts the recorded stack decides. A run without decisions exports no `decisions` key.
 
 ## Command fixtures
 

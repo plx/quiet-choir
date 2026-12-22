@@ -5,6 +5,28 @@ import type { ExecDiagnostics, ExecResult } from './exec-model.js';
 /** Characters of each output stream that an `ExecError` and its recorded diagnostics keep. @internal */
 export const EXEC_TAIL_LIMIT = 1024;
 
+/**
+ * Where `executeCommand` rejected a result the process runner returned: an exit outside
+ * `okExitCodes` (or a signal), an accepted nonzero exit without JSON, or stdout that did not parse
+ * after exit 0 or did not match the schema. The same result is rejected there again. @internal
+ */
+export type CommandFailureOrigin = 'command-exit' | 'command-no-json' | 'command-schema';
+
+// Kept beside the error, not on it: ExecError is public, so a property or a constructor option
+// would show in workflow code and let a custom ProcessRunner's own ExecError claim a rejection.
+const commandFailures = new WeakMap<object, CommandFailureOrigin>();
+
+/** Mark `error` as raised at `origin`, and return it to throw. @internal */
+export function commandFailure(origin: CommandFailureOrigin, error: ExecError): ExecError {
+  commandFailures.set(error, origin);
+  return error;
+}
+
+/** Where `executeCommand` raised `error`, or undefined when it did not. @internal */
+export function commandFailureOrigin(error: unknown): CommandFailureOrigin | undefined {
+  return typeof error === 'object' && error !== null ? commandFailures.get(error) : undefined;
+}
+
 /** Structured command failure; runtime attempt history retains its bounded diagnostics. */
 export class ExecError extends Error {
   static {

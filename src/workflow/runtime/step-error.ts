@@ -1,4 +1,4 @@
-import { ExecError } from './exec-error.js';
+import { ExecError, commandFailureOrigin } from './exec-error.js';
 import { z } from 'zod';
 
 import { ConfigurationError } from './configuration-error.js';
@@ -31,6 +31,31 @@ export const errorKindSchema = z.enum([
   'cancelled',
   'unknown',
 ]);
+
+/**
+ * Where a failed attempt's error came from, recorded beside its {@link ErrorKind}. It names only
+ * what `workflow fixtures` must tell apart and a kind does not:
+ *
+ * - `configuration`: a `ConfigurationError`, a missing grant included, which is never settled or
+ *   retried.
+ * - `command-exit`: a command's exit code was outside `okExitCodes`, or it ended by a signal.
+ * - `command-no-json`: an `exec.json` command exited with an accepted nonzero code and printed no
+ *   JSON.
+ * - `command-schema`: an `exec.json` command's stdout did not parse after exit 0, or did not match
+ *   its schema.
+ * - `other`: every other failure, so an attempt with an origin is never classified by its text.
+ */
+export type FailureOrigin =
+  'configuration' | 'command-exit' | 'command-no-json' | 'command-schema' | 'other';
+
+/** Validation for a saved {@link FailureOrigin}. @internal */
+export const failureOriginSchema = z.enum([
+  'configuration',
+  'command-exit',
+  'command-no-json',
+  'command-schema',
+  'other',
+] satisfies readonly FailureOrigin[]);
 
 /** The kinds the `'transient'` retry filter stands for. @internal */
 export const transientErrorKinds = ['rate-limit', 'overloaded', 'timeout', 'idle-timeout'] as const;
@@ -90,6 +115,15 @@ export function errorKind(error: unknown): ErrorKind {
     if (code === 'ENOENT' || code === 'EPIPE') return 'process';
   }
   return 'unknown';
+}
+
+/**
+ * The origin of a failed attempt's error, from its class or from the site that rejected a command's
+ * result, never from its message, name or stack. @internal
+ */
+export function failureOrigin(error: unknown): FailureOrigin {
+  if (error instanceof ConfigurationError) return 'configuration';
+  return commandFailureOrigin(error) ?? 'other';
 }
 
 /**

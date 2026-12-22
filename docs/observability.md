@@ -362,8 +362,10 @@ They do not add a duplicate `history` array or `cancelled` boolean. Each step re
 Attempts retain execution number, timing, reported usage, request, outcome, error, and stack, along
 with their existing policy and provenance. The latest attempt duration includes admission and
 checkpoint-start waiting; the call's timeout starts only when admitted. Inspection labels these
-separately. A crash can leave a running attempt with no finish time. Earlier history stays
-unchanged.
+separately. A failed or cancelled attempt also keeps its `errorKind` and, since schema revision 22,
+a `failureOrigin` that [fixture export](rehearsal.md) reads; full JSON shows both, and summaries and
+events carry only the kind. A crash can leave a running attempt with no finish time. Earlier history
+stays unchanged.
 
 Request summaries contain harness, explicit model (null means inherited native configuration),
 profile, effective timeout/turn/budget/sandbox/cleanup limits, tools, cwd, structured-output flag,
@@ -396,17 +398,18 @@ configuration refusal raised before the effect's attempt, so with no attempt to 
 dry-run refusing a Git worktree effect, a missing grant, or another `ConfigurationError`, including
 one wrapped by the agent request preparation), is `configuration`; it is never transient, and no
 attempt records it, so a configuration failure inside an attempt (a missing adapter) stays
-`unknown`. Records from before revision 14 keep the `unknown` they recorded for such a refusal.
-`effect` is the root step's call-site effect kind (the harness name for an agent call, otherwise the
-step kind such as `step`, `exec` or `read-file`), recorded even when the failure came before the
-step had a record; it is null for a body failure or interruption and absent in older records. It
-uses error identity and cause chains, not message matching. It attributes diagnostics; it never
-decides durable error handling. Explicitly cancelled siblings keep `status: 'cancelled'`, while
-valid late callback results still commit as completed. Run interrupts have no root effect; a marked
-interruption saves no `rootCause` or `error` at all, only `interruptedBy`. `WorkflowRunError`
-exposes `runId`, `stepId`, saved `run`, and original `cause`, with a message such as
-`Step word/1 (claude) failed: …`; the kind comes from the step record, then `rootCause.effect`. `-v`
-on execute or inspect prints the stored stack/cause chain.
+`unknown`, with `failureOrigin: 'configuration'` on the attempt. Records from before revision 14
+keep the `unknown` they recorded for such a refusal. `effect` is the root step's call-site effect
+kind (the harness name for an agent call, otherwise the step kind such as `step`, `exec` or
+`read-file`), recorded even when the failure came before the step had a record; it is null for a
+body failure or interruption and absent in older records. It uses error identity and cause chains,
+not message matching. It attributes diagnostics; it never decides durable error handling. Explicitly
+cancelled siblings keep `status: 'cancelled'`, while valid late callback results still commit as
+completed. Run interrupts have no root effect; a marked interruption saves no `rootCause` or `error`
+at all, only `interruptedBy`. `WorkflowRunError` exposes `runId`, `stepId`, saved `run`, and
+original `cause`, with a message such as `Step word/1 (claude) failed: …`; the kind comes from the
+step record, then `rootCause.effect`. `-v` on execute or inspect prints the stored stack/cause
+chain.
 
 Usage totals come from exported `summarizeUsage(run)`: one entry per local agent attempt, including
 failed and interrupted work, with replay counted once and fork reuse excluded. Text includes

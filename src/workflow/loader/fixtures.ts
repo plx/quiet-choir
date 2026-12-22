@@ -9,18 +9,13 @@ import {
   type HarnessFixtures,
 } from '../../harnesses/fixture.js';
 import type { ErrorKind, JsonValue } from '../runtime/model.js';
-import {
-  EXEC_SCHEMA_FAILURE_PREFIX,
-  SETTLED_PARSED_MAX_BYTES,
-  execExitFailureMessage,
-  isExecNoJsonFailureMessage,
-} from '../runtime/exec.js';
+import { SETTLED_PARSED_MAX_BYTES } from '../runtime/exec.js';
 import { EXEC_TAIL_LIMIT } from '../runtime/exec-error.js';
 import type { ExecSummary } from '../runtime/exec-model.js';
 import { execResultSchema, execSummarySchema } from '../runtime/exec-schema.js';
 import { RunRefusedError } from '../runtime/run-errors.js';
-import type { InnerCommand, RunRecord, StepRecord } from '../runtime/store.js';
-import { stepErrorKind } from './failure-kind.js';
+import type { FailureOrigin, InnerCommand, RunRecord, StepRecord } from '../runtime/store.js';
+import { stepErrorKind, stepFailureOrigin } from './failure-kind.js';
 
 /**
  * Export saved agent outputs, settled agent failures, absorbed agent failures (steps left `failed`
@@ -185,10 +180,13 @@ function decisionFixtures(run: RunRecord): Record<string, FixtureDecision> | und
 
 /**
  * Whether a failed step's latest error was a `ConfigurationError` (a `GrantRequiredError`
- * included), which is fatal: never settled or retried. The record keeps no error class or brand, so
- * the class name heading the recorded stack (the step's, else its last attempt's) identifies it.
+ * included), which is fatal: never settled or retried. The latest attempt's `failureOrigin` says
+ * so. Only an attempt saved before schema revision 22 has none; the class name heading the recorded
+ * stack (the step's, else its last attempt's) then identifies it.
  */
 function configurationFailure(step: StepRecord): boolean {
+  const origin = stepFailureOrigin(step);
+  if (origin !== undefined) return origin === 'configuration';
   const stack = step.errorStack ?? step.attemptHistory?.at(-1)?.errorStack;
   return (
     typeof stack === 'string' && /^(?:ConfigurationError|GrantRequiredError)(?::|\n|$)/u.test(stack)
@@ -277,10 +275,12 @@ function topLevelExecRules(stepId: string, step: StepRecord): FixtureExecCall[] 
     envSha256: summary.envSha256,
     inputSha256: summary.inputSha256,
   };
+  const origin = stepFailureOrigin(step);
   if (step.status === 'settled-failed') {
     const error = step.settledError;
     const rule =
-      error && execFailureRule(key, summary, { ...error, truncated: step.execError?.truncated });
+      error &&
+      execFailureRule(key, summary, { ...error, origin, truncated: step.execError?.truncated });
     return rule ? [rule] : [];
   }
   // A failure the workflow absorbed (try/catch, or a settled map item) leaves the step `failed`
@@ -290,7 +290,7 @@ function topLevelExecRules(stepId: string, step: StepRecord): FixtureExecCall[] 
     const kind = stepErrorKind(step);
     const rule =
       step.execError && kind !== null && step.error !== null
-        ? execFailureRule(key, summary, { ...step.execError, kind, message: step.error })
+        ? execFailureRule(key, summary, { ...step.execError, origin, kind, message: step.error })
         : undefined;
     return rule ? [rule] : [];
   }
@@ -380,6 +380,8 @@ function innerExecRules(
 
 /** The recorded fields of a command failure that an exec rule can reproduce. */
 interface ExecFailure {
+  /** Where the latest failure came from; undefined on an attempt saved before revision 22. */
+  readonly origin: FailureOrigin | undefined;
   readonly message: string;
   readonly kind: ErrorKind;
   readonly code?: number | null | undefined;
@@ -393,12 +395,13 @@ interface ExecFailure {
 
 /**
  * An exec rule that makes `executeCommand` fail the same way again, or undefined when the result
- * path cannot reproduce the failure. Only an exit code outside `okExitCodes` (kind `process`), an
- * `exec.json` accepted nonzero exit whose stdout is not JSON (kind `process`, #349) and an
- * `exec.json` stdout that did not parse or match its schema (kind `schema`) qualify, all with a
- * real exit code and no signal. Spawn failures, timeouts, signal kills, `output-limit` and kinds
- * from a custom process runner are not exported: exec error rules can describe them by hand, but
- * they carry no signal, output tails or exit code, and export does not produce them yet.
+ * path cannot reproduce the failure. Only a result `executeCommand` rejected (see `rejectedResult`)
+ * qualifies: an exit code outside `okExitCodes` (kind `process`), an `exec.json` accepted nonzero
+ * exit whose stdout is not JSON (kind `process`, #349) or an `exec.json` stdout that did not parse
+ * or match its schema (kind `schema`), all with a real exit code and no signal. Spawn failures,
+ * timeouts, signal kills, `output-limit` and a custom process runner's own errors are not exported:
+ * exec error rules can describe them by hand, but they carry no signal, output tails or exit code,
+ * and export does not produce them yet.
  *
  * The rule carries the code and the recorded output tails, which are all the workflow saw. When the
  * failure kept `parsed`, the rule uses `json: parsed` unless the tail is complete JSON that parses
@@ -444,16 +447,7 @@ function execFailureRule(
     code > 255
   )
     return undefined;
-  const reproducible =
-    (failure.kind === 'process' && failure.message === execExitFailureMessage(String(code))) ||
-    (failure.kind === 'process' &&
-      summary.structured &&
-      code !== 0 &&
-      isExecNoJsonFailureMessage(failure.message, code)) ||
-    (failure.kind === 'schema' &&
-      summary.structured &&
-      failure.message.startsWith(EXEC_SCHEMA_FAILURE_PREFIX));
-  if (!reproducible) return undefined;
+  if (!rejectedResult(summary, failure, code)) return undefined;
   if (summary.structured && failure.truncated === true) return undefined;
   const stdout = failure.stdoutTail ?? '';
   const stderr = failure.stderrTail ?? '';
@@ -472,6 +466,48 @@ function execFailureRule(
     ...(stderr === '' ? {} : { stderr }),
     ...(code === 0 ? {} : { code }),
   };
+}
+
+/**
+ * Whether `executeCommand` itself rejected the command's result, so the same result is rejected
+ * again. The attempt's `failureOrigin` says so and its message is then never read: a custom process
+ * runner's own `ExecError` can have the same text.
+ */
+function rejectedResult(summary: ExecSummary, failure: ExecFailure, code: number): boolean {
+  switch (failure.origin) {
+    case 'command-exit':
+    case 'command-no-json':
+    case 'command-schema':
+      return true;
+    case 'configuration':
+    case 'other':
+      return false;
+    case undefined:
+      return rejectedResultByMessage(summary, failure, code);
+  }
+}
+
+/**
+ * {@link rejectedResult} for an attempt saved before schema revision 22, which has no origin: its
+ * kind and its message identify it. The text is what those records hold, not what `executeCommand`
+ * says now, so it never follows a reworded message.
+ */
+function rejectedResultByMessage(
+  summary: ExecSummary,
+  { kind, message }: ExecFailure,
+  code: number,
+): boolean {
+  const exited = `Command exited with ${String(code)}`;
+  if (kind === 'process')
+    return (
+      message === `${exited}.` ||
+      (summary.structured && code !== 0 && message.startsWith(`${exited} without JSON on stdout: `))
+    );
+  return (
+    kind === 'schema' &&
+    summary.structured &&
+    message.startsWith('Command stdout did not match its JSON schema: ')
+  );
 }
 
 /** Whether text is JSON that parses to a value deep-equal to `value`; never throws. */

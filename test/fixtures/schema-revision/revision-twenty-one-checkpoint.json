@@ -1,0 +1,1088 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": [],
+    "strictProfiles": false
+  },
+  "createdAt": "2026-12-22T05:46:03.369Z",
+  "cwd": "/",
+  "engine": { "node": "v24.24.0", "quietChoir": "0.0.0", "tsx": "4.23.11", "zod": "4.5.4" },
+  "error": null,
+  "errorStack": null,
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-22T05:46:03.373Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-22T05:46:03.527Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.completed"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": "2026-12-22T05:46:03.527Z",
+      "error": null,
+      "errorStack": null,
+      "n": 1,
+      "outcome": "completed",
+      "pid": 2757,
+      "startedAt": "2026-12-22T05:46:03.371Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "a21b8b49-f58c-44e7-b6a8-2074793be302",
+  "grantedProfiles": {},
+  "grants": [],
+  "harness": { "kind": "none", "previousKinds": [] },
+  "id": "revision-twenty-one",
+  "input": null,
+  "maps": {},
+  "maxChildDepth": 8,
+  "nextWakeAt": null,
+  "output": {
+    "absorbed": "ordinary",
+    "lookalike": "ordinary",
+    "malformed": "schema",
+    "mismatch": "schema",
+    "noJson": "process",
+    "plain": "unknown",
+    "refused": "configuration",
+    "rejected": "process",
+    "sdk": "ordinary",
+    "spawn": "process"
+  },
+  "phase": null,
+  "policy": [],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "replayWarnings": [],
+  "rootCause": null,
+  "runBudget": { "maxRunAgentAttempts": null, "maxRunCostUsd": null, "maxWindowUtilization": null },
+  "schemaRevision": 21,
+  "seq": 25,
+  "sessionSalt": "f40c5855-1aff-413a-afbb-c710521021b9",
+  "status": "completed",
+  "steps": {
+    "absorbed": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 2,
+          "effort": null,
+          "error": "Command exited with 2.",
+          "errorKind": "process",
+          "errorStack": "ExecError: Command exited with 2.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:149:11)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+          "exec": {
+            "command": ["fixture-tool", "absorbed"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execError": {
+            "code": 2,
+            "durationMs": 0,
+            "signal": null,
+            "stderrTail": "nope",
+            "stdoutTail": "",
+            "truncated": false
+          },
+          "execution": 1,
+          "fingerprint": "89176fe304586f6bfc6ea7da1e6e551fb137a3e6aba17092c2f2571584ab96ed",
+          "finishedAt": "2026-12-22T05:46:03.490Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-22T05:46:03.488Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 2,
+      "error": "Command exited with 2.",
+      "errorStack": "ExecError: Command exited with 2.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:149:11)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+      "exec": {
+        "command": ["fixture-tool", "absorbed"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "execError": {
+        "code": 2,
+        "durationMs": 0,
+        "signal": null,
+        "stderrTail": "nope",
+        "stdoutTail": "",
+        "truncated": false
+      },
+      "failureHistory": [{ "failureStamp": 6, "launchStamp": 5 }],
+      "failureStamp": 6,
+      "fingerprint": "89176fe304586f6bfc6ea7da1e6e551fb137a3e6aba17092c2f2571584ab96ed",
+      "finishedAt": "2026-12-22T05:46:03.490Z",
+      "identity": {
+        "command": "cf1c63fcb70799221e2e0964e82c0ccaf26701bf5bd5aca2327dc33e25c773ed",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 5,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 6,
+      "settleStamp": 6,
+      "startedAt": "2026-12-22T05:46:03.488Z",
+      "status": "failed",
+      "wakeAt": null
+    },
+    "lookalike": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 2,
+          "effort": null,
+          "error": "Command exited with 3.",
+          "errorKind": "process",
+          "errorStack": "ExecError: Command exited with 3.\n    at <anonymous> (/fixture/generate.mts:49:14)",
+          "exec": {
+            "command": ["fixture-tool", "lookalike"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execError": {
+            "code": 3,
+            "durationMs": 0,
+            "signal": null,
+            "stderrTail": "",
+            "stdoutTail": "custom",
+            "truncated": false
+          },
+          "execution": 1,
+          "fingerprint": "ce9ebcd82ec9a729b58dd4517bec1df32565816cb1112482c0f9f2b27473e3e3",
+          "finishedAt": "2026-12-22T05:46:03.522Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-22T05:46:03.521Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 2,
+      "error": "Command exited with 3.",
+      "errorStack": "ExecError: Command exited with 3.\n    at <anonymous> (/fixture/generate.mts:49:14)",
+      "exec": {
+        "command": ["fixture-tool", "lookalike"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "execError": {
+        "code": 3,
+        "durationMs": 0,
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": "custom",
+        "truncated": false
+      },
+      "failureHistory": [{ "failureStamp": 11, "launchStamp": 10 }],
+      "failureStamp": 11,
+      "fingerprint": "ce9ebcd82ec9a729b58dd4517bec1df32565816cb1112482c0f9f2b27473e3e3",
+      "finishedAt": "2026-12-22T05:46:03.522Z",
+      "identity": {
+        "command": "8dfabe87da475ef95458883b53e7e91039669d9e08f0a349064caba9363762fd",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 10,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 11,
+      "settleStamp": 11,
+      "startedAt": "2026-12-22T05:46:03.521Z",
+      "status": "failed",
+      "wakeAt": null
+    },
+    "malformed": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 2,
+          "effort": null,
+          "error": "Command stdout did not match its JSON schema: Unexpected token 'o', \"not json\" is not valid JSON",
+          "errorKind": "schema",
+          "errorStack": "ExecError: Command stdout did not match its JSON schema: Unexpected token 'o', \"not json\" is not valid JSON\n    at reject (/fixture/src/workflow/runtime/exec.ts:159:11)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:169:9)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)\nCaused by: SyntaxError: Unexpected token 'o', \"not json\" is not valid JSON\n    at JSON.parse (<anonymous>)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:164:17)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+          "exec": {
+            "command": ["fixture-tool", "malformed"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": true
+          },
+          "execError": {
+            "code": 0,
+            "durationMs": 0,
+            "signal": null,
+            "stderrTail": "",
+            "stdoutTail": "not json",
+            "truncated": false
+          },
+          "execution": 1,
+          "fingerprint": "5cbcb7ba99a10d0a18ab3665a20b4d4475649025161fd8e426bd354763648016",
+          "finishedAt": "2026-12-22T05:46:03.500Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-22T05:46:03.497Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 2,
+      "error": "Command stdout did not match its JSON schema: Unexpected token 'o', \"not json\" is not valid JSON",
+      "errorStack": "ExecError: Command stdout did not match its JSON schema: Unexpected token 'o', \"not json\" is not valid JSON\n    at reject (/fixture/src/workflow/runtime/exec.ts:159:11)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:169:9)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)\nCaused by: SyntaxError: Unexpected token 'o', \"not json\" is not valid JSON\n    at JSON.parse (<anonymous>)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:164:17)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+      "exec": {
+        "command": ["fixture-tool", "malformed"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": true
+      },
+      "execError": {
+        "code": 0,
+        "durationMs": 0,
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": "not json",
+        "truncated": false
+      },
+      "fingerprint": "5cbcb7ba99a10d0a18ab3665a20b4d4475649025161fd8e426bd354763648016",
+      "finishedAt": "2026-12-22T05:46:03.500Z",
+      "identity": {
+        "command": "c8f0dc8b61093e96c9f075c475261394fb9614a45ba7f72ec9f98601bb96ade0",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "84eea5ff96327f579f4fead65f43bc69aeef28090e32c0ceb543d54594cd5e09",
+        "structured": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+      },
+      "kind": "exec",
+      "launchStamp": 7,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 8,
+      "settleStamp": 8,
+      "settledError": {
+        "attempts": 1,
+        "code": 0,
+        "kind": "schema",
+        "message": "Command stdout did not match its JSON schema: Unexpected token 'o', \"not json\" is not valid JSON",
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": "not json"
+      },
+      "startedAt": "2026-12-22T05:46:03.497Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "mismatch": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 3,
+          "effort": null,
+          "error": "Command stdout did not match its JSON schema: [\n  {\n    \"expected\": \"number\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"n\"\n    ],\n    \"message\": \"Invalid input: expected number, received string\"\n  }\n]",
+          "errorKind": "schema",
+          "errorStack": "ExecError: Command stdout did not match its JSON schema: [\n  {\n    \"expected\": \"number\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"n\"\n    ],\n    \"message\": \"Invalid input: expected number, received string\"\n  }\n]\n    at reject (/fixture/src/workflow/runtime/exec.ts:159:11)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:175:12)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)\nCaused by: ZodError: [\n  {\n    \"expected\": \"number\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"n\"\n    ],\n    \"message\": \"Invalid input: expected number, received string\"\n  }\n]\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:173:19)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+          "exec": {
+            "command": ["fixture-tool", "mismatch"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": true
+          },
+          "execError": {
+            "code": 0,
+            "durationMs": 0,
+            "signal": null,
+            "stderrTail": "",
+            "stdoutTail": "{\"n\":\"x\"}",
+            "truncated": false
+          },
+          "execution": 1,
+          "fingerprint": "255bc98f1d14cbaaf293b026185d52755a4479d5b92e53f5d346450ce827a631",
+          "finishedAt": "2026-12-22T05:46:03.506Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-22T05:46:03.503Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 3,
+      "error": "Command stdout did not match its JSON schema: [\n  {\n    \"expected\": \"number\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"n\"\n    ],\n    \"message\": \"Invalid input: expected number, received string\"\n  }\n]",
+      "errorStack": "ExecError: Command stdout did not match its JSON schema: [\n  {\n    \"expected\": \"number\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"n\"\n    ],\n    \"message\": \"Invalid input: expected number, received string\"\n  }\n]\n    at reject (/fixture/src/workflow/runtime/exec.ts:159:11)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:175:12)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)\nCaused by: ZodError: [\n  {\n    \"expected\": \"number\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"n\"\n    ],\n    \"message\": \"Invalid input: expected number, received string\"\n  }\n]\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:173:19)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+      "exec": {
+        "command": ["fixture-tool", "mismatch"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": true
+      },
+      "execError": {
+        "code": 0,
+        "durationMs": 0,
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": "{\"n\":\"x\"}",
+        "truncated": false
+      },
+      "fingerprint": "255bc98f1d14cbaaf293b026185d52755a4479d5b92e53f5d346450ce827a631",
+      "finishedAt": "2026-12-22T05:46:03.506Z",
+      "identity": {
+        "command": "8fd1a7617858fbdffa5fd4f619d83bc5f79282d0e393200a9941480f11c6e74e",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "84eea5ff96327f579f4fead65f43bc69aeef28090e32c0ceb543d54594cd5e09",
+        "structured": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+      },
+      "kind": "exec",
+      "launchStamp": 8,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 9,
+      "settleStamp": 9,
+      "settledError": {
+        "attempts": 1,
+        "code": 0,
+        "kind": "schema",
+        "message": "Command stdout did not match its JSON schema: [\n  {\n    \"expected\": \"number\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"n\"\n    ],\n    \"message\": \"Invalid input: expected number, received string\"\n  }\n]",
+        "parsed": { "n": "x" },
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": "{\"n\":\"x\"}"
+      },
+      "startedAt": "2026-12-22T05:46:03.503Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "no-json": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 2,
+          "effort": null,
+          "error": "Command exited with 1 without JSON on stdout: Unexpected end of JSON input",
+          "errorKind": "process",
+          "errorStack": "ExecError: Command exited with 1 without JSON on stdout: Unexpected end of JSON input\n    at reject (/fixture/src/workflow/runtime/exec.ts:159:11)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:170:9)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)\nCaused by: SyntaxError: Unexpected end of JSON input\n    at JSON.parse (<anonymous>)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:164:17)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+          "exec": {
+            "command": ["fixture-tool", "no-json"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0, 1],
+            "structured": true
+          },
+          "execError": {
+            "code": 1,
+            "durationMs": 0,
+            "signal": null,
+            "stderrTail": "dropped",
+            "stdoutTail": "",
+            "truncated": false
+          },
+          "execution": 1,
+          "fingerprint": "93962f1ae732004cbb3683dde046d5f008781721359d00618eb45b2e6991f484",
+          "finishedAt": "2026-12-22T05:46:03.494Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-22T05:46:03.492Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 2,
+      "error": "Command exited with 1 without JSON on stdout: Unexpected end of JSON input",
+      "errorStack": "ExecError: Command exited with 1 without JSON on stdout: Unexpected end of JSON input\n    at reject (/fixture/src/workflow/runtime/exec.ts:159:11)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:170:9)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)\nCaused by: SyntaxError: Unexpected end of JSON input\n    at JSON.parse (<anonymous>)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:164:17)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+      "exec": {
+        "command": ["fixture-tool", "no-json"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0, 1],
+        "structured": true
+      },
+      "execError": {
+        "code": 1,
+        "durationMs": 0,
+        "signal": null,
+        "stderrTail": "dropped",
+        "stdoutTail": "",
+        "truncated": false
+      },
+      "fingerprint": "93962f1ae732004cbb3683dde046d5f008781721359d00618eb45b2e6991f484",
+      "finishedAt": "2026-12-22T05:46:03.494Z",
+      "identity": {
+        "command": "1cbdacd13ef8a057bf8ae58f1b894d8b193bf924ab2c027cd37e262c79475918",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "463f2998327eb3a694145e6014444480b2235be84aa6cfd57871cc64f1cd816c",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "84eea5ff96327f579f4fead65f43bc69aeef28090e32c0ceb543d54594cd5e09",
+        "structured": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+      },
+      "kind": "exec",
+      "launchStamp": 6,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 7,
+      "settleStamp": 7,
+      "settledError": {
+        "attempts": 1,
+        "code": 1,
+        "kind": "process",
+        "message": "Command exited with 1 without JSON on stdout: Unexpected end of JSON input",
+        "signal": null,
+        "stderrTail": "dropped",
+        "stdoutTail": ""
+      },
+      "startedAt": "2026-12-22T05:46:03.492Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "plain": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 2,
+          "effort": null,
+          "error": "socket hang up",
+          "errorKind": "unknown",
+          "errorStack": "Error: socket hang up\n    at <anonymous> (/fixture/generate.mts:40:60)\n    at run (/fixture/src/workflow/runtime/decisions.ts:329:25)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2351:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3818:25)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+          "execution": 1,
+          "fingerprint": "0c6f7cada27a254cd9f97073ee7e1b9d7ccaa21f252cf757cedc94f296d5bc2f",
+          "finishedAt": "2026-12-22T05:46:03.445Z",
+          "integration": "decision",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-22T05:46:03.443Z",
+          "status": "failed",
+          "usage": {
+            "completeness": "unavailable",
+            "costUsd": null,
+            "inputTokens": null,
+            "model": { "effective": null, "requested": "fixture-1" },
+            "outputTokens": null,
+            "provider": "plain"
+          }
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 2,
+      "error": "socket hang up",
+      "errorStack": "Error: socket hang up\n    at <anonymous> (/fixture/generate.mts:40:60)\n    at run (/fixture/src/workflow/runtime/decisions.ts:329:25)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2351:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3818:25)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+      "fingerprint": "0c6f7cada27a254cd9f97073ee7e1b9d7ccaa21f252cf757cedc94f296d5bc2f",
+      "finishedAt": "2026-12-22T05:46:03.445Z",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "c5debde5eb43c17d8bc7b562d51d527f0a2fc8affe060a7bbae74ea376a67423",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "199acd3bdf4b1e2a13b8b0409955a0b607af20c713cdac3dc864307958aae4b4",
+        "version": "8c5619a3cbd5cdde9c8a035e6955e8f9a7ccb5ea8685ae1d7156cb7286a44fb9"
+      },
+      "kind": "step",
+      "launchStamp": 3,
+      "meta": {
+        "integration": "decision",
+        "model": "fixture-1",
+        "op": "decide",
+        "provider": "plain"
+      },
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 4,
+      "settleStamp": 4,
+      "settledError": { "attempts": 1, "kind": "unknown", "message": "socket hang up" },
+      "startedAt": "2026-12-22T05:46:03.443Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "prepare": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 8,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+          "finishedAt": "2026-12-22T05:46:03.402Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-22T05:46:03.394Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 8,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+      "finishedAt": "2026-12-22T05:46:03.402Z",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "63cd27a58e68ba86d947651d017132f4047c5f4f75d0984e107921b3293f20c4",
+        "version": "ef6a278dd5d8158fa3434604272b65ef77886edc6efaf60cee77ea6e6f0d8e27"
+      },
+      "kind": "step",
+      "launchStamp": 0,
+      "output": 1797918363402,
+      "phase": null,
+      "request": null,
+      "seq": 1,
+      "settleStamp": 1,
+      "startedAt": "2026-12-22T05:46:03.394Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "refused": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 17,
+          "effort": null,
+          "error": "Decision provider broken transport factory failed: missing token",
+          "errorKind": "unknown",
+          "errorStack": "ConfigurationError: Decision provider broken transport factory failed: missing token\n    at DecisionProviders.transport (/fixture/src/workflow/runtime/decisions.ts:166:13)\n    at run (/fixture/src/workflow/runtime/decisions.ts:324:37)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2351:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3818:25)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)\nCaused by: Error: missing token\n    at Object.transport (/fixture/generate.mts:37:9)\n    at DecisionProviders.transport (/fixture/src/workflow/runtime/decisions.ts:159:31)\n    at run (/fixture/src/workflow/runtime/decisions.ts:324:37)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2351:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3818:25)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+          "execution": 1,
+          "fingerprint": "e353304c0f4a19c1735b74ad000a1350037461464098d5857e7726d473c8ca87",
+          "finishedAt": "2026-12-22T05:46:03.423Z",
+          "policy": { "retry": { "delayMs": 0, "maxAttempts": 2 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "call-site", "retry.maxAttempts": "call-site" },
+          "startedAt": "2026-12-22T05:46:03.406Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 17,
+      "error": "Decision provider broken transport factory failed: missing token",
+      "errorStack": "ConfigurationError: Decision provider broken transport factory failed: missing token\n    at DecisionProviders.transport (/fixture/src/workflow/runtime/decisions.ts:166:13)\n    at run (/fixture/src/workflow/runtime/decisions.ts:324:37)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2351:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3818:25)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)\nCaused by: Error: missing token\n    at Object.transport (/fixture/generate.mts:37:9)\n    at DecisionProviders.transport (/fixture/src/workflow/runtime/decisions.ts:159:31)\n    at run (/fixture/src/workflow/runtime/decisions.ts:324:37)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2351:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3818:25)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+      "failureHistory": [{ "failureStamp": 2, "launchStamp": 1 }],
+      "failureStamp": 2,
+      "fingerprint": "e353304c0f4a19c1735b74ad000a1350037461464098d5857e7726d473c8ca87",
+      "finishedAt": "2026-12-22T05:46:03.423Z",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "bc484f55a403b2c2bd0259ba3ae2bb6e26cd0f4eceb4f4597b27c7154d76ad9e",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "199acd3bdf4b1e2a13b8b0409955a0b607af20c713cdac3dc864307958aae4b4",
+        "version": "8c5619a3cbd5cdde9c8a035e6955e8f9a7ccb5ea8685ae1d7156cb7286a44fb9"
+      },
+      "kind": "step",
+      "launchStamp": 1,
+      "meta": {
+        "integration": "decision",
+        "model": "fixture-1",
+        "op": "decide",
+        "provider": "broken"
+      },
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 2,
+      "settleStamp": 2,
+      "startedAt": "2026-12-22T05:46:03.406Z",
+      "status": "failed",
+      "wakeAt": null
+    },
+    "rejected": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 8,
+          "effort": null,
+          "error": "Command exited with 4.",
+          "errorKind": "process",
+          "errorStack": "ExecError: Command exited with 4.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:149:11)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+          "exec": {
+            "command": ["fixture-tool", "rejected"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execError": {
+            "code": 4,
+            "durationMs": 0,
+            "signal": null,
+            "stderrTail": "err",
+            "stdoutTail": "out",
+            "truncated": false
+          },
+          "execution": 1,
+          "fingerprint": "15a0c972656c6602fbf6d6a6e8335bc0fc862317732e821f9b1fd0d96dec984c",
+          "finishedAt": "2026-12-22T05:46:03.461Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 0, "maxAttempts": 2 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "call-site",
+            "retry.maxAttempts": "call-site",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-22T05:46:03.452Z",
+          "status": "failed",
+          "usage": null
+        },
+        {
+          "attempt": 2,
+          "durationMs": 8,
+          "effort": null,
+          "error": "Command exited with 4.",
+          "errorKind": "process",
+          "errorStack": "ExecError: Command exited with 4.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:149:11)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+          "exec": {
+            "command": ["fixture-tool", "rejected"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execError": {
+            "code": 4,
+            "durationMs": 0,
+            "signal": null,
+            "stderrTail": "err",
+            "stdoutTail": "out",
+            "truncated": false
+          },
+          "execution": 1,
+          "fingerprint": "15a0c972656c6602fbf6d6a6e8335bc0fc862317732e821f9b1fd0d96dec984c",
+          "finishedAt": "2026-12-22T05:46:03.484Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 0, "maxAttempts": 2 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "call-site",
+            "retry.maxAttempts": "call-site",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-22T05:46:03.477Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 2,
+      "durationMs": 8,
+      "error": "Command exited with 4.",
+      "errorStack": "ExecError: Command exited with 4.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:149:11)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2351:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+      "exec": {
+        "command": ["fixture-tool", "rejected"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "execError": {
+        "code": 4,
+        "durationMs": 0,
+        "signal": null,
+        "stderrTail": "err",
+        "stdoutTail": "out",
+        "truncated": false
+      },
+      "fingerprint": "15a0c972656c6602fbf6d6a6e8335bc0fc862317732e821f9b1fd0d96dec984c",
+      "finishedAt": "2026-12-22T05:46:03.484Z",
+      "identity": {
+        "command": "e293c44c558ececd0d8082f3d7f2e1b02bedbc0537cb231c642f7c32cc9ac5ba",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 4,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 5,
+      "settleStamp": 5,
+      "settledError": {
+        "attempts": 2,
+        "code": 4,
+        "kind": "process",
+        "message": "Command exited with 4.",
+        "signal": null,
+        "stderrTail": "err",
+        "stdoutTail": "out"
+      },
+      "startedAt": "2026-12-22T05:46:03.477Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "sdk": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 7,
+          "effort": null,
+          "error": "socket closed",
+          "errorKind": "unknown",
+          "errorStack": "ConfigurationError: socket closed\n    at <anonymous> (/fixture/generate.mts:39:56)\n    at run (/fixture/src/workflow/runtime/decisions.ts:329:25)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2351:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3818:25)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+          "execution": 1,
+          "fingerprint": "01b609e9b328ddf6c31eada1ed238a574cb454e79d6a7d5de12a61286f01037b",
+          "finishedAt": "2026-12-22T05:46:03.434Z",
+          "integration": "decision",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-22T05:46:03.428Z",
+          "status": "failed",
+          "usage": {
+            "completeness": "unavailable",
+            "costUsd": null,
+            "inputTokens": null,
+            "model": { "effective": null, "requested": "fixture-1" },
+            "outputTokens": null,
+            "provider": "sdk"
+          }
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 7,
+      "error": "socket closed",
+      "errorStack": "ConfigurationError: socket closed\n    at <anonymous> (/fixture/generate.mts:39:56)\n    at run (/fixture/src/workflow/runtime/decisions.ts:329:25)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2427:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2351:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3818:25)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1655:20)",
+      "failureHistory": [{ "failureStamp": 3, "launchStamp": 2 }],
+      "failureStamp": 3,
+      "fingerprint": "01b609e9b328ddf6c31eada1ed238a574cb454e79d6a7d5de12a61286f01037b",
+      "finishedAt": "2026-12-22T05:46:03.434Z",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "496ac4b92f20a65de8f5763ea1090394464fa7f1c48236f251acfb37dcab9b8a",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "199acd3bdf4b1e2a13b8b0409955a0b607af20c713cdac3dc864307958aae4b4",
+        "version": "8c5619a3cbd5cdde9c8a035e6955e8f9a7ccb5ea8685ae1d7156cb7286a44fb9"
+      },
+      "kind": "step",
+      "launchStamp": 2,
+      "meta": {
+        "integration": "decision",
+        "model": "fixture-1",
+        "op": "decide",
+        "provider": "sdk"
+      },
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 3,
+      "settleStamp": 3,
+      "startedAt": "2026-12-22T05:46:03.428Z",
+      "status": "failed",
+      "wakeAt": null
+    },
+    "spawn": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 7,
+          "effort": null,
+          "error": "spawn fixture-tool ENOENT",
+          "errorKind": "process",
+          "errorStack": "Error: spawn fixture-tool ENOENT\n    at <anonymous> (/fixture/generate.mts:48:24)",
+          "exec": {
+            "command": ["fixture-tool", "spawn"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execution": 1,
+          "fingerprint": "cf8b8c8d31da208f19feb9710a843c80014f1eb33bce9ff4bad2061676d8db03",
+          "finishedAt": "2026-12-22T05:46:03.517Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-22T05:46:03.510Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 7,
+      "error": "spawn fixture-tool ENOENT",
+      "errorStack": "Error: spawn fixture-tool ENOENT\n    at <anonymous> (/fixture/generate.mts:48:24)",
+      "exec": {
+        "command": ["fixture-tool", "spawn"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "fingerprint": "cf8b8c8d31da208f19feb9710a843c80014f1eb33bce9ff4bad2061676d8db03",
+      "finishedAt": "2026-12-22T05:46:03.517Z",
+      "identity": {
+        "command": "40b61bd20d3ad1e0cdec5a3687b60ae0d7ffcf82153b9a3ff96e067f58556815",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 9,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 10,
+      "settleStamp": 10,
+      "settledError": { "attempts": 1, "kind": "process", "message": "spawn fixture-tool ENOENT" },
+      "startedAt": "2026-12-22T05:46:03.510Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    }
+  },
+  "updatedAt": "2026-12-22T05:46:03.527Z",
+  "workflow": {
+    "fingerprint": "f81bed88c5ae18517c080155f325c5dc67fe932ee15e57402eadfc8dcf1e0639",
+    "identity": {
+      "code": "schema-revision",
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "163d633339bbea3a67e6d139230ab83f883ce9dbf3837fb88553820339333944"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  }
+}

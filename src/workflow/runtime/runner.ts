@@ -54,7 +54,6 @@ import {
   worktreeChangeSchema,
   worktreeHandleSchema,
   worktreeCreateSchema,
-  type ResolvedWorktree,
 } from './worktree-schema.js';
 import type {
   WorktreePolicy,
@@ -90,7 +89,6 @@ import type {
   ExecResult,
   ExecFunction,
   ExecStepError,
-  ExecSummary,
   ProcessRunner,
 } from './exec-model.js';
 import { prepareLegacyReplay } from './legacy.js';
@@ -117,7 +115,7 @@ import { pendingOperations } from './inbox.js';
 import { approvalSchema, mergeLaunch, workflowLaunchOptionsSchema } from './question-schema.js';
 import type { AskOptions, WorkflowLaunchOptions } from './question-model.js';
 import { RunObservations, errorStack, requestSummary } from './observability.js';
-import type { PhaseInfo, PhaseOptions, RequestSummary, RunEvent } from './observability-model.js';
+import type { PhaseOptions, RequestSummary, RunEvent } from './observability-model.js';
 import {
   acceptedReplayRefusal,
   disposableRunCopy,
@@ -136,7 +134,6 @@ import {
   RunInterruptedError,
   RunRefusedError,
   StepIdentityChangedError,
-  WorkflowInputError,
   WorkflowRunError,
 } from './run-errors.js';
 import { missingRunError, unreadableRunError } from './read-required-run.js';
@@ -225,6 +222,7 @@ import {
 } from './run-cancellation.js';
 import { harnessConfigRefusal } from './harness-config-decision.js';
 import { classifyAttemptFailure } from './attempt-failure.js';
+import type { EffectSpec } from './effect-spec.js';
 import {
   decideReplay,
   forkReuseValid,
@@ -234,7 +232,8 @@ import {
   type MapItemScope,
   type ReplayInput,
 } from './replay-decision.js';
-import { canonicalInput, digest, jsonValue } from './json.js';
+import { digest, jsonValue } from './json.js';
+import { forkInputError, prepareInput } from './prepare-input.js';
 import { recordWarnings } from './record-warnings.js';
 import { summarizeDecisionStep, type DecisionStepSummary } from './decision-summary.js';
 import type {
@@ -533,7 +532,11 @@ export interface RunOptions extends WorkflowCodeOptions {
   readonly stateDir?: string;
   /** Workflow working directory; defaults to process.cwd(). */
   readonly cwd?: string;
-  /** Untrusted input, validated by the workflow schema. Resume uses saved input when omitted. */
+  /**
+   * Untrusted input, parsed once by the workflow schema. When omitted, a resume restores its saved
+   * input and a fork its source's; both are refused if the current schema rejects that value or
+   * parses it to a different one, and the original input must then be supplied again.
+   */
   readonly input?: unknown;
   /** Resume an existing run; new execution refuses to overwrite an existing run. */
   readonly resume?: boolean;
@@ -1055,31 +1058,14 @@ export async function runWorkflow<
         configRefusal.message,
         configRefusal.details,
       );
-    function parseInput(raw: unknown): TInput {
-      try {
-        return definition.input.parse(raw);
-      } catch (cause) {
-        if (!(cause instanceof z.ZodError)) throw cause;
-        let details: JsonValue;
-        try {
-          details = jsonValue(cause.issues);
-        } catch {
-          details = cause.issues.map((issue) => ({
-            code: issue.code,
-            message: issue.message,
-            path: issue.path.map((part) => (typeof part === 'symbol' ? String(part) : part)),
-          }));
-        }
-        throw new WorkflowInputError(details, cause);
-      }
-    }
-    // A supplied input is parsed from its canonical (key-sorted) copy, as a resume without input
-    // parses the saved copy, so record keys reach the body in the same order on both runs.
-    const suppliedInput =
-      options.input === undefined ? undefined : parseInput(canonicalInput(options.input));
+    // Parsed once, here: the run gates, the body, the saved record and a fork's differences all use
+    // this result. A resume restores its own saved input when the caller omits it, a fork its
+    // source's (ADR 0017).
+    const input = prepareInput(definition.input, options.input, existing ?? forkSource);
+    if (!input.ok && input.origin === 'supplied' && input.reason === 'invalid') throw input.error;
     let compatibility: ResumeCheck | undefined;
     if (existing) {
-      compatibility = compareResume(definition, options, cwd, existing);
+      compatibility = compareResume(definition, options, cwd, existing, input);
       if (!compatibility.compatible)
         throw new RunRefusedError(
           compatibility.changed.length === 1 && compatibility.changed[0] === 'input'
@@ -1090,6 +1076,11 @@ export async function runWorkflow<
           jsonValue(compatibility),
         );
     }
+    // A compatible resume has its input, so only a fresh run or a fork can still be without one.
+    if (!input.ok)
+      throw input.origin === 'restored' && fork && forkStateDir
+        ? forkInputError(options.runId, { runId: fork.runId, stateDir: forkStateDir }, input)
+        : input.error;
     const allowModelOverride =
       options.allowModelOverride ??
       (options.policyReset ? false : (existing?.allowModelOverride ?? false));
@@ -1162,15 +1153,6 @@ export async function runWorkflow<
       }
     }
     const matchedPolicy = new Set<number>();
-    const input =
-      options.input === undefined
-        ? parseInput(existing ? existing.input : forkSource?.input)
-        : (suppliedInput as TInput);
-    const savedInput = jsonValue(input, 'Workflow input');
-    // The body gets a noncanonical JSON copy of the once-parsed input: schema field order (record
-    // keys sorted, as parsed above) without undefined members, and no second pass through
-    // non-idempotent schema overwrites.
-    const bodyInput = jsonValue(input, 'Workflow input', { canonical: false }) as TInput;
     const legacyReplay = existing?.formatVersion === 1;
     const migrating = existing !== undefined && existing.formatVersion !== 7;
     const engine = recordedEngine();
@@ -1424,7 +1406,7 @@ export async function runWorkflow<
       id: options.runId,
       workflow: { name: definition.name, version: definition.version, ...snapshot },
       cwd,
-      input: savedInput,
+      input: input.saved,
       output: null,
       status: 'running',
       error: null,
@@ -1493,7 +1475,7 @@ export async function runWorkflow<
         fingerprint: forkSource.workflow.fingerprint,
         reuse: fork.reuse ?? 'prefix',
         invalidate: [...(fork.invalidate ?? [])],
-        differences: [...compareResume(definition, { ...options, input }, cwd, forkSource).changed],
+        differences: [...compareResume(definition, options, cwd, forkSource, input).changed],
         at: now,
         cursor: 0,
         reuseClosed: false,
@@ -1889,56 +1871,6 @@ export async function runWorkflow<
       }
     };
 
-    /** Worktree isolation an effect runs inside; `agent` marks an agent call. */
-    interface EffectIsolation {
-      readonly value: ResolvedWorktree;
-      readonly cwd: string;
-      readonly agent?: boolean;
-    }
-
-    /** Named inputs of one durable effect; omitted optional fields take the defaults below. */
-    interface EffectSpec<T, TMode extends ErrorMode> {
-      readonly id: string;
-      readonly kind: StepRecord['kind'];
-      readonly schema: z.ZodType<T>;
-      readonly execution: AttemptPolicy;
-      readonly action: (
-        context: StepContext,
-        step: StepRecord,
-        attempt: AttemptRecord,
-        releaseAfterSave: (release: () => void) => void,
-        transcript: AgentTranscriptWriter | undefined,
-        reservedPermit?: AgentPermit,
-      ) => Promise<T> | T;
-      /** Identity input recorded for the step; omitted means null. */
-      readonly dependencies?: JsonInput;
-      /** Sleep deadline in clock milliseconds; omitted means null. */
-      readonly wakeAt?: number | null;
-      /** Agent request diagnostics; omitted means null. */
-      readonly request?: RequestSummary | null;
-      /**
-       * Phase to record. Omitted means `observations.phase` at effect() entry; an explicit null
-       * (a phase captured as null when the operation was called) is recorded as null.
-       */
-      readonly phase?: PhaseInfo | null;
-      readonly identity?: StepIdentity;
-      readonly local?: StepDefinition<T>;
-      readonly onError?: TMode;
-      readonly legacyDependencies?: JsonValue;
-      /** The schema original format-one hashed for this effect; omitted means `schema`. */
-      readonly legacySchema?: z.ZodType;
-      readonly exec?: ExecSummary;
-      /** Inspection labels of an exec; a local step's labels come from `local.meta`. */
-      readonly meta?: Readonly<Record<string, JsonValue>>;
-      readonly isolation?: EffectIsolation;
-      /**
-       * Under rehearsal, the effect is synthesized instead of running real worktree Git: a fresh
-       * isolated agent call, or any merge (a no-op for unchanged changes, otherwise a quarantined
-       * preview); under the accepted-replay probe, every Git effect. Omitted means false.
-       */
-      readonly rehearsalSynthesized?: boolean;
-    }
-
     async function effect<T, TMode extends ErrorMode = 'throw'>(
       spec: EffectSpec<T, TMode>,
     ): Promise<EffectResult<T, TMode>> {
@@ -1946,7 +1878,7 @@ export async function runWorkflow<
       const { id, kind, schema, execution, action, local, onError, legacyDependencies, isolation } =
         spec;
       // The call-site label a failure reports: the harness for an agent step, otherwise its kind.
-      const effectLabel = (kind === 'agent' ? spec.request?.harness : undefined) ?? kind;
+      const effectLabel = spec.request?.harness ?? kind;
       const launchStamp = takeLaunchStamp(id);
       // Captured with the ID's naming context: sibling named-map items are independent for fork reuse.
       const mapItems = names.items;
@@ -1955,8 +1887,8 @@ export async function runWorkflow<
       const stepMapItems = recordedMapItems(mapItems);
       const requestedIdentity = spec.identity;
       const observedExec = spec.exec;
-      const wakeAt = spec.wakeAt === undefined ? null : spec.wakeAt;
-      const observedRequest = spec.request === undefined ? null : spec.request;
+      const wakeAt = spec.wakeAt ?? null;
+      const observedRequest = spec.request ?? null;
       const observedPhase = spec.phase === undefined ? observations.phase : spec.phase;
       // Key presence, not undefined: a plain-JS step without input must still fail jsonValue().
       const dependencies = 'dependencies' in spec ? spec.dependencies : null;
@@ -2091,7 +2023,7 @@ export async function runWorkflow<
       let outcome = decision.outcome;
       if (decision.migrateLegacy && prior) {
         prior.kind = kind;
-        if (kind === 'agent' && observedRequest) {
+        if (observedRequest) {
           prior.harness = observedRequest.harness;
           prior.revision = observedRequest.revision ?? 1;
         }
@@ -2179,7 +2111,7 @@ export async function runWorkflow<
       const step: StepRecord = prior ?? {
         kind,
         ...(meta === undefined ? {} : { meta }),
-        ...(kind === 'agent' && observedRequest
+        ...(observedRequest
           ? { harness: observedRequest.harness, revision: observedRequest.revision ?? 1 }
           : {}),
         fingerprint: stepFingerprint,
@@ -2199,7 +2131,7 @@ export async function runWorkflow<
         errorStack: null,
       };
       await beforeLive(id, step);
-      const agent = kind === 'agent' || kind === 'claude' || kind === 'codex';
+      const agent = kind === 'agent';
       for (let attempt = 1; ; attempt++) {
         signal.throwIfAborted();
         // Captured before budget admission: a saturated limiter's queue wait is part of the
@@ -2209,11 +2141,9 @@ export async function runWorkflow<
         let admitted: Awaited<ReturnType<typeof budgetAdmission>> | undefined;
         try {
           // A redefined step is admitted under the harness it is about to run, not the prior one.
-          const admittingHarness =
-            kind === 'agent' && observedRequest ? observedRequest.harness : (step.harness ?? kind);
           admitted =
-            agent && budget.enabled
-              ? await budgetAdmission(id, step, admittingHarness, signal)
+            observedRequest && budget.enabled
+              ? await budgetAdmission(id, step, observedRequest.harness, signal)
               : undefined;
         } catch (cause) {
           // A queued first attempt leaves no record; a queued retry must not stay 'failed'.
@@ -2252,7 +2182,7 @@ export async function runWorkflow<
               // The new definition's labels, so summaries classify it, not the prior one.
               if (meta === undefined) delete step.meta;
               else step.meta = meta;
-              if (kind === 'agent' && observedRequest) {
+              if (observedRequest) {
                 step.harness = observedRequest.harness;
                 step.revision = observedRequest.revision ?? 1;
               }
@@ -2312,7 +2242,7 @@ export async function runWorkflow<
             status: 'running',
             error: null as string | null,
           };
-          if (step.harness === 'claude' || kind === 'claude')
+          if (step.harness === 'claude')
             attemptRecord.requestedSessionId = deriveAgentSessionId(sessionSalt, id, step.attempts);
           (step.attemptHistory ??= []).push(attemptRecord);
           await save(undefined, kind === 'sleep' || agent);
@@ -2461,7 +2391,7 @@ export async function runWorkflow<
                   activeLease.capture(),
                 );
                 const change = { base, commit, ref, files };
-                if (isolation?.agent)
+                if (agent)
                   step.output = jsonValue(
                     schema.parse({ ...output, worktree: change }),
                     `Step "${id}" output`,
@@ -2500,6 +2430,7 @@ export async function runWorkflow<
               step.errorStack = errorStack(error);
               attemptRecord.errorStack = step.errorStack;
               attemptRecord.errorKind = outcome.kind;
+              attemptRecord.failureOrigin = classification.origin;
               attemptRecord.status = classification.status;
               step.finishedAt = attemptRecord.finishedAt = new Date().toISOString();
               step.durationMs = attemptRecord.durationMs = Math.max(
@@ -2649,10 +2580,7 @@ export async function runWorkflow<
               }
               await save();
             }
-            const metadata =
-              kind === 'agent' || kind === 'claude' || kind === 'codex'
-                ? (step.output as unknown as AgentResult<unknown>)
-                : undefined;
+            const metadata = agent ? (step.output as unknown as AgentResult<unknown>) : undefined;
             if (metadata)
               emit('agent.finished', id, step, {
                 harness: step.harness ?? kind,
@@ -3414,7 +3342,7 @@ export async function runWorkflow<
             ...(isolation === undefined
               ? {}
               : {
-                  isolation: { value: isolation, cwd: request.cwd, agent: true },
+                  isolation: { value: isolation, cwd: request.cwd },
                   rehearsalSynthesized:
                     probe ||
                     (rehearsalWorktrees !== undefined && canSynthesizeIsolation(isolation)),
@@ -4206,7 +4134,7 @@ export async function runWorkflow<
         observations.run(() =>
           definition.run(
             context as unknown as WorkflowContext<WorkflowHarnesses<H>, TStrict, TChildren>,
-            bodyInput,
+            input.body,
           ),
         ),
       );

@@ -17,7 +17,9 @@ Supply these execution options as needed:
 
 - `runId`: required; reuse it only with `resume: true`.
 - `input`: must match the schema; omit on resume to reuse saved input. New embedded runs receive
-  undefined when omitted, whereas the CLI defaults to `{}`; both inherit source input for a fork.
+  undefined when omitted, whereas the CLI defaults to `{}`; both inherit source input for a fork. A
+  saved input that the schema would now change or reject is refused; supply the original
+  ([restoring saved input](durability.md#restoring-saved-input)).
 - `forkFrom`: new-run source with optional `stateDir`, `reuse`, and `invalidate`; source input is
   inherited if omitted. Source checkpoints are read-only. Do not combine this with resume.
 - `acceptCodeChange`: explicit source/schema acceptance on resume; `strictReplay` stops at early
