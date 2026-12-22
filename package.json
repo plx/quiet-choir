@@ -138,7 +138,7 @@
     "smol-toml": "1.9.0",
     "tsx": "4.23.11",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "zod": "4.5.4"
+    "zod": "4.6.6"
   },
   "oclif": {
     "bin": "quiet-choir",
