@@ -174,10 +174,16 @@ process.stdin.on('end', () => { appendFileSync(process.env.QC_REPLAY_CALLS, prom
     '--json',
   );
   assert.equal(divergent.status, 3, divergent.stderr);
-  const refusal = JSON.parse(divergent.stdout).error;
+  const { error: refusal, next: divergentNext } = JSON.parse(divergent.stdout);
   assert.equal(refusal.code, 'run.incompatible');
   assert.deepEqual(refusal.details.divergent, [{ stepId: 'local', components: ['callback'] }]);
   assert(refusal.details.next[0].includes('--fork-from'));
+  assert.deepEqual(divergentNext, [
+    {
+      why: 'Step local: callback changed on a completed step. Fork a new run that reruns it and reuses the other matching steps.',
+      argv: refusal.details.next[0],
+    },
+  ]);
   assert.match(refusal.message, /--fork-from tail --reuse matching --invalidate local/u);
   assert.equal(readFileSync(join(state, 'tail', 'run.json'), 'utf8'), tailBytes);
   assert.equal(readFileSync(calls, 'utf8'), callsBefore);

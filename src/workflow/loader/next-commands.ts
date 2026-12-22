@@ -331,12 +331,13 @@ function incompatibleNext(
           },
     ];
   }
-  // A divergence refusal already carries its fork command, built with the same launcher.
+  // A divergence refusal's entry comes from its typed cause (divergenceRefusal). A failure that kept
+  // only its details still has the bare fork argv, so the reason names no kind or status.
   const divergence = Array.isArray(details['next']) ? strings(details['next'][0]) : undefined;
   if (divergence)
     return [
       {
-        why: 'A completed step changed; fork a new run that reruns it and reuses the rest.',
+        why: 'Replay would leave the recorded path; fork a new run under the current code, reusing matching completed steps.',
         argv: divergence,
       },
     ];

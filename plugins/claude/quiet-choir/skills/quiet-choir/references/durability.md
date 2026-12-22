@@ -238,15 +238,16 @@ first failing check, which tests child frames, then maps, then steps), and the f
 invalidates the first. That includes an accepted fix to a failed step whose `catch` fallback already
 completed; fork to adopt such a fix. A settled map changed beyond its mapper is refused the same way
 (`{stepId: MAP_ID, components, map: true}`, plus `legacy: true` and no components for a journal
-saved before per-component digests), and the fork invalidates the map ID.
-`--dry-run --resume --accept-code-change` returns the same refusal. Any other preflight outcome lets
-the real resume proceed; the copy is taken under the run's writer lock, and the workflow body (not
-its unfinished callbacks) runs once more. If only the body tail/output validation failed, a
-tail-only fix can finish with zero repeated effects. `recoveryHint` and CLI errors identify this
-case, subject to step checks. The hint follows the typed failure cause: a grant, replay-divergence,
-settled-map change, run-budget stop or effect failure gets its own advice instead, and a run with
-nothing recorded or a dry-run gets none. The accepted source becomes the basis for later strict
-resumes.
+saved before per-component digests), and the fork invalidates the map ID. The failure's top-level
+`next` has the same fork with a `why` naming what diverged: a completed or settled-failed step, a
+changed map, or skipped steps, maps or child frames. `--dry-run --resume --accept-code-change`
+returns the same refusal with an empty `next`. Any other preflight outcome lets the real resume
+proceed; the copy is taken under the run's writer lock, and the workflow body (not its unfinished
+callbacks) runs once more. If only the body tail/output validation failed, a tail-only fix can
+finish with zero repeated effects. `recoveryHint` and CLI errors identify this case, subject to step
+checks. The hint follows the typed failure cause: a grant, replay-divergence, settled-map change,
+run-budget stop or effect failure gets its own advice instead, and a run with nothing recorded or a
+dry-run gets none. The accepted source becomes the basis for later strict resumes.
 
 Local callback identity uses the loaded function's `toString()` plus optional `version`. Under the
 CLI's tsx loader, comment/formatting-only callback edits preserve that source string; logic changes

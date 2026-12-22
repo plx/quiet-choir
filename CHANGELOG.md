@@ -2,6 +2,14 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Explain what actually diverged in the fork command that replaces a refused `--accept-code-change`
+  resume (#821). The `run.incompatible` failure's `next` entry (the `Next:` line of a text failure)
+  said `A completed step changed` for every divergence, also when a settled-failed step or a settled
+  map changed, or when the edit skipped recorded steps, settled maps or child frames. Its `why` now
+  names the changed step with its components and status, the changed map with its components (or
+  that its older journal cannot name them), or the kind of skipped record and the first skipped ID
+  (`Settled map reviews: items changed after an item completed. Fork a new run …`). The argv,
+  message, exit code and `error.details` are unchanged, and a dry run still has an empty `next`.
 - Parse a supplied workflow input from its canonical (key-sorted) copy, as a resume without input
   already parses the saved copy (ADR 0017). A `z.record` or other JSON-keyed input now reaches the
   body in the same key order on a fresh run and on `workflow resume RUN`, so a prompt or schema
