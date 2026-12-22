@@ -344,18 +344,18 @@ describe('source-aware loader recovery', { timeout: 60_000 }, () => {
   );
 
   it('names a changed settled-failed step as settled-failed, without changes and alike in a dry run', async () => {
-    const settled = (message: string) =>
+    const settled = (callback: string) =>
       source(
         undefined,
         undefined,
-        `await ctx.step('probe', { input: null, schema: z.string(), onError: 'return', run: () => { throw new Error(${JSON.stringify(message)}); } });\nreturn value;`,
+        `await ctx.step('probe', { input: null, schema: z.string(), onError: 'return', run: ${callback} });\nreturn value;`,
       );
-    await writeFile(file, settled('one'));
+    await writeFile(file, settled('() => { throw new Error("one"); }'));
     expect(await execute('source')).toMatchObject({
       ok: true,
       run: { status: 'completed', steps: { probe: { status: 'settled-failed' } } },
     });
-    await writeFile(file, settled('two'));
+    await writeFile(file, settled('() => { throw new Error("two"); }'));
     const bytes = await runFiles('source');
     const refused = await execute('source', { resume: true, acceptCodeChange: true });
     if (refused.ok) throw new Error(JSON.stringify(refused));
