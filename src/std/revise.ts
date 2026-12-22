@@ -40,7 +40,6 @@ import {
   defineTeam,
   type Command,
   type ExecOptions,
-  type JsonValue,
   type Prompt,
   type TeamOf,
   type WorkflowContext,
@@ -60,6 +59,7 @@ import {
   settledMap,
   statusOf,
   type CallDefaults,
+  type PromptRecord,
 } from './pattern-kit.js';
 import { brief as briefText, bullets, fence, promptText } from './text.js';
 import { CheckOutcome, Critique, Issue, WorkReport } from './types.js';
@@ -213,16 +213,6 @@ function revisePrompt(draft: string, issues: readonly Issue[], brief: string): s
   });
 }
 
-/** One lens critic's settled-map item: its key, the rendered prompt and the call placement. */
-interface CriticRecord {
-  /** The lens's unique map key. */
-  readonly key: string;
-  /** The critic's rendered prompt. */
-  readonly prompt: string;
-  /** Where the call runs (see `placement`), so a change is seen by the map fingerprint. */
-  readonly placement?: JsonValue;
-}
-
 /** What one critique round produced. */
 interface RoundCritique {
   /** Every issue the critics that answered raised, in lens order. */
@@ -268,7 +258,7 @@ export async function critiqueRevise(
   const { brief, calls } = options;
   if (brief.trim() === '') throw new TypeError('critiqueRevise needs a nonblank brief.');
   const rounds = positiveInt('rounds', options.rounds ?? 2);
-  const fanOut = settledMap<CriticRecord>(options);
+  const fanOut = settledMap<PromptRecord>(options);
   const lenses =
     options.lenses === undefined
       ? null
@@ -287,7 +277,7 @@ export async function critiqueRevise(
       });
       return settled.ok ? { issues: settled.value.issues, failed: 0 } : { issues: [], failed: 1 };
     }
-    const records: CriticRecord[] = lenses.map(({ key, item }) => ({
+    const records: PromptRecord[] = lenses.map(({ key, item }) => ({
       key,
       prompt: promptText(critiqueFor(draft, brief, item)),
       ...placement(calls),
