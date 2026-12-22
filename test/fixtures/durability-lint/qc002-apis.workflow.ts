@@ -27,6 +27,7 @@ export default defineWorkflow({
       String(new Date(0).getTime()),
     ];
     const read = () => fs.readFileSync(input.file, 'utf8');
-    return `${values.join('')}${read()}${await stamp(ctx)}`;
+    const size = () => fs.statSync(input.file).size;
+    return `${values.join('')}${read()}${String(size())}${await stamp(ctx)}`;
   },
 });

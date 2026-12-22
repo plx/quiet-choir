@@ -7,7 +7,8 @@ import { summarizeRunResult } from '../workflow/loader/run-result.js';
  * The single numeric exit policy for workflow commands. Exit 75 reports suspension outside this
  * failure table, and `inspect --watch` takes its snapshot exits from `watchExitCodes`. The watch
  * bounds use 79 (the first exit after the sysexits block, free in sh, Node, timeout(1) and xargs)
- * and 66 (EX_NOINPUT: the record the watch reads never appeared). @internal
+ * and 66 (EX_NOINPUT: the record the watch reads never appeared). `bin/supported-node.js` exits 78
+ * (EX_CONFIG) on an unsupported Node.js, before this module can load. @internal
  */
 export const workflowExitCodes = {
   'answer.invalid': 2,

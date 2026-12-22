@@ -2,6 +2,17 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Support Node.js 26 only, from 26.2. `engines.node` is `^26.2.0`, so `npm ci` in a checkout refuses
+  22.x and 24.x, which were supported before, and the CLI exits 78 with an explanation when another
+  Node.js starts it. Node.js 22 leaves support in April 2027. On 22.23 and later, and on 26.0 and
+  26.1, an `.mts` workflow could fail to load a local `.ts` module that imports quiet-choir. An
+  installed `quiet-choir` now prints follow-up commands with the full path of the running Node.js
+  when PATH's `node` is another one. The bundled `@types/node` moves from 22.13 to 26.2, which
+  changes two checks. The type check refuses APIs that Node.js has removed since, such as
+  `Dirent.path`, and `workflow validate` now reports `statSync` and `lstatSync` in a workflow body
+  (QC002), which it missed. The Node.js version in a record does not block a resume, but a resume
+  type-checks again: a workflow that used a removed API must be corrected first, and a completed
+  step that changes with it needs a fork.
 - Record where a failed attempt's error came from, and export fixtures by it instead of by error
   text (#831; ADR 0007). Every failed or cancelled attempt in `steps[].attemptHistory` now carries
   `failureOrigin`: `configuration`, `command-exit`, `command-no-json`, `command-schema` or `other`.

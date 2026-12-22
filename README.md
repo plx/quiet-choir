@@ -21,8 +21,8 @@ trusted definitions for execution by name.
 
 ## Try it without an agent subscription
 
-Use Node.js 24.x (recommended), 22.x from 22.13, or 26.x, and npm 10.9+. Node 23.x and 25.x are
-unsupported. Run these bundled examples from the checkout root.
+Use Node.js 26.2 or a newer 26.x, and npm 10.9+. Other Node.js versions are unsupported: `npm ci`
+and the CLI refuse them. Run these bundled examples from the checkout root.
 
 ```sh
 npm ci
@@ -735,7 +735,8 @@ contract without calling `run`; importing either command's workflow **executes m
 code**. `typecheck` performs no imports or effects. `inspect` reads a saved run without importing
 workflow code. A missing run reports the absolute storage directory and available run IDs. Use
 `--state-dir PATH` for alternate storage. With `--json`, validate, execute, inspect, typecheck, and
-check-resume emit exactly one JSON document on stdout, including argument and execution errors.
+check-resume emit exactly one JSON document on stdout, including argument and execution errors (an
+unsupported Node.js, which stops the CLI before it loads, is the exception: exit 78, stderr only).
 `inspect --watch --json` is the JSONL exception; `--summary` selects its compact dashboard data.
 Success has one shape per command: a compact result for execute, resume and `answer --resume`
 (`{kind:"workflow.run.result", ok, exitCode, runId, stateDir, status, output, usage, counts, rootCause, warnings}`;

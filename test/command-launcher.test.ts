@@ -31,7 +31,7 @@ const links: Record<string, string> = {
   '/work/project/node_modules/.bin/quiet-choir': checkout,
   '/dangling/quiet-choir': '/missing',
 };
-const existing = new Set([checkout, other, ...Object.keys(links)]);
+const existing = new Set([node, '/opt/node24/bin/node', checkout, other, ...Object.keys(links)]);
 
 function probe(overrides: Partial<LauncherProbe>): LauncherProbe {
   return {
@@ -61,6 +61,23 @@ describe('detectCommandLauncher', () => {
         pathEnv: ['/usr/bin', '/usr/local/bin'].join(delimiter),
       },
       ['quiet-choir'],
+    ],
+    [
+      'an installed bin when another node is first on PATH',
+      {
+        argv1: '/usr/local/bin/quiet-choir',
+        pathEnv: ['/opt/node24/bin', '/usr/local/bin'].join(delimiter),
+      },
+      [node, checkout],
+    ],
+    [
+      'an installed bin with no node on PATH',
+      {
+        argv1: '/usr/local/bin/quiet-choir',
+        pathEnv: '/usr/local/bin',
+        isExecutable: (path) => path !== node && existing.has(path),
+      },
+      [node, checkout],
     ],
     [
       'an npx or npm-run shim that only node_modules/.bin puts on PATH',
