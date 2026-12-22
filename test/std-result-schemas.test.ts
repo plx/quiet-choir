@@ -349,6 +349,39 @@ describe('std result schemas', () => {
     >().toEqualTypeOf<investigate.FalsifyConfidence>();
     expectTypeOf<edits.MergeResult>().toEqualTypeOf<MergeResult>();
   });
+
+  it('type every status as std.data.Health, the literal union a caller can spell out', () => {
+    // Every result a pattern or flow helper reports a status in, by its public name.
+    interface Reported {
+      lensPanel: std.patterns.LensPanelResult<types.Findings>;
+      vote: std.patterns.VoteResult;
+      verify: std.patterns.VerifyResult<types.Finding>;
+      hunt: std.patterns.HuntResult;
+      critiqueRevise: std.patterns.CritiqueReviseResult;
+      fixUntilGreen: std.patterns.FixUntilGreenResult;
+      escalate: std.patterns.EscalateResult<types.WorkReport>;
+      tournament: std.patterns.TournamentResult;
+      rank: std.patterns.RankResult<string>;
+      route: std.patterns.RouteResult<'fix' | 'docs'>;
+      classify: std.patterns.ClassifyResult<string, 'bug' | 'feature'>;
+      mapReduce: std.patterns.MapReduceResult<string>;
+      decompose: std.patterns.DecomposeResult;
+      checklist: std.patterns.ChecklistResult;
+      gate: std.patterns.GateResult;
+      falsify: std.patterns.FalsifyResult;
+      research: std.patterns.ResearchResult;
+      isolatedEdits: std.patterns.IsolatedEditsResult;
+      approvedPlan: std.patterns.ApprovedPlanResult;
+      waves: std.flow.WavesResult<string, number>;
+      each: std.flow.EachResult<string, number>;
+    }
+    type Statuses = { [K in keyof Reported]: Reported[K]['status'] };
+    expectTypeOf<Statuses>().toEqualTypeOf<Record<keyof Reported, 'complete' | 'degraded'>>();
+    expectTypeOf<Statuses>().toEqualTypeOf<Record<keyof Reported, std.data.Health>>();
+    // A literal in a result literal keeps its type, and the result is one input of std.data.health.
+    const empty: std.flow.EachResult<string, number> = { done: [], failed: [], status: 'complete' };
+    expect(std.data.health(empty)).toBe('complete');
+  });
 });
 
 /** The check script: it passes when state.txt says green. */

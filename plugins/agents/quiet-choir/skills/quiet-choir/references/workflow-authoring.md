@@ -315,6 +315,10 @@ when `note` is optional. `JsonInput` permits these dependency objects; saved `Js
 JSON. A project enabling `exactOptionalPropertyTypes` can still reject explicitly undefined agent
 options; omit those fields when using that project policy.
 
+Keep the input schema idempotent: a resume or fork without input parses the saved, already parsed
+input again and is refused if that changes it, as `z.number().overwrite((n) => n + 1)` would. See
+[restoring saved input](durability.md#restoring-saved-input).
+
 Undefined array elements and holes remain errors, naming the boundary, step ID when applicable, and
 JSON path (for example `Step "triage/3" output is not JSON at $.findings[2]`). Use `null` with
 `.nullable()`, or filter the item out. Root undefined, bigint, functions, symbols, NaN/infinity,

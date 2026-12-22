@@ -211,7 +211,7 @@ export interface IsolatedEditsResult {
    * unchanged item does not count against it); else `'degraded'`. Violations and conflicts degrade
    * it as well as failed edit calls.
    */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
   /**
    * The commit the merge published (`merge.commit`), which holds every merged change; null when
    * nothing merged (no merge ran, or every change conflicted).
@@ -580,7 +580,7 @@ export interface ApprovedPlanResult {
   /** Always 0: the planner calls are required, so a failure throws instead of being tolerated. */
   readonly failures: number;
   /** Always `'complete'`: approvedPlan tolerates no failed call. */
-  readonly status: 'complete' | 'degraded';
+  readonly status: Health;
 }
 
 /** The schema of an {@link ApprovedPlanResult}, for a workflow `output` or a saved result. */

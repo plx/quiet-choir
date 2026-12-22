@@ -157,13 +157,17 @@ export class WorkflowInputError extends Error {
   /** Stable usage classification. */
   public readonly code = 'usage.input_schema';
 
-  /** Retain serializable validation issues and the original validator error. */
+  /**
+   * Retain serializable validation issues and the original validator error, whose message is used
+   * unless one is given.
+   */
   public constructor(
     /** Serializable validator issues. */
     public readonly details: JsonValue,
     cause: unknown,
+    message: string = cause instanceof Error ? cause.message : String(cause),
   ) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    super(message, { cause });
     this.name = 'WorkflowInputError';
   }
 }

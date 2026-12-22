@@ -158,7 +158,10 @@ entrypoint and compiler configuration. See the
 - `--input JSON`, `--input @path/to/input.json`, or `--input -` supplies inline, file, or stdin
   input. JSON errors name the source and zero-based character position. New CLI runs default to
   `{}`; omit it on resume to reuse the saved input. Forks also inherit source input by default;
-  explicit fork input may differ. Resume still requires equal validated input.
+  explicit fork input may differ. Resume still requires equal validated input. A saved input that
+  the current schema would change or reject is refused; supply the original with
+  `execute --resume --run-id ID --input JSON`
+  ([restoring saved input](durability.md#restoring-saved-input)).
 - Resume with `execute --resume --run-id ID` or `resume ID`; both can load stored launch paths. Use
   the printed `--state-dir` from another project. A supplied different FILE is refused before
   import. Old/embedded runs without launch metadata still need FILE or their embedding application.
@@ -285,10 +288,10 @@ source/schema changes while retaining step checks; when a completed step changed
 
 `check-resume --json` emits `{kind, ok, check}` for a compatible report (exit 0). Incompatibility
 uses `workflow.error` with `error.code:"run.incompatible"` and the comparison in `error.details`
-(exit 3). Loading failures use `load.*` (exit 4); reading failures use `run.*` (exit 3). This is a
-run-level check, not a preview of future steps. Its `--accept-code-change` flag checks the explicit
-acceptance mode without saving that acceptance; `execute --dry-run --resume --accept-code-change`
-previews the step checks.
+(exit 3). It takes no `--input`, so it checks a resume that omits it. Loading failures use `load.*`
+(exit 4); reading failures use `run.*` (exit 3). This is a run-level check, not a preview of future
+steps. Its `--accept-code-change` flag checks the explicit acceptance mode without saving that
+acceptance; `execute --dry-run --resume --accept-code-change` previews the step checks.
 
 ## Agent admission flags
 
