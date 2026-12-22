@@ -168,6 +168,14 @@ guard compatibility without claiming to identify changes in external dependencie
 [ADR 0009](decisions/0009-scoped-step-ids.md) for stable scoped IDs, and
 [research notes](research.md) for the comparison to Claude's dynamic workflows.
 
+Every effect except a question or wait starts from an `EffectSpec`, the union in
+`src/workflow/runtime/effect-spec.ts` discriminated by `kind`: each kind names the metadata its call
+site must supply (an agent its request summary, a command its exec summary, a local step its
+definition, a sleep its deadline) and may supply, and refuses every other kind's. The union
+describes construction only. Saved records keep the wider `StepRecord`, including the original
+`claude` and `codex` kinds. `test/effect-spec-types.test.ts` is the table of the rules, checked by
+`npm run typecheck`.
+
 The attempt failure rules of [ADR 0007](decisions/0007-durable-failure-outcomes.md) live in one pure
 function, `classifyAttemptFailure` in `src/workflow/runtime/attempt-failure.ts`. Only an aborted
 signal that is not the run's own checkpoint failure is a scope cancellation. Cancellation (including
