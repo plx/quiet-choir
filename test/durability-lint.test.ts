@@ -93,8 +93,8 @@ describe('durability lint', () => {
 
   it('resolves each nondeterministic API by its declaration', () => {
     // new Date() in a ctx helper, Date(), performance.now() from node:perf_hooks, the global
-    // crypto.randomUUID, node:crypto randomUUID, fs.readFileSync in a nested arrow; new Date(0)
-    // is clean.
+    // crypto.randomUUID, node:crypto randomUUID, fs.readFileSync and fs.statSync in nested arrows;
+    // new Date(0) is clean.
     expect(found('qc002-apis')).toEqual([
       'QC002@10',
       'QC002@23',
@@ -102,6 +102,7 @@ describe('durability lint', () => {
       'QC002@25',
       'QC002@26',
       'QC002@29',
+      'QC002@30',
     ]);
     expect(of('qc002-apis').find((finding) => finding.line === 29)?.message).toContain(
       'readFileSync()',

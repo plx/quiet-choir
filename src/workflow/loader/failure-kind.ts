@@ -1,5 +1,5 @@
 import type { ErrorKind } from '../runtime/model.js';
-import type { AttemptRecord } from '../runtime/record.js';
+import type { AttemptRecord, FailureOrigin } from '../runtime/record.js';
 import type { RunRecord, StepRecord } from '../runtime/store.js';
 import { isTransientErrorKind } from '../runtime/step-error.js';
 
@@ -20,6 +20,17 @@ export function attemptErrorKind(
 /** A step's error kind: the kind of its last recorded attempt, or null without one. @internal */
 export function stepErrorKind(step: Pick<StepRecord, 'attemptHistory'>): ErrorKind | null {
   return attemptErrorKind(step.attemptHistory?.at(-1));
+}
+
+/**
+ * The recorded origin of a failed step's latest failure, which its last attempt holds, or undefined
+ * when that attempt predates schema revision 22 or is missing. Earlier attempts never answer for
+ * it: a step resumed from an older record can mix both. @internal
+ */
+export function stepFailureOrigin(
+  step: Pick<StepRecord, 'attemptHistory'>,
+): FailureOrigin | undefined {
+  return step.attemptHistory?.at(-1)?.failureOrigin;
 }
 
 /**

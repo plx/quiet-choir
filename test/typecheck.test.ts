@@ -195,7 +195,7 @@ describe('TypeScriptExecutor', { timeout: 20_000 }, () => {
 
   it('targets the minimum supported Node declarations in the default profile', async () => {
     const root = await createFixture({
-      'workflow.ts': "import { suffix } from 'node:ffi';\nvoid suffix;\n",
+      'workflow.ts': "import * as vfs from 'node:vfs';\nvoid vfs;\n",
     });
 
     const result = await executeEntrypoint(root);

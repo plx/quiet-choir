@@ -40,6 +40,8 @@ import {
   headDecision,
   parseSummaryRows,
   untriagedThreads,
+  waitPrValueSchema,
+  type WaitPrPoll,
 } from '../src/integrations/github-wait-model.js';
 import type {
   GithubChecks,
@@ -47,7 +49,12 @@ import type {
   GithubPullRequestHead,
   GithubReviewThread,
 } from '../src/integrations/github-model.js';
-import { summarizeChecks } from '../src/integrations/github-model.js';
+import {
+  parseGithubRepo,
+  prHeadRead,
+  prStateRead,
+  summarizeChecks,
+} from '../src/integrations/github-model.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
 import { ThresholdLogger } from '../src/application/execution.js';
@@ -1206,6 +1213,44 @@ describe('waitPr', () => {
     expect(merged.output).toEqual({ status: 'merged', headRefOid: head, mergeCommit: merge });
     const other = await outcome([{ json: recorded }], 'merged', 'other-head');
     expect(other.output).toEqual({ status: 'head-moved', headRefOid: head, mergeCommit: null });
+  });
+
+  it('pairs the command output with the mapper of the same read', async () => {
+    const repo = parseGithubRepo(REPO);
+    const state = prStateRead(repo, 350);
+    const head = prHeadRead(repo, 350);
+    const pin = { sha: SHA, until: 'closed' } as const;
+    const base = { input: null, schema: waitPrValueSchema, every: 1, timeoutMs: 1 } as const;
+    const paired: WaitPrPoll = {
+      ...base,
+      command: state.argv,
+      output: state.schema,
+      done: (raw) => decidePr(state.map(raw), pin),
+    };
+    // `npm run typecheck` rejects the mismatched pairs (#824); one it accepted would leave an
+    // unused directive, which it also rejects.
+    const mismatched: readonly WaitPrPoll[] = [
+      {
+        ...base,
+        command: head.argv,
+        // @ts-expect-error -- the head read's response is not what the state mapper takes.
+        output: head.schema,
+        done: (raw) => decidePr(state.map(raw), pin),
+      },
+      {
+        ...base,
+        command: state.argv,
+        output: state.schema,
+        // @ts-expect-error -- the head read's mapper does not take the state read's response.
+        done: (raw) => decidePr({ ...head.map(raw), mergeCommit: null }, pin),
+      },
+    ];
+    expect(mismatched).toHaveLength(2);
+    const closed = paired.output.parse(prState('CLOSED'));
+    expect(await paired.done(closed, { note: null, checks: 0, openedAt: 0 })).toEqual({
+      done: true,
+      value: { status: 'closed', headRefOid: SHA, mergeCommit: null },
+    });
   });
 
   it('maps the deadline to timeout with the last head', async () => {

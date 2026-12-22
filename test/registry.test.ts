@@ -14,6 +14,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ThresholdLogger } from '../src/application/execution.js';
+import { compactWorkflowMetadata } from '../src/cli/workflow-metadata-view.js';
 import { analyzePackagePath } from '../src/workflow/package/plan.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import type { TypecheckPlan } from '../src/workflow/typecheck/model.js';
@@ -157,6 +158,44 @@ export default defineWorkflow({ name: 'triage', version: '1', input: z.null(), o
     expect(await readFile(marker, 'utf8')).toBe('x');
     if (first.kind !== 'workflow.list-defs.result') throw new Error(JSON.stringify(first));
     expect(first.definitions[0]?.workflow.capabilities.profiles).not.toHaveProperty('Triage');
+  });
+
+  it('keeps cached definitions whole when their compact view is printed', async () => {
+    const root = await project();
+    await writeFile(
+      join(root, 'parent.workflow.ts'),
+      `import {defineWorkflow, z} from ${JSON.stringify(join(repository, 'src/index.js'))};
+const child = defineWorkflow({ name: 'child', version: '1', input: z.null(), output: z.null(), run: async () => null });
+export default defineWorkflow({ name: 'parent', version: '1', input: z.null(), output: z.null(), children: [child], run: async () => null });`,
+    );
+    const engine = executor();
+    const list = async () => {
+      const result = await engine.execute({ kind: 'workflow.list-defs', directories: [root] });
+      if (result.kind !== 'workflow.list-defs.result') throw new Error(JSON.stringify(result));
+      return result.definitions;
+    };
+    const cache = join(root, 'cache', 'quiet-choir', 'definitions');
+    const saved = async () =>
+      Promise.all((await readdir(cache)).map((file) => readFile(join(cache, file), 'utf8')));
+    const fresh = await list();
+    const entries = await saved();
+    expect(entries).toHaveLength(1);
+    for (const definitions of [fresh, await list()]) {
+      const before = structuredClone(definitions);
+      const [view] = definitions.map((entry) =>
+        compactWorkflowMetadata(entry.workflow, entry.entrypoint),
+      );
+      for (const node of [view, view?.children[0]]) {
+        expect(node?.harnesses.map((entry) => entry.name)).toEqual(['claude', 'codex']);
+        for (const entry of node?.harnesses ?? []) expect(entry).not.toHaveProperty('options');
+      }
+      expect(definitions).toStrictEqual(before);
+    }
+    const served = await list();
+    expect(served).toEqual(fresh);
+    for (const node of [served[0]?.workflow, served[0]?.workflow.children[0]])
+      expect(node?.harnesses.every((entry) => typeof entry.options === 'object')).toBe(true);
+    expect(await saved()).toEqual(entries);
   });
 
   it('revalidates when the validation key changes and serves the new key afterwards (#345)', async () => {

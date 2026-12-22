@@ -2,7 +2,7 @@
 
 ## Development workflow
 
-1. Use Node.js 24 (`nvm use`) and install the locked dependency graph with `npm ci`.
+1. Use Node.js 26 (`nvm use`) and install the locked dependency graph with `npm ci`.
 2. Make focused changes in `src/` and add behavior-focused tests in `test/`.
 3. Document each public export with TypeDoc-compatible comments and re-export it from
    `src/index.ts`.
@@ -35,28 +35,28 @@ table when you add one.
 `test:cli` first runs `test/cli-smoke-runner.test.mjs` (the runner's own `node:test` checks) and
 then `scripts/run-cli-smokes.mjs`, which runs every `test/*smoke.mjs` against the built CLI, four at
 a time by default. A new smoke needs no CI or `package.json` edit; CI runs `npm run test:cli` in a
-separate CLI smokes job, alongside Quality and package. Each smoke gets its own temporary
-`XDG_STATE_HOME` and none of the caller's `QUIET_CHOIR_*` variables, and the runner fails if the
-real state directory (`${XDG_STATE_HOME:-~/.local/state}/quiet-choir`) gains entries during the run.
-Pass name filters and `--concurrency N` after `--` to iterate on a subset
-(`npm run test:cli -- worktrees`; a smoke's exact name, such as `cli-smoke`, selects only that
-smoke); a failing smoke prints the tail of its output and keeps its state directory. The Vitest
-suite has a similar guard (`test/setup/state-guard.ts`). The Node 22.13 and 26 legs run `npm test`.
-Node 24 runs the suite with V8 coverage in three shard jobs (`vitest --shard`, files assigned by
-path hash), each saving a Vitest blob report with its own thresholds turned off; the coverage-gate
-job merges the blobs (`vitest --merge-reports --coverage`) and is the only CI step that enforces the
-`vitest.config.ts` thresholds (locally, `npm run test:coverage` and `npm run check` still enforce
-them). Coverage slows the in-process TypeScript compiles of the tick, loader, launch-policy and lint
-suites about 2.5x, not subprocesses: coverage-v8 collects precise coverage through the inspector in
-the Vitest workers and never instruments spawned children (it sets no `NODE_V8_COVERAGE`). On
-`74bf584` the unsharded Node 24 job took 13m57s (Vitest 819 s, `test/tick.test.ts` alone 527 s)
-against 7m25s on 22.13 and 5m48s on 26. A shared program cache in every compile-heavy suite (see
-below) cut the local Node 24 coverage run from 268 s to 134 s and `test/tick.test.ts` from 226 s to
-98 s. On that change's CI run the three shard jobs took 2m17s to 4m22s and have a 10-minute limit;
-the first shard start to the end of coverage-gate (about 20 s, limit 10) took 4m43s. The 22.13 and
-26 test jobs took 5m49s and 4m09s, and keep a 15-minute limit because 22.13 is still above 5
-minutes. `test/tick.test.ts` is the slowest file and bounds its shard, so keep new compile-heavy
-tests on the suite's cache rather than adding shards.
+separate CLI smokes job, alongside Quality and package, on the oldest supported Node.js and on the
+newest 26.x. Each smoke gets its own temporary `XDG_STATE_HOME` and none of the caller's
+`QUIET_CHOIR_*` variables, and the runner fails if the real state directory
+(`${XDG_STATE_HOME:-~/.local/state}/quiet-choir`) gains entries during the run. Pass name filters
+and `--concurrency N` after `--` to iterate on a subset (`npm run test:cli -- worktrees`; a smoke's
+exact name, such as `cli-smoke`, selects only that smoke); a failing smoke prints the tail of its
+output and keeps its state directory. The Vitest suite has a similar guard
+(`test/setup/state-guard.ts`). CI runs the suite once, on Node 26 with V8 coverage, in three shard
+jobs (`vitest --shard`, files assigned by path hash), each saving a Vitest blob report with its own
+thresholds turned off; the coverage-gate job merges the blobs (`vitest --merge-reports --coverage`)
+and is the only CI step that enforces the `vitest.config.ts` thresholds (locally,
+`npm run test:coverage` and `npm run check` still enforce them). Coverage slows the in-process
+TypeScript compiles of the tick, loader, launch-policy and lint suites about 2.5x, not subprocesses:
+coverage-v8 collects precise coverage through the inspector in the Vitest workers and never
+instruments spawned children (it sets no `NODE_V8_COVERAGE`). On `74bf584` the unsharded Node 24 job
+took 13m57s (Vitest 819 s, `test/tick.test.ts` alone 527 s) against 5m48s without coverage on
+Node 26. A shared program cache in every compile-heavy suite (see below) cut the local Node 24
+coverage run from 268 s to 134 s and `test/tick.test.ts` from 226 s to 98 s. On that change's CI run
+the three shard jobs took 2m17s to 4m22s, and they have a 15-minute limit; the first shard start to
+the end of coverage-gate (about 20 s, limit 10) took 4m43s. `test/tick.test.ts` is the slowest file
+and bounds its shard, so keep new compile-heavy tests on the suite's cache rather than adding
+shards.
 
 Cookbook changes must update `examples/patterns/` and the corresponding named fences in both
 physical skill copies. `skills:check` enforces source equality and the 30-line workflow limit;
@@ -72,6 +72,12 @@ primitive supersedes a workaround, update its recipe and traps in the same PR.
   details accidentally.
 - Prefer small, feature-oriented modules. Keep agent-harness and provider integrations outside the
   core workflow model.
+- Import boundaries live in `eslint.config.mjs` (see
+  [dependency direction](docs/architecture.md#dependency-direction)). In a flat config, a later
+  entry for the same rule and file replaces the earlier one, so put a new area boundary under
+  `no-restricted-imports` and a pure module's guard under
+  `@typescript-eslint/no-restricted-imports`. `test/import-boundaries.test.ts` names every guard
+  that another entry replaces, and every guard whose file has moved.
 - Add or update an architecture decision record under `docs/decisions/` when a choice has durable,
   cross-cutting consequences.
 - The import closure of `src/workflow/runtime/model.ts` (the authoring model, including
@@ -95,13 +101,80 @@ primitive supersedes a workaround, update its recipe and traps in the same PR.
   as `test/fixtures/schema-revision/` and `test/fixtures/codex-effort/` do, and keeps old records
   readable.
 
+## Internal contracts
+
+An internal contract is a rule that more than one module relies on: a type, a schema, a list of
+keys, a storage shape, or the way a raw value is parsed. Most pull requests change none. Say "no
+contract change" and stop there. When a pull request adds or changes one, its description answers
+three questions, and the reviewer checks the answers against the code:
+
+1. **Owner.** Which module already defines the rule? Extend it or derive from it. If you add a new
+   owner, say why the existing one does not fit.
+2. **Path.** Where does the raw value enter, where is it validated, and what is stored? Skip this
+   when no value flows through the rule. If the path parses, casts or defines something twice, say
+   what changed in between or what the second one protects.
+3. **Drift.** Which one test fails if those layers stop agreeing? A type test counts.
+
+Two kinds of change also need the procedure that already exists. A new or changed step identity
+needs an explicit decision under [ADR 0005](docs/decisions/0005-step-identity-and-policy.md) and
+[ADR 0006](docs/decisions/0006-code-change-recovery.md) before any [golden](#dependency-pin-policy)
+moves. A new or changed persisted shape follows the revision and fixture steps for
+[persisted run records](#typescript-and-package-conventions). Durable rules stay in their ADRs; link
+to them instead of restating them here or in a pull request.
+
+**Example: a round trip to remove.** The stream reader decodes each Claude output line, and
+`ClaudeProtocol.feed` in `src/harnesses/protocol.ts` receives the decoded event. Turning the
+terminal envelope back into text there, so that a text parser can decode it again, protects nothing:
+the value has not changed and usage is computed twice.
+[#817](https://github.com/plx/quiet-choir/issues/817) replaces that with one classifier for the
+decoded envelope, and makes `test/stream-protocol.test.ts` compare the streamed and buffered paths
+on it. Serializing only the requested `structured_output` is a real conversion, because
+`HarnessResponse.text` is text.
+
+**Example: a second validation to keep.** A local step's result is parsed with its schema before it
+is saved, and the saved copy is parsed again before the workflow body sees it. In a pull request the
+answers would be:
+
+- Owner: the effect path in `src/workflow/runtime/runner.ts` and `jsonValue` in
+  `src/workflow/runtime/json.ts`, under [ADR 0017](docs/decisions/0017-schema-first-values.md).
+- Path: callback result, step schema, key-sorted JSON in the record, step schema again, a copy in
+  schema field order for the body. The second parse restores the field order, because key-sorted
+  output could change a later prompt. A first run takes the same path as a replay, so that both give
+  the body the same value.
+- Drift: the test in `test/schema-values.test.ts` whose name starts with
+  `preserves schema field order in returned values`. It fails if a first run or a replay returns the
+  stored, key-sorted copy. It does not notice a first run that skips the second parse and returns
+  the once-parsed value, whose record keys can be in a different order from a replay's.
+  [#816](https://github.com/plx/quiet-choir/issues/816) covers that case.
+
+Similar-looking code, the number of casts and a possible JSON round trip are questions to ask in
+review, not reasons to block a pull request on their own. Do not add lint warnings for them.
+`npm run lint` runs ESLint with `--max-warnings 0`, in CI too, so a new warning fails the build just
+as an error does, and it would also fail on boundaries like the second example. Add a lint rule only
+when every match is a defect, as with the import boundaries in `eslint.config.mjs`.
+
+To give agents the same checklist, pass a pointer to this section in `standingNotes`. The
+[execute-epic-ticket](packages/execute-epic-ticket.quiet-choir/README.md#input) package puts these
+notes in the prompts of its planner and implementer and passes them on to
+[merge-down](packages/merge-down.quiet-choir/README.md#input), which gives them to its reviewers and
+fixers. Each note is one line:
+
+```json
+{
+  "epic": 815,
+  "standingNotes": [
+    "Read \"Internal contracts\" in CONTRIBUTING.md at the root of the worktree, and plan, implement and review against it."
+  ]
+}
+```
+
 ## Dependency pin policy
 
 `test/package.test.ts` enforces these relationships without naming versions, so an allowed bump
 needs no test edit. `.github/dependabot.yml` applies the same policy.
 
 - `@types/node` tracks the lowest supported Node.js `major.minor` in `engines.node` (currently
-  22.13), so the bundled runtime type-check never offers an API the oldest supported Node.js lacks.
+  26.2), so the bundled runtime type-check never offers an API the oldest supported Node.js lacks.
   Dependabot ignores its major and minor updates; patch updates are fine. Raise it together with the
   `engines.node` floor.
 - `typescript` is an npm alias to `@typescript/typescript6`, the compiler behind the runtime
@@ -129,7 +202,9 @@ upgrade.
 
 Keep pull requests reviewable and explain observable behavior changes. CI must pass on every
 supported Node.js line. Update hand-written guides and API comments in the same change as the
-behavior they describe.
+behavior they describe. The [template](.github/pull_request_template.md) is a set of prompts, not a
+form: a line each is enough for a small fix. For its contract prompt, see
+[internal contracts](#internal-contracts).
 
 ## Test timeouts and storage sync
 
@@ -181,7 +256,7 @@ the compile-dominated tests were slowest. Since the Node 24 leg gained coverage 
 leg: on `81c3f5a`, before the program cache, the replay-loader symlink case took 30.0 s on Node
 22.13 and 60.6 s on Node 24, the registry doctor case 30.3 s and 60.3 s, registry cache invalidation
 13.1 s and 28.3 s, and typecheck schema-only inference 8.1 s and 15.8 s. Raised timeouts must cover
-twice the Node 24 value.
+twice the slowest coverage shard's value.
 
 Compile-heavy suites share one internal `TypecheckProgramCache`
 (`src/workflow/typecheck/program-cache.ts`) per file, passed as `typecheckCache` to
@@ -205,11 +280,11 @@ about 6 s. The CLI passes no cache.
 Timeout rule: a test or suite timeout above Vitest's 5 s default needs an adjacent comment of the
 form `// measured: 1.2 s alone, 4.1 s in the full coverage run (dominated by tsImport compile)`.
 Measure in a full parallel `npm run test:coverage` run and check the per-test durations in the CI
-logs, where the Node 24 coverage shard jobs are usually slowest. Remove the raise when the test fits
-the default with at least 3x headroom, and otherwise set the value to about 3x the local full-run
-time and at least 2x the slowest CI leg. A timeout that flakes on a CI leg gets a new measured value
-and comment, not the old number. Subprocess, `tsImport`, typecheck and Git suites usually keep a
-raised value because compiles and process startup, not fsync, dominate them.
+logs, where the coverage shard jobs are usually slowest. Remove the raise when the test fits the
+default with at least 3x headroom, and otherwise set the value to about 3x the local full-run time
+and at least 2x the slowest CI leg. A timeout that flakes on a CI leg gets a new measured value and
+comment, not the old number. Subprocess, `tsImport`, typecheck and Git suites usually keep a raised
+value because compiles and process startup, not fsync, dominate them.
 
 ## Per-test state directories
 

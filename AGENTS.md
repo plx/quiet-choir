@@ -16,7 +16,8 @@ adapters depend on the public harness kit, and service helpers and the `std` lib
 context methods and import only the public entry point. CLI commands translate arguments into
 plain-data plans/results and leave execution to framework-independent executors. See
 [architecture](docs/architecture.md) and [decisions](docs/decisions/README.md) before changing these
-boundaries.
+boundaries. Before adding or changing a rule that more than one module relies on, read
+[internal contracts](CONTRIBUTING.md#internal-contracts).
 
 Start with [README.md](README.md) for a runnable local example and
 [CONTRIBUTING.md](CONTRIBUTING.md) for development checks. The

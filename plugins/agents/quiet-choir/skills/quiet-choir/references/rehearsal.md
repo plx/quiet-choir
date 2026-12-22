@@ -111,13 +111,15 @@ message can list its issues in a different order), and a replayed `ExecError` re
 `parsed` whose stdout tail fills all 1024 characters gets no rule (the tail may have lost its start
 and replay as valid output or an invented `parsed`), neither does an `exec.json` exit failure
 recorded as `truncated`, and neither does a `parsed` whose compact form is over 16 KiB, so its
-replay fails at that step. Spawn failures, timeouts, signal kills, `output-limit` failures and
-custom runner kinds get no exported rule (an exec error rule can describe them by hand; export does
-not produce them yet). When the run has any completed, settled-failed or failed command, export also
-sets `"commands": "fixture"`, even when a failure produced no rule, so a replay whose argv or inputs
-drift, or that reaches such a failure, fails at that step instead of running the real command;
-shorten `argvPrefix` or drop a digest by hand when a value legitimately changes per run. A run
-without commands exports exactly as before. It does not modify the source checkpoint.
+replay fails at that step. Spawn failures, timeouts, signal kills, `output-limit` failures and a
+custom runner's own errors get no exported rule (an exec error rule can describe them by hand;
+export does not produce them yet). The latest attempt's recorded `failureOrigin` tells these apart,
+not its message; only attempts recorded before schema revision 22 go by their text. When the run has
+any completed, settled-failed or failed command, export also sets `"commands": "fixture"`, even when
+a failure produced no rule, so a replay whose argv or inputs drift, or that reaches such a failure,
+fails at that step instead of running the real command; shorten `argvPrefix` or drop a digest by
+hand when a value legitimately changes per run. A run without commands exports exactly as before. It
+does not modify the source checkpoint.
 
 Steps inside an `onError: 'return'` child frame export like any absorbed failure: the frame settles
 its error but leaves each failed step `failed`, so its rules appear under frame-prefixed step IDs
@@ -163,7 +165,9 @@ failed attempt's token counts and served model, the provider's other `usage` fie
 count are not kept. A decision failure the workflow caught that was a fatal `ConfigurationError`,
 such as a transport factory that threw, exports no entry, so its replay under `--harness fixture`
 meets an unmatched decision, which is fatal configuration as the original was, instead of an error
-entry that `onError: 'return'` would settle. A run without decisions exports no `decisions` key.
+entry that `onError: 'return'` would settle; that is read from `failureOrigin` too, so another
+library's error named `ConfigurationError` exports as an ordinary failure. A run without decisions
+exports no `decisions` key.
 
 ## Command fixtures
 

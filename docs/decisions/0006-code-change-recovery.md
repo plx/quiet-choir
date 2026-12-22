@@ -20,7 +20,9 @@ also appends to a bounded `failureHistory`, which makes the healed-step check pe
 #302: steps record the named-map items that enclosed their launch, so prefix reuse also treats
 source steps under a key the fork dropped as sibling items. Amended by #303: the preflight also
 refuses an accepted resume that would meet a settled map changed beyond its mapper
-(`SettledMapChangedError`).
+(`SettledMapChangedError`). Amended by #829: a fork that omits its input inherits the source's only
+when the current input schema parses that value back unchanged, and is otherwise refused without
+creating a run ([ADR 0017](0017-schema-first-values.md)).
 
 ## Context
 
