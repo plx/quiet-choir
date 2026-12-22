@@ -21,6 +21,31 @@
   source change before its saved runs resume (`load.typecheck`, exit 4), and then
   `--accept-code-change`. Defaults, prompts, schemas, step IDs and the emitted JavaScript are
   unchanged, so completed calls still replay.
+- Tell an input the caller supplies from a saved input it leaves out (#829, ADR 0017). An omitted
+  input on a resume or fork is the checkpoint's own, already parsed value: the current schema parses
+  it again and must return it unchanged, or the command is refused before the body, any effect or
+  any write. The refusal explains that supplying the original input again (`RunOptions.input`,
+  `workflow execute --resume … --input JSON`) resumes when it still parses to the saved value;
+  `details` gain `reason: 'input_not_restorable'` and `canResupplyInput`, and `next` carries the
+  commands with an `<INPUT_JSON>` placeholder. `inputRequired: true` marks such a run also when the
+  refused resume supplied its input, and keeps `--input` in every command that refusal advises.
+  Codes are unchanged. `checkResume` and `workflow check-resume` share that one preparation with
+  execution. Two behaviours change for forks: a fork that supplies a non-idempotent schema's
+  original input no longer records an `input` difference, because it is parsed once; and a fork that
+  omits its input is refused, where it ran with a doubly parsed value, when the schema changes the
+  saved input (a non-idempotent overwrite, or an edit that adds a default or drops a member). Supply
+  the input to that fork. One changes for resumes: a schema that edits its argument in place no
+  longer changes the loaded record too, so a resume without input that it wrongly accepted, saving
+  the changed input over the original, is refused. Runs, resumes and forks whose saved input parses
+  back unchanged are unaffected, and no fingerprint moves.
+- Explain what actually diverged in the fork command that replaces a refused `--accept-code-change`
+  resume (#821). The `run.incompatible` failure's `next` entry (the `Next:` line of a text failure)
+  said `A completed step changed` for every divergence, also when a settled-failed step or a settled
+  map changed, or when the edit skipped recorded steps, settled maps or child frames. Its `why` now
+  names the changed step with its components and status, the changed map with its components (or
+  that its older journal cannot name them), or the kind of skipped record and the first skipped ID
+  (`Settled map reviews: items changed after an item completed. Fork a new run …`). The argv,
+  message, exit code and `error.details` are unchanged, and a dry run still has an empty `next`.
 - Parse a supplied workflow input from its canonical (key-sorted) copy, as a resume without input
   already parses the saved copy (ADR 0017). A `z.record` or other JSON-keyed input now reaches the
   body in the same key order on a fresh run and on `workflow resume RUN`, so a prompt or schema

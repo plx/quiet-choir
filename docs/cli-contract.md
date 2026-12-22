@@ -558,7 +558,20 @@ The error codes map to numeric exits in one CLI table:
 Typechecking and import are distinct from workflow execution. Imports can have arbitrary side
 effects; no exit status promises to undo them. Run-ID and input-JSON validation happen before
 import. Schema validation needs the imported workflow definition. Resume with a schema-invalid
-replacement input is usage failure; valid but changed input is `run.input_changed`.
+replacement input is usage failure; valid but changed input is `run.input_changed`. So is an omitted
+input whose saved value the current input schema rejects or parses to a different value, with
+`error.details.reason` `input_not_restorable` and `canResupplyInput` (whether supplying the original
+input could pass the other run-level gates); when code, schemas or another component changed too,
+the code is `run.incompatible`, as `check-resume` always reports it. Nothing has run or been
+written, except that `tick` first counts its recovery of a stale run ([waits](waits.md)). A resume
+refused for another difference although it supplied its input has no such `reason`; there, and with
+`input_not_restorable`, `error.details.inputRequired: true` says that the saved input cannot be
+restored, so the message and `next` keep `--input` on every command they advise. A fork that omits
+`--input` on such a source is refused without creating a run: with `usage.input_schema` when the
+saved value no longer validates, otherwise with `run.input_changed`, and the new run ID stays free;
+its message names `--input` and lists the validation issues, and `next` is empty. No message or
+detail repeats the value; validation issues are the schema's own
+([ADR 0017](decisions/0017-schema-first-values.md)).
 
 A first SIGINT, SIGTERM or SIGHUP drains owned work and, when storage permits, saves a resumable
 `suspended` run with `nextWakeAt` set to now and `interruptedBy: {reason, at}` (for example
@@ -583,12 +596,14 @@ that `execute`, `resume`, or `answer --resume` saved before a late signal, or an
 
 `check-resume` incompatibility uses exit 3 with the full comparison in `error.details`; a record
 this build cannot fully read adds the `record_schema` fields
-([record schema revision](storage.md#record-schema-revision)). Its compatible success retains
-`check`. `execute --resume --accept-code-change` (and `resume --accept-code-change`) first replays
-the accepted body against a disposable copy of the record. When that replay reaches a completed or
-settled-failed step whose identity changed, the command refuses with `run.incompatible` (exit 3)
-before writing anything: `error.details.divergent` is `[{stepId, components}]` for the first such
-step, and `error.details.next` holds one argv array,
+([record schema revision](storage.md#record-schema-revision)), and a saved input the current schema
+cannot restore adds `reason: "input_not_restorable"` and `canResupplyInput`. `check-resume` takes no
+`--input`: it checks a resume that omits it, so its advice names `execute --resume … --input`. Its
+compatible success retains `check`. `execute --resume --accept-code-change` (and
+`resume --accept-code-change`) first replays the accepted body against a disposable copy of the
+record. When that replay reaches a completed or settled-failed step whose identity changed, the
+command refuses with `run.incompatible` (exit 3) before writing anything: `error.details.divergent`
+is `[{stepId, components}]` for the first such step, and `error.details.next` holds one argv array,
 `LAUNCHER workflow execute FILE --fork-from RUN --reuse matching --invalidate STEP --run-id <NEW_RUN_ID> --state-dir DIR`,
 built behind the same launcher as `resumeCommand` with a placeholder for the new run ID. When the
 replay instead finishes without revisiting a completed step, settled map or completed or settled
@@ -600,8 +615,11 @@ version or cwd changed after an item completed (a `SettledMapChangedError`; a ma
 accepted), the refusal is the same except that `error.details.divergent` is
 `[{stepId, components, map: true}]` with the map ID as `stepId`, plus `legacy: true` and an empty
 `components` for a journal saved before per-component digests, and the fork command invalidates the
-map ID. `execute --dry-run --resume --accept-code-change` returns the same code, message and
-details. A missing run includes `details.runId` (the run that was not found, which is a
+map ID. The failure's top-level `next` has one entry with that argv, whose `why` says what diverged:
+the changed step with its components and status (completed or settled-failed), the changed map with
+its components, or the kind of skipped record with the first skipped ID and the count of the others.
+`execute --dry-run --resume --accept-code-change` returns the same code, message and details, with
+an empty `next`. A missing run includes `details.runId` (the run that was not found, which is a
 `--fork-from` source when that is what is missing), `details.stateDir`, sorted `details.available`
 (at most 20 IDs), `details.count`, and `details.candidates`: at most 10 other runs containers that
 hold the ID, as `{stateDir, cwd}` sorted by `stateDir`, or an empty array. The search covers every
@@ -878,10 +896,12 @@ placeholders. Text inspect and human failure messages print each entry as
 | `worktree.locked`                                     | `unlock --worktree-admin DIR`, with `--force-remote` for a foreign holder, from `error.details.next`                      |
 | `run.incompatible`, code or schema change only        | `resume … --accept-code-change` (unless the run completed), then a fork                                                   |
 | `run.incompatible`, other run-level changes           | a fork from the stored entrypoint; none when the workflow name changed or for a legacy checkpoint                         |
-| `run.incompatible`, divergent, skipped or map path    | the fork command from `error.details.next`                                                                                |
+| `run.incompatible`, divergent, skipped or map path    | the fork command from `error.details.next`; its `why` names what diverged                                                 |
 | `run.incompatible`, different requested FILE          | `resume` with the stored entrypoint, then a fork from the requested FILE                                                  |
 | `run.incompatible`, `entrypoint_missing`              | `execute <ENTRYPOINT> --fork-from RUN --run-id <NEW_RUN_ID> --state-dir DIR`                                              |
 | `run.incompatible`, `record_schema`                   | none: upgrade quiet-choir                                                                                                 |
+| `input_not_restorable` on a resume, either code       | `execute --resume --run-id RUN --state-dir DIR --input <INPUT_JSON>` if `canResupplyInput`, then a fork (exception below) |
+| `run.incompatible`, supplied input, `inputRequired`   | as for that change without `inputRequired`, with `--input <INPUT_JSON>` on each command                                   |
 | `run.not_found` with `details.candidates`             | `inspect RUN --state-dir CANDIDATE` for at most 5 candidates, RUN being `details.runId`                                   |
 | Failed summary                                        | as for `workflow.failed` with a saved failed run                                                                          |
 | Stale summary                                         | `resume RUN --state-dir DIR`                                                                                              |
@@ -890,14 +910,25 @@ placeholders. Text inspect and human failure messages print each entry as
 
 A fork is `execute ENTRYPOINT --fork-from RUN --run-id <NEW_RUN_ID> --state-dir DIR`; it records the
 directory it is launched from as the new run's cwd. Placeholders are `<ANSWER_JSON>` (serialized
-answer data), `<NAME>` in `--by human:<NAME>` (the name of the human who answered, asked first; a
-human question's entry carries the flag, others do not), `<NEW_RUN_ID>`, `<ENTRYPOINT>` (the
-workflow file's new path; a package run's `entrypoint_missing` entry has
-`<PACKAGE_DIR> --workflow NAME` instead, NAME being the recorded workflow, and `<PACKAGE_DIR>` the
-package's new directory) and `<LIMIT>` (a higher value for the stopping cap's flag, or `off`).
-`answer` refuses the unreplaced `human:<NAME>`, and the budget flags refuse an unreplaced `<LIMIT>`.
-A run without stored launch paths (an embedded run) gets no entries, since it cannot be resumed by
-ID.
+answer data), `<INPUT_JSON>` (the original workflow input to resume, or any input to fork), `<NAME>`
+in `--by human:<NAME>` (the name of the human who answered, asked first; a human question's entry
+carries the flag, others do not), `<NEW_RUN_ID>`, `<ENTRYPOINT>` (the workflow file's new path; a
+package run's `entrypoint_missing` entry has `<PACKAGE_DIR> --workflow NAME` instead, NAME being the
+recorded workflow, and `<PACKAGE_DIR>` the package's new directory) and `<LIMIT>` (a higher value
+for the stopping cap's flag, or `off`). `answer` refuses the unreplaced `human:<NAME>`, and the
+budget flags refuse an unreplaced `<LIMIT>`. A run without stored launch paths (an embedded run)
+gets no entries, since it cannot be resumed by ID.
+
+With `error.details.inputRequired`, every entry supplies the input: a fork ends with
+`--input <INPUT_JSON>`, and a resume is spelled `execute --resume`, because `resume` takes no
+`--input`. The resume carries `--accept-code-change` when code or schemas changed too, and is left
+out when they did and the run completed: `canResupplyInput` can then be true while `next` holds only
+the fork, and the message names the fork first. The fork command of a divergent accepted resume ends
+with `--input <INPUT_JSON>` too when the saved input cannot be restored. Entries chosen from the
+saved run alone (summaries, `workflow.failed`, an entrypoint that differs or is gone, tick's
+crash-loop command) do not say whether its input can be restored. If it cannot, a resume they name
+is refused without changes and its own `next` supplies the input, and a fork is refused without
+creating a run and its message names `--input`.
 
 A failed run's entries follow its saved `recoveryCause`, the same typed cause that chooses its
 `recoveryHint` ([ADR 0006](decisions/0006-code-change-recovery.md#cause-aware-next-entries-284)): a
@@ -1010,7 +1041,8 @@ cat input.json | node "$QC_CHECKOUT/bin/run.js" workflow execute workflow.ts --i
 
 File paths resolve against the shell's working directory. Unreadable files report
 `usage.input_file`; invalid JSON reports `usage.input_json` with the source and zero-based character
-offset. Omitting input retains `{}` for new runs and the saved/source input for resume/fork.
+offset. Omitting input retains `{}` for new runs and the saved/source input for resume/fork, which
+the current input schema must parse back unchanged.
 
 ## Embedding migration
 
@@ -1022,7 +1054,9 @@ failure. An unsuccessful failure save leaves the existing checkpoint-error behav
 not invent a saved run.
 
 `RunRefusedError` has a stable `run.*` code, run ID, plain details, and an optional underlying
-cause. `WorkflowInputError` has `usage.input_schema`, validation issues, and the validator cause.
+cause. `WorkflowInputError` has `usage.input_schema`, validation issues, and the validator cause;
+its message is the validator's, except for a fork whose inherited input no longer validates, where
+it lists the issues and says that no fork was created and to supply an input.
 `StepIdentityChangedError` names the `stepId`, changed `components` and terminal `status` of a
 replayed step whose identity changed. An embedded
 `runWorkflow({ resume: true, acceptCodeChange: true })` finds such a step on a disposable copy first
