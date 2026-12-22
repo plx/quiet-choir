@@ -9,9 +9,11 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   checkResume,
+  ConfigurationError,
   defineHarness,
   defineRoster,
   defineWorkflow,
+  ExecError,
   FileRunStore,
   FixtureHarness,
   listPending,
@@ -21,13 +23,18 @@ import {
   writeAnswer,
   z,
   type Harness,
+  type HarnessFixtures,
   type OwnedRunStore,
+  type ProcessRunner,
   type RunRecord,
   type RunStore,
   type WorkflowClock,
 } from '../src/index.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
+import { FixtureProcessRunner } from '../src/harnesses/fixture-exec.js';
+import { defineDecisionProvider, noul } from '../src/integrations/decision.js';
 import { rootCauseErrorKind } from '../src/workflow/loader/failure-kind.js';
+import { fixturesFromRun } from '../src/workflow/loader/fixtures.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
 import { runNextCommands } from '../src/workflow/loader/next-commands.js';
 import { rehearsalState } from '../src/workflow/loader/rehearsal.js';
@@ -144,6 +151,12 @@ const revisionNineteenReadDigest =
   '3ab6aab1a745e9812f9959ab091ddc77ad06df748ff5b9245da03990de25fa30';
 // digest(readRun(...)) of the installed revision-twenty fixture, computed on unmodified main a3a9d6b.
 const revisionTwentyReadDigest = '5bab275ae089d60b51d48e2dda40fce519589c8c94ab479ff51d10125dc6efa3';
+// digest(readRun(...)) of the installed revision-twenty-one fixture, computed on unmodified main a67092f.
+const revisionTwentyOneReadDigest =
+  '7d8106830f81216c8270d284f7f781dc9aaeb17f4bc8bebd2e2321e70e88db2d';
+// digest(fixturesFromRun(readRun(...))) of the same fixture, computed on the same unmodified main.
+const revisionTwentyOneExportDigest =
+  '7b6131c5503cec62ec0f150b471bcc5441ad760d8f89f87ea914e7e6b14336ef';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -2819,6 +2832,187 @@ describe('revision-twenty records (a launch before launch.package, #584)', () =>
       (raw['launch'] as Record<string, unknown>)['package'] = value;
     });
     await expect(readRun({ stateDir, runId })).rejects.toThrow();
+  });
+});
+
+describe('revision-twenty-one records (failed attempts before failureOrigin, #831)', () => {
+  const runId = 'revision-twenty-one';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/revision-twenty-one-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+
+  /** Another library's error class: only its name, and so its stack heading, is ConfigurationError. */
+  class SdkError extends Error {
+    public constructor(message: string) {
+      super(message);
+      this.name = 'ConfigurationError';
+      Error.captureStackTrace(this, SdkError);
+    }
+  }
+  const provider = (name: string, transport: () => () => Promise<never>) =>
+    defineDecisionProvider({
+      name,
+      revision: 1,
+      capabilities: { kinds: ['noul'], maxOptions: 2, levels: [2, 2], idempotencyKey: false },
+      defaultModel: 'fixture-1',
+      transport,
+    });
+  /** The answers of the generating run's `execRunner`, by the command's second argument. */
+  const results: Record<string, { code: number; stdout: string; stderr: string } | Error> = {
+    rejected: { code: 4, stdout: 'out', stderr: 'err' },
+    absorbed: { code: 2, stdout: '', stderr: 'nope' },
+    'no-json': { code: 1, stdout: '', stderr: 'dropped' },
+    malformed: { code: 0, stdout: 'not json', stderr: '' },
+    mismatch: { code: 0, stdout: '{"n":"x"}', stderr: '' },
+    spawn: Object.assign(new Error('spawn fixture-tool ENOENT'), {
+      code: 'ENOENT',
+      phase: 'spawn',
+    }),
+    // A runner's own error with the text of an exit failure.
+    lookalike: new ExecError('Command exited with 3.', 'process', {
+      code: 3,
+      signal: null,
+      stdout: 'custom',
+      stderr: '',
+      truncated: false,
+      durationMs: 0,
+    }),
+  };
+  const ran: string[] = [];
+  const execRunner: ProcessRunner = {
+    run: ({ command }) => {
+      const name = Array.isArray(command) ? String(command[1]) : '';
+      ran.push(name);
+      const result = results[name];
+      if (result === undefined) throw new Error(`unknown fixture command ${name}`);
+      return result instanceof Error
+        ? Promise.reject(result)
+        : Promise.resolve({ ...result, signal: null, truncated: false, durationMs: 0 });
+    },
+  };
+  beforeEach(() => {
+    ran.length = 0;
+  });
+  // The generating run's definition: every identity is versioned or callback-free, so a test
+  // transformer cannot change it.
+  const failingSteps = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.record(z.string(), z.string()),
+    decisions: [
+      provider('broken', () => {
+        throw new Error('missing token');
+      }),
+      provider('sdk', () => () => Promise.reject(new SdkError('socket closed'))),
+      provider('plain', () => () => Promise.reject(new Error('socket hang up'))),
+    ],
+    async run(ctx) {
+      await ctx.now('prepare');
+      const absorbed = (call: Promise<unknown>) =>
+        call.then(
+          () => 'ok',
+          (error: unknown) => (error instanceof ConfigurationError ? 'configuration' : 'ordinary'),
+        );
+      const settled = async (call: Promise<{ ok: boolean; error?: { kind: string } }>) => {
+        const result = await call;
+        return result.error?.kind ?? 'ok';
+      };
+      const ask = { state: null, questions: { go: noul({ instructions: 'Go?' }) } };
+      const again = { retry: { maxAttempts: 2, delayMs: 0 } };
+      const json = { schema: z.object({ n: z.number() }), onError: 'return' } as const;
+      return {
+        refused: await absorbed(
+          ctx.decide('refused', { ...ask, ...again, provider: 'broken', onError: 'return' }),
+        ),
+        sdk: await absorbed(ctx.decide('sdk', { ...ask, provider: 'sdk' })),
+        plain: await settled(ctx.decide('plain', { ...ask, provider: 'plain', onError: 'return' })),
+        rejected: await settled(
+          ctx.exec('rejected', ['fixture-tool', 'rejected'], { ...again, onError: 'return' }),
+        ),
+        absorbed: await absorbed(ctx.exec('absorbed', ['fixture-tool', 'absorbed'])),
+        noJson: await settled(
+          ctx.exec.json('no-json', ['fixture-tool', 'no-json'], { ...json, okExitCodes: [0, 1] }),
+        ),
+        malformed: await settled(ctx.exec.json('malformed', ['fixture-tool', 'malformed'], json)),
+        mismatch: await settled(ctx.exec.json('mismatch', ['fixture-tool', 'mismatch'], json)),
+        spawn: await settled(ctx.exec('spawn', ['fixture-tool', 'spawn'], { onError: 'return' })),
+        lookalike: await absorbed(ctx.exec('lookalike', ['fixture-tool', 'lookalike'])),
+      };
+    },
+  });
+  const output = {
+    refused: 'configuration',
+    sdk: 'ordinary',
+    plain: 'unknown',
+    rejected: 'process',
+    absorbed: 'ordinary',
+    noJson: 'process',
+    malformed: 'schema',
+    mismatch: 'schema',
+    spawn: 'process',
+    lookalike: 'ordinary',
+  };
+  const attemptsOf = (record: RunRecord, id: string) => record.steps[id]?.attemptHistory ?? [];
+  const exportedSteps = (fixtures: HarnessFixtures) => ({
+    exec: fixtures.exec?.map((rule) => rule.step),
+    decisions: Object.keys(fixtures.decisions ?? {}),
+  });
+
+  it('read exactly as on main, with no failureOrigin on any attempt', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(21);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(revisionTwentyOneReadDigest);
+    expect(record.output).toEqual(output);
+    for (const id of Object.keys(record.steps))
+      for (const attempt of attemptsOf(record, id))
+        expect(attempt).not.toHaveProperty('failureOrigin');
+  });
+
+  it('export exactly as on main, by message and stack heading, lookalikes included', async () => {
+    await install();
+    const exported = fixturesFromRun(await readRun({ stateDir, runId }));
+    expect(digest(exported)).toBe(revisionTwentyOneExportDigest);
+    expect(exportedSteps(exported)).toEqual({
+      // `lookalike` is taken for an exit failure.
+      exec: ['rejected', 'absorbed', 'no-json', 'malformed', 'mismatch', 'lookalike'],
+      // `sdk` is taken for a configuration failure like `refused`, and so left out.
+      decisions: ['plain'],
+    });
+  });
+
+  it('replay from that export takes the branches of the old run', async () => {
+    await install();
+    const exported = fixturesFromRun(await readRun({ stateDir, runId }));
+    // Export describes no spawn failure (#507), so its rule is written by hand.
+    const fixtures: HarnessFixtures = {
+      ...exported,
+      exec: [
+        ...(exported.exec ?? []),
+        { step: 'spawn', error: 'spawn fixture-tool ENOENT', kind: 'process' },
+      ],
+    };
+    const harness = new FixtureHarness(fixtures);
+    const replay = await runWorkflow(failingSteps, {
+      ...options,
+      stateDir,
+      runId: 'replay',
+      input: null,
+      harness,
+      decisionFixture: (request) => harness.decide(request),
+      execRunner: new FixtureProcessRunner(fixtures, execRunner),
+    });
+    expect(ran).toEqual([]);
+    // The old record cannot tell the SDK's error from quiet-choir's, so its replay is unmatched.
+    expect(replay.output).toEqual({ ...output, sdk: 'configuration' });
   });
 });
 

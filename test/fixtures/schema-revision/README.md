@@ -583,6 +583,35 @@ paths are scrubbed to `/fixture/...` and the file was formatted with Prettier; i
 in `test/record-schema-revision.test.ts` was computed on the same unmodified main from this file. No
 harness was invoked.
 
+`revision-twenty-one-checkpoint.json` was generated the same way at origin/main `a67092f`, before
+failure origins (#831) added the optional nested `failureOrigin` to attempt history entries in
+revision 22. Its run ID is `revision-twenty-one`, and it is the one fixture whose run completed,
+because fixture export needs a completed run. It ran the definition that the `revision-twenty-one`
+tests in `test/record-schema-revision.test.ts` still run (`failingSteps` there), once, with an
+`execRunner` that answers from a table, so no process was spawned and no decision provider was
+contacted.
+
+It carries `schemaRevision: 21`, the completed `ctx.now` effect `prepare` and ten failed or settled
+steps, none with a `failureOrigin`. Together they reach each text rule that export applies to such a
+record, by message or by the class name heading the recorded stack:
+
+- `refused` (absorbed): a decision whose transport factory threw, so a `ConfigurationError`.
+- `sdk` (absorbed): a decision whose transport rejected with another library's error class, also
+  named `ConfigurationError`, so its stack starts with the same text.
+- `plain` (settled): a decision whose transport rejected with an ordinary `Error`.
+- `rejected` (settled after two attempts) and `absorbed`: exit codes 4 and 2 outside `okExitCodes`.
+- `no-json` (settled): an accepted exit code 1 without JSON on stdout.
+- `malformed` and `mismatch` (settled): exit 0 with stdout that is not JSON, or does not match the
+  schema.
+- `spawn` (settled): a runner that rejected with a spawn error.
+- `lookalike` (absorbed): a runner that rejected with its own `ExecError`, whose message has the
+  text of an exit failure.
+
+The journal was empty, so only `run.json` is checked in. Stack paths are scrubbed to `/fixture/...`
+and the file was formatted with Prettier; nothing else was edited. Its read-view digest and the
+fixture file it exports, both pinned in `test/record-schema-revision.test.ts`, were computed on the
+same unmodified main from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.
