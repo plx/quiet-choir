@@ -108,8 +108,9 @@ same run after delivery.
 - Await durable operations and keep orchestration deterministic. Put nondeterminism and effects in
   `ctx.step`; do not nest durable calls inside its callback. Use stable, unique IDs and scopes.
 - Resume with the same run ID, launch directory, state directory, name, version, and input. Omit
-  `--input` to reuse saved input. Source/schema edits need explicit acceptance or a fork; native
-  session IDs cannot resume the workflow.
+  `--input` to reuse saved input; if the schema cannot restore it, supply the original again with
+  `execute --resume`. Source/schema edits need explicit acceptance or a fork; native session IDs
+  cannot resume the workflow.
 - Rehearse agent work with `--dry-run --json`. Commands are synthesized unless the fixture file has
   exec rules (`workflow fixtures RUN` exports them from a real run); files/local callbacks/imports
   still run unless a step is explicitly stubbed. Fresh isolated agent calls are synthesized (marked

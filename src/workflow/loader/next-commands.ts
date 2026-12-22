@@ -1,6 +1,7 @@
 import {
   answerArgv,
   formatArgv,
+  inputFlag,
   launchPolicyFlags,
   workflowArgv,
   type CommandLauncher,
@@ -302,6 +303,58 @@ export interface FailureNextContext {
   readonly rehearsal: boolean;
 }
 
+/**
+ * Follow-ups for a run whose saved input the current schema cannot restore (`details.inputRequired`),
+ * whether the refused command left the input out or supplied one: resume with the original input when
+ * no other gate would refuse it (`canResupplyInput` for an omitted input, `canAcceptCodeChange` for a
+ * supplied one that matched), then a fork with an explicit input. A command that left the input out
+ * would be refused again. `resume` and `check-resume` take no `--input`, so both use `execute`. A
+ * completed run whose code also changed gets only the fork, as for a code change alone.
+ */
+function inputRequiredNext(
+  context: FailureNextContext,
+  details: Record<string, JsonValue>,
+  run: RunRecord,
+  entrypoint: string,
+  stateDir: string,
+): NextCommand[] {
+  const { launcher } = context;
+  const accept = strings(details['changed'])?.some((component) => component !== 'input') ?? false;
+  const resumable = details['canResupplyInput'] === true || details['canAcceptCodeChange'] === true;
+  return [
+    ...(resumable && !(accept && run.status === 'completed')
+      ? [
+          {
+            why: `The saved input cannot be restored under the current input schema; substitute <INPUT_JSON> with the original input to resume${accept ? ' and accept the code or schema change' : ''}. It is refused without changes unless it still parses to the saved value.`,
+            argv: workflowArgv(
+              launcher,
+              'execute',
+              '--resume',
+              '--run-id',
+              run.id,
+              '--state-dir',
+              stateDir,
+              ...(accept ? ['--accept-code-change'] : []),
+              ...inputFlag,
+              ...launchPolicyFlags(run.launch),
+            ),
+          },
+        ]
+      : []),
+    ...(canFork(run)
+      ? [
+          {
+            why: 'Fork a new run under the current code with an explicit <INPUT_JSON>, reusing matching completed steps.',
+            argv: [
+              ...fork(launcher, launchSource(run, entrypoint), run.id, stateDir),
+              ...inputFlag,
+            ],
+          },
+        ]
+      : []),
+  ];
+}
+
 function incompatibleNext(
   context: FailureNextContext,
   details: Record<string, JsonValue>,
@@ -370,6 +423,8 @@ function incompatibleNext(
   const changed = strings(details['changed']);
   const entrypoint = run?.launch?.entrypoint;
   if (!run || !changed || entrypoint === undefined || changed.includes('name')) return [];
+  if (details['inputRequired'] === true)
+    return inputRequiredNext(context, details, run, entrypoint, stateDir);
   const forkEntry = {
     why: 'Fork a new run under the current code, reusing matching completed steps.',
     argv: fork(launcher, launchSource(run, entrypoint), runId, stateDir),
@@ -448,6 +503,11 @@ export function failureNextCommands(context: FailureNextContext): NextCommand[] 
         : [];
     case 'run.incompatible':
       return details ? incompatibleNext(context, details, runId, stateDir) : [];
+    // A supplied input that differs from the saved one has no remedy to print; an omitted one does.
+    case 'run.input_changed':
+      return details?.['reason'] === 'input_not_restorable'
+        ? incompatibleNext(context, details, runId, stateDir)
+        : [];
     case 'run.locked':
     case 'run.unreadable':
       return detailsNext(details);

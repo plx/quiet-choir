@@ -59,6 +59,20 @@ const fork = (from: string) => [
   '--state-dir',
   stateDir,
 ];
+/** Only `execute` can resupply input: `resume` and `check-resume` take no `--input`. */
+const resumeInput = (...flags: string[]) => [
+  ...prefix,
+  'execute',
+  '--resume',
+  '--run-id',
+  'r1',
+  '--state-dir',
+  stateDir,
+  ...flags,
+  '--input',
+  '<INPUT_JSON>',
+];
+const forkInput = [...fork(entrypoint), '--input', '<INPUT_JSON>'];
 const grantResume = (profile: string, ...flags: string[]) => [
   ...prefix,
   'execute',
@@ -191,6 +205,24 @@ const compatibility = (changed: string[], canAcceptCodeChange: boolean): JsonVal
   unchanged: [],
   canAcceptCodeChange,
 });
+/** The compatibility report of an omitted input that the current schema cannot restore. */
+const unrestored = (changed: string[], canResupplyInput = true): JsonValue => ({
+  compatible: false,
+  changed,
+  unchanged: [],
+  canAcceptCodeChange: false,
+  reason: 'input_not_restorable',
+  canResupplyInput,
+  inputRequired: true,
+});
+/** The report of a supplied input, for a run whose saved input the current schema cannot restore. */
+const supplied = (changed: string[], canAcceptCodeChange: boolean): JsonValue => ({
+  compatible: false,
+  changed,
+  unchanged: [],
+  canAcceptCodeChange,
+  inputRequired: true,
+});
 
 describe('failureNextCommands', () => {
   it.each<[string, Partial<FailureNextContext>, readonly (readonly string[])[]]>([
@@ -318,6 +350,116 @@ describe('failureNextCommands', () => {
     ],
     ['run.incompatible without details', { code: 'run.incompatible' }, []],
     [
+      'run.input_changed for a supplied input that differs',
+      { code: 'run.input_changed', details: compatibility(['input'], false) },
+      [],
+    ],
+    [
+      'run.input_changed for a saved input that cannot be restored',
+      { code: 'run.input_changed', details: unrestored(['input']) },
+      [resumeInput(), forkInput],
+    ],
+    [
+      'run.incompatible from check-resume for a saved input that cannot be restored',
+      { code: 'run.incompatible', details: unrestored(['input']) },
+      [resumeInput(), forkInput],
+    ],
+    [
+      'an unrestorable input keeps the launch policy its resume would need',
+      {
+        code: 'run.input_changed',
+        details: unrestored(['input']),
+        run: run({
+          launch: {
+            entrypoint,
+            tsconfig: null,
+            policy: { harness: { kind: 'cli' }, waitMode: 'block' },
+          },
+        }),
+      },
+      [[...resumeInput(), '--wait-mode', 'block'], forkInput],
+    ],
+    [
+      'an unrestorable input beside a code change',
+      { code: 'run.incompatible', details: unrestored(['code', 'input schema', 'input']) },
+      [resumeInput('--accept-code-change'), forkInput],
+    ],
+    [
+      'an unrestorable input beside a code change of a completed run',
+      {
+        code: 'run.incompatible',
+        details: unrestored(['code', 'input']),
+        run: run({ status: 'completed' }),
+      },
+      [forkInput],
+    ],
+    [
+      'an unrestorable input of a completed run whose code is unchanged',
+      {
+        code: 'run.input_changed',
+        details: unrestored(['input']),
+        run: run({ status: 'completed' }),
+      },
+      [resumeInput(), forkInput],
+    ],
+    [
+      'an unrestorable input beside a cwd change, which no resume passes',
+      { code: 'run.incompatible', details: unrestored(['cwd', 'input'], false) },
+      [forkInput],
+    ],
+    [
+      'an unrestorable input of a format-1 run (fork refuses legacy checkpoints)',
+      {
+        code: 'run.input_changed',
+        details: unrestored(['input']),
+        run: run({ formatVersion: 1 }),
+      },
+      [resumeInput()],
+    ],
+    [
+      'an unrestorable input beside a workflow name change',
+      { code: 'run.incompatible', details: unrestored(['name', 'input'], false) },
+      [],
+    ],
+    [
+      'an unrestorable input of an embedded run',
+      {
+        code: 'run.input_changed',
+        details: unrestored(['input']),
+        run: run({ launch: undefined }),
+      },
+      [],
+    ],
+    [
+      'a supplied original input beside a code change, when the saved one cannot be restored',
+      { code: 'run.incompatible', details: supplied(['code', 'input schema'], true) },
+      [resumeInput('--accept-code-change'), forkInput],
+    ],
+    [
+      'a supplied original input beside a code change of a completed run',
+      {
+        code: 'run.incompatible',
+        details: supplied(['code'], true),
+        run: run({ status: 'completed' }),
+      },
+      [forkInput],
+    ],
+    [
+      'a supplied input that differs beside a code change, when the saved one cannot be restored',
+      { code: 'run.incompatible', details: supplied(['code', 'input'], false) },
+      [forkInput],
+    ],
+    [
+      'only a supplied input that differs, when the saved one cannot be restored',
+      { code: 'run.input_changed', details: supplied(['input'], false) },
+      [],
+    ],
+    [
+      'an unrestorable input in a rehearsal',
+      { code: 'run.input_changed', details: unrestored(['input']), rehearsal: true },
+      [],
+    ],
+    [
       'run.not_found with candidates (at most five)',
       {
         code: 'run.not_found',
@@ -374,6 +516,31 @@ describe('failureNextCommands', () => {
     expect(refusal.message).toContain(formatArgv(expected));
     expect(next.argv).toEqual(expected);
     expect(failure({ code: 'run.incompatible', details: refusal.details })).toEqual([expected]);
+  });
+
+  it('adds an input to a divergence fork command only when the saved one cannot be restored', () => {
+    const change = new StepIdentityChangedError('changed', {
+      stepId: 'review',
+      components: ['callback'],
+      status: 'completed',
+    });
+    const target = { runId: 'r1', stateDir, entrypoint };
+    const plain = forkCommand(change, { ...target, inputRequired: false }, launcher);
+    expect(plain).toEqual(forkCommand(change, target, launcher));
+    const { next: without } = divergenceRefusal(change, target, launcher);
+    expect(without.why).not.toContain('<INPUT_JSON>');
+    const { error: refusal, next } = divergenceRefusal(
+      change,
+      { ...target, inputRequired: true },
+      launcher,
+    );
+    const expected = [...plain, '--input', '<INPUT_JSON>'];
+    expect(refusal.message).toContain(formatArgv(expected));
+    expect(failure({ code: 'run.incompatible', details: refusal.details })).toEqual([expected]);
+    expect(next).toEqual({
+      why: `${without.why} Substitute <INPUT_JSON> with its input, because the current input schema cannot restore the saved one.`,
+      argv: expected,
+    });
   });
 
   it('carries a skip refusal fork command naming the first skipped ID, built with the same launcher', () => {
@@ -1143,6 +1310,16 @@ describe('package runs (#584)', () => {
         run: packageRun(),
       }),
     ).toEqual([resume('--accept-code-change'), packageFork(root, 'other')]);
+  });
+
+  it('forks a package run with an explicit input when its saved input cannot be restored', () => {
+    expect(
+      failure({
+        code: 'run.input_changed',
+        details: unrestored(['input']),
+        run: packageRun(),
+      }),
+    ).toEqual([resumeInput(), [...packageFork(root, 'other'), '--input', '<INPUT_JSON>']]);
   });
 
   it('keeps the resume entry and forks a requested package with its workflow', () => {
