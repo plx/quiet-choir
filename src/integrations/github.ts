@@ -17,12 +17,12 @@
 import { createHash } from 'node:crypto';
 import {
   ExecError,
-  type CommandPollOptions,
   type ExecOptions,
   type JsonValue,
   type PollContext,
   type PollInterval,
   type PollOptions,
+  type PollTimeBound,
   type RetryPolicy,
   type WorkflowContext,
 } from '../index.js';
@@ -96,8 +96,8 @@ import {
   type ReviewerBot,
   type WaitChecksResult,
   type WaitChecksTerminal,
+  type WaitPrPoll,
   type WaitPrResult,
-  type WaitPrTerminal,
   type WaitReviewResult,
   type WaitReviewTerminal,
 } from './github-wait-model.js';
@@ -578,22 +578,11 @@ export interface GithubCodeScanningReads {
 }
 
 /**
- * A wait's time bound: exactly one of a relative `timeoutMs`, pinned when the wait first opens, or
- * an absolute `deadline` from input or recorded data. At the bound the wait returns `timeout`.
+ * A wait's time bound, the {@link PollTimeBound} of the one `ctx.poll` behind it: exactly one of a
+ * relative `timeoutMs` in milliseconds, pinned when the wait first opens, or an absolute `deadline`
+ * in Unix epoch milliseconds, from input or recorded data. At the bound the wait returns `timeout`.
  */
-export type GithubWaitBound =
-  | {
-      /** Relative bound in milliseconds, pinned on first open. */
-      readonly timeoutMs: number;
-      /** Mutually exclusive with `timeoutMs`. */
-      readonly deadline?: never;
-    }
-  | {
-      /** Absolute Unix epoch milliseconds. */
-      readonly deadline: number;
-      /** Mutually exclusive with `deadline`. */
-      readonly timeoutMs?: never;
-    };
+export type GithubWaitBound = PollTimeBound;
 
 /** Execution policy of a wait; none of it enters the wait's identity. */
 export interface GithubWaitPolicy {
@@ -1123,7 +1112,7 @@ function githubWaits(
       if (until !== 'merged' && until !== 'closed')
         throw new Error('waitPr until must be merged or closed.');
       const spec = prStateRead(repo, pr);
-      const source: CommandPollOptions<WaitPrTerminal> & InternalPollIdentity = {
+      const source: WaitPrPoll & InternalPollIdentity = {
         input: { repo: repoKey(repo), pr, sha, until },
         schema: waitPrValueSchema,
         every: options.every ?? CHECKS_EVERY,
@@ -1133,10 +1122,7 @@ function githubWaits(
         command: spec.argv,
         output: spec.schema,
         done: (raw) => {
-          const decision = decidePr(spec.map(raw as Parameters<typeof spec.map>[0]), {
-            sha,
-            until,
-          });
+          const decision = decidePr(spec.map(raw), { sha, until });
           return decision.done ? decision : { done: false, note: decision.note };
         },
       };

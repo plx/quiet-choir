@@ -39,14 +39,16 @@ interface ConsumedEntry {
 }
 
 /**
- * Compile a consumer that references every runtime export of each entry with a `NotAny` check,
- * against `packages` linked into its node_modules, and return the diagnostics. `--skipLibCheck
- * false` also checks every declaration file in the program, which covers type-only re-exports.
+ * Compile a consumer that references every runtime export of each entry with a `NotAny` check, then
+ * holds the `usage` lines, against `packages` linked into its node_modules, and return the
+ * diagnostics. `--skipLibCheck false` also checks every declaration file in the program, which
+ * covers type-only re-exports.
  */
 async function consumerDiagnostics(
   directory: string,
   packages: Readonly<Record<string, string>>,
   entries: readonly ConsumedEntry[],
+  usage: readonly string[] = [],
 ): Promise<string[]> {
   await mkdir(join(directory, 'node_modules'), { recursive: true });
   for (const [name, target] of Object.entries(packages))
@@ -66,6 +68,7 @@ async function consumerDiagnostics(
           `export const k${String(index)}_${name}: NotAny<typeof m${String(index)}.${name}> = true;`,
       ),
     ]),
+    ...usage,
   ].join('\n');
   await writeFile(join(directory, 'consumer.ts'), `${source}\n`);
   return compiler(directory, [
@@ -100,6 +103,13 @@ function emitDeclarations(cwd: string, project: string, outDir: string): Promise
   ]);
 }
 
+/** Emit the package's declarations, as a release publishes them, into `pkg`. */
+async function publishDeclarations(pkg: string): Promise<void> {
+  expect(await emitDeclarations(root, 'tsconfig.build.json', join(pkg, 'dist'))).toEqual([]);
+  await copyFile(join(root, 'package.json'), join(pkg, 'package.json'));
+  await symlink(join(root, 'node_modules'), join(pkg, 'node_modules'), 'dir');
+}
+
 describe('published declarations', () => {
   // 0.8 s alone and 0.9 s in a full coverage run (one native tsc emit and one compile), but a loaded
   // CI runner has taken over the 5 s default, so it gets a generous explicit bound.
@@ -107,9 +117,7 @@ describe('published declarations', () => {
     const temp = await mkdtemp(join(tmpdir(), 'qc-public-types-'));
     try {
       const pkg = join(temp, 'pkg');
-      expect(await emitDeclarations(root, 'tsconfig.build.json', join(pkg, 'dist'))).toEqual([]);
-      await copyFile(join(root, 'package.json'), join(pkg, 'package.json'));
-      await symlink(join(root, 'node_modules'), join(pkg, 'node_modules'), 'dir');
+      await publishDeclarations(pkg);
       const entries = [
         { specifier: 'quiet-choir', names: Object.keys(await import('../src/index.js')) },
         {
@@ -186,6 +194,54 @@ describe('published declarations', () => {
       );
       expect(
         await consumerDiagnostics(join(temp, 'consumer'), { 'quiet-choir': pkg }, entries),
+      ).toEqual([]);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  // measured: 3.0 s alone, 3.7 s in a coverage run of three files, on 4 cores (one native tsc emit
+  // and one compile, as above), so it takes the same bound.
+  it('bound a GitHub wait by timeoutMs or deadline, never neither or both', async () => {
+    const temp = await mkdtemp(join(tmpdir(), 'qc-public-types-bound-'));
+    try {
+      const pkg = join(temp, 'pkg');
+      await publishDeclarations(pkg);
+      // The options of each wait without a bound.
+      const waits = {
+        waitChecks: '{ pr: 7, sha }',
+        waitPr: "{ pr: 7, sha, until: 'merged' as const }",
+        waitReview: '{ pr: 7, sha, since: 0, reviewers: [codexReviewer()] }',
+      };
+      const usage = [
+        "import type { PollTimeBound } from 'quiet-choir';",
+        "import { codexReviewer, type GithubClient, type GithubWaitBound } from 'quiet-choir/github';",
+        'declare const gh: GithubClient;',
+        'declare const sha: string;',
+        'type Same<A, B> =',
+        '  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;',
+        'export const alias: Same<GithubWaitBound, PollTimeBound> = true;',
+        'export const relative: GithubWaitBound = { timeoutMs: 1 };',
+        'export const absolute: GithubWaitBound = { deadline: 1 };',
+        '// @ts-expect-error -- neither bound.',
+        'export const neither: GithubWaitBound = {};',
+        '// @ts-expect-error -- both bounds.',
+        'export const both: GithubWaitBound = { timeoutMs: 1, deadline: 1 };',
+        'export async function bounds(bound: GithubWaitBound): Promise<void> {',
+        ...Object.entries(waits).flatMap(([wait, options]) => [
+          `  const ${wait} = ${options};`,
+          `  await gh.${wait}('relative', { ...${wait}, timeoutMs: 1 });`,
+          `  await gh.${wait}('absolute', { ...${wait}, deadline: 1 });`,
+          `  await gh.${wait}('either', { ...${wait}, ...bound });`,
+          '  // @ts-expect-error -- neither bound.',
+          `  await gh.${wait}('neither', ${wait});`,
+          '  // @ts-expect-error -- both bounds.',
+          `  await gh.${wait}('both', { ...${wait}, timeoutMs: 1, deadline: 1 });`,
+        ]),
+        '}',
+      ];
+      expect(
+        await consumerDiagnostics(join(temp, 'consumer'), { 'quiet-choir': pkg }, [], usage),
       ).toEqual([]);
     } finally {
       await rm(temp, { recursive: true, force: true });

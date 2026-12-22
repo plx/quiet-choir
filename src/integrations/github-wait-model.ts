@@ -5,13 +5,14 @@
  * and terminal value. No I/O, clock or process access; an ESLint block enforces it. The observers
  * in `github.ts` read GitHub, pass the wall-clock time in as `now`, and call these functions.
  */
-import { ExecError, z, type JsonValue } from '../index.js';
+import { ExecError, z, type CommandPollOptions, type JsonValue } from '../index.js';
 import type {
   GithubChecks,
   GithubCodeScanning,
   GithubPullRequestHead,
   GithubPullRequestState,
   GithubReviewThread,
+  RawPullRequestStateResponse,
 } from './github-model.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -473,6 +474,11 @@ export type WaitChecksTerminal = WaitChecksResult & {
 export type WaitPrTerminal = WaitPrResult & {
   readonly status: Exclude<WaitPrResult['status'], 'timeout'>;
 };
+/**
+ * The pull request poll. Naming the state read's response ties the command's `output` schema to the
+ * mapper `done` calls: a schema or a mapper of another read does not compile. @internal
+ */
+export type WaitPrPoll = CommandPollOptions<WaitPrTerminal, RawPullRequestStateResponse>;
 /** Terminal value of the review poll. @internal */
 export type WaitReviewTerminal = WaitReviewResult & {
   readonly status: Exclude<WaitReviewResult['status'], 'timeout'>;
