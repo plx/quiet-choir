@@ -27,6 +27,7 @@ const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const sourceRoot = join(projectRoot, 'src') + '/';
 const modelFile = join(projectRoot, 'src/workflow/runtime/model.ts');
 const waitModelFile = join(projectRoot, 'src/workflow/runtime/wait-model.ts');
+const perCallKeysFile = join(projectRoot, 'src/workflow/runtime/per-call-keys.ts');
 const forbiddenModules = new Map([
   [join(projectRoot, 'src/workflow/runtime/store.ts'), 'store.ts'],
   [join(projectRoot, 'src/workflow/runtime/record.ts'), 'record.ts'],
@@ -159,7 +160,7 @@ afterEach(async () => {
 describe('Node-free authoring model', () => {
   it('keeps the authoring model closure free of store, record and Node imports', () => {
     const { files, violations } = walkNodeFreeClosure(modelFile);
-    expect(files).toContain(waitModelFile);
+    expect(files).toEqual(expect.arrayContaining([waitModelFile, perCallKeysFile]));
     expect(violations, formatViolations(violations)).toEqual([]);
   });
 

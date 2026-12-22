@@ -138,25 +138,46 @@ describe('defineRoster', () => {
     ).not.toThrow();
   });
 
-  it.for([
-    'prompt',
-    'schema',
-    'cwd',
-    'worktree',
-    'onError',
-    'retry',
-    'images',
-    'profile',
-    'extends',
-    'access',
-    'claude',
-    'codex',
-    'harnesses',
-    'addDirRoots',
-  ])('refuses the %s key', (key) => {
+  const perCall = 'it is a per-call option';
+  const crossHarness =
+    'entries have no cross-harness blocks; the harness field selects the options';
+  const refusals = [
+    // The per-call-only keys, spelled out here so that a change to the runtime's list fails.
+    ['prompt', perCall],
+    ['schema', perCall],
+    ['cwd', perCall],
+    ['worktree', perCall],
+    ['onError', perCall],
+    ['retry', perCall],
+    ['images', perCall],
+    // The restrictions only a roster entry has.
+    ['profile', 'an entry is itself the role'],
+    ['extends', 'entries have no inheritance; spread a shared entry instead'],
+    ['access', 'access is derived from the entry'],
+    ['claude', crossHarness],
+    ['codex', crossHarness],
+    ['harnesses', crossHarness],
+    ['addDirRoots', 'rooted call-site directories were removed; list addDirs on the entry'],
+  ] as const;
+
+  it.for(refusals)('refuses the %s key: %s', ([key, reason]) => {
+    const refusal = new Error(`Roster entry Entry cannot set ${key}: ${reason}.`);
     expect(() => defineRoster({ Entry: { harness: 'claude', [key]: 'x' } } as never)).toThrow(
-      `Roster entry Entry cannot set ${key}:`,
+      refusal,
     );
+    // With every forbidden key present, the entry's own order picks the one named.
+    const rest = refusals.filter(([other]) => other !== key).map(([other]) => [other, 'x']);
+    const entry = { harness: 'claude', [key]: 'x', ...(Object.fromEntries(rest) as object) };
+    expect(() => defineRoster({ Entry: entry } as never)).toThrow(refusal);
+  });
+
+  it('accepts the both-sides keys as entry defaults', () => {
+    const limits = { addDirs: ['docs'], timeoutMs: 1, idleTimeoutMs: 2 };
+    const defined = defineRoster({ Entry: { harness: 'claude', ...limits } });
+    expect(defined.Entry).toEqual({ harness: 'claude', ...limits });
+    expect(compileRoster({ roster: defined }).profiles).toEqual({
+      Entry: { timeoutMs: 1, idleTimeoutMs: 2, claude: { addDirs: ['docs'] } },
+    });
   });
 
   it('refuses addDirRoots as removed, pointing at addDirs on the entry', () => {

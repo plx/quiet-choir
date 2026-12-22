@@ -25,6 +25,8 @@ const prompt = 'review the diff';
 const Review = z.object({ verdict: z.string() });
 const base = { version: '1', input: z.null(), output: z.unknown() } as const;
 const reply = { text: '{"verdict":"ok"}', sessionId: null };
+/** The per-call-only keys, spelled out here so that a change to the runtime's list fails. */
+const perCallOnly = ['prompt', 'schema', 'cwd', 'worktree', 'onError', 'retry', 'images'] as const;
 const third = defineHarness({
   name: 'third',
   revision: 1,
@@ -304,7 +306,7 @@ it('refuses per-call-only keys at bind, fixed keys at a re-bind and unbound keys
   const fake = capture();
   const errors: unknown[] = [];
   const definition = workflow('guards', async (ctx) => {
-    for (const key of ['prompt', 'cwd', 'onError', 'schema', 'worktree', 'retry', 'images']) {
+    for (const key of perCallOnly) {
       try {
         ctx.claude.bind(untyped({ [key]: key === 'schema' ? Review : 'x' }));
       } catch (error) {
@@ -346,13 +348,16 @@ it('refuses per-call-only keys at bind, fixed keys at a re-bind and unbound keys
     return agent.value('fine', untyped({ prompt, model: undefined }));
   });
   await runs.run(definition, { stateDir, runId: 'guards', input: null, harness: fake.harness });
-  expect(errors).toHaveLength(7);
   for (const error of errors) expect(error).toBeInstanceOf(TypeError);
-  expect((errors[0] as Error).message).toBe(
+  expect(errors.map((error) => (error as Error).message)).toEqual([
     'bind cannot set prompt; it is a per-call option (ADR 0063).',
-  );
-  expect((errors[1] as Error).message).toContain('cwd');
-  expect((errors[2] as Error).message).toContain('onError');
+    'bind cannot set schema; it is a per-call option (ADR 0063).',
+    'bind cannot set cwd; it is a per-call option (ADR 0063).',
+    'bind cannot set worktree; it is a per-call option (ADR 0063).',
+    'bind cannot set onError; it is a per-call option (ADR 0063).',
+    'bind cannot set retry; it is a per-call option (ADR 0063).',
+    'bind cannot set images; it is a per-call option (ADR 0063).',
+  ]);
   expect(fake.requests.map((request) => request.stepId)).toEqual(['fine']);
   expect(Object.keys((await readRun({ stateDir, runId: 'guards' })).steps)).toEqual(['fine']);
 });
@@ -650,6 +655,30 @@ type StubAgent = Record<
   'value' | 'text' | 'object',
   (id: string, options: unknown) => Promise<unknown>
 > & { readonly bind: (options: unknown) => StubAgent };
+
+it('takes per-call-only keys on a call alone and the both-sides keys on bind, re-bind and call', async () => {
+  const { calls, client } = stubClient();
+  const bind = (options: unknown) =>
+    bindAgent(client as never, options as never) as unknown as StubAgent;
+  const perCall = Object.fromEntries(perCallOnly.map((key) => [key, `call ${key}`]));
+
+  const agent = bind({ model: 'opus', addDirs: ['bound'], timeoutMs: 1, idleTimeoutMs: 1 });
+  await agent.value('call', { ...perCall, addDirs: ['call'], timeoutMs: 2, idleTimeoutMs: 2 });
+  const again = agent.bind({ addDirs: ['again'], timeoutMs: 3, idleTimeoutMs: 3 });
+  await again.value('defaults', { prompt });
+  expect(calls.map(({ options }) => options)).toEqual([
+    { model: 'opus', ...perCall, addDirs: ['bound', 'call'], timeoutMs: 2, idleTimeoutMs: 2 },
+    { model: 'opus', prompt, addDirs: ['bound', 'again'], timeoutMs: 3, idleTimeoutMs: 3 },
+  ]);
+
+  // A re-bind refuses every key a first bind does, and the options' own order picks the one named.
+  for (const key of perCallOnly) {
+    const refusal = new TypeError(`bind cannot set ${key}; it is a per-call option (ADR 0063).`);
+    expect(() => agent.bind({ [key]: 'x' })).toThrow(refusal);
+    const rest = perCallOnly.filter((other) => other !== key).map((other) => [other, 'x'] as const);
+    expect(() => bind({ timeoutMs: 1, [key]: 'x', ...Object.fromEntries(rest) })).toThrow(refusal);
+  }
+});
 
 it('names a role-bound call through the role channel, never a profile key', async () => {
   const { calls, client } = stubClient();
