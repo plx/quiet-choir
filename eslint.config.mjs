@@ -376,6 +376,26 @@ export default defineConfig(
     },
   },
   {
+    // The per-call-only agent keys: a literal tuple in the authoring model's Node-free closure,
+    // read by the public type, `bind` and rosters alike, so it has no runtime dependency at all.
+    files: ['src/workflow/runtime/per-call-keys.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '.',
+              allowTypeImports: true,
+              message:
+                'The per-call-only keys must stay a dependency-free leaf of the authoring model: use import type only, for packages too.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // The bounded step error text carried on step.failed and step.settled events: pure, so the
     // record follower can share it with the runner.
     files: ['src/workflow/runtime/step-event-error.ts'],

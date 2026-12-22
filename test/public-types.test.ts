@@ -36,13 +36,15 @@ interface ConsumedEntry {
   readonly specifier: string;
   /** Runtime export names, each of which must have a declared, non-`any` type. */
   readonly names: readonly string[];
+  /** Exported type aliases and the type, as source text, that each must be identical to. */
+  readonly types?: Readonly<Record<string, string>>;
 }
 
 /**
- * Compile a consumer that references every runtime export of each entry with a `NotAny` check, then
- * holds the `usage` lines, against `packages` linked into its node_modules, and return the
- * diagnostics. `--skipLibCheck false` also checks every declaration file in the program, which
- * covers type-only re-exports.
+ * Compile a consumer that references every runtime export of each entry with a `NotAny` check and
+ * every listed type with a `Same` one, then holds the `usage` lines, against `packages` linked into
+ * its node_modules, and return the diagnostics. `--skipLibCheck false` also checks every declaration
+ * file in the program, which covers type-only re-exports.
  */
 async function consumerDiagnostics(
   directory: string,
@@ -61,11 +63,16 @@ async function consumerDiagnostics(
   await writeFile(join(directory, 'package.json'), JSON.stringify({ type: 'module' }));
   const source = [
     'type NotAny<T> = 0 extends 1 & T ? false : true;',
+    'type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;',
     ...entries.flatMap((entry, index) => [
       `import * as m${String(index)} from ${JSON.stringify(entry.specifier)};`,
       ...entry.names.map(
         (name) =>
           `export const k${String(index)}_${name}: NotAny<typeof m${String(index)}.${name}> = true;`,
+      ),
+      ...Object.entries(entry.types ?? {}).map(
+        ([name, type]) =>
+          `export const t${String(index)}_${name}: Same<m${String(index)}.${name}, ${type}> = true;`,
       ),
     ]),
     ...usage,
@@ -119,7 +126,15 @@ describe('published declarations', () => {
       const pkg = join(temp, 'pkg');
       await publishDeclarations(pkg);
       const entries = [
-        { specifier: 'quiet-choir', names: Object.keys(await import('../src/index.js')) },
+        {
+          specifier: 'quiet-choir',
+          names: Object.keys(await import('../src/index.js')),
+          // Derived from a tuple that no entry point exports, whose declaration must still ship.
+          types: {
+            PerCallOnlyKey:
+              "'prompt' | 'schema' | 'cwd' | 'worktree' | 'onError' | 'retry' | 'images'",
+          },
+        },
         {
           specifier: 'quiet-choir/harness-kit',
           names: Object.keys(await import('../src/harness-kit.js')),
@@ -137,6 +152,7 @@ describe('published declarations', () => {
           names: Object.keys(await import('../src/std/index.js')),
         },
       ];
+      expect(entries.flatMap(({ names }) => names)).not.toContain('perCallOnlyKeys');
       // Guard against a vacuous pass: the helpers this check exists for must be listed.
       expect(entries[1]?.names).toEqual(
         expect.arrayContaining([
@@ -218,8 +234,6 @@ describe('published declarations', () => {
         "import { codexReviewer, type GithubClient, type GithubWaitBound } from 'quiet-choir/github';",
         'declare const gh: GithubClient;',
         'declare const sha: string;',
-        'type Same<A, B> =',
-        '  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;',
         'export const alias: Same<GithubWaitBound, PollTimeBound> = true;',
         'export const relative: GithubWaitBound = { timeoutMs: 1 };',
         'export const absolute: GithubWaitBound = { deadline: 1 };',

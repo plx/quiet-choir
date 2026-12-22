@@ -14,6 +14,7 @@ import {
   type BoundDefaultKey,
   type BoundOptionsOf,
   type CodexOptions,
+  type PerCallOnlyKey,
 } from '../src/index.js';
 
 const base = { version: '1', input: z.null(), output: z.null() } as const;
@@ -261,6 +262,10 @@ export const strict = defineWorkflow({
 });
 
 it('derives the bind and bound option types from the client options', () => {
+  // Spelled out, because the type is derived from the tuple that bind and rosters read.
+  expectTypeOf<PerCallOnlyKey>().toEqualTypeOf<
+    'prompt' | 'schema' | 'cwd' | 'worktree' | 'onError' | 'retry' | 'images'
+  >();
   expectTypeOf<BoundOptionsOf<CodexOptions>>().toHaveProperty('images');
   expectTypeOf<BindOptions<CodexOptions>>().not.toHaveProperty('images');
   expectTypeOf<BindOptions<CodexOptions>>().toHaveProperty('sandbox');
