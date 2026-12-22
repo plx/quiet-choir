@@ -72,6 +72,12 @@ primitive supersedes a workaround, update its recipe and traps in the same PR.
   details accidentally.
 - Prefer small, feature-oriented modules. Keep agent-harness and provider integrations outside the
   core workflow model.
+- Import boundaries live in `eslint.config.mjs` (see
+  [dependency direction](docs/architecture.md#dependency-direction)). In a flat config, a later
+  entry for the same rule and file replaces the earlier one, so put a new area boundary under
+  `no-restricted-imports` and a pure module's guard under
+  `@typescript-eslint/no-restricted-imports`. `test/import-boundaries.test.ts` names every guard
+  that another entry replaces, and every guard whose file has moved.
 - Add or update an architecture decision record under `docs/decisions/` when a choice has durable,
   cross-cutting consequences.
 - The import closure of `src/workflow/runtime/model.ts` (the authoring model, including
