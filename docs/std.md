@@ -13,7 +13,7 @@ what is specific to it. This page is the reference for every export; the one-scr
 - [Helpers](#helpers): [std.data](#stddata), [std.text](#stdtext), [std.exec](#stdexec)
 - [Flow](#flow): [untilDry](#untildry), [waves](#waves), [each](#each)
 - [The pattern contract](#the-pattern-contract): [status and failures](#status-and-failures),
-  [result schemas](#result-schemas)
+  [value types](#value-types), [result schemas](#result-schemas)
 - [Patterns](#patterns)
 - [Recipes](#recipes)
 - [Writing a pattern of your own](#writing-a-pattern-of-your-own)
@@ -746,6 +746,75 @@ no.
 `std.data.health(...parts)` combines the status of several results with failure counts of your own,
 as the [code review recipe](#recipes) does: `std.data.health(panel, verdicts)`.
 
+### Value types
+
+`escalate` and `mapReduce` take an optional `schema` for what their agents return. Without one, an
+attempt's value is a `std.types.WorkReport` and a chunk's answer is text. The callbacks that receive
+those values (`accept`, `prompts.work` with its nullable `previous`, and `prompts.reduce`) are typed
+for every value the calls can return:
+
+| `schema`                                        | The callbacks and the result use         |
+| ----------------------------------------------- | ---------------------------------------- |
+| omitted, or `undefined`                         | the default: `WorkReport`, or `string`   |
+| set                                             | the schema's output                      |
+| possibly missing, such as `schema?: ZodType<V>` | either: `V \| WorkReport`, `V \| string` |
+
+The type argument of the exported options names those values. `schema` is required in
+`EscalateOptions<V>` unless `V` includes `WorkReport`, and in `MapReduceOptions<T, P>` unless `P`
+includes `string` (its default). So a call with `EscalateOptions<Answer>` returns an
+`EscalateResult<Answer>`, and options whose schema may be missing are typed
+`EscalateOptions<Answer | WorkReport>`. To use a callback that handles only one of the values, check
+the schema first and make one call for each case.
+
+```ts
+import { z, type WorkflowContext } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
+
+const Answer = z.object({ answer: z.string() });
+
+// A callback that needs a custom value takes its schema. Without the schema line, `value` is a
+// std.types.WorkReport and `value.answer` is a type error.
+export const ask = (ctx: WorkflowContext, team: std.patterns.EscalationTeam, task: string) =>
+  std.patterns.escalate(ctx, {
+    id: 'ask',
+    team,
+    task,
+    schema: Answer,
+    accept: (value) => value.answer.trim() !== '' || 'The answer is empty.',
+  });
+
+// A schema that may be missing takes a callback that handles both the parsed value and the default.
+export const releaseNotes = (
+  ctx: WorkflowContext,
+  team: std.patterns.MapReduceTeam,
+  items: string[],
+  schema?: z.ZodType<std.types.Changes>,
+) =>
+  std.patterns.mapReduce(ctx, {
+    id: 'notes',
+    team,
+    items,
+    task: 'List the changes in these commits.',
+    schema,
+    prompts: {
+      reduce: (parts) => {
+        const texts = parts.map(({ value }) =>
+          typeof value === 'string' ? value : value.changes.map((it) => it.summary).join('\n'),
+        );
+        return std.text.brief({ task: 'Write release notes.', context: texts.join('\n\n') });
+      },
+    },
+  });
+```
+
+Only the types follow this rule: the defaults, prompts, schemas and step IDs are the same whatever
+the callbacks accept. A workflow written before it may have a callback typed for a value that its
+calls never return, which is now a type error. A CLI resume type-checks the workflow source before
+running it, so a saved run of such a workflow stops with `load.typecheck` (exit 4) and keeps its
+record. Correct the source, then resume with `--accept-code-change`, because the workflow's code has
+changed. The run's completed calls returned the default, so correct the callback; adding a `schema`
+instead changes the calls, and a completed one then needs a fork.
+
 ### Result schemas
 
 Every pattern result interface `XResult` has a Zod schema exported from `std.patterns` under the
@@ -1086,17 +1155,16 @@ Team `EscalationTeam`: `mechanic` (`std.roles.Mechanic`) and `surgeon` (`std.rol
 | -------------- | ---------------------- | --------------------------------------------------------------------------------- |
 | `task`         | required, non-blank    | The work, as the opening of every attempt's prompt                                |
 | `accept`       | required               | `AcceptCheck<V>`: `(value, slot, attempt) => true \| string`, or a promise of one |
-| `schema`       | `std.types.WorkReport` | The schema of an attempt's value                                                  |
+| `schema`       | `std.types.WorkReport` | The schema of an attempt's value; required unless `V` includes the default        |
 | `attempts`     | 2                      | The most attempts                                                                 |
 | `start`        | `'mechanic'`           | The slot of attempt 0; every later attempt uses the surgeon                       |
 | `prompts.work` | default prompt         | `(request: AttemptPromptInput<V>) => prompt`                                      |
 
-Without `schema` an attempt's value is a `std.types.WorkReport`; options typed as
-`EscalateOptions<V>`, whose `schema` may be unset, give a result of
-`EscalateResult<V | WorkReport>`. `accept` returns `true` to accept the value, or a string of
-problems that the next attempt should fix. An `AttemptPromptInput` holds the `task`, the `attempt`
-(from 0), the `slot`, the `previous` attempt's value (null on the first attempt or after a failed
-call) and its `problems`.
+`V` covers every value an attempt can return: the output of `schema`, or a `std.types.WorkReport`
+without one ([value types](#value-types)). `accept` returns `true` to accept the value, or a string
+of problems that the next attempt should fix. An `AttemptPromptInput` holds the `task`, the
+`attempt` (from 0), the `slot`, the `previous` attempt's value (null on the first attempt or after a
+failed call) and its `problems`.
 
 There is no `concurrency` or `version`. Attempts hand work on through the files, so a fresh checkout
 per call (`calls.worktree: true`) would discard each attempt's changes: share a `ctx.worktree`
@@ -1296,10 +1364,13 @@ Team `MapReduceTeam`: `mapper`, a fast entry such as `std.roles.Scribe`, `std.ro
 | `key`            | a string item itself, else its index        | `(item, index) => key`, unique among the items                                        |
 | `chunk`          | 20                                          | Items per mapper call                                                                 |
 | `describe`       | a string item itself, else two-space JSON   | `(item, index) => text`; a description that starts with its key is not prefixed again |
-| `schema`         | text                                        | Each chunk's answer schema, such as `std.types.Changes`                               |
+| `schema`         | text                                        | Each chunk's answer schema; required unless `P` includes `string`                     |
 | `reduce`         | combine the parts into one answer to `task` | The reducer's task; non-blank when given                                              |
 | `prompts.map`    | default prompt                              | `(items, keys) => prompt` for one chunk                                               |
 | `prompts.reduce` | default prompt                              | `(parts, coverage) => prompt`                                                         |
+
+`P` covers every answer a mapper can return: the output of `schema`, such as `std.types.Changes`, or
+text without one ([value types](#value-types)). It does not affect the item type `T`.
 
 Coverage is computed in code: an item is covered when its chunk's call succeeded, and missing when
 it failed. The reducer is told which items no part covers.

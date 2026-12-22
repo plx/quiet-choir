@@ -130,8 +130,17 @@ export interface MapReducePrompts<T, P> {
     ((parts: readonly MapReducePart<P>[], coverage: Coverage) => string | Prompt) | undefined;
 }
 
-/** Options of {@link mapReduce}. */
-export interface MapReduceOptions<T, P = string> {
+/**
+ * Options of {@link mapReduce}.
+ *
+ * `P` covers every answer a mapper can return, so `prompts.reduce` handles all of them. Without
+ * `schema` an answer is text, so `schema` is required unless `P` includes `string`. For options
+ * whose schema may be missing, name both, as in `MapReduceOptions<Item, Answer | string>`.
+ *
+ * @typeParam T - The item type; it does not depend on `schema`.
+ * @typeParam P - The type of each chunk's answer.
+ */
+export type MapReduceOptions<T, P = string> = {
   /** The scope for every step this pattern records. */
   readonly id: string;
   /** The agents filling the `mapper` and `reducer` slots. */
@@ -157,8 +166,6 @@ export interface MapReduceOptions<T, P = string> {
    * with the item's key as a whole word (such as `<sha> <subject>`) is shown without repeating it.
    */
   readonly describe?: ((item: T, index: number) => string) | undefined;
-  /** The schema of each chunk's answer, such as `std.types.Changes`; omitted, answers are text. */
-  readonly schema?: z.ZodType<P> | undefined;
   /**
    * The reducer's task, such as `Write release notes from these entries.`; defaults to combining
    * the parts into one complete answer to `task`.
@@ -176,7 +183,15 @@ export interface MapReduceOptions<T, P = string> {
   readonly version?: string | undefined;
   /** Options applied to every agent call (placement, retry, deadlines). */
   readonly calls?: CallDefaults | undefined;
-}
+} & (string extends P
+  ? {
+      /** The schema of each chunk's answer; omitted, answers are text. */
+      readonly schema?: z.ZodType<P> | undefined;
+    }
+  : {
+      /** The schema of each chunk's answer, such as `std.types.Changes`. */
+      readonly schema: z.ZodType<P>;
+    });
 
 /** Result of {@link mapReduce}. */
 export interface MapReduceResult<P> {
@@ -310,13 +325,15 @@ export function mapReduce<T>(
   options: MapReduceOptions<T> & { readonly schema?: undefined },
 ): Promise<MapReduceResult<string>>;
 /**
- * Answer a task over many items in chunks with a schema for each chunk's answer, and combine the
- * answers; see the text overload for the steps, the coverage and the failure handling.
+ * Answer a task over many items in chunks with a schema for each chunk's answer, or with options
+ * typed as {@link MapReduceOptions}, and combine the answers; see the text overload for the steps,
+ * the coverage and the failure handling.
  *
  * @typeParam T - The item type.
- * @typeParam P - The answer type of `schema`.
+ * @typeParam P - The answer type, the output of `schema`.
  * @param ctx - The workflow context the team was bound from.
- * @param options - The scope, the team, the items, the task and the answer schema.
+ * @param options - The scope, the team, the items, the task and the answer schema, which may be
+ * left out only when `P` includes `string`.
  * @returns The reducer's text, the parsed parts, the coverage, the chunk and failure counts and the
  * status.
  * @throws TypeError - Before any effect, when the `mapper` or `reducer` slot is not filled, `task`
@@ -327,13 +344,13 @@ export function mapReduce<T>(
  */
 export function mapReduce<T, P>(
   ctx: WorkflowContext,
-  options: MapReduceOptions<T, P> & { readonly schema: z.ZodType<P> },
+  options: MapReduceOptions<T, P>,
 ): Promise<MapReduceResult<P>>;
 /**
- * Answer a task over many items in chunks with options whose `schema` may or may not be set, such
- * as a value typed as {@link MapReduceOptions}; see the text overload for the steps, the coverage
- * and the failure handling. The two narrower overloads give a precise part type when the schema is
- * known at the call.
+ * Answer a task over many items in chunks with options whose `schema` may or may not be set; see
+ * the text overload for the steps, the coverage and the failure handling. Without a schema a part
+ * is text, so `prompts.reduce` handles both, and the result's part type includes it. The two
+ * narrower overloads give a precise part type once the schema is known to be set or not.
  *
  * @typeParam T - The item type.
  * @typeParam P - The answer type of `schema`, when it is set.
@@ -349,7 +366,7 @@ export function mapReduce<T, P>(
  */
 export function mapReduce<T, P>(
   ctx: WorkflowContext,
-  options: MapReduceOptions<T, P>,
+  options: MapReduceOptions<T, P | string>,
 ): Promise<MapReduceResult<P | string>>;
 export async function mapReduce<T, P>(
   ctx: WorkflowContext,

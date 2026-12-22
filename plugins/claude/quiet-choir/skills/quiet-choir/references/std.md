@@ -71,6 +71,11 @@ contract (ADR 0068 §4), except the older `reviewRevise` and `tolerantPanel`, wh
   (strict, all fields required), so `output: std.patterns.GateResult` returns a pattern's result as
   the workflow's output; most recipes below do. A generic one is a factory:
   `VerifyResult(std.types.Finding)`, `ClassifyResult(Issue, labels)`, `EscalateResult()`, ...
+- **Value types.** The callbacks of `escalate` (`accept`, and `prompts.work` with its nullable
+  `previous`) and `mapReduce` (`prompts.reduce`) are typed for every value the calls can return: the
+  output of `schema`, the default without one (a `types.WorkReport`, or text), or either when the
+  schema may be missing. `schema` is required in `EscalateOptions<V>` and `MapReduceOptions<T, P>`
+  unless the type argument includes the default. See [custom values](#custom-values).
 - **Fingerprints.** Settled-map items carry the rendered prompt and the calls' placement (`cwd`,
   `addDirs`, `worktree`), so changing a prompt, an input that a prompt shows, or where the calls run
   refuses to replay the completed calls. A change the items cannot show, such as a replacement
@@ -88,6 +93,54 @@ contract (ADR 0068 §4), except the older `reviewRevise` and `tolerantPanel`, wh
   (`unverified`, `deferred`).
 - **Released text is identity.** Default prompts, schemas, personas and lenses are part of the
   fingerprint of the calls that use them; the library changes them only by adding new names.
+
+### Custom values
+
+```ts
+import { z, type WorkflowContext } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
+
+const Answer = z.object({ answer: z.string() });
+
+// A callback that needs a custom value takes its schema. Without the schema line, `value` is a
+// std.types.WorkReport and `value.answer` is a type error.
+export const ask = (ctx: WorkflowContext, team: std.patterns.EscalationTeam, task: string) =>
+  std.patterns.escalate(ctx, {
+    id: 'ask',
+    team,
+    task,
+    schema: Answer,
+    accept: (value) => value.answer.trim() !== '' || 'The answer is empty.',
+  });
+
+// A schema that may be missing takes a callback that handles both the parsed value and the default.
+export const releaseNotes = (
+  ctx: WorkflowContext,
+  team: std.patterns.MapReduceTeam,
+  items: string[],
+  schema?: z.ZodType<std.types.Changes>,
+) =>
+  std.patterns.mapReduce(ctx, {
+    id: 'notes',
+    team,
+    items,
+    task: 'List the changes in these commits.',
+    schema,
+    prompts: {
+      reduce: (parts) => {
+        const texts = parts.map(({ value }) =>
+          typeof value === 'string' ? value : value.changes.map((it) => it.summary).join('\n'),
+        );
+        return std.text.brief({ task: 'Write release notes.', context: texts.join('\n\n') });
+      },
+    },
+  });
+```
+
+An older workflow whose callback is typed for a value its calls never return no longer type-checks.
+A CLI resume type-checks the source first, so a saved run of it stops with `load.typecheck` (exit 4)
+and keeps its record: correct the callback, then resume with `--accept-code-change`. Adding a
+`schema` instead changes the calls, and a completed one then needs a fork.
 
 ## Roster inventory
 

@@ -673,16 +673,23 @@ export type AcceptCheck<V> = (
   attempt: number,
 ) => Promise<true | string> | true | string;
 
-/** Options of {@link escalate}. */
-export interface EscalateOptions<V> {
+/**
+ * Options of {@link escalate}.
+ *
+ * `V` covers every value an attempt can return, so `accept` and `prompts.work` handle all of them.
+ * Without `schema` that value is a `std.types.WorkReport`, so `schema` is required unless `V`
+ * includes `WorkReport`. For options whose schema may be missing, name both, as in
+ * `EscalateOptions<Answer | WorkReport>`.
+ *
+ * @typeParam V - The type of an attempt's value.
+ */
+export type EscalateOptions<V> = {
   /** The scope for every step this pattern records. */
   readonly id: string;
   /** The agents filling the mechanic and surgeon slots. */
   readonly team: EscalationTeam;
   /** The work to do, as the opening of every attempt's prompt. */
   readonly task: string;
-  /** The schema of an attempt's value; defaults to `std.types.WorkReport`. */
-  readonly schema?: z.ZodType<V> | undefined;
   /** The caller's independent check of each attempt's value. */
   readonly accept: AcceptCheck<V>;
   /** The most attempts, a positive integer; defaults to 2. */
@@ -702,7 +709,15 @@ export interface EscalateOptions<V> {
    * or `{ base }`) would discard each attempt's changes, so share a `ctx.worktree` handle instead.
    */
   readonly calls?: CallDefaults | undefined;
-}
+} & (WorkReport extends V
+  ? {
+      /** The schema of an attempt's value; defaults to `std.types.WorkReport`. */
+      readonly schema?: z.ZodType<V> | undefined;
+    }
+  : {
+      /** The schema of an attempt's value, which is not the default `std.types.WorkReport`. */
+      readonly schema: z.ZodType<V>;
+    });
 
 /** Result of {@link escalate}. */
 export interface EscalateResult<V> {
@@ -831,29 +846,28 @@ export function escalate(
   },
 ): Promise<EscalateResult<WorkReport>>;
 /**
- * Give a task to the mechanic with a custom result `schema`, check each value with `accept`, and
- * hand rejected or failed work to the surgeon; see the default overload for the steps.
+ * Give a task to the mechanic with a custom result `schema`, or with options typed as
+ * {@link EscalateOptions}, check each value with `accept`, and hand rejected or failed work to the
+ * surgeon; see the default overload for the steps.
  *
- * @typeParam V - The attempt value's type.
+ * @typeParam V - The attempt value's type, the output of `schema`.
  * @param ctx - The workflow context the team was bound from.
  * @param options - The scope, team, task, schema and `accept`, plus the optional attempts, start
- * slot, prompts and call defaults.
+ * slot, prompts and call defaults. The schema may be left out only when `V` includes
+ * `std.types.WorkReport`.
  * @returns Whether an attempt was accepted, the deciding slot, the attempts run, the value, the
  * last problems, the failed call count (also as `failures`) and the status.
  * @throws TypeError - As for the default overload.
  */
 export function escalate<V>(
   ctx: WorkflowContext,
-  options: EscalateOptions<V> & {
-    /** The schema of an attempt's value. */
-    readonly schema: z.ZodType<V>;
-  },
+  options: EscalateOptions<V>,
 ): Promise<EscalateResult<V>>;
 /**
- * Give a task to the mechanic with options whose `schema` may or may not be set, such as a value
- * typed as {@link EscalateOptions}; see the default overload for the steps. Without a schema the
- * value is a `std.types.WorkReport`, so the result's value type includes it; the two narrower
- * overloads give a precise value type when the schema is known at the call.
+ * Give a task to the mechanic with options whose `schema` may or may not be set; see the default
+ * overload for the steps. Without a schema the value is a `std.types.WorkReport`, so `accept` and
+ * `prompts.work` handle both, and the result's value type includes it. The two narrower overloads
+ * give a precise value type once the schema is known to be set or not.
  *
  * @typeParam V - The attempt value's type when `schema` is set.
  * @param ctx - The workflow context the team was bound from.
@@ -865,7 +879,7 @@ export function escalate<V>(
  */
 export function escalate<V>(
   ctx: WorkflowContext,
-  options: EscalateOptions<V>,
+  options: EscalateOptions<V | WorkReport>,
 ): Promise<EscalateResult<V | WorkReport>>;
 export async function escalate<V>(
   ctx: WorkflowContext,

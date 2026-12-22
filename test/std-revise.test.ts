@@ -923,6 +923,7 @@ describe('escalate', () => {
 
   it('accepts options typed as the exported EscalateOptions, with or without a schema', async () => {
     const Answer = z.object({ answer: z.string() });
+    type Answer = z.infer<typeof Answer>;
     const definition = workflow('escalate-typed', async (ctx) => {
       const agent = ctx.claude.bind({});
       const team = { mechanic: agent, surgeon: agent };
@@ -932,28 +933,228 @@ describe('escalate', () => {
         task: 'Add a --verbose flag.',
         accept: () => true,
       };
-      const answerOptions: revise.EscalateOptions<z.infer<typeof Answer>> = {
+      const answerOptions: revise.EscalateOptions<Answer> = {
         id: 'answer',
         team,
         task: 'Answer.',
         schema: Answer,
         accept: () => true,
       };
+      // Options whose schema may be missing name both values, and their callbacks handle both.
+      const either = (id: string, schema?: z.ZodType<Answer>) => {
+        const eitherOptions: revise.EscalateOptions<Answer | WorkReport> = {
+          id,
+          team,
+          task: 'Answer or report.',
+          schema,
+          start: 'surgeon',
+          accept: (value) =>
+            ('answer' in value ? value.answer === '42' : value.summary === 'done') || 'wrong',
+          prompts: {
+            work: ({ previous }) => {
+              if (previous === null) return 'first';
+              return 'answer' in previous ? `not ${previous.answer}` : `not ${previous.summary}`;
+            },
+          },
+        };
+        return revise.escalate(ctx, eitherOptions);
+      };
       const reported = await revise.escalate(ctx, reportOptions);
       const answered = await revise.escalate(ctx, answerOptions);
+      const eitherReported = await either('either-report');
+      const eitherAnswered = await either('either-answer', Answer);
       expectTypeOf(reported).toEqualTypeOf<revise.EscalateResult<WorkReport>>();
-      expectTypeOf(answered).toEqualTypeOf<
-        revise.EscalateResult<z.infer<typeof Answer> | WorkReport>
+      // The schema is known to be set, so the result leaves out the default WorkReport.
+      expectTypeOf(answered).toEqualTypeOf<revise.EscalateResult<Answer>>();
+      expectTypeOf(eitherAnswered).toEqualTypeOf<revise.EscalateResult<Answer | WorkReport>>();
+      return [reported, answered, eitherReported, eitherAnswered].map((result) => result.value);
+    });
+    const harness = new ScriptedHarness(({ stepId }) => {
+      const last = !stepId.startsWith('either-') || stepId.endsWith('/1/work');
+      if (stepId.includes('answer/')) return { answer: last ? '42' : '41' };
+      return report(last ? 'done' : 'half');
+    });
+    expect((await run(definition, harness)).output).toEqual([
+      report('done'),
+      { answer: '42' },
+      report('done'),
+      { answer: '42' },
+    ]);
+    expect(harness.prompt('either-report/attempt/1/work')).toBe('not half');
+    expect(harness.prompt('either-answer/attempt/1/work')).toBe('not 41');
+  });
+
+  it('types accept and prompts.work for every value an attempt can return', () => {
+    const Answer = z.object({ answer: z.string() });
+    type Answer = z.infer<typeof Answer>;
+    type Result<V> = Promise<revise.EscalateResult<V>>;
+    /** An `accept` that handles exactly `V`. */
+    const accepts = <V>(): { accept: revise.AcceptCheck<V> } => ({ accept: () => true });
+    /** A `prompts.work` that handles exactly `V` as the previous value, or null. */
+    const works = <V>(): {
+      prompts: { work: (request: revise.AttemptPromptInput<V>) => string };
+    } => ({ prompts: { work: ({ task }) => task } });
+    /** Marks compile-only values as used. */
+    const keep = (...values: unknown[]) => values;
+    // Built, never run: `npm run typecheck` is the assertion.
+    const types = (
+      ctx: WorkflowContext,
+      team: revise.EscalationTeam,
+      maybe: z.ZodType<Answer> | undefined,
+    ) => {
+      const base = { id: 'esc', team, task: 'Answer.' };
+      const reports = { ...accepts<WorkReport>(), ...works<WorkReport>() };
+      const answers = { ...accepts<Answer>(), ...works<Answer>() };
+      const both = { ...accepts<Answer | WorkReport>(), ...works<Answer | WorkReport>() };
+
+      // Without a schema, or with an explicit undefined, every value is a WorkReport.
+      const omitted = revise.escalate(ctx, {
+        ...base,
+        accept(value) {
+          expectTypeOf(value).toEqualTypeOf<WorkReport>();
+          return true;
+        },
+        prompts: {
+          work({ previous }) {
+            expectTypeOf(previous).toEqualTypeOf<WorkReport | null>();
+            return '';
+          },
+        },
+      });
+      expectTypeOf(omitted).toEqualTypeOf<Result<WorkReport>>();
+      expectTypeOf(
+        revise.escalate(ctx, { ...base, schema: undefined, accept: ({ status }) => status }),
+      ).toEqualTypeOf<Result<WorkReport>>();
+      expectTypeOf(revise.escalate<WorkReport>(ctx, { ...base, ...reports })).toEqualTypeOf<
+        Result<WorkReport>
       >();
-      return { reported: reported.value, answered: answered.value };
-    });
-    const harness = new ScriptedHarness((request) =>
-      request.stepId.startsWith('answer/') ? { answer: '42' } : report('done'),
-    );
-    expect((await run(definition, harness)).output).toEqual({
-      reported: report('done'),
-      answered: { answer: '42' },
-    });
+      expectTypeOf(revise.escalate(ctx, { ...base, ...both })).toEqualTypeOf<Result<WorkReport>>();
+
+      // With a schema, every value is its output.
+      const required = revise.escalate(ctx, {
+        ...base,
+        schema: z.object({ answer: z.string() }),
+        accept(value) {
+          expectTypeOf(value).toEqualTypeOf<Answer>();
+          return true;
+        },
+        prompts: {
+          work({ previous }) {
+            expectTypeOf(previous).toEqualTypeOf<Answer | null>();
+            return '';
+          },
+        },
+      });
+      expectTypeOf(required).toEqualTypeOf<Result<Answer>>();
+      expectTypeOf(
+        revise.escalate<Answer>(ctx, { ...base, schema: Answer, accept: ({ answer }) => answer }),
+      ).toEqualTypeOf<Result<Answer>>();
+      expectTypeOf(revise.escalate(ctx, { ...base, schema: Answer, ...both })).toEqualTypeOf<
+        Result<Answer>
+      >();
+      expectTypeOf(revise.escalate(ctx, { ...base, schema: WorkReport, ...reports })).toEqualTypeOf<
+        Result<WorkReport>
+      >();
+
+      // With a schema that may be missing, a value is either.
+      const possible = revise.escalate(ctx, {
+        ...base,
+        schema: maybe,
+        accept(value) {
+          expectTypeOf(value).toEqualTypeOf<Answer | WorkReport>();
+          return true;
+        },
+        prompts: {
+          work({ previous }) {
+            expectTypeOf(previous).toEqualTypeOf<Answer | WorkReport | null>();
+            return '';
+          },
+        },
+      });
+      expectTypeOf(possible).toEqualTypeOf<Result<Answer | WorkReport>>();
+      expectTypeOf(revise.escalate<Answer>(ctx, { ...base, schema: maybe, ...both })).toEqualTypeOf<
+        Result<Answer | WorkReport>
+      >();
+      // Narrowing the schema first gives each branch its own value.
+      if (maybe === undefined) keep(revise.escalate(ctx, { ...base, schema: maybe, ...reports }));
+      else keep(revise.escalate(ctx, { ...base, schema: maybe, ...answers }));
+
+      // Variables typed as the exported options follow the same rule, whatever schema they hold.
+      const typedOmitted: revise.EscalateOptions<WorkReport> = {
+        ...base,
+        accept: ({ status }) => status === 'done' || status,
+        prompts: { work: ({ previous }) => previous?.summary ?? 'first' },
+      };
+      const typedUndefined: revise.EscalateOptions<WorkReport> = {
+        ...base,
+        schema: undefined,
+        ...reports,
+      };
+      const typedRequired: revise.EscalateOptions<string> = {
+        ...base,
+        schema: z.string(),
+        accept: (value) => value.trim() !== '' || 'blank',
+        prompts: { work: ({ previous }) => previous?.trim() ?? 'first' },
+      };
+      const typedPossible: revise.EscalateOptions<Answer | WorkReport> = {
+        ...base,
+        schema: maybe,
+        accept: (value) => ('answer' in value ? value.answer : value.summary),
+        prompts: { work: ({ previous }) => (previous && 'answer' in previous ? 'retry' : 'first') },
+      };
+      expectTypeOf(revise.escalate(ctx, typedOmitted)).toEqualTypeOf<Result<WorkReport>>();
+      expectTypeOf(revise.escalate(ctx, typedUndefined)).toEqualTypeOf<Result<WorkReport>>();
+      expectTypeOf(revise.escalate(ctx, typedRequired)).toEqualTypeOf<Result<string>>();
+      expectTypeOf(revise.escalate<string>(ctx, typedRequired)).toEqualTypeOf<Result<string>>();
+      expectTypeOf(revise.escalate(ctx, typedPossible)).toEqualTypeOf<
+        Result<Answer | WorkReport>
+      >();
+      // So do generic helpers over them.
+      const pass = <V>(options: revise.EscalateOptions<V>): Result<V> =>
+        revise.escalate(ctx, {
+          ...options,
+          accept: (value, slot, n) => options.accept(value, slot, n),
+        });
+      const build = <V>(schema: z.ZodType<V>): Result<V> =>
+        revise.escalate(ctx, { ...base, schema, accept: () => true });
+
+      // A callback that handles only the custom value needs the schema, inferred or explicit.
+      const accepting = { ...base, accept: () => true as const };
+      // @ts-expect-error -- accept would receive a WorkReport.
+      keep(revise.escalate(ctx, { ...base, ...accepts<string>() }));
+      // @ts-expect-error -- accept would receive a WorkReport.
+      keep(revise.escalate<string>(ctx, { ...base, ...accepts<string>() }));
+      // @ts-expect-error -- accept would receive a WorkReport.
+      keep(revise.escalate<string>(ctx, { ...base, schema: undefined, ...accepts<string>() }));
+      // @ts-expect-error -- previous would be a WorkReport.
+      keep(revise.escalate(ctx, { ...accepting, ...works<string>() }));
+      // @ts-expect-error -- previous would be a WorkReport.
+      keep(revise.escalate<string>(ctx, { ...accepting, schema: undefined, ...works<string>() }));
+      // @ts-expect-error -- accept would receive a WorkReport when the schema is missing.
+      keep(revise.escalate(ctx, { ...base, schema: maybe, ...accepts<Answer>() }));
+      // @ts-expect-error -- accept would receive a WorkReport when the schema is missing.
+      keep(revise.escalate<Answer>(ctx, { ...base, schema: maybe, ...accepts<Answer>() }));
+      // @ts-expect-error -- previous would be a WorkReport when the schema is missing.
+      keep(revise.escalate(ctx, { ...accepting, schema: maybe, ...works<Answer>() }));
+      // @ts-expect-error -- accept would receive an Answer when the schema is set.
+      keep(revise.escalate(ctx, { ...base, schema: maybe, ...accepts<WorkReport>() }));
+      // @ts-expect-error -- the schema returns Answers, not strings.
+      keep(revise.escalate(ctx, { ...base, schema: Answer, ...accepts<string>() }));
+      // @ts-expect-error -- the schema returns Answers, not strings.
+      keep(revise.escalate<string>(ctx, { ...base, schema: Answer, ...accepts<string>() }));
+      // A variable, too, needs the schema of a value type that leaves out WorkReport.
+      // @ts-expect-error -- the schema is missing.
+      const noSchema: revise.EscalateOptions<string> = { ...base, ...accepts<string>() };
+      // @ts-expect-error -- the schema is undefined.
+      const unset: revise.EscalateOptions<Answer> = { ...base, schema: undefined, ...answers };
+      // @ts-expect-error -- the schema may be undefined.
+      const unsure: revise.EscalateOptions<Answer> = { ...base, schema: maybe, ...answers };
+      const untyped = { ...base, schema: maybe, ...answers };
+      // @ts-expect-error -- so an inferred variable is refused at the call.
+      keep(revise.escalate(ctx, untyped));
+      return keep(pass, build, noSchema, unset, unsure);
+    };
+    expect(types).toBeTypeOf('function');
   });
 
   it('rejects invalid options and accept results', async () => {
