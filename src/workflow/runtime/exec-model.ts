@@ -98,6 +98,11 @@ export interface ExecOptions {
  * Saved failure of a settled command. The process fields come from the command's
  * {@link ExecDiagnostics} and are absent when the failure carried none (for example a custom
  * `ProcessRunner`'s plain error, or a record saved before these fields existed).
+ *
+ * With a `worktree`, the runtime's Git and `setup` run before the command, and Git again after it.
+ * When one of those fails, `started` is false before the command and true after it, `message` has
+ * the reason, and the other process fields are empty: Git's exit code and output are not the
+ * command's.
  */
 export interface ExecStepError extends StepError {
   /** Observed exit code, or null when the process did not exit normally. */

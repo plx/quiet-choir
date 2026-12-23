@@ -328,6 +328,12 @@ both.
   and it wins over an empty process result beside it. Errors that Node throws from `spawn()` instead
   of emitting them, such as `E2BIG` and `ENOTDIR`, get the marker too. An agent call that fails that
   way is therefore kind `process` instead of `unknown`.
+- **About the command, not the Git around it.** A command in a worktree also fails when the
+  runtime's own Git or the `setup` hook fails before it, or when the snapshot fails after it. That
+  Git throws the same `ExecError`, whose fields would read as the command's: a failed reset would
+  report exit 128 of a command that never ran. The runner therefore restates such a failure with the
+  same kind and message, `started` from whether the command had run, and no process fields; Git's
+  error is its `cause`.
 
 A tail also loses the one useful line of a tool that prints its error first: a module resolution
 error, or the first failure of a test suite that then hangs. `ExecDiagnostics` and `ExecStepError`

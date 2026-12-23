@@ -170,11 +170,13 @@ export function stepError(error: unknown, attempts: number): StepError {
 /**
  * The saved failure of a settled command: its {@link StepError}, and the process fields of an
  * {@link ExecError} with `parsed` when `exec.json` captured it. A custom runner's plain launch
- * failure has no diagnostics, but it still says that the process never started.
+ * failure has no diagnostics, but it still says that the process never started. `ran` says whether
+ * the command had run when the failure came from around it, such as from a worktree's `setup`; it is
+ * undefined when the command itself failed.
  * @internal
  */
-export function execStepError(error: unknown, attempts: number): ExecStepError {
-  const started = commandStarted(error);
+export function execStepError(error: unknown, attempts: number, ran?: boolean): ExecStepError {
+  const started = ran ?? commandStarted(error);
   const failure = { ...stepError(error, attempts), ...(started === undefined ? {} : { started }) };
   if (!(error instanceof ExecError)) return failure;
   const { diagnostics } = error;

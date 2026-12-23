@@ -115,3 +115,16 @@ export class ExecError extends Error {
     };
   }
 }
+
+/**
+ * The failure of a command's attempt that came from around the command: the runtime runs Git in its
+ * worktree before and after it, and that Git fails with an `ExecError` too. The result has the same
+ * message and kind, says whether the command itself `ran`, and has none of Git's process fields,
+ * which would read as the command's; Git's error is its `cause`. Any other error is returned as it
+ * is. @internal
+ */
+export function failureAroundCommand(error: unknown, ran: boolean): unknown {
+  return error instanceof ExecError
+    ? new ExecError(error.message, error.kind, undefined, { cause: error, started: ran })
+    : error;
+}

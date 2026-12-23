@@ -134,7 +134,9 @@
   `ProcessRunner` reports it with `phase: 'spawn'` on its error or on the error's `cause`. Launch
   errors that Node throws at once, such as an argument list that is too long, now read
   `Cannot start <binary>: ...`; an agent call that fails that way has kind `process` instead of
-  `unknown`, which `retry.on` can see. The command verdict recipe returns
+  `unknown`, which `retry.on` can see. When the runtime's own Git or `setup` fails around a command
+  with a `worktree`, `started` says whether the command had run, and Git's exit code and output no
+  longer appear as the command's; the message gives the reason. The command verdict recipe returns
   `verdict: 'green' | 'red' | 'not-run'`. Record schema revision 23: older records read, replay and
   fork unchanged, and an older build refuses to rewrite a newer record.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
