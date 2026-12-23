@@ -237,6 +237,8 @@ export class RehearsalHarness extends FixtureHarness {
   /** Synthesized isolation by `stepId` and attempt, recorded before the call is invoked. */
   private readonly isolations = new Map<string, NonNullable<RehearsalCall['worktree']>>();
   private readonly replays: string[] = [];
+  /** Whether the workflow body ran: `run.started` is emitted only just before it does. */
+  private bodyStarted = false;
   private readonly stubbedSteps = new Set<string>();
   private readonly skippedSleeps = new Set<string>();
   /** Steps whose schema carries an authored refinement, in first-seen order. */
@@ -409,7 +411,9 @@ export class RehearsalHarness extends FixtureHarness {
       );
     },
   };
+  /** Take in one runtime event; the executor passes every event of the rehearsed run. */
   public observe(event: WorkflowEvent): void {
+    if (event.type === 'run.started') this.bodyStarted = true;
     if (event.type === 'step.replayed' || event.type === 'step.reused')
       this.replays.push(event.stepId);
     if (event.type === 'step.completed') this.skippedSleeps.add(event.stepId);
@@ -428,7 +432,15 @@ export class RehearsalHarness extends FixtureHarness {
     ];
   }
 
-  public report(record: RunRecord | null): RehearsalReport {
+  /**
+   * The report for the rehearsed `record`, or null when there is none. `outcome` is `failed` when
+   * the rehearsal threw: a refused resume then still has the source run's record, although nothing
+   * was rehearsed.
+   */
+  public report(
+    record: RunRecord | null,
+    outcome: 'returned' | 'failed' = 'returned',
+  ): RehearsalReport {
     for (const call of this.calls) {
       const policy = record?.steps[call.stepId]?.attemptHistory?.find(
         (attempt) => attempt.attempt === call.attempt,
@@ -475,13 +487,10 @@ export class RehearsalHarness extends FixtureHarness {
             ', ',
           )} matched no call; check their step, harness and attempt. Rules for steps replayed from a checkpoint are always stale.`,
       );
-    // A fully completed resume short-circuits before body events; all saved effects replay as a unit.
+    // A resume of a completed run returns its output without running the body or emitting an event,
+    // so all its saved effects replay as a unit.
     const replayed =
-      this.calls.length === 0 &&
-      this.commands.length === 0 &&
-      this.decisions.length === 0 &&
-      this.replays.length === 0 &&
-      record?.status === 'completed'
+      outcome === 'returned' && !this.bodyStarted && record?.status === 'completed'
         ? Object.entries(record.steps)
             .filter(([, step]) => step.status === 'completed' || step.status === 'settled-failed')
             .sort((a, b) => (a[1].seq ?? 0) - (b[1].seq ?? 0))

@@ -46,6 +46,9 @@
   adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
   `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
   on to `defineWorkflow` must take `AnyRoster` instead.
+- List only replayed effects under `replays` in a dry-run report (#656). A first rehearsal of a
+  workflow with nothing but local effects listed all of them, although they had just run, and so did
+  a refused preview of a completed run.
 - Say why worktree isolation could not find the repository (#534). Every failure of the lookup was
   reported as `Worktree isolation requires a Git working tree with a committed HEAD.`, also when Git
   itself failed. That message now ends with Git's own reason, and a spawn or I/O error, a timeout or

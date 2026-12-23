@@ -515,7 +515,8 @@ report contains:
   omitted from the report. The same pure `CliHarness.plan()` validates real invocations, including
   Codex strict-schema checks, before materializing private files.
 - `replays`: reused effect IDs/kinds. Their full original prompts were never saved, so they do not
-  appear as new live calls. A completed-run preview lists all reused terminal effects.
+  appear as new live calls. A completed-run preview lists all reused terminal effects; a refused
+  preview lists none.
 - `commands`: commands that reached the rehearsal runner, with step ID, `parentStepId` (the step or
   wait whose callback or observer ran it through `context.exec`, the wait of a command poll's check,
   or null for `ctx.exec`), command, cwd, whether it is structured, output source (`fixture`,

@@ -35,6 +35,8 @@ import {
   type PromptText,
   NodeProcessRunner,
   type ProcessRunner,
+  type RunOptions,
+  type RunRecord,
 } from '../src/index.js';
 import { ThresholdLogger } from '../src/application/execution.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
@@ -1319,6 +1321,96 @@ describe('rehearsal execution and isolation', () => {
     ).toEqual(before);
     await expect(readdir(temporary.stateDir)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(rehearsalState('missing', options.stateDir, true)).rejects.toThrow('not found');
+  });
+
+  /** Rehearse a run as the executor does, passing every event to the collector. */
+  async function observed<T extends RunRecord>(
+    start: (
+      hooks: Pick<RunOptions, 'harness' | 'rehearsal' | 'allowHarnessChange' | 'onEvent'>,
+    ) => Promise<T>,
+  ) {
+    const harness = new RehearsalHarness({ kind: 'cli', config: {} });
+    const run = await start({
+      harness,
+      rehearsal: harness.hooks,
+      allowHarnessChange: true,
+      onEvent: (event) => {
+        harness.observe(event);
+      },
+    });
+    return { run, report: harness.report(run) };
+  }
+  const local = (id: string, value = id) => ({
+    input: null,
+    schema: z.string(),
+    run: () => {
+      if (value === 'fails') throw new Error(id);
+      return value;
+    },
+  });
+
+  it('reports no replays for a first rehearsal of local effects only (#656)', async () => {
+    const options = await setup();
+    const definition = workflow(async (ctx) => {
+      await ctx.now('now');
+      await ctx.writeFile('write', 'out.txt', 'x');
+      return ctx.step('step', local('step'));
+    });
+    const { run, report } = await observed((hooks) =>
+      runWorkflow(definition, { ...options, ...hooks, cwd: options.stateDir }),
+    );
+    expect(run.status).toBe('completed');
+    expect(Object.keys(run.steps)).toHaveLength(3);
+    expect(report.replays).toEqual([]);
+  });
+
+  it('lists every saved effect in launch order for a completed resume, whose body does not run (#656)', async () => {
+    const options = await setup();
+    const definition = workflow(async (ctx) => {
+      await ctx.step('b', local('b'));
+      await ctx.step('settled', { ...local('settled', 'fails'), onError: 'return' });
+      return ctx.step('a', local('a'));
+    });
+    await runWorkflow(definition, options);
+    const { run, report } = await observed((hooks) =>
+      runWorkflow(definition, { ...options, ...hooks, resume: true }),
+    );
+    expect(report.replays).toEqual([
+      { stepId: 'b', kind: 'step' },
+      { stepId: 'settled', kind: 'step' },
+      { stepId: 'a', kind: 'step' },
+    ]);
+    // The same record under a rehearsal that threw, as a refused resume does, replayed nothing.
+    const refused = new RehearsalHarness({ kind: 'cli', config: {} });
+    expect(refused.report(run, 'failed').replays).toEqual([]);
+  });
+
+  it('lists each replayed effect once for a completed run with a child, whose body runs again (#656)', async () => {
+    const options = await setup();
+    const kid = defineWorkflow({
+      name: 'kid',
+      version: '1',
+      input: z.null(),
+      output: z.string(),
+      run: (ctx) => ctx.step('inner', local('inner')),
+    });
+    const definition = defineWorkflow({
+      name: 'rehearsal',
+      version: '1',
+      input: z.null(),
+      output: z.string(),
+      children: [kid],
+      async run(ctx) {
+        await ctx.workflow('kid', kid, null);
+        return ctx.step('outer', local('outer'));
+      },
+    });
+    await runWorkflow(definition, options);
+    const { report } = await observed((hooks) =>
+      runWorkflow(definition, { ...options, ...hooks, resume: true }),
+    );
+    expect(report.replays.map(({ kind }) => kind)).toEqual(['step', 'step']);
+    expect(new Set(report.replays.map(({ stepId }) => stepId)).size).toBe(2);
   });
 
   /** What a rehearsal copy holds besides the run record's own snapshot and journal. */

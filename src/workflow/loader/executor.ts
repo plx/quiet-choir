@@ -1387,7 +1387,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           ...(rehearsal === undefined
             ? {}
             : {
-                rehearsal: rehearsal.report(run),
+                rehearsal: rehearsal.report(run, 'failed'),
                 stack: thrown instanceof Error ? (thrown.stack ?? thrown.message) : String(thrown),
               }),
           stepId: error instanceof WorkflowRunError ? error.stepId : null,
