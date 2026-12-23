@@ -105,7 +105,8 @@ output is still valid JSON. Under strict undefined, test an optional parameter w
 Rendered text is step identity. An engine upgrade or settings change that changes the output of an
 existing template changes the identity of every step that uses it. `test/prompts.test.ts` pins
 golden renders as a gate, like the schema-identity goldens. Do not run a formatter such as Prettier
-over template directories, because reformatting changes the rendered text.
+over template directories, because reformatting changes the rendered text. For packages, one
+[ignore pattern](packages.md#keep-formatters-off-templates) covers every template directory.
 
 ## Paths, includes and the root
 

@@ -24,6 +24,9 @@
   dry-run limit warning and the `sensitiveOptions` refusal of `defineHarness` changed the same way.
   The `no-tool-use:` prefix, the `--profile` flag and the `profile` record fields keep their names.
   Text already saved in a run record does not change.
+- Give package authors one ignore pattern that keeps Prettier off every package's prompt templates,
+  `**/*.quiet-choir/prompts/` (#674). A formatter that rewraps a template changes step identity.
+  `docs/packages.md` says where the line goes.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at
