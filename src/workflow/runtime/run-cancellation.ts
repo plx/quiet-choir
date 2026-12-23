@@ -40,7 +40,8 @@ export function recordHonoredAbort(record: RunRecord, reason: unknown, now: numb
 
 /**
  * Save a failed or cancelled run's typed recovery cause, which selects its `next` commands, and the
- * hint it chooses; the hint is removed when the chooser gives none (nothing recorded, a dry-run).
+ * hint it chooses; the hint is removed when the chooser gives none (a dry-run, or nothing recorded
+ * and no missing grant).
  * The cause is saved either way, so the record stays truthful. Paired with {@link clearRecovery}.
  * @internal
  */

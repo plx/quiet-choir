@@ -242,8 +242,8 @@ try {
     grantFile,
     `import { defineWorkflow, z } from ${JSON.stringify(api)};
 import { appendFileSync } from 'node:fs';
-export default defineWorkflow({name:'grant',version:'1',strictProfiles:false,input:z.object({}),output:z.string(),async run(ctx){
-  await ctx.step('prepare',{input:null,schema:z.null(),run:()=>{appendFileSync(${JSON.stringify(join(root, 'prepared'))},'prepare\\n');return null;}});
+export default defineWorkflow({name:'grant',version:'1',strictProfiles:false,input:z.object({prepare:z.boolean().default(true)}),output:z.string(),async run(ctx,input){
+  if (input.prepare) await ctx.step('prepare',{input:null,schema:z.null(),run:()=>{appendFileSync(${JSON.stringify(join(root, 'prepared'))},'prepare\\n');return null;}});
   return (await ctx.claude.text('edit',{prompt:'x',tools:['Edit']})).output;
 }});`,
   );
@@ -336,6 +336,29 @@ export default defineWorkflow({name:'grant',version:'1',strictProfiles:false,inp
   const misspelled = ['--state-dir', stateDir, '--grant', 'Nobody', '--json'];
   const unknown = documentOf(launch(elsewhere, ['resume', 'grant', ...misspelled]), 2);
   assert.match(unknown.error.message, /Unknown grant: Nobody\./u);
+  // The same failure on the first effect records nothing, and its entry completes the run too (#480).
+  const first = documentOf(
+    launch(project, [
+      'execute',
+      grantFile,
+      '--run-id',
+      'grant-first',
+      '--state-dir',
+      stateDir,
+      '--harness',
+      `fixture:${grantFixture}`,
+      '--require-grants',
+      '--input',
+      '{"prepare":false}',
+      '--json',
+    ]),
+    1,
+  );
+  assert.deepEqual(recorded('grant-first').steps, {});
+  assert.match(first.error.message, /workflow resume grant-first --grant write/u);
+  assert.equal(first.next.length, 1);
+  const recovered = documentOf(emitted([...first.next[0].argv, '--json']), 0);
+  assert.equal(recovered.output, 'edited');
   // One prepare for grant-open and one for grant; the forks reused it and the resume replayed it.
   assert.equal(readFileSync(join(root, 'prepared'), 'utf8'), 'prepare\nprepare\n');
 

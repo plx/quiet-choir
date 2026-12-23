@@ -580,14 +580,14 @@ export interface RunRecord {
    * a missing grant, `--strict-replay` for a replay divergence, re-finalizing with
    * `--accept-code-change` for a configuration or authoring failure, resuming with a higher value
    * of the stopping cap's flag (or the flag off) for a run-budget stop, or a plain resume. Absent
-   * when the run recorded nothing or was a dry-run.
+   * for a dry-run, and when the run recorded nothing unless a grant was missing.
    */
   recoveryHint?: string;
   /**
    * The typed cause behind `recoveryHint` and the failed run's `next` commands, saved on every
-   * failed or cancelled run, including one that recorded nothing or was a dry-run (which get no
-   * hint and no commands). Absent after success, on a suspension, and on records from builds before
-   * schema revision 10, whose failed runs get a plain resume command.
+   * failed or cancelled run, including one that gets no hint and no commands (a dry-run, or a run
+   * that recorded nothing and lacked no grant). Absent after success, on a suspension, and on
+   * records from builds before schema revision 10, whose failed runs get a plain resume command.
    */
   recoveryCause?: RecoveryCause;
   /** ISO creation timestamp. */

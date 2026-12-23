@@ -247,8 +247,9 @@ proceed; the copy is taken under the run's writer lock, and the workflow body (n
 callbacks) runs once more. If only the body tail/output validation failed, a tail-only fix can
 finish with zero repeated effects. `recoveryHint` and CLI errors identify this case, subject to step
 checks. The hint follows the typed failure cause: a grant, replay-divergence, settled-map change,
-run-budget stop or effect failure gets its own advice instead, and a run with nothing recorded or a
-dry-run gets none. The accepted source becomes the basis for later strict resumes.
+run-budget stop or effect failure gets its own advice instead. A dry-run gets none, and a run with
+nothing recorded gets one only for a grant failure. The accepted source becomes the basis for later
+strict resumes.
 
 Local callback identity uses the loaded function's `toString()` plus optional `version`. Under the
 CLI's tsx loader, comment/formatting-only callback edits preserve that source string; logic changes

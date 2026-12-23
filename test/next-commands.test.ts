@@ -16,7 +16,7 @@ import {
   StepIdentityChangedError,
 } from '../src/workflow/runtime/run-errors.js';
 import type { JsonValue } from '../src/workflow/runtime/model.js';
-import type { RecoveryCause } from '../src/workflow/runtime/recovery-hint.js';
+import { chooseRecoveryHint, type RecoveryCause } from '../src/workflow/runtime/recovery-hint.js';
 import type { RunRecord } from '../src/workflow/runtime/store.js';
 
 const launcher = ['/x/node', '/y/bin/run.js'];
@@ -1005,15 +1005,34 @@ describe('cause-aware failed-run entries (#284)', () => {
       expect(failure({ code, run: saved }), code).toEqual(expected);
   });
 
+  // A resume with the grant fixes the failure, so that cause alone keeps its entry (#480).
   it.each(causes)(
-    'a failed run whose cause is %s and that recorded nothing gets no entry',
-    (_label, cause) => {
+    'a failed run whose cause is %s and that recorded nothing gets an entry only for a grant',
+    (_label, cause, expected) => {
       const empty = failed(cause, { steps: {} });
-      expect(runNextCommands(empty, 'failed', stateDir, launcher)).toEqual([]);
-      expect(failure({ run: empty })).toEqual([]);
-      expect(failure({ code: 'start.timeout', run: empty })).toEqual([]);
+      const entries = cause?.kind === 'grant' ? expected : [];
+      expect(argvs(runNextCommands(empty, 'failed', stateDir, launcher))).toEqual(entries);
+      expect(failure({ run: empty })).toEqual(entries);
+      expect(failure({ code: 'start.timeout', run: empty })).toEqual(entries);
     },
   );
+
+  it('gives an empty run an entry exactly when it gets a hint', () => {
+    for (const [label, cause] of causes) {
+      if (cause === undefined) continue;
+      const hint = chooseRecoveryHint({
+        cause,
+        rehearsal: false,
+        recordedWork: false,
+        allTerminal: false,
+        sourceChanged: false,
+        runId: 'r1',
+        launchable: true,
+      });
+      const entries = runNextCommands(failed(cause, { steps: {} }), 'failed', stateDir);
+      expect(entries.length > 0, label).toBe(hint !== undefined);
+    }
+  });
 
   it.each(causes)('a rehearsal whose cause is %s gets no entry', (_label, cause) => {
     expect(failure({ run: failed(cause), rehearsal: true })).toEqual([]);

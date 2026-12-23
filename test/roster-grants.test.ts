@@ -551,24 +551,33 @@ describe('call-time grant cause through a raw class-only call', () => {
     },
   );
 
-  it('saves the cause but no recovery hint when the raw call is the first effect', async ({
+  it('gives the same advice when the raw call is the first effect (#480)', async ({
     stateDir,
     runs,
   }) => {
     const { invoke, harness } = fake();
+    const definition = rawEdit(true, false);
+    const options = { stateDir, runId, input: null, harness };
     const error: unknown = await runs
-      .run(rawEdit(true, false), { stateDir, runId, input: null, harness, grants: ['Fixer'] })
+      .run(definition, { ...options, grants: ['Fixer'] })
       .catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(WorkflowRunError);
-    // The message itself still carries the grant advice; there is nothing recorded to resume.
     expect((error as Error).message).toMatch(
       /^Step edit \(claude\) failed:.*--grant write or --grant all/u,
     );
     expect((error as Error).message).not.toContain('(unknown)');
     const saved = await readRun({ stateDir, runId });
-    expect(saved.recoveryHint).toBeUndefined();
+    expect(saved.steps).toEqual({});
     expect(saved.recoveryCause).toEqual(classOnly);
+    expect(saved.recoveryHint).toContain("grants: ['write'] (or grants: ['all'])");
+    const launch = { entrypoint: join(stateDir, 'w.mts'), tsconfig: null };
+    const next = runNextCommands({ ...saved, launch }, 'failed', stateDir);
+    expect(next.map(({ argv }) => argv.slice(-2))).toEqual([['--grant', 'write']]);
     expect(invoke).not.toHaveBeenCalled();
+    // The advice works: a resume with the access class completes the run that recorded nothing.
+    await expect(
+      runs.run(definition, { ...options, resume: true, grants: ['write'] }),
+    ).resolves.toMatchObject({ status: 'completed' });
   });
 });
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   chooseRecoveryHint,
+  resumableWhenEmpty,
   type RecoveryCause,
   type RecoveryHintInput,
 } from '../src/workflow/runtime/recovery-hint.js';
@@ -60,10 +61,13 @@ describe('chooseRecoveryHint', () => {
         [true, false].map((sourceChanged) => ({ cause, allTerminal, sourceChanged })),
       ),
     ),
-  )('gives no hint under rehearsal or without recorded work: %j', (facts) => {
+  )('gives no hint under rehearsal, nor without recorded work or a missing grant: %j', (facts) => {
     expect(hint({ ...facts, rehearsal: true })).toBeUndefined();
-    expect(hint({ ...facts, recordedWork: false })).toBeUndefined();
     expect(hint({ ...facts, rehearsal: true, recordedWork: false })).toBeUndefined();
+    // Resuming with the grant fixes the failure, so that cause keeps its hint with nothing to reuse.
+    const empty = facts.cause.kind === 'grant' ? hint(facts) : undefined;
+    expect(hint({ ...facts, recordedWork: false })).toBe(empty);
+    expect(resumableWhenEmpty(facts.cause)).toBe(facts.cause.kind === 'grant');
   });
 
   // [cause, allTerminal, sourceChanged, expected hint]

@@ -23,7 +23,8 @@ refuses an accepted resume that would meet a settled map changed beyond its mapp
 (`SettledMapChangedError`). Amended by #829: a fork that omits its input inherits the source's only
 when the current input schema parses that value back unchanged, and is otherwise refused without
 creating a run ([ADR 0017](0017-schema-first-values.md)). Amended by #479: `workflow resume` takes
-`--grant`, so the grant entry and hint name `resume`.
+`--grant`, so the grant entry and hint name `resume`. Amended by #480: a grant failure on a run that
+recorded nothing gets both.
 
 ## Context
 
@@ -580,7 +581,8 @@ do not change.
 
 Limits: a grant failure on the first effect records nothing, so it gets no hint and no entry,
 although `execute --resume --grant` would work; hint and entry stay consistent, and a later change
-can revisit both together. Cancelled runs still get no entries (their status is not `failed`).
+can revisit both together (#480, below, did). Cancelled runs still get no entries (their status is
+not `failed`).
 
 ## Amendment: `--grant` on workflow resume (#479)
 
@@ -594,3 +596,11 @@ does.
 `--profile`, `--policy`, `--policy-reset` and `--allow-model-override` stay off `resume`, on
 `execute --resume` and `start --resume`. A grant answers a refusal and only adds an authorization;
 those flags change the run's saved policy, and no recovery entry needs them.
+
+## Amendment: grant advice for a run that recorded nothing (#480)
+
+The empty-run rule withholds the hint and the entry because a resume has nothing to reuse and would
+only repeat the failure. A missing grant is different: the resume supplies it. So a grant cause gets
+its hint and its entry on a run that recorded no step or map, and every other cause, a run-budget
+stop included, still gets neither. The hint chooser and `runNextCommands` share one predicate,
+`resumableWhenEmpty`, so they cannot disagree. A dry-run still gets no advice.

@@ -886,7 +886,7 @@ placeholders. Text inspect and human failure messages print each entry as
 
 | Source                                                | Entries                                                                                                                   |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `workflow.failed`, saved failed run, nothing recorded | none, as there is no recovery hint: the run recorded no step or map                                                       |
+| `workflow.failed`, saved failed run, nothing recorded | none, as there is no recovery hint, when the run recorded no step or map; a grant cause still gets its entry              |
 | `workflow.failed`, saved failed run, grant cause      | under `requireGrants` only: `resume RUN --state-dir DIR --grant ROLE`, or `ACCESS` for overrides                          |
 | `workflow.failed`, saved failed run, divergence       | a fork from the stored entrypoint; none for a legacy checkpoint                                                           |
 | `workflow.failed`, saved failed run, map changed      | `resume … --accept-code-change`, then a fork, when only the mapper changed; otherwise only a fork                         |

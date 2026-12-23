@@ -10,7 +10,7 @@ import {
 import type { CliErrorCode } from '../runtime/run-errors.js';
 import type { JsonValue } from '../runtime/model.js';
 import { hasRecordedWork, recordSchemaDrift } from '../runtime/record.js';
-import type { RecoveryCause } from '../runtime/recovery-hint.js';
+import { resumableWhenEmpty, type RecoveryCause } from '../runtime/recovery-hint.js';
 import type { RunRecord } from '../runtime/store.js';
 
 // The runtime builds its own refusal commands, so these live there; they stay importable here.
@@ -150,12 +150,12 @@ function failedNext(
  * Follow-ups for a saved run in a given (possibly derived) status: for a failed run, the entries
  * its saved `recoveryCause` selects (`--grant` for a grant failure, a fork after a replay
  * divergence or settled-map change, `<flag> <LIMIT>` after a run-budget stop, otherwise a plain
- * resume), and none when it recorded no step or map, matching its absent recovery hint; resume a
- * stale run; answer a suspended run's waiting questions (at most {@link maxAnswerEntries}), then
- * resume it. A run without a stored entrypoint (an embedded run) cannot be resumed by ID and gets
- * none, and neither does a run this build cannot fully read (`recordSchemaDrift`): it refuses to
- * resume it until quiet-choir is upgraded. Resume entries repeat the run's recorded launch policy
- * (fixture harness, block wait mode).
+ * resume), and none when it recorded no step or map and lacks no grant, matching its absent recovery
+ * hint; resume a stale run; answer a suspended run's waiting questions (at most
+ * {@link maxAnswerEntries}), then resume it. A run without a stored entrypoint (an embedded run)
+ * cannot be resumed by ID and gets none, and neither does a run this build cannot fully read
+ * (`recordSchemaDrift`): it refuses to resume it until quiet-choir is upgraded. Resume entries
+ * repeat the run's recorded launch policy (fixture harness, block wait mode).
  * @internal
  */
 export function runNextCommands(
@@ -166,7 +166,9 @@ export function runNextCommands(
 ): NextCommand[] {
   if (!run.launch || recordSchemaDrift(run)) return [];
   if (status === 'failed')
-    return hasRecordedWork(run) ? failedNext(run, run.launch.entrypoint, stateDir, launcher) : [];
+    return hasRecordedWork(run) || resumableWhenEmpty(run.recoveryCause)
+      ? failedNext(run, run.launch.entrypoint, stateDir, launcher)
+      : [];
   if (status === 'stale')
     return [
       {

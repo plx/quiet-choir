@@ -8,7 +8,9 @@
  *
  * Invariants:
  * - A rehearsal (dry-run) never gets resume advice.
- * - A run with no recorded step or map gets no hint: there is nothing to reuse.
+ * - A run with no recorded step or map gets a hint only for a grant failure
+ *   ({@link resumableWhenEmpty}): there is nothing to reuse, and only the missing grant is fixed by
+ *   the resume itself.
  * - Only a configuration or authoring failure, or a settled map whose only change is its mapper,
  *   suggests `--accept-code-change`. A grant failure names `workflow resume RUN --grant` (with the
  *   access class alone when call-site capability overrides make a roster entry grant ineffective), a
@@ -113,10 +115,19 @@ export interface RecoveryHintInput {
   readonly launchable: boolean;
 }
 
+/**
+ * Whether a failed run that recorded no step or map still gets its hint and `next` entry. The hint
+ * and the loader's `runNextCommands` share this rule, so one never appears without the other.
+ * @internal
+ */
+export function resumableWhenEmpty(cause: RecoveryCause | undefined): boolean {
+  return cause?.kind === 'grant';
+}
+
 /** The recovery hint to save on a failed run, or undefined for none. @internal */
 export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined {
   const { cause } = input;
-  if (input.rehearsal || !input.recordedWork) return undefined;
+  if (input.rehearsal || !(input.recordedWork || resumableWhenEmpty(cause))) return undefined;
   switch (cause.kind) {
     case 'grant': {
       const spell = (name: string) =>

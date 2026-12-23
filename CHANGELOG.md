@@ -6,6 +6,9 @@
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.
   A fixture file copied from the recipe needs an answer for the new `grounded` question.
+- Give a grant failure on a run's first effect its recovery hint and `next` entry (#480; amends ADR
+  0006). Such a run has recorded no step or map, so it got neither, although resuming with `--grant`
+  completes it. Every other cause on an empty run still gets none.
 - Accept `--grant` on `workflow resume` (#479; amends ADR 0006), with the meaning it has on
   `execute`. A grant failure's `next` entry is now `resume RUN --state-dir DIR --grant ROLE`, not
   `execute --resume --run-id RUN …`, and its recovery hint names `workflow resume RUN --grant ROLE`,
