@@ -65,9 +65,9 @@ node bin/run.js workflow execute packages/execute-epic-ticket.quiet-choir \
   human `inspect` view shows the landing child in its workflow tree as
   `land: merge-down-pr@1 completed`.
 - A `blocked`, `stopped`, `needs-decision` or `held` run is complete. Once the cause is handled,
-  start a new run (a new `--run-id`): the start step reuses the ticket branch, and filings match
-  open issues by exact title, so nothing is redone. A ticket whose PR is open goes straight to the
-  landing child.
+  start a new run (a new `--run-id`): the start step reuses the ticket branch, and filings find the
+  open issues an earlier run filed, so nothing is redone. A ticket whose PR is open goes straight to
+  the landing child.
 - A zero-publish rehearsal of a real ticket: the same command with `"until":"plan"` (or
   `"implement"`) and a different run ID. It reads GitHub and plans (and implements on the local
   branch), but pushes, comments, files and merges nothing.
@@ -121,19 +121,19 @@ given, else its own default root.
 | Survey    | no agent                                                               | `gh.epic.snapshot` with the `epic-E/` head prefix, the states of outside dependencies (an unreadable one counts as open, so only the tickets naming it wait), and `nextTicket` with the hold labels. In-flight work first, then a finished split, then the first ready ticket; `ticket` pins one. Sub-issue epics only: a task-list epic blocks at survey. An in-flight PR from another repository blocks too. |
 | Plan      | `Planner` opus / high (+ `Skeptic` opus / medium)                      | The `start` step prepares the ticket branch in the worktree; the planner decides ready, obsolete, needs-decision, blocked or split. An obsolete verdict closes only if the skeptic agrees, else the ticket is planned again once. A ready plan is saved as `plan.json`.                                                                                                                                        |
 | Implement | `ImplementTeam.mechanic` sonnet / high or `.surgeon` opus / high       | The slot by the plan's complexity and size (or `implementer`). The workflow then verifies the report (criteria, commits on the branch, commits of its own, a clean tree) and runs the full suite at that head; a failure gets one follow-up round (the mechanic escalates, the surgeon finishes) with the check log.                                                                                           |
-| Publish   | `Scribe` sonnet / medium ∥ `Scribe` sonnet / medium                    | The PR text from the plan, the report and the diff snapshot, beside the follow-up write-ups, which the workflow files (or matches to an open issue) under the follow-up epic. Push with lease at the checked head, then `pr.create`. In GitHub Codex mode, wait for Codex's first review.                                                                                                                      |
+| Publish   | `Scribe` sonnet / medium ∥ `Scribe` sonnet / medium                    | The PR text from the plan, the report and the diff snapshot, beside the follow-up write-ups, which the workflow files (or finds, when an earlier run filed them) under the follow-up epic. Push with lease at the checked head, then `pr.create`. In GitHub Codex mode, wait for Codex's first review.                                                                                                         |
 | Land      | [`merge-down-pr`](../merge-down.quiet-choir/README.md), with its tiers | `ctx.workflow('land', mergeDownPr, input)`: review against the ticket, thread triage and fixes, the CI and review gate, the merge (`mergeDown.mergeMethod`, squash by default) and the issue summary, in the `land/` frame.                                                                                                                                                                                    |
 | Report    | no agent                                                               | Tick the ticket's checklist line, append the ledger line, and survey again for `remaining` and `next`.                                                                                                                                                                                                                                                                                                         |
 
 Every mechanical step is a durable effect that costs no model call. There is no Clerk, Copyist or
 Recopyist and no verified relay. GitHub reads, waits and writes go through `quiet-choir/github`,
-except what it lacks: the sub-issue link of an issue found by title, an issue read that answers a
-404 with null, and the exact-title lookup are versioned steps over raw `gh api` in `lib/github.ts`.
-Git and the check suite run as versioned `ctx.step` callbacks (`lib/git.ts`, `lib/checks.ts`). The
-checklist tick and the slice insert are pure edits of the epic body, written with `issue.edit` by
-the steps merge-down uses for its follow-up epic (`merge-down.quiet-choir/lib/epic.ts`). Each reads
-before it writes, so a retry or resume finds the state the last attempt left: a ticked line is not
-ticked again, a listed slice is not listed again, a push that happened is skipped.
+except for an issue read that answers a 404 with null, a versioned step over raw `gh api` in
+`lib/github.ts`. Git and the check suite run as versioned `ctx.step` callbacks (`lib/git.ts`,
+`lib/checks.ts`). The checklist tick and the slice insert are pure edits of the epic body, written
+with `issue.edit` by the steps merge-down uses for its follow-up epic
+(`merge-down.quiet-choir/lib/epic.ts`). Each reads before it writes, so a retry or resume finds the
+state the last attempt left: a ticked line is not ticked again, a listed slice is not listed again,
+a push that happened is skipped.
 
 Nothing unverified is published. The implementer reports criteria, not `checkPassed` or a head;
 `verify` refuses missing reported commits, a branch with no commits of its own and a dirty tree; the
@@ -151,7 +151,7 @@ agreement.
 | `ticket`            | none                                    | Work on this ticket instead of the survey's choice.                                                                                                                                         |
 | `decision`          | none                                    | The maintainer's answer to a `needs-decision` question on `ticket`; posted on the issue (removing the label) before planning.                                                               |
 | `until`             | `land`                                  | `survey`, `plan`, `implement`, `pr` or `land`. `survey` and `plan` change nothing; `implement` commits only to the local branch.                                                            |
-| `followupEpic`      | none                                    | Epic for follow-ups; found by title or created on first need, and carried in the result.                                                                                                    |
+| `followupEpic`      | none                                    | Epic for follow-ups; by default the open one an earlier run created with the same title, else a new one, carried in the result. Pass it for an epic made any other way.                     |
 | `followupEpicTitle` | `Epic: enhancements, wave 3`            | Title of that epic.                                                                                                                                                                         |
 | `standingNotes`     | `[]`                                    | Decisions every planner, implementer and landing reviewer applies without re-litigating; also passed to the child.                                                                          |
 | `maxCandidates`     | 3                                       | Tickets to try when earlier ones turn out blocked by an undeclared dependency.                                                                                                              |
@@ -211,17 +211,14 @@ without a `ticket` or an unknown `until` fails before the run starts.
 - **Checklist edits** read the epic body and write it back only if nobody edited it meanwhile, else
   read it again. After five reads that someone else's edit followed, the body is left alone and
   `notes` says which line is missing or not ticked.
-- **Raw `gh api` mechanics** for what `quiet-choir/github` lacks: the sub-issue link (`addSubIssue`
-  after a parent read; an issue under another parent is never moved).
-- **Title lookup before filing.** `issue.create` reconciles only by its run-scoped marker, so a run
-  restarted with a new run ID could file again; every slice, follow-up and the follow-up epic is
-  first looked up by exact title among open issues, as the native helper filed: among the parent's
-  open sub-issues (the epic's from the survey for a slice, the follow-up epic's for a follow-up),
-  then by an exact-title search, then, since the search index lags a just-filed issue, among the 100
-  newest open issues listed without a search, which is what the native helper's title-to-number
-  records covered. A slice or follow-up found that way is linked as a sub-issue of its epic, since
-  an interrupted run may have filed it before the link; a slice that already belongs to another
-  parent blocks the split, and such a follow-up is kept where it is.
+- **Keys, not titles, before filing.** The native helper looked up an open issue by its exact title
+  before filing. Here every slice, follow-up and the follow-up epic is filed with an `issue.create`
+  key: the ticket and the exact title, or the title alone for the follow-up epic, which the runs of
+  several epics share. A run restarted under a new run ID finds the open issue with the key, links
+  it to its epic if needed, and does not file it again. A rerun whose scribe writes another title
+  files a new issue, as natively. A slice that already belongs to another parent blocks the split,
+  and such a follow-up is kept where it is. Issues filed by hand, or by a run from before #683,
+  carry no key and are not matched, so pass `followupEpic` if you have one.
 - **needs-decision stays a return-and-rerun** with `ticket` and `decision`, the native output
   contract, rather than `ctx.ask`: the burn-down orchestrator acts on the returned statuses.
 - **An in-flight ticket with `until` short of `pr`** stops (`would land it`) instead of landing, and
@@ -229,8 +226,8 @@ without a `ticket` or an unknown `until` fails before the run starts.
 - **The PR body** is normalized as the native `open-pr` did (closing keywords for other issues,
   bare, qualified or as issue URLs, become `Refs`; `Closes #N` and `Part of #E` added when missing),
   and the filed follow-ups are listed from a template before the footer.
-- **Slices** are filed as sub-issues of the epic with `issue.create` (an issue found by title is
-  reused and linked to the epic), then one checklist step lists them after the parent.
+- **Slices** are filed as sub-issues of the epic with `issue.create` (one that an earlier run filed
+  is reused and linked to the epic), then one checklist step lists them after the parent.
 
 ## Known limitations
 
@@ -335,7 +332,5 @@ issues:
 | Gap                                                                                                     | ADR       | Issue          |
 | ------------------------------------------------------------------------------------------------------- | --------- | -------------- |
 | `ctx.worktree` cannot be rehearsed under `--dry-run`, and a handle cannot adopt a branch across runs    | 0063      | #681           |
-| `quiet-choir/github` has no sub-issue link write for an issue it did not file                           | 0046      | not filed yet  |
-| `issue.create` reconciles only by a run-scoped marker, so a fresh run refiles without a title lookup    | 0046      | #683           |
 | `nextTicket` has no preferred-ticket option (the native `--prefer`)                                     | 0048      | #684           |
 | Package mechanics (command wrappers, the check-suite runner) are imported across packages, not in `std` | 0063/0065 | #685; see #671 |

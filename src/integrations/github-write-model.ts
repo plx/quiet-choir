@@ -54,6 +54,21 @@ export interface GithubIssueCreateOptions {
   readonly labels?: readonly string[];
   /** An issue number in the same repository to make the new issue a sub-issue of. */
   readonly parent?: number;
+  /** See {@link GithubKeyedIssueCreateOptions}, which gives `key`. */
+  readonly key?: undefined;
+}
+
+/**
+ * Arguments of `issue.create` with a `key`: a name for the issue that stays the same across runs,
+ * so a run started again under a new run ID finds the open issue an earlier run filed.
+ */
+export interface GithubKeyedIssueCreateOptions extends Omit<GithubIssueCreateOptions, 'key'> {
+  /**
+   * What the issue is, chosen by the caller and unique in the repository, such as
+   * `release-notes/1.4`: 1 to 200 letters, digits, `.`, `_`, `:`, `/` and `-`, starting with a
+   * letter or digit. It enters the body in a second hidden comment.
+   */
+  readonly key: string;
 }
 
 /** How `issue.close` closes an issue. */
@@ -193,6 +208,22 @@ export interface GithubIssueCreateResult {
   readonly parent: number | null;
 }
 
+/** Result of `issue.create` with a `key`. */
+export interface GithubKeyedIssueCreateResult extends Omit<GithubIssueCreateResult, 'parent'> {
+  /** The requested parent, now linked; null when none was requested or `parentConflict` is set. */
+  readonly parent: number | null;
+  /**
+   * The other parent of an issue that was found and is already a sub-issue elsewhere, which is
+   * never moved; otherwise null.
+   */
+  readonly parentConflict: {
+    /** The other parent's issue number. */
+    readonly number: number;
+    /** Its `OWNER/REPO`. */
+    readonly repository: string;
+  } | null;
+}
+
 /** Result of `issue.close` and `issue.reopen`. */
 export interface GithubIssueStateResult {
   /** Issue number. */
@@ -254,14 +285,22 @@ export const threadReplyResultSchema: z.ZodType<GithubThreadReplyResult> = z.obj
   resolved: z.boolean(),
 });
 
-/** Step schema of `issue.create`. @internal */
-export const issueCreateResultSchema: z.ZodType<GithubIssueCreateResult> = z.object({
+const issueCreateResult = z.object({
   number: z.int().positive(),
   url: z.string(),
   nodeId: z.string(),
   created: z.boolean(),
   parent: z.int().positive().nullable(),
 });
+
+/** Step schema of `issue.create`. @internal */
+export const issueCreateResultSchema: z.ZodType<GithubIssueCreateResult> = issueCreateResult;
+
+/** Step schema of `issue.create` with a `key`. @internal */
+export const keyedIssueCreateResultSchema: z.ZodType<GithubKeyedIssueCreateResult> =
+  issueCreateResult.extend({
+    parentConflict: z.object({ number: z.int().positive(), repository: z.string() }).nullable(),
+  });
 
 /** Step schema of `issue.close` and `issue.reopen`. @internal */
 export const issueStateResultSchema: z.ZodType<GithubIssueStateResult> = z.object({
@@ -321,6 +360,18 @@ export function githubMarker(idempotencyKey: string): string {
   return `<!-- quiet-choir:${idempotencyKey} -->`;
 }
 
+/**
+ * The hidden comment that carries an `issue.create` `key`: `<!-- quiet-choir-key:KEY -->`. Its
+ * prefix is not the step marker's, so neither can be read as the other. @internal
+ */
+export function githubKeyMarker(key: string): string {
+  if (!keyPattern.test(key) || key.length > 200)
+    throw new Error(
+      `github issue.create key ${JSON.stringify(key)} must be 1 to 200 letters, digits, ".", "_", ":", "/" and "-", starting with a letter or digit.`,
+    );
+  return `<!-- quiet-choir-key:${key} -->`;
+}
+
 /** Whether `body` carries the exact, full marker of `idempotencyKey`. @internal */
 export function hasMarker(body: string | null | undefined, idempotencyKey: string): boolean {
   return typeof body === 'string' && body.includes(githubMarker(idempotencyKey));
@@ -346,11 +397,12 @@ export function checkBodyLength(body: string, label: string): void {
 }
 
 /**
- * `body`, a blank line and the marker. Throws a plain Error, before any write, when the result
- * exceeds GitHub's 65536-character limit. @internal
+ * `body`, a blank line, the marker of `key` when given, and the step's marker. Throws a plain Error,
+ * before any write, when the result exceeds GitHub's 65536-character limit. @internal
  */
-export function withMarker(body: string, idempotencyKey: string): string {
-  const marked = `${body}\n\n${githubMarker(idempotencyKey)}`;
+export function withMarker(body: string, idempotencyKey: string, key?: string | null): string {
+  const keyed = key == null ? '' : `${githubKeyMarker(key)}\n`;
+  const marked = `${body}\n\n${keyed}${githubMarker(idempotencyKey)}`;
   const length = characters(marked);
   if (length > GITHUB_BODY_LIMIT)
     throw new Error(
@@ -371,6 +423,26 @@ export function shouldResolve(
   resolve: boolean | undefined,
 ): boolean {
   return resolve ?? firstAuthor?.__typename === 'Bot';
+}
+
+/**
+ * The issue `issue.create` returns instead of filing one, from one page of the viewer's issues: one
+ * this step filed, in any state; else, with a `key`, an open one that carries the key. A closed
+ * issue with the key is passed over, so finished work can be filed again. Pull requests, which the
+ * REST list includes, never match. @internal
+ */
+export function findFiled<
+  T extends {
+    readonly body?: string | null | undefined;
+    readonly state?: string | undefined;
+    readonly pull_request?: unknown;
+  },
+>(rows: readonly T[], idempotencyKey: string, key: string | null): T | undefined {
+  const issues = rows.filter((row) => row.pull_request === undefined || row.pull_request === null);
+  const own = findMarked(issues, idempotencyKey);
+  if (own !== undefined || key === null) return own;
+  const marker = githubKeyMarker(key);
+  return issues.find((row) => row.state === 'open' && row.body?.includes(marker) === true);
 }
 
 /** What `issue.create` does about `parent`. @internal */
@@ -762,6 +834,7 @@ export const issueListPageSchema = z.array(
     number: issueNumber,
     html_url: z.string(),
     node_id: z.string(),
+    state: z.string().optional(),
     body: z.string().nullish(),
     pull_request: z.unknown().optional(),
   }),

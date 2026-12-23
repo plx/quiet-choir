@@ -36,7 +36,9 @@ import {
   commentResultSchema,
   createDecision,
   editChanges,
+  findFiled,
   findMarked,
+  githubKeyMarker,
   graphqlWrite,
   issueCreateResultSchema,
   isMissing,
@@ -55,6 +57,7 @@ import {
   issueStateResultSchema,
   issueTextArgv,
   issueTextResponseSchema,
+  keyedIssueCreateResultSchema,
   labelEnsureResultSchema,
   labelPostResponseSchema,
   labelReadArgv,
@@ -128,6 +131,8 @@ import {
   type GithubIssueLabelsResult,
   type GithubIssueReopenOptions,
   type GithubIssueStateResult,
+  type GithubKeyedIssueCreateOptions,
+  type GithubKeyedIssueCreateResult,
   type GithubLabelEnsureOptions,
   type GithubLabelEnsureResult,
   type GithubPrCloseOptions,
@@ -186,11 +191,18 @@ export interface GithubWriteOps {
   };
   /** See `GithubClient.issue`. */
   readonly issue: {
-    readonly create: (
-      id: string,
-      args: GithubIssueCreateOptions,
-      policy?: GithubWriteSettings,
-    ) => Promise<GithubIssueCreateResult>;
+    readonly create: {
+      (
+        id: string,
+        args: GithubKeyedIssueCreateOptions,
+        policy?: GithubWriteSettings,
+      ): Promise<GithubKeyedIssueCreateResult>;
+      (
+        id: string,
+        args: GithubIssueCreateOptions,
+        policy?: GithubWriteSettings,
+      ): Promise<GithubIssueCreateResult>;
+    };
     readonly close: (
       id: string,
       args: GithubIssueCloseOptions,
@@ -516,6 +528,101 @@ export function githubWrites(
     return { id: posted.id, url: posted.html_url, created: true };
   }
 
+  /** File an issue, or find the one filed before, and link it to its parent. */
+  function createIssue(
+    id: string,
+    args: unknown,
+    policy: unknown,
+  ): Promise<GithubIssueCreateResult | GithubKeyedIssueCreateResult> {
+    const given = options(args, 'issue.create');
+    const settings = helpers.policy(policy);
+    const title = text(given['title'], 'github issue.create title');
+    const body = text(given['body'], 'github issue.create body');
+    const labels = labelList(given['labels'], 'issue.create');
+    const parent =
+      given['parent'] === undefined
+        ? null
+        : positiveInteger(given['parent'], 'github issue.create parent');
+    const issueKey = optionalText(given['key'], 'github issue.create key');
+    if (issueKey !== null) githubKeyMarker(issueKey);
+    checkBodyLength(body, 'github issue.create body');
+    return step<GithubIssueCreateResult | GithubKeyedIssueCreateResult>(
+      'issue.create',
+      id,
+      // A create without a key keeps the input, and so the identity, it had before keys existed.
+      { title, body, labels, parent, ...(issueKey === null ? {} : { key: issueKey }) },
+      issueKey === null ? issueCreateResultSchema : keyedIssueCreateResultSchema,
+      settings,
+      async (gh) => {
+        // Read the wanted parent first, so a parent that does not exist (or is a pull request)
+        // fails before any write instead of leaving an unlinked issue behind.
+        const wanted =
+          parent === null
+            ? null
+            : (await gh.read(parentIdReadArgv(repo, parent), parentIdResponseSchema)).data
+                .repository.wanted;
+        const marked = withMarker(body, gh.key, issueKey);
+        const info = repoInfoRead(repo);
+        const viewer = info.map(await gh.read(info.argv, info.schema)).viewer;
+        // The REST list, not search: search's index lags, and would miss exactly the issue a
+        // crashed attempt has just created. Newest first, so that issue is on the first page.
+        let found: { number: number; html_url: string; node_id: string } | undefined;
+        for (let page = 1; found === undefined; page++) {
+          const rows = await gh.read(issueListArgv(repo, viewer, page), issueListPageSchema);
+          found = findFiled(rows, gh.key, issueKey);
+          if (rows.length < ISSUE_PAGE_SIZE) break;
+        }
+        const issue =
+          found ??
+          (await gh.write(
+            restWrite(repo, 'POST', 'issues', {
+              title,
+              body: marked,
+              ...(labels === null ? {} : { labels }),
+            }),
+            issuePostResponseSchema,
+          ));
+        const result = {
+          number: issue.number,
+          url: issue.html_url,
+          nodeId: issue.node_id,
+          created: found === undefined,
+          parent,
+          ...(issueKey === null ? {} : { parentConflict: null }),
+        };
+        if (wanted === null) return result;
+        const link = (childId: string) =>
+          gh.write(
+            graphqlWrite(repo, ADD_SUB_ISSUE_MUTATION, { issueId: wanted.id, subIssueId: childId }),
+            addSubIssueResponseSchema,
+          );
+        if (found === undefined) {
+          // A fresh issue has no parent. If something links it first, addSubIssue refuses and the
+          // retry takes the found path below, which reads the parent.
+          await link(issue.node_id);
+          return result;
+        }
+        const { child } = (
+          await gh.read(parentReadArgv(repo, issue.number), parentReadResponseSchema)
+        ).data.repository;
+        const current = child.parent;
+        const decision = parentDecision(current, wanted);
+        if (decision === 'link') await link(child.id);
+        if (decision !== 'different' || current === null) return result;
+        const repository = current.repository.nameWithOwner;
+        if (issueKey !== null)
+          return {
+            ...result,
+            parent: null,
+            parentConflict: { number: current.number, repository },
+          };
+        throw new Error(
+          `github issue.create ${id}: issue #${String(issue.number)} already has parent ${repository}#${String(current.number)}, not #${String(parent)}; it is never moved.`,
+        );
+      },
+    );
+  }
+
   /** Close or reopen when the state matches. */
   function changeState(
     op: 'issue.close' | 'issue.reopen',
@@ -680,96 +787,7 @@ export function githubWrites(
     },
 
     issue: {
-      create: (id, args, policy) => {
-        const given = options(args, 'issue.create');
-        const settings = helpers.policy(policy);
-        const title = text(given['title'], 'github issue.create title');
-        const body = text(given['body'], 'github issue.create body');
-        const labels = labelList(given['labels'], 'issue.create');
-        const parent =
-          given['parent'] === undefined
-            ? null
-            : positiveInteger(given['parent'], 'github issue.create parent');
-        checkBodyLength(body, 'github issue.create body');
-        return step(
-          'issue.create',
-          id,
-          { title, body, labels, parent },
-          issueCreateResultSchema,
-          settings,
-          async (gh) => {
-            // Read the wanted parent first, so a parent that does not exist (or is a pull request)
-            // fails before any write instead of leaving an unlinked issue behind.
-            const wanted =
-              parent === null
-                ? null
-                : (await gh.read(parentIdReadArgv(repo, parent), parentIdResponseSchema)).data
-                    .repository.wanted;
-            const marked = withMarker(body, gh.key);
-            const info = repoInfoRead(repo);
-            const viewer = info.map(await gh.read(info.argv, info.schema)).viewer;
-            // The REST list, not search: search's index lags, and would miss exactly the issue a
-            // crashed attempt has just created. Newest first, so that issue is on the first page.
-            let found: { number: number; html_url: string; node_id: string } | undefined;
-            for (let page = 1; found === undefined; page++) {
-              const rows = await gh.read(issueListArgv(repo, viewer, page), issueListPageSchema);
-              found = findMarked(
-                rows.filter((row) => row.pull_request === undefined || row.pull_request === null),
-                gh.key,
-              );
-              if (rows.length < ISSUE_PAGE_SIZE) break;
-            }
-            const issue =
-              found ??
-              (await gh.write(
-                restWrite(repo, 'POST', 'issues', {
-                  title,
-                  body: marked,
-                  ...(labels === null ? {} : { labels }),
-                }),
-                issuePostResponseSchema,
-              ));
-            if (wanted !== null) {
-              if (found === undefined) {
-                // A fresh issue has no parent. If something links it first, addSubIssue refuses
-                // and the retry takes the found path below, which reads the parent.
-                await gh.write(
-                  graphqlWrite(repo, ADD_SUB_ISSUE_MUTATION, {
-                    issueId: wanted.id,
-                    subIssueId: issue.node_id,
-                  }),
-                  addSubIssueResponseSchema,
-                );
-              } else {
-                const { child } = (
-                  await gh.read(parentReadArgv(repo, issue.number), parentReadResponseSchema)
-                ).data.repository;
-                const current = child.parent;
-                const decision = parentDecision(current, wanted);
-                if (decision === 'different' && current !== null)
-                  throw new Error(
-                    `github issue.create ${id}: issue #${String(issue.number)} already has parent ${current.repository.nameWithOwner}#${String(current.number)}, not #${String(parent)}; it is never moved.`,
-                  );
-                if (decision === 'link')
-                  await gh.write(
-                    graphqlWrite(repo, ADD_SUB_ISSUE_MUTATION, {
-                      issueId: wanted.id,
-                      subIssueId: child.id,
-                    }),
-                    addSubIssueResponseSchema,
-                  );
-              }
-            }
-            return {
-              number: issue.number,
-              url: issue.html_url,
-              nodeId: issue.node_id,
-              created: found === undefined,
-              parent,
-            };
-          },
-        );
-      },
+      create: createIssue as GithubWriteOps['issue']['create'],
       close: (id, args, policy) => changeState('issue.close', id, args, policy),
       reopen: (id, args, policy) => changeState('issue.reopen', id, args, policy),
       edit: (id, args, policy) => {

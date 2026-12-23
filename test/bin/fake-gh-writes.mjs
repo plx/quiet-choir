@@ -333,6 +333,7 @@ function main() {
           number: issue.number,
           html_url: `${host}/${repo}/issues/${issue.number}`,
           node_id: issue.node_id,
+          state: issue.state,
           body: issue.body,
           ...(issue.pull_request ? { pull_request: { url: 'x' } } : {}),
         }));

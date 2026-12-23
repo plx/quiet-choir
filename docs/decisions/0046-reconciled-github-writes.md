@@ -1,6 +1,7 @@
 # 0046: Reconciled GitHub writes
 
-- Status: accepted; amended by #668 (issue edits) and #682 (labels), see the amendments below
+- Status: accepted; amended by #668 (issue edits), #682 (labels) and #683 (issue keys), see the
+  amendments below
 - Issue: #161 (slice C1 of #21)
 - Builds on: [0021](0021-durable-commands-and-files.md) (commands),
   [0044](0044-gh-backed-github-reads.md) (GitHub reads), [0045](0045-head-pinned-github-waits.md)
@@ -119,3 +120,20 @@ named by one URL-encoded path segment.
   answers fail the attempt with GitHub's message, so a retry asks again.
 - **An existing label is not changed.** `label.ensure` makes sure of the name only. Its colour and
   description belong to whoever set them.
+
+## Amendment: issue keys (#683)
+
+The step marker holds the run ID, so `issue.create` files an issue again when a run is started under
+a new ID. An optional `key`, chosen by the caller, enters the body as `<!-- quiet-choir-key:KEY -->`
+beside the step marker. The same newest-first scan then also accepts an open issue with that key.
+
+- **A key, not a title.** Titles can be edited, and `execute-epic-ticket`'s own title lookup once
+  matched the ticket it was splitting (#720).
+- **Open issues only.** A closed issue with the key is finished work, so it is filed again. The
+  step's own marker still counts in any state.
+- **Another parent is data.** With a key the found issue can be anyone's to have moved, and callers
+  answer that differently, so the result has `parentConflict`. A failed step is no place for that
+  decision: it would run again on resume and could take the other branch
+  ([ADR 0007](0007-durable-failure-outcomes.md)). Without a key it still throws.
+- **No version bump.** `key` enters the input, and `parentConflict` the result schema, only when a
+  key is given, so a create without one keeps its identity.

@@ -2,6 +2,7 @@
 // Nothing here imports quiet-choir or touches I/O, so test/execute-epic-ticket-package.test.ts
 // checks it directly. The types below are the structural parts of quiet-choir/github's epic
 // snapshot and nextTicket result that these rules read.
+import { createHash } from 'node:crypto';
 import { insertAfter, REF, tickBody } from '../../merge-down.quiet-choir/lib/checklist.js';
 import { plain } from '../../merge-down.quiet-choir/lib/policy.js';
 
@@ -408,6 +409,23 @@ export function prBody(body: string, issue: number, epic: number, repo: string):
     (m) => isOwn(m[1], repo) && Number(m[2]) === epic,
   );
   return mentions ? closing : `${closing.trimEnd()}\n\nPart of #${String(epic)}.\n`;
+}
+
+/**
+ * The `issue.create` key of what a run files, so that a run started again under a new run ID finds
+ * it: a slice of or follow-up to a ticket by the ticket and its exact title, and the follow-up epic,
+ * which the runs of several epics share, by its title alone. Not by position: a rerun's scribe can
+ * write other slices, or the same ones in another order.
+ */
+export function filingKey(
+  item:
+    | { readonly kind: 'slice' | 'followup'; readonly epic: number; readonly ticket: number }
+    | { readonly kind: 'followup-epic' },
+  title: string,
+): string {
+  const of = 'ticket' in item ? `/${String(item.epic)}/${String(item.ticket)}` : '';
+  const hash = createHash('sha256').update(title).digest('hex').slice(0, 16);
+  return `execute-epic-ticket/${item.kind}${of}/${hash}`;
 }
 
 /** A slice body that depends on the slice filed before it, as the native helper wrote it. */

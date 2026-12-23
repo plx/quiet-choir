@@ -96,42 +96,12 @@ const { runCheck } = await lib<{
     error: string | null;
   }>;
 }>('checks');
-interface FoundIssue {
-  number: number;
-  title: string;
-  url: string;
-}
-const { appendLedger, linkSubIssue, issueState, findOpenIssueByTitle, openSubIssues } = await lib<{
-  findOpenIssueByTitle: (
-    ctx: WorkflowContext,
-    id: string,
-    input: {
-      repo: string;
-      title: string;
-      subIssues?: readonly FoundIssue[];
-      exclude?: readonly number[];
-    },
-  ) => Promise<FoundIssue | null>;
-  openSubIssues: (
-    ctx: WorkflowContext,
-    id: string,
-    input: { repo: string; parent: number },
-  ) => Promise<FoundIssue[]>;
-  linkSubIssue: (
-    ctx: WorkflowContext,
-    id: string,
-    input: { repo: string; parent: number; number: number },
-  ) => Promise<{ changed: boolean; conflict: string | null }>;
+const { appendLedger, issueState } = await lib<{
   issueState: (
     ctx: WorkflowContext,
     id: string,
     input: { repo: string; number: number },
   ) => Promise<{ number: number; title: string; state: string } | null>;
-  removeLabel: (
-    ctx: WorkflowContext,
-    id: string,
-    input: { repo: string; number: number; label: string },
-  ) => Promise<{ changed: boolean }>;
   appendLedger: (
     ctx: WorkflowContext,
     id: string,
@@ -510,35 +480,17 @@ describe('appendLedger', () => {
   });
 });
 
-describe('sub-issue links and issue reads', () => {
-  /**
-   * A fake `gh` whose issue #21 has `parent` (null, or the node id and repository of one), whose
-   * epic #7 is node I_7, whose #30 is a pull request and whose other numbers 404.
-   */
-  async function fakeGh(parent: { id: string; number: number; repo: string } | null) {
+describe('issue reads', () => {
+  /** A fake `gh` whose #21 is an open issue, whose #30 is a pull request and whose others 404. */
+  async function fakeGh() {
     const bin = join(real, 'bin');
     await mkdir(bin);
-    const log = join(real, 'gh.log');
-    const child = {
-      id: 'I_21',
-      parent: parent && {
-        id: parent.id,
-        number: parent.number,
-        repository: { nameWithOwner: parent.repo },
-      },
-    };
     const script = [
       '#!/usr/bin/env node',
       "const fs = require('node:fs');",
-      `const [log, child] = ${JSON.stringify([log, child])};`,
       'const args = process.argv.slice(2);',
-      "fs.appendFileSync(log, args.join(' ') + '\\n');",
-      "const query = args.find((a) => a.startsWith('query=')) ?? '';",
-      "if (query.startsWith('query=mutation')) {",
-      "  process.stdout.write('{}');",
-      "} else if (query.startsWith('query=query')) {",
-      "  process.stdout.write(JSON.stringify({ data: { repository: { child, wanted: { id: 'I_7' } } } }));",
-      "} else if (args.includes('repos/acme/widgets/issues/21')) {",
+      `fs.appendFileSync(${JSON.stringify(join(real, 'gh.log'))}, args.join(' ') + '\\n');`,
+      "if (args.includes('repos/acme/widgets/issues/21')) {",
       "  process.stdout.write(JSON.stringify({ number: 21, title: 'Registry', state: 'open', pull_request: null }));",
       "} else if (args.includes('repos/acme/widgets/issues/30')) {",
       "  process.stdout.write(JSON.stringify({ number: 30, title: 'A PR', state: 'open', pull_request: { url: 'x' } }));",
@@ -550,39 +502,11 @@ describe('sub-issue links and issue reads', () => {
     await writeFile(join(bin, 'gh'), `${script}\n`);
     await chmod(join(bin, 'gh'), 0o755);
     vi.stubEnv('PATH', `${bin}${delimiter}${process.env['PATH'] ?? ''}`);
-    return {
-      mutations: async () =>
-        (await readFile(log, 'utf8')).split('\n').filter((l) => l.includes('query=mutation'))
-          .length,
-    };
   }
   const repo = 'acme/widgets';
-  const link = () =>
-    inWorkflow(real, (ctx) => linkSubIssue(ctx, 'link', { repo, parent: 7, number: 21 }));
-
-  it('linkSubIssue changes nothing for an issue already under the parent', async () => {
-    const gh = await fakeGh({ id: 'I_7', number: 7, repo });
-    expect(await link()).toEqual({ changed: false, conflict: null });
-    expect(await gh.mutations()).toBe(0);
-  });
-
-  it('linkSubIssue links an issue without a parent', async () => {
-    const gh = await fakeGh(null);
-    expect(await link()).toEqual({ changed: true, conflict: null });
-    expect(await gh.mutations()).toBe(1);
-    const log = await readFile(join(real, 'gh.log'), 'utf8');
-    expect(log).toContain('issueId=I_7');
-    expect(log).toContain('subIssueId=I_21');
-  });
-
-  it('linkSubIssue never moves an issue under another parent, and reports it', async () => {
-    const gh = await fakeGh({ id: 'I_40', number: 40, repo: 'other/repo' });
-    expect(await link()).toEqual({ changed: false, conflict: 'other/repo#40' });
-    expect(await gh.mutations()).toBe(0);
-  });
 
   it('issueState reads an issue, and is null for a 404 or a pull request', async () => {
-    await fakeGh(null);
+    await fakeGh();
     const state = (number: number) =>
       inWorkflow(real, (ctx) => issueState(ctx, 'state', { repo, number }));
     expect(await state(21)).toEqual({ number: 21, title: 'Registry', state: 'OPEN' });
@@ -591,7 +515,7 @@ describe('sub-issue links and issue reads', () => {
   });
 
   it('issueState reads a host-qualified repository through --hostname', async () => {
-    await fakeGh(null);
+    await fakeGh();
     expect(
       await inWorkflow(real, (ctx) =>
         issueState(ctx, 'state', { repo: 'ghe.example/acme/widgets', number: 21 }),
@@ -600,107 +524,5 @@ describe('sub-issue links and issue reads', () => {
     expect((await readFile(join(real, 'gh.log'), 'utf8')).trim()).toBe(
       'api --hostname ghe.example repos/acme/widgets/issues/21 --jq {number,title,state,pull_request}',
     );
-  });
-});
-
-describe('title lookup before filing', () => {
-  const registry = { number: 21, title: 'Registry', url: 'https://github.com/acme/widgets/21' };
-  /**
-   * A fake `gh` whose search finds nothing (the index lags), whose plain listing has `recent`, and
-   * whose epic #50 has `subIssues` (already in the `--jq` shape the step asks for).
-   */
-  async function fakeGh(recent: readonly FoundIssue[], subIssues: readonly unknown[] = []) {
-    const bin = join(real, 'bin');
-    await mkdir(bin);
-    const log = join(real, 'gh.log');
-    await writeFile(log, '');
-    const script = [
-      '#!/usr/bin/env node',
-      "const fs = require('node:fs');",
-      `const [log, recent, subIssues] = ${JSON.stringify([log, recent, subIssues])};`,
-      'const args = process.argv.slice(2);',
-      "fs.appendFileSync(log, args.join(' ') + '\\n');",
-      "if (args.includes('--search')) process.stdout.write('[]');",
-      "else if (args[0] === 'issue') process.stdout.write(JSON.stringify(recent));",
-      'else process.stdout.write(JSON.stringify(subIssues));',
-    ].join('\n');
-    await writeFile(join(bin, 'gh'), `${script}\n`);
-    await chmod(join(bin, 'gh'), 0o755);
-    vi.stubEnv('PATH', `${bin}${delimiter}${process.env['PATH'] ?? ''}`);
-    return { calls: async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean) };
-  }
-  const repo = 'acme/widgets';
-  const find = (title: string, subIssues?: readonly FoundIssue[]) =>
-    inWorkflow(real, (ctx) =>
-      findOpenIssueByTitle(ctx, 'find', { repo, title, ...(subIssues ? { subIssues } : {}) }),
-    );
-
-  it('finds an issue the search index has not caught up with in the plain listing', async () => {
-    const gh = await fakeGh([{ ...registry, number: 22, title: 'Registry v2' }, registry]);
-    expect(await find('Registry')).toEqual(registry);
-    const calls = await gh.calls();
-    expect(calls).toHaveLength(2);
-    expect(calls[0]).toContain('--search');
-    expect(calls[1]).toBe(
-      'issue list -R acme/widgets --state open --limit 100 --json number,title,url',
-    );
-  });
-
-  it('is null when neither the search nor the listing has the exact title', async () => {
-    await fakeGh([{ ...registry, title: 'Registry, again' }]);
-    expect(await find('Registry')).toBeNull();
-  });
-
-  it('never matches an excluded issue, such as the ticket a slice is split from', async () => {
-    const gh = await fakeGh([registry]);
-    const found = await inWorkflow(real, (ctx) =>
-      findOpenIssueByTitle(ctx, 'find', {
-        repo,
-        title: 'Registry',
-        subIssues: [registry],
-        exclude: [registry.number],
-      }),
-    );
-    expect(found).toBeNull();
-    expect(await gh.calls()).toHaveLength(2);
-  });
-
-  it("takes a match among the parent's sub-issues without reading GitHub", async () => {
-    const gh = await fakeGh([]);
-    expect(await find('Registry', [registry])).toEqual(registry);
-    expect(await gh.calls()).toEqual([]);
-  });
-
-  it('openSubIssues keeps the open sub-issues of the repository', async () => {
-    const raw = (number: number, state: string, owner = 'acme') => ({
-      number,
-      title: `Item ${String(number)}`,
-      url: `https://github.com/${owner}/widgets/issues/${String(number)}`,
-      state,
-      repository_url: `https://api.github.com/repos/${owner}/widgets`,
-    });
-    await fakeGh([], [raw(21, 'open'), raw(22, 'closed'), raw(23, 'open', 'other')]);
-    expect(
-      await inWorkflow(real, (ctx) => openSubIssues(ctx, 'subs', { repo, parent: 50 })),
-    ).toEqual([{ number: 21, title: 'Item 21', url: 'https://github.com/acme/widgets/issues/21' }]);
-  });
-
-  it('openSubIssues lists a host-qualified repository through --hostname', async () => {
-    const hosted = {
-      number: 21,
-      title: 'Item 21',
-      url: 'https://ghe.example/acme/widgets/issues/21',
-      state: 'open',
-      repository_url: 'https://ghe.example/api/v3/repos/acme/widgets',
-    };
-    const gh = await fakeGh([], [hosted, { ...hosted, number: 23, repository_url: 'x/repos/o/w' }]);
-    expect(
-      await inWorkflow(real, (ctx) =>
-        openSubIssues(ctx, 'subs', { repo: 'ghe.example/acme/widgets', parent: 50 }),
-      ),
-    ).toEqual([{ number: 21, title: 'Item 21', url: hosted.url }]);
-    expect((await gh.calls()).map((call) => call.split(' --jq ')[0])).toEqual([
-      'api --hostname ghe.example repos/acme/widgets/issues/50/sub_issues?per_page=100',
-    ]);
   });
 });

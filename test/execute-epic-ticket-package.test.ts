@@ -6,6 +6,7 @@ import {
   candidates,
   closeReason,
   counts,
+  filingKey,
   firstSentence,
   holdLabels,
   homeItems,
@@ -430,6 +431,21 @@ describe('PR and issue bodies', () => {
     expect(prBody('Fixes: https://github.com/acme/widgets/issues/9\n\nBody.', 9, 7, repo)).toBe(
       'Fixes: https://github.com/acme/widgets/issues/9\n\nBody.\n\nPart of #7.\n',
     );
+  });
+
+  it('keys what a run files by the ticket and exact title, and the follow-up epic by title', () => {
+    const slice = { kind: 'slice', epic: 7, ticket: 9 } as const;
+    const key = filingKey(slice, 'Registry');
+    expect(key).toMatch(/^execute-epic-ticket\/slice\/7\/9\/[0-9a-f]{16}$/);
+    expect(filingKey(slice, 'Registry')).toBe(key);
+    const others = [
+      filingKey(slice, 'registry'),
+      filingKey({ ...slice, ticket: 10 }, 'Registry'),
+      filingKey({ ...slice, kind: 'followup' }, 'Registry'),
+      filingKey({ kind: 'followup-epic' }, 'Registry'),
+    ];
+    expect(new Set([key, ...others]).size).toBe(5);
+    expect(others[3]).toMatch(/^execute-epic-ticket\/followup-epic\/[0-9a-f]{16}$/);
   });
 
   it('adds the dependency line to a slice that depends on the previous one', () => {

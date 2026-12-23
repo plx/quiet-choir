@@ -117,6 +117,8 @@ import type {
   GithubIssueLabelsResult,
   GithubIssueReopenOptions,
   GithubIssueStateResult,
+  GithubKeyedIssueCreateOptions,
+  GithubKeyedIssueCreateResult,
   GithubLabelEnsureOptions,
   GithubLabelEnsureResult,
   GithubPrCloseOptions,
@@ -202,6 +204,8 @@ export type {
   GithubIssueLabelsResult,
   GithubIssueReopenOptions,
   GithubIssueStateResult,
+  GithubKeyedIssueCreateOptions,
+  GithubKeyedIssueCreateResult,
   GithubLabelEnsureOptions,
   GithubLabelEnsureResult,
   GithubPrCloseOptions,
@@ -420,7 +424,19 @@ export interface GithubIssueWrites {
    * issue is then linked with `addSubIssue`. An issue found by its marker has its parent read: link
    * it when it has none, do nothing when it already is `parent`, and throw without any write when
    * it has a different parent.
+   *
+   * With `key`, an open issue of the viewer that carries the key is found as well, whichever run or
+   * step filed it, so a run started again under a new run ID does not file it twice. It is returned
+   * as it is, with `created: false`; its title, body and labels are not updated. A closed issue
+   * with the key is passed over. An issue under another parent then comes back as `parentConflict`
+   * instead of throwing. Two runs that file the same key at the same moment can both miss.
    */
+  create(
+    id: string,
+    args: GithubKeyedIssueCreateOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubKeyedIssueCreateResult>;
+  /** Create an issue without a key: only this step's own marker finds an earlier attempt's issue. */
   create(
     id: string,
     args: GithubIssueCreateOptions,

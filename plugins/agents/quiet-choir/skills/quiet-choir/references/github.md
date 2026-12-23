@@ -449,7 +449,7 @@ response (`{ data: { repository: { pullRequest } } }` with `number`, `state`, `h
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `comment(id, { number, body })`                             | `{ id, url, created }`                                                                                     |
 | `thread.reply(id, { threadId, body, resolve? })`            | `{ comment: { id, url }, created, resolved }`                                                              |
-| `issue.create(id, { title, body, labels?, parent? })`       | `{ number, url, nodeId, created, parent }`                                                                 |
+| `issue.create(id, { title, body, labels?, parent?, key? })` | `{ number, url, nodeId, created, parent }`; with `key`, also `parentConflict`                              |
 | `issue.close(id, { number, comment?, reason?, ifState? })`  | `{ number, state, stateReason, acted, comment }`                                                           |
 | `issue.reopen(id, { number, comment?, ifState? })`          | `{ number, state, stateReason, acted, comment }`                                                           |
 | `issue.edit(id, { number, title?, body?, expectBody? })`    | `{ number, edited, reason, changed }`                                                                      |
@@ -503,6 +503,41 @@ crashed after GitHub committed the write and before its checkpoint.
 - The body with its marker must fit GitHub's 65536-character limit; a longer body throws a plain
   Error before any write.
 
+#### Keys: finding an issue from another run
+
+The marker holds the run ID, so a run started again under a new ID does not find what the earlier
+run filed. Give `issue.create` a `key` to find it: a name you choose for the issue, the same in
+every run, that enters the body in a second hidden comment.
+
+<!-- skills-check: fragment; reason: one statement inside a workflow body; gh is its client -->
+
+```ts
+const filed = await gh.issue.create('file', {
+  title: 'Write the 1.4 release notes',
+  body: 'Summarize the merged pull requests.',
+  key: 'release-notes/1.4',
+});
+```
+
+```text
+<!-- quiet-choir-key:release-notes/1.4 -->
+<!-- quiet-choir:RUN_ID/STEP_ID -->
+```
+
+The step still looks for its own marker first, in any state. Otherwise an open issue with the exact
+key is returned with `created: false`. A closed one is passed over, so work can be filed again after
+it is closed. When the found issue already has another parent than `parent`, the result has
+`parent: null` and `parentConflict: { number, repository }`; without a `key` that throws. A key is 1
+to 200 letters, digits, `.`, `_`, `:`, `/` and `-`, starting with a letter or digit.
+
+- Derive the key from what the issue is, such as the ticket and the exact title, not from its
+  position in a list that an agent may write differently next time.
+- Only issues opened by the same `gh` account count, and an issue filed without the key, by hand or
+  by an earlier version of your workflow, is not found.
+- A key marker edited out of the body defeats it.
+- A found issue is returned as it is: its title, body and labels are not updated.
+- Two runs that file the same key at the same moment can both miss and file it twice.
+
 ### Guarantees
 
 Reconciled means the op finds its own earlier write, by its marker or by the state it left.
@@ -521,7 +556,9 @@ your own through `ctx.exec` or a step of your own is, unless it reconciles.
 - `issue.create`: reconciled by the marker over the viewer's issues in the repository (the REST
   list, not search, whose index lags). The wanted `parent` is read first, so a missing parent or a
   pull request throws before any write; a found issue's parent is read: none links it, the same
-  `parent` is a no-op, another parent throws. Not covered: the list is assumed to show an issue
+  `parent` is a no-op, another parent throws (with a `key`, it comes back as `parentConflict`). A
+  `key` also finds an open issue that another run or step filed with it; see
+  [keys](#keys-finding-an-issue-from-another-run). Not covered: the list is assumed to show an issue
   right after it is created; reconciliation assumes the same `gh` account across attempts and
   resumes, and a switch of account can create a duplicate; an issue is never moved to another
   parent, and cross-repository parents are not supported.

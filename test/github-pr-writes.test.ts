@@ -899,11 +899,11 @@ describe('pr.close', () => {
       },
     });
     const result = await outcome(runner, 'close', async (ctx) => {
-      const { close } = client(ctx).pr;
+      const { pr } = client(ctx);
       return [
-        await close('open', { number: 7 }),
-        await close('closed', { number: 8, comment: 'Unneeded.' }),
-        await close('merged', { number: 9, comment: 'Unneeded.' }),
+        await pr.close('open', { number: 7 }),
+        await pr.close('closed', { number: 8, comment: 'Unneeded.' }),
+        await pr.close('merged', { number: 9, comment: 'Unneeded.' }),
       ];
     });
     expect(result.output).toEqual([

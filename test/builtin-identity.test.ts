@@ -911,6 +911,10 @@ describe('quiet-choir/github write identity', () => {
         { title: 'golden', body: 'golden', labels: ['bug'], parent: 5 },
         policy,
       ),
+    // The key enters the input, and the result schema has parentConflict; the version stays /1,
+    // because the create without a key above keeps its digest.
+    'issue.create keyed': (gh, policy) =>
+      gh.issue.create('write', { title: 'golden', body: 'golden', key: 'golden/1' }, policy),
     'issue.close': (gh, policy) =>
       gh.issue.close('write', { number: 7, comment: 'golden', reason: 'not_planned' }, policy),
     'issue.reopen': (gh, policy) => gh.issue.reopen('write', { number: 7 }, policy),
@@ -962,14 +966,20 @@ describe('quiet-choir/github write identity', () => {
     'issue.addLabels': '87edd3b240c4acbaa602b36f52c7a56c44ca6d9796e9681144dfd9397deb8f42',
     'issue.removeLabels': 'cdffd461b2081684561d03e3f2fc27381ab5535eb1b72dff90699b6170f1e0fb',
     'label.ensure': 'cc2d58738d15a0f796149dda1e9622ccc228ed8cb75ad503a637d86c80451ac7',
+    // Captured on #683.
+    'issue.create keyed': '0d98f9c352f5c2841e42b3bac968645ff486ae82fb1ebe9f61d713243a8c1dd2',
     // Recaptured on #589 (github.pr.merge/2: the base-changed refusal).
     'pr.merge': '8fb130b7dba3f9b79f64e78e4d7cf6b0e1489f341d1f0460ffcefa0c47417075',
     // Recaptured on #356 (github.checks.rerunFailed/2).
     'checks.rerunFailed': 'dd4d4c5fa9ff65da339c3165d55c730a090b7cff22b5d0fb48d375efd08458f3',
   };
+  // The case key names the op first, then any option it adds.
+  const opOf = (name: string): string => name.split(' ')[0] ?? name;
   // Every op is at /1 except those a later change bumped.
   const versionOf = (name: string): string =>
-    name === 'checks.rerunFailed' || name === 'pr.merge' ? `github.${name}/2` : `github.${name}/1`;
+    name === 'checks.rerunFailed' || name === 'pr.merge'
+      ? `github.${name}/2`
+      : `github.${opOf(name)}/1`;
 
   async function identityOfWrite(
     runId: string,
@@ -1009,7 +1019,7 @@ describe('quiet-choir/github write identity', () => {
       );
       expect(withPolicy).toEqual(step);
       const run = await readRun({ stateDir, runId });
-      expect(run.steps['write']?.meta).toEqual({ integration: 'github', op: name });
+      expect(run.steps['write']?.meta).toEqual({ integration: 'github', op: opOf(name) });
     },
   );
 });

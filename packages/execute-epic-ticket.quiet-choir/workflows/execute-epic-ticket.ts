@@ -35,21 +35,14 @@ import {
 } from '../contracts.js';
 import { runCheck, type CheckResult } from '../lib/checks.js';
 import { publish, resolvePaths, snapshot, start, ticketDir, verify } from '../lib/git.js';
-import {
-  appendLedger,
-  findOpenIssueByTitle,
-  type FoundIssue,
-  issueState,
-  linkSubIssue,
-  openSubIssues,
-  type IssueState,
-} from '../lib/github.js';
+import { appendLedger, issueState, type IssueState } from '../lib/github.js';
 import {
   candidates,
   closeReason,
   counts,
   DECISION_LABEL,
   DECISION_LABEL_DEFINITION,
+  filingKey,
   firstSentence,
   followupFooter,
   holdLabels,
@@ -227,29 +220,22 @@ export default defineWorkflow({
         ctx.now(ctx.id('survey', 'at')),
       ]).then(([issue, at]) => ({ issue, at: new Date(at).toISOString() })));
 
-    // The follow-up epic, found by title or created on first need; the result carries it on.
+    // The follow-up epic, found by its key or created on first need; the result carries it on.
     let followupEpicNumber: Promise<number> | null = null;
     const ensureFollowupEpic = (): Promise<number> => {
       if (record.followupEpic !== null) return Promise.resolve(record.followupEpic);
       followupEpicNumber ??= (async () => {
         const title = A.followupEpicTitle;
-        const found = await findOpenIssueByTitle(ctx, ctx.id('followup-epic', 'find'), {
-          repo,
-          title,
-        });
-        const number =
-          found?.number ??
-          (
-            await gh.issue.create(
-              ctx.id('followup-epic', 'create'),
-              {
-                title,
-                body: prompts.FollowupEpicBody({ epic: E, epicTitle: snap.epic.title }).text,
-              },
-              write,
-            )
-          ).number;
-        if (found === null) ctx.log(`Created follow-up epic #${String(number)}`);
+        const { number, created } = await gh.issue.create(
+          ctx.id('followup-epic', 'create'),
+          {
+            title,
+            body: prompts.FollowupEpicBody({ epic: E, epicTitle: snap.epic.title }).text,
+            key: filingKey({ kind: 'followup-epic' }, title),
+          },
+          write,
+        );
+        ctx.log(`${created ? 'Created' : 'Found'} follow-up epic #${String(number)}`);
         record.followupEpic = number;
         return number;
       })();
@@ -521,47 +507,30 @@ export default defineWorkflow({
         if (!keys.length || writeups.some((w) => w === undefined))
           return blocked('split', 'slice write-ups missing or incomplete');
         const filed: { number: number; title: string }[] = [];
-        // The epic's open sub-issues from the survey: an earlier run's linked slice is among them
-        // even while the search index lags.
-        const subIssues = own
-          .filter((s) => s.state === 'OPEN')
-          .map((s) => ({ number: s.number, title: s.title, url: s.url ?? '' }));
         for (const [i, w] of writeups.entries()) {
           if (w === undefined) continue;
           const body = withDependency(
             w.body,
             slices[i]?.dependsOnPrevious ? filed.at(-1)?.number : undefined,
           );
-          const found = await findOpenIssueByTitle(ctx, id('slice', i + 1, 'find'), {
-            repo,
-            title: w.title,
-            subIssues,
-            exclude: [n, E],
-          });
-          if (found !== null) {
-            // An earlier run's slice, perhaps filed before its parent link: only a sub-issue of
-            // the epic is selectable, so link it before the split is recorded.
-            const linked = await linkSubIssue(ctx, id('slice', i + 1, 'link'), {
-              repo,
+          const slice = await gh.issue.create(
+            id('slice', i + 1, 'file'),
+            {
+              title: w.title,
+              body,
+              labels: [w.label],
               parent: E,
-              number: found.number,
-            });
-            if (linked.conflict !== null)
-              return blocked(
-                'split',
-                `#${String(found.number)} matches slice title but already belongs to ${linked.conflict}`,
-              );
-          }
-          const number =
-            found?.number ??
-            (
-              await gh.issue.create(
-                id('slice', i + 1, 'file'),
-                { title: w.title, body, labels: [w.label], parent: E },
-                write,
-              )
-            ).number;
-          filed.push({ number, title: w.title });
+              key: filingKey({ kind: 'slice', epic: E, ticket: n }, w.title),
+            },
+            write,
+          );
+          const elsewhere = slice.parentConflict;
+          if (elsewhere !== null)
+            return blocked(
+              'split',
+              `#${String(slice.number)} was filed as this slice but now belongs to ${elsewhere.repository}#${String(elsewhere.number)}`,
+            );
+          filed.push({ number: slice.number, title: w.title });
         }
         const entries = { repo, epic: E, parent: n, entries: filed };
         if ((await insertChecklist(ctx, id('checklist'), entries)) === 'contended')
@@ -816,8 +785,6 @@ export default defineWorkflow({
           schema: Writeups([firstKey, ...otherKeys]),
         });
         const filed: Filed[] = [];
-        // The follow-up epic's open sub-issues, read once when a draft first needs a lookup.
-        let subIssues: Promise<FoundIssue[]> | null = null;
         for (const item of items) {
           const key = item.key;
           const draft = drafted.ok ? drafted.value.issues.find((w) => w.key === key) : undefined;
@@ -864,50 +831,28 @@ export default defineWorkflow({
             );
             continue;
           }
-          const found = await findOpenIssueByTitle(ctx, id('followups', key, 'find'), {
-            repo,
-            title: draft.title,
-            exclude: [n, E],
-            subIssues: await (subIssues ??= openSubIssues(ctx, id('followups', 'sub-issues'), {
-              repo,
-              parent,
-            })),
-          });
-          if (found !== null) {
-            // A follow-up only has to exist: one under another parent stays where it is.
-            const linked = await linkSubIssue(ctx, id('followups', key, 'link'), {
-              repo,
-              parent,
-              number: found.number,
-            });
-            if (linked.conflict !== null)
-              ctx.log(
-                `Follow-up #${String(found.number)} stays under ${linked.conflict}, not #${String(parent)}`,
-              );
-            filed.push({
-              key,
-              number: found.number,
-              title: found.title,
-              action: 'existing',
-              error: null,
-            });
-            continue;
-          }
-          const created = await gh.issue.create(
+          const issue = await gh.issue.create(
             id('followups', key, 'file'),
             {
               title: draft.title,
               body: `${draft.body.trimEnd()}${followupFooter(parent, n)}`,
               labels: [draft.label],
               parent,
+              key: filingKey({ kind: 'followup', epic: E, ticket: n }, draft.title),
             },
             write,
           );
+          // A follow-up only has to exist: one under another parent stays where it is.
+          const elsewhere = issue.parentConflict;
+          if (elsewhere !== null)
+            ctx.log(
+              `Follow-up #${String(issue.number)} stays under ${elsewhere.repository}#${String(elsewhere.number)}, not #${String(parent)}`,
+            );
           filed.push({
             key,
-            number: created.number,
+            number: issue.number,
             title: draft.title,
-            action: 'created',
+            action: issue.created ? 'created' : 'existing',
             error: null,
           });
         }
@@ -920,7 +865,7 @@ export default defineWorkflow({
       if (unfiled.length)
         return blocked(
           'publish',
-          `follow-up(s) ${unfiled.map((f) => `${f.key} (${String(f.error)})`).join(', ')} not filed; re-running is safe, since filing matches open issues by title`,
+          `follow-up(s) ${unfiled.map((f) => `${f.key} (${String(f.error)})`).join(', ')} not filed; re-running is safe, since filing finds the open issues an earlier run filed`,
         );
       const section = filed.length
         ? prompts.FollowupsSection({

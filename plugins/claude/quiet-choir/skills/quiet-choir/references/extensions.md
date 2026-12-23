@@ -465,12 +465,15 @@ with a note kept in the wait's checkpoint); `codexReviewer()` keeps Codex's two-
 Its writes are one version-identified `ctx.step` each (`github.comment/1` and so on), so pass the
 full workflow context (`github(ctx, ...)` needs `exec`, `poll` and `step`).
 `gh.comment(id, { number, body })`, `gh.thread.reply(id, { threadId, body, resolve? })` and
-`gh.issue.create(id, { title, body, labels?, parent? })` append the marker
+`gh.issue.create(id, { title, body, labels?, parent?, key? })` append the marker
 `<!-- quiet-choir:RUN/STEP -->` and search for it before writing, so a retry or resume after a crash
 finds the earlier write; a reply resolves bot threads by default and human threads only with
 `resolve: true`, and a `parent` is read before the issue is created (a missing one throws), a new
 issue is linked at once, and a found issue's parent is looked up (another parent throws).
 `issue.create` searches only the viewer's issues, so keep one `gh` account across a retry or resume.
+Its `key`, a name you choose for the issue, also finds an open issue that another run filed with the
+same key, so a run started again under a new run ID does not file it twice; another parent then
+comes back as `parentConflict` instead of throwing.
 `gh.issue.close(id, { number, comment?, reason? })`, `gh.issue.reopen(id, { number, comment? })` and
 `gh.alert.dismiss(id, { number, comment, reason? })` read the state and act only when it still needs
 to change, returning `acted: false` or `dismissed: false` otherwise.
