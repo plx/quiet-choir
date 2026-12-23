@@ -1002,8 +1002,8 @@ return (await ctx.ask('go', { prompt: 'Go?', schema: z.boolean() })) ? input : 0
     });
     expect(refusedFork).not.toHaveProperty('next.0');
     expect(await runFiles('counter')).toEqual(bytes);
-    // The refused fork has no record, so its ID can still be used.
-    expect(await runFiles('fork')).toEqual({});
+    // The refused fork leaves nothing, not even an empty directory, so its ID can still be used.
+    expect(await readdir(stateDir)).not.toContain('fork');
     // answer --resume delivers the answer to the inbox before the resume is refused.
     const { steps } = await readRun(common);
     expect(

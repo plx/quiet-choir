@@ -161,7 +161,9 @@ the current directory lock and holds both through release. Native children belon
 lock. This ordering prevents an abandoned old lock from bypassing a live current writer. Child
 identity checks and conservative orphan recovery remain unchanged. Owner-only cleanup removes
 recognized UUID temporary files for that run; unrelated data is retained. Deleting active state
-reports the state directory explicitly.
+reports the state directory explicitly. Taking the lock creates `<runId>/`, and releasing it removes
+that directory again when it is empty: a run that `workflow rm` deleted just before leaves nothing
+behind, and neither does a run whose record is still the flat `<runId>.json`.
 
 Each lock (the current `lock/` and the legacy guard `<runId>.json.lock/`) changes hands by rename
 ([ADR 0030](decisions/0030-rename-published-run-locks.md)). An acquire writes and fsyncs

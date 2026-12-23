@@ -2,6 +2,21 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Point a repeated `workflow cancel` at the next tick after a force-kill, not at `workflow unlock`
+  (#491; amends ADR 0058). Following the old advice made the kept cancel request useless. The
+  `run.locked` refusal now says that the next `workflow tick` ends the run, with
+  `error.details.requestKept: true` and no `next` entry. Tick skips a suspended run until it is due,
+  so for such a run the message also says that an unlock and a second cancel end it sooner. A dead
+  or released owner without such a request gets the unlock command as before.
+- Finish a forced `workflow cancel` on a later tick when the first one could not save it (#493;
+  amends ADR 0058). A tick that failed to save, or died before it, left a request that matched
+  nothing, and the next tick resumed the run. Tick now marks the request as accepted for the run's
+  latest execution before it saves. An explicit resume still overrides the cancel; `workflow unlock`
+  alone no longer undoes a request that a tick accepted.
+- Leave no empty run directory behind when a command locks a run that was removed just before
+  (#489). `workflow cancel`, `tick`, `resume` and the other writers created `<stateDir>/<runId>/`
+  for the lock and kept it. Every release of the run lock now removes that directory if it is empty,
+  also for a run whose record is still a flat `<runId>.json`. A directory with any content stays.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

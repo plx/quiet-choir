@@ -123,8 +123,8 @@ it(
     }
     expect(violations).toEqual([]);
     expect(owned).toBeGreaterThan(0);
-    expect(await readdir(stateDir)).toEqual(['.gitignore', 'race']);
-    expect(await readdir(join(stateDir, 'race'))).toEqual([]);
+    // The last release removes the run directory, which no record ever filled.
+    expect(await readdir(stateDir)).toEqual(['.gitignore']);
   },
 );
 
@@ -145,7 +145,30 @@ it('releaseOwner gives up only the primary lock and keeps writers out until the 
   await expect(lstat(guard)).rejects.toMatchObject({ code: 'ENOENT' });
   const next = await lockRun(stateDir, 'held');
   await next();
-  expect(await readdir(stateDir)).toEqual(['.gitignore', 'held']);
+  expect(await readdir(stateDir)).toEqual(['.gitignore']);
+});
+
+it('removes the run directory it created for an absent run, and keeps one with content', async () => {
+  const directory = join(stateDir, 'gone');
+  await (
+    await lockRun(stateDir, 'gone')
+  )();
+  expect(await readdir(stateDir)).toEqual(['.gitignore']);
+  // Another process, such as a new run or an answer delivery, put something there meanwhile.
+  for (const entry of ['inbox', 'run.json']) {
+    const release = await lockRun(stateDir, 'gone');
+    if (entry === 'inbox') await mkdir(join(directory, entry));
+    else await writeFile(join(directory, entry), '{}');
+    await release();
+    expect(await readdir(directory)).toEqual([entry]);
+    await rm(directory, { recursive: true });
+  }
+  // A removal that took the directory away first, as workflow rm does before its full release.
+  const release = await lockRun(stateDir, 'gone');
+  await release.releaseOwner();
+  await rm(directory, { recursive: true });
+  await release();
+  expect(await readdir(stateDir)).toEqual(['.gitignore']);
 });
 
 it.each([

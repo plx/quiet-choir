@@ -5,6 +5,27 @@
 - Amends the Waiting and Force decisions and the Consequences of
   [ADR 0039](0039-cancel-a-live-run-through-a-token-bound-request.md), which left a force-killed
   owner's `running` record for stale recovery to resume.
+- Amended by #493: a request survives a tick that could not finish it. Retiring the dead lock uses
+  up the token that the request names. A failed save, or a crash of tick before the save, therefore
+  left a request that matched nothing, and the next tick resumed the run. Tick now first rewrites
+  the request with `accepted: {execution: N}`, where `N` is the number of the run's latest execution
+  entry. A request applies to a run when it names the retired token or when it is accepted for the
+  run's latest execution; `cancelRequestApplies` in `cancel-request.ts` holds this rule for tick's
+  hint and for its decision under the lock. An explicit resume still wins, because it adds an
+  execution. `workflow unlock` alone no longer undoes a request that a tick accepted, since the
+  cancellation was already decided under the lock. Two cases remain accepted risks, and the next
+  tick then resumes the run as before: tick dies or fails between retiring the dead lock and writing
+  the mark, for example because it cannot publish its own lock or read the record under it; or both
+  the mark and the save fail, as on a full disk. `cancel.json` keeps `version: 1`, and older builds
+  ignore the field.
+- Amended by #491: a repeated `workflow cancel` no longer names `workflow unlock` while a request
+  still applies to the ownerless lock it finds, because the unlock would make that request inert.
+  The `run.locked` refusal says that the next tick ends the run, and has `details.requestKept: true`
+  and no `next` entry. The refusal uses the same `cancelRequestApplies` rule. Tick skips a
+  `suspended` run until it is due, even with such a request, so for a suspended run the message also
+  gives the unlock command and says to cancel again after it, which ends the run sooner. There is
+  still no entry, because the unlock on its own would undo the request. The text below describes the
+  original design, before both amendments.
 
 ## Context
 

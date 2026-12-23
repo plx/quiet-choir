@@ -217,10 +217,10 @@ describe('local run ownership', () => {
     await release();
     const releaseAgain = await lockRun(stateDir, 'run-1');
     await releaseAgain();
-    expect(await fs.readdir(stateDir)).toEqual(['.gitignore', 'run-1']);
+    expect(await fs.readdir(stateDir)).toEqual(['.gitignore']);
   });
 
-  it('acquires the legacy guard for a brand-new run, excluding a pre-format-7 binary, and leaves no lock behind after release', async () => {
+  it('acquires the legacy guard for a brand-new run, excluding a pre-format-7 binary, and leaves nothing behind after release', async () => {
     const legacyLockPath = join(stateDir, 'run-3.json.lock');
     await fs.mkdir(legacyLockPath);
     await fs.writeFile(
@@ -231,15 +231,14 @@ describe('local run ownership', () => {
     await fs.rm(legacyLockPath, { recursive: true });
     const release = await lockRun(stateDir, 'run-3');
     await release();
-    expect(await fs.readdir(stateDir)).toEqual(['.gitignore', 'run-3']);
-    expect(await fs.readdir(join(stateDir, 'run-3'))).toEqual([]);
+    expect(await fs.readdir(stateDir)).toEqual(['.gitignore']);
   });
 
   it('creates the state directory when acquiring the first run', async () => {
     const nested = join(stateDir, 'new', 'state');
     const release = await lockRun(nested, 'valid_ID-2');
     await release();
-    expect(await fs.readdir(nested)).toEqual(['.gitignore', 'valid_ID-2']);
+    expect(await fs.readdir(nested)).toEqual(['.gitignore']);
   });
 
   it('recovers only a confirmed dead owner on this host', async () => {
@@ -277,7 +276,7 @@ describe('local run ownership', () => {
       host: hostname(),
     });
     await release();
-    expect(await fs.readdir(stateDir)).toEqual(['.gitignore', 'run-1']);
+    expect(await fs.readdir(stateDir)).toEqual(['.gitignore']);
   });
 
   it('keeps missing or corrupt ownership metadata in a non-empty lock for manual inspection', async () => {
@@ -362,6 +361,17 @@ describe('lock publication and release by rename', () => {
     expect(await fs.readdir(stateDir)).toEqual(['.gitignore']);
   });
 
+  it('leaves no run directory behind when the primary lock of an absent run cannot be published', async () => {
+    onRename(
+      (_from, to) => to === join(stateDir, 'run-1', 'lock'),
+      () => {
+        throw Object.assign(new Error('disk failure'), { code: 'EIO' });
+      },
+    );
+    await expect(lockRun(stateDir, 'run-1')).rejects.toMatchObject({ code: 'EIO' });
+    expect(await fs.readdir(stateDir)).toEqual(['.gitignore']);
+  });
+
   it('renames a tombstone back and refuses when its owner changed during recovery', async () => {
     const path = await abandonedLock({ pid: 12345, host: hostname(), token: 'old' });
     const replacement = JSON.stringify({ pid: process.pid, host: hostname(), token: 'new' });
@@ -404,8 +414,7 @@ describe('lock publication and release by rename', () => {
       },
     );
     await next();
-    expect(await fs.readdir(stateDir)).toEqual(['.gitignore', 'run-1']);
-    expect(await fs.readdir(join(stateDir, 'run-1'))).toEqual([]);
+    expect(await fs.readdir(stateDir)).toEqual(['.gitignore']);
   });
 
   it.skipIf(process.getuid?.() === 0)(
@@ -506,7 +515,7 @@ describe('recovery markers', () => {
     });
     expect(await fs.readdir(path)).toEqual(['owner.json']);
     await release();
-    expect(await fs.readdir(stateDir)).toEqual(['.gitignore', 'run-1']);
+    expect(await fs.readdir(stateDir)).toEqual(['.gitignore']);
   });
 
   it('ignores an older build’s recovery directory', async () => {

@@ -8,6 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThresholdLogger } from '../src/application/execution.js';
 import { workflowErrorDocument, workflowExitCodes } from '../src/cli/workflow-errors.js';
 import { processIdentity } from '../src/processes/identity.js';
+import {
+  cancelRequestApplies,
+  writeCancelRequest,
+  type CancelRequest,
+} from '../src/workflow/runtime/cancel-request.js';
 import { cancelRun } from '../src/workflow/loader/cancel.js';
 import { cancellableRunSignal } from '../src/workflow/loader/cancel-signal.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
@@ -368,6 +373,119 @@ describe('workflow cancel refusals', () => {
     },
   );
 
+  /** The request an earlier cancel left, for the lock with `token`, or accepted by a tick. */
+  async function leaveRequest(token: string, execution?: number): Promise<void> {
+    await writeCancelRequest(stateDir, 'run-1', {
+      version: 1,
+      requestId: 'request',
+      token,
+      pid: DEAD,
+      host: hostname(),
+      osStartTime: 'then',
+      requestedAt: '2026-10-08T00:00:00.000Z',
+      ...(execution === undefined ? {} : { accepted: { execution } }),
+    });
+  }
+
+  // Issue #491: whatever the refusal says about the owner, a request that the next tick honours must
+  // not be undone by an unlock.
+  it.each([
+    ['a dead owner', () => ({ pid: DEAD }), 'held', undefined, true],
+    ['a released owner', () => ({ released: true }), 'held', undefined, true],
+    ['a mismatched osStartTime', () => ({ osStartTime: 'bogus' }), 'held', undefined, true],
+    // A tick that died after accepting the request left its own token in the lock.
+    ['a dead tick that accepted it', () => ({ pid: DEAD }), 'other', 1, true],
+    ['a dead owner it does not name', () => ({ pid: DEAD }), 'other', undefined, false],
+  ] as const)(
+    'names the next tick or the unlock command for a request left behind: %s',
+    async (_name, change, token, execution, kept) => {
+      await suspendedRun();
+      await crashedWhileRunning();
+      await plantOwner({
+        pid: process.pid,
+        host: hostname(),
+        token: 'held',
+        osStartTime: ownStart(),
+        ...change(),
+      });
+      await leaveRequest(token, execution);
+      const failure = failed(await cancel(vi.fn()));
+      expect(failure.code).toBe('run.locked');
+      if (kept) {
+        expect(failure.message).toContain(
+          'A cancel request (requested 2026-10-08T00:00:00.000Z) is still in place: the next workflow tick ends the run as cancelled',
+        );
+        expect(failure.message).not.toContain('unlock');
+        expect(failure.details).toMatchObject({ requestKept: true });
+        expect(failure.details).not.toHaveProperty('next');
+      } else {
+        expect(failure.message).toContain('workflow unlock run-1');
+        expect(failure.details).toMatchObject({
+          next: [{ argv: expect.arrayContaining(['unlock']) as unknown }],
+        });
+        expect(failure.details).not.toHaveProperty('requestKept');
+      }
+    },
+  );
+
+  // Tick skips a suspended run until it is due, so the kept request alone may not end it for hours.
+  it.each([
+    ['a dead owner', () => ({ pid: DEAD })],
+    ['a released owner', () => ({ released: true })],
+  ] as const)(
+    'names a way to end a suspended run that is not due despite its kept request: %s',
+    async (_name, change) => {
+      await suspendedRun();
+      await plantOwner({
+        pid: process.pid,
+        host: hostname(),
+        token: 'held',
+        osStartTime: ownStart(),
+        ...change(),
+      });
+      await leaveRequest('held');
+      const executor = new WorkflowExecutor({ typecheckCache, logger });
+      expect(
+        await new TickWorkflowExecutor({ typecheckCache, logger }).execute({
+          kind: 'workflow.tick',
+          stateDir,
+          runId: 'run-1',
+        }),
+      ).toMatchObject({ skipped: [{ runId: 'run-1', reason: 'not due' }], exitCode: 75 });
+
+      const failure = failed(await cancel(vi.fn()));
+      const unlock = formatArgv([
+        'quiet-choir',
+        'workflow',
+        'unlock',
+        'run-1',
+        '--state-dir',
+        resolve(stateDir),
+      ]);
+      expect(failure.code).toBe('run.locked');
+      expect(failure.message).toContain(
+        `A cancel request (requested 2026-10-08T00:00:00.000Z) is still in place: the next workflow tick that finds the run due ends the run as cancelled, once none of that owner's child processes is left. To end it before then, clear its lock with ${unlock} and cancel again.`,
+      );
+      expect(failure.details).toMatchObject({ requestKept: true });
+      // The unlock alone would undo the request, so it is no follow-up to run by itself.
+      expect(failure.details).not.toHaveProperty('next');
+
+      expect(
+        await executor.execute({
+          kind: 'workflow.unlock',
+          runId: 'run-1',
+          stateDir,
+          forceRemote: false,
+        }),
+      ).toMatchObject({ ok: true, kind: 'workflow.unlock.result' });
+      expect(await cancel(vi.fn())).toMatchObject({
+        status: 'cancelled',
+        signalsSent: 0,
+        previousStatus: 'suspended',
+      });
+    },
+  );
+
   it('refuses a lock whose owner.json is unreadable with run.locked', async () => {
     await suspendedRun();
     await plantOwner({ pid: 'not a number' });
@@ -429,12 +547,8 @@ describe('workflow cancel refusals', () => {
       expect(failure.message).toContain(`format version ${String(formatVersion)}`);
       expect(failure.details).toMatchObject({ formatVersion, status: 'running' });
       expect(await readFile(legacy, 'utf8')).toBe(before);
-      // Taking the lock creates an empty run directory; nothing else, no `.vN` backup, remains.
-      expect((await readdir(stateDir)).filter((name) => name !== '.gitignore')).toEqual([
-        'run-1',
-        'run-1.json',
-      ]);
-      expect(await readdir(join(stateDir, 'run-1'))).toEqual([]);
+      // Neither the run directory that taking the lock creates nor a `.vN` backup remains.
+      expect(await readdir(stateDir)).toEqual(['.gitignore', 'run-1.json']);
     },
   );
 
@@ -656,10 +770,11 @@ describe('ending a run no process owns (ADR 0057)', () => {
     expect(record).toEqual(original);
   });
 
-  it('refuses a run that vanished before the lock with run.not_found', async () => {
+  it('refuses a run that vanished before the lock with run.not_found and leaves no directory', async () => {
     await expect(cancelUnownedRun({ stateDir, runId: 'run-1' })).rejects.toMatchObject({
       code: 'run.not_found',
     });
+    expect(await readdir(stateDir)).toEqual(['.gitignore']);
   });
 
   it('migrates a flat format-6 record as it saves the cancellation', async () => {
@@ -904,9 +1019,21 @@ describe('workflow cancel waits', () => {
     );
     expect(failure.run?.status).toBe('running');
     expect(existsSync(requestPath())).toBe(true);
-    const { requestedAt } = JSON.parse(await readFile(requestPath(), 'utf8')) as {
-      readonly requestedAt: string;
-    };
+    const request = await readFile(requestPath(), 'utf8');
+    const { requestedAt } = JSON.parse(request) as { readonly requestedAt: string };
+
+    // Issue #491: cancelling again points at the tick. An unlock would make the request inert.
+    const signalAgain = vi.fn();
+    const repeated = failed(await cancel(signalAgain));
+    expect(repeated.code).toBe('run.locked');
+    expect(repeated.message).toBe(
+      `Run run-1's owner PID ${String(DEAD)} is gone; there is no live owner to cancel. A cancel request (requested ${requestedAt}) is still in place: the next workflow tick ends the run as cancelled, once none of that owner's child processes is left.`,
+    );
+    expect(repeated.details).toMatchObject({ reason: 'dead', requestKept: true });
+    expect(repeated.details).not.toHaveProperty('next');
+    expect(repeated.next ?? []).toEqual([]);
+    expect(signalAgain).not.toHaveBeenCalled();
+    expect(await readFile(requestPath(), 'utf8')).toBe(request);
 
     const ticked = await new TickWorkflowExecutor({ typecheckCache, logger }).execute({
       kind: 'workflow.tick',
@@ -1009,6 +1136,49 @@ describe('workflow cancel waits', () => {
     expect(saved.recoveryCause).toEqual({ kind: 'cancelled' });
     expect(existsSync(requestPath())).toBe(false);
     for (const lock of locks) expect(existsSync(lock)).toBe(false);
+  });
+});
+
+// ADR 0058: the one rule by which tick, its lock-free hint and cancel's refusal judge a request.
+describe('cancelRequestApplies', () => {
+  const request: CancelRequest = {
+    version: 1,
+    requestId: 'request',
+    token: 'dead',
+    pid: DEAD,
+    host: hostname(),
+    osStartTime: 'then',
+    requestedAt: '2026-10-08T00:00:00.000Z',
+  };
+  const execution = (n: number) => ({
+    n,
+    pid: DEAD,
+    startedAt: '2026-10-08T00:00:00.000Z',
+    endedAt: null,
+    outcome: 'running' as const,
+    error: null,
+    errorStack: null,
+  });
+  const twice = [execution(1), execution(2)];
+
+  it.each([
+    ['the token of the retired owner', 'running', twice, 'dead', undefined, true],
+    ['the token, for a suspended run', 'suspended', twice, 'dead', undefined, true],
+    ['another token', 'running', twice, 'other', undefined, false],
+    ['no retired owner', 'running', twice, undefined, undefined, false],
+    ['an acceptance for the latest execution', 'running', twice, undefined, 2, true],
+    ['an acceptance under another token', 'suspended', twice, 'other', 2, true],
+    ['an acceptance before any execution entry', 'running', undefined, undefined, 0, true],
+    ['an acceptance for an earlier execution', 'running', twice, undefined, 1, false],
+    ['a run that already ended', 'cancelled', twice, 'dead', 2, false],
+  ] as const)('judges %s', (_name, status, executions, token, accepted, applies) => {
+    expect(
+      cancelRequestApplies(
+        accepted === undefined ? request : { ...request, accepted: { execution: accepted } },
+        executions === undefined ? { status } : { status, executions: [...executions] },
+        token,
+      ),
+    ).toBe(applies);
   });
 });
 

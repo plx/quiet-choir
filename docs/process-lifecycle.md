@@ -71,27 +71,32 @@ holds, such as a parked `suspended` run, an interrupted one, or a `running` reco
 owner's lock was cleared, is saved `cancelled` under the run lock without a signal
 ([ADR 0057](decisions/0057-end-an-unowned-run-as-cancelled.md)); cancel never recovers a dead or
 released owner's lock itself, so for such a lock it refuses with the `workflow unlock` command, and
-a second cancel after the unlock ends the run. For a locked run it refuses (`run.locked`, exit 3)
-unless the lock owner is alive on this host with the OS birth identity it recorded, then writes
-`cancel.json` in the run directory bound to that owner's lock token, re-verifies the owner, and
-sends one SIGINT to its PID, never a group. The owner's executor sees the request in its
-first-signal abort and turns the interruption into a cancellation, so the runner saves `cancelled`
-and the owner still exits 130; tick never resumes it. A request names one lock acquisition, so a
-stale request never cancels a later execution, and a plain signal or tick deadline without one still
-suspends. Cancelling a run that `workflow tick` is executing signals the tick process: the run ends
-`cancelled` and that tick pass stops, as with any signal. An embedder owner does not read the
-request and suspends, which cancel reports as `run.unowned`. `--force` sends a second SIGINT only
-after the timeout, to the same re-verified owner; like a second signal (including a cancel that
-reaches an owner already draining an earlier signal), it force-kills the owner before it saves. An
-owner that exits without saving leaves cancel's request in place, bound to its token, and cancel
-reports `run.unowned` with `requestKept: true`, even when a tick has already reclaimed the dead
-lock. The tick that retires exactly that owner's lock saves the run `cancelled` instead of resuming
-it, and reports it skipped as `cancelled`
-([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). An explicit resume or
-`workflow unlock` of that lock retires the token first, and an embedder that released its lock
-cleanly leaves nothing to retire; either leaves the request inert. Plain signals and tick deadlines
-write no request and still leave a resumable stale run. The identity check right before each signal
-narrows, but cannot close, the window for PID reuse described below.
+a second cancel after the unlock ends the run. If an earlier cancel left a request that the next
+tick honours (below), it names that tick instead. Tick leaves a `suspended` run alone until it is
+due, so for such a run the refusal also names the unlock and the second cancel that end it sooner.
+For a locked run it refuses (`run.locked`, exit 3) unless the lock owner is alive on this host with
+the OS birth identity it recorded, then writes `cancel.json` in the run directory bound to that
+owner's lock token, re-verifies the owner, and sends one SIGINT to its PID, never a group. The
+owner's executor sees the request in its first-signal abort and turns the interruption into a
+cancellation, so the runner saves `cancelled` and the owner still exits 130; tick never resumes it.
+A request names one lock acquisition, so a stale request never cancels a later execution, and a
+plain signal or tick deadline without one still suspends. Cancelling a run that `workflow tick` is
+executing signals the tick process: the run ends `cancelled` and that tick pass stops, as with any
+signal. An embedder owner does not read the request and suspends, which cancel reports as
+`run.unowned`. `--force` sends a second SIGINT only after the timeout, to the same re-verified
+owner; like a second signal (including a cancel that reaches an owner already draining an earlier
+signal), it force-kills the owner before it saves. An owner that exits without saving leaves
+cancel's request in place, bound to its token, and cancel reports `run.unowned` with
+`requestKept: true`, even when a tick has already reclaimed the dead lock. The tick that retires
+exactly that owner's lock saves the run `cancelled` instead of resuming it, and reports it skipped
+as `cancelled` ([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). An explicit
+resume or `workflow unlock` of that lock retires the token first, and an embedder that released its
+lock cleanly leaves nothing to retire; either leaves the request inert. A tick that starts to honour
+the request marks it as accepted before it saves the run. If that save fails or the tick dies, the
+next tick ends the run, even after an unlock; only an explicit resume, which executes the run again,
+overrides an accepted request. Plain signals and tick deadlines write no request and still leave a
+resumable stale run. The identity check right before each signal narrows, but cannot close, the
+window for PID reuse described below.
 
 `configuration doctor` uses the same signal handling and three-second cleanup grace, with an
 in-memory supervisor for probes. It has no resumable workflow or durable child registry. Embedded

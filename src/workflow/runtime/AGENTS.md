@@ -97,11 +97,12 @@ The runtime never reads cancel requests: the loader turns a `RunInterruptedError
 abort only for a `workflow cancel` request bound to its current lock token (ADR 0039). `lockRun`
 only reports the token of the dead or released owner it retired right before its own publish
 (`reclaimedOwnerToken`, cleared by any contended publish); the loader's tick decides whether a
-request bound to that token ends the run (ADR 0058). `run-cancellation.ts` is the single place the
-cancelled-record transition without a running body is encoded (the accepted-replay preflight abort,
-and `saveCancelledUnderLock` for `workflow cancel` of a run no lock holds and tick's honouring of a
-forced cancel); cancel saves it under the run lock and never recovers a dead owner's lock (ADR
-0057). See
+request bound to that token, or accepted by an earlier tick for the run's latest execution, ends the
+run (`cancelRequestApplies` in `cancel-request.ts`, ADR 0058). `run-cancellation.ts` is the single
+place the cancelled-record transition without a running body is encoded (the accepted-replay
+preflight abort, and `saveCancelledUnderLock` for `workflow cancel` of a run no lock holds and
+tick's honouring of a forced cancel); cancel saves it under the run lock and never recovers a dead
+owner's lock (ADR 0057). See
 [ADR 0015](../../../docs/decisions/0015-observe-runs-without-changing-effect-identity.md).
 
 Questions pin their full identity even while waiting. Registration, non-question effects, and

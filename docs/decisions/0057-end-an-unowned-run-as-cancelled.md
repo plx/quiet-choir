@@ -5,6 +5,10 @@
 - Amends the Guard and the Consequences of
   [ADR 0039](0039-cancel-a-live-run-through-a-token-bound-request.md), which refused an unfinished
   run that no process owns with `run.unowned`.
+- Amended by #491 ([ADR 0058](0058-honour-a-forced-cancel-in-stale-recovery.md)): when an earlier
+  cancel request still applies to a dead or released owner's lock, the refusal names the next tick,
+  which ends the run, instead of `workflow unlock`. For a `suspended` run, which tick skips until it
+  is due, it names both.
 
 ## Context
 

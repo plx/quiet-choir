@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pidState, processIdentity } from '../../processes/identity.js';
-import { removeCancelRequest, writeCancelRequest } from '../runtime/cancel-request.js';
+import {
+  readApplicableCancelRequest,
+  removeCancelRequest,
+  writeCancelRequest,
+  type CancelRequest,
+} from '../runtime/cancel-request.js';
 import { formatArgv, nextDetail, unlockNext, type CommandLauncher } from '../runtime/commands.js';
 import { isErrno, ownerState, readContended, type Owner } from '../runtime/lock.js';
 import { resolveStateDir, runLockPath } from '../runtime/paths.js';
@@ -96,48 +101,81 @@ async function observeOwner(lockPath: string): Promise<Observed> {
   }
 }
 
-function lockedRefusal(
-  runId: string,
-  stateDir: string,
-  lockPath: string,
+/** The refusals whose lock no process owns any more, so that a later tick or an unlock retires it. */
+function ownerless(
   reason: Unverified | 'unreadable-owner',
-  owner?: Owner,
-  cause?: unknown,
-  launcher?: CommandLauncher,
+): reason is 'released' | 'dead' | 'os-start-time-mismatch' {
+  return reason === 'released' || reason === 'dead' || reason === 'os-start-time-mismatch';
+}
+
+function lockedRefusal(
+  run: Pick<RunRecord, 'id' | 'status'>,
+  lock: {
+    readonly stateDir: string;
+    readonly path: string;
+    readonly launcher: CommandLauncher | undefined;
+  },
+  reason: Unverified | 'unreadable-owner',
+  details: {
+    readonly owner?: Owner;
+    /** A cancel request with which a tick ends the run; an unlock alone can undo it. */
+    readonly kept?: CancelRequest | undefined;
+    readonly cause?: unknown;
+  },
 ): RunRefusedError {
+  const runId = run.id;
+  const { owner, kept, cause } = details;
   const pid = owner === undefined ? '' : `PID ${String(owner.pid)}`;
-  // Only the refusals that name unlock carry the entry; the live-owner and foreign-host ones do not.
-  const entry =
-    reason === 'released'
-      ? unlockNext(launcher, stateDir, runId, {
-          why: `Works once the children of PID ${String(owner?.pid)} are gone; inspect the run first.`,
-        })
-      : reason === 'dead' || reason === 'os-start-time-mismatch'
-        ? unlockNext(launcher, stateDir, runId, {
-            why: `Clears the lock of PID ${String(owner?.pid)}, which is gone.`,
-          })
-        : undefined;
-  const unlock = entry === undefined ? '' : formatArgv(entry.argv);
+  // The live-owner and foreign-host refusals do not name unlock.
+  const unlock = ownerless(reason)
+    ? unlockNext(lock.launcher, lock.stateDir, runId, {
+        why:
+          reason === 'released'
+            ? `Works once the children of ${pid} are gone; inspect the run first.`
+            : `Clears the lock of ${pid}, which is gone.`,
+      })
+    : undefined;
+  // No entry beside a kept request: run on its own, the unlock can undo that request.
+  const entry = kept === undefined ? unlock : undefined;
+  // What ends a run whose lock no process owns: the kept request at a tick, or an unlock.
+  let remedy = '';
+  if (unlock !== undefined) {
+    const command = formatArgv(unlock.argv);
+    if (kept !== undefined) {
+      const inPlace = `A cancel request (requested ${kept.requestedAt}) is still in place`;
+      const childless = "once none of that owner's child processes is left";
+      // Tick skips a suspended run until it is due, which may be hours away or need an answer.
+      remedy =
+        run.status === 'suspended'
+          ? `${inPlace}: the next workflow tick that finds the run due ends the run as cancelled, ${childless}. To end it before then, clear its lock with ${command} and cancel again.`
+          : `${inPlace}: the next workflow tick ends the run as cancelled, ${childless}.`;
+    } else
+      remedy =
+        reason === 'released'
+          ? `Inspect the run, then clear the lock with ${command} once its children are gone.`
+          : `Clear its lock with ${command}.`;
+  }
   const messages: Record<typeof reason, string> = {
     'foreign-host': `Run ${runId} is owned by ${pid} on foreign host ${owner?.host ?? ''}; workflow cancel signals only a live owner on this host.`,
-    released: `Run ${runId}'s owner ${pid} released its lock while child processes survive; there is no live owner to cancel. Inspect the run, then clear the lock with ${unlock} once its children are gone.`,
+    released: `Run ${runId}'s owner ${pid} released its lock while child processes survive; there is no live owner to cancel. ${remedy}`,
     'os-start-time-missing': `Run ${runId}'s owner ${pid} recorded no OS start time, so its identity cannot be verified and workflow cancel sends no signal.`,
-    dead: `Run ${runId}'s owner ${pid} is gone; there is no live owner to cancel. Clear its lock with ${unlock}.`,
+    dead: `Run ${runId}'s owner ${pid} is gone; there is no live owner to cancel. ${remedy}`,
     unknown: `Run ${runId}'s owner ${pid} cannot be observed, so workflow cancel sends no signal.`,
-    'os-start-time-mismatch': `Run ${runId}'s owner ${pid} no longer has its recorded OS start time: the PID belongs to another process and the owner is gone. Clear its lock with ${unlock}.`,
-    'unreadable-owner': `Run ${runId} is locked at ${lockPath} with unreadable ownership metadata, so workflow cancel sends no signal.`,
+    'os-start-time-mismatch': `Run ${runId}'s owner ${pid} no longer has its recorded OS start time: the PID belongs to another process and the owner is gone. ${remedy}`,
+    'unreadable-owner': `Run ${runId} is locked at ${lock.path} with unreadable ownership metadata, so workflow cancel sends no signal.`,
   };
   return new RunRefusedError(
     'run.locked',
     runId,
     messages[reason],
     {
-      lockPath,
+      lockPath: lock.path,
       pid: owner?.pid ?? null,
       host: owner?.host ?? null,
       state: owner === undefined ? null : ownerState(owner),
       osStartTime: owner?.osStartTime ?? null,
       reason,
+      ...(kept === undefined ? {} : { requestKept: true }),
       ...(entry === undefined ? {} : { next: nextDetail([entry]) }),
     },
     cause === undefined ? undefined : { cause },
@@ -152,8 +190,11 @@ function lockedRefusal(
  * request bound to that owner's lock token, so only that execution honours it; re-verifies the
  * owner immediately before each SIGINT; and waits for the run to end. An owner that exits without
  * saving (force-killed) keeps the request bound to its token, which a tick honours when it retires
- * exactly that owner's lock (ADR 0058). Refusals throw `RunRefusedError`; the bounded wait returns a
- * `watch.timeout` failure carrying the last saved record. @internal
+ * exactly that owner's lock (ADR 0058). Cancelling again before that tick refuses and points at the
+ * tick, not at `workflow unlock`, which would make the request inert. Tick skips a suspended run
+ * until it is due, so there the refusal also says that an unlock and another cancel end it sooner.
+ * Refusals throw `RunRefusedError`; the bounded wait returns a `watch.timeout` failure carrying the
+ * last saved record. @internal
  */
 export async function cancelRun(
   plan: CancelWorkflowPlan,
@@ -203,28 +244,19 @@ export async function cancelRun(
     if (terminal(run.status)) return result(run.status, 0, null);
     observed = await observeOwner(lockPath);
   }
+  const lock = { stateDir, path: lockPath, launcher: options.commandLauncher };
   if (observed.kind === 'unreadable')
-    throw lockedRefusal(
-      runId,
-      stateDir,
-      lockPath,
-      'unreadable-owner',
-      undefined,
-      observed.error,
-      options.commandLauncher,
-    );
+    throw lockedRefusal(run, lock, 'unreadable-owner', { cause: observed.error });
   const { owner } = observed;
   const unverified = verifyOwner(owner);
-  if (unverified !== undefined || !owner.osStartTime)
-    throw lockedRefusal(
-      runId,
-      stateDir,
-      lockPath,
-      unverified ?? 'os-start-time-missing',
-      owner,
-      undefined,
-      options.commandLauncher,
-    );
+  if (unverified !== undefined || !owner.osStartTime) {
+    const reason = unverified ?? 'os-start-time-missing';
+    // An earlier cancel may have left the request with which a tick ends this run.
+    const kept = ownerless(reason)
+      ? await readApplicableCancelRequest(stateDir, run, owner.token)
+      : undefined;
+    throw lockedRefusal(run, lock, reason, { owner, kept });
+  }
   const target = { pid: owner.pid, host: owner.host, osStartTime: owner.osStartTime };
   const requestId = randomUUID();
   const requestPath = await writeCancelRequest(stateDir, runId, {

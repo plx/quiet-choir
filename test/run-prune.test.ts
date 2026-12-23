@@ -824,8 +824,8 @@ describe('workflow prune and interrupted flat-run removals', () => {
     assert(outcome.kind === 'done');
     expect(outcome.result).toMatchObject({ unfinishedRemovals: [], warnings: [] });
     expect((await readRun({ stateDir, runId: 'raced' })).id).toBe('raced');
-    expect(await gone(leftover)).toBe(false);
-    expect(await gone(join(stateDir, 'raced', 'lock'))).toBe(true);
+    // The run's record is a flat file, so recovering the dead lock leaves `<runId>/` empty.
+    expect(await gone(leftover)).toBe(true);
   });
 
   it('reports the warnings of a finished one, which stays listed', async () => {
