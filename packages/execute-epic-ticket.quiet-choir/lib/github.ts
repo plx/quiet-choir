@@ -1,19 +1,14 @@
-// GitHub mechanics that quiet-choir/github does not offer yet, as versioned steps over raw `gh api`
-// (follow-ups #668 and #682): the epic checklist tick and insert, label writes,
-// the sub-issue link, an issue read that tolerates a 404, the exact-title lookup before filing, and
-// the local ledger. Each step reads before it writes, so a retry or resume after a crash finds the
-// state the last attempt left and does nothing twice.
-//
-// GitHub has no conditional update for an issue body: the tick and the insert are check-then-act,
-// and an edit made between the read and the PATCH is overwritten, as with `pr.edit`.
+// GitHub mechanics that quiet-choir/github does not offer yet, as versioned steps over raw `gh api`:
+// label writes (#682), the sub-issue link, an issue read that tolerates a 404, the exact-title lookup
+// before filing, and the local ledger. Each step reads before it writes, so a retry or resume after a
+// crash finds the state the last attempt left and does nothing twice.
 import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { z, type JsonValue, type StepContext, type WorkflowContext } from 'quiet-choir';
-import { epicFencedLines, parseGithubRepo } from 'quiet-choir/github';
+import { z, type StepContext, type WorkflowContext } from 'quiet-choir';
+import { parseGithubRepo } from 'quiet-choir/github';
 import { run } from '../../merge-down.quiet-choir/lib/git.js';
 import { BodyEdit } from '../contracts.js';
-import { insertAfter, tickBody } from './policy.js';
 
 const write = { retry: { maxAttempts: 3, on: ['process', 'timeout'] as const } };
 const LABEL_COLOR = 'BFD4F2';
@@ -38,92 +33,6 @@ function repoApi(repo: string): {
       ...rest,
     ],
   };
-}
-
-/** Read an issue's body. */
-async function readBody(context: StepContext, repo: string, number: number): Promise<string> {
-  const { slug, api } = repoApi(repo);
-  const issue = await context.exec.json(
-    api(`${slug}/issues/${String(number)}`, '--jq', '{body: .body}'),
-    { schema: z.object({ body: z.string().nullable() }) },
-  );
-  return issue.body ?? '';
-}
-
-/** Replace an issue's body; the request goes to gh on stdin. */
-async function patchBody(
-  context: StepContext,
-  repo: string,
-  number: number,
-  body: string,
-): Promise<void> {
-  const { slug, api } = repoApi(repo);
-  await context.exec(
-    api('-X', 'PATCH', `${slug}/issues/${String(number)}`, '--input', '-', '--silent'),
-    { input: JSON.stringify({ body }) },
-  );
-}
-
-/** Edit an epic body with `edit`, PATCHing only when it changes. */
-function editEpic(
-  ctx: WorkflowContext,
-  id: string,
-  step: { readonly version: string; readonly input: Record<string, JsonValue> },
-  epic: { readonly repo: string; readonly number: number },
-  edit: (body: string) => string | null,
-): Promise<{ changed: boolean }> {
-  return ctx.step(id, {
-    identity: 'version',
-    version: step.version,
-    input: step.input,
-    schema: BodyEdit,
-    ...write,
-    async run(context) {
-      const next = edit(await readBody(context, epic.repo, epic.number));
-      if (next === null) return { changed: false };
-      await patchBody(context, epic.repo, epic.number, next);
-      return { changed: true };
-    },
-  });
-}
-
-/** Tick `- [ ] #ticket` in the epic's checklist; a ticked or unlisted ticket changes nothing. */
-export function tick(
-  ctx: WorkflowContext,
-  id: string,
-  input: { readonly repo: string; readonly epic: number; readonly ticket: number },
-): Promise<{ changed: boolean }> {
-  const epic = { repo: input.repo, number: input.epic };
-  return editEpic(ctx, id, { version: 'epic-ticket.tick/1', input: { ...input } }, epic, (body) =>
-    tickBody(body, input.ticket, parseGithubRepo(input.repo).nameWithOwner, epicFencedLines),
-  );
-}
-
-/** Insert `- [ ] #n title` lines for `entries` right after `#parent`'s line, skipping listed ones. */
-export function insertChecklist(
-  ctx: WorkflowContext,
-  id: string,
-  input: {
-    readonly repo: string;
-    readonly epic: number;
-    readonly parent: number;
-    readonly entries: readonly { readonly number: number; readonly title: string }[];
-  },
-): Promise<{ changed: boolean }> {
-  const step = {
-    version: 'epic-ticket.insert-checklist/1',
-    input: { ...input, entries: input.entries.map((e) => ({ ...e })) },
-  };
-  const epic = { repo: input.repo, number: input.epic };
-  return editEpic(ctx, id, step, epic, (body) =>
-    insertAfter(
-      body,
-      input.parent,
-      input.entries,
-      parseGithubRepo(input.repo).nameWithOwner,
-      epicFencedLines,
-    ),
-  );
 }
 
 /** Whether a failed `gh api` call was a 404. */

@@ -101,67 +101,44 @@ interface FoundIssue {
   title: string;
   url: string;
 }
-const {
-  tick,
-  insertChecklist,
-  removeLabel,
-  appendLedger,
-  linkSubIssue,
-  issueState,
-  findOpenIssueByTitle,
-  openSubIssues,
-} = await lib<{
-  findOpenIssueByTitle: (
-    ctx: WorkflowContext,
-    id: string,
-    input: {
-      repo: string;
-      title: string;
-      subIssues?: readonly FoundIssue[];
-      exclude?: readonly number[];
-    },
-  ) => Promise<FoundIssue | null>;
-  openSubIssues: (
-    ctx: WorkflowContext,
-    id: string,
-    input: { repo: string; parent: number },
-  ) => Promise<FoundIssue[]>;
-  linkSubIssue: (
-    ctx: WorkflowContext,
-    id: string,
-    input: { repo: string; parent: number; number: number },
-  ) => Promise<{ changed: boolean; conflict: string | null }>;
-  issueState: (
-    ctx: WorkflowContext,
-    id: string,
-    input: { repo: string; number: number },
-  ) => Promise<{ number: number; title: string; state: string } | null>;
-  tick: (
-    ctx: WorkflowContext,
-    id: string,
-    input: { repo: string; epic: number; ticket: number },
-  ) => Promise<{ changed: boolean }>;
-  insertChecklist: (
-    ctx: WorkflowContext,
-    id: string,
-    input: {
-      repo: string;
-      epic: number;
-      parent: number;
-      entries: readonly { number: number; title: string }[];
-    },
-  ) => Promise<{ changed: boolean }>;
-  removeLabel: (
-    ctx: WorkflowContext,
-    id: string,
-    input: { repo: string; number: number; label: string },
-  ) => Promise<{ changed: boolean }>;
-  appendLedger: (
-    ctx: WorkflowContext,
-    id: string,
-    input: { file: string; line: string },
-  ) => Promise<{ appended: boolean; lines: number }>;
-}>('github');
+const { removeLabel, appendLedger, linkSubIssue, issueState, findOpenIssueByTitle, openSubIssues } =
+  await lib<{
+    findOpenIssueByTitle: (
+      ctx: WorkflowContext,
+      id: string,
+      input: {
+        repo: string;
+        title: string;
+        subIssues?: readonly FoundIssue[];
+        exclude?: readonly number[];
+      },
+    ) => Promise<FoundIssue | null>;
+    openSubIssues: (
+      ctx: WorkflowContext,
+      id: string,
+      input: { repo: string; parent: number },
+    ) => Promise<FoundIssue[]>;
+    linkSubIssue: (
+      ctx: WorkflowContext,
+      id: string,
+      input: { repo: string; parent: number; number: number },
+    ) => Promise<{ changed: boolean; conflict: string | null }>;
+    issueState: (
+      ctx: WorkflowContext,
+      id: string,
+      input: { repo: string; number: number },
+    ) => Promise<{ number: number; title: string; state: string } | null>;
+    removeLabel: (
+      ctx: WorkflowContext,
+      id: string,
+      input: { repo: string; number: number; label: string },
+    ) => Promise<{ changed: boolean }>;
+    appendLedger: (
+      ctx: WorkflowContext,
+      id: string,
+      input: { file: string; line: string },
+    ) => Promise<{ appended: boolean; lines: number }>;
+  }>('github');
 
 let real: string;
 let runs = 0;
@@ -534,95 +511,33 @@ describe('appendLedger', () => {
   });
 });
 
-describe('epic body and label mechanics', () => {
-  /** A fake `gh` that serves an epic body from a file, records PATCHes, and 404s label deletes. */
-  async function fakeGh(body: string, labels: readonly string[]) {
+describe('label mechanics', () => {
+  /** A fake `gh` that lists `labels` on every issue and 404s label deletes. */
+  async function fakeGh(labels: readonly string[]) {
     const bin = join(real, 'bin');
     await mkdir(bin);
-    const bodyFile = join(real, 'epic-body.json');
     const log = join(real, 'gh.log');
-    await writeFile(bodyFile, JSON.stringify({ body }));
     const script = [
       '#!/usr/bin/env node',
       "const fs = require('node:fs');",
-      `const [bodyFile, log, labels] = ${JSON.stringify([bodyFile, log, labels])};`,
+      `const [log, labels] = ${JSON.stringify([log, labels])};`,
       'const args = process.argv.slice(2);',
       "fs.appendFileSync(log, args.join(' ') + '\\n');",
-      "if (args.includes('PATCH')) {",
-      "  const input = JSON.parse(fs.readFileSync(0, 'utf8'));",
-      '  fs.writeFileSync(bodyFile, JSON.stringify({ body: input.body }));',
-      "} else if (args.includes('DELETE')) {",
+      "if (args.includes('DELETE')) {",
       "  process.stderr.write('gh: Label does not exist (HTTP 404)\\n');",
       '  process.exit(1);',
-      "} else if (args.includes('{labels: [.labels[].name]}')) {",
-      '  process.stdout.write(JSON.stringify({ labels }));',
       '} else {',
-      "  process.stdout.write(fs.readFileSync(bodyFile, 'utf8'));",
+      '  process.stdout.write(JSON.stringify({ labels }));',
       '}',
     ].join('\n');
     await writeFile(join(bin, 'gh'), `${script}\n`);
     await chmod(join(bin, 'gh'), 0o755);
     vi.stubEnv('PATH', `${bin}${delimiter}${process.env['PATH'] ?? ''}`);
-    return {
-      body: async () => (JSON.parse(await readFile(bodyFile, 'utf8')) as { body: string }).body,
-      patches: async () =>
-        (await readFile(log, 'utf8')).split('\n').filter((l) => l.includes('PATCH')).length,
-    };
   }
   const repo = 'acme/widgets';
 
-  it('tick PATCHes the epic once, and a retry finds it ticked', async () => {
-    const gh = await fakeGh('## Items\n\n- [ ] #9 Add a widget\n- [ ] #10 Docs\n', []);
-    const run = () => inWorkflow(real, (ctx) => tick(ctx, 'tick', { repo, epic: 7, ticket: 9 }));
-    expect(await run()).toEqual({ changed: true });
-    expect(await run()).toEqual({ changed: false });
-    expect(await gh.body()).toBe('## Items\n\n- [x] #9 Add a widget\n- [ ] #10 Docs\n');
-    expect(await gh.patches()).toBe(1);
-  });
-
-  it('insertChecklist PATCHes the epic once, and a retry finds the slices listed', async () => {
-    const gh = await fakeGh('## Items\n\n- [ ] #9 Plugins\n- [ ] #10 Docs\n', []);
-    const entries = [
-      { number: 21, title: 'Registry' },
-      { number: 22, title: 'Loader' },
-    ];
-    const run = () =>
-      inWorkflow(real, (ctx) =>
-        insertChecklist(ctx, 'checklist', { repo, epic: 7, parent: 9, entries }),
-      );
-    expect(await run()).toEqual({ changed: true });
-    expect(await run()).toEqual({ changed: false });
-    expect(await gh.body()).toBe(
-      '## Items\n\n- [ ] #9 Plugins\n- [ ] #21 Registry\n- [ ] #22 Loader\n- [ ] #10 Docs\n',
-    );
-    expect(await gh.patches()).toBe(1);
-  });
-
-  it('tick and insertChecklist match owner/name#N lines under a host-qualified repository', async () => {
-    const hosted = 'ghe.example/acme/widgets';
-    const gh = await fakeGh('## Items\n\n- [ ] acme/widgets#9 Plugins\n- [ ] #10 Docs\n', []);
-    expect(
-      await inWorkflow(real, (ctx) => tick(ctx, 'tick', { repo: hosted, epic: 7, ticket: 9 })),
-    ).toEqual({
-      changed: true,
-    });
-    expect(
-      await inWorkflow(real, (ctx) =>
-        insertChecklist(ctx, 'checklist', {
-          repo: hosted,
-          epic: 7,
-          parent: 9,
-          entries: [{ number: 21, title: 'Registry' }],
-        }),
-      ),
-    ).toEqual({ changed: true });
-    expect(await gh.body()).toBe(
-      '## Items\n\n- [x] acme/widgets#9 Plugins\n- [ ] #21 Registry\n- [ ] #10 Docs\n',
-    );
-  });
-
   it('removeLabel treats a 404 as success, and skips a label the issue lacks', async () => {
-    await fakeGh('', ['needs-decision']);
+    await fakeGh(['needs-decision']);
     expect(
       await inWorkflow(real, (ctx) =>
         removeLabel(ctx, 'unlabel', { repo, number: 9, label: 'needs-decision' }),
@@ -640,16 +555,13 @@ describe('epic body and label mechanics', () => {
   });
 
   it('reaches a host-qualified repository by --hostname and an owner/name path', async () => {
-    await fakeGh('## Items\n\n- [ ] #9 Add a widget\n', ['needs-decision']);
+    await fakeGh(['needs-decision']);
     const hosted = 'ghe.example/acme/widgets';
-    await inWorkflow(real, (ctx) => tick(ctx, 'tick', { repo: hosted, epic: 7, ticket: 9 }));
     await inWorkflow(real, (ctx) =>
       removeLabel(ctx, 'unlabel', { repo: hosted, number: 9, label: 'needs-decision' }),
     );
     const log = await readFile(join(real, 'gh.log'), 'utf8');
     expect(log.split('\n').filter(Boolean)).toEqual([
-      'api --hostname ghe.example repos/acme/widgets/issues/7 --jq {body: .body}',
-      'api --hostname ghe.example -X PATCH repos/acme/widgets/issues/7 --input - --silent',
       'api --hostname ghe.example repos/acme/widgets/issues/9 --jq {labels: [.labels[].name]}',
       'api --hostname ghe.example -X DELETE repos/acme/widgets/issues/9/labels/needs-decision --silent',
     ]);

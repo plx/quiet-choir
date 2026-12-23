@@ -39,6 +39,8 @@ import {
   findMarked,
   graphqlWrite,
   issueCreateResultSchema,
+  issueEdit,
+  issueEditResultSchema,
   issueListArgv,
   issueListPageSchema,
   ISSUE_PAGE_SIZE,
@@ -47,6 +49,8 @@ import {
   issueStateArgv,
   issueStateResponseSchema,
   issueStateResultSchema,
+  issueTextArgv,
+  issueTextResponseSchema,
   mergeArgv,
   mergeAsyncArgv,
   mergeAsyncResultArgv,
@@ -62,9 +66,11 @@ import {
   parentIdResponseSchema,
   parentReadArgv,
   parentReadResponseSchema,
+  prCloseResultSchema,
   prCreateResultSchema,
   prEditResultSchema,
   prMergeResultSchema,
+  pullCloseResponseSchema,
   pullListArgv,
   pullListResponseSchema,
   pullListState,
@@ -102,8 +108,12 @@ import {
   type GithubIssueCloseReason,
   type GithubIssueCreateOptions,
   type GithubIssueCreateResult,
+  type GithubIssueEditOptions,
+  type GithubIssueEditResult,
   type GithubIssueReopenOptions,
   type GithubIssueStateResult,
+  type GithubPrCloseOptions,
+  type GithubPrCloseResult,
   type GithubPrCreateOptions,
   type GithubPrCreateResult,
   type GithubPrEditOptions,
@@ -173,6 +183,11 @@ export interface GithubWriteOps {
       args: GithubIssueReopenOptions,
       policy?: GithubWriteSettings,
     ) => Promise<GithubIssueStateResult>;
+    readonly edit: (
+      id: string,
+      args: GithubIssueEditOptions,
+      policy?: GithubWriteSettings,
+    ) => Promise<GithubIssueEditResult>;
   };
   /** See `GithubClient.alert`. */
   readonly alert: {
@@ -194,6 +209,11 @@ export interface GithubWriteOps {
       args: GithubPrEditOptions,
       policy?: GithubWriteSettings,
     ) => Promise<GithubPrEditResult>;
+    readonly close: (
+      id: string,
+      args: GithubPrCloseOptions,
+      policy?: GithubWriteSettings,
+    ) => Promise<GithubPrCloseResult>;
     readonly merge: (
       id: string,
       args: GithubPrMergeOptions,
@@ -274,9 +294,11 @@ const VERSIONS = {
   'issue.create': 'github.issue.create/1',
   'issue.close': 'github.issue.close/1',
   'issue.reopen': 'github.issue.reopen/1',
+  'issue.edit': 'github.issue.edit/1',
   'alert.dismiss': 'github.alert.dismiss/1',
   'pr.create': 'github.pr.create/1',
   'pr.edit': 'github.pr.edit/1',
+  'pr.close': 'github.pr.close/1',
   'pr.merge': 'github.pr.merge/2',
   'checks.rerunFailed': 'github.checks.rerunFailed/2',
 } as const;
@@ -663,6 +685,44 @@ export function githubWrites(
       },
       close: (id, args, policy) => changeState('issue.close', id, args, policy),
       reopen: (id, args, policy) => changeState('issue.reopen', id, args, policy),
+      edit: (id, args, policy) => {
+        const given = options(args, 'issue.edit');
+        const settings = helpers.policy(policy);
+        const number = positiveInteger(given['number'], 'github issue.edit number');
+        const title = optionalText(given['title'], 'github issue.edit title');
+        const body = optionalText(given['body'], 'github issue.edit body');
+        const expectBody = given['expectBody'] ?? null;
+        if (title === null && body === null)
+          throw new Error('github issue.edit needs at least one of title and body.');
+        // An issue without a body reads as '', so an empty expectBody is a value, not a mistake.
+        if (body === null ? expectBody !== null : typeof expectBody !== 'string')
+          throw new Error(
+            'github issue.edit needs expectBody, a string (empty for an issue without a body), exactly when it gets a body.',
+          );
+        if (body !== null) checkBodyLength(body, 'github issue.edit body');
+        const expected = expectBody as string | null;
+        return step(
+          'issue.edit',
+          id,
+          { number, expectBody: expected, title, body },
+          issueEditResultSchema,
+          settings,
+          async (gh) => {
+            const { issue } = (await gh.read(issueTextArgv(repo, number), issueTextResponseSchema))
+              .data.repository;
+            const edit = issueEdit(issue, { title, body }, expected);
+            if (edit === null)
+              return { number, edited: false, reason: 'body-changed', changed: [] };
+            const { changed, patch } = edit;
+            if (changed.length > 0)
+              await gh.write(
+                restWrite(repo, 'PATCH', `issues/${String(number)}`, patch),
+                issuePatchResponseSchema,
+              );
+            return { number, edited: changed.length > 0, reason: null, changed };
+          },
+        );
+      },
     },
 
     alert: {
@@ -793,6 +853,39 @@ export function githubWrites(
                 pullPatchResponseSchema,
               );
             return { number, edited: changed.length > 0, reason: null, head, changed };
+          },
+        );
+      },
+
+      close: (id, args, policy) => {
+        const given = options(args, 'pr.close');
+        const settings = helpers.policy(policy);
+        const number = positiveInteger(given['number'], 'github pr.close number');
+        const comment = optionalText(given['comment'], 'github pr.close comment');
+        if (comment !== null) checkBodyLength(comment, 'github pr.close comment');
+        return step(
+          'pr.close',
+          id,
+          { number, comment },
+          prCloseResultSchema,
+          settings,
+          async (gh) => {
+            const state = pullState(await gh.read(pullReadArgv(repo, number), pullResponseSchema));
+            if (state !== 'open') return { number, state, acted: false, comment: null };
+            // The comment goes first, as for issue.close.
+            const posted = comment === null ? null : await reconcileComment(gh, number, comment);
+            const after = pullState(
+              await gh.write(
+                restWrite(repo, 'PATCH', `pulls/${String(number)}`, { state: 'closed' }),
+                pullCloseResponseSchema,
+              ),
+            );
+            if (after === 'open')
+              throw new Error(
+                `github pr.close ${id}: GitHub still reports pull request #${String(number)} open after the PATCH; a retry reads it again.`,
+              );
+            // Merged between the read and the PATCH, which then changed nothing.
+            return { number, state: after, acted: after === 'closed', comment: posted };
           },
         );
       },

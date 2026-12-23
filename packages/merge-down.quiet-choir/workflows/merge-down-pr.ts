@@ -26,6 +26,7 @@ import {
 } from '../contracts.js';
 import { FOREIGN_WORKTREE, runCheck } from '../lib/checks.js';
 import { localCodexReview, type LocalReview } from '../lib/codex.js';
+import { insertChecklist } from '../lib/epic.js';
 import { cleanupBranch, ownedAgent, publish, snapshot, sync, verifyFixes } from '../lib/git.js';
 import { confirmClosed, landMerge } from '../lib/land.js';
 import {
@@ -536,13 +537,21 @@ export default defineWorkflow({
           sha: PR.headRefOid,
           until: 'closed',
           timeoutMs: 90_000,
-          every: 10_000,
+          every: { initialMs: 10_000, maxMs: 40_000 },
         });
-        if (closed.status === 'timeout')
-          return blocked(
-            'close',
-            'the PR is still open 90 s after the closing comment; close it by hand',
-          );
+        if (closed.status === 'timeout') {
+          const fallback = await gh.pr.close('close/fallback', { number: A.pr }, write);
+          if (fallback.state === 'merged')
+            return blocked(
+              'close',
+              'the PR was merged instead of closed after the closing comment',
+            );
+          if (fallback.acted)
+            record.notes.push(
+              'Dependabot left the PR open 90 s after the closing comment; closed it',
+            );
+          return finish('closed');
+        }
         if (closed.status === 'closed') return finish('closed');
         // Merged meanwhile (head-moved is a merge at another head while waiting for closure).
         record.mergeCommit = closed.mergeCommit;
@@ -657,6 +666,7 @@ export default defineWorkflow({
       if (!drafted.ok) return { error: 'the follow-up scribe returned nothing' };
       const drafts = canonicalizeKeys(items, drafted.value.items);
       const filed: Filed = [];
+      const listed: { number: number; title: string }[] = [];
       for (const draft of drafts) {
         if (!keys.includes(draft.key) || filed.some((f) => f.key === draft.key)) continue;
         if (draft.duplicateOf !== null) {
@@ -694,6 +704,15 @@ export default defineWorkflow({
           action: 'created',
         });
         filed.push({ key: draft.key, number: created.number });
+        listed.push({ number: created.number, title: draft.title });
+      }
+      if (listed.length) {
+        const entry = { repo, epic: await followupEpic(), parent: null, entries: listed };
+        const edit = await insertChecklist(ctx, ctx.id('followups', batch, 'checklist'), entry);
+        if (edit === 'contended')
+          record.notes.push(
+            `the checklist of #${String(entry.epic)} kept changing; it does not list ${listed.map((f) => `#${String(f.number)}`).join(', ')}`,
+          );
       }
       return filed;
     };

@@ -5,13 +5,13 @@ CLI. Each read is exactly one durable `ctx.exec.json` with an ID you choose, so 
 replays and rehearses like any other command. A read never returns a silently truncated list: when
 GitHub reports another page that the read did not fetch, it throws `IncompleteCollectionError`. Each
 [wait](#waits) for CI, reviews or a merge is exactly one `ctx.poll`, pinned to a head SHA. Each
-[write](#writes) (a comment, a thread reply, an issue created, closed or reopened, an alert
-dismissed, a pull request created, edited or merged, failed workflow runs rerun) is exactly one
-`ctx.step` that reads before it writes, so a rerun after a crash finds the earlier attempt's write
-instead of repeating it, and a merge happens only at the head SHA you name. Authentication stays in
-`gh`. The designs are ADRs 0044 to 0048 in the repository. For epics, [`epic.snapshot`](#epics)
-reads an epic's items in one command and the pure `nextTicket` picks the next ticket, saying why
-every other open one was skipped.
+[write](#writes) (a comment, a thread reply, an issue created, edited, closed or reopened, an alert
+dismissed, a pull request created, edited, closed or merged, failed workflow runs rerun) is exactly
+one `ctx.step` that reads before it writes, so a rerun after a crash finds the earlier attempt's
+write instead of repeating it, and a merge happens only at the head SHA you name. Authentication
+stays in `gh`. The designs are ADRs 0044 to 0048 in the repository. For epics,
+[`epic.snapshot`](#epics) reads an epic's items in one command and the pure `nextTicket` picks the
+next ticket, saying why every other open one was skipped.
 
 This is the condensed operational reference. The extension summary in
 [Embedding and extensions](extensions.md#service-helper-pattern) says how the helper fits the
@@ -452,9 +452,11 @@ response (`{ data: { repository: { pullRequest } } }` with `number`, `state`, `h
 | `issue.create(id, { title, body, labels?, parent? })`       | `{ number, url, nodeId, created, parent }`                                                                 |
 | `issue.close(id, { number, comment?, reason?, ifState? })`  | `{ number, state, stateReason, acted, comment }`                                                           |
 | `issue.reopen(id, { number, comment?, ifState? })`          | `{ number, state, stateReason, acted, comment }`                                                           |
+| `issue.edit(id, { number, title?, body?, expectBody? })`    | `{ number, edited, reason, changed }`                                                                      |
 | `alert.dismiss(id, { number, comment, reason? })`           | `{ number, state, reason, dismissed }`                                                                     |
 | `pr.create(id, { head, base, title, body, draft? })`        | `{ number, url, nodeId, state, created }`                                                                  |
 | `pr.edit(id, { number, expectHead, title?, body?, base? })` | `{ number, edited, reason, head, changed }`                                                                |
+| `pr.close(id, { number, comment? })`                        | `{ number, state, acted, comment }`                                                                        |
 | `pr.merge(id, { number, sha, method?, base? })`             | `{ merged: true, number, mergeCommit, head, acted }` or `{ merged: false, number, reason, head, message }` |
 | `checks.rerunFailed(id, { sha, attempt?, attempts? })`      | `{ rerun, skipped, confirmed }`                                                                            |
 
@@ -523,6 +525,10 @@ your own through `ctx.exec` or a step of your own is, unless it reconciles.
 - `issue.close`, `issue.reopen`: check-then-act; act only when the state matches `ifState`,
   otherwise `acted: false` with no write. The optional comment is reconciled and posted before the
   state change. Not covered: a state change by someone else between the read and the `PATCH`.
+- `issue.edit`: check-then-act; one `PATCH` with the fields that differ, only while the body is
+  still `expectBody` (or already `body`), otherwise `reason: 'body-changed'` with no write; after a
+  committed edit nothing differs, so a retry sends nothing. Not covered: an edit by someone else
+  between the read and the `PATCH` is overwritten, and so is a concurrent title change.
 - `alert.dismiss`: check-then-act; dismisses only an alert that is neither `dismissed` nor `fixed`,
   otherwise `dismissed: false`. Not covered: a dismissal or reopening by someone else in between is
   overwritten.
@@ -536,6 +542,9 @@ your own through `ctx.exec` or a step of your own is, unless it reconciles.
   open and its head is `expectHead`; after a committed edit nothing differs, so a retry sends
   nothing. Not covered: a push or an edit by someone else in between; a concurrent change to the
   same field is overwritten.
+- `pr.close`: check-then-act; closes only an open pull request, otherwise `acted: false` with its
+  state (`closed` or `merged`) and no write. The optional comment is reconciled and posted first.
+  Not covered: the head is not checked, so commits pushed since you looked do not stop the close.
 - `pr.merge`: atomic; the `PUT` carries `sha` and GitHub merges only while the head is that SHA;
   also reconciled by its read. A stacked pull request is merged only as the lowest open one of its
   stack, pinned the same way. Not covered: readiness (base branch, review threads, alerts, checks)
@@ -548,9 +557,8 @@ your own through `ctx.exec` or a step of your own is, unless it reconciles.
   HTTP error, which fails the attempt, and the retry skips the run. Only conclusion `failure` is
   rerun, not `cancelled` or `timed_out`. Confirmation is best effort.
 
-Reactions, comment edits and deletions, and issue body edits are not provided: without `If-Match` an
-edit cannot be made conditional, and run through `ctx.exec` or a step of your own they stay at least
-once.
+Reactions, and comment edits and deletions, are not provided; run through `ctx.exec` or a step of
+your own they stay at least once.
 
 `acted`, `created`, `dismissed`, `edited` and `rerun` describe the attempt that returned, not the
 step: after a crash past the state change, the retry finds the issue already closed and returns
@@ -561,6 +569,24 @@ the state fields (`state`, `stateReason`, `resolved`) for the outcome.
 a crashed attempt just created is on the first page. A create that finds nothing reads every page:
 an account that has opened thousands of issues in the repository pays one command per hundred. Raise
 `maxOutputBytes` when those issues have long bodies.
+
+`issue.edit` needs `title`, `body` or both. A new `body` replaces the whole body, so it comes with
+`expectBody`, the body it was made from (`''` for an issue without one): when the issue's body is
+neither of the two, someone else edited it, and the op changes nothing and returns
+`reason: 'body-changed'`. Read the body again under a new ID and redo the edit. A title-only edit
+takes no `expectBody`. This is how to append a line once:
+
+<!-- skills-check: fragment; reason: statements inside a workflow body; gh, epic, filed and title come from it -->
+
+```ts
+const line = `- [ ] #${String(filed)} ${title}`;
+for (let round = 1; round <= 3; round++) {
+  const { body } = await gh.issue.view(ctx.id('epic', round), { number: epic });
+  if (body.split('\n').includes(line)) break;
+  const next = { number: epic, body: `${body}\n${line}`, expectBody: body };
+  if ((await gh.issue.edit(ctx.id('list', round), next)).reason === null) break;
+}
+```
 
 `alert.dismiss` sends GitHub's reason: an explicit `reason` (`false positive`, `used in tests` or
 `won't fix`) wins; otherwise it is `used in tests` when the alert's most recent instance is in a
@@ -583,6 +609,9 @@ sends one `PATCH` with only the fields that differ and lists them in `changed`; 
 sends nothing (`edited: false`, `reason: null`). A body is sent as given, without a marker, so
 replacing the body of a pull request `pr.create` opened drops its marker; that is harmless once the
 create step has completed.
+
+`pr.close(id, { number, comment? })` closes an open pull request without merging it. A closed or
+merged one returns `acted: false` and its `state` with no write.
 
 ### Merging
 
@@ -691,14 +720,14 @@ are safe to repeat, so pass one, such as `{ retry: { maxAttempts: 3 } }`. A reru
 policy: an unfinished write runs again and reconciles.
 
 A write's identity is a version constant (`github.comment/1`, `github.thread.reply/1`,
-`github.issue.create/1`, `github.issue.close/1`, `github.issue.reopen/1`, `github.alert.dismiss/1`,
-`github.pr.create/1`, `github.pr.edit/1`, `github.pr.merge/2` and `github.checks.rerunFailed/2`),
-its input (the repository and the normalized arguments, bodies included) and its result schema,
-never the callback's source text or the policy. Changing a body or title under the ID of a completed
-write refuses the resume like any changed step input; use a new ID. A later quiet-choir version that
-changes an op's behaviour bumps its version. Each step records
-`meta: { integration: 'github', op }`, so `workflow inspect` shows `github.comment`,
-`github.issue.close` and so on.
+`github.issue.create/1`, `github.issue.close/1`, `github.issue.reopen/1`, `github.issue.edit/1`,
+`github.alert.dismiss/1`, `github.pr.create/1`, `github.pr.edit/1`, `github.pr.close/1`,
+`github.pr.merge/2` and `github.checks.rerunFailed/2`), its input (the repository and the normalized
+arguments, bodies included) and its result schema, never the callback's source text or the policy.
+Changing a body or title under the ID of a completed write refuses the resume like any changed step
+input; use a new ID. A later quiet-choir version that changes an op's behaviour bumps its version.
+Each step records `meta: { integration: 'github', op }`, so `workflow inspect` shows
+`github.comment`, `github.issue.close` and so on.
 
 ### Writes under rehearsal
 
@@ -707,12 +736,14 @@ the report's `commands` lists each write's reads and writes under its step ID, w
 but not its body. Synthesis takes the write path: a synthesized issue is open, a thread unresolved,
 an alert open and an issue without a parent, and synthesized bodies never carry the marker. A
 rehearsed `comment`, `thread.reply`, `issue.create`, `issue.close` and `alert.dismiss` therefore
-list their writes; a rehearsed `issue.reopen` sees an open issue and lists only its read, and a
-rehearsed reply resolves only with `resolve: true`. A synthesized pull request list holds one closed
-pull request without the marker, so a rehearsed `pr.create` lists its `POST`; a synthesized head is
-never a real SHA, so a rehearsed `pr.edit` or `pr.merge` lists only its read and returns
-`head-moved`; and a synthesized workflow run is not a completed failure, so a rehearsed
-`checks.rerunFailed` lists only its list read and reruns nothing. Answer the reads with
+list their writes; a rehearsed `issue.reopen` sees an open issue and lists only its read, a
+rehearsed `issue.edit` with a literal `expectBody` lists only its read and returns `body-changed`,
+and a rehearsed reply resolves only with `resolve: true`. A synthesized pull request list holds one
+closed pull request without the marker, so a rehearsed `pr.create` lists its `POST`; a synthesized
+pull request is open, so a rehearsed `pr.close` lists its `PATCH`; a synthesized head is never a
+real SHA, so a rehearsed `pr.edit` or `pr.merge` lists only its read and returns `head-moved`; and a
+synthesized workflow run is not a completed failure, so a rehearsed `checks.rerunFailed` lists only
+its list read and reruns nothing. Answer the reads with
 [exec fixture rules](rehearsal.md#command-fixtures) to rehearse another path, such as the merge
 `PUT`. Under `--harness fixture` a command that no rule matches runs for real, writes included,
 unless the fixture file sets `"commands": "fixture"`.

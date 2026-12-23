@@ -10,7 +10,8 @@
 // a pull request with `mergeable: false` answers 405, and `mergeLag` makes that many reads after a
 // merge still report the pull request unmerged. HTTP errors print GitHub's body on stdout and exit
 // 1, as gh does. A seeded `rerunConclusion` makes a rerun POST leave the run completed at the next
-// attempt with that conclusion (a rerun that failed again at once) instead of queued. A pull request
+// attempt with that conclusion (a rerun that failed again at once) instead of queued.
+// `mergeBeforeClose` merges a pull request when the PATCH that closes it arrives. A pull request
 // with `stacked: true` is in a native stack (#747) onto `stackBase` (default main; null reports no
 // stack): the synchronous merge PUT answers GitHub's 403, the asynchronous PUT answers pending with a
 // request ID, and the first poll of that request merges (or fails when the head moved since the
@@ -193,6 +194,36 @@ function main() {
         data: { repository: { wanted: { id: wanted.node_id, number: wanted.number } } },
       });
     }
+    // gh.issue.view without comments. `editsAfterView` is how many more of these reads someone
+    // else's edit of the body follows.
+    if (query.includes('author { login __typename } labels(')) {
+      const issue = state.issues?.[variables.number];
+      if (!issue || issue.pull_request) fail('Could not resolve to an Issue');
+      const view = {
+        number: issue.number,
+        title: issue.title,
+        state: issue.state.toUpperCase(),
+        body: issue.body ?? '',
+        url: `${host}/${repo}/issues/${issue.number}`,
+        author: { login: issue.creator, __typename: 'User' },
+        labels: {
+          pageInfo: { hasNextPage: false },
+          nodes: (issue.labels ?? []).map((name) => ({ name })),
+        },
+      };
+      if (state.editsAfterView > 0) {
+        issue.body += `\n- [ ] #${900 + state.editsAfterView} Someone else's`;
+        state.editsAfterView -= 1;
+        save();
+      }
+      reply({ data: { repository: { issue: view } } });
+    }
+    if (query.includes('number title body')) {
+      const issue = state.issues?.[variables.number];
+      if (!issue || issue.pull_request) fail('Could not resolve to an Issue');
+      const { number, title, body } = issue;
+      reply({ data: { repository: { issue: { number, title, body: body ?? '' } } } });
+    }
     if (query.includes('stateReason')) {
       const issue = state.issues?.[variables.number];
       if (!issue) fail('Could not resolve to an Issue');
@@ -284,8 +315,11 @@ function main() {
     const issue = state.issues?.[match[1]];
     if (!issue) fail('Not Found (HTTP 404)');
     if (method === 'GET') reply({ number: issue.number, state: issue.state });
-    issue.state = body.state;
-    issue.state_reason = body.state === 'open' ? 'reopened' : (body.state_reason ?? 'completed');
+    for (const key of ['title', 'body']) if (key in body) issue[key] = body[key];
+    if ('state' in body) {
+      issue.state = body.state;
+      issue.state_reason = body.state === 'open' ? 'reopened' : (body.state_reason ?? 'completed');
+    }
     committed(`PATCH issues/${match[1]}`, {
       number: issue.number,
       state: issue.state,
@@ -397,6 +431,12 @@ function main() {
     }
     if (method === 'PATCH') {
       for (const key of ['title', 'body', 'base']) if (key in body) pull[key] = body[key];
+      if (state.mergeBeforeClose) {
+        // Merged between the read and the close: GitHub keeps it merged.
+        Object.assign(pull, { merged: true, state: 'closed' });
+        state.mergeBeforeClose = false;
+      }
+      if ('state' in body && !pull.merged) pull.state = body.state;
       committed(`PATCH pulls/${match[1]}`, pullView(pull));
     }
   }

@@ -16,7 +16,18 @@
             "reply": "Valid: render now returns early on an empty list."
           }
         ],
-        "findings": [],
+        "findings": [
+          {
+            "id": "F1",
+            "title": "Cache the widget size",
+            "severity": "minor",
+            "disposition": "follow-up",
+            "complexity": "mechanical",
+            "detail": "render measures the widget on every call.",
+            "plan": "Cache the measured size.",
+            "files": ["src/widget.ts"]
+          }
+        ],
         "alignment": {
           "verdict": "complete",
           "notes": "Delivers the widget the issue asks for."
@@ -43,6 +54,21 @@
         ],
         "head": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
         "notes": []
+      }
+    },
+    {
+      "step": "followups/1/draft",
+      "output": {
+        "items": [
+          {
+            "key": "finding:F1",
+            "title": "Cache the measured widget size",
+            "body": "## Summary\n\nrender measures the widget on every call.",
+            "label": "enhancement",
+            "duplicateOf": null,
+            "duplicateComment": ""
+          }
+        ]
       }
     },
     {
@@ -345,7 +371,9 @@
     },
     {
       "step": "head-repo/42",
-      "json": { "repo": "acme/widgets" }
+      "json": {
+        "repo": "acme/widgets"
+      }
     },
     {
       "step": "**",
@@ -492,6 +520,161 @@
       "stdout": ""
     },
     {
+      "step": "followups/epic",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "merge-bot"
+          },
+          "repository": {
+            "nameWithOwner": "acme/widgets",
+            "isPrivate": false,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {
+              "name": "main"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "followups/epic",
+      "argvPrefix": [
+        "gh",
+        "api",
+        "repos/acme/widgets/issues?creator=merge-bot&state=all&sort=created&direction=desc&per_page=100&page=1"
+      ],
+      "json": []
+    },
+    {
+      "step": "followups/epic",
+      "argvPrefix": ["gh", "api", "-X", "POST", "repos/acme/widgets/issues"],
+      "json": {
+        "number": 50,
+        "html_url": "https://github.com/acme/widgets/issues/50",
+        "node_id": "I_50"
+      }
+    },
+    {
+      "step": "followups/1/issue/finding:F1",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "call": 1,
+      "json": {
+        "data": {
+          "repository": {
+            "wanted": {
+              "id": "I_50",
+              "number": 50
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "followups/1/issue/finding:F1",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "call": 2,
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "merge-bot"
+          },
+          "repository": {
+            "nameWithOwner": "acme/widgets",
+            "isPrivate": false,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {
+              "name": "main"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "followups/1/issue/finding:F1",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "call": 3,
+      "json": {
+        "data": {
+          "addSubIssue": {
+            "issue": {
+              "number": 50
+            },
+            "subIssue": {
+              "number": 51
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "followups/1/issue/finding:F1",
+      "argvPrefix": [
+        "gh",
+        "api",
+        "repos/acme/widgets/issues?creator=merge-bot&state=all&sort=created&direction=desc&per_page=100&page=1"
+      ],
+      "json": []
+    },
+    {
+      "step": "followups/1/issue/finding:F1",
+      "argvPrefix": ["gh", "api", "-X", "POST", "repos/acme/widgets/issues"],
+      "json": {
+        "number": 51,
+        "html_url": "https://github.com/acme/widgets/issues/51",
+        "node_id": "I_51"
+      }
+    },
+    {
+      "step": "followups/1/checklist/read/1",
+      "json": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 50,
+              "title": "Epic: follow-ups",
+              "state": "OPEN",
+              "body": "Follow-ups found while merging down the #7 stack. Each one is attached as a sub-issue of this epic.\n\n## Items\n\n_Created by the merge-down-pr workflow._",
+              "url": "https://github.com/acme/widgets/issues/50",
+              "author": {
+                "login": "merge-bot",
+                "__typename": "Bot"
+              },
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "followups/1/checklist/edit/1",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "json": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 50,
+              "title": "Epic: follow-ups",
+              "body": "Follow-ups found while merging down the #7 stack. Each one is attached as a sub-issue of this epic.\n\n## Items\n\n_Created by the merge-down-pr workflow._"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "followups/1/checklist/edit/1",
+      "argvPrefix": ["gh", "api", "-X", "PATCH", "repos/acme/widgets/issues/50"],
+      "json": {
+        "number": 50
+      }
+    },
+    {
       "step": "gate/1/retarget",
       "argvPrefix": ["gh", "api", "repos/acme/widgets/pulls/42"],
       "json": {
@@ -563,8 +746,17 @@
               "headRefName": "feature/41-widget",
               "baseRefName": "main",
               "closingIssuesReferences": {
-                "pageInfo": { "hasNextPage": false },
-                "nodes": [{ "number": 41, "repository": { "nameWithOwner": "acme/widgets" } }]
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "number": 41,
+                    "repository": {
+                      "nameWithOwner": "acme/widgets"
+                    }
+                  }
+                ]
               },
               "commits": {
                 "nodes": [
@@ -574,7 +766,9 @@
                       "statusCheckRollup": {
                         "state": "SUCCESS",
                         "contexts": {
-                          "pageInfo": { "hasNextPage": false },
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
                           "nodes": [
                             {
                               "__typename": "CheckRun",
@@ -582,7 +776,11 @@
                               "status": "COMPLETED",
                               "conclusion": "SUCCESS",
                               "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
-                              "checkSuite": { "workflowRun": { "databaseId": 555 } }
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
                             },
                             {
                               "__typename": "CheckRun",
@@ -590,7 +788,11 @@
                               "status": "COMPLETED",
                               "conclusion": "SUCCESS",
                               "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
-                              "checkSuite": { "workflowRun": { "databaseId": 555 } }
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
                             }
                           ]
                         }
@@ -1277,8 +1479,17 @@
               "headRefName": "feature/41-widget",
               "baseRefName": "main",
               "closingIssuesReferences": {
-                "pageInfo": { "hasNextPage": false },
-                "nodes": [{ "number": 41, "repository": { "nameWithOwner": "acme/widgets" } }]
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "number": 41,
+                    "repository": {
+                      "nameWithOwner": "acme/widgets"
+                    }
+                  }
+                ]
               },
               "commits": {
                 "nodes": [
@@ -1288,7 +1499,9 @@
                       "statusCheckRollup": {
                         "state": "SUCCESS",
                         "contexts": {
-                          "pageInfo": { "hasNextPage": false },
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
                           "nodes": [
                             {
                               "__typename": "CheckRun",
@@ -1296,7 +1509,11 @@
                               "status": "COMPLETED",
                               "conclusion": "SUCCESS",
                               "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
-                              "checkSuite": { "workflowRun": { "databaseId": 555 } }
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
                             },
                             {
                               "__typename": "CheckRun",
@@ -1304,7 +1521,11 @@
                               "status": "COMPLETED",
                               "conclusion": "SUCCESS",
                               "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
-                              "checkSuite": { "workflowRun": { "databaseId": 555 } }
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
                             }
                           ]
                         }

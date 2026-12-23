@@ -15,6 +15,7 @@ import {
   type GithubIssueWithComments,
 } from 'quiet-choir/github';
 import { MergeDownInput } from '../../merge-down.quiet-choir/contracts.js';
+import { insertChecklist, tick } from '../../merge-down.quiet-choir/lib/epic.js';
 import { toolchainNote } from '../../merge-down.quiet-choir/lib/policy.js';
 import { resolveRepo } from '../../merge-down.quiet-choir/lib/prepare.js';
 import mergeDownPr from '../../merge-down.quiet-choir/workflows/merge-down-pr.js';
@@ -40,13 +41,11 @@ import {
   ensureLabel,
   findOpenIssueByTitle,
   type FoundIssue,
-  insertChecklist,
   issueState,
   linkSubIssue,
   openSubIssues,
   type IssueState,
   removeLabel,
-  tick,
 } from '../lib/github.js';
 import {
   candidates,
@@ -158,6 +157,12 @@ export default defineWorkflow({
     const DEF = info.defaultBranch;
     if (DEF === null) return blocked('survey', `${repo} has no default branch`);
     const paths = await resolvePaths(ctx, A.root, E);
+    const tickLine = async (id: string, ticket: number): Promise<void> => {
+      if ((await tick(ctx, id, { repo, epic: E, ticket })) === 'contended')
+        record.notes.push(
+          `the checklist of #${String(E)} kept changing; the line of #${String(ticket)} is not ticked`,
+        );
+    };
     // The snapshot is frozen within a run, which pins the candidate; a new run reads it again.
     const survey = async (...key: string[]) => {
       const snap = await gh.epic.snapshot(
@@ -287,7 +292,7 @@ export default defineWorkflow({
           },
           write,
         );
-        await tick(ctx, id('tick'), { repo, epic: E, ticket: n });
+        await tickLine(id('tick'), n);
         return finish('closed-split', {
           headline: `Closed #${String(n)}: all of its slices have landed.`,
         });
@@ -442,7 +447,7 @@ export default defineWorkflow({
             },
             write,
           );
-          if (reason === 'completed') await tick(ctx, id('tick'), { repo, epic: E, ticket: n });
+          if (reason === 'completed') await tickLine(id('tick'), n);
           return finish('closed-obsolete', {
             headline: `Closed #${String(n)} "${c.title}" as ${verdict.obsoleteKind}: ${firstSentence(verdict.rationale)}.`,
           });
@@ -558,7 +563,11 @@ export default defineWorkflow({
             ).number;
           filed.push({ number, title: w.title });
         }
-        await insertChecklist(ctx, id('checklist'), { repo, epic: E, parent: n, entries: filed });
+        const entries = { repo, epic: E, parent: n, entries: filed };
+        if ((await insertChecklist(ctx, id('checklist'), entries)) === 'contended')
+          record.notes.push(
+            `the checklist of #${String(E)} kept changing; it does not list ${refs(filed.map((f) => f.number))}`,
+          );
         await gh.comment(
           id('split-marker'),
           {
@@ -1024,7 +1033,7 @@ export default defineWorkflow({
 
     // ── Report ──────────────────────────────────────────────────────────────────────────────
     ctx.phase('Report');
-    await tick(ctx, ctx.id('report', 'tick'), { repo, epic: E, ticket: T.number });
+    await tickLine(ctx.id('report', 'tick'), T.number);
     const at = new Date(await ctx.now(ctx.id('report', 'at'))).toISOString();
     await appendLedger(ctx, ctx.id('report', 'ledger'), {
       file: join(paths.epicDir, 'ledger.jsonl'),

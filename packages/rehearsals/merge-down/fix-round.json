@@ -31,7 +31,21 @@
       }
     ],
     "localReviews": [],
-    "blocked": null
+    "blocked": null,
+    "followups": [
+      {
+        "key": "finding:F1",
+        "number": 51,
+        "title": "Cache the measured widget size",
+        "action": "created"
+      }
+    ],
+    "followupEpic": 50
   },
-  "order": ["gate/1/retarget", "gate/1/push"]
+  "order": [
+    "followups/1/issue/finding:F1",
+    "followups/1/checklist/edit/1",
+    "gate/1/retarget",
+    "gate/1/push"
+  ]
 }

@@ -28,6 +28,7 @@ import {
   mergeFailure,
   mergePrecheck,
   mergeResponseSchema,
+  pullCloseResponseSchema,
   pullListArgv,
   pullListResponseSchema,
   pullListState,
@@ -84,11 +85,13 @@ interface FakeRun {
 interface FakeState {
   readonly pulls: Record<string, FakePull>;
   readonly runs: Record<string, FakeRun>;
+  readonly comments: Record<string, { readonly body: string }[]>;
   readonly crashAfterCommit: string | null;
   readonly calls: FakeCall[];
   readonly pushBeforeMerge?: string | null;
   readonly mergeError?: { readonly message: string; readonly status?: string } | null;
   readonly mergeLag?: number;
+  readonly mergeBeforeClose?: boolean;
   readonly asyncMergeError?: { readonly message: string; readonly status: string } | null;
   readonly asyncResult?: { readonly status: string; readonly details: object };
   readonly pushAfterAsync?: string;
@@ -258,6 +261,33 @@ const crashCases: Readonly<Record<string, CrashCase>> = {
       expect(output).toEqual({ number: 9, edited: false, reason: null, head: HEAD, changed: [] });
     },
     writes: ['PATCH pulls/9'],
+  },
+  'pr.close': {
+    label: 'pr.close',
+    seed: () => ({ pulls: pull(9) }),
+    crash: 'PATCH pulls/9',
+    op: (gh, policy) => gh.pr.close('write', { number: 9, comment: 'Superseded.' }, policy),
+    check: (state, marker, output) => {
+      expect(state.pulls['9']).toMatchObject({ state: 'closed', merged: false });
+      expect(state.comments['9']?.map((comment) => comment.body)).toEqual([
+        `Superseded.\n\n${marker}`,
+      ]);
+      // The retry finds it closed, although this step closed it.
+      expect(output).toEqual({ number: 9, state: 'closed', acted: false, comment: null });
+    },
+    writes: ['POST issues/9/comments', 'PATCH pulls/9'],
+  },
+  'pr.close comment': {
+    label: 'pr.close',
+    seed: () => ({ pulls: pull(9) }),
+    crash: 'POST issues/9/comments',
+    op: (gh, policy) => gh.pr.close('write', { number: 9, comment: 'Superseded.' }, policy),
+    check: (state, _marker, output) => {
+      expect(state.pulls['9']).toMatchObject({ state: 'closed', merged: false });
+      expect(state.comments['9']).toHaveLength(1);
+      expect(output).toMatchObject({ state: 'closed', acted: true, comment: { created: false } });
+    },
+    writes: ['POST issues/9/comments', 'PATCH pulls/9'],
   },
   'checks.rerunFailed': {
     label: 'checks.rerunFailed',
@@ -857,6 +887,46 @@ describe('pr.edit', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// pr.close
+
+describe('pr.close', () => {
+  it('closes an open pull request and leaves a closed or merged one alone', async () => {
+    const { runner, state } = await fake({
+      pulls: {
+        ...pull(7),
+        ...pull(8, { state: 'closed' }),
+        ...pull(9, { state: 'closed', merged: true, merge_commit_sha: 'd'.repeat(40) }),
+      },
+    });
+    const result = await outcome(runner, 'close', async (ctx) => {
+      const { close } = client(ctx).pr;
+      return [
+        await close('open', { number: 7 }),
+        await close('closed', { number: 8, comment: 'Unneeded.' }),
+        await close('merged', { number: 9, comment: 'Unneeded.' }),
+      ];
+    });
+    expect(result.output).toEqual([
+      { number: 7, state: 'closed', acted: true, comment: null },
+      { number: 8, state: 'closed', acted: false, comment: null },
+      { number: 9, state: 'merged', acted: false, comment: null },
+    ]);
+    const after = await state();
+    expect(writes(after)).toEqual(['PATCH pulls/7']);
+    const patch = after.calls.find((call) => route(call) === 'PATCH pulls/7');
+    expect(JSON.parse(patch?.stdin ?? '')).toEqual({ state: 'closed' });
+  });
+
+  it('reports a pull request merged between the read and the PATCH as merged', async () => {
+    const { runner } = await fake({ pulls: pull(9), mergeBeforeClose: true });
+    const result = await outcome(runner, 'raced', (ctx) =>
+      client(ctx).pr.close('close', { number: 9 }),
+    );
+    expect(result.output).toEqual({ number: 9, state: 'merged', acted: false, comment: null });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
 // pr.create (a3)
 
 describe('pr.create', () => {
@@ -1135,6 +1205,8 @@ describe('arguments and requests', () => {
       'edit short head': (gh) => gh.pr.edit('w', { number: 9, expectHead: 'abc1234', title: 't' }),
       'edit number': (gh) => gh.pr.edit('w', { number: 0, expectHead: HEAD, title: 't' }),
       'edit base': (gh) => gh.pr.edit('w', { number: 9, expectHead: HEAD, base: 'a:b' }),
+      'close number': (gh) => gh.pr.close('w', { number: 0 }),
+      'close comment': (gh) => gh.pr.close('w', { number: 9, comment: '' }),
       'merge sha': (gh) => gh.pr.merge('w', { number: 9, sha: HEAD.toUpperCase() }),
       'merge base': (gh) => gh.pr.merge('w', { number: 9, sha: HEAD, base: 'a:b' }),
       'merge method': (gh) =>
@@ -1539,6 +1611,11 @@ describe('response schemas', () => {
       node_id: 'PR_kwDOPexample',
     });
     expect(pullPatchResponseSchema.parse(responses['pullPatch'])).toEqual({ number: 15 });
+    expect(pullCloseResponseSchema.parse(responses['pullClose'])).toEqual({
+      number: 15,
+      state: 'closed',
+      merged: false,
+    });
     expect(mergeResponseSchema.parse(responses['mergeSuccess'])).toEqual({
       merged: true,
       sha: '6dcb09b5b57875f334f61aebed695e2e4193db5e',
@@ -1577,9 +1654,11 @@ describe('docs/github.md guarantees table', () => {
       '`thread.reply`',
       '`issue.create`',
       '`issue.close`, `issue.reopen`',
+      '`issue.edit`',
       '`alert.dismiss`',
       '`pr.create`',
       '`pr.edit`',
+      '`pr.close`',
       '`pr.merge`',
       '`checks.rerunFailed`',
     ]);
@@ -1620,6 +1699,7 @@ export default defineWorkflow({
     return {
       create: await gh.pr.create('create', { head: 'feature', base: 'main', title: 'T', body: 'B.' }),
       edit: await gh.pr.edit('edit', { number: 9, expectHead: sha, title: 'New' }),
+      close: await gh.pr.close('close', { number: 9 }),
       merge: await gh.pr.merge('merge', { number: 9, sha }),
       rerun: await gh.checks.rerunFailed('rerun', { sha }),
     };
@@ -1638,12 +1718,15 @@ export default defineWorkflow({
       'create GET pulls',
       'create POST pulls',
       'edit GET pulls/9',
+      'close GET pulls/9',
+      'close PATCH pulls/9',
       'merge GET pulls/9',
       'rerun GET actions/runs',
     ]);
     expect(result.run.output).toMatchObject({
       create: { created: true, state: 'open' },
       edit: { edited: false, reason: 'head-moved' },
+      close: { state: 'closed', acted: true },
       merge: { merged: false, reason: 'head-moved' },
       rerun: { rerun: [], skipped: [], confirmed: true },
     });

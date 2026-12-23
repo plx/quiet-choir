@@ -87,6 +87,15 @@
   copied only the run record, so a question answered with `workflow answer` but not yet consumed
   still ended the preview as suspended, while the real resume continued. The preview now consumes a
   copy of the delivery, and the real resume still finds the original.
+- Add `gh.issue.edit` and `gh.pr.close` to `quiet-choir/github` (#668; amends ADR 0046 and ADR
+  0047). `issue.edit` changes an issue's title or body. A new body comes with `expectBody`, the body
+  it was made from; if someone else edited the issue meanwhile, nothing changes and the result says
+  `reason: 'body-changed'`. `pr.close` closes an open pull request and returns `acted: false` for a
+  closed or merged one. merge-down now lists new follow-ups in the follow-up epic's checklist, and
+  closes a Dependabot pull request that is still open 90 seconds after its closing comment instead
+  of ending `blocked`. execute-epic-ticket ticks and extends the epic checklist with `issue.edit`,
+  so an edit someone else makes between its read and its write is kept. An unfinished run of either
+  package needs `--accept-code-change` to resume.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

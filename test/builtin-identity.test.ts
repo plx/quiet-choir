@@ -914,6 +914,8 @@ describe('quiet-choir/github write identity', () => {
     'issue.close': (gh, policy) =>
       gh.issue.close('write', { number: 7, comment: 'golden', reason: 'not_planned' }, policy),
     'issue.reopen': (gh, policy) => gh.issue.reopen('write', { number: 7 }, policy),
+    'issue.edit': (gh, policy) =>
+      gh.issue.edit('write', { number: 7, body: 'golden', expectBody: 'old' }, policy),
     'alert.dismiss': (gh, policy) =>
       gh.alert.dismiss('write', { number: 3, comment: 'golden' }, policy),
     'pr.create': (gh, policy) =>
@@ -924,6 +926,7 @@ describe('quiet-choir/github write identity', () => {
       ),
     'pr.edit': (gh, policy) =>
       gh.pr.edit('write', { number: 9, expectHead: 'a'.repeat(40), title: 'golden' }, policy),
+    'pr.close': (gh, policy) => gh.pr.close('write', { number: 9, comment: 'golden' }, policy),
     'pr.merge': (gh, policy) =>
       gh.pr.merge('write', { number: 9, sha: 'a'.repeat(40), method: 'rebase' }, policy),
     'checks.rerunFailed': (gh, policy) =>
@@ -946,6 +949,9 @@ describe('quiet-choir/github write identity', () => {
     // Captured on #162 (ADR 0047).
     'pr.create': '61f095f57bb63648a36a8c6cc90a5a75e34efa360786cc7d418e1e190c58a193',
     'pr.edit': 'de1056d379fe5c7a7a41809716c30b17e3bd5568179eed0859d9ed99a02e2602',
+    // Captured on #668.
+    'issue.edit': 'c6567528cbdfeccf5c41f87782d7cf8359929d3eb8a41886325ffd4f588ac109',
+    'pr.close': 'cdf151491789db197cea61fd2ad90a2813b297efcefecb16718a0eeb979f34ec',
     // Recaptured on #589 (github.pr.merge/2: the base-changed refusal).
     'pr.merge': '8fb130b7dba3f9b79f64e78e4d7cf6b0e1489f341d1f0460ffcefa0c47417075',
     // Recaptured on #356 (github.checks.rerunFailed/2).

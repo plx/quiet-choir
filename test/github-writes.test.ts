@@ -22,6 +22,7 @@ import {
   issuePatchResponseSchema,
   issuePostResponseSchema,
   issueStateResponseSchema,
+  issueTextResponseSchema,
   parentDecision,
   parentIdResponseSchema,
   parentReadResponseSchema,
@@ -107,7 +108,7 @@ function route(call: FakeCall): string | null {
 const writes = (state: FakeState): string[] =>
   state.calls.map(route).filter((entry): entry is string => entry !== null);
 
-/** Every call by kind: a write's route, or `parent-id`, `child`, `viewer` or `list` for a read. */
+/** Every call by kind: a write's route, or a name for a read. */
 function kinds(state: FakeState): string[] {
   return state.calls.map((call) => {
     const written = route(call);
@@ -117,6 +118,7 @@ function kinds(state: FakeState): string[] {
     if (text.includes('child: issue(')) return 'child';
     if (text.includes('viewer {')) return 'viewer';
     if (text.includes('creator=')) return 'list';
+    if (text.includes('number title body')) return 'text';
     return text;
   });
 }
@@ -246,6 +248,26 @@ const crashCases: Readonly<Record<string, CrashCase>> = {
       expect(state.issues['7']?.state).toBe('open');
     },
     writes: ['POST issues/7/comments', 'PATCH issues/7'],
+  },
+  'issue.edit': {
+    label: 'issue.edit',
+    seed: () => ({ issues: issue(7, { body: '- [ ] #8 One' }) }),
+    crash: 'PATCH issues/7',
+    op: (gh, policy) =>
+      gh.issue.edit(
+        'write',
+        { number: 7, expectBody: '- [ ] #8 One', body: '- [ ] #8 One\n- [ ] #9 Two' },
+        policy,
+      ),
+    check: (state) => {
+      // The line is appended once, and the title and state stay.
+      expect(state.issues['7']).toMatchObject({
+        title: 'Issue 7',
+        body: '- [ ] #8 One\n- [ ] #9 Two',
+        state: 'open',
+      });
+    },
+    writes: ['PATCH issues/7'],
   },
 };
 
@@ -645,6 +667,64 @@ describe('conditional ops', () => {
     expect(kinds(await state())).toEqual(['parent-id', 'viewer', 'list', 'child']);
   });
 
+  it('issue.edit changes only what differs, and nothing when the body is not the expected one', async () => {
+    const { runner, state } = await fake({
+      issues: {
+        ...issue(7),
+        ...issue(8, { body: '' }),
+        ...issue(9, { body: 'Edited meanwhile.' }),
+      },
+    });
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const { edit } = client(ctx).issue;
+        return [
+          await edit('both', {
+            number: 7,
+            title: 'New 7c1e',
+            body: 'New body 9b2d.',
+            expectBody: 'Seeded.',
+          }),
+          await edit('again', { number: 7, body: 'New body 9b2d.', expectBody: 'Seeded.' }),
+          await edit('title', { number: 7, title: 'Newer' }),
+          await edit('empty', { number: 8, body: 'First text.', expectBody: '' }),
+          await edit('changed', { number: 9, title: 'x', body: 'Mine.', expectBody: 'Seeded.' }),
+        ];
+      }),
+      { ...setup('edit'), processRunner: runner },
+    );
+    expect(run.output).toEqual([
+      { number: 7, edited: true, reason: null, changed: ['title', 'body'] },
+      // The body already is the wanted one, although it is not expectBody.
+      { number: 7, edited: false, reason: null, changed: [] },
+      { number: 7, edited: true, reason: null, changed: ['title'] },
+      { number: 8, edited: true, reason: null, changed: ['body'] },
+      // Someone else's edit is kept, and the title is not changed on its own.
+      { number: 9, edited: false, reason: 'body-changed', changed: [] },
+    ]);
+    const after = await state();
+    expect(kinds(after)).toEqual([
+      ...['text', 'PATCH issues/7', 'text', 'text', 'PATCH issues/7', 'text', 'PATCH issues/8'],
+      'text',
+    ]);
+    const patch = after.calls.find((call) => route(call) === 'PATCH issues/7');
+    expect(JSON.parse(patch?.stdin ?? '')).toEqual({ title: 'New 7c1e', body: 'New body 9b2d.' });
+    expect(patch?.argv.join(' ')).not.toMatch(/7c1e|9b2d/u);
+    expect(after.issues['7']).toMatchObject({ title: 'Newer', body: 'New body 9b2d.' });
+    expect(after.issues['9']).toMatchObject({ title: 'Issue 9', body: 'Edited meanwhile.' });
+  });
+
+  it('issue.edit rejects a pull request number without a write', async () => {
+    const { runner, state } = await fake({ issues: issue(7, { pull_request: true }) });
+    await expect(
+      runWorkflow(
+        definition((ctx) => client(ctx).issue.edit('edit', { number: 7, title: 'x' })),
+        { ...setup('edit-pr'), processRunner: runner },
+      ),
+    ).rejects.toThrow(/Step edit .* failed: Command exited with 1/u);
+    expect(writes(await state())).toEqual([]);
+  });
+
   it('throws on the opposite ifState literal and on invalid arguments before the step opens', async () => {
     const { runner, state } = await fake();
     const attempts: Record<string, (gh: GithubClient) => Promise<unknown>> = {
@@ -664,6 +744,13 @@ describe('conditional ops', () => {
       'create labels': (gh) =>
         gh.issue.create('w', { title: 't', body: 'b', labels: [''] as readonly string[] }),
       'create parent': (gh) => gh.issue.create('w', { title: 't', body: 'b', parent: 1.5 }),
+      'edit nothing': (gh) => gh.issue.edit('w', { number: 7 }),
+      'edit without expectBody': (gh) => gh.issue.edit('w', { number: 7, body: 'b' }),
+      'edit expectBody without body': (gh) =>
+        gh.issue.edit('w', { number: 7, title: 't', expectBody: 'b' }),
+      'edit empty body': (gh) => gh.issue.edit('w', { number: 7, body: '', expectBody: 'b' }),
+      'edit length': (gh) =>
+        gh.issue.edit('w', { number: 7, body: 'x'.repeat(65_537), expectBody: 'b' }),
       'dismiss reason': (gh) =>
         gh.alert.dismiss('w', {
           number: 1,
@@ -753,6 +840,7 @@ describe('response schemas', () => {
       ['parentId', parentIdResponseSchema],
       ['addSubIssue', addSubIssueResponseSchema],
       ['issueState', issueStateResponseSchema],
+      ['issueText', issueTextResponseSchema],
     ];
     for (const [name, schema] of cases) {
       const parsed = schema.safeParse(responses[name]);
@@ -886,6 +974,8 @@ export default defineWorkflow({
       create: await gh.issue.create('create', { title: 'Follow-up', body: 'Do it.', parent: 5 }),
       close: await gh.issue.close('close', { number: 7, comment: 'Done.' }),
       reopen: await gh.issue.reopen('reopen', { number: 7 }),
+      retitle: await gh.issue.edit('retitle', { number: 7, title: 'New' }),
+      edit: await gh.issue.edit('edit', { number: 7, body: 'New.', expectBody: 'Old.' }),
       dismiss: await gh.alert.dismiss('dismiss', { number: 3, comment: 'Test only.' }),
     };
   },
@@ -914,6 +1004,7 @@ export default defineWorkflow({
       'create graphql',
       `close POST repos/${REPO}/issues/7/comments`,
       `close PATCH repos/${REPO}/issues/7`,
+      `retitle PATCH repos/${REPO}/issues/7`,
       `dismiss PATCH repos/${REPO}/code-scanning/alerts/3`,
     ]);
     // A synthesized issue is open, so the rehearsed reopen takes its skip path: only its read.
@@ -924,6 +1015,9 @@ export default defineWorkflow({
       create: { created: true, parent: 5 },
       close: { acted: true, state: 'CLOSED' },
       reopen: { acted: false },
+      retitle: { edited: true, changed: ['title'] },
+      // A synthesized body is never the literal one the edit expects.
+      edit: { edited: false, reason: 'body-changed' },
       dismiss: { dismissed: true, reason: 'false positive' },
     });
   });

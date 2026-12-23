@@ -370,16 +370,52 @@
       }
     },
     {
-      "step": "run/1/ticket/9/tick",
-      "argvPrefix": ["gh", "api", "repos/acme/widgets/issues/7", "--jq"],
+      "step": "run/1/ticket/9/tick/read/1",
       "json": {
-        "body": "## Items\n\n- [x] #8 First widget\n- [ ] #9 Cache widget sizes\n"
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 7,
+              "title": "Epic: widgets",
+              "state": "OPEN",
+              "body": "## Items\n\n- [x] #8 First widget\n- [ ] #9 Cache widget sizes\n",
+              "url": "https://github.com/acme/widgets/issues/7",
+              "author": {
+                "login": "octo-human",
+                "__typename": "User"
+              },
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              }
+            }
+          }
+        }
       }
     },
     {
-      "step": "run/1/ticket/9/tick",
+      "step": "run/1/ticket/9/tick/edit/1",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "json": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 7,
+              "title": "Epic: widgets",
+              "body": "## Items\n\n- [x] #8 First widget\n- [ ] #9 Cache widget sizes\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "run/1/ticket/9/tick/edit/1",
       "argvPrefix": ["gh", "api", "-X", "PATCH", "repos/acme/widgets/issues/7"],
-      "stdout": ""
+      "json": {
+        "number": 7
+      }
     },
     {
       "step": "run/2/repo-info",

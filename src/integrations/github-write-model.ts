@@ -79,6 +79,24 @@ export interface GithubIssueReopenOptions {
   readonly ifState?: 'closed';
 }
 
+/** Arguments of `issue.edit`; at least one of `title` and `body` is required. */
+export interface GithubIssueEditOptions {
+  /** Issue number. */
+  readonly number: number;
+  /** New title, nonempty and without NUL. */
+  readonly title?: string;
+  /** New body, nonempty and without NUL; sent as given, without a marker. Needs `expectBody`. */
+  readonly body?: string;
+  /**
+   * The body `body` was made from, as `issue.view` returned it (it may be empty): when the issue's
+   * body is neither this nor `body`, nothing changes. Required with `body`, refused without it.
+   */
+  readonly expectBody?: string;
+}
+
+/** A field `issue.edit` changes. */
+export type GithubIssueEditField = 'title' | 'body';
+
 /** A code-scanning dismissal reason, as GitHub spells it. */
 export type GithubAlertDismissReason = 'false positive' | 'used in tests' | "won't fix";
 
@@ -151,6 +169,22 @@ export interface GithubIssueStateResult {
   readonly comment: GithubCommentResult | null;
 }
 
+/** Result of `issue.edit`. */
+export interface GithubIssueEditResult {
+  /** Issue number. */
+  readonly number: number;
+  /** Whether this attempt sent the edit. */
+  readonly edited: boolean;
+  /**
+   * Why nothing was sent: `body-changed` (someone else edited the body, so it is neither
+   * `expectBody` nor `body`: read it and make the edit again); null when the edit was sent or
+   * nothing differed.
+   */
+  readonly reason: 'body-changed' | null;
+  /** The fields this attempt changed, in `title`, `body` order. */
+  readonly changed: readonly GithubIssueEditField[];
+}
+
 /** Result of `alert.dismiss`. */
 export interface GithubAlertDismissResult {
   /** Alert number. */
@@ -195,6 +229,14 @@ export const issueStateResultSchema: z.ZodType<GithubIssueStateResult> = z.objec
   stateReason: z.string().nullable(),
   acted: z.boolean(),
   comment: commentResult.nullable(),
+});
+
+/** Step schema of `issue.edit`. @internal */
+export const issueEditResultSchema: z.ZodType<GithubIssueEditResult> = z.object({
+  number: z.int().positive(),
+  edited: z.boolean(),
+  reason: z.enum(['body-changed']).nullable(),
+  changed: z.array(z.enum(['title', 'body'])),
 });
 
 /** Step schema of `alert.dismiss`. @internal */
@@ -295,6 +337,38 @@ export function parentDecision(
 /** Whether a GraphQL issue state matches the precondition. @internal */
 export function stateMatches(state: string, ifState: 'open' | 'closed'): boolean {
   return state === ifState.toUpperCase();
+}
+
+/**
+ * What `issue.edit` sends: the fields that differ, as the PATCH body and the changed names, or null
+ * when the body is to change but is no longer `expectBody` (someone else edited it). A body that
+ * already is the wanted one does not differ, which is what a retry after a committed PATCH reads.
+ * @internal
+ */
+export function issueEdit(
+  issue: { readonly title: string; readonly body: string },
+  wanted: { readonly title: string | null; readonly body: string | null },
+  expectBody: string | null,
+): { readonly changed: GithubIssueEditField[]; readonly patch: Record<string, string> } | null {
+  const { changed, patch } = differing(['title', 'body'], issue, wanted);
+  return changed.includes('body') && issue.body !== expectBody ? null : { changed, patch };
+}
+
+/** The `fields` whose wanted value is given and differs from the current one, in order. */
+function differing<F extends string>(
+  fields: readonly F[],
+  current: Readonly<Record<F, string>>,
+  wanted: Readonly<Record<F, string | null>>,
+): { readonly changed: F[]; readonly patch: Record<string, string> } {
+  const changed: F[] = [];
+  const patch: Record<string, string> = {};
+  for (const field of fields) {
+    const value = wanted[field];
+    if (value === null || value === current[field]) continue;
+    changed.push(field);
+    patch[field] = value;
+  }
+  return { changed, patch };
 }
 
 /** Whether an alert needs no dismissal: it is already dismissed or fixed. @internal */
@@ -441,6 +515,14 @@ query($owner: String!, $name: String!, $number: Int!) {
   }
 }`);
 
+/** An issue's title and body, from the source `issue.view` reads. @internal */
+export const ISSUE_TEXT_QUERY: string = compact(`
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) { number title body }
+  }
+}`);
+
 /** The thread read argv; the thread ID goes in as a raw `-f` string. @internal */
 export function threadReadArgv(repo: GithubRepo, threadId: string): [string, ...string[]] {
   return apiArgv(
@@ -483,6 +565,11 @@ export function parentReadArgv(repo: GithubRepo, child: number): [string, ...str
 /** The issue state read argv. @internal */
 export function issueStateArgv(repo: GithubRepo, number: number): [string, ...string[]] {
   return graphqlArgv(repo, ISSUE_STATE_QUERY, false, {}, { number });
+}
+
+/** The issue title and body read argv. @internal */
+export function issueTextArgv(repo: GithubRepo, number: number): [string, ...string[]] {
+  return graphqlArgv(repo, ISSUE_TEXT_QUERY, false, {}, { number });
 }
 
 /** The alert read argv. @internal */
@@ -629,6 +716,15 @@ export const issueStateResponseSchema = z.object({
   }),
 });
 
+/** The issue title and body read. @internal */
+export const issueTextResponseSchema = z.object({
+  data: z.object({
+    repository: z.object({
+      issue: z.object({ number: issueNumber, title: z.string(), body: z.string() }),
+    }),
+  }),
+});
+
 /** `PATCH repos/O/R/issues/N` response. @internal */
 export const issuePatchResponseSchema = z.object({ number: issueNumber });
 
@@ -718,6 +814,29 @@ export interface GithubPrEditResult {
   readonly head: string;
   /** The fields this attempt changed, in `title`, `body`, `base` order. */
   readonly changed: readonly GithubPrEditField[];
+}
+
+/** Arguments of `pr.close`. */
+export interface GithubPrCloseOptions {
+  /** Pull request number. */
+  readonly number: number;
+  /** A comment posted, reconciled by its marker, just before the pull request is closed. */
+  readonly comment?: string;
+}
+
+/** Result of `pr.close`. */
+export interface GithubPrCloseResult {
+  /** Pull request number. */
+  readonly number: number;
+  /** Its state after the op: `merged` when it was merged instead, before or meanwhile. */
+  readonly state: 'closed' | 'merged';
+  /**
+   * Whether this attempt closed it. After a crash it can be false although an earlier attempt of
+   * the same step closed it: the retry finds it no longer open.
+   */
+  readonly acted: boolean;
+  /** The comment, when one was requested and the op found the pull request open; otherwise null. */
+  readonly comment: GithubCommentResult | null;
 }
 
 /** How `pr.merge` merges. */
@@ -847,6 +966,14 @@ export const prEditResultSchema: z.ZodType<GithubPrEditResult> = z.object({
   reason: z.enum(['closed', 'head-moved']).nullable(),
   head: z.string(),
   changed: z.array(z.enum(['title', 'body', 'base'])),
+});
+
+/** Step schema of `pr.close`. @internal */
+export const prCloseResultSchema: z.ZodType<GithubPrCloseResult> = z.object({
+  number: issueNumber,
+  state: z.enum(['closed', 'merged']),
+  acted: z.boolean(),
+  comment: commentResult.nullable(),
 });
 
 /** Step schema of `pr.merge`. @internal */
@@ -1094,6 +1221,16 @@ export const pullPostResponseSchema = z.object({
 export const pullPatchResponseSchema = z.object({ number: issueNumber });
 
 /**
+ * `PATCH repos/O/R/pulls/N` response to a close. `closed` comes first, so a rehearsed close ends
+ * closed. @internal
+ */
+export const pullCloseResponseSchema = z.object({
+  number: issueNumber,
+  state: z.enum(['closed', 'open']),
+  merged: z.boolean(),
+});
+
+/**
  * The merge PUT's stdout under `okExitCodes: [0, 1]`: GitHub's success body first, then the error
  * body gh prints on an HTTP error. Newer bodies carry `status` (`"405"`, `"409"`); older ones may
  * not. @internal
@@ -1199,20 +1336,11 @@ export function editChanges(
   pull: Pick<PullResponse, 'title' | 'body' | 'base'>,
   wanted: PrEditWanted,
 ): { readonly changed: GithubPrEditField[]; readonly patch: Record<string, string> } {
-  const current: Record<GithubPrEditField, string> = {
-    title: pull.title,
-    body: pull.body ?? '',
-    base: pull.base.ref,
-  };
-  const changed: GithubPrEditField[] = [];
-  const patch: Record<string, string> = {};
-  for (const field of ['title', 'body', 'base'] as const) {
-    const value = wanted[field];
-    if (value === null || value === current[field]) continue;
-    changed.push(field);
-    patch[field] = value;
-  }
-  return { changed, patch };
+  return differing(
+    ['title', 'body', 'base'],
+    { title: pull.title, body: pull.body ?? '', base: pull.base.ref },
+    { title: wanted.title, body: wanted.body, base: wanted.base },
+  );
 }
 
 /** What `pr.merge` does after reading the pull request. @internal */

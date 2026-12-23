@@ -1,0 +1,370 @@
+{
+  "version": 1,
+  "calls": [
+    {
+      "step": "dependency-review",
+      "output": {
+        "decision": "close",
+        "rationale": "Nothing imports left-pad any more.",
+        "fixes": [],
+        "closeComment": "left-pad is unused here.\n\n@dependabot ignore this dependency",
+        "followups": [],
+        "headline": "Closed #42: left-pad is unused."
+      }
+    }
+  ],
+  "exec": [
+    {
+      "step": "repo-info",
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "merge-bot"
+          },
+          "repository": {
+            "nameWithOwner": "acme/widgets",
+            "isPrivate": false,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {
+              "name": "main"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "pr/42",
+      "json": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "number": 42,
+              "title": "Bump left-pad from 1.3.0 to 2.0.0",
+              "url": "https://github.com/acme/widgets/pull/42",
+              "body": "Bumps left-pad.",
+              "state": "OPEN",
+              "isDraft": false,
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "CLEAN",
+              "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+              "headRefName": "dependabot/npm_and_yarn/left-pad-2.0.0",
+              "baseRefName": "main",
+              "closingIssuesReferences": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+                      "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "Quality and package",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            },
+                            {
+                              "__typename": "CheckRun",
+                              "name": "test (22)",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "children/42",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                },
+                "nodes": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "open/42",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                },
+                "nodes": [
+                  {
+                    "number": 42,
+                    "title": "Bump left-pad from 1.3.0 to 2.0.0",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "dependabot/npm_and_yarn/left-pad-2.0.0",
+                    "baseRefName": "main",
+                    "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+                    "url": "https://github.com/acme/widgets/pull/42",
+                    "body": "Bumps left-pad."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "threads/42/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequest": {
+                "reviewThreads": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  },
+                  "nodes": []
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "alerts/42/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+      "code": 1,
+      "json": {
+        "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
+        "documentation_url": "https://docs.github.com/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository",
+        "status": "403"
+      }
+    },
+    {
+      "step": "head-repo/42",
+      "json": {
+        "repo": "acme/widgets"
+      }
+    },
+    {
+      "step": "**",
+      "argvPrefix": ["git", "symbolic-ref"],
+      "stdout": "refs/heads/merge-down/package/pr-42\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "fetch"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "worktree", "add"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "rebase", "--abort"],
+      "code": 128,
+      "stdout": "",
+      "stderr": "fatal: No rebase in progress?\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "merge", "--abort"],
+      "code": 128,
+      "stdout": "",
+      "stderr": "fatal: There is no merge to abort (MERGE_HEAD missing).\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "reset"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "clean"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "checkout"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "rev-parse", "origin/main"],
+      "stdout": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "merge-base", "--is-ancestor"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "rev-parse", "--path-format=absolute"],
+      "stdout": "/nonexistent/rebase-state\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "diff", "--stat=120"],
+      "stdout": " src/widget.ts | 12 ++++++++++++\n 1 file changed, 12 insertions(+)\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "diff"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "log"],
+      "stdout": "abc0001 Bump left-pad from 1.3.0 to 2.0.0\n"
+    },
+    {
+      "step": "check/check-0",
+      "argvPrefix": ["git", "status", "--porcelain"],
+      "stdout": ""
+    },
+    {
+      "step": "check/check-0",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n"
+    },
+    {
+      "step": "check/check-0",
+      "argvPrefix": ["git", "hash-object", "package.json", "package-lock.json"],
+      "stdout": "5eedcafe\nf00dcafe\n"
+    },
+    {
+      "step": "check/check-0",
+      "argvPrefix": ["npm", "ci"],
+      "stdout": "added 300 packages\n"
+    },
+    {
+      "step": "check/check-0",
+      "argvPrefix": ["bash", "-c"],
+      "stdout": ""
+    },
+    {
+      "step": "close/comment",
+      "argvPrefix": [
+        "gh",
+        "api",
+        "--paginate",
+        "repos/acme/widgets/issues/42/comments?per_page=100"
+      ],
+      "json": []
+    },
+    {
+      "step": "close/comment",
+      "argvPrefix": ["gh", "api", "-X", "POST", "repos/acme/widgets/issues/42/comments"],
+      "json": {
+        "id": 901,
+        "html_url": "https://github.com/acme/widgets/pull/42#issuecomment-901"
+      }
+    },
+    {
+      "step": "close/wait",
+      "json": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "state": "OPEN",
+              "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+              "mergeCommit": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "close/fallback",
+      "argvPrefix": ["gh", "api", "repos/acme/widgets/pulls/42"],
+      "json": {
+        "number": 42,
+        "html_url": "https://github.com/acme/widgets/pull/42",
+        "node_id": "PR_kwDOexample",
+        "state": "open",
+        "merged": false,
+        "merge_commit_sha": null,
+        "title": "Bump left-pad from 1.3.0 to 2.0.0",
+        "body": "Bumps left-pad.",
+        "head": {
+          "ref": "dependabot/npm_and_yarn/left-pad-2.0.0",
+          "sha": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+        },
+        "base": {
+          "ref": "main"
+        }
+      }
+    },
+    {
+      "step": "close/fallback",
+      "argvPrefix": ["gh", "api", "-X", "PATCH", "repos/acme/widgets/pulls/42"],
+      "json": {
+        "number": 42,
+        "html_url": "https://github.com/acme/widgets/pull/42",
+        "node_id": "PR_kwDOexample",
+        "state": "closed",
+        "merged": false,
+        "merge_commit_sha": null,
+        "title": "Bump left-pad from 1.3.0 to 2.0.0",
+        "body": "Bumps left-pad.",
+        "head": {
+          "ref": "dependabot/npm_and_yarn/left-pad-2.0.0",
+          "sha": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+        },
+        "base": {
+          "ref": "main"
+        }
+      }
+    }
+  ],
+  "unmatched": "error",
+  "commands": "fixture"
+}

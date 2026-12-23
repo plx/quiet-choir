@@ -1,6 +1,6 @@
 # 0046: Reconciled GitHub writes
 
-- Status: accepted
+- Status: accepted; amended by #668 (issue body edits, see the amendment below)
 - Issue: #161 (slice C1 of #21)
 - Builds on: [0021](0021-durable-commands-and-files.md) (commands),
   [0044](0044-gh-backed-github-reads.md) (GitHub reads), [0045](0045-head-pinned-github-waits.md)
@@ -86,8 +86,24 @@ the client that `github(ctx, { repo })` returns. Its context parameter widens to
   Crash-window tests drive a stateful fake `gh` that commits a write and then fails.
 - Callers that passed `github()` a context with only `exec` and `poll` must also pass `step`; a real
   workflow context is unaffected.
-- Reactions, comment edits and deletions, and issue body edits are not provided: without a
-  conditional API they could only be at least once. Pull request writes follow in #162.
+- Reactions, and comment edits and deletions, are not provided: without a conditional API they could
+  only be at least once. Pull request writes follow in #162.
 - Write response shapes come from GitHub's documentation, not live probes. The schemas keep only the
   fields used and strip the rest, so a response with more fields still validates; a schema failure
   after a committed write costs an attempt, which the marker search then recovers.
+
+## Amendment: issue edits (#668)
+
+This decision first left issue body edits out, because GitHub cannot make them conditional. 0047
+then accepted a check-then-act body edit for `pr.edit`, and both bundled packages need one for an
+epic's checklist, so `issue.edit` (`github.issue.edit/1`) sets an issue's title or body the same
+way.
+
+- **`expectBody` guards the body.** Two edits of one checklist are common, and a body is replaced as
+  a whole, so a new `body` comes with the body it was made from, and an issue whose body is neither
+  returns `reason: 'body-changed'` as data. The caller reads again and redoes its edit. A body that
+  already is the wanted one sends nothing, which is what a retry after a committed `PATCH` reads.
+  The read is GraphQL, like `issue.view`, so both see the same text. The time between the read and
+  the `PATCH` stays uncovered, as for every check-then-act op.
+- **Not an append operation.** Appending a line, ticking one and inserting one are pure edits of the
+  body in the caller, so one op serves them all.

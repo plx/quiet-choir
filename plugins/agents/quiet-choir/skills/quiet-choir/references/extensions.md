@@ -473,10 +473,13 @@ issue is linked at once, and a found issue's parent is looked up (another parent
 `issue.create` searches only the viewer's issues, so keep one `gh` account across a retry or resume.
 `gh.issue.close(id, { number, comment?, reason? })`, `gh.issue.reopen(id, { number, comment? })` and
 `gh.alert.dismiss(id, { number, comment, reason? })` read the state and act only when it still needs
-to change, returning `acted: false` or `dismissed: false` otherwise; GitHub has no `If-Match`, so a
-concurrent change between the read and the write is not detected. Bodies go to gh on stdin. Pass
-`{ retry: { maxAttempts: 3 } }` as the third argument; the writes are safe to repeat. A fork
-re-posts writes its source left unfinished, and a rehearsed `issue.reopen` skips. See
+to change, returning `acted: false` or `dismissed: false` otherwise.
+`gh.issue.edit(id, { number, title?, body?, expectBody? })` patches only differing fields; a new
+`body` needs `expectBody`, the body it was made from, and an issue whose body is neither returns
+`reason: 'body-changed'` with no write, so read it again and redo the edit. GitHub has no
+`If-Match`, so a concurrent change between the read and the write is not detected. Bodies go to gh
+on stdin. Pass `{ retry: { maxAttempts: 3 } }` as the third argument; the writes are safe to repeat.
+A fork re-posts writes its source left unfinished, and a rehearsed `issue.reopen` skips. See
 [GitHub writes](github.md#writes).
 
 Pull request writes use only `gh api`. `gh.pr.create(id, { head, base, title, body, draft? })`
@@ -484,18 +487,19 @@ returns the pull request carrying its marker in any state and base, else an open
 same-repository `head` and `base`, and opens one only when there is neither.
 `gh.pr.edit(id, { number, expectHead, title?, body?, base? })` patches only differing fields of an
 open pull request still at `expectHead`, otherwise returning `reason: 'closed'` or `'head-moved'`.
-`gh.pr.merge(id, { number, sha, method?, base? })` sends `PUT .../pulls/N/merge` with `sha` (never
-`gh pr merge`, auto-merge or a queue), or, for the lowest open pull request of a GitHub-native
-stack, an asynchronous direct merge pinned the same way: already merged at `sha` returns the merge
-commit with `acted: false` and no second `PUT`, merged elsewhere throws, and `closed`, `head-moved`
-(also GitHub's 409), `base-changed` (open into a base other than `base`, checked on every attempt)
-or `not-mergeable` (GitHub's 405, a failed asynchronous merge, or a stacked pull request with open
-ones below it) come back as `{ merged: false, reason }`. Check threads and alerts yourself first.
-`gh.checks.rerunFailed(id, { sha, attempt, attempts? })` reruns failed runs at or below the run
-attempt you saw failing and skips runs past it, so pass the round number. Pass `attempts` (run ID to
-the attempt you saw that run fail) when runs failed at different attempts: a mapped run is rerun
-only at exactly its attempt, so none is rerun twice. A rehearsed edit or merge reports `head-moved`.
-See [merging](github.md#merging).
+`gh.pr.close(id, { number, comment? })` closes an open pull request, and returns `acted: false` with
+its state for a closed or merged one. `gh.pr.merge(id, { number, sha, method?, base? })` sends
+`PUT .../pulls/N/merge` with `sha` (never `gh pr merge`, auto-merge or a queue), or, for the lowest
+open pull request of a GitHub-native stack, an asynchronous direct merge pinned the same way:
+already merged at `sha` returns the merge commit with `acted: false` and no second `PUT`, merged
+elsewhere throws, and `closed`, `head-moved` (also GitHub's 409), `base-changed` (open into a base
+other than `base`, checked on every attempt) or `not-mergeable` (GitHub's 405, a failed asynchronous
+merge, or a stacked pull request with open ones below it) come back as `{ merged: false, reason }`.
+Check threads and alerts yourself first. `gh.checks.rerunFailed(id, { sha, attempt, attempts? })`
+reruns failed runs at or below the run attempt you saw failing and skips runs past it, so pass the
+round number. Pass `attempts` (run ID to the attempt you saw that run fail) when runs failed at
+different attempts: a mapped run is rerun only at exactly its attempt, so none is rerun twice. A
+rehearsed edit or merge reports `head-moved`. See [merging](github.md#merging).
 
 Its epic read `gh.epic.snapshot(id, { number })` is one `ctx.exec.json` (one `gh api graphql`) that
 returns the epic's sub-issues with state, labels, linked pull requests, blocked-by relations,

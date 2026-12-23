@@ -111,8 +111,12 @@ import type {
   GithubIssueCloseOptions,
   GithubIssueCreateOptions,
   GithubIssueCreateResult,
+  GithubIssueEditOptions,
+  GithubIssueEditResult,
   GithubIssueReopenOptions,
   GithubIssueStateResult,
+  GithubPrCloseOptions,
+  GithubPrCloseResult,
   GithubPrCreateOptions,
   GithubPrCreateResult,
   GithubPrEditOptions,
@@ -187,8 +191,13 @@ export type {
   GithubIssueCloseReason,
   GithubIssueCreateOptions,
   GithubIssueCreateResult,
+  GithubIssueEditField,
+  GithubIssueEditOptions,
+  GithubIssueEditResult,
   GithubIssueReopenOptions,
   GithubIssueStateResult,
+  GithubPrCloseOptions,
+  GithubPrCloseResult,
   GithubPrCreateOptions,
   GithubPrCreateResult,
   GithubPrEditField,
@@ -426,6 +435,20 @@ export interface GithubIssueWrites {
     args: GithubIssueReopenOptions,
     policy?: GithubWritePolicy,
   ): Promise<GithubIssueStateResult>;
+  /**
+   * Change an issue's title or body, check-then-act on the body: read both, and `PATCH` only the
+   * fields that differ (none after a committed edit, so a retry sends nothing). A new `body` needs
+   * `expectBody`, the body it was made from: when the issue's body is neither, someone else edited
+   * it, and the op returns `reason: 'body-changed'` with no write, so read it again, redo the edit
+   * and call the op under a new ID. To append a line, pass the body `issue.view` returned and that
+   * body with the line, unless it is there already. GitHub has no `If-Match`: an edit made between
+   * the read and the `PATCH` is not detected and is overwritten.
+   */
+  edit(
+    id: string,
+    args: GithubIssueEditOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubIssueEditResult>;
 }
 
 /** Review thread writes. */
@@ -472,6 +495,18 @@ export interface GithubPullRequestWrites {
     args: GithubPrEditOptions,
     policy?: GithubWritePolicy,
   ): Promise<GithubPrEditResult>;
+  /**
+   * Close an open pull request without merging it, check-then-act like
+   * {@link GithubIssueWrites.close}: a closed or merged one returns `acted: false` and its `state`
+   * with no write. `comment`, reconciled by its marker, is posted before the close. A pull request
+   * merged between the read and the `PATCH` returns `state: 'merged'` and `acted: false`. The head
+   * is not checked.
+   */
+  close(
+    id: string,
+    args: GithubPrCloseOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubPrCloseResult>;
   /**
    * Merge at exactly head `sha` with `PUT repos/O/R/pulls/N/merge` and its `sha` parameter, which
    * GitHub checks atomically; never `gh pr merge`, auto-merge or a merge queue. It reads the pull
