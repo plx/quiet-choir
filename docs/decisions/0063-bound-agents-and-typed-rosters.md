@@ -1,7 +1,7 @@
 # 0063: Bind agents as values and make the roster the one inventory
 
-- Status: proposed
-- Issue: to be filed (the packaged-workflows epic)
+- Status: accepted
+- Issue: #576 (the packaged-workflows epic)
 - Amends: [0010](0010-agent-profiles-and-grants.md) (profiles become an internal representation;
   strict call sites, grants, access classes and delegation ceilings move behind `requireGrants`) and
   [0026](0026-inline-children-and-definition-registry.md) (same-name child role delegation is no

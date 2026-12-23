@@ -1,6 +1,6 @@
 # 0066: Model decision services as providers of one shared protocol
 
-- Status: proposed
+- Status: accepted
 - Issue: #20
 - Amended by #650: why a score needs at least two levels, and what the upstream error reference
   documents (see the last section)

@@ -1,7 +1,7 @@
 # 0065: Package saved workflows as directories
 
-- Status: proposed
-- Issue: to be filed (the packaged-workflows epic)
+- Status: accepted
+- Issue: #576 (the packaged-workflows epic)
 - Builds on: [0026](0026-inline-children-and-definition-registry.md) (definition registry),
   [0006](0006-code-change-recovery.md) (source fingerprinting),
   [0063](0063-bound-agents-and-typed-rosters.md) (rosters) and

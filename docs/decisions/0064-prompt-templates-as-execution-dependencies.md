@@ -1,6 +1,6 @@
 # 0064: Render prompts from template files and treat them as execution dependencies
 
-- Status: proposed
+- Status: accepted
 - Issue: #19
 - Builds on: [0005](0005-step-identity-and-policy.md) (prompt in step identity),
   [0006](0006-code-change-recovery.md) (source drift and explicit acceptance),
