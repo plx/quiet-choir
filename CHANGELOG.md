@@ -183,6 +183,11 @@
   implement work in repositories that are not npm projects. execute-epic-ticket passes it to its
   merge-down child. Without it, the roster calls, their fingerprints and the rendered prompts are
   unchanged.
+- Count a process group that holds only zombies as gone at once on macOS too (#400). macOS refuses
+  even a zero signal to such a group, so quiet-choir could not confirm that the group had exited
+  until Node.js reaped its leader, and it sent one more signal or reported the state as `unknown`. A
+  group that refuses the signal and still has a live member stays `unknown`, and `--kill-orphans`
+  never signals it.
 - Keep the types of `done` in a `ctx.wait` command poll source built by spreading, such as
   `poll: { ...source, ...command, done: … }` (#525). `workflow validate` could reject one that has a
   `noteSchema` (TS7006, TS2322) when an observer poll with the same note type came earlier in the
