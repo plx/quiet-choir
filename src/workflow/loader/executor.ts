@@ -494,7 +494,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       }
       if (plan.kind === 'workflow.prune') {
         if (
-          !plan.statuses.length ||
+          (!plan.statuses.length && !plan.leftoverLaunches) ||
           plan.statuses.some((status) => !defaultPruneStatuses.includes(status))
         )
           return workflowFailure(
@@ -528,10 +528,14 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           }));
           const roots = [...outcome.roots];
           const unfinishedRemovals = [...outcome.unfinishedRemovals];
+          const leftoverLaunches = outcome.leftoverLaunches.map(({ runId, stateDir }) => ({
+            runId,
+            stateDir,
+          }));
           return workflowFailure(
             'workflow.interrupted',
-            `Prune was interrupted after removing ${String(removed.length)} runs${roots.length ? ` and ${String(roots.length)} project roots` : ''}${unfinishedRemovals.length ? ` and finishing ${String(unfinishedRemovals.length)} interrupted removals` : ''}; they stay removed, and prune can run again to continue.`,
-            { ...context, details: { removed, roots, unfinishedRemovals } },
+            `Prune was interrupted after removing ${String(removed.length)} runs${leftoverLaunches.length ? ` and ${String(leftoverLaunches.length)} leftover launches` : ''}${roots.length ? ` and ${String(roots.length)} project roots` : ''}${unfinishedRemovals.length ? ` and finishing ${String(unfinishedRemovals.length)} interrupted removals` : ''}; they stay removed, and prune can run again to continue.`,
+            { ...context, details: { removed, leftoverLaunches, roots, unfinishedRemovals } },
           );
         }
         return { kind: 'workflow.prune.result', ok: true, ...outcome.result };

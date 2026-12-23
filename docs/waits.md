@@ -400,9 +400,11 @@ keeps the stale-recovery count tick saved, and the next tick recovers it as stal
 `cancelled` (only for a run saved as `cancelled`) or `incompatible` (each with a `message`).
 `skipped` has `{ runId, reason }` entries for runs left alone: `not due`, `no longer due` and
 `deadline` (with `nextWakeAt`), `locked`, and `orphans`, `crash-loop`, `incompatible`, `unreadable`
-or `cancelled` (with a `message`). `cancelled` means tick saved a stale or due run as cancelled
-because a forced `workflow cancel` had killed its owner before it saved, and the run's cancel
-request names the dead lock tick retired
+or `cancelled` (with a `message`). A `locked` entry has a `message` only when tick moved a live
+owner's lock aside and could not put it back; it names where that lock is kept, and tick leaves the
+run alone for the rest of the invocation. `cancelled` means tick saved a stale or due run as
+cancelled because a forced `workflow cancel` had killed its owner before it saved, and the run's
+cancel request names the dead lock tick retired
 ([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). A `deadline` entry for a
 run tick never read, because the timeout had already fired, has a `message` instead of `nextWakeAt`.
 `observed` counts runs that were already completed, failed or cancelled. Each run appears in at most

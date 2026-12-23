@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import type * as fs from 'node:fs/promises';
 import {
   chmod,
   lstat,
@@ -9,8 +10,10 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
@@ -38,6 +41,14 @@ import * as lockStore from '../src/workflow/runtime/store.js';
 import { runBytes } from '../src/workflow/runtime/run-size.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
 import { testInvocation } from './harness-invocation.js';
+import { strandLock } from './strand-lock.js';
+
+// Pass through to the real rename, so a test can strand a lock between a retire's two renames.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return { ...actual, rename: vi.fn(actual.rename) };
+});
+const { rename: actualRename } = await vi.importActual<typeof fs>('node:fs/promises');
 
 vi.mock('../src/workflow/runtime/store.js', async (importOriginal) => {
   const actual = await importOriginal<typeof lockStore>();
@@ -74,6 +85,7 @@ function plan(overrides: Partial<PruneWorkflowPlan> = {}): PruneWorkflowPlan {
     olderThanMs: null,
     statuses: defaultPruneStatuses,
     missingCwd: false,
+    leftoverLaunches: false,
     refs: false,
     dryRun: false,
     ...overrides,
@@ -339,10 +351,12 @@ describe('workflow prune selection', () => {
         olderThanMs: 7 * day,
         statuses: ['completed', 'failed', 'cancelled'],
         missingCwd: false,
+        leftoverLaunches: false,
         all: false,
         refs: false,
       },
       skipped: [],
+      leftoverLaunches: { removed: [], skipped: [] },
       tombstones: [],
       warnings: [],
     });
@@ -776,6 +790,30 @@ describe('workflow prune and interrupted flat-run removals', () => {
     expect(await snapshot(stateDir)).toEqual(before);
   });
 
+  it('warns when finishing one leaves a live lock aside, naming where it is kept', async () => {
+    const leftover = await interruptedRemoval('raced');
+    const [displaced, third] = ['displaced', 'third'].map((token) =>
+      JSON.stringify(liveOwner(token)),
+    ) as [string, string];
+    const lock = join(leftover, 'lock');
+    const restore = strandLock(vi.mocked(rename), actualRename, lock, { displaced, third });
+    let result: PruneResult;
+    try {
+      result = await prune({ statuses: ['completed'] });
+    } finally {
+      restore();
+    }
+    const [name] = (await readdir(leftover)).filter((entry) => entry.endsWith('.gone'));
+    const tombstone = join(leftover, name ?? 'no tombstone');
+    expect(result).toMatchObject({ unfinishedRemovals: [], skipped: [] });
+    expect(result.warnings).toEqual([
+      expect.stringContaining(`Could not finish the interrupted removal of ${leftover}: Run raced`),
+    ]);
+    expect(result.warnings[0]).toContain(`stays at ${tombstone};`);
+    expect(await readFile(join(tombstone, 'owner.json'), 'utf8')).toBe(displaced);
+    expect(await readFile(join(lock, 'owner.json'), 'utf8')).toBe(third);
+  });
+
   it('skips one that became a run before the lock, keeping the run', async () => {
     const leftover = await interruptedRemoval('raced');
     const outcome = await pruneRuns(plan({ statuses: ['completed'] }), processRunner, {
@@ -1102,6 +1140,240 @@ describe('workflow prune project roots', () => {
     expect(text.stdout).toMatch(/^Would remove 0 runs \(0 B\); skipped 0\.\n/u);
     expect(text.stdout).toContain('Would remove 0 project roots; kept 1.');
     expect(text.stdout).toContain(`Kept project root ${linkedInside} (files): `);
+  });
+});
+
+describe('workflow prune --leftover-launches', () => {
+  const hour = 3_600_000;
+  const alone = { statuses: [], leftoverLaunches: true };
+  const liveRunner = () => ({
+    pid: process.pid,
+    host: hostname(),
+    osStartTime: processIdentity(process.pid)?.start ?? null,
+  });
+  /** A record-less `<runId>/launch/` whose runner is dead unless given, last written `ageMs` ago. */
+  async function leftover(
+    runId: string,
+    options: { runner?: object; ageMs?: number; directory?: string } = {},
+  ): Promise<string> {
+    const directory = join(options.directory ?? stateDir, runId);
+    const launch = join(directory, 'launch');
+    await mkdir(launch, { recursive: true });
+    const runner = options.runner ?? { pid: DEAD, host: hostname(), osStartTime: null };
+    const at = new Date(Date.now() - (options.ageMs ?? 0));
+    for (const [name, text] of [
+      ['1.log', 'compiler output\n'],
+      ['1.result.json', '{"ok":false}\n'],
+      ['1.runner.json', JSON.stringify(runner)],
+    ] as const) {
+      await writeFile(join(launch, name), text);
+      await utimes(join(launch, name), at, at);
+    }
+    return directory;
+  }
+
+  it('alone removes settled leftovers, oldest first, and no run, after a preview that changes nothing', async () => {
+    await completedRun('done');
+    const young = await leftover('young');
+    const old = await leftover('old', { ageMs: 2 * hour });
+    const before = await snapshot(root);
+    // Without the flag nothing about leftovers changes.
+    const without = await prune({ olderThanMs: 7 * day });
+    expect(without.leftoverLaunches).toEqual({ removed: [], skipped: [] });
+    expect(await snapshot(root)).toEqual(before);
+
+    const preview = await prune({ ...alone, dryRun: true });
+    expect(await snapshot(root)).toEqual(before);
+    expect(preview.leftoverLaunches).toEqual({
+      removed: [
+        {
+          runId: 'old',
+          stateDir,
+          path: old,
+          bytes: await runBytes(stateDir, 'old'),
+          newest: expect.any(String) as unknown,
+          launches: [1],
+          log: join(old, 'launch', '1.log'),
+        },
+        expect.objectContaining({ runId: 'young', path: young }) as unknown,
+      ],
+      skipped: [],
+    });
+    const result = await prune(alone);
+    expect(result).toMatchObject({
+      filters: { statuses: [], leftoverLaunches: true },
+      removed: [],
+      skipped: [],
+      bytes: 0,
+      leftoverLaunches: preview.leftoverLaunches,
+      warnings: [],
+    });
+    expect((await readdir(stateDir)).sort()).toEqual(['.gitignore', 'done']);
+    expect((await readRun({ stateDir, runId: 'done' })).status).toBe('completed');
+  });
+
+  it('skips a leftover whose start may still run, or whose guard is held', async () => {
+    const flying = await leftover('flying', { runner: liveRunner() });
+    const held = await leftover('held');
+    await plant(join(stateDir, 'held.json.lock'), { owner: liveOwner('live') });
+    await leftover('settled');
+    const before = await snapshot(root);
+    const reasonsOf = (result: PruneResult) =>
+      Object.fromEntries(
+        result.leftoverLaunches.skipped.map((entry) => [entry.path, [entry.reason, entry.code]]),
+      );
+    const expected = {
+      [flying]: ['active', 'run.active'],
+      [held]: ['locked', 'run.locked'],
+    };
+    const preview = await prune({ ...alone, dryRun: true });
+    expect(reasonsOf(preview)).toEqual(expected);
+    expect(await snapshot(root)).toEqual(before);
+    const result = await prune(alone);
+    expect(reasonsOf(result)).toEqual(expected);
+    expect(ids(result.leftoverLaunches.removed)).toEqual(['settled']);
+    expect(await gone(flying)).toBe(false);
+    expect(await gone(held)).toBe(false);
+  });
+
+  it('applies --older-than to runs and leftovers, but no other filter to leftovers', async () => {
+    await completedRun('old-run');
+    await setUpdatedAt('old-run', daysAgo(3));
+    await completedRun('new-run');
+    await leftover('old', { ageMs: 3 * day });
+    await leftover('young', { ageMs: 2 * hour });
+    const aged = await prune({ olderThanMs: day, leftoverLaunches: true, dryRun: true });
+    expect(ids(aged.removed)).toEqual(['old-run']);
+    expect(ids(aged.leftoverLaunches.removed)).toEqual(['old']);
+    expect(aged.leftoverLaunches.skipped).toEqual([]);
+    const failed = await prune({
+      statuses: ['failed'],
+      missingCwd: true,
+      leftoverLaunches: true,
+      dryRun: true,
+    });
+    expect(failed.removed).toEqual([]);
+    expect(ids(failed.leftoverLaunches.removed)).toEqual(['old', 'young']);
+  });
+
+  it('never removes a run that took the ID after the scan, nor one removed meanwhile', async () => {
+    await leftover('taken');
+    await leftover('vanished');
+    const outcome = await pruneRuns(plan(alone), processRunner, {
+      beforeLock: async (runId) => {
+        if (runId === 'taken') await completedRun('taken');
+        else await rm(join(stateDir, runId), { recursive: true });
+      },
+    });
+    assert(outcome.kind === 'done');
+    expect(outcome.result.leftoverLaunches.removed).toEqual([]);
+    expect(
+      outcome.result.leftoverLaunches.skipped.map((entry) => [
+        entry.runId,
+        entry.reason,
+        entry.code,
+      ]),
+    ).toEqual([
+      ['taken', 'changed', 'run.exists'],
+      ['vanished', 'gone', 'run.not_found'],
+    ]);
+    expect((await readRun({ stateDir, runId: 'taken' })).status).toBe('completed');
+  });
+
+  it('keeps the logs of a start that reused a selected ID and failed after the scan', async () => {
+    const reused = await leftover('reused', { ageMs: 3 * day });
+    const fresh = join(reused, 'launch', '2.log');
+    const outcome = await pruneRuns(plan({ ...alone, olderThanMs: day }), processRunner, {
+      beforeLock: async () => {
+        await writeFile(fresh, 'second failure\n');
+        const runner = { pid: DEAD, host: hostname(), osStartTime: null };
+        await writeFile(join(reused, 'launch', '2.runner.json'), JSON.stringify(runner));
+      },
+    });
+    assert(outcome.kind === 'done');
+    expect(outcome.result.leftoverLaunches).toMatchObject({
+      removed: [],
+      skipped: [{ runId: 'reused', reason: 'changed', code: 'run.exists' }],
+    });
+    expect(await readFile(fresh, 'utf8')).toBe('second failure\n');
+  });
+
+  it('stops between leftovers on a signal and reports those removed so far', async () => {
+    const first = await leftover('first', { ageMs: 2 * hour });
+    const second = await leftover('second');
+    await completedRun('done');
+    const controller = new AbortController();
+    const outcome = await pruneRuns(
+      plan({ statuses: ['completed'], leftoverLaunches: true }),
+      processRunner,
+      {
+        signal: controller.signal,
+        beforeLock: (runId) => {
+          if (runId === 'second') controller.abort();
+        },
+      },
+    );
+    assert(outcome.kind === 'interrupted');
+    expect(outcome.removed).toEqual([]);
+    expect(ids(outcome.leftoverLaunches)).toEqual(['first']);
+    expect(await gone(first)).toBe(true);
+    expect(await gone(second)).toBe(false);
+    expect((await readRun({ stateDir, runId: 'done' })).status).toBe('completed');
+  });
+
+  it('empties a stale project root that held only a leftover', async () => {
+    const cwd = join(root, 'deleted');
+    const directory = defaultStateDir(cwd);
+    const project = dirname(directory);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, '.gitignore'), '*\n');
+    await writeFile(join(project, 'project.json'), `${JSON.stringify({ cwd })}\n`);
+    const path = await leftover('broken', { directory });
+    const roots = { missingCwd: true, all: true };
+    expect((await prune({ ...roots, dryRun: true })).roots).toMatchObject([
+      { root: project, reason: 'files', removed: false },
+    ]);
+    const preview = await prune({ ...roots, leftoverLaunches: true, dryRun: true });
+    expect(await gone(path)).toBe(false);
+    const result = await prune({ ...roots, leftoverLaunches: true });
+    for (const outcome of [preview, result]) {
+      expect(ids(outcome.leftoverLaunches.removed)).toEqual(['broken']);
+      expect(outcome.roots).toMatchObject([{ root: project, removed: true }]);
+    }
+    expect(await gone(project)).toBe(true);
+  });
+
+  it('is a filter of its own on the command line, and prints what it removed and kept', async () => {
+    await completedRun('done');
+    const settled = await leftover('settled');
+    const flying = await leftover('flying', { runner: liveRunner() });
+    const text = await command(['--leftover-launches', '--state-dir', stateDir]);
+    expect(text.error).toBeUndefined();
+    const lines = text.stdout.split('\n');
+    expect(lines[0]).toBe('Removed 0 runs (0 B); skipped 0.');
+    expect(lines[1]).toMatch(/^Removed leftover launch settled \S+ \d+ B /u);
+    expect(lines[1]).toContain(settled);
+    expect(lines[2]).toContain('Skipped leftover launch flying ');
+    expect(lines[2]).toContain(`${flying} (active): Run flying has no record yet`);
+    expect((await readRun({ stateDir, runId: 'done' })).status).toBe('completed');
+
+    // With a run filter it adds to the selection.
+    await leftover('again');
+    const both = await command([
+      '--leftover-launches',
+      '--status',
+      'completed',
+      '--state-dir',
+      stateDir,
+      '--json',
+    ]);
+    const document = JSON.parse(both.stdout) as PruneResult;
+    expect(ids(document.removed)).toEqual(['done']);
+    expect(ids(document.leftoverLaunches.removed)).toEqual(['again']);
+    // No status at all still needs the flag.
+    const refused = await executor.execute(plan({ statuses: [] }));
+    assert(!refused.ok);
+    expect(refused.code).toBe('usage.flag');
   });
 });
 

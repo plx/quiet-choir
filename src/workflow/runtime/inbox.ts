@@ -13,9 +13,8 @@ import {
   type StateDirectoryOptions,
 } from './paths.js';
 import { readRun, listRunIds, runGeneration, type RunRecord } from './store.js';
-import { isValidRunId, runIdMessage, RunRefusedError } from './run-errors.js';
-import { errorCode } from './checkpoint.js';
-import { holdsRun, unreadableRunError } from './read-required-run.js';
+import { isValidRunId, runIdMessage } from './run-errors.js';
+import { readHeldRun } from './read-required-run.js';
 import { answerEnvelopeSchema, envelopeBinding, validateAnswerAuthor } from './question-schema.js';
 import type { JsonValue } from './model.js';
 import type { AnswerIssue } from './question-model.js';
@@ -500,17 +499,10 @@ export async function listPendingRunsById(
   const groups: { run: RunRecord; pending: PendingListing[] }[] = [];
   const found: string[] = [];
   for (const runId of options.runIds) {
-    let run: RunRecord;
-    try {
-      run = await readRun({ stateDir, runId });
-    } catch (cause) {
-      if (cause instanceof RunRefusedError) throw cause;
-      // A record with a missing part, such as a lost journal, is damaged, not absent.
-      if (errorCode(cause) === 'ENOENT' && !(await holdsRun(stateDir, runId))) continue;
-      throw unreadableRunError({ stateDir, runId }, cause);
-    }
+    const read = await readHeldRun({ stateDir, runId });
+    if ('absent' in read) continue;
     found.push(runId);
-    const group = await pendingGroup(run, stateDir, options.commandLauncher);
+    const group = await pendingGroup(read.run, stateDir, options.commandLauncher);
     if (group) groups.push(group);
   }
   return { groups, found };

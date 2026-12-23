@@ -12,6 +12,7 @@ import {
   realpath,
   rename,
   rm,
+  symlink,
   utimes,
   writeFile,
 } from 'node:fs/promises';
@@ -1866,6 +1867,28 @@ describe('workflow rm of a leftover launch directory', () => {
     expect(await gone(directory)).toBe(true);
   });
 
+  it('judges a bound record whose launch has no log by its runner', async () => {
+    // A stale start's record landed after rm deleted its log, and the next start skipped the number.
+    const directory = join(stateDir, 'logless');
+    const launch = join(directory, 'launch');
+    await mkdir(launch, { recursive: true });
+    const log = { dev: '1', ino: '2', birthtimeNs: '3' };
+    expect(await writeRunnerIdentity(launch, 1, process.pid, log)).toBe(true);
+    const refusal = refused(await remove('logless', { force: true }), 'run.active');
+    expect(refusal.details).toMatchObject({
+      launches: [{ n: 1, pid: process.pid, state: 'alive', inFlight: true }],
+    });
+    expect((await listRuns({ stateDir })).leftoverLaunches).toEqual([]);
+
+    await rm(join(launch, '1.runner.json'));
+    expect(await writeRunnerIdentity(launch, 1, DEAD, log)).toBe(true);
+    expect((await listRuns({ stateDir })).leftoverLaunches).toMatchObject([
+      { runId: 'logless', launches: [1], log: null },
+    ]);
+    expect(removed(await remove('logless')).launchOnly).toBe(true);
+    expect(await gone(directory)).toBe(true);
+  });
+
   it('previews a removable leftover, changing nothing', async () => {
     const directory = await leftover('broken');
     const before = await snapshot(root);
@@ -2244,7 +2267,8 @@ describe('workflow rm --unreadable of a run whose record is damaged', () => {
     const directory = join(stateDir, 'torn');
     await rm(join(directory, 'journal.jsonl'));
     await expect(readRequiredRun({ stateDir, runId: 'torn' })).rejects.toMatchObject({
-      code: 'run.not_found',
+      code: 'run.unreadable',
+      details: { filesystemCode: 'ENOENT' },
     });
     const refusal = refused(await remove('torn'), 'run.unreadable');
     expect(refusal.details).toMatchObject({
@@ -2431,6 +2455,155 @@ describe('workflow rm --unreadable of a run whose record is damaged', () => {
     });
     expect(await readFile(join(directory, 'run.json'), 'utf8')).toBe('not json');
     expect(await gone(join(stateDir, 'again.json.lock'))).toBe(true);
+  });
+
+  describe('with a stray file where the run directory belongs', () => {
+    const file = () => join(stateDir, 'blocked');
+    const flat = () => join(stateDir, 'blocked.json');
+    /** A stray file at `<runId>` beside a flat record, damaged unless given, and its siblings. */
+    async function blocked(record = '{"formatVersion":1,'): Promise<string[]> {
+      await mkdir(join(stateDir, 'blocked.inbox'), { recursive: true });
+      const paths = [
+        file(),
+        flat(),
+        ...['json.v1', 'cancel.json'].map((name) => join(stateDir, `blocked.${name}`)),
+      ];
+      for (const path of paths) await writeFile(path, 'stray');
+      await writeFile(flat(), record);
+      return [...paths, join(stateDir, 'blocked.inbox')];
+    }
+
+    it('removes both, after a preview that changes nothing', async () => {
+      const paths = await blocked();
+      expect(refused(await remove('blocked'), 'run.unreadable').details).toMatchObject({
+        filesystemCode: 'ENOTDIR',
+      });
+      const before = await snapshot(stateDir);
+      const preview = removed(await remove('blocked', { unreadable: true, dryRun: true }));
+      expect(preview).toMatchObject({ unreadable: true, verdict: 'remove', removed: false });
+      expect([...preview.paths].sort()).toEqual([...paths].sort());
+      expect(await snapshot(stateDir)).toEqual(before);
+      await removedUnreadable('blocked', paths);
+    });
+
+    it('removes a flat record that is itself whole, which the stray file makes unreadable', async () => {
+      await flatRecord('blocked', 'completed');
+      const paths = await blocked(await readFile(flat(), 'utf8'));
+      await removedUnreadable('blocked', paths);
+    });
+
+    it('removes a link to a file and not its target', async () => {
+      const target = join(root, 'target');
+      await writeFile(target, 'kept');
+      const paths = await blocked();
+      await rm(file());
+      await symlink(target, file());
+      await removedUnreadable('blocked', paths);
+      expect(await readFile(target, 'utf8')).toBe('kept');
+    });
+
+    it.for([
+      ['alive', (): object | null => live()],
+      ['on another host', (): object | null => owner(DEAD, 'far', `${hostname()}-gone`)],
+      ['unreadable', (): object | null => null],
+    ] as const)('refuses while the owner of the legacy guard is %s', async ([, holder]) => {
+      await blocked();
+      await plant(join(stateDir, 'blocked.json.lock'), { owner: holder() });
+      const before = await snapshot(stateDir);
+      for (const force of [false, true]) {
+        refused(await remove('blocked', { unreadable: true, force }), 'run.locked');
+        expect(
+          removed(await remove('blocked', { unreadable: true, force, dryRun: true })).verdict,
+        ).toMatchObject({ code: 'run.locked' });
+      }
+      expect(await snapshot(stateDir)).toEqual(before);
+    });
+
+    it('refuses when another process takes the guard after the inspection', async () => {
+      await blocked();
+      const attempt = removeRun({ runId: 'blocked', stateDir, unreadable: true }, processRunner, {
+        beforeLock: () => plant(join(stateDir, 'blocked.json.lock'), { owner: live() }),
+      });
+      await expect(attempt).rejects.toMatchObject({ code: 'run.locked' });
+      expect(await readFile(file(), 'utf8')).toBe('stray');
+      expect(await gone(flat())).toBe(false);
+    });
+
+    it('recovers a dead owner’s guard', async () => {
+      await blocked();
+      await plant(join(stateDir, 'blocked.json.lock'), { owner: owner(DEAD, 'old', hostname()) });
+      expect(removed(await remove('blocked', { unreadable: true })).removed).toBe(true);
+      await onlyIgnoreFileLeft();
+    });
+
+    it.for([
+      [
+        'is a directory now',
+        'run.exists',
+        async () => {
+          await rm(file());
+          await mkdir(file());
+        },
+      ],
+      ['is gone now, leaving a whole record', 'run.exists', () => rm(file())],
+    ] as const)('changes nothing when the path %s', async ([, code, change]) => {
+      await flatRecord('blocked', 'completed');
+      await blocked(await readFile(flat(), 'utf8'));
+      const attempt = removeRun({ runId: 'blocked', stateDir, unreadable: true }, processRunner, {
+        beforeLock: () => change(),
+      });
+      await expect(attempt).rejects.toMatchObject({ code });
+      expect((await readRun({ stateDir, runId: 'blocked' })).status).toBe('completed');
+    });
+
+    it('leaves both in place on an abort before the rename, and finishes after it', async () => {
+      await blocked();
+      const early = new AbortController();
+      const attempt = removeRun({ runId: 'blocked', stateDir, unreadable: true }, processRunner, {
+        signal: early.signal,
+        beforeLock: () => {
+          early.abort();
+        },
+      });
+      await expect(attempt).rejects.toThrow();
+      expect(await gone(file())).toBe(false);
+      expect(await gone(flat())).toBe(false);
+      const late = new AbortController();
+      const outcome = await removeRun(
+        { runId: 'blocked', stateDir, unreadable: true },
+        processRunner,
+        {
+          signal: late.signal,
+          afterStep: (name) => {
+            if (name === 'displaced') late.abort();
+          },
+        },
+      );
+      expect(outcome.kind).toBe('removed');
+      await onlyIgnoreFileLeft();
+    });
+
+    it('leaves only the flat record when it stops after the rename, which the next rm removes', async () => {
+      await blocked();
+      const attempt = removeRun({ runId: 'blocked', stateDir, unreadable: true }, processRunner, {
+        afterStep: (name) => {
+          if (name === 'displaced') throw new Error('stopped');
+        },
+      });
+      await expect(attempt).rejects.toThrow('stopped');
+      expect(await gone(file())).toBe(true);
+      expect(await gone(flat())).toBe(false);
+      const [tombstone] = (await readdir(stateDir)).filter((name) => name.endsWith('.removing'));
+      assert(tombstone);
+      // The stopped process is gone by the time anyone runs rm again.
+      await rename(
+        join(stateDir, tombstone),
+        join(stateDir, tombstone.replace(String(process.pid), String(DEAD))),
+      );
+      refused(await remove('blocked'), 'run.unreadable');
+      expect(removed(await remove('blocked', { unreadable: true })).removed).toBe(true);
+      await onlyIgnoreFileLeft();
+    });
   });
 
   it('leaves the damaged run intact when aborted before the lock', async () => {

@@ -203,7 +203,12 @@ export interface RunOwnership {
      */
     readonly osStartTime: string | null;
   } | null;
-  /** Child/group records, including unverifiable entries. */
+  /**
+   * Child/group records of the lock that ownership resolves to, including unverifiable entries.
+   * They are listed even when that lock has no readable owner; its host is then unknown, so their
+   * states are local PID observations, the same basis `workflow unlock` uses. When the records
+   * themselves cannot be listed, one `unknown` entry stands for them.
+   */
   readonly processes: readonly HarnessProcessInspection[];
   /** Read-only inspection failures; never permission to remove the lock. */
   readonly warning?: string;
@@ -300,8 +305,10 @@ export async function inspectRunOwnership(options: ReadRunOptions): Promise<RunO
     return {
       locked: true,
       owner: null,
-      processes: [],
-      warning: error instanceof Error ? error.message : String(error),
+      processes: await inspectProcesses(lockPath, options.runId, null).catch((cause: unknown) => [
+        { file: 'processes', process: null, state: 'unknown' as const, detail: message(cause) },
+      ]),
+      warning: message(error),
       locks,
     };
   }
@@ -522,8 +529,9 @@ export async function publishLock(
 /**
  * Whether a tombstone file carries the expected token. A string must match; null expects no readable
  * file (missing or unparseable); undefined is not checked. A missing file always matches: only a
- * sweep removes files from a tombstone, so a new owner is already deleting this one, which was
- * verified before the rename. Anything else unreadable is not the file that was verified.
+ * sweep removes files from a tombstone, and it leaves one whose owner is alive or unverifiable, so a
+ * new owner is already deleting this one and no live owner loses it. Anything else unreadable is not
+ * the file that was verified.
  */
 async function carries(
   read: () => Promise<{ readonly token: string }>,
@@ -538,14 +546,50 @@ async function carries(
 }
 
 /**
+ * A lock that {@link retire} moved aside, found to be another one, and could not put back, usually
+ * because a third owner published at the lock path meanwhile. @internal
+ */
+export interface StrandedLock {
+  /** Where the moved lock, with its owner and child records, still is. */
+  readonly tombstone: string;
+  /** Why the rename back failed. */
+  readonly cause: unknown;
+}
+
+/**
+ * What a mismatch adds to its message about a {@link StrandedLock}, or '' when the lock was put
+ * back. The displaced owner may still be running and believe it holds the lock. @internal
+ */
+export function strandedNote(stranded: StrandedLock | undefined): string {
+  return stranded === undefined
+    ? ''
+    : ` The lock that was moved aside could not be put back (${message(stranded.cause)}) and stays at ${stranded.tombstone}; check whether the process in its owner.json is still running before you continue.`;
+}
+
+/** A {@link StrandedLock} in a refusal's plain-data details. @internal */
+export function strandedDetail(stranded: StrandedLock | undefined): { tombstone?: string } {
+  return stranded === undefined ? {} : { tombstone: stranded.tombstone };
+}
+
+/**
+ * Whether a refusal reports a {@link StrandedLock}. A caller that otherwise skips a held run without
+ * a word must then pass the message on: nothing else says where the lock is. @internal
+ */
+export function reportsStrandedLock({ details }: RunRefusedError): boolean {
+  return typeof details === 'object' && details !== null && 'tombstone' in details;
+}
+
+/**
  * Move a verified lock out of the way in one rename, check that the tombstone is the lock that was
- * verified, then delete it. A mismatch renames it back and throws `mismatch()`; a tombstone that a
- * new owner is already sweeping counts as retired. The rename and removal keep their errno. @internal
+ * verified, then delete it. A mismatch renames it back and throws `mismatch()`, or
+ * `mismatch(stranded)` when that rename fails: the lock then stays at its tombstone, which a sweep
+ * keeps while its owner lives. A tombstone that a new owner is already sweeping counts as retired.
+ * The rename and removal keep their errno. @internal
  */
 export async function retire(
   lockPath: string,
   expected: { readonly owner: string | null; readonly recovery?: string | null },
-  mismatch: () => Error,
+  mismatch: (stranded?: StrandedLock) => Error,
 ): Promise<void> {
   const tombstone = siblingPath(lockPath, 'gone');
   await rename(lockPath, tombstone);
@@ -554,7 +598,12 @@ export async function retire(
     (await carries(() => readOwner(tombstone), expected.owner)) &&
     (await carries(() => readMarker(join(tombstone, 'recovery.json')), expected.recovery));
   if (!matches) {
-    await rename(tombstone, lockPath).catch(() => undefined);
+    try {
+      await rename(tombstone, lockPath);
+    } catch (cause) {
+      // Without a tombstone nothing is stranded: a sweep removed it after its owner was gone.
+      throw isErrno(cause, 'ENOENT') ? mismatch() : mismatch({ tombstone, cause });
+    }
     throw mismatch();
   }
   await rm(tombstone, { recursive: true, force: true });
@@ -613,7 +662,24 @@ export async function markOwnerReleased(
   }
 }
 
-/** Best effort: remove this lock's stray tombstones and dead creators' publish directories. @internal */
+/**
+ * Whether the owner recorded in a tombstone may still be running. It is then either retiring its own
+ * lock, which it deletes itself, or a {@link StrandedLock}. A remote owner does not count: its lock
+ * was retired on an operator's word that the host is gone.
+ */
+async function ownerMayLive(tombstone: string): Promise<boolean> {
+  try {
+    return ['alive', 'unknown'].includes(ownerState(await readOwner(tombstone)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Best effort: remove this lock's stray tombstones and dead creators' publish directories. A
+ * tombstone whose recorded owner is alive or unverifiable stays, with its child records, until a
+ * later sweep finds that owner gone. @internal
+ */
 export async function sweepStrays(lockPath: string): Promise<void> {
   const directory = dirname(lockPath);
   const name = basename(lockPath);
@@ -626,8 +692,10 @@ export async function sweepStrays(lockPath: string): Promise<void> {
   for (const entry of entries) {
     const stray = parseStray(name, entry);
     if (!stray || (stray.kind === 'tmp' && pidState(stray.pid) !== 'dead')) continue;
+    const path = join(directory, entry);
+    if (stray.kind === 'gone' && (await ownerMayLive(path))) continue;
     // A stray is harmless; one that cannot be removed must never block ownership.
-    await rm(join(directory, entry), { recursive: true, force: true }).catch(() => undefined);
+    await rm(path, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -748,15 +816,19 @@ async function acquireLock(
   const unlock = (why: string, forceRemote = false): NextCommand =>
     unlockNext(options.commandLauncher, stateDir, runId, { why, forceRemote });
   const transient = unlock(transientWhy);
-  const changed = (cause?: unknown): RunRefusedError =>
+  const changed = (stranded?: StrandedLock, cause = stranded?.cause): RunRefusedError =>
     new RunRefusedError(
       'run.locked',
       runId,
-      `Run ${runId} lock ownership changed during recovery; retry.`,
-      { lockPath, next: nextDetail([transient]) },
+      `Run ${runId} lock ownership changed during recovery; retry.${strandedNote(stranded)}`,
+      { lockPath, ...strandedDetail(stranded), next: nextDetail([transient]) },
       cause === undefined ? undefined : { cause },
     );
-  const lost = (): Error => new Error(`Run ${runId} lock ownership was lost.`);
+  const lost = (stranded?: StrandedLock): Error =>
+    new Error(
+      `Run ${runId} lock ownership was lost.${strandedNote(stranded)}`,
+      stranded && { cause: stranded.cause },
+    );
   const inProgress = (existing: Marker | undefined, cause?: unknown): RunRefusedError => {
     const remote = existing !== undefined && existing.host !== hostname();
     const entry = unlock(
@@ -867,7 +939,7 @@ async function acquireLock(
         try {
           mine = await readMarker(join(lockPath, 'recovery.json'));
         } catch (cause) {
-          throw changed(cause);
+          throw changed(undefined, cause);
         }
         if (mine.token !== marker.token) throw changed();
         await retire(lockPath, { owner: current.token, recovery: marker.token }, changed);
@@ -1018,11 +1090,12 @@ async function ownerToken(path: string): Promise<string | null | undefined> {
  * `changed()`. Holding the claim, it re-reads the owner and its own marker, requires the observed
  * owner token (or still no readable owner), and retires the lock through the tombstone rename,
  * which checks both once more. Any difference throws `changed()` and leaves the lock in place,
- * without unlock's marker. `absent` means the lock vanished first. Nothing is signaled. @internal
+ * without unlock's marker, or at the tombstone that `changed(stranded)` names. `absent` means the
+ * lock vanished first. Nothing is signaled. @internal
  */
 export async function removeObservedLock(
   lock: UnlockObservation,
-  changed: () => Error,
+  changed: (stranded?: StrandedLock) => Error,
 ): Promise<'removed' | 'absent'> {
   const { path } = lock;
   const expected = lock.owner?.token ?? null;
@@ -1159,17 +1232,19 @@ export async function unlockRun(options: {
   }
   const unlocked: UnlockedLock[] = [];
   for (const lock of locks) {
-    const changed = (): RunRefusedError =>
+    const changed = (stranded?: StrandedLock): RunRefusedError =>
       new RunRefusedError(
         'run.locked',
         runId,
-        `Run ${runId} lock ownership changed during unlock; retry.`,
+        `Run ${runId} lock ownership changed during unlock; retry.${strandedNote(stranded)}`,
         {
           lockPath: lock.path,
+          ...strandedDetail(stranded),
           next: nextDetail([
             unlockNext(options.commandLauncher, stateDir, runId, { why: transientWhy }),
           ]),
         },
+        stranded && { cause: stranded.cause },
       );
     const action = await removeObservedLock(lock, changed);
     unlocked.push({

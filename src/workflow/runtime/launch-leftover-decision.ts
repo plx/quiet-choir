@@ -13,8 +13,10 @@
  *
  * A runner record is bound to its launch generation: start stores the dev, inode and birth time of
  * the `<n>.log` it allocated. A bound record whose binding does not match the `<n>.log` now in the
- * directory, or whose launch has no `<n>.log`, belongs to another generation (a stale start's write
- * into a reused directory) and is judged unparsable, so it never settles a later launch. A birth
+ * directory belongs to another generation (a stale start's write into a reused directory) and is
+ * judged unparsable, so it never settles a later launch. A launch with no `<n>.log` has no later
+ * generation to protect, since start creates the log before the record and skips a number that
+ * already has a record, so its record is judged by its runner like an unbound one. A birth
  * time that alone differs while the current log's birth time equals its change time is ambiguous
  * (Node falls back to the change time where the platform reports no birth time): the record's
  * runner keeps the launch in flight unless it is dead, and a dead one settles it only past the
@@ -193,9 +195,10 @@ export interface LaunchObservation {
 
 /**
  * Judge one launch number. With a runner record, only a parsable record whose runner is `dead`
- * settles it; without one, a newest file older than `floorMs` does. A record bound to a log that is
- * not the current `<n>.log` (another generation's, or none is left) is unparsable, so the launch
- * stays in flight and the runner's liveness is never read. A record whose binding is `ambiguous`
+ * settles it; without one, a newest file older than `floorMs` does. A record bound to another
+ * generation's log than the current `<n>.log` is unparsable, so the launch stays in flight and the
+ * runner's liveness is never read. A bound record in a launch without a `<n>.log` is judged by its
+ * runner, as an unbound one is. A record whose binding is `ambiguous`
  * ({@link matchLaunchLog}) settles only when its runner is dead and the newest file is also older
  * than `floorMs`, so it is never trusted further than a launch without a record. @internal
  */
@@ -212,13 +215,11 @@ export function judgeLaunch(
   if (observation.runnerText === null)
     return { n, state: aged ? 'settled' : 'in-flight', runner: 'none', pid: null, host: null };
   const identity = parseRunnerIdentity(observation.runnerText);
-  // A record from an older build has no binding and is judged by its runner alone.
+  // Without a binding (an older build's record) or a log to compare, the runner alone decides.
   const match: LaunchLogMatch =
-    identity?.log === undefined
+    identity?.log === undefined || observation.log === null
       ? 'same'
-      : observation.log === null
-        ? 'different'
-        : matchLaunchLog(identity.log, observation.log);
+      : matchLaunchLog(identity.log, observation.log);
   if (identity === null || match === 'different')
     return { n, state: 'in-flight', runner: 'unparsable', pid: null, host: null };
   const runner = context.liveness(identity);

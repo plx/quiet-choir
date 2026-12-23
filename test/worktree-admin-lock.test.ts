@@ -805,3 +805,39 @@ describe('resolveCommonGitDir', () => {
     ).toBe(common);
   });
 });
+
+it('reports a displaced live lock that could not be put back, and keeps it from the sweep', async () => {
+  const live = { pid: process.pid, host: hostname(), token: randomUUID(), osStartTime: null };
+  const third = { ...live, token: randomUUID() };
+  await plant({ pid: deadPid() });
+  // Another recoverer replaces the dead owner's lock with a live one just before this retire, and a
+  // third owner publishes before the rename back.
+  beforeRename(lockPath, '.gone', async () => {
+    await rm(lockPath, { recursive: true });
+    expect(await publishLock(lockPath, live)).toBe('published');
+    renameHook.current = {
+      matches: (from, to) => from.endsWith('.gone') && to === lockPath,
+      before: async () => {
+        expect(await publishLock(lockPath, third)).toBe('published');
+      },
+    };
+  });
+  const failure = await acquireWorktreeAdminLock(common, { signal }).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  const tombstones = async () =>
+    (await readdir(dirname(lockPath))).filter((name) => name.endsWith('.gone'));
+  const [name] = await tombstones();
+  expect(failure).toMatchObject({ cause: { code: 'ENOTEMPTY' } });
+  expect((failure as Error).message).toContain(
+    `changed during recovery. The lock that was moved aside could not be put back`,
+  );
+  expect((failure as Error).message).toContain(join(dirname(lockPath), name ?? ''));
+  expect(JSON.parse(await readFile(join(lockPath, 'owner.json'), 'utf8'))).toEqual(third);
+  // The next owner's sweep leaves the displaced lock, whose owner still runs.
+  await rm(lockPath, { recursive: true });
+  const release = await acquireWorktreeAdminLock(common, { signal });
+  expect(await tombstones()).toEqual([name]);
+  await release();
+});

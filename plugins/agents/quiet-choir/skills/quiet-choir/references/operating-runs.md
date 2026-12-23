@@ -78,9 +78,11 @@ refused. Tick always suspends waits, without changing the recorded mode. A recor
 that is gone fails with `usage.flag`; pass `--harness`. `run.not_found` lists `details.candidates`
 (`{stateDir, cwd}`): other runs containers that hold the ID, such as the project root when you are
 in a subdirectory, with `next` inspecting it there; the missing ID is `details.runId`, which is the
-`--fork-from` source when that is what is missing. A moved or deleted stored entrypoint is
-`run.incompatible` with `details.reason:"entrypoint_missing"`; fork from the new location
-(`<PACKAGE_DIR>` for a package run).
+`--fork-from` source when that is what is missing. When a start of that ID failed before its record,
+the message names its log and, once the leftover can be removed, `next` has the `workflow rm`
+command; read the log first. A moved or deleted stored entrypoint is `run.incompatible` with
+`details.reason:"entrypoint_missing"`; fork from the new location (`<PACKAGE_DIR>` for a package
+run).
 
 ## Poll the saved state
 
@@ -379,20 +381,20 @@ is alive, unverifiable or remote, or, without a runner record, its files are und
 refuses with `run.active`, and `--force` does not override it.
 
 A run whose record file is present but damaged (invalid `run.json` or flat `<runId>.json`, a journal
-gap, a migrated marker without its directory, `run.json` without `journal.jsonl`) is refused with
-`run.unreadable`, and `error.details.next` names `workflow rm ID --unreadable`. With that flag rm
-removes it without reading the record, after the same `run.locked` and `run.orphans` refusals and a
-`run.active` refusal (even with `--force`) while a launch in its `launch/` may be in flight. It
-removes no worktree caches or pinned refs, since the record that names them is unreadable; its
-result has `unreadable: true` and a warning pointing to `git worktree list` and
-`refs/quiet-choir/<runId>/`. A record unreadable for access or I/O reasons (`EACCES`, `EIO`) is
-still refused, and prune never removes an unreadable run.
+gap, a migrated marker without its directory, `run.json` without `journal.jsonl`, a stray file where
+`<runId>/` belongs) is refused with `run.unreadable`, and `error.details.next` names
+`workflow rm ID --unreadable`. With that flag rm removes it without reading the record, after the
+same `run.locked` and `run.orphans` refusals and a `run.active` refusal (even with `--force`) while
+a launch in its `launch/` may be in flight. It removes no worktree caches or pinned refs, since the
+record that names them is unreadable; its result has `unreadable: true` and a warning pointing to
+`git worktree list` and `refs/quiet-choir/<runId>/`. A record unreadable for access or I/O reasons
+(`EACCES`, `EIO`) is still refused, and prune never removes an unreadable run.
 
 ### Retention recipe
 
 `workflow prune` removes finished runs in bulk through the same guarded rm, one run at a time. It
-needs at least one filter (`--older-than`, `--status`, `--missing-cwd`); a bare prune is
-`usage.flag` (exit 2). Work in this order:
+needs at least one filter (`--older-than`, `--status`, `--missing-cwd`, `--leftover-launches`); a
+bare prune is `usage.flag` (exit 2). Work in this order:
 
 1. List sizes. `workflow list --all --json` gives each run's `bytes`, `status`, `updatedAt` and
    `cwd` across every registered project.
@@ -418,6 +420,17 @@ filters, prune also sweeps abandoned rm tombstones and finishes the interrupted 
 finds in each scanned state directory, listing them in `unfinishedRemovals`. For the rare run you
 deliberately want gone while it is still active or waiting, inspect it and use
 `workflow rm RUN --force`; prune never forces, and nothing overrides a held lock.
+
+`--leftover-launches` also removes the `<runId>/launch/` directories that failed starts left, logs
+included, once their runners have exited. Alone it removes no run. With `--older-than 7d` it takes
+only leftovers that old, and prune also removes finished runs that old. The result lists them in
+`leftoverLaunches.removed` and `leftoverLaunches.skipped` (`active` while a start may still be
+running). Preview first, and read any log you still need:
+
+```sh
+node "$QC_CHECKOUT/bin/run.js" workflow prune --leftover-launches --dry-run --json
+node "$QC_CHECKOUT/bin/run.js" workflow prune --leftover-launches --json
+```
 
 Pinned refs survive prune unless you pass `--refs`, and each removed run lists them as `keptRefs`.
 The pins keep the runs' worktree commits reachable; once they are deleted, Git garbage collection

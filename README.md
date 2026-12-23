@@ -182,18 +182,19 @@ concurrent edits. See [worktree isolation, policies, and cleanup](docs/worktrees
 `workflow rm RUN [--force] [--refs] [--dry-run]` removes a whole saved run with its caches (pins
 only with `--refs`); it never overrides a held lock, and refuses a running, suspended or waiting run
 without `--force` (see [removing runs](docs/storage.md#removing-runs)).
-`workflow prune [--older-than 7d] [--status S] [--missing-cwd] [--all] [--refs] [--dry-run]` needs
-at least one filter and removes finished runs in bulk through the same guarded rm, skipping any run
-that is active, waiting, holds a queued answer or is locked. `workflow list` shows each run's
-on-disk size. `workflow unlock RUN [--force-remote] [--json]` clears an abandoned run lock without
-importing source; it refuses while an owner, recoverer or recorded child is alive or unverifiable
-(see [process ownership](docs/process-lifecycle.md)). `workflow unlock --worktree-admin PATH` clears
-a repository's abandoned worktree administration lock the same way.
-`workflow cancel RUN [--force] [--timeout 30s]` ends an unfinished run as `cancelled`, which tick
-never resumes. A run that no process owns (parked `suspended`, or `running` with no lock) is saved
-`cancelled` under its lock; a live run is signalled only through a live owner on this host whose
-recorded OS start time still matches, and any other owner is refused with exit 3 (a plain signal
-saves a resumable suspension instead; see
+`workflow prune [--older-than 7d] [--status S] [--missing-cwd] [--leftover-launches] [--all] [--refs] [--dry-run]`
+needs at least one filter and removes finished runs in bulk through the same guarded rm, skipping
+any run that is active, waiting, holds a queued answer or is locked. `--leftover-launches` also
+removes the launch directories of starts that failed before their run record. `workflow list` shows
+each run's on-disk size. `workflow unlock RUN [--force-remote] [--json]` clears an abandoned run
+lock without importing source; it refuses while an owner, recoverer or recorded child is alive or
+unverifiable (see [process ownership](docs/process-lifecycle.md)).
+`workflow unlock --worktree-admin PATH` clears a repository's abandoned worktree administration lock
+the same way. `workflow cancel RUN [--force] [--timeout 30s]` ends an unfinished run as `cancelled`,
+which tick never resumes. A run that no process owns (parked `suspended`, or `running` with no lock)
+is saved `cancelled` under its lock; a live run is signalled only through a live owner on this host
+whose recorded OS start time still matches, and any other owner is refused with exit 3 (a plain
+signal saves a resumable suspension instead; see
 [ADR 0039](docs/decisions/0039-cancel-a-live-run-through-a-token-bound-request.md) and
 [ADR 0057](docs/decisions/0057-end-an-unowned-run-as-cancelled.md)).
 `workflow start FILE [execute flags] [--json]` runs `workflow execute` as a detached background

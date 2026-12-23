@@ -77,8 +77,9 @@ export type UnlockAdvice =
  *   owner is `remote` and a remote holder exists, the hint is `force-remote` with that holder's
  *   host, whatever the children say. A remote recoverer does not mask children.
  * - Otherwise an `alive` or `unknown` child suppresses the hint (unlock would refuse the orphans).
- *   The hint judges only the children inspection observes; it cannot see a remote
- *   owner's.
+ *   Inspection lists the children of a lock without a readable owner too; only a remote owner's
+ *   stay unobserved. A legacy guard beside a primary lock has none, because every child registers
+ *   under the primary.
  * - Otherwise the first `remote` holder yields `force-remote` with its host.
  * - Otherwise `unlock`: dead or released holders, and missing or unreadable metadata, never hold an
  *   unlock. @internal

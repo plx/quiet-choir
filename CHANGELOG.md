@@ -46,6 +46,47 @@
 - Give package authors one ignore pattern that keeps Prettier off every package's prompt templates,
   `**/*.quiet-choir/prompts/` (#674). A formatter that rewraps a template changes step identity.
   `docs/packages.md` says where the line goes.
+- Let `workflow list` report and `workflow rm` remove a launch that holds only a runner record whose
+  log is gone, once that runner is dead (#598; amends ADR 0055). Since #465 it counted as in flight
+  for good and had to be deleted by hand. A record bound to another log than the one present is
+  still never trusted.
+- Keep a live owner's lock that was moved aside by mistake and could not be put back (#595; amends
+  ADR 0030). When another process took the lock path in that moment, the failure was hidden and the
+  next owner deleted the displaced lock with its child records. The command that moved it now names
+  the tombstone where the lock is kept in its message, and in `error.details.tombstone` for a
+  `run.locked` or `worktree.locked` refusal, and carries the cause. `workflow tick` puts that
+  message on its `locked` entry and leaves the run alone until the next tick, and `workflow prune`
+  warns when it happens while finishing an interrupted removal. A sweep leaves a `.gone` tombstone
+  whose recorded owner is alive or unverifiable, and removes it once that process is gone. The
+  worktree administration lock follows the same rules. The lock layout is unchanged.
+- Let `workflow rm ID --unreadable` remove a flat run whose `<runId>` path is a file instead of a
+  directory (#555; amends ADR 0060). `rm` called such a run damaged and named `--unreadable`, which
+  then always refused it with `run.locked`. It now takes only the legacy guard, moves the file away
+  first and deletes the flat record. It still refuses while another process holds the guard, and it
+  never follows a link.
+- Add `workflow prune --leftover-launches`, which removes the launch directories of starts that
+  failed before their record, logs included (#462; ADR 0070, amends ADRs 0050 and 0055). They had to
+  be removed one `workflow rm ID` at a time. The flag counts as a filter and alone removes no run;
+  `--older-than` also applies to leftovers, `--status` and `--missing-cwd` do not. A leftover whose
+  start may still be running, or whose guard is held, is skipped with its reason. The JSON result
+  gains `leftoverLaunches: {removed, skipped}` and `filters.leftoverLaunches`. Prune without the
+  flag is unchanged.
+- Say in `run.not_found` when the ID names only the launch directory of a start that failed before
+  its record (#463). The message names the directory and its log. Once the leftover can be removed
+  it also names `workflow list` and `workflow rm ID`, and `next` has that `rm` command; while the
+  start may still be running it suggests no removal, which `rm` would refuse. The new
+  `error.details.leftoverLaunch` is `{path, log, removable}`. Other missing IDs read as before.
+- Report a run whose record has lost a part, such as `run.json` without `journal.jsonl`, as
+  `run.unreadable` from every command (#471; amends ADR 0060). `inspect`, `resume`, `cancel`,
+  `events` and the others answered `run.not_found` and listed the same run as present; only `rm` and
+  `pending --run` told the two apart. The exit code is still 3, `error.details.filesystemCode` is
+  `ENOENT` and the message names the missing file. `workflow prune` skips a run damaged after it was
+  selected as `refused` instead of `gone`.
+- Show the child processes of a run whose lock has a missing or damaged `owner.json` (#416).
+  `workflow inspect` listed none, so it could print an `Unlock:` hint for a command that
+  `workflow unlock` then refused with `run.orphans`. It now prints their `Process:` lines and gives
+  no hint while one is alive or unverifiable. In JSON, `ownership.processes` (also returned by
+  `inspectRunOwnership`) holds these records for such a lock instead of `[]`; its shape is the same.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at
@@ -730,16 +771,16 @@
   (#465, [ADR 0055](docs/decisions/0055-remove-leftover-launch-directories.md)). `workflow start`
   now binds `launch/<n>.runner.json` to the `<n>.log` it allocated with a `log` field of
   `{dev, ino, birthtimeNs}` decimal strings. `workflow rm` and `workflow list` judge a record whose
-  binding differs from the current `<n>.log`, or whose launch has no log, as an unreadable runner
-  record, so the launch stays in flight and rm refuses it with `run.active` even with `--force`.
-  When start's own record write fails, it removes any record in that slot not bound to its log, so
-  the launch is judged by its age, unless the slot's log is no longer its own, in which case start
-  is the stale one and keeps the newer start's record. Records from older builds carry no binding
-  and are judged as before. Where Node reports the change time as the birth time, a birth time that
-  alone differs from a log whose birth and change times are equal is ambiguous: a dead runner then
-  settles the launch only past the one-hour floor. A launch that holds only a stale bound record and
-  no log now stays in flight for good, as a damaged record does; remove it by hand. The start
-  outcome and the CLI details are unchanged.
+  binding differs from the current `<n>.log` as an unreadable runner record, so the launch stays in
+  flight and rm refuses it with `run.active` even with `--force`. When start's own record write
+  fails, it removes any record in that slot not bound to its log, so the launch is judged by its
+  age, unless the slot's log is no longer its own, in which case start is the stale one and keeps
+  the newer start's record. Records from older builds carry no binding and are judged as before.
+  Where Node reports the change time as the birth time, a birth time that alone differs from a log
+  whose birth and change times are equal is ambiguous: a dead runner then settles the launch only
+  past the one-hour floor. A launch that holds only a bound record and no log is judged by its
+  runner (#598), so `workflow rm` can remove it once that runner is dead. The start outcome and the
+  CLI details are unchanged.
 - A rare race can no longer mark another process's freshly published run or worktree administration
   lock released (#446, [ADR 0030](docs/decisions/0030-rename-published-run-locks.md)). The
   released-owner rewrite, shared by a run lock's release with live children and the administration

@@ -3,7 +3,7 @@ import WorkflowList from '../src/commands/workflow/list.js';
 import { summarizeRun } from '../src/workflow/loader/inspection.js';
 import { workflowFailure } from '../src/workflow/loader/failure.js';
 import { capabilityManifest } from '../src/workflow/runtime/profiles.js';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -699,6 +699,24 @@ describe('workflow lifecycle command adapters', () => {
     execute.mockResolvedValue(workflowFailure('run.not_found', 'Run does not exist.'));
     const missing = await cli.run(WorkflowInspect, ['missing']);
     expect(missing.error).toMatchObject({ oclif: { exit: 3 }, message: 'Run does not exist.' });
+  });
+
+  it('reports a run without its journal as unreadable, naming the state directory', async ({
+    cli,
+    stateDir,
+  }) => {
+    await mkdir(join(stateDir, 'half'));
+    await writeFile(join(stateDir, 'half', 'run.json'), '{}');
+    const text = await cli.run(WorkflowInspect, ['half', '--state-dir', stateDir]);
+    expect(text.error).toMatchObject({
+      oclif: { exit: 3 },
+      message: expect.stringContaining(join(stateDir, 'half', 'journal.jsonl')) as unknown,
+    });
+    const json = await cli.run(WorkflowInspect, ['half', '--state-dir', stateDir, '--json']);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      exitCode: 3,
+      error: { code: 'run.unreadable', details: { stateDir, filesystemCode: 'ENOENT' } },
+    });
   });
 });
 

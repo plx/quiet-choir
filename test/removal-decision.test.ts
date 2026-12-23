@@ -177,6 +177,12 @@ describe('ownershipHold', () => {
     ['an unknown owner', observed([lock('primary', 'unknown')]), 'locked', 'unknown'],
     ['a remote owner', observed([lock('guard', 'remote')]), 'locked', 'remote'],
     ['an unreadable owner', observed([lock('primary', 'unreadable')]), 'locked', 'unreadable'],
+    [
+      'an unreadable owner with a live child',
+      observed([lock('primary', 'unreadable')], 'alive'),
+      'locked',
+      'unreadable',
+    ],
     ['a live recoverer', observed([lock('primary', 'dead', 'alive')]), 'locked', 'alive'],
     ['a live orphan', observed([lock('primary', 'dead')], 'alive'), 'orphans', null],
     ['an unknown orphan', observed([lock('primary', 'released')], 'unknown'), 'orphans', null],

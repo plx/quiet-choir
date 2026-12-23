@@ -1,7 +1,8 @@
 # 0032: Interprocess worktree administration lock
 
 - Status: accepted
-- Issue: #108; amended by #243 and #244
+- Issue: #108; amended by #243 and #244, and by #595 through
+  [ADR 0030](0030-rename-published-run-locks.md) (a lock that cannot be put back)
 - Extends [ADR 0022](0022-runtime-owned-worktree-isolation.md)'s worktree isolation and reuses
   [ADR 0030](0030-rename-published-run-locks.md)'s crash-atomic lock protocol.
 

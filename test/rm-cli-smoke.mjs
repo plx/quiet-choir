@@ -137,6 +137,14 @@ try {
   assert.equal(swept.warnings.length, 1);
   assert.deepEqual(readdirSync(stateDir), ['.gitignore']);
 
+  // A stray file where the run directory belongs, beside a damaged flat record.
+  writeFileSync(join(stateDir, 'stray'), 'x');
+  writeFileSync(join(stateDir, 'stray.json'), 'not json');
+  assert.equal(document(3, 'rm', 'stray').error.code, 'run.unreadable');
+  assert.equal(document(0, 'rm', 'stray', '--unreadable', '--dry-run').verdict, 'remove');
+  assert.equal(document(0, 'rm', 'stray', '--unreadable').removed, true);
+  assert.deepEqual(readdirSync(stateDir), ['.gitignore']);
+
   // An empty lock directory left by a crashed flat-run removal, plus its backup (ADR 0061).
   mkdirSync(join(stateDir, 'ghost', 'lock'), { recursive: true });
   writeFileSync(join(stateDir, 'ghost.json.v1'), '{}');

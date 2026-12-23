@@ -480,6 +480,37 @@ describe('failureNextCommands', () => {
       },
       [[...prefix, 'inspect', 'r1', '--state-dir', '/c0']],
     ],
+    [
+      'run.not_found of a settled leftover launch directory, after the candidates',
+      {
+        code: 'run.not_found',
+        runId: 'new-run',
+        run: null,
+        details: {
+          runId: 'r1',
+          stateDir: '/searched',
+          candidates: [{ stateDir: '/c0', cwd: '/p' }],
+          leftoverLaunch: { path: '/searched/r1', log: null, removable: true },
+        },
+      },
+      [
+        [...prefix, 'inspect', 'r1', '--state-dir', '/c0'],
+        [...prefix, 'rm', 'r1', '--state-dir', '/searched'],
+      ],
+    ],
+    [
+      'run.not_found of a leftover launch directory that may be in flight',
+      {
+        code: 'run.not_found',
+        details: {
+          runId: 'r1',
+          stateDir: '/searched',
+          candidates: [],
+          leftoverLaunch: { path: '/searched/r1', log: null, removable: false },
+        },
+      },
+      [],
+    ],
     ['run.not_found without candidates', { code: 'run.not_found', details: { count: 0 } }, []],
     ['a rehearsal failure', { rehearsal: true }, []],
     ['a failure without a run ID', { runId: null }, []],

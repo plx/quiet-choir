@@ -8,7 +8,14 @@ import { hostname, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { processIdentity } from '../src/processes/identity.js';
-import { markOwnerReleased, publishLock, type Owner } from '../src/workflow/runtime/lock.js';
+import {
+  markOwnerReleased,
+  publishLock,
+  retire,
+  sweepStrays,
+  type Owner,
+  type StrandedLock,
+} from '../src/workflow/runtime/lock.js';
 import { OrphanProcessesError } from '../src/workflow/runtime/process-registry.js';
 import { lockRun } from '../src/workflow/runtime/store.js';
 
@@ -297,5 +304,155 @@ describe.skipIf(process.platform === 'win32')('run lock orphan release', () => {
       expect(hooks.current).toBeUndefined();
       await expectUntouched(primary, c);
     });
+  });
+});
+
+describe('a mismatching retire', () => {
+  const DEAD = 2_000_000_000;
+  /** Publish `a` with one child record, as a live owner's lock holds it. */
+  async function publishWithChild(at: string, a: Owner): Promise<void> {
+    expect(await publishLock(at, a)).toBe('published');
+    await mkdir(join(at, 'processes'));
+    await writeFile(join(at, 'processes', '1.json'), 'record');
+  }
+  /** Run `before` once, just before a tombstone is renamed back onto `at`. */
+  function beforeRenameBack(at: string, before: () => unknown): void {
+    hooks.current = {
+      operation: 'rename',
+      matches: (from, to) => from.endsWith('.gone') && to === at,
+      before,
+    };
+  }
+  /** Run `before` once, just before the lock at `at` is renamed to a tombstone. */
+  function beforeTombstone(at: string, before: () => unknown): void {
+    hooks.current = {
+      operation: 'rename',
+      matches: (from, to) => from === at && to?.endsWith('.gone') === true,
+      before,
+    };
+  }
+  /** Retire with a token that `at` does not carry, returning what the mismatch was told. */
+  async function mismatch(at: string): Promise<StrandedLock | undefined> {
+    let told: StrandedLock | undefined;
+    const refusal = new Error('mismatch');
+    await expect(
+      retire(at, { owner: 'another token' }, (stranded) => {
+        told = stranded;
+        return refusal;
+      }),
+    ).rejects.toBe(refusal);
+    return told;
+  }
+
+  it('puts the lock back and strands nothing', async () => {
+    const a = owner();
+    await publishWithChild(lockPath, a);
+    expect(await mismatch(lockPath)).toBeUndefined();
+    expect(await ownerJson(lockPath)).toEqual(a);
+    expect(await readdir(root)).toEqual(['lock']);
+  });
+
+  it('names the tombstone when a third owner publishes first, and sweeps keep it while its owner lives', async () => {
+    const a = owner();
+    const c = owner();
+    await publishWithChild(lockPath, a);
+    beforeRenameBack(lockPath, async () => {
+      expect(await publishLock(lockPath, c)).toBe('published');
+    });
+    const stranded = await mismatch(lockPath);
+    expect(stranded).toMatchObject({ cause: { code: 'ENOTEMPTY' } });
+    const path = stranded?.tombstone ?? '';
+    await expectUntouched(lockPath, c);
+    await sweepStrays(lockPath);
+    expect(await ownerJson(path)).toEqual(a);
+    expect(await readdir(join(path, 'processes'))).toEqual(['1.json']);
+
+    // Once its owner is gone, an ordinary sweep removes it.
+    await writeFile(join(path, 'owner.json'), JSON.stringify({ ...a, pid: DEAD }));
+    await sweepStrays(lockPath);
+    await expectAbsent(path);
+    await expectUntouched(lockPath, c);
+  });
+
+  it('does not count as retired when a new owner sweeps before the check', async () => {
+    const a = owner();
+    const c = owner();
+    await publishWithChild(lockPath, a);
+    hooks.current = {
+      operation: 'readFile',
+      matches: (path) => path.endsWith('.gone/owner.json'),
+      before: async () => {
+        expect(await publishLock(lockPath, c)).toBe('published');
+        await sweepStrays(lockPath);
+      },
+    };
+    const stranded = await mismatch(lockPath);
+    expect(await ownerJson(stranded?.tombstone ?? '')).toEqual(a);
+    await expectUntouched(lockPath, c);
+  });
+
+  it.for([
+    ['a dead owner', (a: Owner): unknown => ({ ...a, pid: DEAD })],
+    ['a released owner', (a: Owner): unknown => ({ ...a, released: true })],
+    ['a remote owner', (a: Owner): unknown => ({ ...a, host: `${hostname()}-gone` })],
+    ['unreadable metadata', (): unknown => 'not an owner'],
+  ] as const)('leaves a tombstone of %s to the sweep', async ([, content]) => {
+    const path = `${lockPath}.${String(process.pid)}.${randomUUID()}.gone`;
+    await mkdir(path);
+    await writeFile(join(path, 'owner.json'), JSON.stringify(content(owner())));
+    await sweepStrays(lockPath);
+    await expectAbsent(path);
+  });
+
+  /** Lock run `kids` over a dead owner whose lock a live one replaces just before its retire. */
+  async function recoverReplaced(a: Owner, afterSwap?: () => void): Promise<unknown> {
+    const primary = join(root, 'kids', 'lock');
+    await mkdir(join(root, 'kids'));
+    await publishLock(primary, { ...owner(), pid: DEAD });
+    beforeTombstone(primary, async () => {
+      await rm(primary, { recursive: true });
+      await publishWithChild(primary, a);
+      afterSwap?.();
+    });
+    return lockRun(root, 'kids').then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  }
+
+  it('keeps the plain refusal of a run lock that was put back', async () => {
+    const a = owner();
+    const error = await recoverReplaced(a);
+    expect(error).toMatchObject({
+      code: 'run.locked',
+      message: 'Run kids lock ownership changed during recovery; retry.',
+      details: { lockPath: join(root, 'kids', 'lock') },
+    });
+    expect(error).not.toHaveProperty('details.tombstone');
+    expect(error).not.toHaveProperty('cause');
+    expect(await ownerJson(join(root, 'kids', 'lock'))).toEqual(a);
+  });
+
+  it('names the stranded run lock in the refusal', async () => {
+    const a = owner();
+    const c = owner();
+    const primary = join(root, 'kids', 'lock');
+    const error = await recoverReplaced(a, () => {
+      beforeRenameBack(primary, async () => {
+        expect(await publishLock(primary, c)).toBe('published');
+      });
+    });
+    const [name] = (await readdir(join(root, 'kids'))).filter((entry) => entry.endsWith('.gone'));
+    const path = join(root, 'kids', name ?? '');
+    expect(error).toMatchObject({
+      code: 'run.locked',
+      details: { lockPath: primary, tombstone: path },
+      cause: { code: 'ENOTEMPTY' },
+    });
+    expect((error as Error).message).toContain(
+      `stays at ${path}; check whether the process in its owner.json is still running`,
+    );
+    expect(await ownerJson(path)).toEqual(a);
+    await expectUntouched(primary, c);
   });
 });

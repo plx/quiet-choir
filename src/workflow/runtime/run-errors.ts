@@ -137,8 +137,9 @@ export class WorktreeAdminLockRefusedError extends Error {
     message: string,
     /** Serializable lock, holder and `next` diagnostics. */
     public readonly details: JsonValue,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = 'WorktreeAdminLockRefusedError';
   }
 }

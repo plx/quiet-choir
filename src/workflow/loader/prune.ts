@@ -6,7 +6,12 @@ import type { ProcessRunner } from '../runtime/exec-model.js';
 import { jsonValue } from '../runtime/json.js';
 import { answerCandidates } from '../runtime/inbox.js';
 import { scanInterruptedRemovals } from '../runtime/interrupted-removal.js';
-import { inspectRunOwnership, isErrno } from '../runtime/lock.js';
+import {
+  scanLaunchLeftovers,
+  type LaunchLeftover,
+  type LaunchSettleOptions,
+} from '../runtime/launch-leftovers.js';
+import { inspectRunOwnership, isErrno, reportsStrandedLock } from '../runtime/lock.js';
 import type { JsonValue } from '../runtime/model.js';
 import {
   defaultStateDir,
@@ -21,11 +26,19 @@ import { RunRefusedError, type CliErrorCode } from '../runtime/run-errors.js';
 import {
   deadTombstones,
   finishInterruptedRemoval,
+  planLeftoverRemoval,
+  removeLaunchLeftover,
   removeRun,
   sweepTombstones,
   type RemovedCache,
 } from '../runtime/run-removal.js';
-import { listRuns, type InspectionStatus, type RunSummary } from './inspection.js';
+import {
+  launchLeftoverSummary,
+  listRuns,
+  type InspectionStatus,
+  type LeftoverLaunchSummary,
+  type RunSummary,
+} from './inspection.js';
 import { pruneRoots, type PruneRoot } from './prune-roots.js';
 import {
   pruneDecision,
@@ -48,13 +61,22 @@ export interface PruneRunsOptions {
   readonly all: boolean;
   /** Only runs whose `updatedAt` is strictly older than this many milliseconds; null for any age. */
   readonly olderThanMs: number | null;
-  /** Observed statuses to consider: a non-empty subset of the terminal ones. */
+  /**
+   * Observed statuses to consider: a subset of the terminal ones. Empty selects no run; the
+   * executor accepts that only with `leftoverLaunches`.
+   */
   readonly statuses: readonly PruneStatus[];
   /**
    * Only runs whose recorded cwd is missing. With `all`, also remove the stale XDG project roots
    * afterwards (ADR 0051).
    */
   readonly missingCwd: boolean;
+  /**
+   * Also remove the settled leftover launch directories of starts that failed before their record
+   * (ADR 0055, ADR 0070), those whose newest file is older than `olderThanMs` when it is set. They
+   * have no record, so `statuses` and `missingCwd` do not narrow them.
+   */
+  readonly leftoverLaunches: boolean;
   /** Also delete each removed run's pinned Git refs. */
   readonly refs: boolean;
   /** Report what would be removed, taking no lock and changing nothing. */
@@ -106,6 +128,16 @@ export interface PruneSkippedRun {
   readonly details: JsonValue;
 }
 
+/** A leftover launch directory that matched the filters but was not removed. @internal */
+export interface PruneSkippedLeftover extends LeftoverLaunchSummary {
+  /** `active` while its start may still be running; otherwise as for a run. */
+  readonly reason: PruneSkipReason;
+  /** The CLI code `workflow rm` refused (or would refuse) it with, or `workflow.storage`. */
+  readonly code: CliErrorCode;
+  readonly message: string;
+  readonly details: JsonValue;
+}
+
 /** What `workflow prune` did or, under `dryRun`, would do. @internal */
 export interface PruneResult {
   readonly dryRun: boolean;
@@ -115,6 +147,7 @@ export interface PruneResult {
     readonly olderThanMs: number | null;
     readonly statuses: readonly PruneStatus[];
     readonly missingCwd: boolean;
+    readonly leftoverLaunches: boolean;
     readonly all: boolean;
     readonly refs: boolean;
   };
@@ -122,8 +155,17 @@ export interface PruneResult {
   readonly removed: readonly PrunedRun[];
   /** Matching runs that stay, with the reason; runs that do not match are not listed. */
   readonly skipped: readonly PruneSkippedRun[];
-  /** Sum of `removed[].bytes`. */
+  /** Sum of `removed[].bytes`; leftover launch directories carry their own. */
   readonly bytes: number;
+  /**
+   * The matching leftover launch directories, oldest first: those removed (in a dry run, those a
+   * prune would remove now) and those that stay, with the reason. Both are empty without the
+   * `leftoverLaunches` filter (ADR 0070).
+   */
+  readonly leftoverLaunches: {
+    readonly removed: readonly LeftoverLaunchSummary[];
+    readonly skipped: readonly PruneSkippedLeftover[];
+  };
   /** Absolute paths of abandoned rm tombstones swept (or, in a dry run, sweepable). */
   readonly tombstones: readonly string[];
   /**
@@ -146,6 +188,8 @@ export type PruneOutcome =
       readonly kind: 'interrupted';
       /** Runs removed before the interruption; they stay removed. */
       readonly removed: readonly PrunedRun[];
+      /** Leftover launch directories removed before the interruption; they stay removed. */
+      readonly leftoverLaunches: readonly LeftoverLaunchSummary[];
       /** Project roots removed before the interruption; they stay removed. */
       readonly roots: readonly string[];
       /** Interrupted removals finished before the interruption, as in {@link PruneResult}. */
@@ -161,6 +205,8 @@ export interface PruneRunsLive {
   readonly commandLauncher?: CommandLauncher | undefined;
   /** The clock for `olderThanMs`; defaults to `Date.now`. */
   readonly now?: () => number;
+  /** @internal Test seam for the settle floor and clock that judge leftover launch directories. */
+  readonly launchSettle?: LaunchSettleOptions | undefined;
   /** @internal Test seam passed to each removal as `beforeLock`. */
   readonly beforeLock?: (runId: string, stateDir: string) => void | Promise<void>;
   /** @internal Test seam called before each `rmdir` of a project root removal. */
@@ -334,19 +380,23 @@ function refusalReason(code: CliErrorCode): PruneSkipReason {
 }
 
 /** The codes with which a finish refuses a leftover that ownership holds or that changed. */
-const quietRefusals: ReadonlySet<CliErrorCode> = new Set([
+const quietCodes: ReadonlySet<CliErrorCode> = new Set([
   'run.locked',
   'run.orphans',
   'run.exists',
   'run.not_found',
 ]);
 
+/** Whether a finish failed only because the leftover is held or changed, and left no lock aside. */
+const quietRefusal = (error: unknown): boolean =>
+  error instanceof RunRefusedError && quietCodes.has(error.code) && !reportsStrandedLock(error);
+
 /**
  * Finish (or, in a dry run, list) the interrupted flat-run removals in every scanned container
  * (ADR 0061). A dry run lists the leftovers ownership does not hold; a real run finishes each one
  * through `finishInterruptedRemoval`, which judges ownership and re-checks under the run lock. A
- * leftover that is held or changed (usually a run being created) is skipped silently, and any other
- * failure becomes a warning. A signal stops it between leftovers, or inside one, with `error` set.
+ * leftover that is held or changed (usually a run being created) is skipped silently. Any other
+ * failure, and a refusal that left a live owner's lock aside, becomes a warning. A signal stops it between leftovers, or inside one, with `error` set.
  * `attributed` holds every path of the listed leftovers, for the project-root judgement.
  */
 async function sweepInterruptedRemovals(
@@ -397,7 +447,7 @@ async function sweepInterruptedRemovals(
           }
         } catch (error) {
           if (signal?.aborted) return { paths, attributed, error };
-          if (!(error instanceof RunRefusedError && quietRefusals.has(error.code)))
+          if (!quietRefusal(error))
             warnings.push(
               `Could not finish the interrupted removal of ${removal.path}: ${message(error)}`,
             );
@@ -411,17 +461,103 @@ async function sweepInterruptedRemovals(
 }
 
 /**
+ * Remove (or, in a dry run, plan) every leftover launch directory in the scanned containers that is
+ * older than `olderThanMs`, oldest first, each through `removeLaunchLeftover` (ADR 0070). That judges
+ * the launches and the locks as `workflow rm ID` does and re-checks under the legacy guard, and it
+ * never removes a run, so an ID that a run took after the scan is refused, as is a leftover whose
+ * newest file changed. A refusal or a failure becomes a skipped entry. A signal stops it between leftovers, or inside one, with `error` set.
+ */
+async function pruneLeftovers(
+  stateDirs: readonly string[],
+  options: Pick<PruneRunsOptions, 'olderThanMs' | 'dryRun'>,
+  nowMs: number,
+  live: PruneRunsLive,
+  warnings: string[],
+): Promise<{
+  readonly removed: LeftoverLaunchSummary[];
+  readonly skipped: PruneSkippedLeftover[];
+  readonly error?: unknown;
+}> {
+  const { signal } = live;
+  const removed: LeftoverLaunchSummary[] = [];
+  const skipped: PruneSkippedLeftover[] = [];
+  const selected: LaunchLeftover[] = [];
+  for (const directory of stateDirs)
+    // listRuns scanned the same containers, so it already reported what could not be inspected.
+    for (const leftover of (await scanLaunchLeftovers(directory, live.launchSettle)).leftovers)
+      if (options.olderThanMs === null || nowMs - Date.parse(leftover.newest) > options.olderThanMs)
+        selected.push(leftover);
+  selected.sort((a, b) => compareAge({ ...a, updatedAt: a.newest }, { ...b, updatedAt: b.newest }));
+  for (const leftover of selected) {
+    if (signal?.aborted) return { removed, skipped, error: signal.reason };
+    const { runId, stateDir } = leftover;
+    const summary = launchLeftoverSummary(leftover);
+    try {
+      const beforeLock = live.beforeLock;
+      const result = options.dryRun
+        ? await planLeftoverRemoval(stateDir, { runId, stateDir }, leftover, live.commandLauncher)
+        : await removeLaunchLeftover(
+            stateDir,
+            // A later start may reuse the ID and fail; its logs are not what --older-than judged.
+            { runId, stateDir, expectedUpdatedAt: leftover.newest },
+            leftover,
+            {
+              signal,
+              commandLauncher: live.commandLauncher,
+              launchSettle: live.launchSettle,
+              ...(beforeLock === undefined
+                ? {}
+                : { beforeLock: () => beforeLock(runId, stateDir) }),
+            },
+            [],
+          );
+      warnings.push(...result.warnings);
+      if (result.verdict === 'remove') removed.push(summary);
+      else
+        skipped.push({
+          ...summary,
+          reason: refusalReason(result.verdict.code),
+          code: result.verdict.code,
+          message: result.verdict.message,
+          details: null,
+        });
+    } catch (error) {
+      if (signal?.aborted) return { removed, skipped, error };
+      skipped.push(
+        error instanceof RunRefusedError
+          ? {
+              ...summary,
+              reason: refusalReason(error.code),
+              code: error.code,
+              message: error.message,
+              details: error.details,
+            }
+          : {
+              ...summary,
+              reason: 'storage',
+              code: 'workflow.storage',
+              message: message(error),
+              details: null,
+            },
+      );
+    }
+  }
+  return { removed, skipped };
+}
+
+/**
  * Select runs with {@link pruneDecision} and remove each through `removeRun`, oldest first, one at a
  * time and each under its own guard: prune never deletes a file itself and never forces. It lists
  * every scanned runs container through `listRuns` (whose failure to read a container fails the
  * prune), sweeps abandoned rm tombstones there and finishes the interrupted flat-run removals it
- * finds there (ADR 0061, through `finishInterruptedRemoval`), then removes the selected runs with
- * `expectedUpdatedAt` pinned to the listed record. A refusal or a failure of one removal becomes a
+ * finds there (ADR 0061, through `finishInterruptedRemoval`), with `leftoverLaunches` removes the
+ * settled leftover launch directories (ADR 0070, {@link pruneLeftovers}), then removes the selected
+ * runs with `expectedUpdatedAt` pinned to the listed record. A refusal or a failure of one removal becomes a
  * skipped entry and the batch goes on. A signal stops it between removals (a removal past its
  * commit point still finishes) and reports the runs removed so far. A dry run passes `dryRun` to
  * every removal, so it takes no lock and changes nothing. With both `missingCwd` and `all`, it then
  * hands the stale XDG project roots to `pruneRoots` (ADR 0051), which skips the paths of the runs
- * removed here, so a dry run predicts the real one. @internal
+ * and leftovers removed here, so a dry run predicts the real one. @internal
  */
 export async function pruneRuns(
   options: PruneRunsOptions,
@@ -440,7 +576,11 @@ export async function pruneRuns(
     ),
   ];
   const [first, ...rest] = stateDirs;
-  const listing = await listRuns({ stateDir: first ?? stateDir, additionalStateDirs: rest });
+  const listing = await listRuns({
+    stateDir: first ?? stateDir,
+    additionalStateDirs: rest,
+    launchSettle: live.launchSettle,
+  });
   const warnings = [...projects.warnings, ...listing.warnings];
   const nowMs = (live.now ?? Date.now)();
   const filters = {
@@ -450,7 +590,8 @@ export async function pruneRuns(
   };
   const selected: Row[] = [];
   const protectedRows: [Row, PruneProtection][] = [];
-  for (const summary of listing.runs) {
+  // Without a status no run matches, so none needs to be judged.
+  for (const summary of options.statuses.length ? listing.runs : []) {
     const runStateDir = summary.stateDir ?? stateDir;
     const candidate: PruneCandidate = {
       runId: summary.id,
@@ -474,21 +615,29 @@ export async function pruneRuns(
       tombstones.add(join(directory, name));
   const unfinished = await sweepInterruptedRemovals(stateDirs, options.dryRun, live, warnings);
   const unfinishedRemovals = unfinished.paths;
-  if (unfinished.error !== undefined)
-    return {
-      kind: 'interrupted',
-      removed: [],
-      roots: [],
-      unfinishedRemovals,
-      error: unfinished.error,
-    };
   const removed: PrunedRun[] = [];
+  const interrupted = (
+    error: unknown,
+    leftoverLaunches: readonly LeftoverLaunchSummary[],
+    roots: readonly string[] = [],
+  ): PruneOutcome => ({
+    kind: 'interrupted',
+    removed,
+    leftoverLaunches,
+    roots,
+    unfinishedRemovals,
+    error,
+  });
+  if (unfinished.error !== undefined) return interrupted(unfinished.error, []);
+  const leftovers = options.leftoverLaunches
+    ? await pruneLeftovers(stateDirs, options, nowMs, live, warnings)
+    : { removed: [], skipped: [] };
+  if (leftovers.error !== undefined) return interrupted(leftovers.error, leftovers.removed);
   const skipped = protectedRows.map(([row, protection]) =>
     protectedEntry(row, protection, live.commandLauncher),
   );
   for (const row of selected) {
-    if (signal?.aborted)
-      return { kind: 'interrupted', removed, roots: [], unfinishedRemovals, error: signal.reason };
+    if (signal?.aborted) return interrupted(signal.reason, leftovers.removed);
     const { summary } = row;
     try {
       const beforeLock = live.beforeLock;
@@ -551,8 +700,7 @@ export async function pruneRuns(
         warnings: result.warnings,
       });
     } catch (error) {
-      if (signal?.aborted)
-        return { kind: 'interrupted', removed, roots: [], unfinishedRemovals, error };
+      if (signal?.aborted) return interrupted(error, leftovers.removed);
       skipped.push(
         error instanceof RunRefusedError
           ? {
@@ -584,6 +732,7 @@ export async function pruneRuns(
           .filter((run) => !gone.has(`${run.stateDir}\0${run.runId}`)),
         attributed: new Set([
           ...removed.flatMap((run) => [...run.paths, ...run.caches.map((cache) => cache.path)]),
+          ...leftovers.removed.map((leftover) => leftover.path),
           ...tombstones,
           ...unfinished.attributed,
         ]),
@@ -592,13 +741,11 @@ export async function pruneRuns(
       { signal, beforeRmdir: live.beforeRmdir },
     );
     if (outcome.kind === 'interrupted')
-      return {
-        kind: 'interrupted',
-        removed,
-        roots: outcome.roots.filter((root) => root.removed).map((root) => root.root),
-        unfinishedRemovals,
-        error: outcome.error,
-      };
+      return interrupted(
+        outcome.error,
+        leftovers.removed,
+        outcome.roots.filter((root) => root.removed).map((root) => root.root),
+      );
     roots = outcome.roots;
     warnings.push(...outcome.warnings);
   }
@@ -611,12 +758,14 @@ export async function pruneRuns(
         olderThanMs: options.olderThanMs,
         statuses: [...options.statuses],
         missingCwd: options.missingCwd,
+        leftoverLaunches: options.leftoverLaunches,
         all: options.all,
         refs: options.refs,
       },
       removed,
       skipped: skipped.sort(compareAge),
       bytes: removed.reduce((total, run) => total + run.bytes, 0),
+      leftoverLaunches: { removed: leftovers.removed, skipped: leftovers.skipped },
       tombstones: [...tombstones],
       unfinishedRemovals,
       roots,

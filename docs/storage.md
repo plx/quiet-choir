@@ -64,7 +64,7 @@ identity validation.
         recovery.json                # only while a recoverer claims a dead owner's lock
         processes/<pgid>.json
       lock.<pid>.<uuid>.tmp/         # an acquire's publish directory; swept once its PID is dead
-      lock.<pid>.<uuid>.gone/        # a released or recovered lock's tombstone; swept
+      lock.<pid>.<uuid>.gone/        # a released or recovered lock's tombstone; swept once its owner is gone
       inbox/                         # exclusive answer deliveries
       launch/<n>.log                 # workflow start: the runner's stderr (0600)
       launch/<n>.result.json         # workflow start: the runner's final JSON document (0600)
@@ -103,23 +103,24 @@ slot that is not bound to its own log, so the launch is judged by its age. When 
 another, start is the stale generation and leaves the newer start's record alone; only a small
 window between that check and the removal remains. A launch that failed before the record existed
 (for example a type error) leaves `<runId>/launch/` without `run.json`, and the log keeps the only
-copy of the compiler output. `inspect` reports `run.not_found` for it. Such a directory is a
-leftover launch directory when the ID has no `run.json` or `<runId>.json`, no `<runId>.inbox/`,
+copy of the compiler output. `inspect` reports `run.not_found` for it, names the directory and its
+log, and names `workflow rm ID` once the leftover can be removed. Such a directory is a leftover
+launch directory when the ID has no `run.json` or `<runId>.json`, no `<runId>.inbox/`,
 `<runId>.cancel.json` or `<runId>.json.v<N>` sibling, and `<runId>/` holds only `launch/` with
 nothing but numbered `<n>.log`, `<n>.result.json`, `<n>.input.json` and `<n>.runner.json` files.
 Each launch number is settled when its `<n>.runner.json` names a runner that is dead, or, without a
 runner record, when its newest file is more than an hour old. A runner that is alive, unverifiable
 or on another host, or an unreadable runner record, keeps the launch in flight. A record bound to a
-different log (another dev, inode or birth time than the current `<n>.log`), or found in a launch
-with no `<n>.log`, counts as unreadable: it belongs to an earlier generation of a reused run ID.
-Where Node takes the birth time from the change time (no real birth time), a birth time that alone
-differs while the current log's birth time equals its change time is ambiguous: the launch then
-settles only when the runner is dead and its newest file is more than an hour old. Against such an
-ambiguous log, start's discard keeps an empty or partial record, since a newer start may still be
-writing it, and removes only one that parses and is unbound or bound to another log. Records from
-older builds carry no binding and are judged by their runner alone. Once every launch is settled,
-`workflow list` reports the leftover (`leftoverLaunches` in JSON, a `Leftover launch` line in text,
-with the `workflow rm` command) and `workflow rm ID` removes it; see
+different log (another dev, inode or birth time than the current `<n>.log`) counts as unreadable: it
+belongs to an earlier generation of a reused run ID. In a launch with no `<n>.log`, a record is
+judged by its runner alone. Where Node takes the birth time from the change time (no real birth
+time), a birth time that alone differs while the current log's birth time equals its change time is
+ambiguous: the launch then settles only when the runner is dead and its newest file is more than an
+hour old. Against such an ambiguous log, start's discard keeps an empty or partial record, since a
+newer start may still be writing it, and removes only one that parses and is unbound or bound to
+another log. Records from older builds carry no binding and are judged by their runner alone. Once
+every launch is settled, `workflow list` reports the leftover (`leftoverLaunches` in JSON, a
+`Leftover launch` line in text, with the `workflow rm` command) and `workflow rm ID` removes it; see
 [ADR 0055](decisions/0055-remove-leftover-launch-directories.md). Anything else in the directory (a
 lock, a journal, an unknown file) leaves it alone, and rm keeps reporting `run.not_found`.
 
@@ -169,11 +170,20 @@ a lock never exists without a complete `owner.json`. Release and dead-owner reco
 verified lock to a `<lock>.<pid>.<uuid>.gone/` tombstone, check its tokens and delete it. A
 recoverer first links an atomically written `recovery.json` (`{ pid, host, osStartTime, token }`)
 into the dead owner's lock; a live, unknown or remote recoverer holds the lock, and the next acquire
-reclaims the marker of a dead one. The next owner sweeps its lock's `.gone` tombstones and the
-`.tmp` directories of dead creators; a SIGKILL at any of these steps leaves a run that a plain
-resume recovers. An older build's `recovery/` directory is ignored. A lock that resume refuses
-(incomplete metadata, a damaged marker, or a gone foreign host) is cleared with
-`workflow unlock RUN`, never by deleting the directory; see
+reclaims the marker of a dead one. The next owner sweeps the `.tmp` directories of dead creators and
+its lock's `.gone` tombstones; a SIGKILL at any of these steps leaves a run that a plain resume
+recovers. A sweep leaves a tombstone whose `owner.json` names a process that is alive or
+unverifiable. It is a lock that was moved aside by mistake and could not be put back, because
+another owner took its place in that moment, or one its owner could not delete. In the first case
+the command that moved it fails with `run.locked` (or "ownership was lost") and names the tombstone.
+`workflow tick` names it in the message of its `locked` entry, and `workflow prune` in its `skipped`
+entry or, for an interrupted removal, in a warning. Check whether that process is still working on
+the run before you continue, and above all before you remove the run: a tombstone of `lock/` is
+inside `<runId>/`, so `workflow rm` and `workflow prune` delete it with the run, without a refusal
+or a warning. A tombstone of the legacy guard is beside the run and can outlive its removal; a later
+start or rm of the same ID sweeps it once the process has exited. An older build's `recovery/`
+directory is ignored. A lock that resume refuses (incomplete metadata, a damaged marker, or a gone
+foreign host) is cleared with `workflow unlock RUN`, never by deleting the directory; see
 [process ownership](process-lifecycle.md).
 
 ### Worktree administration lock
@@ -191,7 +201,7 @@ directories).
       owner.json                     # { pid, host, token, osStartTime, released? }
       recovery.json                  # only while a recoverer claims a dead owner's lock
     worktree-admin.lock.<pid>.<uuid>.tmp/   # an acquire's publish directory; swept once its PID is dead
-    worktree-admin.lock.<pid>.<uuid>.gone/  # a released or recovered lock's tombstone; swept
+    worktree-admin.lock.<pid>.<uuid>.gone/  # a released or recovered lock's tombstone; swept once its owner is gone
 ```
 
 It changes hands exactly like a run lock (same owner, marker, tombstone and sweep rules), but it is
@@ -279,8 +289,8 @@ allocation and the runner's lock take the same guard first. Under it rm re-check
 exists (`run.exists` when a run now holds the ID) and that the directory is still a settled leftover
 (a new launch allocated meanwhile refuses with `run.active`). It then renames `<runId>/` to a
 tombstone, flushes the container (the commit point), deletes the tombstone and releases the guard. A
-held guard refuses with `run.locked`. `workflow prune` never selects a leftover; remove each with
-rm.
+held guard refuses with `run.locked`. `workflow prune` removes leftovers only with
+`--leftover-launches`.
 
 A run whose record file (`<runId>/run.json` or `<runId>.json`) is present but whose content is
 damaged cannot be judged from its record, so rm refuses it with `run.unreadable` and names
@@ -288,18 +298,21 @@ damaged cannot be judged from its record, so rm refuses it with `run.unreadable`
 So both cases that once needed hand deletion go through `workflow rm ID`: a lone `launch/` leftover
 without a flag, a damaged record with `--unreadable`. Damaged means invalid JSON or a record that
 fails validation, a journal sequence gap, a format-7 marker whose directory is missing, a record
-path of the wrong kind (`EISDIR`, `ENOTDIR`), or `run.json` without `journal.jsonl` (which rm
-reports as `run.unreadable`, not `run.not_found`). A record that cannot be read for access or I/O
-reasons (`EACCES`, `EPERM`, `EIO` and the like) may be intact and is still refused, as is a newer
-build's record (`run.incompatible`). With `--unreadable`, rm refuses a held lock (`run.locked`) or a
-dead owner's live child (`run.orphans`) as above, and refuses `run.active`, even with `--force`,
-while any launch in `<runId>/launch/` may still be in flight by the leftover rule (files there that
-are not launch evidence are ignored). It then takes the run lock as for any run, re-reads the record
-under it (`run.exists` when it is readable now, so rm judges it as usual next time), judges the
-launches again and deletes in the order above. It touches no worktree caches or pinned refs, because
-the ledger that names them cannot be read: the result has `unreadable: true` and a warning that
-points to `git worktree list` in the repository and `refs/quiet-choir/<runId>/`. A readable run is
-removed as without the flag. `workflow prune` never selects an unreadable run.
+path of the wrong kind (`EISDIR`, `ENOTDIR`), or `run.json` without `journal.jsonl` (which every
+command reports as `run.unreadable`, not `run.not_found`). A record that cannot be read for access
+or I/O reasons (`EACCES`, `EPERM`, `EIO` and the like) may be intact and is still refused, as is a
+newer build's record (`run.incompatible`). With `--unreadable`, rm refuses a held lock
+(`run.locked`) or a dead owner's live child (`run.orphans`) as above, and refuses `run.active`, even
+with `--force`, while any launch in `<runId>/launch/` may still be in flight by the leftover rule
+(files there that are not launch evidence are ignored). It then takes the run lock as for any run,
+re-reads the record under it (`run.exists` when it is readable now, so rm judges it as usual next
+time), judges the launches again and deletes in the order above. It touches no worktree caches or
+pinned refs, because the ledger that names them cannot be read: the result has `unreadable: true`
+and a warning that points to `git worktree list` in the repository and `refs/quiet-choir/<runId>/`.
+When a file sits where the run directory of a flat record belongs, no lock can exist below it, so rm
+judges and takes only the legacy guard, and moves the file (or a link to one, never its target) out
+of the way before it deletes the flat record. A readable run is removed as without the flag.
+`workflow prune` never selects an unreadable run.
 
 `workflow prune` removes runs in bulk, still only when asked
 ([ADR 0050](decisions/0050-select-runs-for-prune-conservatively.md)). It selects finished runs by
@@ -312,9 +325,17 @@ in either inbox that a resume could still consume (consumed and rejected deliver
 or a held lock or live orphan is never selected; it is listed in `skipped` with its reason, as is a
 run that rm refuses at removal time, and the batch goes on. Prune sweeps dead rm tombstones in every
 runs container it scans, then finishes every interrupted flat-run removal it finds there, under each
-ID's run lock and with the same refusals and re-checks as rm (a held one is skipped silently), and
-lists them in `unfinishedRemovals`; rm by ID does not scan its container. Its `--dry-run` takes no
-lock and changes nothing. Flags, reasons and result are in the [CLI contract](cli-contract.md).
+ID's run lock and with the same refusals and re-checks as rm (a held one is skipped silently, unless
+a live lock was left at a tombstone, which is a warning), and lists them in `unfinishedRemovals`; rm
+by ID does not scan its container. Its `--dry-run` takes no lock and changes nothing. Flags, reasons
+and result are in the [CLI contract](cli-contract.md).
+
+`workflow prune --leftover-launches` also removes the leftover launch directories in every scanned
+container ([ADR 0070](decisions/0070-prune-leftover-launches-on-request.md)), oldest first and each
+through the rm removal above, so one whose start may still be running, or whose guard is held, is
+skipped and listed with its reason. It deletes the logs of those failed starts. Alone it removes no
+run. With `--older-than` it takes only leftovers whose newest file is that old, and prune then
+removes finished runs of that age too; `--status` and `--missing-cwd` narrow only the runs.
 
 `workflow prune --missing-cwd --all` then removes stale project roots
 ([ADR 0051](decisions/0051-remove-stale-project-roots-by-rmdir.md)); without both flags it never

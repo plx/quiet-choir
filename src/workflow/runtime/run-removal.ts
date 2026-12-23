@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Stats } from 'node:fs';
-import { lstat, readdir, rename, rm, rmdir } from 'node:fs/promises';
+import { lstat, readdir, rename, rm, rmdir, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { pidState } from '../../processes/identity.js';
 import type { ProcessSupervisor } from '../../processes/supervisor.js';
@@ -25,17 +25,13 @@ import { inspectInterruptedRemoval, type InterruptedRemoval } from './interrupte
 import { isErrno, sweepStrays, withRunGuard } from './lock.js';
 import { legacyRunPath, resolveStateDir, runDirectory } from './paths.js';
 import { OrphanProcessesError } from './process-registry.js';
-import {
-  holdsRun,
-  missingRunError,
-  readRequiredRun,
-  unreadableRunError,
-} from './read-required-run.js';
+import { holdsRun, missingRunError, readRequiredRun } from './read-required-run.js';
 import {
   damagedRecordCode,
   ownershipHold,
   removalRefusal,
   removalVerdict,
+  type OwnershipHold,
   type RemovalVerdict,
 } from './removal-decision.js';
 import { RunRefusedError } from './run-errors.js';
@@ -64,8 +60,8 @@ export interface RemoveRunOptions {
    * @internal `workflow prune` only: the `updatedAt` of the record it selected. A removal refuses
    * with `run.exists` when the record carries another value, on the first read (a dry run too, so a
    * preview never lists a run a real prune would refuse) or, for a real removal, again under the
-   * lock, so prune never deletes a run that changed after it was selected. `workflow rm` never
-   * sets it.
+   * lock, so prune never deletes a run that changed after it was selected. For a leftover launch
+   * directory it is the `newest` prune scanned. `workflow rm` never sets it.
    */
   readonly expectedUpdatedAt?: string;
   /**
@@ -144,9 +140,18 @@ export type RunRemovalOutcome =
       readonly warnings: readonly string[];
     };
 
-/** The deletion steps, in order, that the internal `afterStep` seam observes. @internal */
+/**
+ * The deletion steps, in order, that the internal `afterStep` seam observes. Only the removal of a
+ * run whose `<runId>` is no directory has `displaced`. @internal
+ */
 export type RemovalStep =
-  'siblings' | 'flat' | 'backups' | 'primary-released' | 'renamed' | 'tombstone-deleted';
+  | 'displaced'
+  | 'siblings'
+  | 'flat'
+  | 'backups'
+  | 'primary-released'
+  | 'renamed'
+  | 'tombstone-deleted';
 
 /** Live collaborators kept out of the plain-data request. @internal */
 export interface RemoveRunLive {
@@ -385,7 +390,11 @@ export async function removeRun(
   const { signal } = live;
   const tombstones = await sweepTombstones(stateDir);
   const leftover = await leftoverOf();
-  if (leftover) return removeLaunchLeftover(stateDir, options, leftover, live, tombstones);
+  if (leftover)
+    return {
+      kind: 'removed',
+      result: await removeLaunchLeftover(stateDir, options, leftover, live, tombstones),
+    };
   const interrupted = await interruptedOf();
   if (interrupted)
     return finishInterruptedRemoval(interrupted, live, {
@@ -607,7 +616,7 @@ async function removeOwned(
  * is already gone, so running it again finishes a removal that stopped part-way (ADR 0061).
  */
 async function deleteRunFiles(
-  owned: ReleasableOwnedRun,
+  owned: Pick<ReleasableOwnedRun, 'releaseOwner'>,
   stateDir: string,
   runId: string,
   live: RemoveRunLive,
@@ -737,8 +746,47 @@ function inFlightRefusal(
   );
 }
 
-/** The dry run of a leftover launch directory: what {@link removeLaunchLeftover} would do now. */
-async function planLeftoverRemoval(
+/**
+ * Run `body`, which removes everything of `runId`, under only the legacy guard, and sweep the
+ * guard's strays. Once `body` is done nothing is left to protect, so a guard that cannot be released
+ * is the returned warning rather than an error.
+ */
+async function removeUnderGuard(
+  stateDir: string,
+  runId: string,
+  live: RemoveRunLive,
+  body: () => Promise<void>,
+): Promise<string[]> {
+  const { signal } = live;
+  const guard = `${legacyRunPath(stateDir, runId)}.lock`;
+  const warnings: string[] = [];
+  // Set inside the guarded callback; an object, so the catch below reads the current value.
+  const progress = { removed: false };
+  try {
+    await withRunGuard(
+      stateDir,
+      runId,
+      async () => {
+        await body();
+        progress.removed = true;
+      },
+      {
+        commandLauncher: live.commandLauncher,
+        ...(signal === undefined ? {} : { signal }),
+      },
+    );
+  } catch (error) {
+    if (!progress.removed) throw error;
+    warnings.push(
+      `Removed ${runId} but could not release ${guard}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  await sweepStrays(guard);
+  return warnings;
+}
+
+/** The dry run of a leftover launch directory: what {@link removeLaunchLeftover} would do now. @internal */
+export async function planLeftoverRemoval(
   stateDir: string,
   options: RemoveRunOptions,
   leftover: LaunchLeftover,
@@ -782,14 +830,17 @@ async function planLeftoverRemoval(
  * no record exists (`run.exists`) and that the directory is still a settled leftover, renames
  * `<runId>/` to a tombstone (the commit point), flushes the container and deletes the tombstone.
  * The signal is honoured up to the rename: an abort until then leaves the directory in place.
+ * It never removes a run, so prune calls it directly for the leftovers it scanned (ADR 0070), as it
+ * calls {@link finishInterruptedRemoval}. Prune passes the scanned `newest` as `expectedUpdatedAt`,
+ * and a directory whose newest file has changed since is refused with `run.exists`. @internal
  */
-async function removeLaunchLeftover(
+export async function removeLaunchLeftover(
   stateDir: string,
   options: RemoveRunOptions,
   leftover: LaunchLeftover,
   live: RemoveRunLive,
   tombstones: readonly string[],
-): Promise<RunRemovalOutcome> {
+): Promise<RunRemovalResult> {
   const { runId } = options;
   const { signal } = live;
   if (!leftover.removable) throw inFlightRefusal(runId, leftover.launches);
@@ -799,11 +850,7 @@ async function removeLaunchLeftover(
   if (hold) throw refusalError(runId, stateDir, hold, live.commandLauncher);
   signal?.throwIfAborted();
   await live.beforeLock?.();
-  const guard = `${legacyRunPath(stateDir, runId)}.lock`;
-  const warnings: string[] = [];
-  // Set inside the guarded callback; an object, so the catch below reads the current values.
-  const progress = { committed: false, bodyFailed: false };
-  const removeGuarded = async (): Promise<void> => {
+  const warnings = await removeUnderGuard(stateDir, runId, live, async () => {
     const current = await inspectLaunchLeftover(stateDir, runId, live.launchSettle);
     if (current === null) {
       if (await runRecordPresent(stateDir, runId))
@@ -816,62 +863,45 @@ async function removeLaunchLeftover(
       throw await missingRunError({ runId, stateDir });
     }
     if (!current.removable) throw inFlightRefusal(runId, current.launches);
+    // Another start may have reused the ID since prune's scan and failed too, leaving newer logs.
+    if (options.expectedUpdatedAt !== undefined && current.newest !== options.expectedUpdatedAt)
+      throw new RunRefusedError(
+        'run.exists',
+        runId,
+        `The leftover launch directory of ${runId} changed after prune selected it (newest file ${options.expectedUpdatedAt}, now ${current.newest}); nothing was removed. Re-run prune to judge it again.`,
+        jsonValue({
+          stateDir,
+          expectedUpdatedAt: options.expectedUpdatedAt,
+          updatedAt: current.newest,
+        }),
+      );
     // The last point where an abort leaves the directory in place.
     signal?.throwIfAborted();
     const tombstone = join(stateDir, tombstoneName(runId));
     await rename(runDirectory(stateDir, runId), tombstone);
     await syncDirectory(stateDir);
-    progress.committed = true;
     await live.afterStep?.('renamed');
     await rm(tombstone, { recursive: true, force: true });
     await live.afterStep?.('tombstone-deleted');
-  };
-  try {
-    await withRunGuard(
-      stateDir,
-      runId,
-      async () => {
-        try {
-          await removeGuarded();
-        } catch (error) {
-          progress.bodyFailed = true;
-          throw error;
-        }
-      },
-      {
-        commandLauncher: live.commandLauncher,
-        ...(signal === undefined ? {} : { signal }),
-      },
-    );
-  } catch (error) {
-    // Past the rename the directory is gone; a failed guard release then only warns.
-    if (progress.bodyFailed || !progress.committed) throw error;
-    warnings.push(
-      `Removed the leftover launch directory but could not release ${guard}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  await sweepStrays(guard);
+  });
   return {
-    kind: 'removed',
-    result: {
-      runId,
-      stateDir,
-      dryRun: false,
-      force: options.force ?? false,
-      refs: options.refs ?? false,
-      verdict: 'remove',
-      removed: true,
-      launchOnly: true,
-      unreadable: false,
-      interrupted: false,
-      paths: [leftover.path],
-      caches: [],
-      refsRemoved: [],
-      keptRefs: [],
-      bytes: leftover.bytes,
-      tombstones,
-      warnings,
-    },
+    runId,
+    stateDir,
+    dryRun: false,
+    force: options.force ?? false,
+    refs: options.refs ?? false,
+    verdict: 'remove',
+    removed: true,
+    launchOnly: true,
+    unreadable: false,
+    interrupted: false,
+    paths: [leftover.path],
+    caches: [],
+    refsRemoved: [],
+    keptRefs: [],
+    bytes: leftover.bytes,
+    tombstones,
+    warnings,
   };
 }
 
@@ -904,28 +934,23 @@ function detailsObject(details: JsonValue): Record<string, JsonValue> {
 
 /**
  * The `run.unreadable` refusal of a record read failure whose record file (`<runId>/run.json` or
- * `<runId>.json`) is present and whose content is damaged, by {@link damagedRecordCode}, or null.
- * A `run.not_found` while the record file is present (a missing companion, such as `run.json`
- * without `journal.jsonl`) counts as damaged and becomes `run.unreadable`. Every other failure,
- * including `run.incompatible`, is null.
+ * `<runId>.json`) is present and whose content is damaged, or null. Damaged is what
+ * {@link damagedRecordCode} accepts, plus `ENOENT`: with the record file present, it means a
+ * missing companion, such as `run.json` without `journal.jsonl`. Every other failure, including
+ * `run.incompatible`, is null.
  */
 async function damagedRecordFailure(
   stateDir: string,
   runId: string,
   error: unknown,
 ): Promise<RunRefusedError | null> {
-  if (!(error instanceof RunRefusedError)) return null;
-  if (error.code === 'run.unreadable') {
-    const code = detailsObject(error.details)['filesystemCode'];
-    return (code === null || typeof code === 'string') &&
-      damagedRecordCode(code) &&
-      (await holdsRun(stateDir, runId))
-      ? error
-      : null;
-  }
-  if (error.code === 'run.not_found' && (await holdsRun(stateDir, runId)))
-    return unreadableRunError({ runId, stateDir }, error.cause ?? error);
-  return null;
+  if (!(error instanceof RunRefusedError) || error.code !== 'run.unreadable') return null;
+  const code = detailsObject(error.details)['filesystemCode'];
+  return (code === null || typeof code === 'string') &&
+    (code === 'ENOENT' || damagedRecordCode(code)) &&
+    (await holdsRun(stateDir, runId))
+    ? error
+    : null;
 }
 
 /** rm's refusal of a damaged record without `--unreadable`: it names the command that removes it. */
@@ -996,6 +1021,33 @@ async function refuseInFlightLaunches(
     throw inFlightRefusal(runId, launches ?? [], inFlightUnreadableMessage(runId, launches ?? []));
 }
 
+/**
+ * Whether `<runId>` exists but is no directory, nor a link to one: a stray file beside a flat record,
+ * which makes every read of the run fail with `ENOTDIR`. No primary lock and no launch can exist
+ * below such a path. A dangling link is not judged one, since its target may only be unmounted.
+ */
+async function blocksRunDirectory(stateDir: string, runId: string): Promise<boolean> {
+  try {
+    return !(await stat(runDirectory(stateDir, runId))).isDirectory();
+  } catch (error) {
+    if (isErrno(error, 'ENOENT')) return false;
+    throw error;
+  }
+}
+
+/** The {@link ownershipHold} of a damaged run; only the legacy guard can hold a `blocked` one. */
+async function unreadableHold(
+  stateDir: string,
+  runId: string,
+  blocked: boolean,
+): Promise<OwnershipHold | null> {
+  const ownership = await inspectRunOwnership({ runId, stateDir });
+  if (!blocked) return ownershipHold(ownership);
+  // With a guard present, the observed owner and child records are the guard's.
+  const locks = ownership.locks.filter((lock) => lock.kind === 'guard');
+  return locks.length ? ownershipHold({ ...ownership, locks }) : null;
+}
+
 /** The dry run of an unreadable removal: what {@link removeUnreadable} would meet now. */
 async function planUnreadableRemoval(
   stateDir: string,
@@ -1003,7 +1055,8 @@ async function planUnreadableRemoval(
   live: RemoveRunLive,
 ): Promise<RunRemovalResult> {
   const { runId } = options;
-  const hold = ownershipHold(await inspectRunOwnership({ runId, stateDir }));
+  const blocked = await blocksRunDirectory(stateDir, runId);
+  const hold = await unreadableHold(stateDir, runId, blocked);
   const launches = hold ? [] : await inspectRunLaunches(stateDir, runId, live.launchSettle);
   return {
     runId,
@@ -1036,7 +1089,9 @@ async function planUnreadableRemoval(
  * be in flight. It takes the run lock as ordinary rm does (recovering a dead owner's), reads the
  * record again under it, which no writer can change meanwhile (`run.exists` when it is readable
  * now, `run.not_found` when it is gone), judges the launches again and then follows the ordinary
- * guard-held deletion order. No caches or refs are touched, since the ledger cannot be read.
+ * guard-held deletion order. No caches or refs are touched, since the ledger cannot be read. A run
+ * whose `<runId>` is no directory takes {@link removeBlockedFlatRun} instead, since the primary lock
+ * cannot be created there.
  */
 async function removeUnreadable(
   stateDir: string,
@@ -1045,40 +1100,77 @@ async function removeUnreadable(
   tombstones: readonly string[],
 ): Promise<RunRemovalOutcome> {
   const { runId } = options;
-  const hold = ownershipHold(await inspectRunOwnership({ runId, stateDir }));
+  const blocked = await blocksRunDirectory(stateDir, runId);
+  const hold = await unreadableHold(stateDir, runId, blocked);
   if (hold) throw refusalError(runId, stateDir, hold, live.commandLauncher);
   await refuseInFlightLaunches(stateDir, runId, live);
   // Measured before the lock exists, so a real removal reports what its dry run reports.
   const paths = await existingPaths(stateDir, runId);
   const bytes = await runBytes(stateDir, runId);
+  const outcome = (warnings: readonly string[]): RunRemovalOutcome => ({
+    kind: 'removed',
+    result: {
+      runId,
+      stateDir,
+      dryRun: false,
+      force: options.force ?? false,
+      refs: options.refs ?? false,
+      verdict: 'remove',
+      removed: true,
+      launchOnly: false,
+      unreadable: true,
+      interrupted: false,
+      paths,
+      caches: [],
+      refsRemoved: [],
+      keptRefs: [],
+      bytes,
+      tombstones,
+      warnings: [unreadableWarning(runId), ...warnings],
+    },
+  });
   live.signal?.throwIfAborted();
   await live.beforeLock?.();
+  if (blocked) return outcome(await removeBlockedFlatRun(stateDir, runId, live));
   return withOwnedRun(stateDir, runId, live, async (owned) => {
     await confirmDamaged(stateDir, runId);
     await refuseInFlightLaunches(stateDir, runId, live);
     await deleteRunFiles(owned, stateDir, runId, live);
-    return {
-      kind: 'removed',
-      result: {
+    return outcome([]);
+  });
+}
+
+/**
+ * Remove a damaged flat run whose `<runId>` is no directory (ADR 0060), under only the legacy guard,
+ * which every writer takes first. After checking both again it renames that path to a tombstone (a
+ * link itself, never its target) and flushes the container, then deletes the flat run's own files in
+ * the ordinary order. The stray path goes first because, left alone without a record, it could not
+ * be removed by rm; a stop after the rename leaves only the flat record, which the next rm judges.
+ * The signal is honoured up to the rename. Returns the warnings.
+ */
+async function removeBlockedFlatRun(
+  stateDir: string,
+  runId: string,
+  live: RemoveRunLive,
+): Promise<string[]> {
+  return removeUnderGuard(stateDir, runId, live, async () => {
+    if (!(await blocksRunDirectory(stateDir, runId)))
+      throw new RunRefusedError(
+        'run.exists',
         runId,
-        stateDir,
-        dryRun: false,
-        force: options.force ?? false,
-        refs: options.refs ?? false,
-        verdict: 'remove',
-        removed: true,
-        launchOnly: false,
-        unreadable: true,
-        interrupted: false,
-        paths,
-        caches: [],
-        refsRemoved: [],
-        keptRefs: [],
-        bytes,
-        tombstones,
-        warnings: [unreadableWarning(runId)],
-      },
-    };
+        `${runDirectory(stateDir, runId)} changed after rm inspected it; nothing was removed. Rerun rm to judge the run.`,
+        jsonValue({ stateDir }),
+      );
+    await confirmDamaged(stateDir, runId);
+    // The last point where an abort leaves everything in place.
+    live.signal?.throwIfAborted();
+    const tombstone = join(stateDir, tombstoneName(runId));
+    await rename(runDirectory(stateDir, runId), tombstone);
+    await syncDirectory(stateDir);
+    await live.afterStep?.('displaced');
+    const noPrimaryLock = { releaseOwner: () => Promise.resolve() };
+    await deleteRunFiles(noPrimaryLock, stateDir, runId, { ...live, signal: undefined });
+    await rm(tombstone, { recursive: true, force: true });
   });
 }
 

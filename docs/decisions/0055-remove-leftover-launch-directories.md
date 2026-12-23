@@ -4,6 +4,16 @@
 - Issue: #261 (found while implementing #137); runner-record generation binding: #465
 - Builds on: [0036](0036-detached-start.md) (detached start and its `launch/` evidence) and
   [0049](0049-guard-held-run-removal.md) (guard-held `workflow rm`)
+- Amended by #462 ([0070](0070-prune-leftover-launches-on-request.md)):
+  `workflow prune --leftover-launches` removes settled leftovers in bulk through the removal below.
+  "Prune is unchanged" in the Decision, and the bulk removal named as a separate decision in the
+  Consequences, describe the original scope.
+- Amended by #598: a bound runner record in a launch without a `<n>.log` is judged by its runner's
+  liveness, like an unbound record, instead of counting as unparsable. Nothing in flight can be lost
+  by it: start creates the log before the record, and allocation skips a number that already has a
+  record, so no current start owns such a slot, and a runner that still lives keeps it in flight. A
+  log that is present with another dev, inode or birth time still makes the record unparsable. The
+  two passages marked "#598" below describe the original rule.
 
 ## Context
 
@@ -48,12 +58,12 @@ start.
   `dead`, or, without a runner record, when its newest file is older than a fixed floor of one hour
   (`launchSettleFloorMs`). An `alive`, `unknown` or `remote` runner, or an unparsable record, keeps
   it in flight. A record whose `log` binding differs from the current `<n>.log` (by dev, inode or
-  birth time, read with a bigint `lstat`), or whose launch has no `<n>.log`, counts as unparsable:
-  it belongs to another generation, so it keeps the launch in flight and its runner's liveness is
-  not read. When only the birth time differs and the current log's birth time equals its change time
-  (`ctimeNs`, from the same `lstat` and never stored), the binding is ambiguous instead: the
-  runner's liveness is read, and a dead runner settles the launch only once its newest file is also
-  older than the floor. This applies equally to the launch judgement of an unreadable run (ADR
+  birth time, read with a bigint `lstat`), or whose launch has no `<n>.log` (until #598), counts as
+  unparsable: it belongs to another generation, so it keeps the launch in flight and its runner's
+  liveness is not read. When only the birth time differs and the current log's birth time equals its
+  change time (`ctimeNs`, from the same `lstat` and never stored), the binding is ambiguous instead:
+  the runner's liveness is read, and a dead runner settles the launch only once its newest file is
+  also older than the floor. This applies equally to the launch judgement of an unreadable run (ADR
   0060). An empty `launch/` is judged by its own age. A leftover is removable only when every launch
   is settled. The rules live in the pure module `launch-leftover-decision.ts`.
 - `workflow list` reports removable leftovers in `leftoverLaunches`, from every scanned container,
@@ -116,7 +126,7 @@ start.
 - A stale record that lands in a slot before start allocates makes start skip that `n`. The slot is
   then a launch with only a runner record and no `<n>.log`, which the binding keeps in flight for
   good, like a damaged record; remove it by hand. Before #465 such a launch was settled once its
-  runner was dead.
+  runner was dead. Since #598 it is again, so this is no longer a residual case.
 - Reading a runner's liveness on macOS runs `ps` once per runner record, so list grows slightly
   slower with the number of leftovers. Directories that are not leftovers are not read.
 - Removing unreadable or corrupt run records (#367), sweeping other crash leftovers (#369) and

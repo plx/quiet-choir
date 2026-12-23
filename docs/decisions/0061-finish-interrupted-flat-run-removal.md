@@ -1,7 +1,9 @@
 # 0061: Finish an interrupted flat-run removal on rm and in prune
 
 - Status: accepted
-- Issue: #369 (found while implementing #364)
+- Issue: #369 (found while implementing #364); amended by #595 through
+  [ADR 0030](0030-rename-published-run-locks.md) (prune warns about a refusal that left a live
+  owner's lock at a tombstone, instead of skipping it silently)
 - Builds on: [0049](0049-guard-held-run-removal.md) (guard-held `workflow rm`),
   [0050](0050-select-runs-for-prune-conservatively.md) (`workflow prune`),
   [0055](0055-remove-leftover-launch-directories.md) (leftover launch directories) and

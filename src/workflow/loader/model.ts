@@ -324,8 +324,10 @@ export interface RemoveWorkflowPlan extends ExecutionPlan {
 /**
  * Plain-data request to remove the finished runs that match every filter without importing
  * workflow code (`workflow prune`, ADR 0050). Each selected run goes through the guarded removal of
- * {@link RemoveWorkflowPlan} without `force`, one at a time. `statuses` is a non-empty subset of
- * the terminal statuses; `olderThanMs`, when not null, is a finite number of at least 0; `refs`
+ * {@link RemoveWorkflowPlan} without `force`, one at a time. `statuses` is a subset of the terminal
+ * statuses, empty (which selects no run) only with `leftoverLaunches`. That flag also removes the
+ * settled leftover launch directories of starts that failed before their record (ADR 0070), which
+ * only `olderThanMs` narrows. `olderThanMs`, when not null, is a finite number of at least 0; `refs`
  * also deletes pinned refs; `dryRun` takes no lock and changes nothing. With both `missingCwd` and
  * `all`, prune then removes stale XDG project roots by `rmdir`, unlinking only `project.json` and
  * `runs/.gitignore` (ADR 0051).
@@ -339,6 +341,7 @@ export interface PruneWorkflowPlan extends ExecutionPlan {
   readonly olderThanMs: number | null;
   readonly statuses: readonly PruneStatus[];
   readonly missingCwd: boolean;
+  readonly leftoverLaunches: boolean;
   readonly refs: boolean;
   readonly dryRun: boolean;
 }

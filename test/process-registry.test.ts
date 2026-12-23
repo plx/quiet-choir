@@ -17,6 +17,8 @@ import {
   type HarnessProcess,
 } from '../src/index.js';
 import { groupState, processIdentity } from '../src/processes/identity.js';
+import { unlockRun } from '../src/workflow/runtime/lock.js';
+import { classifyRecovery, unlockAdvice } from '../src/workflow/runtime/recovery-decision.js';
 import { lockRun } from '../src/workflow/runtime/store.js';
 import { inspectProcesses } from '../src/workflow/runtime/process-registry.js';
 import { RunRefusedError } from '../src/workflow/runtime/run-errors.js';
@@ -317,6 +319,59 @@ it('observes records of any owner token when the lock has no readable owner', as
   expect(anyToken).toMatchObject({ state: 'dead', process: { ownerToken: 'whoever' } });
   // A null token skips only the token comparison: the run ID must still match.
   expect(stillOther).toMatchObject({ state: 'unknown', process: null });
+});
+
+describe('inspecting a lock without a readable owner', () => {
+  const owners = [
+    ['missing', undefined],
+    ['corrupt', '{'],
+  ] as const;
+
+  it.each(owners)('lists its child records when owner.json is %s', async (_case, owner) => {
+    const child = await childProcess();
+    const lockPath = join(directory, 'run', 'lock');
+    await fs.mkdir(join(lockPath, 'processes'), { recursive: true });
+    if (owner !== undefined) await fs.writeFile(join(lockPath, 'owner.json'), owner);
+    await fs.writeFile(
+      join(lockPath, 'processes', `${String(child.pid)}.json`),
+      JSON.stringify({ ...child, ...context, ownerToken: 'whoever' }),
+    );
+    await fs.writeFile(join(lockPath, 'processes', '0.json'), 'not json');
+    const ownership = await inspectRunOwnership({ stateDir: directory, runId: 'run' });
+    expect(ownership).toMatchObject({ locked: true, owner: null });
+    expect(ownership.warning).toBeTruthy();
+    expect(ownership.processes).toMatchObject([
+      { file: '0.json', process: null, state: 'unknown' },
+      { process: { pid: child.pid, stepId: 'review/3' }, state: 'alive' },
+    ]);
+    // The hint agrees with what unlock does, and the recovery verdict does not change.
+    expect(unlockAdvice(ownership)).toBeNull();
+    expect(classifyRecovery(ownership)).toBe('held');
+    await expect(unlockRun({ runId: 'run', stateDir: directory })).rejects.toMatchObject({
+      code: 'run.orphans',
+    });
+  });
+
+  it('reports one unknown entry when the records cannot be listed', async () => {
+    const lockPath = join(directory, 'run', 'lock');
+    await fs.mkdir(lockPath, { recursive: true });
+    await fs.writeFile(join(lockPath, 'processes'), 'not a directory');
+    // The same holds behind a readable, dead owner.
+    for (const owner of [
+      '{',
+      JSON.stringify({ pid: 2_000_000_000, host: hostname(), token: 't' }),
+    ]) {
+      await fs.writeFile(join(lockPath, 'owner.json'), owner);
+      const ownership = await inspectRunOwnership({ stateDir: directory, runId: 'run' });
+      expect(ownership).toMatchObject({
+        owner: null,
+        processes: [{ file: 'processes', process: null, state: 'unknown' }],
+      });
+      expect(ownership.processes[0]?.detail).toContain('ENOTDIR');
+      expect(unlockAdvice(ownership)).toBeNull();
+      expect(classifyRecovery(ownership)).toBe('held');
+    }
+  });
 });
 
 it('names the owner in an orphan refusal when the caller gives one', () => {
