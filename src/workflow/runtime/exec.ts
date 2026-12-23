@@ -40,6 +40,8 @@ export async function prepareExec(
     throw new Error(
       'Exec scrubEnv requires the inherited environment; it cannot be combined with inheritEnv: false.',
     );
+  if (structured && settings.overflow === 'truncate')
+    throw new Error("Exec overflow: 'truncate' is for plain commands; exec.json never truncates.");
   const pass = settings.passEnv ?? [];
   if (pass.length > 0 && inheritEnv)
     throw new Error(
@@ -85,7 +87,7 @@ export function processRequest(
     input: prepared.input,
     timeoutMs: limits.timeoutMs,
     maxOutputBytes: limits.maxOutputBytes,
-    capture: schema === null ? 'truncate' : 'error',
+    capture: schema !== null || prepared.settings.overflow === 'fail' ? 'error' : 'truncate',
     schema,
     ...(nested ? { nested: true } : {}),
   };
@@ -142,9 +144,11 @@ function execNoJsonFailureMessage({ code, stderr }: ExecResult, detail: string):
 
 /**
  * Execute and validate inside the runtime's single tracked effect. A rejected exit or signal is kind
- * `process`; for `exec.json`, a truncated capture is `output-limit`, stdout that is not JSON after an
- * accepted nonzero exit is `process` ({@link execNoJsonFailureMessage}), and any other stdout that
- * does not parse or match the schema is `schema`. Each rejection the same result would repeat is
+ * `process`. A truncated capture is `output-limit` for `exec.json` and under `overflow: 'fail'`; the
+ * process runner normally stops the command first, but a capture is also incomplete when inherited
+ * pipes outlive it. For `exec.json`, stdout that is not JSON after an accepted nonzero exit is
+ * `process` ({@link execNoJsonFailureMessage}), and any other stdout that does not parse or match the
+ * schema is `schema`. Each rejection the same result would repeat is
  * marked with its `CommandFailureOrigin`; the runner's own rejections pass through unmarked.
  * @internal
  */
@@ -172,9 +176,13 @@ export async function executeCommand<T>(
       'command-exit',
       new ExecError(execExitFailureMessage(result), 'process', result, failure()),
     );
+  if (result.truncated && (schema !== null || request.capture === 'error'))
+    throw new ExecError(
+      schema ? 'Structured command output was truncated.' : 'Command output is incomplete.',
+      'output-limit',
+      result,
+    );
   if (!schema) return result;
-  if (result.truncated)
-    throw new ExecError('Structured command output was truncated.', 'output-limit', result);
   const reject = (cause: unknown, origin: CommandFailureOrigin, message: string): never => {
     const kind = origin === 'command-schema' ? 'schema' : 'process';
     throw commandFailure(origin, new ExecError(message, kind, result, { cause, ...failure() }));

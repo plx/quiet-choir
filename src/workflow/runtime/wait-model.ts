@@ -199,10 +199,11 @@ export interface PollSource<T, N extends JsonInput = JsonValue> {
 
 /**
  * Options of the command a {@link CommandPollSource} runs on each check: those of a callback's
- * `context.exec` without `timeoutMs` (the poll's `observeTimeoutMs` bounds each check) and
- * `onError` (a failed command is a rejected observation, so the poll's `onError` applies).
+ * `context.exec` without `timeoutMs` (the poll's `observeTimeoutMs` bounds each check),
+ * `onError` (a failed command is a rejected observation, so the poll's `onError` applies) and
+ * `overflow` (JSON output past `maxOutputBytes` always fails the check).
  */
-export type PollCommandExecOptions = Omit<StepExecOptions, 'timeoutMs' | 'onError'>;
+export type PollCommandExecOptions = Omit<StepExecOptions, 'timeoutMs' | 'onError' | 'overflow'>;
 
 /**
  * A poll whose every check runs one command through the run's process runner, validates its JSON

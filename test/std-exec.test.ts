@@ -18,6 +18,7 @@ import {
   type Harness,
   type WorkflowContext,
   type WorkflowDefinition,
+  type ProcessRunner,
 } from '../src/index.js';
 import * as std from '../src/std/index.js';
 import { digest } from '../src/workflow/runtime/json.js';
@@ -94,17 +95,58 @@ it.each([[undefined], [() => 1], [Symbol('s')]])(
   },
 );
 
-it('git returns complete stdout and refuses truncated output', async () => {
+it('git returns complete stdout, and fails its step on output past the cap (#790)', async () => {
   const head = (await git('rev-parse', 'HEAD')).trim();
   const read = workflow(z.string(), (ctx) => std.exec.git(ctx, 'head', ['rev-parse', 'HEAD']));
   const result = await runWorkflow(read, options('git'));
   expect(result.output?.trim()).toBe(head);
-  const truncated = workflow(z.string(), (ctx) =>
-    std.exec.git(ctx, 'head', ['rev-parse', 'HEAD'], { maxOutputBytes: 8 }),
-  );
-  await expect(runWorkflow(truncated, options('git-truncated'))).rejects.toThrow(
-    'Incomplete Git output: head',
-  );
+  const capped = (maxOutputBytes: number) =>
+    workflow(z.string(), (ctx) =>
+      std.exec.git(ctx, 'head', ['rev-parse', 'HEAD'], { maxOutputBytes }),
+    );
+  const run = options('git-truncated');
+  const refused = 'Step head (exec) failed: git exceeded its 8-byte output limit.';
+  await expect(runWorkflow(capped(8), run)).rejects.toThrow(refused);
+  const step = async () => (await readRun(run)).steps['head'];
+  expect(await step()).toMatchObject({
+    status: 'failed',
+    output: null,
+    attemptHistory: [{ errorKind: 'output-limit' }],
+  });
+  // The step is unfinished, so a resume runs Git again: with the same cap it fails again, and with
+  // a larger one it returns everything.
+  await expect(runWorkflow(capped(8), { ...run, resume: true })).rejects.toThrow(refused);
+  const resumed = await runWorkflow(capped(4096), { ...run, resume: true });
+  expect(resumed.output?.trim()).toBe(head);
+  expect(await step()).toMatchObject({ status: 'completed', attempts: 3 });
+});
+
+it('git replays a step completed before overflow existed, and refuses a truncated one (#790)', async () => {
+  const runner = (truncated: boolean, stdout: string): ProcessRunner => ({
+    run: () =>
+      Promise.resolve({ code: 0, signal: null, stdout, stderr: '', truncated, durationMs: 1 }),
+  });
+  const spawned: ProcessRunner = { run: () => Promise.reject(new Error('Git ran again')) };
+  for (const truncated of [false, true]) {
+    const run = { ...options(`git-saved-${String(truncated)}`), processRunner: spawned };
+    let tail = true;
+    // What the earlier helper recorded: a plain `ctx.exec`, which completes truncated.
+    const saved = workflow(z.string(), async (ctx) => {
+      if (!tail) return std.exec.git(ctx, 'log', ['log'], { maxOutputBytes: 1_000_000 });
+      await ctx.exec('log', ['git', 'log'], { onError: 'throw' });
+      throw new Error('tail');
+    });
+    await expect(
+      runWorkflow(saved, { ...run, processRunner: runner(truncated, 'listing') }),
+    ).rejects.toThrow('tail');
+    tail = false;
+    const resumed = runWorkflow(saved, { ...run, resume: true });
+    if (truncated)
+      await expect(resumed).rejects.toThrow(
+        /Incomplete Git output: log\. .* new step ID, or fork the run and invalidate the step\./u,
+      );
+    else expect((await resumed).output).toBe('listing');
+  }
 });
 
 it('git names the reason that Git printed, and keeps the kind and diagnostics (#763)', async () => {

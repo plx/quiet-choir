@@ -66,8 +66,19 @@ export interface ExecOptions {
   readonly okExitCodes?: readonly number[] | 'any';
   /** Deadline in milliseconds, default 300000. Policy, not replay identity. */
   readonly timeoutMs?: number;
-  /** Per-stream retained bytes, default 1048576. Plain exec keeps head/tail; json rejects overflow. */
+  /** Per-stream retained bytes, default 1048576; `overflow` decides what happens past them. */
   readonly maxOutputBytes?: number;
+  /**
+   * What happens to output past `maxOutputBytes`. `truncate`, the default of plain exec, keeps the
+   * first and last half and completes with `truncated: true`. `fail` stops the command and fails
+   * the attempt with kind `output-limit`, as `exec.json` always does; it refuses `truncate`.
+   *
+   * Use `fail` when partial output would mislead: the step stays unfinished, so a resume with a
+   * larger `maxOutputBytes` runs the command again, while a truncated result completes the step and
+   * replays as it is. Policy, not replay identity, like the cap: changing it never refuses a
+   * resume, and a result that completed truncated still replays truncated under `fail`.
+   */
+  readonly overflow?: 'truncate' | 'fail';
   /** Explicit retries for commands safe to repeat. */
   readonly retry?: RetryPolicy;
   /**
@@ -258,7 +269,10 @@ export interface ProcessRunRequest {
   readonly timeoutMs: number;
   /** Per-stream byte cap. */
   readonly maxOutputBytes: number;
-  /** Plain output truncates; structured output rejects overflow. */
+  /**
+   * `truncate` retains the head and tail of overflowing output; `error` stops the command and
+   * fails with kind `output-limit`, for structured output and `overflow: 'fail'`.
+   */
   readonly capture: 'truncate' | 'error';
   /** Output schema for deterministic/rehearsal adapters; null for plain exec. */
   readonly schema: JsonValue | null;

@@ -25,9 +25,9 @@ saved with the step and shown in run errors, events and notifications, so a comm
 secrets on stderr. Attempt history preserves the exit code, signal, classification, and at most 1024
 characters of the start and of the end of each output stream, which `inspect` prints for stderr.
 `ctx.exec.json` parses stdout with its required Zod schema and checkpoints that value instead of raw
-output. Truncated output fails with kind `output-limit`. Stdout that is not JSON after an accepted
-nonzero exit (in `okExitCodes`, or `'any'`) fails with kind `process`, because the command failed
-without a body; any other invalid JSON or schema mismatch fails with kind `schema`.
+output. Output past `maxOutputBytes` fails with kind `output-limit`. Stdout that is not JSON after
+an accepted nonzero exit (in `okExitCodes`, or `'any'`) fails with kind `process`, because the
+command failed without a body; any other invalid JSON or schema mismatch fails with kind `schema`.
 
 A `try/catch` around a command is not a durable decision: resume runs the command again and can take
 the other branch. To branch on a failure, pass `onError: 'return'`, as every effect that can fail
@@ -63,16 +63,23 @@ the exit code.
 
 Commands default to a five-minute deadline and 1 MiB **per stream**. Plain commands continue after
 output overflow, retaining the first and last half of each stream's byte cap. No separator is
-inserted; inspect `truncated`. JSON commands terminate on overflow. POSIX adapters own the process
-group, reap same-group descendants after exit, and bound inherited-pipe draining. A child that
-escapes into a separate session/group is outside that ownership, as with native agents. Windows
-process-tree semantics are weaker; filesystem durability uses the existing local POSIX contract.
+inserted; inspect `truncated`. The step completes with that result, so a resume replays it even
+under a larger `maxOutputBytes`. When partial output would mislead, as in a listing, pass
+`overflow: 'fail'`: the command is stopped and the attempt fails with kind `output-limit`, so the
+step stays unfinished and a resume with a larger `maxOutputBytes` runs it again. The `std.exec` Git
+helpers do this. JSON commands always fail on overflow and refuse `overflow: 'truncate'`. A capture
+is also incomplete when a process that left the command's group kept its pipes open; a larger cap
+does not help there. POSIX adapters own the process group, reap same-group descendants after exit,
+and bound inherited-pipe draining. A child that escapes into a separate session/group is outside
+that ownership, as with native agents. Windows process-tree semantics are weaker; filesystem
+durability uses the existing local POSIX contract.
 
 Identity covers the command, canonical cwd, hash of the explicit environment overlay, stdin digest,
 `inheritEnv`, `scrubEnv` when it is enabled, the names in `passEnv`, accepted exit codes, output
 schema/mode, and `onError` when it is `'return'` (omitting it and passing `'throw'` are the same
-identity). `timeoutMs`, `maxOutputBytes`, and `retry` are policy, so raising them does not
-invalidate completed work. Sticky run policy accepts `kind: 'exec'`, timeout/output caps, and retry.
+identity). `timeoutMs`, `maxOutputBytes`, `overflow`, and `retry` are policy, so changing them does
+not invalidate completed work; a result that completed truncated still replays truncated under
+`overflow: 'fail'`. Sticky run policy accepts `kind: 'exec'`, timeout/output caps, and retry.
 Unfinished effects retain the existing explicit redefinition/history behavior; completed identity
 changes require a new run or an appropriate fork. Repeated observations need fresh IDs or a
 read-only `ctx.poll`: a command poll runs one command per check, and an observer can run its

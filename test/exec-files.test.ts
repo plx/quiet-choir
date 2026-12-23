@@ -267,6 +267,92 @@ it('retains each stream head and tail without killing the command on overflow', 
   });
 });
 
+it("fails a plain command past its cap under overflow: 'fail', and a larger cap reruns it (#790)", async () => {
+  const listing = node("process.stdout.write('S'+'x'.repeat(5000))");
+  const chunk = { overflow: 'fail', maxOutputBytes: 400 } as const;
+  let settings: Omit<ExecOptions, 'onError'> = chunk;
+  const workflow = definition(async (ctx) => {
+    const settled = await ctx.exec('settled', listing, { ...chunk, onError: 'return' });
+    const inner = await ctx.step('inner', {
+      input: null,
+      schema: z.json(),
+      run: async ({ exec }) => (await exec(listing, { ...chunk, onError: 'return' })) as never,
+    });
+    const listed = await ctx.exec('listed', listing, settings);
+    return { settled, inner, listed: listed.stdout.length };
+  });
+  const limited = `${process.execPath} exceeded its 400-byte output limit.`;
+  await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+    `Step listed (exec) failed: ${limited}`,
+  );
+  expect((await readRun(setup())).steps['listed']).toMatchObject({
+    status: 'failed',
+    output: null,
+    execError: { truncated: true, started: true },
+  });
+  // The cap and the mode are policy: neither is recorded, and neither refuses a resume.
+  settings = { overflow: 'fail', maxOutputBytes: 8192 };
+  const resumed = await runWorkflow(workflow, {
+    ...setup(),
+    resume: true,
+    processRunner: native,
+  });
+  const failure = { ok: false, error: { kind: 'output-limit', message: limited, truncated: true } };
+  expect(resumed.output).toMatchObject({ settled: failure, inner: failure, listed: 5001 });
+  expect(resumed.steps['listed']?.exec).not.toHaveProperty('overflow');
+  expect(resumed.steps['listed']?.identity).not.toHaveProperty('overflow');
+});
+
+it('keeps truncating by default, retries an overflow, and replays a truncated result under fail (#790)', async () => {
+  const captures: string[] = [];
+  let complete = false;
+  // A custom runner can also return an incomplete capture instead of failing.
+  const processRunner: ProcessRunner = {
+    run: (request) => {
+      captures.push(request.capture);
+      return Promise.resolve({ ...reply, truncated: !complete });
+    },
+  };
+  let mode: Pick<ExecOptions, 'overflow'> = {};
+  let tail = true;
+  const workflow = definition(async (ctx) => {
+    const { truncated } = await ctx.exec('plain', ['fake'], mode);
+    if (tail) throw new Error('tail');
+    return truncated;
+  });
+  await expect(runWorkflow(workflow, { ...setup(), processRunner })).rejects.toThrow('tail');
+  tail = false;
+  mode = { overflow: 'fail' };
+  const resumed = await runWorkflow(workflow, { ...setup(), processRunner, resume: true });
+  expect(resumed.output).toBe(true);
+  expect(captures).toEqual(['truncate']);
+
+  const failing = definition((ctx) =>
+    ctx.exec('retried', ['fake'], {
+      overflow: 'fail',
+      retry: { maxAttempts: 2, delayMs: 0, on: ['output-limit'] },
+    }),
+  );
+  const run = { ...setup(), runId: 'retried', processRunner };
+  await expect(runWorkflow(failing, run)).rejects.toThrow('Command output is incomplete.');
+  expect(captures).toEqual(['truncate', 'error', 'error']);
+  const step = (await readRun(run)).steps['retried'];
+  expect(step?.attemptHistory).toMatchObject([
+    { errorKind: 'output-limit', failureOrigin: 'other' },
+    { errorKind: 'output-limit', failureOrigin: 'other' },
+  ]);
+  complete = true;
+  expect((await runWorkflow(failing, { ...run, resume: true })).status).toBe('completed');
+
+  const json = definition((ctx) =>
+    ctx.exec.json('json', ['fake'], { schema: z.string(), overflow: 'truncate' }),
+  );
+  await expect(runWorkflow(json, { ...run, runId: 'json' })).rejects.toThrow(
+    'exec.json never truncates',
+  );
+  expect(captures).toHaveLength(4);
+});
+
 it('rejects json output overflow and truncated fixture output with output-limit diagnostics', async () => {
   const workflow = definition((ctx) =>
     ctx.exec.json('large', node(`console.log(JSON.stringify({large:'x'.repeat(20000)}));`), {

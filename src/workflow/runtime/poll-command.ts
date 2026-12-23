@@ -23,9 +23,14 @@ export type PollObservation = ReturnType<PollSource<unknown>['observe']>;
 /** The command identity a command poll adds to its wait request. @internal */
 export type PollCommandIdentity = NonNullable<PollRequest['command']>;
 
-// A command poll's command options: no timeoutMs (observeTimeoutMs bounds a check) and no onError
-// (the poll's onError applies). Strict, so a misspelled option fails when the wait opens.
-const commandOptionsSchema = stepExecOptionsSchema.omit({ timeoutMs: true, onError: true });
+// A command poll's command options: no timeoutMs (observeTimeoutMs bounds a check), no onError
+// (the poll's onError applies) and no overflow (its JSON output always fails past the cap). Strict,
+// so a misspelled option fails when the wait opens.
+const commandOptionsSchema = stepExecOptionsSchema.omit({
+  timeoutMs: true,
+  onError: true,
+  overflow: true,
+});
 
 /** Whether a poll source is the command form: it names a command. @internal */
 export function isCommandPoll(poll: AnyPollSource): poll is CommandPollSource<unknown> {

@@ -1337,6 +1337,31 @@ describe('host agent-session scrub (scrubEnv, #337)', () => {
   });
 });
 
+it('takes overflow in context.exec but not in a command poll, whose JSON never truncates (#790)', async () => {
+  expectTypeOf<{ overflow: 'fail' }>().toExtend<StepExecOptions>();
+  expectTypeOf<PollExecOptions>().toHaveProperty('overflow');
+  expectTypeOf<PollCommandExecOptions>().not.toHaveProperty('overflow');
+  const { seen, runner } = recorder();
+  await expect(
+    runWorkflow(
+      definition((ctx) =>
+        ctx.poll('ci', {
+          input: null,
+          schema: z.null(),
+          every: 1,
+          timeoutMs: 60_000,
+          command: ['gh'],
+          output: z.null(),
+          commandOptions: { overflow: 'fail' } as PollCommandExecOptions,
+          done: () => ({ done: true, value: null }),
+        }),
+      ),
+      { ...setup(), processRunner: runner },
+    ),
+  ).rejects.toThrow('Poll commandOptions are invalid');
+  expect(seen).toEqual([]);
+});
+
 describe('host variables passed by name (passEnv, #792)', () => {
   it('accepts passEnv on every exec option type', () => {
     expectTypeOf<{ passEnv: readonly ['PATH'] }>().toExtend<ExecOptions>();

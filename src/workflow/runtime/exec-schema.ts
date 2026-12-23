@@ -43,6 +43,7 @@ export const execOptionsSchema = z.strictObject({
     .optional(),
   timeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
   maxOutputBytes: z.number().int().positive().max(2_147_483_647).optional(),
+  overflow: z.enum(['truncate', 'fail']).optional(),
   retry: retryPolicySchema.optional(),
   onError: z.enum(['throw', 'return']).optional(),
   meta: z.record(z.string(), z.json()).optional(),

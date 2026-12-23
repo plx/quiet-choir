@@ -230,12 +230,18 @@ describe('check', () => {
     expect(cwd.output).toBe(join(repo, 'sub'));
   });
 
-  it('returns a failing exit even when the options were widened to onError return', async () => {
-    const widened: ExecOptions = { onError: 'return' };
+  it('returns a failing exit even when the options were widened to onError return or overflow fail', async () => {
+    const widened: ExecOptions = { onError: 'return', overflow: 'fail', maxOutputBytes: 100 };
     const outcome = await run(CheckOutcome, (ctx) =>
-      exec.check(ctx, 'widened', node('process.exit(5)'), widened),
+      exec.check(
+        ctx,
+        'widened',
+        node("process.stdout.write('x'.repeat(500));process.exitCode=5"),
+        widened,
+      ),
     );
-    expect(outcome).toMatchObject({ passed: false, code: 5 });
+    // An overflowing capture is data for a check, whatever a widened option says.
+    expect(outcome).toMatchObject({ passed: false, code: 5, truncated: true });
   });
 
   it('fails the run when the command is ended by a signal or times out', async () => {
@@ -452,7 +458,7 @@ describe('Git queries', () => {
       exec.diff(ctx, 'diff', undefined, { maxOutputBytes: 16 }),
     );
     await expect(runWorkflow(truncated, options('truncated'))).rejects.toThrow(
-      'Incomplete Git output: diff',
+      'Step diff (exec) failed: git exceeded its',
     );
   });
 
@@ -717,7 +723,7 @@ describe('Git queries', () => {
         workflow(z.unknown(), (ctx) => query(ctx)),
         options('truncated'),
       ),
-    ).rejects.toThrow('Incomplete Git output: q');
+    ).rejects.toThrow('Step q (exec) failed: git exceeded its');
   });
 
   it('runs in a runtime worktree when given one', async () => {

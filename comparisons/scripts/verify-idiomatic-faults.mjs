@@ -221,7 +221,7 @@ export async function extraContracts(root) {
       assert.equal(result.output.status, 'verification-failed');
       assert.equal(result.output.verification[0].code, 7);
       assert.equal(result.output.verification[0].failure, 'process');
-      assert.equal(result.output.verification[0].truncated, null);
+      assert.equal(result.output.verification[0].truncated, false);
       assert.equal(existsSync(join(env.cwd, 'setup.txt')), false);
     }
     if (mode === 'signal-verify') {
@@ -229,7 +229,7 @@ export async function extraContracts(root) {
       assert.equal(result.output.status, 'verification-failed');
       assert.equal(result.output.verification[0].code, null);
       assert.equal(typeof result.output.verification[0].failure, 'string');
-      assert.equal(result.output.verification[0].truncated, null);
+      assert.equal(result.output.verification[0].truncated, false);
       assert.equal(existsSync(join(env.cwd, 'setup.txt')), false);
       const settled = settledSteps(await readRun(opts), /^verify/u);
       assert.equal(settled.length, 1);
@@ -296,7 +296,10 @@ export async function extraContracts(root) {
   const verified = await drive(verifyStage, qaOptions);
   assert.equal(verified.result.status, 'completed');
   assert.equal(verified.result.output.gate, 'blocked');
-  assert.match(verified.result.output.details.join('\n'), /timeout/u);
+  assert.match(
+    verified.result.output.details.join('\n'),
+    /failure=timeout; started=true; .*; truncated=false/u,
+  );
   const qaStep = (await readRun(qaOptions)).steps['test'];
   assert.equal(qaStep.status, 'settled-failed');
   assert.equal(qaStep.settledError.kind, 'timeout');
@@ -349,7 +352,8 @@ export async function extraContracts(root) {
   let inject = true;
   mutationOptions.processRunner = {
     async run(request, invocation) {
-      if (inject && request.capture === 'error') {
+      // Only the worker's command is structured; Git reads also refuse overflow.
+      if (inject && request.schema !== null) {
         inject = false;
         await writeFile(join(target.cwd, 'target.mjs'), 'external edit\n');
       }

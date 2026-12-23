@@ -87,6 +87,14 @@
   `workflow unlock` then refused with `run.orphans`. It now prints their `Process:` lines and gives
   no hint while one is alive or unverifiable. In JSON, `ownership.processes` (also returned by
   `inspectRunOwnership`) holds these records for such a lock instead of `[]`; its shape is the same.
+- Let a run recover from a Git read that was too long (#790; ADR 0021). `std.exec.git` and the
+  helpers on top of it (`head`, `status`, `assertClean`, `diff`, `diffStat`, `changedFiles`,
+  `commits`, `log`) threw `Incomplete Git output` after the truncated output was already saved, so
+  resuming with a larger `maxOutputBytes` failed the same way. The step now fails with kind
+  `output-limit` and stays unfinished, and the resume reads again. Any plain command can ask for
+  this with the new `ctx.exec` option `overflow: 'fail'`; the default still completes with the first
+  and last half. The option is policy, so existing steps replay unchanged. A step already saved with
+  truncated output still refuses, and its message now says how to continue.
 - Pass named host variables to a command without hashing their values (#792; ADR 0021).
   `ctx.exec(id, argv, { inheritEnv: false, passEnv: ['PATH', 'HOME'] })` starts the command with
   those host variables, the `env` overlay and the run metadata only. The step's identity and the

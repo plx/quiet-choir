@@ -476,8 +476,8 @@ const prompt = std.text.brief({
 
 Each command helper records one `ctx.exec` step under the `id` you give it, scoped like any
 `ctx.exec` call, so a resume returns the saved result instead of running the command again. The
-`options` argument is `ctx.exec` options without `onError` (such as `cwd`, `worktree`, `env` or
-`maxOutputBytes`); a forwarded `onError` is overridden.
+`options` argument is `ctx.exec` options without `onError` and `overflow` (such as `cwd`,
+`worktree`, `env` or `maxOutputBytes`); forwarded ones are overridden.
 
 Every helper that takes a revision range (`diff`, `diffStat`, `changedFiles`, `commits` and `log`)
 follows one rule: a range that is empty, starts with `-` or contains NUL throws
@@ -488,10 +488,13 @@ Git would read it as an option, so text from data cannot change the command. `gi
 
 - `json(value)` records nothing. It returns two-space indented JSON, the form prompts embed, and
   throws `Value is not JSON-serializable` for `undefined`, a function or a symbol.
-- `git(ctx, id, args, options?)` records `git <args>` as `id` and returns its complete stdout. It
-  throws `Incomplete Git output: <id>` when stdout or stderr was truncated, since a partial listing
-  cannot prove coverage, and the `ExecError` of a failed command, whose message ends with what Git
-  printed on stderr.
+- `git(ctx, id, args, options?)` records `git <args>` as `id` and returns its complete stdout.
+  Output past `maxOutputBytes` (default 1 MiB) fails the step with an `ExecError` of kind
+  `output-limit`, since a partial listing cannot prove coverage; the step stays unfinished, so a
+  resume with a larger `maxOutputBytes` reads again. Any other failed command throws its `ExecError`
+  too, whose message ends with what Git printed on stderr. A step that an earlier version completed
+  with truncated output throws `Incomplete Git output: <id>` on every resume: use a new step ID, or
+  fork the run and invalidate the step.
 - `check(ctx, id, command, options?)` records `command` as `id`, accepting every exit code, and
   returns a `CheckOutcome`, so a failing exit is data and a resume returns the same outcome. A
   command that cannot start, times out or is ended by a signal throws its `ExecError` and fails the
