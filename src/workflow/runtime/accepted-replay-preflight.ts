@@ -3,8 +3,9 @@
  * true })` replays the changed body against a disposable copy of the run before it touches the
  * real record, so a changed completed or settled-failed step, or a body that would skip a completed
  * step, settled map or child frame (#216), or a settled map whose items, keys, version or cwd
- * changed after an item completed (#303), is refused without recording the acceptance, clearing
- * the saved output or failing the run. The CLI's `--accept-code-change`
+ * changed after an item completed (#303), or a stop of strict replay when the resume asks for it
+ * (#422), is refused without recording the acceptance, clearing the saved output or failing the run.
+ * The CLI's `--accept-code-change`
  * relies on the same preflight and maps its refusal to `run.incompatible`.
  *
  * The probe needs no fixtures and no live integration: its harness, process runner and rehearsal
@@ -17,7 +18,8 @@
  * answer as the real run would. Only a completed-step identity change
  * ({@link StepIdentityChangedError}) or a skipped completed step, settled map or child frame
  * ({@link ReplaySkippedError}) or a non-mapper settled-map change ({@link SettledMapChangedError};
- * a mapper-only change is accepted) counts as a finding: one that escapes the copy's body, or,
+ * a mapper-only change is accepted) or a strict-replay stop ({@link ReplayDivergenceError}) counts
+ * as a finding: one that escapes the copy's body, or,
  * failing that, the first one its throw site recorded for the preflight
  * ({@link recordAcceptedReplayDivergence}), so a body that catches the refusal, or a settled
  * boundary that absorbs it, cannot fail the preflight open (#502). A CLI `--dry-run --resume
@@ -44,9 +46,11 @@ import type { RunRecord } from './record.js';
 import {
   findAcceptedReplayDivergence,
   isMapperOnlyChange,
+  ReplayDivergenceError,
   ReplaySkippedError,
   SettledMapChangedError,
   StepIdentityChangedError,
+  type AcceptedReplayDivergence,
 } from './run-errors.js';
 import type { RunOptions } from './runner.js';
 import { writeRun } from './store.js';
@@ -145,10 +149,6 @@ const probeProcessRunner: ProcessRunner = {
     }),
 };
 
-/** A divergence an accepted resume refuses before it changes the run. @internal */
-export type AcceptedReplayDivergence =
-  StepIdentityChangedError | ReplaySkippedError | SettledMapChangedError;
-
 type RehearsalHooks = NonNullable<RunOptions['rehearsal']>;
 
 /**
@@ -206,14 +206,17 @@ export function recordAcceptedReplayDivergence(
  * settled boundary absorbed, whether the replay then completed, suspended or failed for another
  * reason. A skip is raised only after the body returned, so a divergence recorded before it was
  * caught on the way, and is the one the uncaught body would report, such as a refused settled map
- * whose unclaimed leaves the skip then names. @internal
+ * whose unclaimed leaves the skip then names. A strict-replay stop before the fallback's live step
+ * names the same leaves, so it gives way in the same manner. @internal
  */
 export function acceptedReplayDivergence(
   escaped: unknown,
   recorded: AcceptedReplayDivergence | undefined,
 ): AcceptedReplayDivergence | undefined {
   const found = findAcceptedReplayDivergence(escaped);
-  return found instanceof ReplaySkippedError ? (recorded ?? found) : (found ?? recorded);
+  return found instanceof ReplaySkippedError || found instanceof ReplayDivergenceError
+    ? (recorded ?? found)
+    : (found ?? recorded);
 }
 
 /**
@@ -323,46 +326,56 @@ const refusals = new WeakSet<Error>();
 
 /**
  * The rejection for an accepted resume whose preflight met a changed completed or settled-failed
- * step, a non-mapper settled-map change, or skipped recorded work: an error of the same class and
- * fields, the probe's error as its cause, and a message saying the run was left unchanged. A skip's
- * or a settled-map change's message also names the fork that replaces the resume, as a changed
- * step's message already does. @internal
+ * step, a non-mapper settled-map change, skipped recorded work, or a strict-replay stop: an error of
+ * the same class and fields, the probe's error as its cause, and a message saying the run was left
+ * unchanged. The message also names the fork that replaces the resume, as a changed step's message
+ * already does, and for a strict-replay stop the resume without strict replay. @internal
  */
 export function acceptedReplayRefusal(
   change: AcceptedReplayDivergence,
   runId: string,
 ): AcceptedReplayDivergence {
   const refused = `${change.message} The accepted replay was refused before run ${runId} was changed.`;
+  const forkFlags = (id: string | undefined): string =>
+    `--fork-from RUN --reuse matching --invalidate ${id ?? '<STEP_ID>'}`;
   const error =
     change instanceof ReplaySkippedError
       ? new ReplaySkippedError(
-          `${refused} Fork a new run with --fork-from RUN --reuse matching --invalidate ${change.skipped[0] ?? '<STEP_ID>'}.`,
+          `${refused} Fork a new run with ${forkFlags(change.skipped[0])}.`,
           { kind: change.kind, skipped: change.skipped, healed: change.healed },
           { cause: change },
         )
       : change instanceof SettledMapChangedError
         ? new SettledMapChangedError(
-            `${refused} Fork a new run with --fork-from RUN --reuse matching --invalidate ${change.mapId}.`,
+            `${refused} Fork a new run with ${forkFlags(change.mapId)}.`,
             { mapId: change.mapId, components: change.components, legacy: change.legacy },
             { cause: change },
           )
-        : new StepIdentityChangedError(
-            refused,
-            { stepId: change.stepId, components: change.components, status: change.status },
-            { cause: change },
-          );
+        : change instanceof ReplayDivergenceError
+          ? new ReplayDivergenceError(
+              `${refused} It assumes that every unfinished step succeeds at once. Resume without strict replay to continue with a warning, or fork a new run with ${forkFlags(change.steps[0] ?? change.maps[0])}.`,
+              {
+                reason: change.reason,
+                stepId: change.stepId,
+                steps: change.steps,
+                maps: change.maps,
+              },
+              { cause: change },
+            )
+          : new StepIdentityChangedError(
+              refused,
+              { stepId: change.stepId, components: change.components, status: change.status },
+              { cause: change },
+            );
   refusals.add(error);
   return error;
 }
 
 /**
- * Whether `error` is the runner's own preflight refusal, thrown before the run was changed. A
- * {@link StepIdentityChangedError}, {@link ReplaySkippedError} or {@link SettledMapChangedError}
- * reached any other way, such as the cause of a saved failure after the preflight failed open, is
- * not. @internal
+ * Whether `error` is the runner's own preflight refusal, thrown before the run was changed. An
+ * {@link AcceptedReplayDivergence} reached any other way, such as the cause of a saved failure after
+ * the preflight failed open, is not. @internal
  */
-export function isAcceptedReplayRefusal(
-  error: unknown,
-): error is StepIdentityChangedError | ReplaySkippedError | SettledMapChangedError {
+export function isAcceptedReplayRefusal(error: unknown): error is AcceptedReplayDivergence {
   return error instanceof Error && refusals.has(error);
 }

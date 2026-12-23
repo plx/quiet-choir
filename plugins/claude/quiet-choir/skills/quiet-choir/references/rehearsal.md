@@ -558,12 +558,13 @@ requests are neither copied nor recovered. Fork sources remain read-only. `--acc
 only in its disposable copy; it never grants future native execution.
 
 `--dry-run --resume --accept-code-change` previews an accepted code change. When the replay reaches
-a completed or settled-failed step whose identity changed, or skips a completed step, settled map or
-child frame, it returns the same `run.incompatible` refusal as the real command, also when the body
-catches the error and falls back, with `error.details.divergent` and `error.details.next` spelled
-for the real state directory (see [durability](durability.md#choose-a-recovery-path)). The real
-command runs the same replay on its own before it changes anything, with every unfinished local
-step, file effect, poll observer and command stubbed and fixtures disabled.
+a completed or settled-failed step whose identity changed, skips a completed step, settled map or
+child frame, or is stopped by a `--strict-replay` it was given, it returns the same
+`run.incompatible` refusal as the real command, also when the body catches the error and falls back,
+with `error.details.divergent` and `error.details.next` spelled for the real state directory (see
+[durability](durability.md#choose-a-recovery-path)). The real command runs the same replay on its
+own before it changes anything, with every unfinished local step, file effect, poll observer and
+command stubbed and fixtures disabled.
 
 New records save `harness.kind`: `cli`, `fixture`, `dry-run`, `custom` for an unnamed embedded
 adapter, or `none` without an adapter. A different kind on resume or fork requires

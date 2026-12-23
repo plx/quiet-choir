@@ -621,10 +621,11 @@ only in its disposable copy; it never grants future native execution.
 
 `--dry-run --resume --accept-code-change` previews an accepted code change. When the replay reaches
 a completed or settled-failed step whose identity changed, meets a settled map whose items, keys,
-version or cwd changed (a `SettledMapChangedError`), or ends with a `ReplaySkippedError` because it
-skipped a completed step, settled map or child frame, it returns the same `run.incompatible` refusal
-as the real command, also when the body catches the error and falls back, with
-`error.details.divergent` and `error.details.next` spelled for the real state directory (see
+version or cwd changed (a `SettledMapChangedError`), is stopped by a `--strict-replay` it was given
+(a `ReplayDivergenceError`), or ends with a `ReplaySkippedError` because it skipped a completed
+step, settled map or child frame, it returns the same `run.incompatible` refusal as the real
+command, also when the body catches the error and falls back, with `error.details.divergent` and
+`error.details.next` spelled for the real state directory (see
 [ADR 0006](decisions/0006-code-change-recovery.md)). The real command, like any `runWorkflow`
 accepted resume, runs the same replay on its own before it changes anything, with every unfinished
 agent call, local step, file effect, poll observer and command synthesized and no fixtures. That

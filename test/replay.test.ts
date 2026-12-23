@@ -932,16 +932,23 @@ async function acceptedRejection(
 
 /**
  * The rejection is the preflight's bare refusal, and the record and lock are as they were. A
- * `kind` in `change` expects a skip ({@link ReplaySkippedError}), otherwise an identity change.
+ * `kind` in `change` expects a skip ({@link ReplaySkippedError}), a `reason` a strict-replay stop
+ * ({@link ReplayDivergenceError}), otherwise an identity change.
  */
 async function expectUnchanged(
   rejected: unknown,
   before: { readonly record: RunRecord; readonly files: Record<string, string> },
   change:
     | Pick<StepIdentityChangedError, 'stepId' | 'components' | 'status'>
-    | Pick<ReplaySkippedError, 'kind' | 'skipped' | 'healed'>,
+    | Pick<ReplaySkippedError, 'kind' | 'skipped' | 'healed'>
+    | Pick<ReplayDivergenceError, 'reason' | 'stepId' | 'steps' | 'maps'>,
 ): Promise<void> {
-  const type = 'kind' in change ? ReplaySkippedError : StepIdentityChangedError;
+  const type =
+    'kind' in change
+      ? ReplaySkippedError
+      : 'reason' in change
+        ? ReplayDivergenceError
+        : StepIdentityChangedError;
   expect(rejected).toBeInstanceOf(type);
   expect(rejected).not.toBeInstanceOf(WorkflowRunError);
   expect(rejected).toMatchObject(change);
@@ -998,6 +1005,13 @@ it('finds a non-mapper settled-map change nested in causes and fan-out members, 
   });
   expect(findAcceptedReplayDivergence(new AggregateError([changed, identity]))).toBe(changed);
   expect(findAcceptedReplayDivergence(new AggregateError([mapperOnly, identity]))).toBe(identity);
+  // A strict-replay stop is found the same way (#422).
+  const stop = new ReplayDivergenceError('stopped', {
+    reason: 'before-live',
+    stepId: 'late',
+    steps: ['early'],
+  });
+  expect(findAcceptedReplayDivergence(new WorkflowRunError(record, stop))).toBe(stop);
 });
 
 it('refuses an embedded accepted resume over an edited completed callback without changing a completed run', async () => {
@@ -1441,10 +1455,16 @@ it('records accepted-replay divergences only for observed hooks, first one wins,
   // A mapper-only change is admitted by the accepted resume, so it is never recorded.
   recordAcceptedReplayDivergence(first.options.rehearsal, mapperOnly);
   expect(first.divergence()).toBeUndefined();
+  const stopped = new ReplayDivergenceError('stopped', {
+    reason: 'healed',
+    stepId: 'primary',
+    steps: ['fallback'],
+  });
   for (const [error, other] of [
     [identity, skipped],
     [skipped, changed],
-    [changed, identity],
+    [changed, stopped],
+    [stopped, identity],
   ] as const) {
     const probe = preflightProbe(stateDir);
     recordAcceptedReplayDivergence(probe.options.rehearsal, error);
@@ -1463,12 +1483,14 @@ it('records accepted-replay divergences only for observed hooks, first one wins,
   recordAcceptedReplayDivergence(user, identity);
   recordAcceptedReplayDivergence(user, skipped);
   expect(observed()).toBe(identity);
-  // The escaped divergence wins, except a skip, which is raised only after the body returned.
+  // The escaped divergence wins, except a skip or a strict-replay stop, which can only follow it.
   expect(acceptedReplayDivergence(undefined, undefined)).toBeUndefined();
   expect(acceptedReplayDivergence(new Error('gap'), changed)).toBe(changed);
   expect(acceptedReplayDivergence(new Error('gap', { cause: identity }), changed)).toBe(identity);
   expect(acceptedReplayDivergence(skipped, changed)).toBe(changed);
   expect(acceptedReplayDivergence(skipped, undefined)).toBe(skipped);
+  expect(acceptedReplayDivergence(stopped, changed)).toBe(changed);
+  expect(acceptedReplayDivergence(stopped, undefined)).toBe(stopped);
 });
 
 it.each([
@@ -1886,6 +1908,150 @@ function divergence(error: unknown): ReplayDivergenceError | undefined {
     if (cause instanceof ReplayDivergenceError) return cause;
   return undefined;
 }
+
+it.each([false, true])(
+  'refuses an accepted strict resume that would start a live step before recorded work, without changing the run (body catches it: %s, #422)',
+  async (catches) => {
+    let edited = false;
+    const late = vi.fn(() => 'l');
+    const early = { input: null, schema: z.string(), run: () => 'e' };
+    const definition = workflow(async (ctx) => {
+      if (edited)
+        try {
+          await ctx.step('late', { input: null, schema: z.string(), run: late });
+        } catch (error) {
+          if (!catches) throw error;
+        }
+      const value = await ctx.step('early', early);
+      await ctx.map(
+        'reviews',
+        ['a'],
+        { concurrency: 1, onError: 'return', key: (id) => id },
+        (id) => Promise.resolve(id),
+      );
+      if (!edited) throw new Error('tail');
+      return value;
+    });
+    await expect(runWorkflow(definition, options())).rejects.toThrow('tail');
+    const before = { record: await readRun(options()), files: await runFiles('source') };
+    edited = true;
+    const rejected = await acceptedRejection(definition, { strictReplay: true });
+    await expectUnchanged(rejected, before, {
+      reason: 'before-live',
+      stepId: 'late',
+      steps: ['early'],
+      maps: ['reviews'],
+    });
+    expect((rejected as Error).message).toBe(
+      'Replay divergence before live step late: earlier terminal steps (early) and earlier committed settled maps (reviews) have not been visited. Order is a concurrency heuristic; restore the replay path or fork a new run. The accepted replay was refused before run source was changed. It assumes that every unfinished step succeeds at once. Resume without strict replay to continue with a warning, or fork a new run with --fork-from RUN --reuse matching --invalidate early.',
+    );
+    expect(late).not.toHaveBeenCalled();
+    // Without strict replay the same edit is accepted, with the warning only.
+    const accepted = await runWorkflow(definition, {
+      ...options(),
+      resume: true,
+      fingerprint: 'code-2',
+      acceptCodeChange: true,
+    });
+    expect(accepted).toMatchObject({ status: 'completed', output: 'e' });
+    expect(accepted.codeChanges).toHaveLength(1);
+    expect(accepted.replayWarnings?.[0]).toContain('Replay divergence before live step late');
+  },
+);
+
+it('refuses an accepted strict resume that would stop after a healed step, without running it again (#422)', async () => {
+  let broken = true;
+  let later = true;
+  const ran: string[] = [];
+  const local = (id: string) => ({
+    input: null,
+    schema: z.string(),
+    run: () => {
+      ran.push(id);
+      if (broken && id === 'primary') throw new Error('primary failed');
+      return id;
+    },
+  });
+  const definition = workflow(async (ctx) => {
+    await ctx.step('primary', local('primary')).catch(() => undefined);
+    const value = await ctx.step('fallback', local('fallback'));
+    if (broken) throw new Error('tail');
+    return later ? ctx.step('later', local('later')) : value;
+  });
+  await expect(runWorkflow(definition, options())).rejects.toThrow('tail');
+  const before = { record: await readRun(options()), files: await runFiles('source') };
+  broken = false;
+  ran.length = 0;
+  const rejected = await acceptedRejection(definition, { strictReplay: true });
+  await expectUnchanged(rejected, before, {
+    reason: 'healed',
+    stepId: 'primary',
+    steps: ['fallback'],
+    maps: [],
+  });
+  expect((rejected as Error).message).toContain('Healed step primary now succeeded');
+  expect(ran).toEqual([]);
+  // A body that starts no live step after the healed one never stops, so it is accepted.
+  later = false;
+  const accepted = await runWorkflow(definition, {
+    ...options(),
+    resume: true,
+    fingerprint: 'code-2',
+    acceptCodeChange: true,
+    strictReplay: true,
+  });
+  expect(accepted).toMatchObject({ status: 'completed', output: 'fallback' });
+  expect(accepted.codeChanges).toHaveLength(1);
+  expect(ran).toEqual(['primary']);
+});
+
+// A known limit (ADR 0006, #422): the copy synthesizes an unfinished step at once, so another lane
+// can still be replaying where a live run would have finished it.
+it('can refuse an accepted strict resume of concurrent lanes that a live strict resume completes', async () => {
+  let failing = true;
+  let started = deferred();
+  let replayed = deferred();
+  const definition = workflow(async (ctx) => {
+    const slow = async (): Promise<string> => {
+      await ctx.step('a1', {
+        input: null,
+        schema: z.string(),
+        run: async () => {
+          started.resolve();
+          await replayed.promise;
+          if (failing) throw new Error('a1 failed');
+          return 'a1';
+        },
+      });
+      return ctx.step('a2', { input: null, schema: z.string(), run: () => 'a2' });
+    };
+    const quick = async (): Promise<void> => {
+      // Plain async work outside any effect: it ends when the slow lane's step really runs.
+      const aborted = new Promise<void>((done) => {
+        ctx.signal.addEventListener('abort', () => {
+          done();
+        });
+      });
+      await Promise.race([started.promise, aborted]);
+      await ctx.step('b1', { input: null, schema: z.string(), run: () => 'b1' });
+      replayed.resolve();
+    };
+    return (await Promise.all([slow(), quick()]))[0];
+  });
+  await expect(runWorkflow(definition, options())).rejects.toThrow('a1 failed');
+  const before = { record: await readRun(options()), files: await runFiles('source') };
+  failing = false;
+  started = deferred();
+  replayed = deferred();
+  await expectUnchanged(await acceptedRejection(definition, { strictReplay: true }), before, {
+    reason: 'before-live',
+    stepId: 'a2',
+    steps: ['b1'],
+    maps: [],
+  });
+  const live = await runWorkflow(definition, { ...options(), resume: true, strictReplay: true });
+  expect(live).toMatchObject({ status: 'completed', output: 'a2', replayWarnings: [] });
+});
 
 /** Rewrite a saved run without launch stamps, as a checkpoint written before they existed. */
 async function stripStamps(runId: string): Promise<RunRecord> {

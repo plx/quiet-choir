@@ -46,6 +46,14 @@
   adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
   `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
   on to `defineWorkflow` must take `AnyRoster` instead.
+- Refuse an accepted resume that strict replay would stop before the run changes (#422; amends ADR
+  0006). `--strict-replay --accept-code-change` recorded the acceptance and then failed when a live
+  step came before unvisited recorded work, or after a healed step. It now returns
+  `run.incompatible` with nothing changed, as the other divergences do, and `next` offers the fork
+  and the same resume without `--strict-replay`. `runWorkflow` rejects with a bare
+  `ReplayDivergenceError`, which is now public. The check assumes that unfinished steps succeed at
+  once, so it can refuse a strict resume of concurrent branches that used to complete: drop
+  `--strict-replay` for it.
 - Refuse in the `--dry-run --resume --accept-code-change` preview what the real accepted resume
   refuses, also when the workflow body catches the refusal and falls back (#604; amends ADR 0006).
   The preview reported such a resume as admitted. It now returns the same `run.incompatible`

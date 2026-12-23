@@ -24,8 +24,9 @@ refuses an accepted resume that would meet a settled map changed beyond its mapp
 when the current input schema parses that value back unchanged, and is otherwise refused without
 creating a run ([ADR 0017](0017-schema-first-values.md)). Amended by #479: `workflow resume` takes
 `--grant`, so the grant entry and hint name `resume`. Amended by #480: a grant failure on a run that
-recorded nothing gets both. Amended by #604: the CLI's `--dry-run` preview of an accepted resume
-also refuses a divergence its body caught.
+recorded nothing gets both. Amended by #422: a strict accepted resume also refuses a stop of strict
+replay (`ReplayDivergenceError`). Amended by #604: the CLI's `--dry-run` preview of an accepted
+resume also refuses a divergence its body caught.
 
 ## Context
 
@@ -345,7 +346,7 @@ saved only through the migration that adopts the new source, is left untouched i
 An accepted edit can also leave the recorded path without changing a recorded identity: the body
 stops calling a completed step, a settled map or a child frame. The end-of-body checks caught that
 only after the accepted invocation had recorded the change, replaced the fingerprint and cleared the
-saved output, with a plain `Error` (child frames) or the internal `ReplayDivergenceError`, so a
+saved output, with a plain `Error` (child frames) or the then internal `ReplayDivergenceError`, so a
 completed run still ended `failed` with no output.
 
 Those checks now raise a public, branded `ReplaySkippedError` with `kind` (`steps`, `maps` or
@@ -375,8 +376,7 @@ The fail-open limits are unchanged and now cover more ground. The copy synthesiz
 effect, so a body that decides whether to call a completed step from an unfinished effect's output
 can skip it in the copy and be refused although a real run would revisit it; there is no override,
 and the fork in `details.next` is the escape. A copy that suspends or stops before the end of the
-body finds no skip. Strict replay's `before-live` and `healed` stops under
-`--strict-replay --accept-code-change` still fail open: the real run records the acceptance first.
+body finds no skip.
 
 ## Amendment: preflight past worktree effects and delivered answers (#217)
 
@@ -485,8 +485,8 @@ settled map's `SettledMapChangedError`. Each is recorded just before it is throw
 synchronous scope, so a refusal in one fan-out sibling is recorded even when another fails first.
 The recorder ignores any other hooks, keeps only the first divergence and ignores a mapper-only
 settled-map change, which the accepted resume admits (#146) and so is never a finding. The
-rehearsal-Git `ConfigurationError`, other replay refusals and strict replay's healed-divergence stop
-are not recorded.
+rehearsal-Git `ConfigurationError` and other replay refusals are not recorded; strict replay's stops
+are, since #422 (see below).
 
 After the nested run settles, whether it completed, suspended or failed, the preflight takes the
 escaped divergence first, found as before (first-found in the error chain, so every uncaught case,
@@ -512,6 +512,33 @@ resume does, with its rehearsal report. That recorder is internal: no option or 
 The other fail-open causes are unchanged: a synthesized value that fails validation before the first
 divergence, a question with no delivery, an unresolved external wait, a failure to copy the run, the
 frame-boundary refusal and duplicate map IDs.
+
+## Amendment: refuse strict-replay stops (#422)
+
+`--strict-replay --accept-code-change` recorded the acceptance and then failed on a strict-replay
+stop, because the preflight did not count `ReplayDivergenceError`. Both stops are now findings:
+`before-live` (a live step is about to start before recorded work with an earlier place was
+revisited) and `healed` (a step that had failed succeeds, and later recorded steps may depend on its
+failure). The preflight's copy already ran with the caller's `strictReplay`, so only what it reports
+changed. The class is public and branded like the other three, with `reason`, `stepId` (the live or
+the healed step), `steps` and `maps` (the recorded work involved). `runWorkflow` rejects with it
+bare, and the CLI maps it to `run.incompatible`: `details.divergent` has one
+`{stepId, skipped, before}` entry per unvisited ID, or one `{stepId, healed: true, dependents}`
+entry. `details.next` holds two commands, the fork and the same resume without `--strict-replay`,
+because an ordinary accepted resume only warns here and is preflighted itself. A healed step alone
+is not a finding: strict replay stops only when a later live effect starts. A stop recorded or
+escaped after another divergence gives way to it, as a skip does. An accepted resume without strict
+replay behaves as before.
+
+The copy assumes that every unfinished step succeeds, and at once. So it refuses two kinds of strict
+resume that a live run could finish:
+
+- A failed step counts as healed although its retry might have failed again.
+- When branches run concurrently, one branch can reach its next live step while another is still
+  replaying, because the unfinished step between them took no time. A live strict resume can pass
+  there.
+
+Dropping `--strict-replay` is the way through; the fork is the other.
 
 ## Amendment: run-budget recovery cause (#283)
 

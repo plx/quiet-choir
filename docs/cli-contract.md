@@ -647,17 +647,26 @@ version or cwd changed after an item completed (a `SettledMapChangedError`; a ma
 accepted), the refusal is the same except that `error.details.divergent` is
 `[{stepId, components, map: true}]` with the map ID as `stepId`, plus `legacy: true` and an empty
 `components` for a journal saved before per-component digests, and the fork command invalidates the
-map ID. The failure's top-level `next` has one entry with that argv, whose `why` says what diverged:
+map ID. With `--strict-replay`, a replay that strict replay would stop is refused too (a
+`ReplayDivergenceError`): `error.details.divergent` has one `{stepId, skipped, before}` entry per
+recorded step or settled map not yet revisited, where `before` is the live step about to start, or
+one `{stepId, healed: true, dependents}` entry for a step that had failed, and the fork command
+invalidates the first such ID or dependent. Only this refusal has a second argv in
+`error.details.next`: `resume RUN --state-dir DIR --accept-code-change`, the same resume without
+strict replay, which only warns. The copy assumes that every unfinished step succeeds at once, so a
+strict resume can be refused that a live one would finish, in particular when branches run
+concurrently. The failure's top-level `next` has one entry per argv, whose `why` says what diverged:
 the changed step with its components and status (completed or settled-failed), the changed map with
-its components, or the kind of skipped record with the first skipped ID and the count of the others.
-`execute --dry-run --resume --accept-code-change` returns the same code, message and details, with
-an empty `next`. A missing run includes `details.runId` (the run that was not found, which is a
-`--fork-from` source when that is what is missing), `details.stateDir`, sorted `details.available`
-(at most 20 IDs), `details.count`, and `details.candidates`: at most 10 other runs containers that
-hold the ID, as `{stateDir, cwd}` sorted by `stateDir`, or an empty array. The search covers every
-registered XDG project root and its legacy `.quiet-choir/runs`, plus the default and legacy roots of
-the current directory and its ancestors; it never lists the root already searched, and an unreadable
-candidate is skipped rather than changing the code. The message then ends with
+its components, the kind of skipped record with the first skipped ID and the count of the others, or
+the step at which strict replay stops. `execute --dry-run --resume --accept-code-change` returns the
+same code, message and details, with an empty `next`. A missing run includes `details.runId` (the
+run that was not found, which is a `--fork-from` source when that is what is missing),
+`details.stateDir`, sorted `details.available` (at most 20 IDs), `details.count`, and
+`details.candidates`: at most 10 other runs containers that hold the ID, as `{stateDir, cwd}` sorted
+by `stateDir`, or an empty array. The search covers every registered XDG project root and its legacy
+`.quiet-choir/runs`, plus the default and legacy roots of the current directory and its ancestors;
+it never lists the root already searched, and an unreadable candidate is skipped rather than
+changing the code. The message then ends with
 `Found in DIR (project CWD); rerun with --state-dir DIR.` Resolution itself is unchanged: explicit
 `--state-dir` and `QUIET_CHOIR_STATE_DIR` win, and the default root still hashes the exact working
 directory. A resume whose stored entrypoint no longer exists (a moved checkout or deleted file) is
@@ -933,6 +942,7 @@ placeholders. Text inspect and human failure messages print each entry as
 | `run.incompatible`, code or schema change only        | `resume … --accept-code-change` (unless the run completed), then a fork                                                   |
 | `run.incompatible`, other run-level changes           | a fork from the stored entrypoint; none when the workflow name changed or for a legacy checkpoint                         |
 | `run.incompatible`, divergent, skipped or map path    | the fork command from `error.details.next`; its `why` names what diverged                                                 |
+| `run.incompatible`, stop of `--strict-replay`         | that fork command, then `resume RUN --state-dir DIR --accept-code-change` without strict replay                           |
 | `run.incompatible`, different requested FILE          | `resume` with the stored entrypoint, then a fork from the requested FILE                                                  |
 | `run.incompatible`, `entrypoint_missing`              | `execute <ENTRYPOINT> --fork-from RUN --run-id <NEW_RUN_ID> --state-dir DIR`                                              |
 | `run.incompatible`, `record_schema`                   | none: upgrade quiet-choir                                                                                                 |

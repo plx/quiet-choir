@@ -1298,11 +1298,12 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       };
     } catch (thrown: unknown) {
       // An accepted resume reports a changed completed step, a settled map changed beyond its
-      // mapper (#303), or a skipped completed step, settled map or child frame, as run.incompatible,
-      // with the real state directory and entrypoint: from a dry run, whether the divergence escaped
-      // its body or was caught (#604), or from runWorkflow's own preflight refusal. Only that marked
-      // refusal left the run unchanged; a real run that failed on the divergence after its
-      // preflight found nothing stays workflow.failed.
+      // mapper (#303), a skipped completed step, settled map or child frame, or a stop of the strict
+      // replay it asked for (#422) as run.incompatible, with the real state directory and
+      // entrypoint: from a dry run, whether the divergence escaped its body or was caught (#604), or
+      // from runWorkflow's own preflight refusal. Only that marked refusal left the run unchanged; a
+      // real run that failed on the divergence after its preflight found nothing stays
+      // workflow.failed.
       const divergence =
         plan.kind === 'workflow.execute' && plan.resume && plan.acceptCodeChange
           ? plan.dryRun
@@ -1392,7 +1393,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           stepId: error instanceof WorkflowRunError ? error.stepId : null,
           // The typed divergence is known only here. An interrupt outranks the refusal's code, and
           // then the saved run decides the entries.
-          ...(refusal?.error.code === code ? { next: [refusal.next] } : {}),
+          ...(refusal?.error.code === code ? { next: refusal.next } : {}),
           details:
             code === 'workflow.failed' && error instanceof WorkflowRunError
               ? failureKind(rootCauseErrorKind(error.run))

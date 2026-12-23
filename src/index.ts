@@ -250,6 +250,7 @@ export {
   StepIdentityChangedError,
   ReplaySkippedError,
   SettledMapChangedError,
+  ReplayDivergenceError,
   isValidRunId,
 } from './workflow/runtime/run-errors.js';
 export type { CliErrorCode } from './workflow/runtime/run-errors.js';

@@ -124,7 +124,6 @@ import {
   preflightProbe,
   preflightRunOptions,
   recordAcceptedReplayDivergence,
-  type AcceptedReplayDivergence,
 } from './accepted-replay-preflight.js';
 import {
   isValidRunId,
@@ -135,6 +134,7 @@ import {
   RunRefusedError,
   StepIdentityChangedError,
   WorkflowRunError,
+  type AcceptedReplayDivergence,
 } from './run-errors.js';
 import { missingRunError, unreadableRunError } from './read-required-run.js';
 import type { ProcessSupervisor } from '../../processes/supervisor.js';
@@ -673,14 +673,19 @@ export interface RunOptions extends WorkflowCodeOptions {
    * version or cwd changed (or whose journal predates per-component fingerprints) after an item
    * completed, with a bare {@link SettledMapChangedError}; if it finishes without revisiting a
    * completed step, settled map or completed or settled child frame, with a bare
-   * {@link ReplaySkippedError}. Either way the run is left unchanged. The refusal holds even when
+   * {@link ReplaySkippedError}; and if {@link RunOptions.strictReplay} would stop it, with a bare
+   * {@link ReplayDivergenceError}. Either way the run is left unchanged. The refusal holds even when
    * the body catches the error, or a settled boundary (an `onError: 'return'` child or map item)
    * absorbs it, and falls back: the copy records each divergence where it is thrown. A mapper-only
    * map change is accepted. Top-level code outside effects therefore runs one extra
    * time.
    */
   readonly acceptCodeChange?: boolean;
-  /** Fail before a live effect when earlier terminal steps have not been visited. */
+  /**
+   * Fail before a live effect when earlier terminal steps have not been visited, or after a step
+   * that had failed now succeeds although later recorded steps may depend on its failure, with a
+   * {@link ReplayDivergenceError}. Without it both are only `replay.divergence` warnings.
+   */
   readonly strictReplay?: boolean;
   /** Sticky rules appended to saved overrides; later matching values win. */
   readonly policy?: readonly PolicyOverride[];
@@ -1163,8 +1168,9 @@ export async function runWorkflow<
         existing.engine.zod !== engine.zod ||
         existing.engine.tsx !== engine.tsx);
     // #215: every gate above has passed and nothing has touched `existing` yet. An accepted replay
-    // that would meet a changed completed step, a settled map changed beyond its mapper (#303), or
-    // skip a completed step, settled map or child frame (#216), is found on a disposable copy of
+    // that would meet a changed completed step, a settled map changed beyond its mapper (#303), skip
+    // a completed step, settled map or child frame (#216), or be stopped by the strict replay this
+    // resume asks for (#422), is found on a disposable copy of
     // the record read under this lock, and refused before the acceptance is recorded, even when the
     // copy's body catches it (#502). The probe's own nested run carries rehearsal hooks, as does a
     // dry run, which is already a disposable copy.
@@ -1797,7 +1803,7 @@ export async function runWorkflow<
       attributeFrame(step);
       if (strictHealedDivergence) {
         controller.abort(strictHealedDivergence);
-        throw strictHealedDivergence;
+        throw divergence(strictHealedDivergence);
       }
       if (!divergenceReported) {
         const skipped = previousTerminal
@@ -1817,7 +1823,14 @@ export async function runWorkflow<
           const warning = `Replay divergence before live step ${id}: ${unvisited} have not been visited. Order is a concurrency heuristic; restore the replay path or fork a new run.`;
           replayWarnings.push(warning);
           const failure = options.strictReplay
-            ? new ReplayDivergenceError('before-live', warning)
+            ? divergence(
+                new ReplayDivergenceError(warning, {
+                  reason: 'before-live',
+                  stepId: id,
+                  steps: skipped,
+                  maps: skippedMaps,
+                }),
+              )
             : undefined;
           if (failure) controller.abort(failure);
           await save();
@@ -2047,7 +2060,7 @@ export async function runWorkflow<
         // decideReplay refuses this way only while a divergence is recorded.
         if (strictHealedDivergence) {
           controller.abort(strictHealedDivergence);
-          throw strictHealedDivergence;
+          throw divergence(strictHealedDivergence);
         }
       }
       if (outcome.kind === 'replay' && prior) {
@@ -2616,8 +2629,13 @@ export async function runWorkflow<
                 healed.add(id);
                 const warning = `Healed step ${id} now succeeded; later recorded steps (${later.join(', ')}) may depend on its earlier failure. Use onError: return for durable fallback decisions.`;
                 replayWarnings.push(warning);
+                // Not recorded as a divergence yet: a body that starts no later live effect goes on.
                 if (options.strictReplay)
-                  strictHealedDivergence = new ReplayDivergenceError('healed', warning);
+                  strictHealedDivergence = new ReplayDivergenceError(warning, {
+                    reason: 'healed',
+                    stepId: id,
+                    steps: later,
+                  });
                 await save();
                 emit('replay.divergence', id, step, {
                   message: warning,

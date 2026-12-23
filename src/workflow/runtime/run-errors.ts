@@ -405,10 +405,25 @@ export function isMapperOnlyChange(error: SettledMapChangedError): boolean {
 }
 
 /**
- * Strict replay left the recorded path: it stopped before a live step (`before-live`) or after a
- * healed step (`healed`). A body that finishes without revisiting recorded work raises
- * {@link ReplaySkippedError} instead. The runner reads the class to choose a recovery hint instead
- * of parsing the message. @internal
+ * Strict replay (`strictReplay`, the CLI's `--strict-replay`) stopped a resumed body where an
+ * ordinary resume only warns: before a live step while recorded work with an earlier place had not
+ * been revisited (`before-live`), or, once a step that had failed succeeded, before the next live
+ * step, because later recorded steps may depend on the failure (`healed`). Order is a heuristic
+ * when branches run concurrently. A body that finishes without revisiting recorded work raises
+ * {@link ReplaySkippedError} instead.
+ *
+ * An accepted resume (`acceptCodeChange` with `strictReplay`) detects this on a disposable copy
+ * first and rejects with this error itself, before the run is changed; the CLI's
+ * `--accept-code-change` reports that as `run.incompatible`. The copy assumes that every unfinished
+ * effect succeeds at once, so it can stop where a live run would not: resume without strict replay,
+ * or fork. A plain resume, or an accepted one whose preflight could not reach the stop, fails the
+ * run and reports this error as the cause of {@link WorkflowRunError}.
+ *
+ * @example
+ * ```ts
+ * for (let error: unknown = failure; error instanceof Error; error = error.cause)
+ *   if (error instanceof ReplayDivergenceError) console.log(error.reason, error.stepId, error.steps);
+ * ```
  */
 export class ReplayDivergenceError extends Error {
   static {
@@ -420,16 +435,40 @@ export class ReplayDivergenceError extends Error {
     return isBranded(this, value);
   }
 
-  /** Keep the divergence text exactly as the replay warning or skip check words it. */
+  /** Where strict replay stopped. */
+  public readonly reason: 'before-live' | 'healed';
+  /** The live step that was about to start (`before-live`), or the healed step (`healed`). */
+  public readonly stepId: string;
+  /**
+   * The recorded steps involved: completed or settled-failed ones not yet revisited
+   * (`before-live`), or later ones that may depend on the healed step's failure (`healed`).
+   */
+  public readonly steps: readonly string[];
+  /** Settled maps not yet revisited; always empty for a `healed` stop. */
+  public readonly maps: readonly string[];
+
   public constructor(
-    /** Where replay left the recorded path. */
-    public readonly reason: 'before-live' | 'healed',
     message: string,
+    details: {
+      readonly reason: 'before-live' | 'healed';
+      readonly stepId: string;
+      readonly steps: readonly string[];
+      readonly maps?: readonly string[];
+    },
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = 'ReplayDivergenceError';
+    this.reason = details.reason;
+    this.stepId = details.stepId;
+    this.steps = Object.freeze([...details.steps]);
+    this.maps = Object.freeze([...(details.maps ?? [])]);
   }
 }
+
+/** A divergence an accepted resume refuses before it changes the run. @internal */
+export type AcceptedReplayDivergence =
+  StepIdentityChangedError | ReplaySkippedError | SettledMapChangedError | ReplayDivergenceError;
 
 /**
  * The first {@link StepIdentityChangedError} in an error's causes, aggregate members (including
@@ -456,18 +495,21 @@ export function findStepIdentityChange(
 }
 
 /**
- * The first {@link StepIdentityChangedError}, {@link ReplaySkippedError} or non-mapper
- * {@link SettledMapChangedError} in an error's causes, aggregate members and `WorkflowRunError`
- * cause: the divergences an accepted resume refuses before it changes the run. A mapper-only
- * settled-map change is skipped, because the accepted resume admits it. @internal
+ * The first {@link AcceptedReplayDivergence} in an error's causes, aggregate members and
+ * `WorkflowRunError` cause. A mapper-only settled-map change is skipped, because the accepted resume
+ * admits it. @internal
  */
 export function findAcceptedReplayDivergence(
   error: unknown,
   seen = new Set<unknown>(),
-): StepIdentityChangedError | ReplaySkippedError | SettledMapChangedError | undefined {
+): AcceptedReplayDivergence | undefined {
   if (!(error instanceof Error) || seen.has(error)) return undefined;
   seen.add(error);
-  if (error instanceof StepIdentityChangedError || error instanceof ReplaySkippedError)
+  if (
+    error instanceof StepIdentityChangedError ||
+    error instanceof ReplaySkippedError ||
+    error instanceof ReplayDivergenceError
+  )
     return error;
   if (error instanceof SettledMapChangedError && !isMapperOnlyChange(error)) return error;
   const nested: unknown[] = [
