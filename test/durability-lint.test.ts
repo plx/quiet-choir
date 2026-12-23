@@ -102,6 +102,10 @@ describe('durability lint', () => {
     expect(message(44)).toContain("Literal ID 'looped' is inside a loop of its ID namespace");
   });
 
+  it('checks let and var views and agents only while nothing writes them again', () => {
+    expect(found('qc005-let-views')).toEqual(['QC005@16', 'QC005@18', 'QC005@21']);
+  });
+
   it('flags discarded effect, scope and phase promises, also through then chains', () => {
     // Statement, void + then, statement + catch, scope, phase with a body; awaited, kept,
     // Promise.all-ed and body-less phase calls are clean.

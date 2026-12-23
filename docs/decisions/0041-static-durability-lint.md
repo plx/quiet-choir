@@ -1,7 +1,8 @@
 # 0041: Static durability lint at load time
 
 - Status: accepted; amended by #339 (QC006 retired), #326 (identifier-bound zones and same-file
-  helpers), #327 (literal prefixes and within receivers) and #612 (agent receivers)
+  helpers), #327 (literal prefixes and within receivers), #612 (agent receivers) and #532 (`let` and
+  `var`)
 - Issue: #154
 
 ## Context
@@ -108,8 +109,8 @@ The analysis is lexical and per function, with the same-file zone resolution of 
 [#326 amendment](#amendment-identifier-bound-zones-and-same-file-helpers-326): it does not track
 helpers across modules, and a nondeterministic read in a helper is still judged where the helper is
 written. Since the [#327 amendment](#amendment-literal-prefixes-and-within-receivers-327) it checks
-IDs on `const` within views and literal prefixes in loops, but not views passed to helpers or stored
-in `let`, `var` or destructuring, and it does not cover `fs/promises` or `child_process` reads.
+IDs on within views held in a variable and literal prefixes in loops, but not views passed to
+helpers or stored by destructuring, and it does not cover `fs/promises` or `child_process` reads.
 Runtime guards (duplicate IDs, nested effects, tracked-operation draining) remain the backstop.
 Unused suppressions are not reported.
 
@@ -211,13 +212,13 @@ time with `Duplicate step ID`. The lint now names namespaces the way the runtime
   per inner effect, keeps one suppression line and points at the fix. The in-loop message now reads
   "inside a loop of its ID namespace", since the receiver need not be the root context.
 
-Limits: views are tracked only through `const` declarations initialized directly from a `within`
-call, registered at their first visit outside a callback zone; `let`, `var`, destructuring,
-parameters, reassignment, views passed to a helper and views used inside a nested function with its
-own `WorkflowContext` parameter stay unknown and silent. A non-literal prefix is never compared with
-its siblings, even when it is loop-invariant. #330 fixed the early-return exclusivity: a `return` or
-`throw` counts only within one function, so sibling literal scopes whose first callback returns
-early now report their shared inner ID.
+Limits: views are tracked only through `const` declarations (and since #532 a `let` or `var` that is
+never written again) initialized directly from a `within` call, registered at their first visit
+outside a callback zone; destructuring, parameters, reassignment, views passed to a helper and views
+used inside a nested function with its own `WorkflowContext` parameter stay unknown and silent. A
+non-literal prefix is never compared with its siblings, even when it is loop-invariant. #330 fixed
+the early-return exclusivity: a `return` or `throw` counts only within one function, so sibling
+literal scopes whose first callback returns early now report their shared inner ID.
 
 ## Amendment: agent receivers (#612)
 
@@ -238,5 +239,20 @@ lint at all.
   an inline `Y.within('a')`, the agent keeps the path that `within` call opened, under the same
   conditions as a `const` view.
 
-Limits: agents and rosters in `let` or `var`, destructured (`const { Reviewer } = ctx.roster`),
-stored in an object or array, received as a parameter or passed to a helper stay unknown and silent.
+Limits: agents and rosters destructured (`const { Reviewer } = ctx.roster`), stored in an object or
+array, received as a parameter or passed to a helper stay unknown and silent.
+
+## Amendment: `let` and `var` (#532)
+
+A within view, agent or roster in a `let` or `var` is now resolved like one in a `const`, as long as
+the variable provably keeps its first value: the declaration has the initializer, the variable is
+declared once, and no reference in the file is the target of an assignment (plain, compound, logical
+or destructuring) or of a `for`-`in` or `for`-`of` loop. A variable declared without an initializer
+and assigned later stays unknown, as does any that is written again.
+
+The ticket also proposed following a view into a same-file helper or a nested function with its own
+`WorkflowContext` parameter. That is declined. A helper called as `helper(a, true)` and
+`helper(a, false)`, which picks one of two literal IDs by its argument, is correct, but a walk of
+its body per call would report both IDs as reused, and a false positive fails `workflow validate`.
+The runtime still refuses a real duplicate there, and `workflow execute --dry-run --stub-steps '**'`
+finds one on the path it takes, without running a local step.

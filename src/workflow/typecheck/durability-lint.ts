@@ -12,7 +12,7 @@ import type { DurabilityFinding, DurabilityRule } from './model.js';
  *
  * QC005 keys literal effect IDs by ID namespace the way the runtime composes names (#327): a tree of
  * literal prefix paths ('', 'a/', 'a/b/') that `ctx.scope('a', ...)` and `ctx.within('a')` both
- * extend, so effects on a `const` within view are checked too. An agent uses the namespace of the
+ * extend, so effects on a within view in a variable are checked too. An agent uses the namespace of the
  * context it was read or bound from, as it does at run time. A non-literal prefix starts a fresh
  * tree that is never compared with anything outside it. A literal prefix created deeper in a loop
  * than its receiver is reported at the prefix when a literal-ID effect runs under it.
@@ -183,6 +183,37 @@ function terminates(statement: ts.Statement, loopExits = false): boolean {
   return false;
 }
 
+/**
+ * Whether an identifier is the target of an assignment, directly or inside a destructuring pattern,
+ * or of a `for`-`in` or `for`-`of` loop. `++` and `--` do not type-check on a context or an agent.
+ */
+function isWriteTarget(identifier: ts.Identifier): boolean {
+  let node: ts.Node = identifier;
+  for (;;) {
+    node = outermostWrapper(node);
+    const { parent } = node;
+    if (ts.isBinaryExpression(parent)) {
+      const operator = parent.operatorToken.kind;
+      return (
+        parent.left === node &&
+        operator >= ts.SyntaxKind.FirstAssignment &&
+        operator <= ts.SyntaxKind.LastAssignment
+      );
+    }
+    if (ts.isForInStatement(parent) || ts.isForOfStatement(parent))
+      return parent.initializer === node;
+    const pattern =
+      ts.isArrayLiteralExpression(parent) ||
+      ts.isObjectLiteralExpression(parent) ||
+      ts.isSpreadElement(parent) ||
+      ts.isSpreadAssignment(parent) ||
+      (ts.isPropertyAssignment(parent) && parent.initializer === node) ||
+      (ts.isShorthandPropertyAssignment(parent) && parent.name === node);
+    if (!pattern) return false;
+    node = parent;
+  }
+}
+
 /** The direct child of `ancestor` on the path from `node`. */
 function childOn(node: ts.Node, ancestor: ts.Node): ts.Node {
   let current = node;
@@ -287,7 +318,7 @@ interface Space {
 interface Receiver {
   readonly space: Space;
   /**
-   * The `const` within views bound in the frame its calls run under, ending with the view that owns
+   * The registered within views bound in the frame its calls run under, ending with the view that owns
    * that frame; empty for a root receiver. An inline `X.within(...)` carries X's chain, since its
    * fresh runtime token matches no view.
    */
@@ -299,7 +330,7 @@ interface Entry {
   readonly fn: ts.FunctionLikeDeclaration;
 }
 
-/** A `const` bound to a `within(...)` result: its fixed space outside its own callbacks. */
+/** A variable that holds a `within(...)` result: its fixed space outside its own callbacks. */
 interface View {
   readonly space: Space;
   readonly chain: readonly ts.Symbol[];
@@ -429,9 +460,9 @@ class DurabilityLinter {
   readonly #calls = new Map<ts.Node, CallInfo | undefined>();
   readonly #durable = new Map<ts.Node, boolean>();
   readonly #namespaces: Namespace[] = [];
-  /** Per file: `const` within views, registered at their first visit outside a zone. */
+  /** Per file: within views in variables, registered at their first visit outside a zone. */
   readonly #views = new Map<ts.Symbol, View>();
-  /** Per file: `const` agents and rosters, registered like the views. */
+  /** Per file: agents and rosters in variables, registered like the views. */
   readonly #agents = new Map<ts.Symbol, AgentSource>();
   readonly #findings: RawFinding[] = [];
   /** Per file: zone properties bound to a same-file function, keyed by the property node. */
@@ -891,7 +922,7 @@ class DurabilityLinter {
   }
 
   /**
-   * Resolve a context expression to its space: a root parameter, a registered `const` within view
+   * Resolve a context expression to its space: a root parameter, a registered within view
    * of the same workflow function visit, or an inline `X.within(prefix)`. Anything else is unknown.
    */
   #space(expression: ts.Expression, state: State): Receiver | undefined {
@@ -945,7 +976,7 @@ class DurabilityLinter {
 
   /**
    * Resolve an agent or roster expression to its source: `X.claude`, `X.codex`, `X.agent(name)`,
-   * `X.roster`, an entry of a roster, `A.bind(...)` on another agent, or a registered `const`.
+   * `X.roster`, an entry of a roster, `A.bind(...)` on another agent, or a registered variable.
    */
   #agentSource(expression: ts.Expression, state: State): AgentSource | undefined {
     const node = skipParentheses(expression);
@@ -984,9 +1015,9 @@ class DurabilityLinter {
   }
 
   /**
-   * Register `const name = <within call>` as a view, or `const name = <agent>` as an agent. Only
-   * the first visit outside a zone counts, because zone walks revisit bodies; `let`, `var`,
-   * destructuring and parameters stay unknown.
+   * Register `name = <within call>` as a view, or `name = <agent>` as an agent, for a `const` or for
+   * a `let` or `var` that keeps its initial value. Only the first visit outside a zone counts,
+   * because zone walks revisit bodies; destructuring and parameters stay unknown.
    */
   #registerBinding(declaration: ts.VariableDeclaration, state: State): void {
     if (
@@ -994,18 +1025,18 @@ class DurabilityLinter {
       !ts.isIdentifier(declaration.name) ||
       !declaration.initializer ||
       !ts.isVariableDeclarationList(declaration.parent) ||
-      (declaration.parent.flags & ts.NodeFlags.Const) === 0 ||
       (declaration.parent.flags & ts.NodeFlags.Using) !== 0
     )
       return;
     const symbol = this.#symbolAt(declaration.name);
     if (!symbol || this.#views.has(symbol) || this.#agents.has(symbol)) return;
+    const constant = (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
     const initializer = skipParentheses(declaration.initializer);
     if (ts.isCallExpression(initializer) && this.#contextMember(initializer, 'within')) {
       const resolved = state.frameUnknown ? undefined : this.#space(initializer, state);
       // The chain is the frame the within call runs under plus the view itself, as
       // `NameScopes.bind` appends a token to the current bindings.
-      if (resolved)
+      if (resolved && (constant || this.#keepsValue(declaration.name, symbol)))
         this.#views.set(symbol, {
           space: resolved.space,
           chain: [...enterFrame(state, resolved).active, symbol],
@@ -1014,7 +1045,20 @@ class DurabilityLinter {
       return;
     }
     const source = this.#agentSource(initializer, state);
-    if (source) this.#agents.set(symbol, source);
+    if (source && (constant || this.#keepsValue(declaration.name, symbol)))
+      this.#agents.set(symbol, source);
+  }
+
+  /** Whether a `let` or `var` is declared once and no reference in the file writes it. */
+  #keepsValue(name: ts.Identifier, symbol: ts.Symbol): boolean {
+    if (symbol.declarations?.length !== 1) return false;
+    const written = (node: ts.Node): boolean =>
+      (ts.isIdentifier(node) &&
+        node.text === name.text &&
+        isWriteTarget(node) &&
+        this.#refersTo(node, symbol)) ||
+      ts.forEachChild(node, (child) => written(child) || undefined) === true;
+    return !written(name.getSourceFile());
   }
 
   /** Record a literal-ID effect in its space's namespace. */
