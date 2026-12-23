@@ -11,6 +11,8 @@ import {
   type Agent,
   type AgentResult,
   type DeepReadonlyOption,
+  type JsonInput,
+  type JsonValue,
   type RegisteredAgentClient,
   type RosterAgentOf,
   type RosterAgents,
@@ -468,4 +470,35 @@ it('refuses decider entries that set harness or agent keys', () => {
     () => defineRoster({ Triage: { decider: 'jev', model: 1 } }),
   ];
   for (const define of refused) expect(define).toThrow(/Roster entry (Both|Triage)/u);
+});
+
+it('types the free-form JSON controls of an entry without walking JsonValue (#710)', () => {
+  const hoisted: Readonly<Record<string, JsonValue>> = { tracker: { command: 'x' } };
+  const roster = defineRoster({
+    Inline: {
+      harness: 'claude',
+      isolation: 'inherit',
+      mcpServers: { tracker: { command: 'x', args: ['--stdio'], env: { TOKEN: 't' } } },
+      settings: { permissions: { deny: ['Read(.env)'] } },
+      agents: { reviewer: { description: 'Reviews', prompt: 'Review.', tools: ['Read'] } },
+    },
+    Hoisted: { harness: 'claude', isolation: 'inherit', mcpServers: hoisted, settings: hoisted },
+    Configured: {
+      harness: 'codex',
+      isolation: 'inherit',
+      config: { 'model_providers.x.base_url': 'http://localhost' },
+    },
+  });
+  expectTypeOf<DeepReadonlyOption<JsonValue | undefined>>().toEqualTypeOf<JsonInput | undefined>();
+  expectTypeOf<DeepReadonlyOption<unknown>>().toEqualTypeOf<unknown>();
+  // Never called: each of these would also fail validation at runtime.
+  const rejected = () => {
+    // @ts-expect-error -- an unknown key is still refused next to a free-form control.
+    defineRoster({ P: { harness: 'claude', mcpServers: hoisted, unknown: 1 } });
+    // @ts-expect-error -- another harness's control is still refused next to a free-form control.
+    defineRoster({ P: { harness: 'claude', settings: hoisted, sandbox: 'read-only' } });
+    // @ts-expect-error -- a setting must be JSON.
+    defineRoster({ P: { harness: 'claude', settings: { hook: () => 1 } } });
+  };
+  expect([roster, rejected]).toHaveLength(2);
 });

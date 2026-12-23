@@ -51,6 +51,7 @@ import type {
 import { profileOverrideSchema, grantsSchema, capabilityManifestSchema } from './profiles.js';
 import type { CapabilityManifest, ProfileOverride } from './profiles-model.js';
 import { jsonValue } from './json.js';
+import { dropZodOnlyFormat } from './schema.js';
 import { RunRefusedError } from './run-errors.js';
 import {
   errorKindSchema,
@@ -1501,7 +1502,13 @@ export function recordSchemaJson(schema: z.ZodType): JsonValue {
     sortRequired(
       jsonValue(
         JSON.parse(
-          JSON.stringify(z.toJSONSchema(schema, { target: 'draft-7', unrepresentable: 'any' })),
+          JSON.stringify(
+            z.toJSONSchema(schema, {
+              target: 'draft-7',
+              unrepresentable: 'any',
+              override: dropZodOnlyFormat,
+            }),
+          ),
         ),
       ),
     ),

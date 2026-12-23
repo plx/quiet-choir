@@ -412,13 +412,13 @@ describe('hashing', () => {
       [1n, '$: bigint is not a JSON value'],
     ];
     for (const [value, message] of cases) {
-      expect(() => data.canonicalJson(value as JsonValue)).toThrow(
+      expect(() => data.canonicalJson(value)).toThrow(
         new TypeError(`Value is not canonical JSON at ${message}.`),
       );
     }
     const cycle: Record<string, unknown> = {};
     cycle['self'] = cycle;
-    expect(() => data.digest(cycle as JsonValue)).toThrow('the value contains a cycle');
+    expect(() => data.digest(cycle)).toThrow('the value contains a cycle');
     const shared = { x: 1 };
     expect(data.canonicalJson({ a: shared, b: shared })).toBe('{"a":{"x":1},"b":{"x":1}}');
   });

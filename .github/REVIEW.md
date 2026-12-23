@@ -25,6 +25,9 @@
 - Raising a job's `timeout-minutes` adds or updates its `# measured:` comment with the new evidence,
   as the test, smoke, coverage and package jobs do. A raise without a measurement, or a comment
   whose numbers the change made stale, is a finding.
+- `merge-dependabot.yml` runs main's own script and never a pull request's code. A change that
+  checks out a pull request there, merges without the head SHA whose checks were read, or drops a
+  name from the script's required checks is Important.
 - `dependabot.yml` keeps the pin policy in `CONTRIBUTING.md`: `@types/node` major and minor updates
   ignored, `vitest` and `@vitest/*` grouped together and listed before the broader groups (the first
   matching group wins).

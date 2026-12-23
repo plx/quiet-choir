@@ -9,10 +9,19 @@ updates:
       time: '09:00'
       timezone: America/Chicago
     open-pull-requests-limit: 10
-    # @types/node tracks the engines.node floor's major.minor; see CONTRIBUTING.md.
+    # Let a new release settle before it is proposed, since a passing update merges by itself
+    # (merge-dependabot.yml). Security updates ignore the cooldown.
+    cooldown:
+      default-days: 3
+    # @types/node tracks the engines.node floor's major.minor, and the two TypeScript aliases stay
+    # on their major; see CONTRIBUTING.md.
     ignore:
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@typescript/*'
+        update-types: ['version-update:semver-major']
     groups:
       # First matching group wins: vitest and @vitest/* must move together (exact peer pin).
       vitest:
@@ -23,6 +32,12 @@ updates:
       development-minor-patch:
         dependency-type: development
         update-types: [minor, patch]
+      # Security updates otherwise open one pull request each, and they conflict in the lockfile.
+      # The exact peer pin makes a lone vitest update fail, so the weekly vitest group carries it.
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+        exclude-patterns: ['vitest', '@vitest/*']
 
   - package-ecosystem: github-actions
     directory: /
@@ -31,6 +46,8 @@ updates:
       day: monday
       time: '09:00'
       timezone: America/Chicago
+    cooldown:
+      default-days: 3
     groups:
       github-actions:
         patterns: ['*']

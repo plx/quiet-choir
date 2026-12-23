@@ -184,13 +184,11 @@ writeFileSync('roster-body-started','yes');return (await ctx.roster.${entry}.tex
     for (const marker of markers) assert.ok(!text.includes(marker), `${label} leaked ${marker}`);
   };
   const secretFile = join(fixture, 'secret.ts');
-  // defineRoster's option types recurse through these JSON controls (TS2589), so the entries hide
-  // the free-form keys from their static types, as capability-manifest.test.ts does.
   const secretSource = (tail) => `import {defineRoster,defineWorkflow,z} from 'quiet-choir';
 const Vault={harness:'claude',isolation:'inherit',env:{set:{PRIVATE:'marker-env-value'}},settings:{theme:'marker-settings-theme'},
 mcpServers:{tracker:{command:'marker-mcp-command',env:{TOKEN:'marker-mcp-token'}}},agents:{reviewer:{description:'Reviews',prompt:'marker-agent-prompt'}},
-appendSystemPrompt:'marker-append-prompt'} as {readonly harness:'claude';readonly isolation:'inherit'};
-const Configured={harness:'codex',isolation:'inherit',config:{'model_providers.x.base_url':'marker-codex-config'}} as {readonly harness:'codex';readonly isolation:'inherit'};
+appendSystemPrompt:'marker-append-prompt'} as const;
+const Configured={harness:'codex',isolation:'inherit',config:{'model_providers.x.base_url':'marker-codex-config'}} as const;
 const roster=defineRoster({Vault,Configured});
 export default defineWorkflow({name:'secret-cli',version:'1',input:z.object({}),output:z.string(),roster,
 async run(ctx){return (await ctx.roster.Vault.text('only',{prompt:'secret'})).output${tail};}});`;

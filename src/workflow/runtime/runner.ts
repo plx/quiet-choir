@@ -4129,14 +4129,14 @@ export async function runWorkflow<
     try {
       signal.throwIfAborted();
       let bodyOutput: { value: TOutput } | undefined;
+      const bodyContext = context as unknown as WorkflowContext<
+        WorkflowHarnesses<H>,
+        TStrict,
+        TChildren
+      >;
       // This promise always has a rejection handler, even when suspension abandons the body.
       const body = Promise.resolve().then(() =>
-        observations.run(() =>
-          definition.run(
-            context as unknown as WorkflowContext<WorkflowHarnesses<H>, TStrict, TChildren>,
-            input.body,
-          ),
-        ),
+        observations.run(() => definition.run(bodyContext, input.body)),
       );
       const completedBody = body.then(async (value) => {
         bodyOutput = { value };

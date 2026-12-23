@@ -310,14 +310,8 @@ const sensitiveGrantDigest = '629539c408eb9f6d26dce10eda94f73ded2530a730458dbfcf
 describe('built-in redaction on entries', () => {
   /** P runs two Claude steps, then Q one Codex step. */
   const sensitiveWorkflow = (fail: () => boolean, mcpToken?: string) => {
-    // defineRoster's DeepReadonlyOption recurses through the JsonValue types of these controls
-    // (TS2589), so the entries hide the free-form keys from their static types; the runtime still
-    // sees them.
-    const P = claudeEntry(mcpToken) as {
-      readonly harness: 'claude';
-      readonly isolation: 'inherit';
-    };
-    const Q = codexEntry() as { readonly harness: 'codex'; readonly isolation: 'inherit' };
+    const P = claudeEntry(mcpToken);
+    const Q = codexEntry();
     return defineWorkflow({
       ...base,
       roster: defineRoster({ P, Q }),

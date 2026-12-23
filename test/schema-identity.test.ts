@@ -60,6 +60,17 @@ describe('schemaJson corpus', () => {
     ['refine drops the refinement', z.string().refine((value) => value.startsWith('a'))],
     ['bounded int', z.number().int().min(1).max(10)],
     ['strict object', z.strictObject({ id: z.string(), tags: z.array(z.string()) })],
+    [
+      // Zod 4.6 adds `format: 'starts_with'` and the like, which schemaJson drops.
+      'string prefix, suffix and part',
+      z.object({
+        prefix: z.string().startsWith('a'),
+        suffix: z.string().endsWith('b'),
+        part: z.string().includes('c'),
+        both: z.string().startsWith('a').endsWith('b'),
+      }),
+    ],
+    ['email', z.email()],
   ];
   const expected = new Map<string, unknown>([
     ['nullable', { $schema: 'http://json-schema.org/draft-07/schema#', type: ['string', 'null'] }],
@@ -177,6 +188,37 @@ describe('schemaJson corpus', () => {
         properties: { id: { type: 'string' }, tags: { items: { type: 'string' }, type: 'array' } },
         required: ['id', 'tags'],
         type: 'object',
+      },
+    ],
+    [
+      'string prefix, suffix and part',
+      {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        additionalProperties: false,
+        properties: {
+          both: {
+            allOf: [
+              { pattern: '^a.*', type: 'string' },
+              { pattern: '.*b$', type: 'string' },
+            ],
+            type: 'string',
+          },
+          part: { pattern: 'c', type: 'string' },
+          prefix: { pattern: '^a.*', type: 'string' },
+          suffix: { pattern: '.*b$', type: 'string' },
+        },
+        required: ['prefix', 'suffix', 'part', 'both'],
+        type: 'object',
+      },
+    ],
+    [
+      'email',
+      {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        format: 'email',
+        pattern:
+          "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
+        type: 'string',
       },
     ],
   ]);
