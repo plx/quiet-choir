@@ -6,11 +6,14 @@
 import { join } from 'node:path';
 import { defineWorkflow } from 'quiet-choir';
 import {
+  checklistOnly,
   codexReviewer,
   github,
   nextTicket,
   outsideReferences,
   parseGithubRepo,
+  withChecklistItems,
+  type GithubEpicItems,
   type GithubIssue,
   type GithubIssueWithComments,
 } from 'quiet-choir/github';
@@ -156,14 +159,26 @@ export default defineWorkflow({
     };
     // The snapshot is frozen within a run, which pins the candidate; a new run reads it again.
     const survey = async (...key: string[]) => {
-      const snap = await gh.epic.snapshot(
+      const headRefPrefix = ticketPrefix(E, A.branchPrefix);
+      const snapshot = await gh.epic.snapshot(
         ctx.id(...key, 'epic', E),
-        { number: E, headRefPrefix: ticketPrefix(E, A.branchPrefix) },
+        { number: E, headRefPrefix },
         read,
       );
-      // A task-list item carries only its checkbox: no labels, dependencies, split or real state,
-      // so selecting from it would bypass every held, waiting and closed check.
-      if (snap.source === 'task-list') return { snap, selection: null, outside: [] };
+      // The snapshot knows only the checkbox of a ticket that is not a sub-issue, so read those
+      // tickets too: their state, labels, dependencies and pull requests decide like any other's.
+      const unread = checklistOnly(snapshot);
+      const items: GithubEpicItems[] = [];
+      while (unread.length)
+        items.push(
+          await gh.epic.items(
+            ctx.id(...key, 'items', items.length + 1),
+            { numbers: unread.splice(0, 100), headRefPrefix },
+            // This read accepts gh's exit code 1, so GitHub's passing errors are kind `schema`.
+            { retry: { ...read.retry, on: [...read.retry.on, 'schema'] } },
+          ),
+        );
+      const snap = withChecklistItems(snapshot, ...items);
       const outside: IssueState[] = [];
       for (const number of outsideReferences(snap)) {
         const seen = await issueState(ctx, ctx.id(...key, 'outside', number), { repo, number });
@@ -184,11 +199,8 @@ export default defineWorkflow({
     };
     const { snap, selection, outside } = await survey('survey');
     record.epicTitle = snap.epic.title;
-    if (selection === null)
-      return blocked(
-        'survey',
-        `epic #${String(E)} has no sub-issues; execute-epic-ticket.quiet-choir surveys sub-issue epics only (attach the tickets as sub-issues)`,
-      );
+    if (!snap.items.length && !snap.checklist.length)
+      return blocked('survey', `#${String(E)} has no sub-issues and no checklist; is it an epic?`);
     const surveyCounts = counts(snap.items, selection);
     record.remaining = surveyCounts;
     ctx.log(
@@ -202,8 +214,13 @@ export default defineWorkflow({
     const own = homeItems(snap.items, snap.repository);
     const list = candidates(selection, own, A.ticket ?? null, A.maxCandidates);
     const first = list[0];
-    if (first === undefined && A.ticket !== undefined)
-      return blocked('survey', `#${String(A.ticket)} is not an open ticket of epic #${String(E)}`);
+    if (first === undefined && A.ticket !== undefined) {
+      const listed = snap.checklist.some((line) => line.number === A.ticket);
+      return blocked(
+        'survey',
+        `#${String(A.ticket)} is not a ticket of epic #${String(E)}${listed ? ': its checklist names it, but it is a pull request or cannot be read' : ''}`,
+      );
+    }
     if (first === undefined) return finish('stalled', { headline: waitingHeadline(E, selection) });
     if (A.until === 'survey')
       return finish('stopped', {
@@ -997,11 +1014,9 @@ export default defineWorkflow({
       }),
     });
     const after = await survey('report', 'survey');
-    if (after.selection !== null) {
-      record.remaining = counts(after.snap.items, after.selection);
-      const next = after.selection.pick;
-      record.next = next ? { number: next.number, title: next.title, status: next.status } : null;
-    }
+    record.remaining = counts(after.snap.items, after.selection);
+    const next = after.selection.pick;
+    record.next = next ? { number: next.number, title: next.title, status: next.status } : null;
     return finish('landed', {
       headline:
         `#${String(T.number)} "${T.title}" landed as PR #${String(target.pr)} (${String(landed.mergeCommit).slice(0, 7)}). ${plain(landed.headline ?? '')}`.trim(),

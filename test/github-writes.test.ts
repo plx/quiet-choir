@@ -905,32 +905,39 @@ describe('conditional ops', () => {
         )
       ).output;
 
-    it('returns the open issue an earlier run filed, and files a closed one again', async () => {
-      const { runner, state } = await fake();
-      expect(await run(runner, 'first')).toMatchObject({ number: 1, created: true });
-      // Another run, another title: the key alone decides, and the issue is left as it is.
-      expect(await run(runner, 'second', { title: 'Notes', body: 'Again.' })).toEqual({
-        number: 1,
-        url: `https://github.com/${REPO}/issues/1`,
-        nodeId: 'I_1',
-        created: false,
-        parent: null,
-        parentConflict: null,
-      });
-      expect(await run(runner, 'other', { key: 'notes/1.4.1' })).toMatchObject({ number: 2 });
-      const filed = await state();
-      expect(writes(filed)).toEqual(['POST issues', 'POST issues']);
-      expect(filed.issues['1']).toMatchObject({
-        title: 'Release notes',
-        body: `Write them.\n\n<!-- quiet-choir-key:notes/1.4 -->\n${githubMarker('first/file')}`,
-      });
+    // Five runs and 13 fake gh processes: past the default 5 s on a loaded machine.
+    it(
+      'returns the open issue an earlier run filed, and files a closed one again',
+      {
+        timeout: 30_000,
+      },
+      async () => {
+        const { runner, state } = await fake();
+        expect(await run(runner, 'first')).toMatchObject({ number: 1, created: true });
+        // Another run, another title: the key alone decides, and the issue is left as it is.
+        expect(await run(runner, 'second', { title: 'Notes', body: 'Again.' })).toEqual({
+          number: 1,
+          url: `https://github.com/${REPO}/issues/1`,
+          nodeId: 'I_1',
+          created: false,
+          parent: null,
+          parentConflict: null,
+        });
+        expect(await run(runner, 'other', { key: 'notes/1.4.1' })).toMatchObject({ number: 2 });
+        const filed = await state();
+        expect(writes(filed)).toEqual(['POST issues', 'POST issues']);
+        expect(filed.issues['1']).toMatchObject({
+          title: 'Release notes',
+          body: `Write them.\n\n<!-- quiet-choir-key:notes/1.4 -->\n${githubMarker('first/file')}`,
+        });
 
-      await runWorkflow(
-        definition((ctx) => client(ctx).issue.close('close', { number: 1 })),
-        { ...setup('close'), processRunner: runner },
-      );
-      expect(await run(runner, 'third')).toMatchObject({ number: 3, created: true });
-    });
+        await runWorkflow(
+          definition((ctx) => client(ctx).issue.close('close', { number: 1 })),
+          { ...setup('close'), processRunner: runner },
+        );
+        expect(await run(runner, 'third')).toMatchObject({ number: 3, created: true });
+      },
+    );
 
     it('links a found issue without a parent, and reports one under another parent as data', async () => {
       const key = '<!-- quiet-choir-key:notes/1.4 -->';

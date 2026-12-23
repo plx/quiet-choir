@@ -1,0 +1,24 @@
+{
+  "input": {
+    "epic": 7,
+    "ticket": 12,
+    "repo": "acme/widgets",
+    "until": "survey"
+  },
+  "expect": {
+    "status": "stopped",
+    "ticket": {
+      "number": 12,
+      "title": "Widget owned by another epic",
+      "status": "ready"
+    },
+    "candidates": [12],
+    "remaining": {
+      "total": 3,
+      "open": 3,
+      "ready": 3
+    },
+    "blocked": null,
+    "headline": "Next in #7: #12 Widget owned by another epic (ready)."
+  }
+}

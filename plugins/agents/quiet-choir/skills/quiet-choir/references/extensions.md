@@ -511,14 +511,17 @@ Its epic read `gh.epic.snapshot(id, { number })` is one `ctx.exec.json` (one `gh
 returns the epic's sub-issues with state, labels, linked pull requests, blocked-by relations,
 "Depends on #N" lines and the viewer's `<!-- epic:split a,b -->` markers, in the epic body's
 checklist order; an epic without sub-issues falls back to its `- [ ] #N` checklist (fenced and
-inline code ignored). Any truncated connection, or fewer sub-issues than GitHub counts, throws
-`IncompleteCollectionError`. The pure `nextTicket(snapshot, { order?, holdLabels?, outside? })`
-picks the first `in-flight` item (an open linked pull request), else a `close-split` parent, else
-the first `ready` one, and lists every other open item in `skipped` with its reason (`waiting`,
-`held`, `split`, `other-repository`, `not-a-sub-issue`, or a later `ready`); `done` is true only
-when nothing is open. Pass `headRefPrefix` (for example `'epic-172/'`) to `epic.snapshot` to also
-link open same-repository, non-fork pull requests on a branch named `<prefix><N>` or
-`<prefix><N>-...` to item N (off by default; the read throws above 100 open pull requests). A
-dependency outside the epic counts as open until you read it: pass the `gh.issue.view` results for
-`outsideReferences(snapshot)` as `outside`. Key the snapshot by round (`ctx.id('epic', n, round)`)
-to see fresh state. See [epics](github.md#epics).
+inline code ignored). A checklist can also name tickets that are not sub-issues (another epic's, or
+past GitHub's 100): read `checklistOnly(snapshot)` with `gh.epic.items(id, { numbers })`, at most
+100 a call, and `withChecklistItems(snapshot, items)` makes them items too, in checklist order. Any
+truncated connection, or fewer sub-issues than GitHub counts, throws `IncompleteCollectionError`.
+The pure `nextTicket(snapshot, { order?, holdLabels?, outside? })` picks the first `in-flight` item
+(an open linked pull request), else a `close-split` parent, else the first `ready` one, and lists
+every other open item in `skipped` with its reason (`waiting`, `held`, `split`, `other-repository`,
+`not-a-sub-issue`, or a later `ready`); `done` is true only when nothing is open. Pass
+`headRefPrefix` (for example `'epic-172/'`) to `epic.snapshot` to also link open same-repository,
+non-fork pull requests on a branch named `<prefix><N>` or `<prefix><N>-...` to item N (off by
+default; the read throws above 100 open pull requests). A dependency outside the epic counts as open
+until you read it: pass the `gh.issue.view` results for `outsideReferences(snapshot)` as `outside`.
+Key the snapshot by round (`ctx.id('epic', n, round)`) to see fresh state. See
+[epics](github.md#epics).

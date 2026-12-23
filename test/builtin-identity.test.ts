@@ -642,6 +642,9 @@ describe('quiet-choir/github read identity', () => {
     'epic.snapshot': (gh) => gh.epic.snapshot('read', { number: 7 }),
     'epic.snapshot headRefPrefix': (gh) =>
       gh.epic.snapshot('read', { number: 7, headRefPrefix: 'epic-7/' }),
+    'epic.items': (gh) => gh.epic.items('read', { numbers: [7, 9] }),
+    'epic.items headRefPrefix': (gh) =>
+      gh.epic.items('read', { numbers: [7, 9], headRefPrefix: 'epic-7/' }),
   };
   async function identityOfRead(
     name: string,
@@ -720,6 +723,17 @@ describe('quiet-choir/github read identity', () => {
     'epic.snapshot headRefPrefix': {
       command: '7a14f501783f701183d652c79b9188d49c05633b7c6b6473ae9637861af57fa5',
       schema: 'e20c6ea8d47bbf724b8587a28db2696b64138e30a25c49d8f56fb7555cbc70fd',
+    },
+    // Captured on #688. [0, 1]: gh exits 1 when a number names nothing, and the schema decides.
+    'epic.items': {
+      command: '704a46dc543fe6374d2d2b3e8aa0956ce1825a6b8fcf74006dc271e29297a55f',
+      schema: '3ebaa4d4d32a5b0f09b4670d8043cf559478c5a285c9765f29332cf8732b1d76',
+      okExitCodes: '463f2998327eb3a694145e6014444480b2235be84aa6cfd57871cc64f1cd816c',
+    },
+    'epic.items headRefPrefix': {
+      command: '918773a62cf4d477027c715749487735954ac0b0a52e9dbab50ffbad2abab992',
+      schema: '294662152ba7588ae047a15326c463b497b4c36eca3fdfd1e314b723ba684ded',
+      okExitCodes: '463f2998327eb3a694145e6014444480b2235be84aa6cfd57871cc64f1cd816c',
     },
   };
 

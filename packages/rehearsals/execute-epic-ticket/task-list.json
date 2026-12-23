@@ -4,12 +4,17 @@
     "repo": "acme/widgets"
   },
   "expect": {
-    "status": "blocked",
+    "status": "stalled",
     "epicTitle": "Epic: widgets",
     "ticket": null,
-    "blocked": {
-      "stage": "survey",
-      "reason": "epic #7 has no sub-issues; execute-epic-ticket.quiet-choir surveys sub-issue epics only (attach the tickets as sub-issues)"
-    }
+    "blocked": null,
+    "remaining": {
+      "total": 2,
+      "open": 1,
+      "closed": 1,
+      "ready": 0,
+      "held": 1
+    },
+    "headline": "Nothing in #7 is ready: #9 held."
   }
 }

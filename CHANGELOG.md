@@ -87,6 +87,12 @@
   copied only the run record, so a question answered with `workflow answer` but not yet consumed
   still ended the preview as suspended, while the real resume continued. The preview now consumes a
   copy of the delivery, and the real resume still finds the original.
+- Let the next-ticket selector see tickets that only an epic's checklist names (#688; amends ADR
+  0048). An issue can be a sub-issue of one epic only, and an epic can have 100, so a longer
+  checklist hid the rest. `checklistOnly(snapshot)` lists them, `gh.epic.items` reads up to 100, and
+  `withChecklistItems` makes them items in checklist order. Each item now has an `origin`.
+  `epic.snapshot` alone keeps its command and its meaning. execute-epic-ticket and epic-burndown now
+  work through the whole list, and also an epic that has a checklist and no sub-issues.
 - Let `gh.issue.create` find an issue that another run filed (#683; amends ADR 0046). Give it a
   `key`, a name of your own for the issue: a run started again under a new run ID then gets the open
   issue with that key and `created: false` instead of a duplicate. An issue under another parent

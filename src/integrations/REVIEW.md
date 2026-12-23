@@ -42,6 +42,8 @@ merges, duplicate writes or a wait that never ends, so check the failure paths f
   settle one permanently.
 - `nextTicket` run on an incomplete snapshot, or a split marker counted from anyone but the
   authenticated viewer.
+- `epic.items` accepting a GraphQL error other than `NOT_FOUND` at a number that came back null, or
+  a checklist line dropped instead of reported.
 
 ### Waits (ADR 0045)
 

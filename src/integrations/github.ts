@@ -101,7 +101,12 @@ import {
   type WaitReviewResult,
   type WaitReviewTerminal,
 } from './github-wait-model.js';
-import { epicSnapshotRead, type GithubEpicSnapshot } from './github-epic-model.js';
+import {
+  epicItemsRead,
+  epicSnapshotRead,
+  type GithubEpicItems,
+  type GithubEpicSnapshot,
+} from './github-epic-model.js';
 import { githubWrites } from './github-writes.js';
 import type {
   GithubAlertDismissOptions,
@@ -154,6 +159,7 @@ export {
 } from './github-model.js';
 export { CODEQL_LOGIN, CODEX_LOGIN } from './github-wait-model.js';
 export {
+  checklistOnly,
   epicFencedLines,
   epicSnapshotResponseSchema,
   nextTicket,
@@ -161,12 +167,14 @@ export {
   parseDependencies,
   parseEpicChecklist,
   parseSplit,
+  withChecklistItems,
 } from './github-epic-model.js';
 export type {
   GithubEpicBlocker,
   GithubEpicChecklistEntry,
   GithubEpicChecklistLine,
   GithubEpicItem,
+  GithubEpicItems,
   GithubEpicItemStatus,
   GithubEpicPullRequest,
   GithubEpicSnapshot,
@@ -180,6 +188,7 @@ export type {
   RawEpicBlocker,
   RawEpicComment,
   RawEpicIssue,
+  RawEpicItemsResponse,
   RawEpicOpenPullRequest,
   RawEpicPullRequestRef,
   RawEpicRepositoryRef,
@@ -664,6 +673,20 @@ export interface GithubEpicReads {
     args: { readonly number: number; readonly headRefPrefix?: string },
     policy?: GithubReadPolicy,
   ): Promise<GithubEpicSnapshot>;
+  /**
+   * Issues of the repository as epic items, 1 to 100 numbers in one `gh api graphql`: the ones an
+   * epic's checklist names without making them sub-issues, which {@link checklistOnly} lists and
+   * {@link withChecklistItems} puts into the snapshot. They hold what a snapshot's sub-issues hold,
+   * whatever their parent. A number that names a pull request or nothing readable is reported in
+   * `pullRequests` or `missing`, never dropped; any other GitHub error rejects, and a truncated
+   * connection throws `IncompleteCollectionError`. Pass the snapshot's `headRefPrefix` here too, so
+   * these items get their branch-linked pull requests.
+   */
+  items(
+    id: string,
+    args: { readonly numbers: readonly number[]; readonly headRefPrefix?: string },
+    policy?: GithubReadPolicy,
+  ): Promise<GithubEpicItems>;
 }
 
 /** Code-scanning reads. */
@@ -970,6 +993,8 @@ export function github(
     epic: {
       snapshot: async (id, args, policy) =>
         read(id, epicSnapshotRead(repo, args.number, args.headRefPrefix), policy),
+      items: async (id, args, policy) =>
+        read(id, epicItemsRead(repo, args.numbers, args.headRefPrefix), policy),
     },
     comment: writes.comment,
     label: writes.label,

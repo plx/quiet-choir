@@ -11,6 +11,7 @@ import {
   type ProcessRunRequest,
 } from '../src/index.js';
 import {
+  checklistOnly,
   github,
   IncompleteCollectionError,
   nextTicket,
@@ -19,16 +20,20 @@ import {
   parseEpicChecklist,
   parseGithubRepo,
   parseSplit,
+  withChecklistItems,
+  type GithubEpicItems,
   type GithubEpicSnapshot,
   type NextTicketOutsideIssue,
   type NextTicketPolicy,
   type NextTicketResult,
+  type RawEpicItemsResponse,
   type RawEpicSnapshotResponse,
   type RawEpicSubIssue,
 } from '../src/integrations/github.js';
 import {
   EPIC_SNAPSHOT_BRANCHES_QUERY,
   EPIC_SNAPSHOT_QUERY,
+  epicItemsRead,
   epicSnapshotRead,
   headRefIssueNumber,
   mapEpicSnapshot,
@@ -813,6 +818,7 @@ describe('task-list fallback', () => {
       stateReason: null,
       url: null,
       repository: REPO,
+      origin: 'checklist',
       labels: [],
       assignees: [],
       checked: false,
@@ -868,11 +874,290 @@ describe('task-list fallback', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// The selector
+// Checklist items (#688)
 
 /** `[number, reason]` of every skipped item. */
 const reasons = (result: NextTicketResult) =>
   result.skipped.map(({ number, reason }) => [number, reason]);
+
+describe('checklist items', () => {
+  type ItemNode = Mutable<RawEpicItemsResponse>['data']['items'][string];
+  /** Issue `number` as `epic.items` returns it, from the recorded #163. */
+  const issueNode = (number: number, fields: Partial<RawNode> = {}): ItemNode => ({
+    ...node(recordedEpic() as RawEpic, 163),
+    __typename: 'Issue',
+    number,
+    title: `Ticket ${String(number)}`,
+    body: '',
+    comments: { pageInfo: { hasNextPage: false }, nodes: [] },
+    ...fields,
+  });
+  const itemsResponse = (
+    items: Record<string, ItemNode>,
+    errors?: readonly object[],
+    pullRequests?: object,
+  ) => ({
+    data: {
+      viewer: { login: VIEWER },
+      items,
+      ...(pullRequests === undefined ? {} : { repository: { pullRequests } }),
+    },
+    ...(errors === undefined ? {} : { errors }),
+  });
+  const missing = (alias: string) => ({
+    type: 'NOT_FOUND',
+    path: ['items', alias],
+    message: 'Could not resolve to an issue or pull request with the number given.',
+  });
+  /** Run `gh.epic.items` against one answer; gh exits 1 when the answer carries errors. */
+  async function readItems(
+    answer: object,
+    args: { readonly numbers: readonly number[]; readonly headRefPrefix?: string },
+  ) {
+    const seen: ProcessRunRequest[] = [];
+    let thrown: unknown;
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        try {
+          return await github(ctx, { repo: REPO }).epic.items('items', args);
+        } catch (error) {
+          thrown = error;
+          throw error;
+        }
+      }),
+      {
+        ...setup('items'),
+        processRunner: {
+          run: (request) => {
+            seen.push(request);
+            return Promise.resolve({
+              code: 'errors' in answer ? 1 : 0,
+              signal: null,
+              stdout: JSON.stringify(answer),
+              stderr: '',
+              truncated: false,
+              durationMs: 1,
+            });
+          },
+        },
+      },
+    ).catch(() => undefined);
+    return { seen, thrown, run, read: run?.output as unknown as GithubEpicItems };
+  }
+  /** The recorded epic whose checklist names two sub-issues, an issue, a pull request and nothing. */
+  const mixed = () =>
+    snapshotOf((raw) => {
+      epicOf(raw).body = [
+        '- [ ] #164 A sub-issue',
+        '- [ ] #577 Filed under another epic',
+        '- [ ] #163 Another sub-issue',
+        '- [ ] #578 A pull request',
+        '- [x] #579 Deleted',
+      ].join('\n');
+    });
+
+  it('unions the checklist with the sub-issues, in checklist order, whatever the parent', async () => {
+    const snapshot = mixed();
+    expect(checklistOnly(snapshot)).toEqual([577, 578, 579]);
+    // The snapshot alone cannot pick a ticket that is only on the checklist.
+    expect(reasons(nextTicket(snapshot)).slice(-2)).toEqual([
+      [577, 'not-a-sub-issue'],
+      [578, 'not-a-sub-issue'],
+    ]);
+    const answer = itemsResponse(
+      {
+        i577: issueNode(577, { body: 'Depends on #163.' }),
+        i578: { __typename: 'PullRequest' },
+        i579: null,
+      },
+      [missing('i579')],
+    );
+    const { seen, run, read } = await readItems(answer, { numbers: checklistOnly(snapshot) });
+    expect(seen).toHaveLength(1);
+    const argv = seen[0]?.command as readonly string[];
+    expect(argv).toEqual(epicItemsRead(repo, [577, 578, 579]).argv);
+    expect(argv.join(' ')).toMatch(
+      /i577: issueOrPullRequest\(number: 577\) \{ \.\.\.item \} i578: .* i579: /u,
+    );
+    expect(seen[0]?.maxOutputBytes).toBe(8 * 1024 * 1024);
+    expect(run?.steps['items']?.meta).toEqual({ integration: 'github', op: 'epic.items' });
+    expect(read).toMatchObject({
+      items: [{ number: 577, origin: 'checklist', checked: null, dependsOn: [163] }],
+      pullRequests: [578],
+      missing: [579],
+    });
+
+    const whole = withChecklistItems(snapshot, read);
+    // The checklist first, then the other sub-issues in GitHub's order.
+    expect(whole.items.map((item) => item.number)).toEqual([
+      ...[164, 577, 163],
+      ...snapshot.items.map((item) => item.number).filter((n) => ![163, 164].includes(n)),
+    ]);
+    expect(whole).toMatchObject({ source: 'sub-issues', total: snapshot.total + 1 });
+    expect(whole.items.slice(0, 3).map(({ origin, checked }) => [origin, checked])).toEqual([
+      ['sub-issue', false],
+      ['checklist', false],
+      ['sub-issue', false],
+    ]);
+    expect(whole.checklist.map((line) => line.isItem)).toEqual([true, true, true, false, false]);
+    // #577 is judged like any other item, and the unchecked line of the pull request is reported.
+    const result = nextTicket(whole);
+    expect(result.pick?.number).toBe(164);
+    expect(result.skipped[0]).toMatchObject({ number: 577, reason: 'waiting', waitingOn: [163] });
+    expect(reasons(result).at(-1)).toEqual([578, 'not-a-sub-issue']);
+    expect(nextTicket(withChecklistItems(mixed(), read), { order: 'number' }).pick?.number).toBe(
+      163,
+    );
+  });
+
+  it('gives the items of a task-list epic their real state', async () => {
+    const snapshot = snapshotOf((raw) => {
+      Object.assign(epicOf(raw), {
+        body: '- [ ] #12 Closed since\n- [ ] #13 Held\n- [ ] #14 Gone\n- [ ] #15 Free',
+        subIssuesSummary: { total: 0, completed: 0 },
+        subIssues: { pageInfo: { hasNextPage: false }, nodes: [] },
+      });
+    });
+    expect(checklistOnly(snapshot)).toEqual([12, 13, 14, 15]);
+    const labels = { pageInfo: { hasNextPage: false }, nodes: [{ name: 'on-hold' }] };
+    const { read } = await readItems(
+      itemsResponse(
+        {
+          i12: issueNode(12, { state: 'CLOSED' }),
+          i13: issueNode(13, { labels }),
+          i14: null,
+          i15: issueNode(15),
+        },
+        [missing('i14')],
+      ),
+      { numbers: [12, 13, 14, 15] },
+    );
+    const whole = withChecklistItems(snapshot, read);
+    expect(whole).toMatchObject({ source: 'task-list', total: 3 });
+    const result = nextTicket(whole);
+    expect(result.pick).toMatchObject({ number: 15, title: 'Ticket 15' });
+    expect(reasons(result)).toEqual([
+      [13, 'held'],
+      [14, 'not-a-sub-issue'],
+    ]);
+  });
+
+  it('refuses a read that leaves a checklist number out, and keeps an incomplete snapshot incomplete', () => {
+    const none = { items: [], pullRequests: [], missing: [] };
+    expect(() => withChecklistItems(mixed(), { ...none, missing: [577, 578] })).toThrow(
+      'names #579, which the epic.items results do not cover',
+    );
+    const agreeing = snapshotOf();
+    expect(checklistOnly(agreeing)).toEqual([]);
+    expect(withChecklistItems(agreeing)).toEqual(agreeing);
+    const partial = { ...mixed(), items: mixed().items.slice(1) };
+    const whole = withChecklistItems(partial, { ...none, missing: [577, 578, 579, 164, 163] });
+    expect(() => nextTicket(whole)).toThrow('holds 15 items but counts 16');
+  });
+
+  it('keeps a sub-issue of another repository beside the checklist issue of the same number', () => {
+    const snapshot = snapshotOf((raw) => {
+      epicOf(raw).body = '- [ ] #164 Ours';
+      node(raw, 164).repository = { nameWithOwner: 'octo-org/other' };
+    });
+    expect(checklistOnly(snapshot)).toEqual([164]);
+    const [found] = snapshotOf().items.filter((item) => item.number === 164);
+    if (!found) throw new Error('no #164');
+    const whole = withChecklistItems(snapshot, {
+      items: [{ ...found, origin: 'checklist' }],
+      pullRequests: [],
+      missing: [],
+    });
+    expect(
+      whole.items.filter((item) => item.number === 164).map((item) => item.repository),
+    ).toEqual([REPO, 'octo-org/other']);
+  });
+
+  it('links the open pull requests of a head branch prefix', async () => {
+    const branch = {
+      ...pr(600, 'OPEN'),
+      headRefName: 'epic-99/577-work',
+      isCrossRepository: false,
+    };
+    const page = (hasNextPage: boolean) => ({ pageInfo: { hasNextPage }, nodes: [branch] });
+    const args = { numbers: [577], headRefPrefix: 'epic-99/' };
+    const items = { i577: issueNode(577) };
+    const { read, seen } = await readItems(itemsResponse(items, undefined, page(false)), args);
+    expect(seen[0]?.command).toEqual(epicItemsRead(repo, [577], 'epic-99/').argv);
+    expect(read.items[0]?.pullRequests.map((entry) => entry.number)).toEqual([600]);
+  });
+
+  it.each<[string, () => object, string]>([
+    [
+      "an issue's comments",
+      () => {
+        const comments = { pageInfo: { hasNextPage: true }, nodes: [] };
+        return itemsResponse({ i577: issueNode(577, { comments }) });
+      },
+      'epic.items[577].comments',
+    ],
+    [
+      'the open pull requests',
+      () =>
+        itemsResponse({ i577: issueNode(577) }, undefined, {
+          pageInfo: { hasNextPage: true },
+          nodes: [],
+        }),
+      'repository.pullRequests',
+    ],
+  ])('throws IncompleteCollectionError when %s have another page', async (_name, answer, name) => {
+    const response = answer();
+    const branches = JSON.stringify(response).includes('"repository":{"pullRequests"');
+    const { thrown } = await readItems(response, {
+      numbers: [577],
+      ...(branches ? { headRefPrefix: 'epic-99/' } : {}),
+    });
+    expect(thrown).toBeInstanceOf(IncompleteCollectionError);
+    expect((thrown as IncompleteCollectionError).connection).toBe(name);
+  });
+
+  it.each<[string, object]>([
+    [
+      'an error of another type',
+      itemsResponse({ i577: null }, [{ type: 'FORBIDDEN', path: ['items', 'i577'] }]),
+    ],
+    [
+      'an error at a number that was found',
+      itemsResponse({ i577: issueNode(577) }, [{ type: 'NOT_FOUND', path: ['items', 'i577'] }]),
+    ],
+    [
+      'an error inside an issue',
+      itemsResponse({ i577: issueNode(577) }, [
+        { type: 'NOT_FOUND', path: ['items', 'i577', 'blockedBy', 'nodes', 0] },
+      ]),
+    ],
+    [
+      'a missing repository',
+      { data: { viewer: { login: VIEWER }, items: null }, errors: [missing('')] },
+    ],
+    ['an HTTP error', { message: 'Bad credentials', status: '401', errors: [] }],
+    ['an alias left out', itemsResponse({})],
+  ])('rejects %s instead of reporting the ticket missing', async (_name, answer) => {
+    const { thrown } = await readItems(answer, { numbers: [577] });
+    expect(thrown).toBeInstanceOf(ExecError);
+    expect((thrown as ExecError).kind).toBe('schema');
+  });
+
+  it.each<[string, unknown]>([
+    ['no numbers', []],
+    ['more than 100', Array.from({ length: 101 }, (_, index) => index + 1)],
+    ['a repeated number', [5, 5]],
+    ['no issue number', [0]],
+    ['no array', 5],
+  ])('rejects %s before running gh', async (_name, numbers) => {
+    const { seen, thrown } = await readItems({}, { numbers: numbers as number[] });
+    expect(seen).toEqual([]);
+    expect(String(thrown)).toMatch(/epic\.items number/u);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The selector
 
 describe('nextTicket over the recorded #99 snapshot', () => {
   it('picks #163 as recorded and explains every other open item', () => {
@@ -1954,11 +2239,11 @@ import { github, nextTicket } from ${JSON.stringify(join(repository, 'src/integr
 export default defineWorkflow({
   name: 'epic-branches-dry', version: '1', input: z.object({ repo: z.string() }), output: z.unknown(),
   async run(ctx, input) {
-    const snapshot = await github(ctx, { repo: input.repo }).epic.snapshot('epic', {
-      number: 99,
-      headRefPrefix: 'epic-99/',
-    });
-    return { snapshot, next: nextTicket(snapshot) };
+    const gh = github(ctx, { repo: input.repo });
+    const headRefPrefix = 'epic-99/';
+    const snapshot = await gh.epic.snapshot('epic', { number: 99, headRefPrefix });
+    const items = await gh.epic.items('items', { numbers: [577], headRefPrefix });
+    return { snapshot, next: nextTicket(snapshot), items };
   },
 });
 `,
@@ -1968,9 +2253,16 @@ export default defineWorkflow({
     expect(warnings.filter((line) => line.includes('custom Zod refinements'))).toEqual([]);
     expect(commands.map((command) => [command.stepId, command.outputSource])).toEqual([
       ['epic', 'synthesized'],
+      ['items', 'synthesized'],
     ]);
     expect(commands[0]?.command).toEqual(epicSnapshotRead(repo, 99, 'epic-99/').argv);
-    const output = run.output as unknown as { snapshot: GithubEpicSnapshot };
+    expect(commands[1]?.command).toEqual(epicItemsRead(repo, [577], 'epic-99/').argv);
+    const output = run.output as unknown as {
+      snapshot: GithubEpicSnapshot;
+      items: GithubEpicItems;
+    };
     expect(output.snapshot).toMatchObject({ source: 'sub-issues', total: 0 });
+    // A synthesized issue answers for the number that was asked for.
+    expect(output.items).toMatchObject({ items: [{ number: 577 }], pullRequests: [], missing: [] });
   });
 });

@@ -62,6 +62,7 @@ output hides nested page information, so the reads never use it.
 | `issue.view(id, { number, comments? })`         | Number, title, state, body, URL, author and labels, plus every comment with `comments: true`                                                                                         |
 | `codeScanning.alerts(id, { ref, state? })`      | `{ status: 'ok', alerts }`, or `{ status: 'unavailable', reason, alerts: [] }`                                                                                                       |
 | `epic.snapshot(id, { number, headRefPrefix? })` | The epic and its items in checklist order, from one unpaginated command; see [epics](#epics)                                                                                         |
+| `epic.items(id, { numbers, headRefPrefix? })`   | Up to 100 issues as epic items, for tickets only the checklist names: `{ items, pullRequests, missing }`; see [checklist tickets](#checklist-tickets-that-are-not-sub-issues)        |
 
 `checks` follows one set of rules, exported as `summarizeChecks`: a commit status passes when
 `SUCCESS`, is pending when `PENDING` or `EXPECTED`, and fails otherwise; a check run is pending
@@ -105,10 +106,12 @@ A read is a memoized snapshot, not a live view:
   is kind `process` on every read; an incomplete collection only arises at exit 0 with valid JSON
   and is kind `schema`, so that policy retries the network failure and never the incomplete
   collection. A code-scanning error body that is JSON stays kind `schema`; code scanning has no
-  completeness check, so its retry may add `'schema'`.
+  completeness check, so its retry may add `'schema'`. `epic.items` accepts exit 1 as well, so a
+  GraphQL error it rejects is kind `schema` too, and its retry may also add `'schema'`, which
+  repeats an incomplete collection as well.
 - **Output caps.** A read keeps up to `maxOutputBytes` of stdout (1 MiB by default, 8 MiB for
-  `epic.snapshot`). Larger output rejects the read instead of shrinking it, so raise the cap for
-  pull requests with many or long review comments, for example
+  `epic.snapshot` and `epic.items`). Larger output rejects the read instead of shrinking it, so
+  raise the cap for pull requests with many or long review comments, for example
   `{ maxOutputBytes: 16 * 1024 * 1024 }`.
 
 The third argument accepts only `timeoutMs`, `maxOutputBytes` and `retry`. They are policy, never
@@ -196,6 +199,40 @@ end in a digit; anything else throws before `gh` runs.
   resumed run that passes another prefix replays the same step and re-maps it.
 - One page of 100 open pull requests: `hasNextPage` throws `IncompleteCollectionError` with
   `connection: 'repository.pullRequests'`.
+
+#### Checklist tickets that are not sub-issues
+
+An epic can list more tickets than it has sub-issues: GitHub allows an issue one parent and a parent
+100 sub-issues. The snapshot knows only the checkbox of such a ticket, so on its own it never offers
+one. Read them with `epic.items` and put them in:
+
+<!-- skills-check: fragment; reason: statements inside a workflow body; gh and round come from it -->
+
+```ts
+const snapshot = await gh.epic.snapshot(ctx.id('epic', round), { number: 594 });
+const numbers = checklistOnly(snapshot);
+const whole = numbers.length
+  ? withChecklistItems(snapshot, await gh.epic.items(ctx.id('items', round), { numbers }))
+  : snapshot;
+const { pick } = nextTicket(whole);
+```
+
+`checklistOnly(snapshot)` lists the numbers the checklist names that are not sub-issues, in its
+order. `gh.epic.items(id, { numbers, headRefPrefix? })` reads 1 to 100 of them in one
+`gh api graphql`, with everything the snapshot reads of a sub-issue and whatever their parent.
+`withChecklistItems(snapshot, ...reads)` returns a snapshot whose `items` are every checklist line
+that names an issue, in checklist order, then the other sub-issues in GitHub's order. Each item's
+`origin` says where it comes from, and `source` stays as it was. For an epic with no sub-issues, the
+items get the real state, labels, dependencies and pull requests of their issues instead of a
+checkbox.
+
+- For more than 100 numbers, make several reads and pass them all. `withChecklistItems` throws when
+  a number was not read.
+- A number that names a pull request, or nothing `gh`'s account can read, is in `pullRequests` or
+  `missing`. Its line stays in `checklist` with `isItem: false`, and `nextTicket` reports it while
+  it is unchecked. Every other GitHub error rejects the read.
+- Pass the snapshot's `headRefPrefix` to `epic.items` too, so these items get their branch-linked
+  pull requests.
 
 ### Text rules
 

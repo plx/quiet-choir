@@ -3,7 +3,8 @@
 - Status: accepted
 - Issue: #163 (slice D of #21, question 4: selection and dispatch recovery)
 - Builds on: [0044](0044-gh-backed-github-reads.md) (complete-or-throw reads)
-- Amended by: #357 (the opt-in `headRefPrefix` read; see the last Decision bullet)
+- Amended by: #357 (the opt-in `headRefPrefix` read; see the last Decision bullet) and #688 (tickets
+  only the checklist names; see the amendment below)
 
 ## Context
 
@@ -129,3 +130,25 @@ writes, and would follow ADR 0046's reconciled-write rules if concurrent runs ev
   snapshotted; the read throws rather than returning a shorter list.
 - Changing the query or schema changes the read's identity and strands in-flight runs at that read;
   the golden digests make such a change deliberate.
+
+## Amendment: tickets only the checklist names (#688)
+
+"The items are exactly the sub-issues" hid real tickets. GitHub allows an issue one parent, so an
+epic cannot take a ticket of another epic as a sub-issue, and epic #594 lists 28 tickets beyond its
+100 sub-issues. The selector could never pick them. An epic's items are now the union: every issue
+the checklist names, in checklist order, then the sub-issues it does not name.
+
+- **A second read, not a second command.** The checklist's numbers are known only after the epic's
+  body is read. `epic.snapshot` stays one command with the same query, schema, identity and meaning.
+  As for `outsideReferences`, a pure function says what is missing (`checklistOnly`), one separate
+  read fetches it (`gh.epic.items`), and a pure function combines the two (`withChecklistItems`). A
+  caller that wants the whole list opts in, and a run in progress keeps the view it recorded.
+- **Provenance per item.** Every item has `origin`, `sub-issue` or `checklist`. `source` keeps
+  saying what the epic itself has.
+- **A bad line does not block the epic.** The read asks for `issueOrPullRequest`, so a pull
+  request's number is an answer and not an error. For a number that names nothing, GitHub answers
+  null and a `NOT_FOUND` error, and gh exits 1. The read accepts that exit code, and its schema
+  accepts only that error at a number that came back null. Both kinds of line are reported, never
+  dropped, and the selector still lists an unchecked one as `not-a-sub-issue`.
+- **Complete or throw, still.** `withChecklistItems` throws when a number was not read, and adds
+  only what it was given to `total`, so an incomplete snapshot stays incomplete for `nextTicket`.
