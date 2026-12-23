@@ -12,7 +12,9 @@
 import { z } from '../index.js';
 import {
   apiArgv,
+  connection,
   graphqlArgv,
+  incomplete,
   INCOMPLETE_COLLECTION_PARAM,
   type GithubRepo,
 } from './github-model.js';
@@ -96,6 +98,45 @@ export interface GithubIssueEditOptions {
 
 /** A field `issue.edit` changes. */
 export type GithubIssueEditField = 'title' | 'body';
+
+/** Arguments of `issue.addLabels` and `issue.removeLabels`. */
+export interface GithubIssueLabelsOptions {
+  /** Issue number. */
+  readonly number: number;
+  /** Label names, at least one, each nonempty; compared without case, as GitHub does. */
+  readonly labels: readonly string[];
+}
+
+/** Result of `issue.addLabels` and `issue.removeLabels`. */
+export interface GithubIssueLabelsResult {
+  /** Issue number. */
+  readonly number: number;
+  /** The labels this attempt added or removed, a subset of the given ones. */
+  readonly labels: readonly string[];
+  /**
+   * Whether this attempt changed the issue. After a crash it can be false although an earlier
+   * attempt of the same step changed it.
+   */
+  readonly acted: boolean;
+}
+
+/** Arguments of `label.ensure`. */
+export interface GithubLabelEnsureOptions {
+  /** Label name, nonempty. */
+  readonly name: string;
+  /** Colour of a new label: six hexadecimal digits without `#`. GitHub picks one by default. */
+  readonly color?: string;
+  /** Description of a new label, nonempty, at most 100 characters. */
+  readonly description?: string;
+}
+
+/** Result of `label.ensure`. */
+export interface GithubLabelEnsureResult {
+  /** The label's name as GitHub spells it. */
+  readonly name: string;
+  /** Whether this attempt created it; false when the repository already had it. */
+  readonly created: boolean;
+}
 
 /** A code-scanning dismissal reason, as GitHub spells it. */
 export type GithubAlertDismissReason = 'false positive' | 'used in tests' | "won't fix";
@@ -239,6 +280,19 @@ export const issueEditResultSchema: z.ZodType<GithubIssueEditResult> = z.object(
   changed: z.array(z.enum(['title', 'body'])),
 });
 
+/** Step schema of `issue.addLabels` and `issue.removeLabels`. @internal */
+export const issueLabelsResultSchema: z.ZodType<GithubIssueLabelsResult> = z.object({
+  number: z.int().positive(),
+  labels: z.array(z.string()),
+  acted: z.boolean(),
+});
+
+/** Step schema of `label.ensure`. @internal */
+export const labelEnsureResultSchema: z.ZodType<GithubLabelEnsureResult> = z.object({
+  name: z.string(),
+  created: z.boolean(),
+});
+
 /** Step schema of `alert.dismiss`. @internal */
 export const alertDismissResultSchema: z.ZodType<GithubAlertDismissResult> = z.object({
   number: z.int().positive(),
@@ -369,6 +423,31 @@ function differing<F extends string>(
     patch[field] = value;
   }
   return { changed, patch };
+}
+
+/** `labels` without repeats, comparing without case as GitHub does; the first spelling wins. @internal */
+export function uniqueLabels(labels: readonly string[]): string[] {
+  const byKey = new Map<string, string>();
+  for (const label of labels)
+    if (!byKey.has(label.toLowerCase())) byKey.set(label.toLowerCase(), label);
+  return [...byKey.values()];
+}
+
+/** The `labels` that the issue has (`present`), or that it lacks. @internal */
+export function labelsWhere(
+  labels: readonly string[],
+  current: readonly string[],
+  present: boolean,
+): string[] {
+  const has = new Set(current.map((label) => label.toLowerCase()));
+  return labels.filter((label) => has.has(label.toLowerCase()) === present);
+}
+
+/** Whether GitHub answered 404; a GitHub Enterprise Server body may carry no status. @internal */
+export function isMissing(error: GithubErrorBody): boolean {
+  return error.status === undefined
+    ? /not found|does not exist/iu.test(error.message)
+    : String(error.status) === '404';
 }
 
 /** Whether an alert needs no dismissal: it is already dismissed or fixed. @internal */
@@ -523,6 +602,14 @@ query($owner: String!, $name: String!, $number: Int!) {
   }
 }`);
 
+/** An issue's label names; GitHub allows an issue 100. @internal */
+export const ISSUE_LABELS_QUERY: string = compact(`
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) { number labels(first: 100) { pageInfo { hasNextPage } nodes { name } } }
+  }
+}`);
+
 /** The thread read argv; the thread ID goes in as a raw `-f` string. @internal */
 export function threadReadArgv(repo: GithubRepo, threadId: string): [string, ...string[]] {
   return apiArgv(
@@ -570,6 +657,30 @@ export function issueStateArgv(repo: GithubRepo, number: number): [string, ...st
 /** The issue title and body read argv. @internal */
 export function issueTextArgv(repo: GithubRepo, number: number): [string, ...string[]] {
   return graphqlArgv(repo, ISSUE_TEXT_QUERY, false, {}, { number });
+}
+
+/** The issue labels read argv. @internal */
+export function issueLabelsArgv(repo: GithubRepo, number: number): [string, ...string[]] {
+  return graphqlArgv(repo, ISSUE_LABELS_QUERY, false, {}, { number });
+}
+
+/** `DELETE repos/O/R/issues/N/labels/NAME`. @internal */
+export function labelRemoveArgv(
+  repo: GithubRepo,
+  number: number,
+  label: string,
+): [string, ...string[]] {
+  return apiArgv(
+    repo,
+    '-X',
+    'DELETE',
+    `repos/${repo.owner}/${repo.name}/issues/${String(number)}/labels/${encodeURIComponent(label)}`,
+  );
+}
+
+/** `GET repos/O/R/labels/NAME`. @internal */
+export function labelReadArgv(repo: GithubRepo, name: string): [string, ...string[]] {
+  return apiArgv(repo, `repos/${repo.owner}/${repo.name}/labels/${encodeURIComponent(name)}`);
 }
 
 /** The alert read argv. @internal */
@@ -724,6 +835,54 @@ export const issueTextResponseSchema = z.object({
     }),
   }),
 });
+
+/** The issue labels read. @internal */
+export const issueLabelsResponseSchema = z
+  .object({
+    data: z.object({
+      repository: z.object({
+        issue: z.object({
+          number: issueNumber,
+          labels: connection(z.object({ name: z.string() })),
+        }),
+      }),
+    }),
+  })
+  .superRefine((response, ctx) => {
+    if (response.data.repository.issue.labels.pageInfo.hasNextPage)
+      incomplete(ctx, 'issue.labels', ['data', 'repository', 'issue', 'labels']);
+  });
+
+/** GitHub's error body, printed on stdout when gh exits 1. */
+const errorBody = z.object({
+  message: z.string(),
+  status: z.union([z.string(), z.int()]).optional(),
+});
+
+/** GitHub's error body. @internal */
+export type GithubErrorBody = z.infer<typeof errorBody>;
+
+/** The labels of the issue after a label is added or removed. */
+const labelNames = z.array(z.object({ name: z.string() }));
+
+/** `POST repos/O/R/issues/N/labels` response. @internal */
+export const labelsPostResponseSchema = labelNames;
+
+/** `DELETE repos/O/R/issues/N/labels/NAME` under `okExitCodes: [0, 1]`. @internal */
+export const labelRemoveResponseSchema = z.union([labelNames, errorBody]);
+
+/**
+ * `GET repos/O/R/labels/NAME` under `okExitCodes: [0, 1]`. The 404 comes first, so a rehearsed
+ * `label.ensure` takes the write path. @internal
+ */
+export const labelReadResponseSchema = z.union([
+  z.object({ message: z.string(), status: z.literal('404') }),
+  z.object({ name: z.string() }),
+  errorBody,
+]);
+
+/** `POST repos/O/R/labels` response. @internal */
+export const labelPostResponseSchema = z.object({ name: z.string() });
 
 /** `PATCH repos/O/R/issues/N` response. @internal */
 export const issuePatchResponseSchema = z.object({ number: issueNumber });
@@ -1237,7 +1396,7 @@ export const pullCloseResponseSchema = z.object({
  */
 export const mergeResponseSchema = z.union([
   z.object({ merged: z.literal(true), sha: z.string(), message: z.string().optional() }),
-  z.object({ message: z.string(), status: z.union([z.string(), z.int()]).optional() }),
+  errorBody,
 ]);
 
 /** A validated merge response. @internal */

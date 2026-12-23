@@ -39,8 +39,12 @@ import {
   findMarked,
   graphqlWrite,
   issueCreateResultSchema,
+  isMissing,
   issueEdit,
   issueEditResultSchema,
+  issueLabelsArgv,
+  issueLabelsResponseSchema,
+  issueLabelsResultSchema,
   issueListArgv,
   issueListPageSchema,
   ISSUE_PAGE_SIZE,
@@ -51,6 +55,14 @@ import {
   issueStateResultSchema,
   issueTextArgv,
   issueTextResponseSchema,
+  labelEnsureResultSchema,
+  labelPostResponseSchema,
+  labelReadArgv,
+  labelReadResponseSchema,
+  labelRemoveArgv,
+  labelRemoveResponseSchema,
+  labelsPostResponseSchema,
+  labelsWhere,
   mergeArgv,
   mergeAsyncArgv,
   mergeAsyncResultArgv,
@@ -97,6 +109,7 @@ import {
   threadReadResponseSchema,
   threadReplyResultSchema,
   truncateDismissComment,
+  uniqueLabels,
   uniqueRuns,
   withMarker,
   type GithubAlertDismissOptions,
@@ -107,11 +120,16 @@ import {
   type GithubIssueCloseOptions,
   type GithubIssueCloseReason,
   type GithubIssueCreateOptions,
+  type GithubErrorBody,
   type GithubIssueCreateResult,
   type GithubIssueEditOptions,
   type GithubIssueEditResult,
+  type GithubIssueLabelsOptions,
+  type GithubIssueLabelsResult,
   type GithubIssueReopenOptions,
   type GithubIssueStateResult,
+  type GithubLabelEnsureOptions,
+  type GithubLabelEnsureResult,
   type GithubPrCloseOptions,
   type GithubPrCloseResult,
   type GithubPrCreateOptions,
@@ -188,6 +206,24 @@ export interface GithubWriteOps {
       args: GithubIssueEditOptions,
       policy?: GithubWriteSettings,
     ) => Promise<GithubIssueEditResult>;
+    readonly addLabels: (
+      id: string,
+      args: GithubIssueLabelsOptions,
+      policy?: GithubWriteSettings,
+    ) => Promise<GithubIssueLabelsResult>;
+    readonly removeLabels: (
+      id: string,
+      args: GithubIssueLabelsOptions,
+      policy?: GithubWriteSettings,
+    ) => Promise<GithubIssueLabelsResult>;
+  };
+  /** See `GithubClient.label`. */
+  readonly label: {
+    readonly ensure: (
+      id: string,
+      args: GithubLabelEnsureOptions,
+      policy?: GithubWriteSettings,
+    ) => Promise<GithubLabelEnsureResult>;
   };
   /** See `GithubClient.alert`. */
   readonly alert: {
@@ -295,6 +331,9 @@ const VERSIONS = {
   'issue.close': 'github.issue.close/1',
   'issue.reopen': 'github.issue.reopen/1',
   'issue.edit': 'github.issue.edit/1',
+  'issue.addLabels': 'github.issue.addLabels/1',
+  'issue.removeLabels': 'github.issue.removeLabels/1',
+  'label.ensure': 'github.label.ensure/1',
   'alert.dismiss': 'github.alert.dismiss/1',
   'pr.create': 'github.pr.create/1',
   'pr.edit': 'github.pr.edit/1',
@@ -367,6 +406,10 @@ function labelList(value: unknown, op: WriteOp): string[] | null {
   if (!Array.isArray(value)) throw new Error(`github ${op} labels must be an array of strings.`);
   return (value as unknown[]).map((label) => text(label, `github ${op} label`));
 }
+
+/** ` (HTTP N)` for an error message, or nothing when GitHub's body has no status. */
+const httpStatus = (error: GithubErrorBody): string =>
+  error.status === undefined ? '' : ` (HTTP ${String(error.status)})`;
 
 /** `repo` as it enters a write's identity: `HOST/OWNER/REPO` or `OWNER/REPO`. */
 const repoKey = (repo: GithubRepo): string =>
@@ -529,6 +572,50 @@ export function githubWrites(
         };
       },
     );
+  }
+
+  /** Add the labels the issue lacks, or remove the ones it has. */
+  function changeLabels(
+    op: 'issue.addLabels' | 'issue.removeLabels',
+    id: string,
+    args: unknown,
+    policy: unknown,
+  ): Promise<GithubIssueLabelsResult> {
+    const adding = op === 'issue.addLabels';
+    const given = options(args, op);
+    const settings = helpers.policy(policy);
+    const number = positiveInteger(given['number'], `github ${op} number`);
+    const labels = uniqueLabels(labelList(given['labels'], op) ?? []);
+    if (!labels.length) throw new Error(`github ${op} needs at least one label.`);
+    return step(op, id, { number, labels }, issueLabelsResultSchema, settings, async (gh) => {
+      const { issue } = (await gh.read(issueLabelsArgv(repo, number), issueLabelsResponseSchema))
+        .data.repository;
+      const current = issue.labels.nodes.map((label) => label.name);
+      const wanted = labelsWhere(labels, current, !adding);
+      const changed: string[] = [];
+      if (adding && wanted.length > 0) {
+        await gh.write(
+          restWrite(repo, 'POST', `issues/${String(number)}/labels`, { labels: wanted }),
+          labelsPostResponseSchema,
+        );
+        changed.push(...wanted);
+      }
+      if (!adding)
+        for (const label of wanted) {
+          const answer = await gh.json(
+            labelRemoveArgv(repo, number, label),
+            labelRemoveResponseSchema,
+            [0, 1],
+          );
+          if (!('message' in answer)) changed.push(label);
+          // The issue exists, since its labels were just read: someone else removed the label.
+          else if (!isMissing(answer))
+            throw new Error(
+              `github ${op} ${id}: GitHub did not remove ${JSON.stringify(label)} from #${String(number)}${httpStatus(answer)}: ${answer.message}`,
+            );
+        }
+      return { number, labels: changed, acted: changed.length > 0 };
+    });
   }
 
   return {
@@ -720,6 +807,51 @@ export function githubWrites(
                 issuePatchResponseSchema,
               );
             return { number, edited: changed.length > 0, reason: null, changed };
+          },
+        );
+      },
+      addLabels: (id, args, policy) => changeLabels('issue.addLabels', id, args, policy),
+      removeLabels: (id, args, policy) => changeLabels('issue.removeLabels', id, args, policy),
+    },
+
+    label: {
+      ensure: (id, args, policy) => {
+        const given = options(args, 'label.ensure');
+        const settings = helpers.policy(policy);
+        const name = text(given['name'], 'github label.ensure name');
+        const color = optionalText(given['color'], 'github label.ensure color');
+        if (color !== null && !/^[0-9a-f]{6}$/iu.test(color))
+          throw new Error(
+            'github label.ensure color must be six hexadecimal digits, without the leading #.',
+          );
+        const description = optionalText(given['description'], 'github label.ensure description');
+        if (description !== null && Array.from(description).length > 100)
+          throw new Error("github label.ensure description exceeds GitHub's 100 characters.");
+        return step(
+          'label.ensure',
+          id,
+          { name, color, description },
+          labelEnsureResultSchema,
+          settings,
+          async (gh) => {
+            // gh exits 1 on an HTTP error and prints GitHub's error body.
+            const found = await gh.json(labelReadArgv(repo, name), labelReadResponseSchema, [0, 1]);
+            if ('name' in found) return { name: found.name, created: false };
+            if (!isMissing(found))
+              throw new Error(
+                `github label.ensure ${id}: GitHub did not say whether ${JSON.stringify(name)} exists${httpStatus(found)}: ${found.message}`,
+              );
+            // Someone else creating it since the read makes GitHub answer 422; the attempt fails,
+            // and a retry finds the label.
+            const label = await gh.write(
+              restWrite(repo, 'POST', 'labels', {
+                name,
+                ...(color === null ? {} : { color }),
+                ...(description === null ? {} : { description }),
+              }),
+              labelPostResponseSchema,
+            );
+            return { name: label.name, created: true };
           },
         );
       },
@@ -1027,7 +1159,7 @@ export function githubWrites(
             const failure = mergeFailure(response, after, sha, base);
             if (failure === 'unknown')
               throw new Error(
-                `github pr.merge ${id}: GitHub refused to merge #${String(number)}${response.status === undefined ? '' : ` (HTTP ${String(response.status)})`}: ${response.message}`,
+                `github pr.merge ${id}: GitHub refused to merge #${String(number)}${httpStatus(response)}: ${response.message}`,
               );
             return settled(after, failure, failure === 'merged' ? null : response.message);
           },

@@ -87,6 +87,10 @@
   copied only the run record, so a question answered with `workflow answer` but not yet consumed
   still ended the preview as suspended, while the real resume continued. The preview now consumes a
   copy of the delivery, and the real resume still finds the original.
+- Add `gh.label.ensure`, `gh.issue.addLabels` and `gh.issue.removeLabels` to `quiet-choir/github`
+  (#682; amends ADR 0046). Each reads first and writes only what differs: a repository label is
+  created only when it is missing, and removing a label the issue does not have succeeds without a
+  write. execute-epic-ticket uses them for its `needs-decision` label instead of raw `gh api` steps.
 - Add `gh.issue.edit` and `gh.pr.close` to `quiet-choir/github` (#668; amends ADR 0046 and ADR
   0047). `issue.edit` changes an issue's title or body. A new body comes with `expectBody`, the body
   it was made from; if someone else edited the issue meanwhile, nothing changes and the result says

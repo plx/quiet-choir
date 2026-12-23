@@ -1,6 +1,6 @@
 # 0046: Reconciled GitHub writes
 
-- Status: accepted; amended by #668 (issue body edits, see the amendment below)
+- Status: accepted; amended by #668 (issue edits) and #682 (labels), see the amendments below
 - Issue: #161 (slice C1 of #21)
 - Builds on: [0021](0021-durable-commands-and-files.md) (commands),
   [0044](0044-gh-backed-github-reads.md) (GitHub reads), [0045](0045-head-pinned-github-waits.md)
@@ -107,3 +107,15 @@ way.
   the `PATCH` stays uncovered, as for every check-then-act op.
 - **Not an append operation.** Appending a line, ticking one and inserting one are pure edits of the
   body in the caller, so one op serves them all.
+
+## Amendment: labels (#682)
+
+`label.ensure`, `issue.addLabels` and `issue.removeLabels` (each at `/1`) are check-then-act like
+`issue.close`. They read first and write only what differs, comparing names without case. A label is
+named by one URL-encoded path segment.
+
+- **A 404 is data, any other refusal throws.** `label.ensure` creates only on GitHub's 404, and a
+  404 on a removal means someone else removed the label, since the issue was just read. The other
+  answers fail the attempt with GitHub's message, so a retry asks again.
+- **An existing label is not changed.** `label.ensure` makes sure of the name only. Its colour and
+  description belong to whoever set them.

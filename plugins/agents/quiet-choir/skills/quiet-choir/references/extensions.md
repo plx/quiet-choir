@@ -476,11 +476,14 @@ issue is linked at once, and a found issue's parent is looked up (another parent
 to change, returning `acted: false` or `dismissed: false` otherwise.
 `gh.issue.edit(id, { number, title?, body?, expectBody? })` patches only differing fields; a new
 `body` needs `expectBody`, the body it was made from, and an issue whose body is neither returns
-`reason: 'body-changed'` with no write, so read it again and redo the edit. GitHub has no
-`If-Match`, so a concurrent change between the read and the write is not detected. Bodies go to gh
-on stdin. Pass `{ retry: { maxAttempts: 3 } }` as the third argument; the writes are safe to repeat.
-A fork re-posts writes its source left unfinished, and a rehearsed `issue.reopen` skips. See
-[GitHub writes](github.md#writes).
+`reason: 'body-changed'` with no write, so read it again and redo the edit.
+`gh.issue.addLabels(id, { number, labels })` and `gh.issue.removeLabels(id, { number, labels })`
+change only the labels that differ (a label already gone is success), and
+`gh.label.ensure(id, { name, color?, description? })` creates a repository label that is missing.
+GitHub has no `If-Match`, so a concurrent change between the read and the write is not detected.
+Bodies go to gh on stdin. Pass `{ retry: { maxAttempts: 3 } }` as the third argument; the writes are
+safe to repeat. A fork re-posts writes its source left unfinished, and a rehearsed `issue.reopen`
+skips. See [GitHub writes](github.md#writes).
 
 Pull request writes use only `gh api`. `gh.pr.create(id, { head, base, title, body, draft? })`
 returns the pull request carrying its marker in any state and base, else an open one for the

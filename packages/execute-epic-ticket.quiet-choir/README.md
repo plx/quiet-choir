@@ -127,14 +127,13 @@ given, else its own default root.
 
 Every mechanical step is a durable effect that costs no model call. There is no Clerk, Copyist or
 Recopyist and no verified relay. GitHub reads, waits and writes go through `quiet-choir/github`,
-except what it lacks: label writes, the sub-issue link of an issue found by title, an issue read
-that answers a 404 with null, and the exact-title lookup are versioned steps over raw `gh api` in
-`lib/github.ts`. Git and the check suite run as versioned `ctx.step` callbacks (`lib/git.ts`,
-`lib/checks.ts`). The checklist tick and the slice insert are pure edits of the epic body, written
-with `issue.edit` by the steps merge-down uses for its follow-up epic
-(`merge-down.quiet-choir/lib/epic.ts`). Each reads before it writes, so a retry or resume finds the
-state the last attempt left: a ticked line is not ticked again, a listed slice is not listed again,
-a push that happened is skipped.
+except what it lacks: the sub-issue link of an issue found by title, an issue read that answers a
+404 with null, and the exact-title lookup are versioned steps over raw `gh api` in `lib/github.ts`.
+Git and the check suite run as versioned `ctx.step` callbacks (`lib/git.ts`, `lib/checks.ts`). The
+checklist tick and the slice insert are pure edits of the epic body, written with `issue.edit` by
+the steps merge-down uses for its follow-up epic (`merge-down.quiet-choir/lib/epic.ts`). Each reads
+before it writes, so a retry or resume finds the state the last attempt left: a ticked line is not
+ticked again, a listed slice is not listed again, a push that happened is skipped.
 
 Nothing unverified is published. The implementer reports criteria, not `checkPassed` or a head;
 `verify` refuses missing reported commits, a branch with no commits of its own and a dirty tree; the
@@ -212,9 +211,8 @@ without a `ticket` or an unknown `until` fails before the run starts.
 - **Checklist edits** read the epic body and write it back only if nobody edited it meanwhile, else
   read it again. After five reads that someone else's edit followed, the body is left alone and
   `notes` says which line is missing or not ticked.
-- **Raw `gh api` mechanics** for what `quiet-choir/github` lacks: label ensure, add and remove (a
-  missing label on removal is success), and the sub-issue link (`addSubIssue` after a parent read;
-  an issue under another parent is never moved).
+- **Raw `gh api` mechanics** for what `quiet-choir/github` lacks: the sub-issue link (`addSubIssue`
+  after a parent read; an issue under another parent is never moved).
 - **Title lookup before filing.** `issue.create` reconciles only by its run-scoped marker, so a run
   restarted with a new run ID could file again; every slice, follow-up and the follow-up epic is
   first looked up by exact title among open issues, as the native helper filed: among the parent's
@@ -337,7 +335,6 @@ issues:
 | Gap                                                                                                     | ADR       | Issue          |
 | ------------------------------------------------------------------------------------------------------- | --------- | -------------- |
 | `ctx.worktree` cannot be rehearsed under `--dry-run`, and a handle cannot adopt a branch across runs    | 0063      | #681           |
-| `quiet-choir/github` has no label writes (ensure, add, remove)                                          | 0046      | #682           |
 | `quiet-choir/github` has no sub-issue link write for an issue it did not file                           | 0046      | not filed yet  |
 | `issue.create` reconciles only by a run-scoped marker, so a fresh run refiles without a title lookup    | 0046      | #683           |
 | `nextTicket` has no preferred-ticket option (the native `--prefer`)                                     | 0048      | #684           |

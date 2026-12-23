@@ -1,18 +1,15 @@
 // GitHub mechanics that quiet-choir/github does not offer yet, as versioned steps over raw `gh api`:
-// label writes (#682), the sub-issue link, an issue read that tolerates a 404, the exact-title lookup
-// before filing, and the local ledger. Each step reads before it writes, so a retry or resume after a
+// the sub-issue link, an issue read that tolerates a 404, the exact-title lookup before filing, and
+// the local ledger. Each step reads before it writes, so a retry or resume after a
 // crash finds the state the last attempt left and does nothing twice.
 import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { z, type StepContext, type WorkflowContext } from 'quiet-choir';
+import { z, type WorkflowContext } from 'quiet-choir';
 import { parseGithubRepo } from 'quiet-choir/github';
 import { run } from '../../merge-down.quiet-choir/lib/git.js';
-import { BodyEdit } from '../contracts.js';
 
 const write = { retry: { maxAttempts: 3, on: ['process', 'timeout'] as const } };
-const LABEL_COLOR = 'BFD4F2';
-const LABEL_DESCRIPTION = 'Set by the execute-epic-ticket workflow';
 
 /**
  * `gh api` argv builder for `repo` (`OWNER/REPO` or `HOST/OWNER/REPO`): `slug` is the REST path
@@ -38,109 +35,6 @@ function repoApi(repo: string): {
 /** Whether a failed `gh api` call was a 404. */
 const notFound = (result: { stdout: string; stderr: string }): boolean =>
   /HTTP 404|Not Found/i.test(result.stderr + result.stdout);
-
-/** Create a label in the repository unless it exists. */
-export function ensureLabel(
-  ctx: WorkflowContext,
-  id: string,
-  input: { readonly repo: string; readonly label: string },
-): Promise<{ created: boolean }> {
-  return ctx.step(id, {
-    identity: 'version',
-    version: 'epic-ticket.ensure-label/1',
-    input: { ...input },
-    schema: z.object({ created: z.boolean() }),
-    ...write,
-    async run(context) {
-      const { slug, api } = repoApi(input.repo);
-      const path = `${slug}/labels/${encodeURIComponent(input.label)}`;
-      const found = await run(context, api(path, '--silent'));
-      if (found.code === 0) return { created: false };
-      if (!notFound(found)) throw new Error(`gh api ${path}: ${found.stderr.trim()}`);
-      await context.exec(
-        api(
-          '-X',
-          'POST',
-          `${slug}/labels`,
-          '-f',
-          `name=${input.label}`,
-          '-f',
-          `color=${LABEL_COLOR}`,
-          '-f',
-          `description=${LABEL_DESCRIPTION}`,
-          '--silent',
-        ),
-      );
-      return { created: true };
-    },
-  });
-}
-
-/** An issue's label names. */
-async function labelsOf(context: StepContext, repo: string, number: number): Promise<string[]> {
-  const { slug, api } = repoApi(repo);
-  const issue = await context.exec.json(
-    api(`${slug}/issues/${String(number)}`, '--jq', '{labels: [.labels[].name]}'),
-    { schema: z.object({ labels: z.array(z.string()) }) },
-  );
-  return issue.labels;
-}
-
-/** Add a label to an issue unless it has it. */
-export function addLabel(
-  ctx: WorkflowContext,
-  id: string,
-  input: { readonly repo: string; readonly number: number; readonly label: string },
-): Promise<{ changed: boolean }> {
-  return ctx.step(id, {
-    identity: 'version',
-    version: 'epic-ticket.add-label/1',
-    input: { ...input },
-    schema: BodyEdit,
-    ...write,
-    async run(context) {
-      if ((await labelsOf(context, input.repo, input.number)).includes(input.label))
-        return { changed: false };
-      const { slug, api } = repoApi(input.repo);
-      await context.exec(
-        api(
-          '-X',
-          'POST',
-          `${slug}/issues/${String(input.number)}/labels`,
-          '-f',
-          `labels[]=${input.label}`,
-          '--silent',
-        ),
-      );
-      return { changed: true };
-    },
-  });
-}
-
-/** Remove a label from an issue; a label the issue does not have (a 404) is success. */
-export function removeLabel(
-  ctx: WorkflowContext,
-  id: string,
-  input: { readonly repo: string; readonly number: number; readonly label: string },
-): Promise<{ changed: boolean }> {
-  return ctx.step(id, {
-    identity: 'version',
-    version: 'epic-ticket.remove-label/1',
-    input: { ...input },
-    schema: BodyEdit,
-    ...write,
-    async run(context) {
-      if (!(await labelsOf(context, input.repo, input.number)).includes(input.label))
-        return { changed: false };
-      const { slug, api } = repoApi(input.repo);
-      const path = `${slug}/issues/${String(input.number)}/labels/${encodeURIComponent(input.label)}`;
-      const removed = await run(context, api('-X', 'DELETE', path, '--silent'));
-      if (removed.code === 0) return { changed: true };
-      if (notFound(removed)) return { changed: false };
-      throw new Error(`gh api -X DELETE ${path}: ${removed.stderr.trim()}`);
-    },
-  });
-}
 
 /** An issue's number, title and uppercased state; a pull request is not an issue. */
 export const IssueState = z.object({

@@ -266,9 +266,6 @@ export type Snapshot = z.output<typeof Snapshot>;
 export const Published = z.object({ head: z.string(), pushed: z.boolean() });
 export type Published = z.output<typeof Published>;
 
-/** What a label write reports. */
-export const BodyEdit = z.object({ changed: z.boolean() });
-
 const ticketRef = z.object({ number: z.int(), title: z.string(), status: z.string() });
 
 /** Item counts of an epic survey, in the native shape. */

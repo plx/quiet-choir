@@ -13,6 +13,13 @@ export const HOLD_LABELS = ['blocked', 'needs-decision', 'on-hold'] as const;
 /** The label a needs-decision question gets, and a decision removes. */
 export const DECISION_LABEL = 'needs-decision';
 
+/** The decision label as the workflow creates it in a repository that lacks it. */
+export const DECISION_LABEL_DEFINITION = {
+  name: DECISION_LABEL,
+  color: 'BFD4F2',
+  description: 'Set by the execute-epic-ticket workflow',
+} as const;
+
 /**
  * The labels that hold a ticket: input `holdLabels` (#739), else the defaults. The decision label
  * always holds, because the workflow itself sets it when it asks a question: a list without it would

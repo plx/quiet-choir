@@ -113,8 +113,12 @@ import type {
   GithubIssueCreateResult,
   GithubIssueEditOptions,
   GithubIssueEditResult,
+  GithubIssueLabelsOptions,
+  GithubIssueLabelsResult,
   GithubIssueReopenOptions,
   GithubIssueStateResult,
+  GithubLabelEnsureOptions,
+  GithubLabelEnsureResult,
   GithubPrCloseOptions,
   GithubPrCloseResult,
   GithubPrCreateOptions,
@@ -194,8 +198,12 @@ export type {
   GithubIssueEditField,
   GithubIssueEditOptions,
   GithubIssueEditResult,
+  GithubIssueLabelsOptions,
+  GithubIssueLabelsResult,
   GithubIssueReopenOptions,
   GithubIssueStateResult,
+  GithubLabelEnsureOptions,
+  GithubLabelEnsureResult,
   GithubPrCloseOptions,
   GithubPrCloseResult,
   GithubPrCreateOptions,
@@ -449,6 +457,42 @@ export interface GithubIssueWrites {
     args: GithubIssueEditOptions,
     policy?: GithubWritePolicy,
   ): Promise<GithubIssueEditResult>;
+  /**
+   * Add labels to an issue, check-then-act: read its labels and `POST` only the ones it lacks,
+   * compared without case; an issue that has them all returns `acted: false` with no write. Make
+   * sure each label exists in the repository first, with {@link GithubLabelWrites.ensure}.
+   */
+  addLabels(
+    id: string,
+    args: GithubIssueLabelsOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubIssueLabelsResult>;
+  /**
+   * Remove labels from an issue, check-then-act: read its labels and send one `DELETE` for each
+   * given label it has, compared without case; an issue that has none of them returns
+   * `acted: false` with no write. A label someone else removed since the read (a 404) is success,
+   * and is not in `labels`. An issue that does not exist, or is a pull request, throws.
+   */
+  removeLabels(
+    id: string,
+    args: GithubIssueLabelsOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubIssueLabelsResult>;
+}
+
+/** Repository label writes. */
+export interface GithubLabelWrites {
+  /**
+   * Make sure the repository has a label: read it, and create it only when GitHub answers 404. A
+   * label that exists is returned with `created: false` and keeps its colour and description. When
+   * someone else creates it between the read and the `POST`, GitHub refuses with a 422 and the
+   * attempt fails; pass a retry, whose read finds the label.
+   */
+  ensure(
+    id: string,
+    args: GithubLabelEnsureOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubLabelEnsureResult>;
 }
 
 /** Review thread writes. */
@@ -712,6 +756,8 @@ export interface GithubClient {
   readonly codeScanning: GithubCodeScanningReads;
   /** Epic reads. */
   readonly epic: GithubEpicReads;
+  /** Repository label writes. */
+  readonly label: GithubLabelWrites;
   /** Review thread writes. */
   readonly thread: GithubThreadWrites;
   /** Code-scanning alert writes. */
@@ -910,6 +956,7 @@ export function github(
         read(id, epicSnapshotRead(repo, args.number, args.headRefPrefix), policy),
     },
     comment: writes.comment,
+    label: writes.label,
     thread: writes.thread,
     alert: writes.alert,
     checks: writes.checks,

@@ -36,22 +36,20 @@ import {
 import { runCheck, type CheckResult } from '../lib/checks.js';
 import { publish, resolvePaths, snapshot, start, ticketDir, verify } from '../lib/git.js';
 import {
-  addLabel,
   appendLedger,
-  ensureLabel,
   findOpenIssueByTitle,
   type FoundIssue,
   issueState,
   linkSubIssue,
   openSubIssues,
   type IssueState,
-  removeLabel,
 } from '../lib/github.js';
 import {
   candidates,
   closeReason,
   counts,
   DECISION_LABEL,
+  DECISION_LABEL_DEFINITION,
   firstSentence,
   followupFooter,
   holdLabels,
@@ -309,7 +307,8 @@ export default defineWorkflow({
           { number: n, body: prompts.DecisionComment({ decision: A.decision }).text },
           write,
         );
-        await removeLabel(ctx, id('decision', 'label'), { repo, number: n, label: DECISION_LABEL });
+        const label = { number: n, labels: [DECISION_LABEL] };
+        await gh.issue.removeLabels(id('decision', 'label'), label, write);
       }
 
       if (c.status === 'in-flight') {
@@ -477,8 +476,9 @@ export default defineWorkflow({
           { number: n, body: verdict.issueComment.trim() || question.question },
           write,
         );
-        await ensureLabel(ctx, id('ask', 'ensure-label'), { repo, label: DECISION_LABEL });
-        await addLabel(ctx, id('ask', 'add-label'), { repo, number: n, label: DECISION_LABEL });
+        await gh.label.ensure(id('ask', 'ensure-label'), DECISION_LABEL_DEFINITION, write);
+        const label = { number: n, labels: [DECISION_LABEL] };
+        await gh.issue.addLabels(id('ask', 'add-label'), label, write);
         return finish('needs-decision', {
           headline: `#${String(n)} "${c.title}" needs a decision: ${question.question}`,
           notes: [...record.notes, `question posted: ${posted.url}`],

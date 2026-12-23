@@ -18,11 +18,14 @@ import {
   githubMarker,
   hasMarker,
   isTestPath,
+  issueLabelsResponseSchema,
   issueListPageSchema,
   issuePatchResponseSchema,
   issuePostResponseSchema,
   issueStateResponseSchema,
   issueTextResponseSchema,
+  labelPostResponseSchema,
+  labelsPostResponseSchema,
   parentDecision,
   parentIdResponseSchema,
   parentReadResponseSchema,
@@ -86,6 +89,9 @@ interface FakeState {
   readonly threads: Record<string, { isResolved: boolean; comments: ThreadComment[] }>;
   readonly issues: Record<string, FakeIssue>;
   readonly alerts: Record<string, FakeAlert>;
+  readonly labels?: { readonly name: string; readonly color?: string }[];
+  readonly labelError?: { readonly status: number; readonly message: string };
+  readonly unlabelAfterRead?: string;
   readonly crashAfterCommit: string | null;
   readonly calls: FakeCall[];
 }
@@ -96,8 +102,8 @@ const fake = (seed: Partial<FakeState> = {}) => harness.fake<FakeState>(seed);
 
 /** A write's route: the mutation name, or `METHOD path` without the repository prefix. */
 function route(call: FakeCall): string | null {
-  if (call.stdin === null) return null;
-  if (call.argv.includes('graphql')) {
+  if (call.stdin === null && !call.argv.includes('DELETE')) return null;
+  if (call.stdin !== null && call.argv.includes('graphql')) {
     const { query } = JSON.parse(call.stdin) as { query: string };
     return `graphql ${/\{\s*(\w+)\s*\(/u.exec(query)?.[1] ?? '?'}`;
   }
@@ -119,6 +125,7 @@ function kinds(state: FakeState): string[] {
     if (text.includes('viewer {')) return 'viewer';
     if (text.includes('creator=')) return 'list';
     if (text.includes('number title body')) return 'text';
+    if (text.includes('number labels(')) return 'labels';
     return text;
   });
 }
@@ -268,6 +275,38 @@ const crashCases: Readonly<Record<string, CrashCase>> = {
       });
     },
     writes: ['PATCH issues/7'],
+  },
+  'issue.addLabels': {
+    label: 'issue.addLabels',
+    seed: () => ({ issues: issue(7, { labels: ['bug'] }) }),
+    crash: 'POST issues/7/labels',
+    op: (gh, policy) =>
+      gh.issue.addLabels('write', { number: 7, labels: ['bug', 'needs-decision'] }, policy),
+    check: (state) => {
+      expect(state.issues['7']?.labels).toEqual(['bug', 'needs-decision']);
+    },
+    writes: ['POST issues/7/labels'],
+  },
+  'issue.removeLabels': {
+    label: 'issue.removeLabels',
+    seed: () => ({ issues: issue(7, { labels: ['bug', 'needs-decision'] }) }),
+    crash: 'DELETE issues/7/labels/needs-decision',
+    op: (gh, policy) =>
+      gh.issue.removeLabels('write', { number: 7, labels: ['needs-decision'] }, policy),
+    check: (state) => {
+      expect(state.issues['7']?.labels).toEqual(['bug']);
+    },
+    writes: ['DELETE issues/7/labels/needs-decision'],
+  },
+  'label.ensure': {
+    label: 'label.ensure',
+    seed: () => ({}),
+    crash: 'POST labels',
+    op: (gh, policy) => gh.label.ensure('write', { name: 'needs-decision' }, policy),
+    check: (state) => {
+      expect(state.labels).toEqual([{ name: 'needs-decision' }]);
+    },
+    writes: ['POST labels'],
   },
 };
 
@@ -725,6 +764,108 @@ describe('conditional ops', () => {
     expect(writes(await state())).toEqual([]);
   });
 
+  it('label.ensure creates a missing label once and leaves an existing one as it is', async () => {
+    const name = 'area: std/types';
+    const { runner, state } = await fake({ labels: [{ name: 'Bug', color: 'ff0000' }] });
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const { ensure } = client(ctx).label;
+        return [
+          await ensure('new', { name, color: 'BFD4F2', description: 'Set by a workflow.' }),
+          await ensure('again', { name, color: '000000' }),
+          await ensure('case', { name: 'bug', color: '000000' }),
+        ];
+      }),
+      { ...setup('ensure'), processRunner: runner },
+    );
+    expect(run.output).toEqual([
+      { name, created: true },
+      { name, created: false },
+      { name: 'Bug', created: false },
+    ]);
+    const after = await state();
+    expect(writes(after)).toEqual(['POST labels']);
+    expect(after.labels).toEqual([
+      { name: 'Bug', color: 'ff0000' },
+      { name, color: 'BFD4F2', description: 'Set by a workflow.' },
+    ]);
+    // The name is one path segment, however it is written.
+    expect(after.calls[0]?.argv.at(-1)).toBe(`repos/${REPO}/labels/area%3A%20std%2Ftypes`);
+  });
+
+  it('addLabels and removeLabels change only what differs, without regard to case', async () => {
+    const { runner, state } = await fake({
+      issues: issue(7, { labels: ['Bug', 'area: std/types', 'keep'] }),
+    });
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const { addLabels, removeLabels } = client(ctx).issue;
+        return [
+          await addLabels('present', { number: 7, labels: ['bug'] }),
+          await addLabels('add', { number: 7, labels: ['bug', 'New', 'new'] }),
+          await removeLabels('absent', { number: 7, labels: ['on-hold'] }),
+          await removeLabels('remove', { number: 7, labels: ['BUG', 'area: std/types', 'gone'] }),
+        ];
+      }),
+      { ...setup('labels'), processRunner: runner },
+    );
+    expect(run.output).toEqual([
+      { number: 7, labels: [], acted: false },
+      { number: 7, labels: ['New'], acted: true },
+      { number: 7, labels: [], acted: false },
+      { number: 7, labels: ['BUG', 'area: std/types'], acted: true },
+    ]);
+    const after = await state();
+    expect(after.issues['7']?.labels).toEqual(['keep', 'New']);
+    expect(kinds(after)).toEqual([
+      ...['labels', 'labels', 'POST issues/7/labels', 'labels', 'labels'],
+      ...['DELETE issues/7/labels/BUG', 'DELETE issues/7/labels/area%3A%20std%2Ftypes'],
+    ]);
+  });
+
+  it('removeLabels counts a label someone else removed first (a 404) as success', async () => {
+    const { runner } = await fake({
+      issues: issue(7, { labels: ['needs-decision'] }),
+      unlabelAfterRead: 'needs-decision',
+    });
+    const run = await runWorkflow(
+      definition((ctx) =>
+        client(ctx).issue.removeLabels('remove', { number: 7, labels: ['needs-decision'] }),
+      ),
+      { ...setup('raced'), processRunner: runner },
+    );
+    expect(run.output).toEqual({ number: 7, labels: [], acted: false });
+  });
+
+  it.each<readonly [string, (gh: GithubClient) => Promise<unknown>]>([
+    ['label.ensure', (gh) => gh.label.ensure('write', { name: 'bug' })],
+    ['removeLabels', (gh) => gh.issue.removeLabels('write', { number: 7, labels: ['bug'] })],
+  ])('%s fails on any GitHub error but a 404', async (_name, op) => {
+    const { runner, state } = await fake({
+      issues: issue(7, { labels: ['bug'] }),
+      labelError: { status: 403, message: 'Resource not accessible by integration' },
+    });
+    await expect(
+      runWorkflow(
+        definition((ctx) => op(client(ctx))),
+        { ...setup('refused'), processRunner: runner },
+      ),
+    ).rejects.toThrow(/\(HTTP 403\): Resource not accessible/u);
+    expect((await state()).issues['7']?.labels).toEqual(['bug']);
+  });
+
+  it('removeLabels fails on an issue that does not exist', async () => {
+    const { runner } = await fake();
+    await expect(
+      runWorkflow(
+        definition((ctx) =>
+          client(ctx).issue.removeLabels('write', { number: 7, labels: ['bug'] }),
+        ),
+        { ...setup('no-issue'), processRunner: runner },
+      ),
+    ).rejects.toThrow(/Command exited with 1/u);
+  });
+
   it('throws on the opposite ifState literal and on invalid arguments before the step opens', async () => {
     const { runner, state } = await fake();
     const attempts: Record<string, (gh: GithubClient) => Promise<unknown>> = {
@@ -751,6 +892,12 @@ describe('conditional ops', () => {
       'edit empty body': (gh) => gh.issue.edit('w', { number: 7, body: '', expectBody: 'b' }),
       'edit length': (gh) =>
         gh.issue.edit('w', { number: 7, body: 'x'.repeat(65_537), expectBody: 'b' }),
+      'add no labels': (gh) => gh.issue.addLabels('w', { number: 7, labels: [] }),
+      'remove empty label': (gh) => gh.issue.removeLabels('w', { number: 7, labels: [''] }),
+      'ensure name': (gh) => gh.label.ensure('w', { name: '' }),
+      'ensure color': (gh) => gh.label.ensure('w', { name: 'bug', color: '#ff0000' }),
+      'ensure description': (gh) =>
+        gh.label.ensure('w', { name: 'bug', description: 'x'.repeat(101) }),
       'dismiss reason': (gh) =>
         gh.alert.dismiss('w', {
           number: 1,
@@ -841,6 +988,9 @@ describe('response schemas', () => {
       ['addSubIssue', addSubIssueResponseSchema],
       ['issueState', issueStateResponseSchema],
       ['issueText', issueTextResponseSchema],
+      ['issueLabels', issueLabelsResponseSchema],
+      ['labelPost', labelPostResponseSchema],
+      ['labelsPost', labelsPostResponseSchema],
     ];
     for (const [name, schema] of cases) {
       const parsed = schema.safeParse(responses[name]);
@@ -976,6 +1126,9 @@ export default defineWorkflow({
       reopen: await gh.issue.reopen('reopen', { number: 7 }),
       retitle: await gh.issue.edit('retitle', { number: 7, title: 'New' }),
       edit: await gh.issue.edit('edit', { number: 7, body: 'New.', expectBody: 'Old.' }),
+      ensure: await gh.label.ensure('ensure', { name: 'needs-decision' }),
+      label: await gh.issue.addLabels('label', { number: 7, labels: ['needs-decision'] }),
+      unlabel: await gh.issue.removeLabels('unlabel', { number: 7, labels: ['needs-decision'] }),
       dismiss: await gh.alert.dismiss('dismiss', { number: 3, comment: 'Test only.' }),
     };
   },
@@ -1005,6 +1158,8 @@ export default defineWorkflow({
       `close POST repos/${REPO}/issues/7/comments`,
       `close PATCH repos/${REPO}/issues/7`,
       `retitle PATCH repos/${REPO}/issues/7`,
+      `ensure POST repos/${REPO}/labels`,
+      `label POST repos/${REPO}/issues/7/labels`,
       `dismiss PATCH repos/${REPO}/code-scanning/alerts/3`,
     ]);
     // A synthesized issue is open, so the rehearsed reopen takes its skip path: only its read.
@@ -1018,6 +1173,10 @@ export default defineWorkflow({
       retitle: { edited: true, changed: ['title'] },
       // A synthesized body is never the literal one the edit expects.
       edit: { edited: false, reason: 'body-changed' },
+      ensure: { created: true },
+      label: { acted: true },
+      // A synthesized issue has none of the given labels, so a rehearsed removal only reads.
+      unlabel: { acted: false },
       dismiss: { dismissed: true, reason: 'false positive' },
     });
   });

@@ -1,6 +1,6 @@
 // A stateful fake `gh` for the reconciled GitHub writes (test/github-writes.test.ts and
 // test/github-pr-writes.test.ts). It answers only `gh api` and never reaches the network. Its state
-// lives in the JSON file named by FAKE_GH_STATE: comments per issue, review threads, issues,
+// lives in the JSON file named by FAKE_GH_STATE: comments per issue, review threads, issues, labels,
 // code-scanning alerts, pull requests and workflow runs, plus a call log of { argv, stdin }. A write
 // whose route key equals `crashAfterCommit` is committed to the state file, the flag is cleared, and
 // the process exits 1 with no stdout: a write GitHub committed whose response the step never saw.
@@ -218,6 +218,19 @@ function main() {
       }
       reply({ data: { repository: { issue: view } } });
     }
+    if (query.includes('number labels(')) {
+      const issue = state.issues?.[variables.number];
+      if (!issue || issue.pull_request) fail('Could not resolve to an Issue');
+      const nodes = (issue.labels ?? []).map((name) => ({ name }));
+      const labels = { pageInfo: { hasNextPage: false }, nodes };
+      // Someone else removes this label right after the read.
+      if (state.unlabelAfterRead) {
+        issue.labels = issue.labels.filter((name) => name !== state.unlabelAfterRead);
+        state.unlabelAfterRead = null;
+        save();
+      }
+      reply({ data: { repository: { issue: { number: issue.number, labels } } } });
+    }
     if (query.includes('number title body')) {
       const issue = state.issues?.[variables.number];
       if (!issue || issue.pull_request) fail('Could not resolve to an Issue');
@@ -271,6 +284,41 @@ function main() {
       list.push(comment);
       committed(`POST issues/${number}/comments`, comment);
     }
+  }
+  // Labels, compared without case as GitHub does.
+  const sameLabel = (name) => (label) => label.toLowerCase() === name.toLowerCase();
+  if (path === 'labels' && method === 'POST') {
+    state.labels ??= [];
+    if (state.labels.some((label) => sameLabel(body.name)(label.name)))
+      httpError(422, 'Validation Failed');
+    state.labels.push(body);
+    committed('POST labels', { id: nextId(), ...body });
+  }
+  if ((match = /^labels\/([^/]+)$/.exec(path)) && method === 'GET') {
+    if (state.labelError) httpError(state.labelError.status, state.labelError.message);
+    const name = decodeURIComponent(match[1]);
+    const label = (state.labels ?? []).find((known) => sameLabel(name)(known.name));
+    if (!label) httpError(404, 'Not Found');
+    reply({ id: 1, ...label });
+  }
+  if ((match = /^issues\/(\d+)\/labels$/.exec(path)) && method === 'POST') {
+    const issue = state.issues[match[1]];
+    issue.labels = [...(issue.labels ?? []), ...body.labels];
+    committed(
+      `POST issues/${match[1]}/labels`,
+      issue.labels.map((name) => ({ name })),
+    );
+  }
+  if ((match = /^issues\/(\d+)\/labels\/([^/]+)$/.exec(path)) && method === 'DELETE') {
+    const issue = state.issues[match[1]];
+    const name = decodeURIComponent(match[2]);
+    if (state.labelError) httpError(state.labelError.status, state.labelError.message);
+    if (!issue.labels?.some(sameLabel(name))) httpError(404, 'Label does not exist');
+    issue.labels = issue.labels.filter((label) => !sameLabel(name)(label));
+    committed(
+      `DELETE issues/${match[1]}/labels/${match[2]}`,
+      issue.labels.map((label) => ({ name: label })),
+    );
   }
   if (path === 'issues') {
     state.issues ??= {};

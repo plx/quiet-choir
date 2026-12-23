@@ -916,6 +916,12 @@ describe('quiet-choir/github write identity', () => {
     'issue.reopen': (gh, policy) => gh.issue.reopen('write', { number: 7 }, policy),
     'issue.edit': (gh, policy) =>
       gh.issue.edit('write', { number: 7, body: 'golden', expectBody: 'old' }, policy),
+    'issue.addLabels': (gh, policy) =>
+      gh.issue.addLabels('write', { number: 7, labels: ['golden'] }, policy),
+    'issue.removeLabels': (gh, policy) =>
+      gh.issue.removeLabels('write', { number: 7, labels: ['golden'] }, policy),
+    'label.ensure': (gh, policy) =>
+      gh.label.ensure('write', { name: 'golden', color: 'BFD4F2' }, policy),
     'alert.dismiss': (gh, policy) =>
       gh.alert.dismiss('write', { number: 3, comment: 'golden' }, policy),
     'pr.create': (gh, policy) =>
@@ -952,6 +958,10 @@ describe('quiet-choir/github write identity', () => {
     // Captured on #668.
     'issue.edit': 'c6567528cbdfeccf5c41f87782d7cf8359929d3eb8a41886325ffd4f588ac109',
     'pr.close': 'cdf151491789db197cea61fd2ad90a2813b297efcefecb16718a0eeb979f34ec',
+    // Captured on #682.
+    'issue.addLabels': '87edd3b240c4acbaa602b36f52c7a56c44ca6d9796e9681144dfd9397deb8f42',
+    'issue.removeLabels': 'cdffd461b2081684561d03e3f2fc27381ab5535eb1b72dff90699b6170f1e0fb',
+    'label.ensure': 'cc2d58738d15a0f796149dda1e9622ccc228ed8cb75ad503a637d86c80451ac7',
     // Recaptured on #589 (github.pr.merge/2: the base-changed refusal).
     'pr.merge': '8fb130b7dba3f9b79f64e78e4d7cf6b0e1489f341d1f0460ffcefa0c47417075',
     // Recaptured on #356 (github.checks.rerunFailed/2).

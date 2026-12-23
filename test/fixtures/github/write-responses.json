@@ -129,6 +129,28 @@
       "repository": { "issue": { "number": 7, "title": "Epic", "body": "- [ ] #8 One" } }
     }
   },
+  "issueLabels": {
+    "data": {
+      "repository": {
+        "issue": {
+          "number": 7,
+          "labels": { "pageInfo": { "hasNextPage": false }, "nodes": [{ "name": "bug" }] }
+        }
+      }
+    }
+  },
+  "labelPost": {
+    "id": 208045946,
+    "node_id": "LA_kwDOPexample",
+    "url": "https://api.github.com/repos/octo-org/quiet-choir/labels/bug",
+    "name": "bug",
+    "description": "Something isn't working",
+    "color": "f29513",
+    "default": true
+  },
+  "labelsPost": [
+    { "id": 208045946, "node_id": "LA_kwDOPexample", "name": "bug", "color": "f29513" }
+  ],
   "pullPost": {
     "url": "https://api.github.com/repos/octo-org/quiet-choir/pulls/15",
     "id": 1234567890,

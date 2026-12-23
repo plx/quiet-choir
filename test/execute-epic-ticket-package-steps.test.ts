@@ -101,44 +101,43 @@ interface FoundIssue {
   title: string;
   url: string;
 }
-const { removeLabel, appendLedger, linkSubIssue, issueState, findOpenIssueByTitle, openSubIssues } =
-  await lib<{
-    findOpenIssueByTitle: (
-      ctx: WorkflowContext,
-      id: string,
-      input: {
-        repo: string;
-        title: string;
-        subIssues?: readonly FoundIssue[];
-        exclude?: readonly number[];
-      },
-    ) => Promise<FoundIssue | null>;
-    openSubIssues: (
-      ctx: WorkflowContext,
-      id: string,
-      input: { repo: string; parent: number },
-    ) => Promise<FoundIssue[]>;
-    linkSubIssue: (
-      ctx: WorkflowContext,
-      id: string,
-      input: { repo: string; parent: number; number: number },
-    ) => Promise<{ changed: boolean; conflict: string | null }>;
-    issueState: (
-      ctx: WorkflowContext,
-      id: string,
-      input: { repo: string; number: number },
-    ) => Promise<{ number: number; title: string; state: string } | null>;
-    removeLabel: (
-      ctx: WorkflowContext,
-      id: string,
-      input: { repo: string; number: number; label: string },
-    ) => Promise<{ changed: boolean }>;
-    appendLedger: (
-      ctx: WorkflowContext,
-      id: string,
-      input: { file: string; line: string },
-    ) => Promise<{ appended: boolean; lines: number }>;
-  }>('github');
+const { appendLedger, linkSubIssue, issueState, findOpenIssueByTitle, openSubIssues } = await lib<{
+  findOpenIssueByTitle: (
+    ctx: WorkflowContext,
+    id: string,
+    input: {
+      repo: string;
+      title: string;
+      subIssues?: readonly FoundIssue[];
+      exclude?: readonly number[];
+    },
+  ) => Promise<FoundIssue | null>;
+  openSubIssues: (
+    ctx: WorkflowContext,
+    id: string,
+    input: { repo: string; parent: number },
+  ) => Promise<FoundIssue[]>;
+  linkSubIssue: (
+    ctx: WorkflowContext,
+    id: string,
+    input: { repo: string; parent: number; number: number },
+  ) => Promise<{ changed: boolean; conflict: string | null }>;
+  issueState: (
+    ctx: WorkflowContext,
+    id: string,
+    input: { repo: string; number: number },
+  ) => Promise<{ number: number; title: string; state: string } | null>;
+  removeLabel: (
+    ctx: WorkflowContext,
+    id: string,
+    input: { repo: string; number: number; label: string },
+  ) => Promise<{ changed: boolean }>;
+  appendLedger: (
+    ctx: WorkflowContext,
+    id: string,
+    input: { file: string; line: string },
+  ) => Promise<{ appended: boolean; lines: number }>;
+}>('github');
 
 let real: string;
 let runs = 0;
@@ -508,63 +507,6 @@ describe('appendLedger', () => {
       lines: 1,
     });
     expect(await readFile(file, 'utf8')).toBe(`${line}\n`);
-  });
-});
-
-describe('label mechanics', () => {
-  /** A fake `gh` that lists `labels` on every issue and 404s label deletes. */
-  async function fakeGh(labels: readonly string[]) {
-    const bin = join(real, 'bin');
-    await mkdir(bin);
-    const log = join(real, 'gh.log');
-    const script = [
-      '#!/usr/bin/env node',
-      "const fs = require('node:fs');",
-      `const [log, labels] = ${JSON.stringify([log, labels])};`,
-      'const args = process.argv.slice(2);',
-      "fs.appendFileSync(log, args.join(' ') + '\\n');",
-      "if (args.includes('DELETE')) {",
-      "  process.stderr.write('gh: Label does not exist (HTTP 404)\\n');",
-      '  process.exit(1);',
-      '} else {',
-      '  process.stdout.write(JSON.stringify({ labels }));',
-      '}',
-    ].join('\n');
-    await writeFile(join(bin, 'gh'), `${script}\n`);
-    await chmod(join(bin, 'gh'), 0o755);
-    vi.stubEnv('PATH', `${bin}${delimiter}${process.env['PATH'] ?? ''}`);
-  }
-  const repo = 'acme/widgets';
-
-  it('removeLabel treats a 404 as success, and skips a label the issue lacks', async () => {
-    await fakeGh(['needs-decision']);
-    expect(
-      await inWorkflow(real, (ctx) =>
-        removeLabel(ctx, 'unlabel', { repo, number: 9, label: 'needs-decision' }),
-      ),
-    ).toEqual({ changed: false });
-    expect(
-      await inWorkflow(real, (ctx) =>
-        removeLabel(ctx, 'unlabel', { repo, number: 9, label: 'on-hold' }),
-      ),
-    ).toEqual({ changed: false });
-    const log = await readFile(join(real, 'gh.log'), 'utf8');
-    expect(log.split('\n').filter((l) => l.includes('DELETE'))).toEqual([
-      'api -X DELETE repos/acme/widgets/issues/9/labels/needs-decision --silent',
-    ]);
-  });
-
-  it('reaches a host-qualified repository by --hostname and an owner/name path', async () => {
-    await fakeGh(['needs-decision']);
-    const hosted = 'ghe.example/acme/widgets';
-    await inWorkflow(real, (ctx) =>
-      removeLabel(ctx, 'unlabel', { repo: hosted, number: 9, label: 'needs-decision' }),
-    );
-    const log = await readFile(join(real, 'gh.log'), 'utf8');
-    expect(log.split('\n').filter(Boolean)).toEqual([
-      'api --hostname ghe.example repos/acme/widgets/issues/9 --jq {labels: [.labels[].name]}',
-      'api --hostname ghe.example -X DELETE repos/acme/widgets/issues/9/labels/needs-decision --silent',
-    ]);
   });
 });
 
