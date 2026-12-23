@@ -45,13 +45,13 @@ function isErrno(error: unknown): error is Error & { readonly code: string } {
  * has the absolute path. An abort reason and an error that already says more stay as they are.
  * @internal
  */
-export function fileFailure(
+export function fileFailure<E>(
   verb: 'read' | 'write',
   path: string,
-  error: unknown,
-  signal: AbortSignal,
-): unknown {
-  if (signal.aborted || !isErrno(error)) return error;
+  error: E,
+  signal?: AbortSignal,
+): E | FileEffectError {
+  if (signal?.aborted || !isErrno(error)) return error;
   const { code } = error;
   const absent = verb === 'read' && code === 'ENOENT';
   return new FileEffectError(

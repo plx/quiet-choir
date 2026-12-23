@@ -14,6 +14,8 @@
  * Invariants:
  * - Terminal identities are immutable: a completed or settled-failed step is replayed only under
  *   the same kind and fingerprint.
+ * - A terminal file step whose requested path did not resolve, and whose identity differs in
+ *   nothing else, is refused for the path, not as changed: repairing the path restores the match.
  * - Questions and waits are never redefined, even while unfinished.
  * - Original format-one steps migrate only on an exact old-fingerprint match, never for a terminal
  *   agent step (its isolation mode was never pinned).
@@ -94,6 +96,8 @@ export interface ReplayInput {
    * caller that does not synthesize a merge still gets it refused.
    */
   readonly rehearsalSynthesized: boolean;
+  /** Why a file effect's path did not resolve, so that `identity` holds its lexical path. */
+  readonly unresolvedPath: Error | undefined;
   /** Whether a strict replay has already recorded a healed divergence. */
   readonly strictHealedDivergence: boolean;
 }
@@ -109,6 +113,7 @@ export type ReplayRefusal =
       readonly changed: readonly string[];
       readonly status: 'completed' | 'settled-failed';
     }
+  | { readonly reason: 'path-unresolved'; readonly error: Error }
   | { readonly reason: 'rehearsal-git' }
   | { readonly reason: 'strict-healed-divergence' };
 
@@ -206,6 +211,9 @@ export function decideReplay(input: ReplayInput): ReplayDecision {
     const changed = [
       ...new Set([...Object.keys(priorIdentity ?? {}), ...Object.keys(identity)]),
     ].filter((key) => priorIdentity?.[key] !== identity[key]);
+    // The step recorded the path behind a symlink, which may be the same one once it resolves.
+    if (input.unresolvedPath && changed.length === 1 && changed[0] === 'path')
+      return refuse(migrateLegacy, { reason: 'path-unresolved', error: input.unresolvedPath });
     return refuse(migrateLegacy, {
       reason: 'terminal-redefined',
       changed,
@@ -454,14 +462,17 @@ export function forkPrefixBlockers(facts: ForkPrefixFacts): string[] {
 }
 
 /**
- * The error message for a refusal. A strict healed divergence has none: the runner rethrows the
- * divergence error it recorded.
+ * The error message for a refusal. Two have none: the runner throws the divergence error it recorded
+ * for a strict healed divergence, and the refusal's own `error` for an unresolved path.
  *
  * @internal
  */
 export function replayRefusalMessage(
   id: string,
-  refusal: Exclude<ReplayRefusal, { readonly reason: 'strict-healed-divergence' }>,
+  refusal: Exclude<
+    ReplayRefusal,
+    { readonly reason: 'strict-healed-divergence' | 'path-unresolved' }
+  >,
 ): string {
   switch (refusal.reason) {
     case 'legacy-agent-unpinned':

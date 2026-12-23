@@ -42,7 +42,8 @@
  * - `configuration`: any other configuration error.
  * - `budget`: a run-budget stop; `flag` is the CLI flag of the cap that stopped the run.
  * - `authoring`: a workflow body, output or call-site failure.
- * - `effect`: a durable effect's recorded failure.
+ * - `effect`: a durable effect's recorded failure, or a completed file effect whose path no longer
+ *   resolves, so that its record cannot be matched.
  * - `cancelled`: a cancelled run.
  *
  * A later build may add kinds, and only together with a record schema revision.
@@ -86,7 +87,7 @@ export type RecoveryCause =
       readonly kind: 'authoring';
     }
   | {
-      /** A durable effect's recorded failure. */
+      /** A durable effect's failure. */
       readonly kind: 'effect';
     }
   | {

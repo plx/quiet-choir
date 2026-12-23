@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import {
   chmod,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
+  readlink,
   realpath,
   rm,
   symlink,
@@ -1605,6 +1607,205 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
   });
 });
 
+describe('file paths that do not resolve (#756)', () => {
+  /** `README.md` is a file, `loop` links to itself, and both dangling links lead outside cwd. */
+  const outside = () => `${cwd}-outside`;
+  beforeEach(async () => {
+    await writeFile(join(cwd, 'README.md'), 'readme');
+    await symlink('loop', join(cwd, 'loop'));
+    await symlink(outside(), join(cwd, 'dangling'));
+  });
+  const cases = [
+    ['README.md/x.md', 'io', 'ENOTDIR'],
+    ['loop', 'io', 'ELOOP'],
+    ['loop/x.md', 'io', 'ELOOP'],
+    ['dangling', 'not-regular', null],
+    ['dangling/x.md', 'not-regular', null],
+  ] as const;
+
+  it.each(['read', 'write'] as const)(
+    'settle a %s with its reason and replay it on resume',
+    async (verb) => {
+      let broken = true;
+      const workflow = definition(async (ctx) => {
+        const results = [];
+        for (const [path] of cases) {
+          const result =
+            verb === 'read'
+              ? await ctx.readFile(path, path, { onError: 'return' })
+              : await ctx.writeFile(path, path, 'new', { ifMatch: null, onError: 'return' });
+          results.push(result.ok ? null : result.error);
+        }
+        if (broken) throw new Error('tail');
+        return results;
+      });
+      const failures = cases.map(([path, reason, code]) => ({
+        message:
+          code === null
+            ? 'Dangling file symlinks are unsupported.'
+            : `${code}: cannot ${verb} ${path}.`,
+        kind: 'unknown',
+        attempts: 1,
+        reason,
+        path,
+      }));
+      await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
+      const saved = await readRun(setup());
+      expect(cases.map(([path]) => saved.steps[path]?.settledError)).toEqual(failures);
+      // Nothing was opened or created through the links, and none was replaced.
+      await expect(stat(outside())).rejects.toThrow('ENOENT');
+      expect(await readlink(join(cwd, 'dangling'))).toBe(outside());
+      expect(await readFile(join(cwd, 'README.md'), 'utf8')).toBe('readme');
+      // A repaired path without a link has the same identity, so its failure still replays.
+      await rm(join(cwd, 'README.md'));
+      await mkdir(join(cwd, 'README.md'));
+      await writeFile(join(cwd, 'README.md/x.md'), 'now readable');
+      broken = false;
+      const resumed = await runWorkflow(workflow, { ...setup(), resume: true });
+      expect(resumed.output).toEqual(failures);
+    },
+  );
+
+  // Root bypasses directory permission checks.
+  it.skipIf(process.getuid?.() === 0)('settle a path under an unreadable directory', async () => {
+    await mkdir(join(cwd, 'locked'), { mode: 0o000 });
+    const run = await runWorkflow(
+      definition((ctx) => ctx.readFile('read', 'locked/x.md', { onError: 'return' })),
+      setup(),
+    );
+    expect(run.output).toMatchObject({
+      error: { reason: 'io', message: 'EACCES: cannot read locked/x.md.' },
+    });
+  });
+
+  it.each([
+    [
+      'a file parent',
+      'README.md/x.md',
+      async () => {
+        await rm(join(cwd, 'README.md'));
+        await mkdir(join(cwd, 'README.md'));
+        await writeFile(join(cwd, 'README.md/x.md'), 'repaired');
+      },
+      false,
+    ],
+    [
+      'a dangling symlink',
+      'dangling',
+      async () => {
+        await rm(join(cwd, 'dangling'));
+        await writeFile(join(cwd, 'target.md'), 'repaired');
+        await symlink('target.md', join(cwd, 'dangling'));
+      },
+      true,
+    ],
+  ] as const)(
+    'fail the step, not the workflow, for %s, and a plain resume runs the repaired path',
+    async (_, path, repair, redefined) => {
+      const workflow = definition(async (ctx) => {
+        await ctx.now('before');
+        return (await ctx.readFile('read', path)).content;
+      });
+      await expect(runWorkflow(workflow, setup())).rejects.toThrow(
+        path === 'dangling' ? 'Dangling' : 'ENOTDIR',
+      );
+      const failed = await readRun(setup());
+      expect(failed.steps['read']).toMatchObject({ status: 'failed', attempts: 1 });
+      expect(failed.rootCause).toMatchObject({ stepId: 'read', errorKind: 'unknown' });
+      expect(failed.recoveryCause).toEqual({ kind: 'effect' });
+      expect(failed.recoveryHint).toContain('Resume with --resume once the cause is fixed');
+      await repair();
+      const events: string[] = [];
+      const resumed = await runWorkflow(workflow, {
+        ...setup(),
+        resume: true,
+        onEvent: ({ type, stepId }) => {
+          if (stepId === 'read') events.push(type);
+        },
+      });
+      expect(resumed.output).toBe('repaired');
+      // The path behind the link is another identity than the unresolved one.
+      expect(events.includes('step.redefined')).toBe(redefined);
+    },
+  );
+
+  it('reject invalid options and paths outside cwd before the effect', async () => {
+    await symlink(tmpdir(), join(cwd, 'outside-link'));
+    const back = { onError: 'return' } as const;
+    const calls: Record<string, (ctx: WorkflowContext) => Promise<unknown>> = {
+      nul: (ctx) => ctx.readFile('step', 'a\0b', back),
+      lexical: (ctx) => ctx.readFile('step', '../x', back),
+      link: (ctx) => ctx.writeFile('step', 'outside-link/x', 'new', back),
+      options: (ctx) => ctx.readFile('step', 'README.md', { ...back, maxBytes: 0 }),
+    };
+    for (const [runId, call] of Object.entries(calls)) {
+      await expect(runWorkflow(definition(call), { ...setup(), runId }), runId).rejects.toThrow();
+      const record = await readRun({ ...setup(), runId });
+      expect(record.steps, runId).toEqual({});
+      expect(record.recoveryCause, runId).toEqual({ kind: 'authoring' });
+    }
+  });
+
+  it('resolve the path again on a retry, and use it only when it is the one in the identity', async () => {
+    const retry = async (runId: string, path: string, repair: () => void) => {
+      const run = runWorkflow(
+        definition((ctx) => ctx.readFile('read', path, { onError: 'return' })),
+        {
+          ...setup(),
+          runId,
+          policy: [{ kind: 'step', match: 'read', retry: { maxAttempts: 2, delayMs: 0 } }],
+          onEvent: ({ type }) => {
+            if (type === 'step.failed') repair();
+          },
+        },
+      );
+      return (await run).output;
+    };
+    expect(
+      await retry('same', 'README.md/x.md', () => {
+        rmSync(join(cwd, 'README.md'));
+        mkdirSync(join(cwd, 'README.md'));
+        writeFileSync(join(cwd, 'README.md/x.md'), 'repaired');
+      }),
+    ).toMatchObject({ ok: true, value: { content: 'repaired' } });
+    // The repaired link leads to another path, so this run does not read it.
+    expect(
+      await retry('other', 'dangling', () => {
+        rmSync(join(cwd, 'dangling'));
+        writeFileSync(join(cwd, 'target.md'), 'repaired');
+        symlinkSync('target.md', join(cwd, 'dangling'));
+      }),
+    ).toMatchObject({ ok: false, error: { reason: 'not-regular', attempts: 2 } });
+  });
+
+  it('replay a completed read, or say that its path is broken, never that the step changed', async () => {
+    await mkdir(join(cwd, 'docs'));
+    await writeFile(join(cwd, 'docs/a.md'), 'saved');
+    await symlink('docs', join(cwd, 'link'));
+    let broken = true;
+    const workflow = definition(async (ctx) => {
+      const direct = await ctx.readFile('direct', 'docs/a.md');
+      const linked = await ctx.readFile('linked', 'link/a.md');
+      if (broken) throw new Error('tail');
+      return [direct.content, linked.content];
+    });
+    await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
+    broken = false;
+    await rm(join(cwd, 'docs'), { recursive: true });
+    // `docs/a.md` still has the path it recorded; `link/a.md` recorded the one behind the link.
+    await expect(runWorkflow(workflow, { ...setup(), resume: true })).rejects.toThrow(
+      'Step linked (read-file) failed: Dangling file symlinks are unsupported.',
+    );
+    const refused = await readRun(setup());
+    expect(refused.steps['linked']?.status).toBe('completed');
+    expect(refused.recoveryCause).toEqual({ kind: 'effect' });
+    expect(refused.recoveryHint).not.toContain('--accept-code-change');
+    await mkdir(join(cwd, 'docs'));
+    const resumed = await runWorkflow(workflow, { ...setup(), resume: true });
+    expect(resumed.output).toEqual(['saved', 'saved']);
+  });
+});
+
 describe("settled commands and files (onError: 'return')", () => {
   it('replays a settled red test on resume without invoking the process runner', async () => {
     // The m21 scenario: a caught failure used to re-run live on resume and take another branch.
@@ -2054,7 +2255,9 @@ describe("settled commands and files (onError: 'return')", () => {
     });
     await runWorkflow(workflow, {
       ...setup(),
-      policy: [{ kind: 'step', match: 'read', retry: { maxAttempts: 3, delayMs: 0, on: ['process'] } }],
+      policy: [
+        { kind: 'step', match: 'read', retry: { maxAttempts: 3, delayMs: 0, on: ['process'] } },
+      ],
     });
     expect(caught).toMatchObject({ reason: 'missing', path: 'none.md', code: 'ENOENT' });
     const step = (await readRun(setup())).steps['read'];

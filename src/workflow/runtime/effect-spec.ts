@@ -76,6 +76,8 @@ interface KindFields<T, TMode extends ErrorMode> {
    * preview); under the accepted-replay probe, every Git effect. Omitted means false.
    */
   readonly rehearsalSynthesized: boolean;
+  /** Why a file effect's path did not resolve, so that `identity` holds its lexical path. */
+  readonly unresolvedPath: Error;
 }
 
 type KindField = keyof KindFields<unknown, ErrorMode>;
@@ -117,8 +119,8 @@ export type EffectSpec<T, TMode extends ErrorMode> =
       'dependencies' | 'local',
       'onError' | 'isolation' | 'rehearsalSynthesized'
     >
-  | EffectArm<T, TMode, 'read-file', 'identity', 'onError'>
-  | EffectArm<T, TMode, 'write-file', 'identity', 'onError'>
+  | EffectArm<T, TMode, 'read-file', 'identity', 'onError' | 'unresolvedPath'>
+  | EffectArm<T, TMode, 'write-file', 'identity', 'onError' | 'unresolvedPath'>
   | EffectArm<T, TMode, 'merge', 'dependencies', 'onError' | 'rehearsalSynthesized'>
   | EffectArm<T, TMode, 'worktree', 'dependencies', 'rehearsalSynthesized'>
   | EffectArm<T, TMode, 'sleep', 'dependencies' | 'wakeAt'>;

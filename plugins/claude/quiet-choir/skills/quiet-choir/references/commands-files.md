@@ -230,9 +230,21 @@ it: its kind is `unknown`, or `timeout` when the filesystem itself timed out. A 
 the same `reason`, `path` and `foundSha256`, and the errno `code` when there was one.
 
 A settled failure replays on resume even after the file changes. One saved before schema revision 24
-replays as it was: without `reason`, and with kind `process` for a missing file. Invalid options and
-paths outside cwd still reject before the effect starts. Like commands, only `onError: 'return'`
-enters identity.
+replays as it was: without `reason`, and with kind `process` for a missing file. Like commands, only
+`onError: 'return'` enters identity.
+
+Four things reject before the effect starts, whatever `onError` says, and record no step: invalid
+options or content, an empty path or one with a NUL, a path outside cwd, and a symlink whose target
+is outside cwd. Every other path failure belongs to the effect. A parent that is a regular file
+(`ENOTDIR`), a symlink loop (`ELOOP`) and an unreadable directory (`EACCES`) have reason `io`. A
+dangling symlink, as the file or as a parent, has reason `not-regular`; it is never replaced. The
+effect never opens a path that does not resolve, because it may lead outside cwd, and each retry
+resolves it again.
+
+A step's identity holds the resolved path, or the path as written while it does not resolve. The two
+are the same without a symlink, so a saved outcome replays whether or not the path resolves today.
+With a symlink they differ: a settled failure is refused as changed once the link is repaired, and a
+completed step whose link broke fails the run with the path's failure until the link is repaired.
 
 ## Guarding a mutation
 

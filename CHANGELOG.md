@@ -121,6 +121,14 @@
   of ending `blocked`. execute-epic-ticket ticks and extends the epic checklist with `issue.edit`,
   so it reads the body again, instead of overwriting it, when someone else edited it meanwhile. An
   unfinished run of either package needs `--accept-code-change` to resume.
+- Let `ctx.readFile` and `ctx.writeFile` settle a path that does not resolve (#756; amends ADRs 0007
+  and 0021). A parent that is a regular file, a symlink loop, an unreadable directory or a dangling
+  symlink rejected the run even with `onError: 'return'`, recorded no step, and suggested
+  `--accept-code-change`. It is now the step's failure, with reason `io`, or `not-regular` for a
+  dangling symlink. Without `onError: 'return'` the hint is a plain resume. A completed step whose
+  symlink broke later fails the run the same way instead of asking for a fork, and one without a
+  symlink replays. Invalid options and paths or symlink targets outside cwd still reject before the
+  effect. Identities of paths that resolve do not change.
 - Say why a settled `ctx.readFile` or `ctx.writeFile` failed (#755; amends ADRs 0007 and 0021). Its
   error, a `FileStepError`, gains `reason` (`missing`, `exists`, `changed`, `not-regular`,
   `too-large`, `not-utf8` or `io`), the `path` as the workflow passed it and, after a failed

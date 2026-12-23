@@ -4,7 +4,7 @@ import { link, lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { syncDirectory, syncHandle } from './storage-io.js';
-import { FileEffectError } from './file-error.js';
+import { FileEffectError, fileFailure } from './file-error.js';
 import type { ReadFileResult, WriteFileOptions, WriteFileResult } from './file-model.js';
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -40,38 +40,100 @@ function contained(cwd: string, path: string): boolean {
   const rel = relative(cwd, path);
   return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
-/** Resolve existing symlinks, including parents of targets which do not exist yet. @internal */
-export async function filePath(
+/** Resolve existing symlinks, including parents of a target which does not exist yet. */
+async function canonical(target: string, label: string): Promise<string> {
+  try {
+    return await realpath(target);
+  } catch (error) {
+    if (!missing(error)) throw error;
+    // A dangling symlink is not a missing regular file and must not be replaced implicitly.
+    const info = await lstat(target).catch((cause: unknown) => {
+      if (!missing(cause)) throw cause;
+      return null;
+    });
+    if (info?.isSymbolicLink())
+      throw new FileEffectError('not-regular', label, 'Dangling file symlinks are unsupported.', {
+        cause: error,
+      });
+    const parent = dirname(target);
+    if (parent === target) throw error;
+    return resolve(await canonical(parent, label), basename(target));
+  }
+}
+/**
+ * The canonical path, or the lexical one with the error that kept it from resolving. A path that
+ * may not be used at all, because it is invalid or outside cwd, throws instead.
+ */
+async function resolveFile(
   cwd: string,
   path: string,
-  allowOutsideCwd = false,
-): Promise<string> {
+  allowOutsideCwd: boolean,
+): Promise<{ readonly path: string; readonly error?: Error }> {
   if (typeof path !== 'string' || !path.trim() || path.includes('\0'))
     throw new Error('File path must be a nonempty string without NUL.');
   const lexical = resolve(cwd, path);
   if (!allowOutsideCwd && !contained(cwd, lexical))
     throw new Error('File path escapes cwd; allowOutsideCwd is required.');
-  async function canonical(target: string): Promise<string> {
-    try {
-      return await realpath(target);
-    } catch (error) {
-      if (!missing(error)) throw error;
-      // A dangling symlink is not a missing regular file and must not be replaced implicitly.
-      const info = await lstat(target).catch((cause: unknown) => {
-        if (!missing(cause)) throw cause;
-        return null;
-      });
-      if (info?.isSymbolicLink())
-        throw new Error('Dangling file symlinks are unsupported.', { cause: error });
-      const parent = dirname(target);
-      if (parent === target) throw error;
-      return resolve(await canonical(parent), basename(target));
-    }
+  let resolved: string;
+  try {
+    resolved = await canonical(lexical, path);
+  } catch (error) {
+    return { path: lexical, error: error as Error };
   }
-  const resolved = await canonical(lexical);
   if (!allowOutsideCwd && !contained(cwd, resolved))
     throw new Error('File symlink target escapes cwd; allowOutsideCwd is required.');
+  return { path: resolved };
+}
+/** The canonical path; one that does not resolve throws. @internal */
+export async function filePath(
+  cwd: string,
+  path: string,
+  allowOutsideCwd = false,
+): Promise<string> {
+  const { path: resolved, error } = await resolveFile(cwd, path, allowOutsideCwd);
+  if (error !== undefined) throw error;
   return resolved;
+}
+/** What one file effect works on. @internal */
+export interface FileTarget {
+  /** The canonical path, or the lexical one when it did not resolve; part of the step's identity. */
+  readonly path: string;
+  /** Why the path did not resolve. */
+  readonly unresolved?: Error;
+  /**
+   * Do one attempt's file work on `path`, and name its failure by the path the workflow passed.
+   * A path that did not resolve is never opened: it may lead outside cwd. The attempt resolves it
+   * again, so a retry sees a repaired one, but only the path in the step's identity is used.
+   */
+  readonly attempt: <T>(signal: AbortSignal, work: (path: string) => Promise<T>) => Promise<T>;
+}
+/**
+ * Resolve the path of a file effect. An invalid path or one outside cwd throws, before the effect
+ * starts; one that does not resolve is the effect's own failure. @internal
+ */
+export async function fileTarget(
+  verb: 'read' | 'write',
+  cwd: string,
+  path: string,
+  allowOutsideCwd = false,
+): Promise<FileTarget> {
+  const first = await resolveFile(cwd, path, allowOutsideCwd);
+  return {
+    path: first.path,
+    ...(first.error === undefined ? {} : { unresolved: fileFailure(verb, path, first.error) }),
+    attempt: async (signal, work) => {
+      try {
+        if (first.error !== undefined) {
+          const again = await resolveFile(cwd, path, allowOutsideCwd);
+          if (again.error !== undefined) throw again.error;
+          if (again.path !== first.path) throw first.error;
+        }
+        return await work(first.path);
+      } catch (error) {
+        throw fileFailure(verb, path, error, signal);
+      }
+    },
+  };
 }
 async function regular(path: string, label: string) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);

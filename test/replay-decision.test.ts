@@ -39,6 +39,7 @@ const defaults: Omit<ReplayInput, 'forkCandidate' | 'legacyFingerprint'> = {
   rehearsal: false,
   isolated: false,
   rehearsalSynthesized: false,
+  unresolvedPath: undefined,
   strictHealedDivergence: false,
 };
 
@@ -71,6 +72,7 @@ function withoutIdentity(record: StepRecord): StepRecord {
 }
 
 const settledError = { message: 'x', kind: 'unknown', attempts: 1 } as const;
+const unresolved = new Error('ENOTDIR');
 
 function request(harness: string): RequestSummary {
   return { harness } as RequestSummary;
@@ -240,6 +242,52 @@ const rows: Row[] = [
       changed: ['input'],
       status: 'settled-failed',
     }),
+  },
+  ...(['completed', 'settled-failed'] as const).map((status) => ({
+    name: `a ${status} file step whose path did not resolve is refused for the path alone`,
+    input: {
+      kind: 'read-file' as const,
+      prior: step({ kind: 'read-file', status, identity: { ...identity, path: 'behind-link' } }),
+      identity: { ...identity, path: 'lexical' },
+      fingerprint: 'fp2',
+      unresolvedPath: unresolved,
+    },
+    expected: refused({ reason: 'path-unresolved', error: unresolved }),
+  })),
+  {
+    name: 'a file step whose path did not resolve and that changed otherwise is refused as changed',
+    input: {
+      kind: 'read-file',
+      prior: step({ kind: 'read-file', identity: { ...identity, path: 'behind-link' } }),
+      identity: { ...identity, path: 'lexical', input: 'i2' },
+      fingerprint: 'fp2',
+      unresolvedPath: unresolved,
+    },
+    expected: refused({
+      reason: 'terminal-redefined',
+      changed: ['input', 'path'],
+      status: 'completed',
+    }),
+  },
+  {
+    name: 'a terminal file step replays although its path did not resolve',
+    input: { kind: 'read-file', prior: step({ kind: 'read-file' }), unresolvedPath: unresolved },
+    expected: { migrateLegacy: false, outcome: { kind: 'replay' } },
+  },
+  {
+    name: 'an unfinished file step whose path did not resolve is redefined',
+    input: {
+      kind: 'read-file',
+      prior: step({
+        kind: 'read-file',
+        status: 'failed',
+        identity: { ...identity, path: 'behind-link' },
+      }),
+      identity: { ...identity, path: 'lexical' },
+      fingerprint: 'fp2',
+      unresolvedPath: unresolved,
+    },
+    expected: { migrateLegacy: false, outcome: { kind: 'redefine' } },
   },
   {
     name: 'a fingerprint change with identical components lists nothing',
@@ -1224,7 +1272,7 @@ describe('forkPrefixBlockers', () => {
 
 describe('replayRefusalMessage', () => {
   // Literals copied from runner.ts before the extraction; they must stay byte-identical.
-  const cases: [Exclude<ReplayRefusal, { reason: 'strict-healed-divergence' }>, string][] = [
+  const cases: [Parameters<typeof replayRefusalMessage>[1], string][] = [
     [
       { reason: 'legacy-agent-unpinned' },
       'Step a/b: original format-one agent has no pinned isolation mode; start a new run or invalidate it in a fork.',
