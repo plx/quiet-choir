@@ -647,6 +647,7 @@ async function githubFacts() {
       `\`graceMs\` (default ${String(numericConstant(waitSource, waits, 'DEFAULT_GRACE_MS'))})`,
       `\`tolerate\` (default ${String(numericConstant(waitSource, waits, 'DEFAULT_TOLERATE'))})`,
       `\`maxOutputBytes\` defaults to ${String(epicBytes / (1024 * 1024))} MiB for this read`,
+      `${String(epicBytes / (1024 * 1024))} MiB for \`epic.snapshot\``,
     ],
     versions,
   };
