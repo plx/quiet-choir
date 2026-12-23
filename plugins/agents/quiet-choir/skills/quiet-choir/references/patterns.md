@@ -1291,14 +1291,18 @@ that is never assigned again. An agent uses the namespace of its context, so `ct
 `ctx.scope('a', ...)` and `ctx.within('a')` both give `a/`, so `a/x` and `b/x` are distinct while
 two `ctx.scope('s', ...)` blocks share `s/`. The workflow function, a named-map mapper, a child
 workflow and a non-literal prefix (`ctx.within(ctx.id('item', item))`) each start a separate
-namespace. A view keeps its own path, except inside a scope or named map launched through it, where
-it uses that callback's path; root calls in a view's `phase` body use the view's path. A literal
-`ctx.scope('x', ...)` or `ctx.within('x')` created inside a loop is reported at the prefix when a
-literal-ID effect runs under it. Reuse in different branches of one `if`/`else`, `?:` or `switch`,
-or in an `if` branch that ends in `return`/`throw` versus code after it in the same function, is not
-reported; a `return` inside a nested function or scope callback does not count. Use `ctx.id(...)`
-for the ID or the prefix, or a named map. Views and agents that are reassigned, destructured or
-passed to a helper are not checked.
+namespace. So does a function in the body that can run under another prefix, such as one passed by
+name (`ctx.scope('plan', plan)`), stored in an object or given to a function of your own; a function
+that the body also calls directly by name shares the body's namespace. A view keeps its own path,
+except inside a scope or named map launched through it, where it uses that callback's path; root
+calls in a view's `phase` body use the view's path. A literal `ctx.scope('x', ...)` or
+`ctx.within('x')` created inside a loop is reported at the prefix when a literal-ID effect runs
+under it. Reuse in different branches of one `if`/`else`, `?:` or `switch`, or in an `if` branch
+that ends in `return`/`throw` versus code after it in the same function, is not reported; a `return`
+inside a nested function or scope callback does not count. Use `ctx.id(...)` for the ID or the
+prefix, or a named map. Views and agents that are reassigned, destructured or passed to a helper are
+not checked. A function with a context parameter of its own is checked only for that context, and
+not at all when it has two.
 
 #### Suppress a finding
 

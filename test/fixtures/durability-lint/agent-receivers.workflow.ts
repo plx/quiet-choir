@@ -24,10 +24,12 @@ export default defineWorkflow({
     await ctx.roster[name].text('one', ask);
     await ctx.roster.Judge.decide('one', verdict);
     await ctx.claude.text('one', ask);
-    // (b) A literal ID in a loop, and under one literal within prefix.
+    // (b) A literal ID in a loop, twice under one literal within prefix, and under one in a loop.
     for (const item of input.items) await ctx.roster.Reviewer.text('each', { prompt: item });
     await ctx.within('p').roster.Reviewer.text('same', ask);
     await ctx.within('p').step('same', { input: {}, schema: z.null(), run: () => null });
+    for (const item of input.items)
+      await ctx.within('q').roster.Reviewer.text('each', { prompt: item });
     // (c) An agent held in a const, bound again, and read from a const roster.
     const reviewer = ctx.claude.bind({ model: 'opus' });
     const strict = reviewer.bind({ timeoutMs: 1_000 });

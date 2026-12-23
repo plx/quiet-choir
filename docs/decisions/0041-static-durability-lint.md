@@ -67,11 +67,12 @@ check with no errors and before import.
     that namespace. Since #327 a literal `ctx.scope` or `ctx.within` prefix created inside a loop is
     also reported, at the prefix, when a literal-ID effect runs under it (see the amendment below).
     The workflow function, a named-map mapper, a non-literal prefix and a child workflow each start
-    a namespace; literal `ctx.scope` and `ctx.within` prefixes extend it to a path. Different
-    branches of one `if`/`else`, `?:` or `switch` (when the earlier clause ends in `break`,
-    `continue`, `return` or `throw`), and an `if` branch ending in `return` or `throw` versus code
-    after that `if` in the same function, are exclusive and not reuse; since #330 a `return` inside
-    a nested function does not count. Every occurrence after the first is reported.
+    a namespace, and since #612 so does a function in the body that can run under another prefix;
+    literal `ctx.scope` and `ctx.within` prefixes extend it to a path. Different branches of one
+    `if`/`else`, `?:` or `switch` (when the earlier clause ends in `break`, `continue`, `return` or
+    `throw`), and an `if` branch ending in `return` or `throw` versus code after that `if` in the
+    same function, are exclusive and not reuse; since #330 a `return` inside a nested function does
+    not count. Every occurrence after the first is reported.
   - QC006: a call resolving to a `@deprecated` `WorkflowContext.map` overload, detected through the
     JSDoc tag, so the rule disappears when #158 removes the positional overloads. Retired by #339;
     see the amendment below.
@@ -238,6 +239,32 @@ lint at all.
   `X` is a context parameter or a view, each call uses the namespace `X` has at that call. If `X` is
   an inline `Y.within('a')`, the agent keeps the path that `within` call opened, under the same
   conditions as a `const` view.
+- **One context per function.** A context parameter is a root receiver only when it is the
+  function's only one, and only in that function: a nested function with a context parameter of its
+  own no longer sees the outer one as a root. In `compare(left, right)`, or in a helper that uses
+  both its own context and the outer `ctx`, the two contexts usually have different prefixes, so one
+  ID on both is correct.
+- **Functions in the body.** The runtime prefixes an ID where a function runs, not where it is
+  written, so `ctx.scope('plan', plan)` and `ctx.scope('critique', critique)` may share an ID. A
+  function without a context parameter now shares the namespace of the body around it only if one of
+  these holds:
+  - it is the inline callback of a `ctx.scope`, `ctx.phase` or named map, which uses the namespace
+    of that call, as before;
+  - it is called at once, or is an inline argument of a standard-library or package function that is
+    not also given a context;
+  - it is a function declaration or a `const` function, and the body that declares it calls it
+    directly by name, from its own code or from a callback of the previous kind. An ID in the
+    function then counts as used at those calls, so a call in one branch of an `if` excludes a use
+    of the ID in the other.
+
+  Every other function gets a namespace of its own: one passed by name, called only inside a scope,
+  phase or named-map callback, stored in an object, or passed to one of the workflow's own
+  functions. IDs are still compared inside it, but not with the code around it, and views from
+  outside it are unknown there.
+
+These last two rules apply to every receiver, so they also remove false positives on `ctx.step` and
+`ctx.claude`. The price is a missed reuse between a body and such a function; the run still refuses
+it.
 
 Limits: agents and rosters destructured (`const { Reviewer } = ctx.roster`), stored in an object or
 array, received as a parameter or passed to a helper stay unknown and silent.

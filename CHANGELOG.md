@@ -222,8 +222,13 @@
   `ctx.roster.Name`, agents from `bind` and a `const` that holds one. An agent uses the ID namespace
   of its context, so an ID shared by `ctx.claude` and `ctx.roster.Name` is a reuse. A decision
   through a roster decider now counts as a durable effect, so QC001 reports one that is not awaited.
-  `workflow validate` can therefore fail on a workflow that passed before, whose run fails at the
-  second use of the ID.
+  `workflow validate` can therefore fail on a workflow that passed before.
+- Stop QC005 from reporting IDs that run under different prefixes (#612, ADR 0041). It compared the
+  IDs of a helper with the workflow body around it even when the helper was passed by name, as in
+  `ctx.scope('plan', plan)`, and it treated two contexts in one function, such as
+  `compare(left, right)`, as one. It now compares a helper with the body only where the body calls
+  it directly. In a function with a context parameter of its own it checks only that context, and
+  none when there are two.
 - Keep the package text of a human `workflow list-defs` row in the fourth column (#646). A package
   workflow without its own description now has an empty description column; before, the package text
   moved into it.
@@ -858,8 +863,7 @@
   `strictProfiles: true` a bound Claude agent keeps a raw call's pairing of `profile` and `addDirs`:
   binding a profile without `claude.addDirRoots` leaves its calls no `addDirs`. A hand-written
   `AgentClient` or `WorkflowContext` wrapper now needs a `bind` member; forward it through the
-  wrapper, as in `bind: (options) => wrap(inner.bind(options))`. The durability lint does not yet
-  check literal-ID reuse through a bound agent.
+  wrapper, as in `bind: (options) => wrap(inner.bind(options))`.
 
 - Launch grants and child delegation ceilings are now opt-in, and `strictProfiles` defaults to
   `false` (#577, [ADR 0063](docs/decisions/0063-bound-agents-and-typed-rosters.md) §5). A write- or

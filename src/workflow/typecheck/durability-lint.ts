@@ -325,7 +325,7 @@ interface Receiver {
   readonly chain: readonly ts.Symbol[];
 }
 
-/** One visit of a function with a WorkflowContext parameter; a zone walk revisits with another. */
+/** One visit of a function whose IDs are compared only within it; a zone walk revisits with another. */
 interface Entry {
   readonly fn: ts.FunctionLikeDeclaration;
 }
@@ -352,8 +352,9 @@ interface State {
   /** The callback zone (StepDefinition.run, PollSource.observe, ...) the node is inside. */
   readonly zone: string | undefined;
   /**
-   * The space root receivers name here, which follows the runtime's ambient scope path: the
-   * workflow function's, or that of the innermost scope or named-map item callback.
+   * The space root receivers name here, which follows the runtime's ambient scope path: that of the
+   * workflow function, of the innermost scope or named-map item callback, or of a function that can
+   * run under another prefix (see {@link separated}).
    */
   readonly ambient: Space | undefined;
   /**
@@ -361,8 +362,11 @@ interface State {
    * named-map item callbacks each add one.
    */
   readonly loopDepth: number;
-  /** WorkflowContext parameters visible here: the root receivers of QC005. */
-  readonly roots: ReadonlySet<ts.Symbol>;
+  /**
+   * QC005's root receiver: the context parameter of the innermost function that has any. Undefined
+   * when that function has two or more, since they can have different prefixes.
+   */
+  readonly root: ts.Symbol | undefined;
   /**
    * Within views bound to the runtime frame here: their own calls use the ambient path, as the
    * runtime's bound context does. A callback entered through a view that is not bound here switches
@@ -375,7 +379,7 @@ interface State {
    * Root receivers still use the ambient path.
    */
   readonly frameUnknown: boolean;
-  /** The visit of the function that established the current roots. */
+  /** The visit of the function whose body the ambient space and the views here belong to. */
   readonly entry: Entry | undefined;
   /**
    * How a zone reached a function written outside it: a binding (`bound as run at line 12`) or the
@@ -469,6 +473,8 @@ class DurabilityLinter {
   readonly #bindings = new Map<ts.Node, Binding>();
   /** Per file: the zone and exclusivity of every bound function. */
   readonly #bound = new Map<ts.Node, Bound>();
+  /** Per file: every identifier, by its text. */
+  readonly #identifiers = new Map<string, ts.Identifier[]>();
   /** Per file: functions already walked in a zone from a binding or a call. */
   readonly #walked = new Set<ts.Node>();
 
@@ -488,7 +494,7 @@ class DurabilityLinter {
       zone: undefined,
       ambient: undefined,
       loopDepth: 0,
-      roots: new Set(),
+      root: undefined,
       active: new Set(),
       frameUnknown: false,
       entry: undefined,
@@ -689,12 +695,14 @@ class DurabilityLinter {
   }
 
   /**
-   * Find the zone properties bound to same-file functions and decide, for each bound function,
-   * whether it is exclusive (every same-file reference is a binding or a recursive call inside its own body) or shared.
+   * Index the file's identifiers, find the zone properties bound to same-file functions and decide,
+   * for each bound function, whether it is exclusive (every same-file reference is a binding or a
+   * recursive call inside its own body) or shared.
    */
   #prepare(file: ts.SourceFile): void {
     this.#bindings.clear();
     this.#bound.clear();
+    this.#identifiers.clear();
     this.#walked.clear();
     const bindings: {
       readonly property: ts.Node;
@@ -703,6 +711,11 @@ class DurabilityLinter {
       readonly zone: string;
     }[] = [];
     const collect = (node: ts.Node): void => {
+      if (ts.isIdentifier(node)) {
+        const list = this.#identifiers.get(node.text);
+        if (list) list.push(node);
+        else this.#identifiers.set(node.text, [node]);
+      }
       if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
         const value = ts.isShorthandPropertyAssignment(node)
           ? node.name
@@ -717,22 +730,6 @@ class DurabilityLinter {
       ts.forEachChild(node, collect);
     };
     collect(file);
-    if (bindings.length === 0) return;
-    const references = new Map<string, ts.Identifier[]>();
-    const names = new Set(bindings.map((binding) => binding.identifier.text));
-    for (const { target } of bindings) {
-      const selfName = selfNameOf(target.fn);
-      if (selfName) names.add(selfName.text);
-    }
-    const gather = (node: ts.Node): void => {
-      if (ts.isIdentifier(node) && names.has(node.text)) {
-        const list = references.get(node.text) ?? [];
-        list.push(node);
-        references.set(node.text, list);
-      }
-      ts.forEachChild(node, gather);
-    };
-    gather(file);
     const bound = new Set<ts.Identifier>(bindings.map((binding) => binding.identifier));
     for (const { property, identifier, target, zone } of bindings) {
       const via = `bound as ${identifier.text} at line ${String(lineOf(property))}`;
@@ -743,7 +740,7 @@ class DurabilityLinter {
           ts.getNameOfDeclaration(declaration),
         ),
       );
-      const exclusive = (references.get(identifier.text) ?? []).every(
+      const exclusive = (this.#identifiers.get(identifier.text) ?? []).every(
         (reference) =>
           declarationNames.has(reference) ||
           !this.#refersTo(reference, target.symbol) ||
@@ -755,7 +752,7 @@ class DurabilityLinter {
       const selfSymbol = selfName ? this.#symbolAt(selfName) : undefined;
       const selfExclusive =
         selfName === undefined ||
-        (references.get(selfName.text) ?? []).every(
+        (this.#identifiers.get(selfName.text) ?? []).every(
           (reference) =>
             reference === selfName ||
             (selfSymbol !== undefined && !this.#refersTo(reference, selfSymbol)) ||
@@ -820,21 +817,14 @@ class DurabilityLinter {
   #enterFunction(fn: ts.FunctionLikeDeclaration, state: State): State {
     const contexts = fn.parameters.filter((parameter) => this.#isWorkflowContext(parameter));
     if (contexts.length > 0) {
-      const roots = new Set(state.roots);
-      for (const parameter of contexts) {
-        const symbol = this.#checker.getSymbolAtLocation(parameter.name);
-        if (symbol) roots.add(symbol);
-      }
+      const [only] = contexts;
       return {
-        ...state,
+        ...separated(fn, state),
         workflow: true,
         zone: undefined,
         via: undefined,
-        roots,
-        ambient: fresh(state.loopDepth),
-        active: new Set(),
-        frameUnknown: false,
-        entry: { fn },
+        root:
+          contexts.length === 1 && only ? this.#checker.getSymbolAtLocation(only.name) : undefined,
       };
     }
     const zone = this.#zone(fn);
@@ -866,7 +856,60 @@ class DurabilityLinter {
         }
       }
     }
-    return state;
+    return this.#runsWhereWritten(fn) || this.#homeCalls(fn).length > 0
+      ? state
+      : separated(fn, state);
+  }
+
+  /**
+   * Whether an inline function runs under the prefix of the code around it: it is called at once, or
+   * it is passed to the standard library or a package (a function in a declaration file) without a
+   * context. The workflow's own functions and quiet-choir can run a callback under another prefix.
+   */
+  #runsWhereWritten(fn: ts.FunctionLikeDeclaration): boolean {
+    const wrapper = outermostWrapper(fn);
+    const { parent } = wrapper;
+    if (!ts.isCallExpression(parent) && !ts.isNewExpression(parent)) return false;
+    if (parent.expression === wrapper) return !fn.asteriskToken;
+    const file = this.#resolve(parent)?.declaration.getSourceFile();
+    return (
+      file?.isDeclarationFile === true &&
+      !isRuntimeFile(file.fileName) &&
+      !(parent.arguments ?? []).some((argument) => this.#isWorkflowContext(argument))
+    );
+  }
+
+  /** The function (or file) whose prefix a node runs under, past callbacks that run where written. */
+  #home(node: ts.Node): ts.Node {
+    let home = node.parent;
+    while (!ts.isSourceFile(home) && (!hasFunctionBody(home) || this.#runsWhereWritten(home)))
+      home = home.parent;
+    return home;
+  }
+
+  /**
+   * The direct calls of a named function (see {@link DurabilityLinter.#localFunction}) that run it
+   * under the prefix of the body that declares it. Any other use, such as `ctx.scope('a', helper)`,
+   * can run it under another prefix. A generator's body does not run at its call.
+   */
+  #homeCalls(fn: ts.FunctionLikeDeclaration): ts.CallExpression[] {
+    const { parent } = outermostWrapper(fn);
+    const declaration = ts.isVariableDeclaration(parent) ? parent : fn;
+    const { name } = declaration;
+    if (!name || !ts.isIdentifier(name) || fn.asteriskToken) return [];
+    const target = this.#localFunction(name);
+    if (target?.fn !== fn) return [];
+    const home = this.#home(declaration);
+    return (this.#identifiers.get(name.text) ?? []).flatMap((reference) => {
+      const callee = outermostWrapper(reference);
+      const call = callee.parent;
+      return ts.isCallExpression(call) &&
+        call.expression === callee &&
+        this.#refersTo(reference, target.symbol) &&
+        this.#home(call) === home
+        ? [call]
+        : [];
+    });
   }
 
   /**
@@ -930,7 +973,7 @@ class DurabilityLinter {
     if (ts.isIdentifier(node)) {
       const symbol = this.#symbolAt(node);
       if (!symbol) return undefined;
-      if (state.roots.has(symbol)) return state.ambient && { space: state.ambient, chain: [] };
+      if (state.root === symbol) return state.ambient && { space: state.ambient, chain: [] };
       const view = this.#views.get(symbol);
       if (!view || view.entry !== state.entry || state.frameUnknown) return undefined;
       // Inside its own scope or map callback, a bound view keeps the ambient descendant path.
@@ -1052,13 +1095,9 @@ class DurabilityLinter {
   /** Whether a `let` or `var` is declared once and no reference in the file writes it. */
   #keepsValue(name: ts.Identifier, symbol: ts.Symbol): boolean {
     if (symbol.declarations?.length !== 1) return false;
-    const written = (node: ts.Node): boolean =>
-      (ts.isIdentifier(node) &&
-        node.text === name.text &&
-        isWriteTarget(node) &&
-        this.#refersTo(node, symbol)) ||
-      ts.forEachChild(node, (child) => written(child) || undefined) === true;
-    return !written(name.getSourceFile());
+    return !(this.#identifiers.get(name.text) ?? []).some(
+      (reference) => isWriteTarget(reference) && this.#refersTo(reference, symbol),
+    );
   }
 
   /** Record a literal-ID effect in its space's namespace. */
@@ -1212,7 +1251,7 @@ class DurabilityLinter {
         .slice(0, index)
         .find(
           (candidate) =>
-            candidate.id === occurrence.id && !exclusive(candidate.call, occurrence.call),
+            candidate.id === occurrence.id && !this.#exclusive(candidate.call, occurrence.call),
         );
       if (earlier) {
         const sourceFile = earlier.call.getSourceFile();
@@ -1225,6 +1264,22 @@ class DurabilityLinter {
         );
       }
     });
+  }
+
+  /**
+   * Whether two effects can never both run in one execution. An effect in a helper runs where the
+   * helper is called, so it is also judged from the calls in {@link DurabilityLinter.#homeCalls}.
+   */
+  #exclusive(a: ts.Node, b: ts.Node): boolean {
+    if (a.getStart() <= b.getStart() ? exclusive(a, b) : exclusive(b, a)) return true;
+    const fromCalls = (inner: ts.Node, other: ts.Node): boolean => {
+      for (let node = inner.parent; !contains(node, other); node = node.parent) {
+        const calls = hasFunctionBody(node) ? this.#homeCalls(node) : [];
+        if (calls.length > 0) return calls.every((call) => this.#exclusive(call, other));
+      }
+      return false;
+    };
+    return fromCalls(a, b) || fromCalls(b, a);
   }
 
   /** Report each loop-created literal prefix once, at the prefix, if a literal-ID effect runs under it. */
@@ -1350,6 +1405,20 @@ class DurabilityLinter {
 /** A space that starts a fresh tree at a loop depth. */
 function fresh(depth: number): Space {
   return { tree: new Map(), path: '', baseDepth: depth, origins: [] };
+}
+
+/**
+ * The state in a function that can run under another prefix than the code around it: its IDs are
+ * compared only with each other, and views from outside it are unknown.
+ */
+function separated(fn: ts.FunctionLikeDeclaration, state: State): State {
+  return {
+    ...state,
+    ambient: fresh(state.loopDepth),
+    active: new Set(),
+    frameUnknown: false,
+    entry: { fn },
+  };
 }
 
 /** One loop level deeper. */
