@@ -314,6 +314,12 @@ and at least 2x the slowest CI leg. A timeout that flakes on a CI leg gets a new
 comment, not the old number. Subprocess, `tsImport`, typecheck and Git suites usually keep a raised
 value because compiles and process startup, not fsync, dominate them.
 
+A child process that hangs on purpose, such as a fake harness CLI that waits to be stopped, runs
+`cappedHang` from `test/setup/hang.ts` and exits by itself after ten minutes. quiet-choir starts
+commands and harness CLIs in process groups of their own, so they survive a test worker or a CLI
+smoke that is killed before its cleanup runs (#692). The workers themselves need no reaper: when the
+main Vitest process dies, Vitest 5's watchdog kills them.
+
 ## Per-test state directories
 
 A test that starts a run or forks a process that writes into a state directory should take its

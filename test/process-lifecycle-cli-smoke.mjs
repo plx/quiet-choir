@@ -15,6 +15,7 @@ import { dirname, join, delimiter } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { groupState, processIdentity } from '../dist/processes/identity.js';
+import { cappedHang } from './setup/hang.ts';
 
 if (process.platform === 'win32') {
   console.log('SKIP POSIX signal/group CLI fixtures on Windows');
@@ -178,7 +179,7 @@ process.stdin.resume();process.stdin.on('end',()=>{
  }
  fs.appendFileSync(run+'.calls',JSON.stringify({pid:process.pid,osStartTime:record.osStartTime,mode:process.env.QC_PROCESS_MODE,registered:record.runId===run&&record.stepId.startsWith('agents/')&&record.attempt>=1})+'\\n');
  if(process.env.QC_PROCESS_MODE==='finish'){console.log(JSON.stringify({type:'result',subtype:'success',result:'ok'}));process.exit(0);}
- setInterval(()=>{},1000);
+ ${cappedHang}
 });`,
     { mode: 0o700 },
   );
@@ -281,7 +282,7 @@ import fs from 'node:fs';
 import {processIdentity} from ${JSON.stringify(pathToFileURL(join(root, 'dist/processes/identity.js')).href)};
 process.on('SIGTERM',()=>{});
 fs.appendFileSync(process.env.QC_PROCESS_RUN+'.calls',JSON.stringify({pid:process.pid,osStartTime:processIdentity(process.pid)?.start??null})+'\\n');
-setInterval(()=>{},1000);`,
+${cappedHang}`,
     { mode: 0o700 },
   );
   for (const forced of [false, true]) {

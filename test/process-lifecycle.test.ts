@@ -9,6 +9,7 @@ import { runProcess, type ProcessRequest } from '../src/harnesses/process.js';
 import { groupState, processIdentity, signalProcess } from '../src/processes/identity.js';
 import { CliHarness, ProcessSupervisor, RunInterruptedError } from '../src/index.js';
 import { executionSignals, terminalError, writeAllSync } from '../src/cli/signals.js';
+import { cappedHang } from './setup/hang.js';
 
 let directory: string;
 const leftovers = new Map<number, string | null>();
@@ -159,7 +160,7 @@ describe.skipIf(process.platform === 'win32')('bounded POSIX process ownership',
     });
     const error = await runProcess(
       request(
-        `process.on('SIGTERM', () => {}); process.stdout.write('whole'); require('node:fs').writeFileSync(process.argv[1], ''); setInterval(() => {}, 1000);`,
+        `process.on('SIGTERM', () => {}); process.stdout.write('whole'); require('node:fs').writeFileSync(process.argv[1], ''); ${cappedHang}`,
         {
           timeoutMs: 30_000,
           killGraceMs: 100,
@@ -210,7 +211,7 @@ describe.skipIf(process.platform === 'win32')('bounded POSIX process ownership',
         `
       const child = require('node:child_process').spawn('/bin/sleep', ['30'], { detached: true, stdio: ['ignore', 1, 2] });
       require('node:fs').writeFileSync(process.argv[1], String(child.pid)); child.unref();
-      process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);
+      process.on('SIGTERM', () => {}); ${cappedHang}
     `,
         { timeoutMs: 700, killGraceMs: 120, backstopMs: 180, drainMs: 9000 },
         path,
@@ -261,7 +262,7 @@ describe.skipIf(process.platform === 'win32')('bounded POSIX process ownership',
     await expect(
       runProcess(
         request(
-          `process.stdin.on('data', () => require('node:fs').writeFileSync(process.argv[1], 'unsafe')); setInterval(() => {}, 1000);`,
+          `process.stdin.on('data', () => require('node:fs').writeFileSync(process.argv[1], 'unsafe')); ${cappedHang}`,
           {
             input: 'task',
             trackProcess: (child) => {
@@ -294,7 +295,7 @@ describe.skipIf(process.platform === 'win32')('bounded POSIX process ownership',
       process.execPath,
       [
         '-e',
-        `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], 'ready'); setInterval(() => {}, 1000);`,
+        `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], 'ready'); ${cappedHang}`,
         path,
       ],
       { detached: true, stdio: 'ignore' },

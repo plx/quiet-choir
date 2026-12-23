@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readRunSync } from '../dist/workflow/runtime/store.js';
 import { processIdentity } from '../dist/processes/identity.js';
+import { cappedHang } from './setup/hang.ts';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const directory = mkdtempSync(join(tmpdir(), 'choir-usage-cli-'));
@@ -87,7 +88,7 @@ process.stdin.resume();process.stdin.on('end',()=>{
 fs.appendFileSync(process.env.QC_USAGE_LEDGER,JSON.stringify({runId:process.env.QUIET_CHOIR_RUN_ID,pid:process.pid})+'\\n');
 if(claude){send({type:'result',subtype:'success',session_id:'claude-fixture',result:'ok',total_cost_usd:0.1,usage:{input_tokens:1,output_tokens:1},modelUsage:{'fixture-model':{inputTokens:7,cacheReadInputTokens:3,cacheCreationInputTokens:2,outputTokens:4,thinkingTokens:1,costUSD:0.1}}});return;}
 send({type:'thread.started',thread_id:'early-usage-session'});
-if(process.env.QC_USAGE_MODE==='hang'){setInterval(()=>{},1000);return;}
+if(process.env.QC_USAGE_MODE==='hang'){${cappedHang}return;}
 send({type:'item.completed',item:{type:'agent_message',text:'ok'}});
 send({type:'turn.completed',usage:{input_tokens:100,cached_input_tokens:40,cache_write_input_tokens:20,output_tokens:30,reasoning_output_tokens:12}});
 });`;

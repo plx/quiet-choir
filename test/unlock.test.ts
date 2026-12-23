@@ -15,6 +15,7 @@ import { formatArgv, type CommandLauncher } from '../src/workflow/runtime/comman
 import { unlockRun } from '../src/workflow/runtime/lock.js';
 import { OrphanProcessesError } from '../src/workflow/runtime/process-registry.js';
 import { lockRun } from '../src/workflow/runtime/store.js';
+import { cappedHang } from './setup/hang.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
@@ -280,11 +281,10 @@ describe('unlockRun refusals', () => {
   it.skipIf(process.platform === 'win32')(
     'refuses live children with the owner and records, leaving both locks intact',
     async () => {
-      const child = spawn(
-        process.execPath,
-        ['-e', `console.log('ready'); setInterval(() => {}, 1000);`],
-        { detached: true, stdio: ['ignore', 'pipe', 'ignore'] },
-      );
+      const child = spawn(process.execPath, ['-e', `console.log('ready'); ${cappedHang}`], {
+        detached: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
       children.push(child);
       await once(child.stdout, 'data');
       if (!child.pid) throw new Error('Missing fixture PID');

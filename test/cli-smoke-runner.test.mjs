@@ -11,6 +11,7 @@ import {
   runSmokes,
   stateSnapshot,
 } from '../scripts/run-cli-smokes.mjs';
+import { cappedHang } from './setup/hang.ts';
 
 const roots = [];
 const temp = (label) => {
@@ -188,7 +189,7 @@ describe('runSmokes', () => {
 
   it('kills a smoke that exceeds its timeout and counts it as a failure', async () => {
     const { exitCode, log, results } = await run(
-      { 'hang-smoke.mjs': 'setInterval(() => {}, 1000);' },
+      { 'hang-smoke.mjs': cappedHang },
       { timeoutMs: 300 },
     );
     assert.equal(exitCode, 1);

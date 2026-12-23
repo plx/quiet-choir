@@ -35,6 +35,7 @@ import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
 import { OutputCapture } from '../src/processes/capture.js';
 import { fileDigest } from '../src/workflow/runtime/files.js';
 import { enableRealStorageSync } from './setup/durable-sync.js';
+import { cappedHang } from './setup/hang.js';
 
 let cwd: string;
 let stateDir: string;
@@ -1242,7 +1243,7 @@ it('does not retry failed process registration or deliver stdin before its durab
         ctx.exec(
           'registration',
           node(
-            `process.stdin.on('data',()=>require('node:fs').writeFileSync('received','bad'));setInterval(()=>{},1000);`,
+            `process.stdin.on('data',()=>require('node:fs').writeFileSync('received','bad'));${cappedHang}`,
           ),
           { input: 'task', retry: { maxAttempts: 3, delayMs: 0 } },
         ),

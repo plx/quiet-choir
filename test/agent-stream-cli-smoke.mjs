@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { deriveAgentSessionId } from '../dist/index.js';
 import { readRunSync } from '../dist/workflow/runtime/store.js';
+import { cappedHang } from './setup/hang.ts';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const directory = mkdtempSync(join(tmpdir(), 'choir-stream-cli-'));
@@ -70,7 +71,7 @@ const send=value=>console.log(JSON.stringify(value));
 process.stdin.resume();process.stdin.on('end',()=>{
 const id=claude?process.argv[process.argv.indexOf('--session-id')+1]:'early-thread';
 send(claude?{type:'system',subtype:'init',session_id:id,model:'fixture-model',claude_code_version:'1.2.3'}:{type:'thread.started',thread_id:id});
-if(mode==='hang'){setInterval(()=>{},1000);return;}
+if(mode==='hang'){${cappedHang}return;}
 if(claude){send({type:'result',subtype:'success',result:'ok',session_id:id,permission_denials:[{tool_name:'Read'}]});return;}
 send({type:'item.completed',item:{id:'command',type:'command_execution',aggregated_output:'x'.repeat(9*1024*1024)}});
 send({type:'item.completed',item:{type:'agent_message',text:'ok'}});

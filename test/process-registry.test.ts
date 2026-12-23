@@ -22,6 +22,7 @@ import { classifyRecovery, unlockAdvice } from '../src/workflow/runtime/recovery
 import { lockRun } from '../src/workflow/runtime/store.js';
 import { inspectProcesses } from '../src/workflow/runtime/process-registry.js';
 import { RunRefusedError } from '../src/workflow/runtime/run-errors.js';
+import { cappedHang } from './setup/hang.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
@@ -58,7 +59,7 @@ afterEach(async () => {
 async function childProcess(): Promise<HarnessProcess> {
   const child = spawn(
     process.execPath,
-    ['-e', `process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000);`],
+    ['-e', `process.on('SIGTERM', () => {}); console.log('ready'); ${cappedHang}`],
     { detached: true, stdio: ['ignore', 'pipe', 'ignore'] },
   );
   children.push(child);
@@ -223,7 +224,7 @@ describe.skipIf(process.platform === 'win32')('durable harness ownership', () =>
     const executed = join(directory, 'executed');
     await fs.writeFile(
       binary,
-      `#!/usr/bin/env node\nif (process.argv.includes('--version')) { console.log('1.0.0'); process.exit(0); }\nprocess.stdin.on('data', () => require('node:fs').writeFileSync(${JSON.stringify(executed)}, 'unexpected')); setInterval(() => {}, 1000);`,
+      `#!/usr/bin/env node\nif (process.argv.includes('--version')) { console.log('1.0.0'); process.exit(0); }\nprocess.stdin.on('data', () => require('node:fs').writeFileSync(${JSON.stringify(executed)}, 'unexpected')); ${cappedHang}`,
       { mode: 0o700 },
     );
     const original = actualFs.open;

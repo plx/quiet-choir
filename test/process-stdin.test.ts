@@ -19,6 +19,7 @@ import {
 } from '../src/index.js';
 import { groupMembersExited, groupState, processIdentity } from '../src/processes/identity.js';
 import { runProcess, type ProcessRequest } from '../src/processes/run.js';
+import { cappedHang } from './setup/hang.js';
 
 /**
  * When enabled, every spawned child's stdin fails each write with ENOTCONN, as macOS reports for a
@@ -263,7 +264,7 @@ describe.skipIf(process.platform === 'win32')('cleanup of a group that already e
     expect(exited.pid).toBeDefined();
     expect(groupMembersExited({ pid: exited.pid ?? 0, pgid: exited.pid ?? 0 })).toBe(true);
 
-    const live = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {
+    const live = spawn(process.execPath, ['-e', cappedHang], {
       detached: true,
       stdio: 'ignore',
     });
@@ -309,7 +310,7 @@ describe.skipIf(process.platform === 'win32')('cleanup of a group that already e
   }
 
   it('groupState calls a group that refuses its probe dead only when every member is a zombie', async () => {
-    const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {
+    const child = spawn(process.execPath, ['-e', cappedHang], {
       detached: true,
       stdio: 'ignore',
     });
@@ -341,7 +342,7 @@ describe.skipIf(process.platform === 'win32')('cleanup of a group that already e
     // The deadline's first look at the group finds a zombie leader.
     const { sent } = refuseGroupProbe(leaveZombie);
     const error = await runProcess(
-      request('setInterval(()=>{},1000)', {
+      request(cappedHang, {
         timeoutMs: 300,
         trackProcess: () => Promise.resolve({ release }),
       }),
@@ -371,7 +372,7 @@ describe.skipIf(process.platform === 'win32')('cleanup of a group that already e
   it('does not warn when signalling a group whose members have all exited fails with EPERM', async () => {
     const spy = failGroupSignal(leaveZombie);
     const error = await runProcess(
-      request('setInterval(()=>{},1000)', {
+      request(cappedHang, {
         timeoutMs: 300,
         trackProcess: () => Promise.resolve(lease),
       }),
@@ -385,7 +386,7 @@ describe.skipIf(process.platform === 'win32')('cleanup of a group that already e
   it('still warns when the EPERM group has a live member', async () => {
     const spy = failGroupSignal(() => undefined);
     const error = await runProcess(
-      request('setInterval(()=>{},1000)', {
+      request(cappedHang, {
         timeoutMs: 300,
         trackProcess: () => Promise.resolve(lease),
       }),

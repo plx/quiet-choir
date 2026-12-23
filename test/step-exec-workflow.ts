@@ -4,6 +4,7 @@
 // orphan.
 import { existsSync } from 'node:fs';
 import { defineWorkflow, z } from '../src/index.js';
+import { cappedHang } from './setup/hang.js';
 
 export const fingerprint = 'step-exec-lifecycle';
 
@@ -19,7 +20,7 @@ export const lifecycle = defineWorkflow({
       run: async (context) => {
         const script = existsSync(input.resumed)
           ? `process.stdout.write('done')`
-          : `require('node:fs').writeFileSync(${JSON.stringify(input.ready)}, String(process.pid)); setInterval(() => {}, 1000)`;
+          : `require('node:fs').writeFileSync(${JSON.stringify(input.ready)}, String(process.pid)); ${cappedHang}`;
         return (await context.exec([process.execPath, '-e', script])).stdout;
       },
     }),
@@ -51,7 +52,7 @@ export const pollLifecycle = defineWorkflow({
         '-e',
         `const fs = require('node:fs');
 if (fs.existsSync(${JSON.stringify(input.resumed)})) process.stdout.write('"done"');
-else { fs.writeFileSync(${JSON.stringify(input.ready)}, String(process.pid)); setInterval(() => {}, 1000); }`,
+else { fs.writeFileSync(${JSON.stringify(input.ready)}, String(process.pid)); ${cappedHang} }`,
       ],
       output: z.string(),
       done,

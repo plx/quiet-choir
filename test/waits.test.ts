@@ -38,6 +38,7 @@ import { recordEventLines } from '../src/workflow/loader/event-follow.js';
 import { pollIdentityKey } from '../src/workflow/runtime/poll-identity.js';
 import type { WaitSources } from '../src/workflow/runtime/wait-model.js';
 import type { RunRecord } from '../src/workflow/runtime/store.js';
+import { cappedHang } from './setup/hang.js';
 
 class Clock implements WorkflowClock {
   public time = 1_800_000_000_000;
@@ -3511,7 +3512,7 @@ describe('command polls', () => {
       every: 1,
       timeoutMs: 600_000,
       command: node(
-        `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`,
+        `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); ${cappedHang}`,
       ),
       output: counted,
       done: (output) => ({ done: true, value: output.n }),

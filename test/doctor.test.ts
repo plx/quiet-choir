@@ -14,6 +14,7 @@ import {
 } from '../src/index.js';
 import ConfigurationDoctor from '../src/commands/configuration/doctor.js';
 import * as invocations from '../src/harnesses/invocation.js';
+import { cappedHang } from './setup/hang.js';
 
 // Passes through to the real adapter, so one test can edit the argv the doctor receives.
 vi.mock('../src/harnesses/invocation.js', async (importOriginal) => {
@@ -60,7 +61,7 @@ const fs = require('node:fs');
 const a=process.argv.slice(2), parts=${JSON.stringify(mode)}.split('+'), mode=parts[0], provider=${JSON.stringify(provider)};
 const has=(part)=>parts.includes(part), model=parts.find((part)=>part.startsWith('model-'));
 fs.appendFileSync(${JSON.stringify(join(directory, 'calls'))},JSON.stringify({harness:provider,args:a})+'\\n');
-if(mode==='hang') {setInterval(()=>{},1000);return;}
+if(mode==='hang') {${cappedHang}return;}
 if(a.includes('--version')) {if(mode==='cleanup')require('node:child_process').spawn('/bin/sleep',['30'],{stdio:'ignore'}).unref();console.log(mode==='version'?'9.9.9':mode==='garbage'?'no version here':has('patch')?${JSON.stringify(untestedPatch(provider))}:${JSON.stringify(testedHarnessVersions[provider].minimum)});process.exit(0);}
 if(a.includes('--help')) {console.log(${JSON.stringify(provider === 'claude' ? claudeHelp : codexHelp)}.replace(mode==='enums'?'xhigh':'not-found', 'ultra'));process.exit(0);}
 if(a.includes('abc')) {console.error(mode==='hidden'?'unknown option --max-turns':"argument 'abc' is invalid. must be a number");process.exit(1);}

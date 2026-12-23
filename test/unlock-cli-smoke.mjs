@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { readRun } from '../dist/index.js';
 import { processIdentity } from '../dist/processes/identity.js';
 import { formatArgv } from '../dist/workflow/runtime/commands.js';
+import { cappedHang } from './setup/hang.ts';
 
 if (process.platform === 'win32') {
   console.log('SKIP POSIX process-group unlock fixtures on Windows');
@@ -84,14 +85,10 @@ const owner = (pid, host = hostname(), extra = {}) => ({
   ...extra,
 });
 async function sleeper() {
-  const child = spawn(
-    process.execPath,
-    ['-e', "console.log('ready'); setInterval(() => {}, 1000)"],
-    {
-      detached: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    },
-  );
+  const child = spawn(process.execPath, ['-e', `console.log('ready'); ${cappedHang}`], {
+    detached: true,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
   sleepers.push(child);
   await once(child.stdout, 'data');
   const start = processIdentity(child.pid)?.start ?? null;

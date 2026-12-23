@@ -54,6 +54,7 @@ import { cleanupAdminWait } from '../src/workflow/runtime/worktrees.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
 import { testInvocation } from './harness-invocation.js';
 import { holdAdminLock } from './worktree-admin-holder.js';
+import { cappedHang } from './setup/hang.js';
 
 const DEAD = 2_000_000_000;
 const processRunner = new NodeProcessRunner();
@@ -444,7 +445,7 @@ describe('workflow rm guards', () => {
     'refuses a dead owner’s live recorded child as run.orphans, changing nothing',
     async () => {
       await completedRun('orphan');
-      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      const child = spawn(process.execPath, ['-e', cappedHang], {
         detached: true,
         stdio: 'ignore',
       });
@@ -1029,7 +1030,7 @@ describe('workflow rm of an interrupted flat-run removal', () => {
     'refuses a dead owner’s live recorded child as run.orphans, changing nothing',
     async () => {
       await crashedRemoval('orphan');
-      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      const child = spawn(process.execPath, ['-e', cappedHang], {
         detached: true,
         stdio: 'ignore',
       });
@@ -2335,7 +2336,7 @@ describe('workflow rm --unreadable of a run whose record is damaged', () => {
     'refuses a dead owner’s live recorded child as run.orphans, changing nothing',
     async () => {
       await damagedRun('orphan');
-      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      const child = spawn(process.execPath, ['-e', cappedHang], {
         detached: true,
         stdio: 'ignore',
       });
