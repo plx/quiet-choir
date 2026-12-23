@@ -96,6 +96,7 @@ description: Review a diff against the issue it claims to close.
 | `\| random`, `randrange`, `lipsum` in a tag                      | Error   |
 | Entry reads a variable `params` does not declare                 | Error   |
 | Dotted path missing from a plain `z.object` (best effort)        | Error   |
+| Entry compares an enum or literal with a string it cannot hold   | Error   |
 | `params` key nothing in the entry, its includes or imports reads | Warning |
 | Tag or comment that ends a line of text and joins the next line  | Warning |
 
@@ -106,6 +107,12 @@ validation with exit 4 and name the prompt, file and line, for example
 Warnings print as `[warn]` lines on stderr and appear in the JSON; `list-defs` reports the same
 section and revalidates when a template changes. Fragments are not held to the schema (they may read
 their includer's loop variables), so a misspelling there fails at render.
+
+The comparison check covers `==`, `!=`, `in [...]` and `not in [...]` against string literals, for a
+`z.enum` or `z.literal` parameter or a dotted path to one: `{% if lens == 'user_needs' %}` fails
+when the option is `user-needs`, and the error lists the options. It skips fragments, filtered
+operands, unions, arrays and records, and any name the template or its includes also bind (`for`,
+`set`, `with`, a macro parameter, an import).
 
 The joined-line warning covers the entry and its fragments, and names the fragment's file and line,
 once per prompt set. In `At {{ file }}{% if line %}:{{ line }}{% endif %}` the `{% endif %}` eats

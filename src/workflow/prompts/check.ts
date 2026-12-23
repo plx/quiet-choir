@@ -6,7 +6,7 @@ import { promptLabel } from './error.js';
 import { directoryProblem, joinTemplateName, templateNameProblem } from './paths.js';
 import type { PromptSetDescriptor } from './prompt.js';
 import type { WorkflowDescription } from '../runtime/child-model.js';
-import { scanTemplate } from './scan.js';
+import { scanTemplate, type TemplateComparison } from './scan.js';
 
 // ADR 0064 section 3: the static checks that `workflow validate`, the execute preflight,
 // `list-defs` and `runWorkflow` run on every declared prompt set before any effect. Results are
@@ -45,12 +45,17 @@ export interface PromptChecks {
 /** Names the scanner already refuses; dropped from undeclared sets so they are reported once. */
 const refusedNames: ReadonlySet<string> = new Set(['randrange', 'lipsum']);
 
-/** A zod 4 schema's definition, read structurally so a schema from any zod copy works. */
-function def(schema: unknown): Readonly<Record<string, unknown>> | undefined {
+/** A field of a zod 4 schema's internals, read structurally so a schema from any zod copy works. */
+function internal(schema: unknown, key: string): unknown {
   const internals: unknown =
     typeof schema === 'object' && schema !== null ? Reflect.get(schema, '_zod') : undefined;
-  const value: unknown =
-    typeof internals === 'object' && internals !== null ? Reflect.get(internals, 'def') : undefined;
+  return typeof internals === 'object' && internals !== null
+    ? Reflect.get(internals, key)
+    : undefined;
+}
+
+function def(schema: unknown): Readonly<Record<string, unknown>> | undefined {
+  const value = internal(schema, 'def');
   return typeof value === 'object' && value !== null
     ? (value as Readonly<Record<string, unknown>>)
     : undefined;
@@ -58,15 +63,20 @@ function def(schema: unknown): Readonly<Record<string, unknown>> | undefined {
 
 const wrappers: ReadonlySet<string> = new Set(['optional', 'nullable', 'default', 'readonly']);
 
+/** The schema inside any optional, nullable, default and readonly wrappers. */
+function unwrap(schema: unknown): unknown {
+  const current = def(schema);
+  return current !== undefined && wrappers.has(String(current['type']))
+    ? unwrap(current['innerType'])
+    : schema;
+}
+
 /**
- * The shape of a plain object schema after unwrapping optional, nullable, default and readonly,
- * or undefined for anything else, including an object with a catchall or passthrough, whose
- * unknown keys survive parsing.
+ * The shape of a plain object schema after {@link unwrap}, or undefined for anything else,
+ * including an object with a catchall or passthrough, whose unknown keys survive parsing.
  */
 function plainShape(schema: unknown): Readonly<Record<string, unknown>> | undefined {
-  let current = def(schema);
-  while (current !== undefined && wrappers.has(String(current['type'])))
-    current = def(current['innerType']);
+  const current = def(unwrap(schema));
   if (current?.['type'] !== 'object') return undefined;
   const catchall = def(current['catchall']);
   if (catchall !== undefined && catchall['type'] !== 'never') return undefined;
@@ -76,11 +86,23 @@ function plainShape(schema: unknown): Readonly<Record<string, unknown>> | undefi
     : undefined;
 }
 
+/** The values of an enum or literal schema after {@link unwrap}, or undefined for anything else. */
+function options(schema: unknown): ReadonlySet<unknown> | undefined {
+  const leaf = unwrap(schema);
+  if (!['enum', 'literal'].includes(String(def(leaf)?.['type']))) return undefined;
+  const values = internal(leaf, 'values');
+  return values instanceof Set ? values : undefined;
+}
+
 /**
- * Check a dotted path (`issue.author.login`) against the parameter shape, best effort: the walk
- * stops at anything that is not a plain object schema. Returns the first missing segment's path.
+ * Follow a dotted path (`issue.author.login`) through the parameter shape, best effort: null when
+ * the walk stops at anything that is not a plain object schema, else the schema the path ends at or
+ * the path of the first missing segment.
  */
-function missingPath(shape: Readonly<Record<string, unknown>>, path: string): string | null {
+function walkPath(
+  shape: Readonly<Record<string, unknown>>,
+  path: string,
+): { readonly schema: unknown } | { readonly missing: string } | null {
   const [first, ...segments] = path.split('.');
   if (first === undefined || !Object.hasOwn(shape, first)) return null;
   let schema: unknown = shape[first];
@@ -88,11 +110,11 @@ function missingPath(shape: Readonly<Record<string, unknown>>, path: string): st
   for (const segment of segments) {
     const inner = plainShape(schema);
     if (inner === undefined) return null;
-    if (!Object.hasOwn(inner, segment)) return `${walked}.${segment}`;
+    if (!Object.hasOwn(inner, segment)) return { missing: `${walked}.${segment}` };
     schema = inner[segment];
     walked = `${walked}.${segment}`;
   }
-  return null;
+  return { schema };
 }
 
 function checkEntry(
@@ -137,6 +159,10 @@ function checkEntry(
   // entry reads its context: MiniJinja gives an imported macro the render's root context whatever
   // the import's context clause says, so `import` and `from` count like `include` and `extends`.
   const scanned = new Set<string>();
+  const comparisons: TemplateComparison[] = [];
+  // From the whole closure: a `set` in an included file, and a loop around a parent's block, bind
+  // the name in the entry too.
+  const bound = new Set<string>();
   const queue: string[] = [entry.file];
   while (queue.length > 0) {
     const current = queue.shift();
@@ -149,6 +175,8 @@ function checkEntry(
     }
     const scan = scanTemplate(source.text);
     for (const problem of scan.problems) error(`${at(current, problem.line)}: ${problem.message}`);
+    if (current === entry.file) comparisons.push(...scan.comparisons);
+    for (const bind of scan.bound) bound.add(bind);
     if (!joinsReported.has(current)) {
       joinsReported.add(current);
       for (const join of scan.joins)
@@ -186,14 +214,18 @@ function checkEntry(
     }
   }
 
-  // Parse every template in the closure, and collect the variables they read.
+  // Parse every template in the closure, and collect the variables they read. A params key named
+  // like an engine global (`range`, `dict`) shadows it at render, so reading it reads the key.
+  const shape = entry.params.shape as Readonly<Record<string, unknown>>;
   const undeclared = (file: string, nested: boolean): string[] | undefined => {
     if (failed.has(file)) return undefined;
     try {
-      return environment
-        .undeclared(file, nested)
-        .filter((variable) => !refusedNames.has(variable.split('.')[0] ?? variable))
-        .filter((variable) => !environment.isGlobal(variable.split('.')[0] ?? variable));
+      return environment.undeclared(file, nested).filter((variable) => {
+        const head = variable.split('.')[0] ?? variable;
+        return (
+          !refusedNames.has(head) && (Object.hasOwn(shape, head) || !environment.isGlobal(head))
+        );
+      });
     } catch (cause) {
       const failure = engineFailure(cause);
       failed.add(file);
@@ -205,7 +237,6 @@ function checkEntry(
       return undefined;
     }
   };
-  const shape = entry.params.shape as Readonly<Record<string, unknown>>;
   const keys = Object.keys(shape);
   const variables = (undeclared(entry.file, false) ?? []).sort();
   const used = new Set(variables);
@@ -217,10 +248,19 @@ function checkEntry(
     if (!Object.hasOwn(shape, variable))
       error(`reads variable ${variable}, which its params schema does not declare`);
   for (const path of undeclared(entry.file, true) ?? []) {
-    const missing = path.includes('.') ? missingPath(shape, path) : null;
-    if (missing !== null)
+    const end = walkPath(shape, path);
+    if (end !== null && 'missing' in end)
       error(
-        `reads ${missing}, which its params schema does not declare (parsing drops unknown keys, so the render would fail)`,
+        `reads ${end.missing}, which its params schema does not declare (parsing drops unknown keys, so the render would fail)`,
+      );
+  }
+  for (const { path, raw, value, line } of comparisons) {
+    if (bound.has(path.split('.')[0] ?? path)) continue;
+    const end = walkPath(shape, path);
+    const allowed = end !== null && 'schema' in end ? options(end.schema) : undefined;
+    if (allowed !== undefined && !allowed.has(value))
+      error(
+        `${at(entry.file, line)}: compares ${path} with ${raw}, which is not one of its options: ${[...allowed].map(String).join(', ')}`,
       );
   }
   // An entry that failed to read or parse reads nothing, so it gets no unused-key warnings.
@@ -241,7 +281,8 @@ function checkEntry(
  * exists and parses; every include, extends, import and from target in its closure is one string
  * literal without `ignore missing` that resolves inside the root and exists; no template names
  * `random`, `randrange` or `lipsum`; the entry's undeclared variables are schema keys, and dotted
- * paths match plain object schemas (best effort). A schema key that neither the entry nor its
+ * paths match plain object schemas (best effort); and a string literal the entry compares with an
+ * enum or literal parameter is one of its values. A schema key that neither the entry nor its
  * include/extends/import closure reads is a warning. So is a tag or comment that ends a line of
  * output anywhere in the closure and joins the next line to it, reported once per file of a set,
  * under the first entry that reaches the file. Fragments are parsed but not held to the schema,

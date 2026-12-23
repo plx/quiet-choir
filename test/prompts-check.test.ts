@@ -519,6 +519,155 @@ describe('checkPromptSets line joins (#765)', () => {
   );
 });
 
+describe('checkPromptSets comparisons (#797)', () => {
+  const Kind = z.enum(['bug', 'chore', "won't fix"]);
+  const params = z.object({
+    kind: Kind,
+    maybe: Kind.nullable().optional(),
+    set: Kind.default('bug').readonly(),
+    yes: z.literal('yes'),
+    issue: z.object({ kind: Kind, labels: z.array(z.object({ kind: Kind })) }).optional(),
+    either: z.union([Kind, z.string()]),
+    choice: z.discriminatedUnion('type', [z.object({ type: z.literal('a'), kind: Kind })]),
+    byName: z.record(z.string(), Kind),
+    piped: Kind.transform((kind) => `${kind}!`),
+    text: z.string(),
+    xs: z.array(z.string()),
+  });
+  const options = "bug, chore, won't fix";
+
+  it.for([
+    ['==', "a\n{% if kind == 'bgu' %}b{% endif %}", 'kind', "'bgu'", options],
+    ['!=', '\n{% if kind != "bgu" %}b{% endif %}', 'kind', '"bgu"', options],
+    [
+      'swapped operands',
+      "\n{% if 'bgu' == issue.kind %}b{% endif %}",
+      'issue.kind',
+      "'bgu'",
+      options,
+    ],
+    ['in', "\n{% if kind in ['bug', 'bgu'] %}b{% endif %}", 'kind', "'bgu'", options],
+    ['not in', "\n{% if kind not in ['bgu',] %}b{% endif %}", 'kind', "'bgu'", options],
+    ['a dotted path', "\n{% if issue.kind == 'bgu' %}b{% endif %}", 'issue.kind', "'bgu'", options],
+    ['a literal', "\n{% if yes == 'no' %}b{% endif %}", 'yes', "'no'", 'yes'],
+    [
+      'an optional and nullable enum',
+      "\n{% if maybe == 'bgu' %}b{% endif %}",
+      'maybe',
+      "'bgu'",
+      options,
+    ],
+    [
+      'a defaulted and readonly enum',
+      "\n{% if set == 'bgu' %}b{% endif %}",
+      'set',
+      "'bgu'",
+      options,
+    ],
+    ['elif', "{% if text %}\n{% elif kind == 'bgu' %}b{% endif %}", 'kind', "'bgu'", options],
+    [
+      'part of a condition',
+      "\n{% if text and not (kind == 'bgu' or xs) %}b{% endif %}",
+      'kind',
+      "'bgu'",
+      options,
+    ],
+    ['an inline if', "\n{{ 'a' if kind == 'bgu' else 'b' }}", 'kind', "'bgu'", options],
+    [
+      'an escaped literal',
+      "\n{% if kind == 'won\\'t fxi' %}b{% endif %}",
+      'kind',
+      "'won\\'t fxi'",
+      options,
+    ],
+  ] as const)('refuses an unknown option: %s', async ([, main, path, literal, allowed]) => {
+    const { errors } = await check({ 'Main.md': main }, params);
+    expect(errors).toEqual([
+      `Prompt Main (Main.md): Main.md:2: compares ${path} with ${literal}, which is not one of its options: ${allowed}`,
+    ]);
+  });
+
+  it.for([
+    [
+      'options',
+      "{% if kind == 'bug' or kind in ['chore', 'won\\'t fix'] or yes != 'yes' %}b{% endif %}",
+    ],
+    ['a loop variable', "{% for kind in xs %}{% if kind == 'x' %}b{% endif %}{% endfor %}"],
+    [
+      'a second loop variable',
+      "{% for text, kind in byName | items %}{{ kind == 'x' }}{% endfor %}",
+    ],
+    ['a name set in the template', "{% set kind = text %}{{ kind == 'x' }}"],
+    ['a captured block', "{% set kind %}x{% endset %}{{ kind == 'x' }}"],
+    ['a with block', "{% with kind = text %}{{ kind == 'x' }}{% endwith %}"],
+    ['a macro parameter', "{% macro m(kind) %}{{ kind == 'x' }}{% endmacro %}{{ m('x') }}"],
+    [
+      'a call block parameter',
+      "{% macro m() %}{{ caller('x') }}{% endmacro %}{% call(kind) m() %}{{ kind == 'x' }}{% endcall %}",
+    ],
+    ['an import', "{% import '_fragments/set.md' as kind %}{{ kind == 'x' }}"],
+    ['a name set in an included file', "{% include '_fragments/set.md' %}{{ kind == 'x' }}"],
+    [
+      'a filtered or joined operand',
+      "{{ kind | upper == 'BUG' }}{{ 'a' ~ kind == 'abug' }}{{ kind == 'b' ~ 'ug' }}",
+    ],
+    ['a filtered result', "{{ kind == 'x' | default('bug') }}{{ kind == 'x' is defined }}"],
+    ['an adjacent literal', "{{ kind == 'b' 'ug' }}{{ kind in ['b' 'ug'] }}"],
+    [
+      'a union, record, array, pipe or string',
+      "{{ either == 'x' }}{{ choice.type == 'x' }}{{ byName.a == 'x' }}{{ issue.labels[0].kind == 'x' }}{{ piped == 'x' }}{{ text == 'x' }}",
+    ],
+    ['a list with a computed item', "{{ kind in ['x', text] }}"],
+    [
+      'prose, comments, raw blocks and strings',
+      "kind == 'x' {# {{ kind == 'x' }} #}{% raw %}{{ kind == 'x' }}{% endraw %}{{ \"kind == 'x'\" }}",
+    ],
+    ['a fragment', "{% include '_fragments/compare.md' %}"],
+  ] as const)('accepts %s', async ([, main]) => {
+    const { errors } = await check(
+      {
+        'Main.md': main,
+        '_fragments/set.md': '{% set kind = text %}',
+        '_fragments/compare.md': "{{ kind == 'x' }}",
+      },
+      params,
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it('skips a name that the template it extends binds around its block', async () => {
+    const files = {
+      'Main.md': "{% extends '_fragments/base.md' %}{% block b %}{{ kind == 'x' }}{% endblock %}",
+      '_fragments/base.md': "{% for kind in ['x'] %}{% block b %}{% endblock %}{% endfor %}",
+    };
+    const schema = z.object({ kind: Kind });
+    const { directory, errors } = await check(files, schema);
+    expect(errors).toEqual([]);
+    const set = definePrompts(directory, { Main: { file: 'Main.md', params: schema } });
+    expect(set.Main({ kind: 'bug' }).text).toBe('True');
+  });
+
+  it('treats a params key named like an engine global as the key it shadows', async () => {
+    const { errors, entry } = await check(
+      {
+        'Main.md': '{{ range == \'c\' }} {{ dict.a }} {{ dict.b }}{% include "_fragments/n.md" %}',
+        '_fragments/n.md': '{{ namespace }}',
+      },
+      z.object({
+        range: z.enum(['a', 'b']),
+        dict: z.object({ a: z.string() }),
+        namespace: z.string(),
+      }),
+    );
+    expect(errors).toEqual([
+      'Prompt Main (Main.md): reads dict.b, which its params schema does not declare (parsing drops unknown keys, so the render would fail)',
+      "Prompt Main (Main.md): Main.md:1: compares range with 'c', which is not one of its options: a, b",
+    ]);
+    expect(entry?.variables).toEqual(['dict', 'range']);
+    expect(entry?.warnings).toEqual([]);
+  });
+});
+
 describe('scanTemplate', () => {
   it('honors whitespace markers, quoted delimiters and line numbers', () => {
     expect(
@@ -532,6 +681,8 @@ describe('scanTemplate', () => {
       ],
       problems: [],
       joins: [],
+      comparisons: [],
+      bound: new Set(['s']),
     });
   });
 

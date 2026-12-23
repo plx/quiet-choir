@@ -340,14 +340,24 @@ known, the file and line of the problem. Checks fail when:
 - the entry reads a top-level variable that is not a key of its `params`;
 - a dotted path such as `issue.titel` names a key missing from a plain `z.object` (best effort). The
   walk unwraps `optional`, `nullable`, `default` and `readonly`. It stops at arrays, records,
-  unions, other schemas, and objects with a catchall or passthrough.
+  unions, other schemas, and objects with a catchall or passthrough;
+- the entry compares a `z.enum` or `z.literal` parameter with a string that is not one of its
+  options, such as `{% if lens == 'user_needs' %}` when the option is `user-needs`. That comparison
+  never matches, so the prompt would silently take the `else` branch.
+
+The comparison check reads `==` and `!=` with the string on either side, `in ['a', 'b']` and
+`not in [...]`. It follows dotted paths and wrappers as the path check does, and it is best effort
+too. It skips an operand changed by a filter, `~` or arithmetic, a name that the entry or its
+closure also binds (a loop variable, `set`, `with`, a macro parameter or an import), and comparisons
+inside fragments.
 
 A `params` key that neither the entry nor anything it includes, extends or imports reads is a
-warning, not an error. Variables read inside imported macros count: MiniJinja gives a macro the
-render's context whatever the `import` or `from` tag's context clause says. Fragments are not held
-to the schema, because a fragment may read its includer's loop variables. A misspelled variable in a
-fragment is therefore caught only at render, where strict undefined still makes it a fatal
-`PromptError`.
+warning, not an error. A `params` key named like an engine global (`range`, `dict`, `namespace`)
+shadows the global, so reading it counts as reading the key. Variables read inside imported macros
+count: MiniJinja gives a macro the render's context whatever the `import` or `from` tag's context
+clause says. Fragments are not held to the schema, because a fragment may read its includer's loop
+variables. A misspelled variable in a fragment is therefore caught only at render, where strict
+undefined still makes it a fatal `PromptError`.
 
 A block tag or comment that ends a line of text, in the entry or anywhere in its closure, is also a
 warning when the newline it eats changes the render ([Whitespace](#whitespace)): the next line joins

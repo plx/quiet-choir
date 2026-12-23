@@ -23,6 +23,18 @@ export interface ScanProblem {
   readonly message: string;
 }
 
+/** A comparison of a dotted name with a string literal, by `==`, `!=`, `in` or `not in`. @internal */
+export interface TemplateComparison {
+  /** The dotted name, such as `issue.kind`. */
+  readonly path: string;
+  /** The literal as written, with its quotes. */
+  readonly raw: string;
+  /** The literal's value, its escapes decoded as MiniJinja decodes them. */
+  readonly value: string;
+  /** 1-based line of the tag. */
+  readonly line: number;
+}
+
 /** The scan of one template source. @internal */
 export interface TemplateScan {
   /** Literal dependency targets in source order. */
@@ -31,6 +43,10 @@ export interface TemplateScan {
   readonly problems: readonly ScanProblem[];
   /** Tags and comments that end a line of output and lose its line break, in source order. */
   readonly joins: readonly ScanProblem[];
+  /** Comparisons of a name with a string literal, in source order. */
+  readonly comparisons: readonly TemplateComparison[];
+  /** Names the template binds itself, so that they may not be the render's parameters. */
+  readonly bound: ReadonlySet<string>;
 }
 
 /** A tag or comment. The two tags of a raw block count; what is between them is text. */
@@ -47,9 +63,15 @@ interface Tag {
   readonly marked: boolean;
 }
 
+/** `value` is the literal's body as written, between its quotes; `raw` includes the quotes. */
+interface StringToken {
+  readonly kind: 'string';
+  readonly value: string;
+  readonly raw: string;
+}
+
 type Token =
-  /** `value` is the literal's body as written, between its quotes; `raw` includes the quotes. */
-  | { readonly kind: 'string'; readonly value: string; readonly raw: string }
+  | StringToken
   | { readonly kind: 'name'; readonly value: string }
   | { readonly kind: 'other'; readonly value: string };
 
@@ -217,6 +239,96 @@ function isName(token: Token | undefined, value: string): boolean {
   return token?.kind === 'name' && token.value === value;
 }
 
+/** Whether a token is the keyword, operator or punctuation `value`. */
+function isMark(token: Token | undefined, value: string): boolean {
+  return token !== undefined && token.kind !== 'string' && token.value === value;
+}
+
+/** Tokens that may stand before and after a comparison that is a whole expression of its own. */
+const opens = ['(', '[', ',', 'and', 'or', 'not', 'if', 'elif', 'else'];
+const closes = [')', ']', ',', 'and', 'or', 'if', 'else'];
+
+/**
+ * The comparisons in a tag's tokens: `path == 'x'` and `path != 'x'` in either order, and
+ * `path in ['x', ...]` or `path not in [...]` with only string literals in the list. Anything next
+ * to one that could change an operand, such as a filter, `~` or arithmetic, rules it out.
+ */
+function comparisonsIn(
+  parts: readonly Token[],
+): { readonly path: string; readonly literals: readonly StringToken[] }[] {
+  const found: { path: string; literals: readonly StringToken[] }[] = [];
+  // `path` and `whole` are the first and last token of the name and of the comparison.
+  type Span = readonly [first: number, last: number];
+  const add = (path: Span, literals: readonly StringToken[], whole: Span): void => {
+    const before = parts[whole[0] - 1];
+    const after = parts[whole[1] + 1];
+    if (before !== undefined && !opens.some((mark) => isMark(before, mark))) return;
+    if (after !== undefined && !closes.some((mark) => isMark(after, mark))) return;
+    const name = parts.slice(path[0], path[1] + 1).map((token) => token.value);
+    found.push({ path: name.join(''), literals });
+  };
+  const joinsNames = (dot: number): boolean =>
+    isMark(parts[dot], '.') && parts[dot - 1]?.kind === 'name' && parts[dot + 1]?.kind === 'name';
+  const pathStart = (end: number): number => (joinsNames(end - 1) ? pathStart(end - 2) : end);
+  const pathEnd = (start: number): number => (joinsNames(start + 1) ? pathEnd(start + 2) : start);
+  for (let index = 1; index < parts.length; index++) {
+    if ((isMark(parts[index], '=') || isMark(parts[index], '!')) && isMark(parts[index + 1], '=')) {
+      const [left, right] = [parts[index - 1], parts[index + 2]];
+      if (left?.kind === 'name' && right?.kind === 'string') {
+        const from = pathStart(index - 1);
+        add([from, index - 1], [right], [from, index + 2]);
+      } else if (left?.kind === 'string' && right?.kind === 'name') {
+        const to = pathEnd(index + 2);
+        add([index + 2, to], [left], [index - 1, to]);
+      }
+    } else if (isName(parts[index], 'in') && isMark(parts[index + 1], '[')) {
+      const to = isName(parts[index - 1], 'not') ? index - 2 : index - 1;
+      if (parts[to]?.kind !== 'name') continue;
+      const literals: StringToken[] = [];
+      let end = index + 2;
+      for (let item = parts[end]; item?.kind === 'string'; item = parts[end]) {
+        literals.push(item);
+        if (!isMark(parts[++end], ',')) break;
+        end++;
+      }
+      const from = pathStart(to);
+      if (isMark(parts[end], ']')) add([from, to], literals, [from, end]);
+    }
+  }
+  return found;
+}
+
+/**
+ * The names a block tag may bind for the template: a `for` target and its `loop`, a `set` target,
+ * the parameters of a macro or call block, and import names. Where telling a target from a value
+ * would take a parser (`with`, defaults), every name in the tag counts, since a name wrongly taken
+ * as bound only leaves its comparisons unchecked.
+ */
+function boundIn(parts: readonly Token[]): string[] {
+  const rest = parts.slice(1);
+  const names = (tokens: readonly Token[]): string[] =>
+    tokens.flatMap((token) => (token.kind === 'name' ? [token.value] : []));
+  const until = (mark: string): string[] => {
+    const at = rest.findIndex((token) => isMark(token, mark));
+    return names(at < 0 ? rest : rest.slice(0, at));
+  };
+  switch (parts[0]?.value) {
+    case 'for':
+      return ['loop', ...until('in')];
+    case 'set':
+      return until('=');
+    case 'call':
+      return isMark(rest[0], '(') ? names(rest) : [];
+    case 'with':
+    case 'macro':
+    case 'import':
+    case 'from':
+      return names(rest);
+    default:
+      return [];
+  }
+}
+
 /** Whether `rest` is empty or exactly `with context` or `without context`. */
 function contextClause(rest: readonly Token[]): boolean {
   return (
@@ -330,12 +442,14 @@ function lineJoins(source: string, found: readonly Tag[]): ScanProblem[] {
 }
 
 /**
- * Scan a template source (front matter already replaced) for its dependencies, refusals and joined
- * lines. @internal
+ * Scan a template source (front matter already replaced) for its dependencies, refusals, joined
+ * lines, and comparisons with string literals. @internal
  */
 export function scanTemplate(source: string): TemplateScan {
   const dependencies: TemplateDependency[] = [];
   const problems: ScanProblem[] = [];
+  const comparisons: TemplateComparison[] = [];
+  const bound = new Set<string>();
   const found = tags(source);
   for (const tag of found) {
     if (tag.kind === 'comment') continue;
@@ -347,8 +461,14 @@ export function scanTemplate(source: string): TemplateScan {
           line: tag.line,
           message: `${shown} ${what}, a nondeterministic built-in that templates cannot use`,
         });
-    if (tag.kind !== 'block') continue;
     const parts = tokens(tag.body);
+    for (const { path, literals } of comparisonsIn(parts))
+      for (const literal of literals) {
+        const value = decodeStringLiteral(literal.value);
+        if (value !== null) comparisons.push({ path, raw: literal.raw, value, line: tag.line });
+      }
+    if (tag.kind !== 'block') continue;
+    for (const name of boundIn(parts)) bound.add(name);
     const keyword = parts[0]?.kind === 'name' ? parts[0].value : '';
     if (!dependencyKeywords.has(keyword)) continue;
     const target = parts[1];
@@ -394,5 +514,5 @@ export function scanTemplate(source: string): TemplateScan {
       line: tag.line,
     });
   }
-  return { dependencies, problems, joins: lineJoins(source, found) };
+  return { dependencies, problems, joins: lineJoins(source, found), comparisons, bound };
 }
