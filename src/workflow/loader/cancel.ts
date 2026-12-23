@@ -118,7 +118,7 @@ function lockedRefusal(
   reason: Unverified | 'unreadable-owner',
   details: {
     readonly owner?: Owner;
-    /** A cancel request with which the next tick ends the run; unlocking first would undo it. */
+    /** A cancel request with which a tick ends the run; an unlock alone can undo it. */
     readonly kept?: CancelRequest | undefined;
     readonly cause?: unknown;
   },
@@ -126,25 +126,35 @@ function lockedRefusal(
   const runId = run.id;
   const { owner, kept, cause } = details;
   const pid = owner === undefined ? '' : `PID ${String(owner.pid)}`;
-  // Only the refusals that name unlock carry the entry; the live-owner and foreign-host ones do not.
-  const entry =
-    ownerless(reason) && kept === undefined
-      ? unlockNext(lock.launcher, lock.stateDir, runId, {
-          why:
-            reason === 'released'
-              ? `Works once the children of ${pid} are gone; inspect the run first.`
-              : `Clears the lock of ${pid}, which is gone.`,
-        })
-      : undefined;
-  // What ends a run whose lock no process owns: the kept request at the next tick, or an unlock.
+  // The live-owner and foreign-host refusals do not name unlock.
+  const unlock = ownerless(reason)
+    ? unlockNext(lock.launcher, lock.stateDir, runId, {
+        why:
+          reason === 'released'
+            ? `Works once the children of ${pid} are gone; inspect the run first.`
+            : `Clears the lock of ${pid}, which is gone.`,
+      })
+    : undefined;
+  // No entry beside a kept request: run on its own, the unlock can undo that request.
+  const entry = kept === undefined ? unlock : undefined;
+  // What ends a run whose lock no process owns: the kept request at a tick, or an unlock.
   let remedy = '';
-  if (kept !== undefined)
-    remedy = `A cancel request (requested ${kept.requestedAt}) is still in place: the next workflow tick${run.status === 'suspended' ? ' that finds the run due' : ''} ends the run as cancelled, once none of that owner's child processes is left.`;
-  else if (entry !== undefined)
-    remedy =
-      reason === 'released'
-        ? `Inspect the run, then clear the lock with ${formatArgv(entry.argv)} once its children are gone.`
-        : `Clear its lock with ${formatArgv(entry.argv)}.`;
+  if (unlock !== undefined) {
+    const command = formatArgv(unlock.argv);
+    if (kept !== undefined) {
+      const inPlace = `A cancel request (requested ${kept.requestedAt}) is still in place`;
+      const childless = "once none of that owner's child processes is left";
+      // Tick skips a suspended run until it is due, which may be hours away or need an answer.
+      remedy =
+        run.status === 'suspended'
+          ? `${inPlace}: the next workflow tick that finds the run due ends the run as cancelled, ${childless}. To end it before then, clear its lock with ${command} and cancel again.`
+          : `${inPlace}: the next workflow tick ends the run as cancelled, ${childless}.`;
+    } else
+      remedy =
+        reason === 'released'
+          ? `Inspect the run, then clear the lock with ${command} once its children are gone.`
+          : `Clear its lock with ${command}.`;
+  }
   const messages: Record<typeof reason, string> = {
     'foreign-host': `Run ${runId} is owned by ${pid} on foreign host ${owner?.host ?? ''}; workflow cancel signals only a live owner on this host.`,
     released: `Run ${runId}'s owner ${pid} released its lock while child processes survive; there is no live owner to cancel. ${remedy}`,
@@ -181,9 +191,10 @@ function lockedRefusal(
  * owner immediately before each SIGINT; and waits for the run to end. An owner that exits without
  * saving (force-killed) keeps the request bound to its token, which a tick honours when it retires
  * exactly that owner's lock (ADR 0058). Cancelling again before that tick refuses and points at the
- * tick, not at `workflow unlock`, which would make the request inert. Refusals throw
- * `RunRefusedError`; the bounded wait returns a `watch.timeout` failure carrying the last saved
- * record. @internal
+ * tick, not at `workflow unlock`, which would make the request inert. Tick skips a suspended run
+ * until it is due, so there the refusal also says that an unlock and another cancel end it sooner.
+ * Refusals throw `RunRefusedError`; the bounded wait returns a `watch.timeout` failure carrying the
+ * last saved record. @internal
  */
 export async function cancelRun(
   plan: CancelWorkflowPlan,
@@ -240,7 +251,7 @@ export async function cancelRun(
   const unverified = verifyOwner(owner);
   if (unverified !== undefined || !owner.osStartTime) {
     const reason = unverified ?? 'os-start-time-missing';
-    // An earlier cancel may have left the request with which the next tick ends this run.
+    // An earlier cancel may have left the request with which a tick ends this run.
     const kept = ownerless(reason)
       ? await readApplicableCancelRequest(stateDir, run, owner.token)
       : undefined;

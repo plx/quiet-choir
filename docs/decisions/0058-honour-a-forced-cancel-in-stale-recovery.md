@@ -21,7 +21,10 @@
 - Amended by #491: a repeated `workflow cancel` no longer names `workflow unlock` while a request
   still applies to the ownerless lock it finds, because the unlock would make that request inert.
   The `run.locked` refusal says that the next tick ends the run, and has `details.requestKept: true`
-  and no `next` entry. It uses the same `cancelRequestApplies` rule. The text below describes the
+  and no `next` entry. The refusal uses the same `cancelRequestApplies` rule. Tick skips a
+  `suspended` run until it is due, even with such a request, so for a suspended run the message also
+  gives the unlock command and says to cancel again after it, which ends the run sooner. There is
+  still no entry, because the unlock on its own would undo the request. The text below describes the
   original design, before both amendments.
 
 ## Context

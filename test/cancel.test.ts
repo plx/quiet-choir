@@ -373,6 +373,20 @@ describe('workflow cancel refusals', () => {
     },
   );
 
+  /** The request an earlier cancel left, for the lock with `token`, or accepted by a tick. */
+  async function leaveRequest(token: string, execution?: number): Promise<void> {
+    await writeCancelRequest(stateDir, 'run-1', {
+      version: 1,
+      requestId: 'request',
+      token,
+      pid: DEAD,
+      host: hostname(),
+      osStartTime: 'then',
+      requestedAt: '2026-10-08T00:00:00.000Z',
+      ...(execution === undefined ? {} : { accepted: { execution } }),
+    });
+  }
+
   // Issue #491: whatever the refusal says about the owner, a request that the next tick honours must
   // not be undone by an unlock.
   it.each([
@@ -386,6 +400,7 @@ describe('workflow cancel refusals', () => {
     'names the next tick or the unlock command for a request left behind: %s',
     async (_name, change, token, execution, kept) => {
       await suspendedRun();
+      await crashedWhileRunning();
       await plantOwner({
         pid: process.pid,
         host: hostname(),
@@ -393,21 +408,12 @@ describe('workflow cancel refusals', () => {
         osStartTime: ownStart(),
         ...change(),
       });
-      await writeCancelRequest(stateDir, 'run-1', {
-        version: 1,
-        requestId: 'request',
-        token,
-        pid: DEAD,
-        host: hostname(),
-        osStartTime: 'then',
-        requestedAt: '2026-10-08T00:00:00.000Z',
-        ...(execution === undefined ? {} : { accepted: { execution } }),
-      });
+      await leaveRequest(token, execution);
       const failure = failed(await cancel(vi.fn()));
       expect(failure.code).toBe('run.locked');
       if (kept) {
         expect(failure.message).toContain(
-          'A cancel request (requested 2026-10-08T00:00:00.000Z) is still in place: the next workflow tick that finds the run due ends the run as cancelled',
+          'A cancel request (requested 2026-10-08T00:00:00.000Z) is still in place: the next workflow tick ends the run as cancelled',
         );
         expect(failure.message).not.toContain('unlock');
         expect(failure.details).toMatchObject({ requestKept: true });
@@ -419,6 +425,64 @@ describe('workflow cancel refusals', () => {
         });
         expect(failure.details).not.toHaveProperty('requestKept');
       }
+    },
+  );
+
+  // Tick skips a suspended run until it is due, so the kept request alone may not end it for hours.
+  it.each([
+    ['a dead owner', () => ({ pid: DEAD })],
+    ['a released owner', () => ({ released: true })],
+  ] as const)(
+    'names a way to end a suspended run that is not due despite its kept request: %s',
+    async (_name, change) => {
+      await suspendedRun();
+      await plantOwner({
+        pid: process.pid,
+        host: hostname(),
+        token: 'held',
+        osStartTime: ownStart(),
+        ...change(),
+      });
+      await leaveRequest('held');
+      const executor = new WorkflowExecutor({ typecheckCache, logger });
+      expect(
+        await new TickWorkflowExecutor({ typecheckCache, logger }).execute({
+          kind: 'workflow.tick',
+          stateDir,
+          runId: 'run-1',
+        }),
+      ).toMatchObject({ skipped: [{ runId: 'run-1', reason: 'not due' }], exitCode: 75 });
+
+      const failure = failed(await cancel(vi.fn()));
+      const unlock = formatArgv([
+        'quiet-choir',
+        'workflow',
+        'unlock',
+        'run-1',
+        '--state-dir',
+        resolve(stateDir),
+      ]);
+      expect(failure.code).toBe('run.locked');
+      expect(failure.message).toContain(
+        `A cancel request (requested 2026-10-08T00:00:00.000Z) is still in place: the next workflow tick that finds the run due ends the run as cancelled, once none of that owner's child processes is left. To end it before then, clear its lock with ${unlock} and cancel again.`,
+      );
+      expect(failure.details).toMatchObject({ requestKept: true });
+      // The unlock alone would undo the request, so it is no follow-up to run by itself.
+      expect(failure.details).not.toHaveProperty('next');
+
+      expect(
+        await executor.execute({
+          kind: 'workflow.unlock',
+          runId: 'run-1',
+          stateDir,
+          forceRemote: false,
+        }),
+      ).toMatchObject({ ok: true, kind: 'workflow.unlock.result' });
+      expect(await cancel(vi.fn())).toMatchObject({
+        status: 'cancelled',
+        signalsSent: 0,
+        previousStatus: 'suspended',
+      });
     },
   );
 
