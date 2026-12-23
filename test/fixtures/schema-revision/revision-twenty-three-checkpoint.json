@@ -1,0 +1,500 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": [],
+    "strictProfiles": false
+  },
+  "children": {
+    "frame": {
+      "declared": true,
+      "depth": 1,
+      "error": "wrapper",
+      "finishedAt": "2026-12-23T22:44:35.421Z",
+      "inputDigest": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "label": "frame",
+      "onError": "return",
+      "parent": null,
+      "schemaDigest": "bd46d28c8188dcdaf339bd8996d8007d0b0bef383abe8e53d5f1d9cb72ead5d2",
+      "settled": {
+        "children": [],
+        "maps": [],
+        "outcome": {
+          "error": {
+            "attempts": 1,
+            "kind": "unknown",
+            "message": "wrapper",
+            "stepId": "frame/items/0/slow"
+          },
+          "ok": false
+        },
+        "steps": ["frame/items/0/slow"]
+      },
+      "startedAt": "2026-12-23T22:44:35.357Z",
+      "status": "failed",
+      "workflow": { "name": "schema-revision-child", "version": "1" }
+    }
+  },
+  "createdAt": "2026-12-23T22:44:35.125Z",
+  "cwd": "/",
+  "engine": { "node": "v26.15.1", "quietChoir": "0.0.0", "tsx": "4.23.16", "zod": "4.6.7" },
+  "error": "fixture tail",
+  "errorStack": "Error: fixture tail\n    at Object.run (/fixture/generate.mts:64:33)\n    at async executeOwned (/fixture/src/workflow/runtime/runner.ts:4151:22)\n    at async runWorkflow (/fixture/src/workflow/runtime/runner.ts:4401:32)\n    at async <anonymous> (/fixture/generate.mts:72:1)",
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-23T22:44:35.129Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-23T22:44:35.464Z",
+      "data": null,
+      "execution": 1,
+      "message": "Step edit: Role text requires write access for call-site capability overrides, which roster entry grants do not cover. Retry with --grant write or --grant all.",
+      "phase": null,
+      "stepId": "edit",
+      "total": null,
+      "type": "run.failed"
+    },
+    {
+      "at": "2026-12-23T22:44:35.686Z",
+      "data": null,
+      "execution": 2,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-23T22:44:35.743Z",
+      "data": null,
+      "execution": 2,
+      "message": "fixture tail",
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.failed"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": "2026-12-23T22:44:35.450Z",
+      "error": "Step edit: Role text requires write access for call-site capability overrides, which roster entry grants do not cover. Retry with --grant write or --grant all.",
+      "errorStack": "Error: Step edit: Role text requires write access for call-site capability overrides, which roster entry grants do not cover. Retry with --grant write or --grant all.\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2978:19)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:26)\n    at <anonymous> (/fixture/src/workflow/runtime/tracking.ts:43:15)\n    at new Promise (<anonymous>)\n    at new OperationPromise (/fixture/src/workflow/runtime/tracking.ts:2:1)\n    at OperationTracker.launch (/fixture/src/workflow/runtime/tracking.ts:42:21)\n    at launch (/fixture/src/workflow/runtime/runner.ts:1631:25)\n    at invoke (/fixture/src/workflow/runtime/runner.ts:2826:16)\n    at Object.text (/fixture/src/workflow/runtime/runner.ts:3419:11)\n    at Object.run (/fixture/generate.mts:60:24)\nCaused by: GrantRequiredError: Role text requires write access for call-site capability overrides, which roster entry grants do not cover. Retry with --grant write or --grant all.\n    at requireGrant (/fixture/src/workflow/runtime/profiles.ts:460:9)\n    at resolveProfileCall (/fixture/src/workflow/runtime/profiles.ts:555:7)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2875:37)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:26)\n    at <anonymous> (/fixture/src/workflow/runtime/tracking.ts:43:15)\n    at new Promise (<anonymous>)\n    at new OperationPromise (/fixture/src/workflow/runtime/tracking.ts:2:1)\n    at OperationTracker.launch (/fixture/src/workflow/runtime/tracking.ts:42:21)\n    at launch (/fixture/src/workflow/runtime/runner.ts:1631:25)\n    at invoke (/fixture/src/workflow/runtime/runner.ts:2826:16)",
+      "n": 1,
+      "outcome": "failed",
+      "pid": 4332,
+      "startedAt": "2026-12-23T22:44:35.127Z"
+    },
+    {
+      "endedAt": "2026-12-23T22:44:35.740Z",
+      "error": "fixture tail",
+      "errorStack": "Error: fixture tail\n    at Object.run (/fixture/generate.mts:64:33)\n    at async executeOwned (/fixture/src/workflow/runtime/runner.ts:4151:22)\n    at async runWorkflow (/fixture/src/workflow/runtime/runner.ts:4401:32)\n    at async <anonymous> (/fixture/generate.mts:72:1)",
+      "n": 2,
+      "outcome": "failed",
+      "pid": 4332,
+      "startedAt": "2026-12-23T22:44:35.685Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "7e7cbe74-292e-47bc-aec0-b7a5f26dea36",
+  "grantedProfiles": {},
+  "grants": [],
+  "harness": { "kind": "custom", "previousKinds": [] },
+  "id": "revision-twenty-three",
+  "input": null,
+  "maps": {},
+  "maxChildDepth": 8,
+  "nextWakeAt": null,
+  "output": null,
+  "phase": null,
+  "policy": [],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "recoveryCause": { "kind": "authoring" },
+  "recoveryHint": "All recorded work has terminal outcomes, including settled map items. Fix the workflow tail, output or configuration and use --resume --accept-code-change to re-finalize; unchanged identities reuse their results.",
+  "replayWarnings": [],
+  "requireGrants": true,
+  "rootCause": { "effect": null, "error": "fixture tail", "errorKind": null, "stepId": null },
+  "runBudget": { "maxRunAgentAttempts": null, "maxRunCostUsd": null, "maxWindowUtilization": null },
+  "schemaRevision": 23,
+  "seq": 15,
+  "sessionSalt": "91b26c6d-037e-49ad-bbf2-2055be538335",
+  "status": "failed",
+  "steps": {
+    "baseline": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 11,
+          "effort": null,
+          "error": "File ifMatch failed: current content does not match the expected baseline.",
+          "errorKind": "unknown",
+          "errorStack": "Error: File ifMatch failed: current content does not match the expected baseline.\n    at match (/fixture/src/workflow/runtime/files.ts:173:13)\n    at replaceFile (/fixture/src/workflow/runtime/files.ts:175:3)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2361:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2284:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "2256ef5f3a6b66982c2e9ec1ff2d24da0d815bf2c242a300f5fc7c140b013f10",
+          "finishedAt": "2026-12-23T22:44:35.340Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-23T22:44:35.328Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 11,
+      "error": "File ifMatch failed: current content does not match the expected baseline.",
+      "errorStack": "Error: File ifMatch failed: current content does not match the expected baseline.\n    at match (/fixture/src/workflow/runtime/files.ts:173:13)\n    at replaceFile (/fixture/src/workflow/runtime/files.ts:175:3)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2361:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2284:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "fingerprint": "2256ef5f3a6b66982c2e9ec1ff2d24da0d815bf2c242a300f5fc7c140b013f10",
+      "finishedAt": "2026-12-23T22:44:35.340Z",
+      "identity": {
+        "createOnly": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "ifMatch": "1aa8e8443881742e66fe8cd523a31bb4199c05a7bcfe27f89f3d48d20764ac49",
+        "kind": "090ae1ddad0ad99982b216f113b6d027089f1ffce713684d129645e78d218241",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "path": "dcc2b10b85e257ff264c5a07df48fc65a276cc1af8c51e9b84b79409dc48ef3f",
+        "schema": "061958b1f65c8220a5d098d97e1da1a86cea8de07e1fea3841fa3bcfa7bcbc99",
+        "sha256": "af6b9217d2579d7b191dc5257ee8580cbb9e536b8e93556aad8175afdcd141a9"
+      },
+      "kind": "write-file",
+      "launchStamp": 3,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 4,
+      "settleStamp": 4,
+      "settledError": {
+        "attempts": 1,
+        "kind": "unknown",
+        "message": "File ifMatch failed: current content does not match the expected baseline."
+      },
+      "startedAt": "2026-12-23T22:44:35.328Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "directory": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 13,
+          "effort": null,
+          "error": "File effects require a regular file.",
+          "errorKind": "unknown",
+          "errorStack": "Error: File effects require a regular file.\n    at regular (/fixture/src/workflow/runtime/files.ts:79:31)\n    at async snapshotFile (/fixture/src/workflow/runtime/files.ts:92:28)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2361:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2284:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "0a52e5f728d53af925fb79e60422dfcd57d80576eb52a02616e1d88149cc4e3a",
+          "finishedAt": "2026-12-23T22:44:35.315Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-23T22:44:35.302Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 13,
+      "error": "File effects require a regular file.",
+      "errorStack": "Error: File effects require a regular file.\n    at regular (/fixture/src/workflow/runtime/files.ts:79:31)\n    at async snapshotFile (/fixture/src/workflow/runtime/files.ts:92:28)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2361:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2284:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "fingerprint": "0a52e5f728d53af925fb79e60422dfcd57d80576eb52a02616e1d88149cc4e3a",
+      "finishedAt": "2026-12-23T22:44:35.315Z",
+      "identity": {
+        "kind": "990a232f429cdef5d4722cb255c20b8a3495191448b72fc4ff9e997f7853afe9",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "path": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "schema": "efb42a696b43c0c91707a3e3749aeb13ad7f263d66ed61f7588dc5dec74615de"
+      },
+      "kind": "read-file",
+      "launchStamp": 2,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 3,
+      "settleStamp": 3,
+      "settledError": {
+        "attempts": 1,
+        "kind": "unknown",
+        "message": "File effects require a regular file."
+      },
+      "startedAt": "2026-12-23T22:44:35.302Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "frame/items/0/slow": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 22,
+          "effort": null,
+          "error": "fixture-tool exceeded its 300ms deadline.",
+          "errorKind": "timeout",
+          "errorStack": "ExecError: fixture-tool exceeded its 300ms deadline.\n    at Object.run (/fixture/generate.mts:18:7)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:166:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2765:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2361:39)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2284:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "exec": {
+            "command": ["fixture-tool", "slow"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execError": {
+            "code": null,
+            "durationMs": 327,
+            "signal": "SIGTERM",
+            "started": true,
+            "stderrTail": "",
+            "stdoutTail": "",
+            "truncated": false
+          },
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "66b68ea017858103182e220fd21f77700c0c5b7e2c54035b5ec1d32381ef8770",
+          "finishedAt": "2026-12-23T22:44:35.402Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-23T22:44:35.380Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 22,
+      "error": "fixture-tool exceeded its 300ms deadline.",
+      "errorStack": "ExecError: fixture-tool exceeded its 300ms deadline.\n    at Object.run (/fixture/generate.mts:18:7)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:166:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2765:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2361:39)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2284:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "exec": {
+        "command": ["fixture-tool", "slow"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "execError": {
+        "code": null,
+        "durationMs": 327,
+        "signal": "SIGTERM",
+        "started": true,
+        "stderrTail": "",
+        "stdoutTail": "",
+        "truncated": false
+      },
+      "failureHistory": [{ "failureStamp": 5, "launchStamp": 4 }],
+      "failureStamp": 5,
+      "fingerprint": "66b68ea017858103182e220fd21f77700c0c5b7e2c54035b5ec1d32381ef8770",
+      "finishedAt": "2026-12-23T22:44:35.402Z",
+      "frame": "frame",
+      "identity": {
+        "command": "75c9ab4c8252f0b8f90508d28ba6535d6d15aeb1214e75baca0a9583279863ca",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 4,
+      "mapItems": [
+        {
+          "invocation": "9f67f57219edeb4a7ab775c5e366b702ccfa7f218b1aefa6f784b356bf39bfaf",
+          "item": "frame/items/0/"
+        }
+      ],
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 5,
+      "settleStamp": 5,
+      "startedAt": "2026-12-23T22:44:35.380Z",
+      "status": "failed",
+      "wakeAt": null
+    },
+    "missing": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 37,
+          "effort": null,
+          "error": "ENOENT: no such file or directory, open '/quiet-choir-fixture/none.md'",
+          "errorKind": "process",
+          "errorStack": "Error: ENOENT: no such file or directory, open '/quiet-choir-fixture/none.md'\n    at async open (node:internal/fs/promises:1474:25)\n    at async regular (/fixture/src/workflow/runtime/files.ts:76:18)\n    at async snapshotFile (/fixture/src/workflow/runtime/files.ts:92:28)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2361:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2284:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "9db8c5798f29513f575a1e669e8ef97027e657a1087a518aaf76940e2f9070fe",
+          "finishedAt": "2026-12-23T22:44:35.290Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-23T22:44:35.253Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 37,
+      "error": "ENOENT: no such file or directory, open '/quiet-choir-fixture/none.md'",
+      "errorStack": "Error: ENOENT: no such file or directory, open '/quiet-choir-fixture/none.md'\n    at async open (node:internal/fs/promises:1474:25)\n    at async regular (/fixture/src/workflow/runtime/files.ts:76:18)\n    at async snapshotFile (/fixture/src/workflow/runtime/files.ts:92:28)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2361:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2284:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "fingerprint": "9db8c5798f29513f575a1e669e8ef97027e657a1087a518aaf76940e2f9070fe",
+      "finishedAt": "2026-12-23T22:44:35.290Z",
+      "identity": {
+        "kind": "990a232f429cdef5d4722cb255c20b8a3495191448b72fc4ff9e997f7853afe9",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "path": "dcc2b10b85e257ff264c5a07df48fc65a276cc1af8c51e9b84b79409dc48ef3f",
+        "schema": "efb42a696b43c0c91707a3e3749aeb13ad7f263d66ed61f7588dc5dec74615de"
+      },
+      "kind": "read-file",
+      "launchStamp": 1,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 2,
+      "settleStamp": 2,
+      "settledError": {
+        "attempts": 1,
+        "kind": "process",
+        "message": "ENOENT: no such file or directory, open '/quiet-choir-fixture/none.md'"
+      },
+      "startedAt": "2026-12-23T22:44:35.253Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "prepare": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 28,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+          "finishedAt": "2026-12-23T22:44:35.236Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-23T22:44:35.207Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 28,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+      "finishedAt": "2026-12-23T22:44:35.236Z",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "63cd27a58e68ba86d947651d017132f4047c5f4f75d0984e107921b3293f20c4",
+        "version": "ef6a278dd5d8158fa3434604272b65ef77886edc6efaf60cee77ea6e6f0d8e27"
+      },
+      "kind": "step",
+      "launchStamp": 0,
+      "output": 1798065875235,
+      "phase": null,
+      "request": null,
+      "seq": 1,
+      "settleStamp": 1,
+      "startedAt": "2026-12-23T22:44:35.207Z",
+      "status": "completed",
+      "wakeAt": null
+    }
+  },
+  "updatedAt": "2026-12-23T22:44:35.743Z",
+  "workflow": {
+    "fingerprint": "ddbdfa0eb9502798ee724674e543a9bc6cda21f65abe244d81f9225a38f2bad3",
+    "identity": {
+      "code": "schema-revision",
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "8b1f0f1954d53dcda9d8ee27168bd4222ee1cc2db5edd6124df5dadc86aed09c"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  }
+}

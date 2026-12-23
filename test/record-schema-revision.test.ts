@@ -175,6 +175,9 @@ const revisionTwentyTwoReadDigest =
 // digest(fixturesFromRun(readRun(...))) of the same fixture, computed on the same unmodified main.
 const revisionTwentyTwoExportDigest =
   '9153326f98b72ee482d83397973b5aed4fbb821d33fc55c05403f131bbbfaa17';
+// digest(readRun(...)) of the installed revision-twenty-three fixture, computed on unmodified main a4fd4a2.
+const revisionTwentyThreeReadDigest =
+  '2d7aff703c64c3eae8cdf22c2f08447b0353984c2203ffe624552ad3830200d9';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -3540,6 +3543,40 @@ describe('revision-twenty-two records (failed commands before started and heads,
       await edit({ ...added, ...bad });
       await expect(readRun({ stateDir, runId })).rejects.toThrow();
     }
+  });
+});
+
+describe('revision-twenty-three records (settled file failures before reasons, #755)', () => {
+  const runId = 'revision-twenty-three';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/revision-twenty-three-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  const runFailedLines = (record: RunRecord): unknown[] =>
+    recordEventLines(record, null, 'all')
+      .lines.map((line) => JSON.parse(line) as { ev: string })
+      .filter((line) => line.ev === 'run.failed');
+
+  it('read exactly as on main', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(23);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(revisionTwentyThreeReadDigest);
+  });
+
+  it('follow as on main: the refusal before a later resume has no error kind (#515)', async () => {
+    await install();
+    const [refused, last] = runFailedLines(await readRun({ stateDir, runId }));
+    expect(refused).toMatchObject({ step: 'edit' });
+    expect(refused).not.toHaveProperty('errorKind');
+    expect(refused).not.toHaveProperty('retryable');
+    expect(last).toMatchObject({ msg: 'fixture tail' });
   });
 });
 
