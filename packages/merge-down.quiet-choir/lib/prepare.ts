@@ -238,7 +238,7 @@ export function summary(prepared: Prepared, paths: Paths): PrSummary {
     title: pr.title,
     state: pr.state,
     isDraft: pr.isDraft,
-    isDependency: isDependency(pr.headRefName),
+    isDependency: isDependency(pr),
     baseRef: pr.baseRefName,
     headRef: pr.headRefName,
     headSha: pr.headRefOid,

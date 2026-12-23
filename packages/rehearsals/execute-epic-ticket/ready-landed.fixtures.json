@@ -689,6 +689,7 @@
               "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
               "headRefName": "epic-7/9-add-a-widget",
               "baseRefName": "main",
+              "author": { "login": "acme-dev", "__typename": "User" },
               "closingIssuesReferences": {
                 "pageInfo": {
                   "hasNextPage": false
@@ -1063,6 +1064,7 @@
               "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
               "headRefName": "epic-7/9-add-a-widget",
               "baseRefName": "main",
+              "author": { "login": "acme-dev", "__typename": "User" },
               "closingIssuesReferences": {
                 "pageInfo": {
                   "hasNextPage": false
@@ -1621,6 +1623,7 @@
               "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
               "headRefName": "epic-7/9-add-a-widget",
               "baseRefName": "main",
+              "author": { "login": "acme-dev", "__typename": "User" },
               "closingIssuesReferences": {
                 "pageInfo": {
                   "hasNextPage": false

@@ -53,16 +53,16 @@ same parser.
 Every read takes `(id, args, policy?)` and runs `gh api`, either GraphQL or REST. gh's `--json`
 output hides nested page information, so the reads never use it.
 
-| Read                                            | Result                                                                                                                                                                               |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `repo.info(id)`                                 | `{ host, owner, name, nameWithOwner, defaultBranch, isPrivate, viewer, viewerPermission }`                                                                                           |
-| `pr.view(id, { number })`                       | Title, URL, body, state, draft, `mergeable`, `mergeStateStatus`, head SHA and branches, `closingIssues` (number and repository) and `checks` for the head commit                     |
-| `pr.list(id, { head?, base?, state? })`         | Every matching pull request, sorted by number (paginated). `state` is `open` (default), `closed`, `merged` or `all`                                                                  |
-| `pr.reviewThreads(id, { number })`              | Every thread with every comment: `id`, `isResolved`, `isOutdated`, `path`, `line`, `author`, `isBot`, `lastAuthor`, the first comment's `alert`, `priority` badge, `title` and `url` |
-| `issue.view(id, { number, comments? })`         | Number, title, state, body, URL, author and labels, plus every comment with `comments: true`                                                                                         |
-| `codeScanning.alerts(id, { ref, state? })`      | `{ status: 'ok', alerts }`, or `{ status: 'unavailable', reason, alerts: [] }`                                                                                                       |
-| `epic.snapshot(id, { number, headRefPrefix? })` | The epic and its items in checklist order, from one unpaginated command; see [epics](#epics)                                                                                         |
-| `epic.items(id, { numbers, headRefPrefix? })`   | Up to 100 issues as epic items, for tickets only the checklist names: `{ items, pullRequests, missing }`; see [checklist tickets](#checklist-tickets-that-are-not-sub-issues)        |
+| Read                                            | Result                                                                                                                                                                                       |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repo.info(id)`                                 | `{ host, owner, name, nameWithOwner, defaultBranch, isPrivate, viewer, viewerPermission }`                                                                                                   |
+| `pr.view(id, { number })`                       | Title, URL, body, state, draft, `mergeable`, `mergeStateStatus`, head SHA and branches, `author` and `authorIsBot`, `closingIssues` (number and repository) and `checks` for the head commit |
+| `pr.list(id, { head?, base?, state? })`         | Every matching pull request, sorted by number (paginated). `state` is `open` (default), `closed`, `merged` or `all`                                                                          |
+| `pr.reviewThreads(id, { number })`              | Every thread with every comment: `id`, `isResolved`, `isOutdated`, `path`, `line`, `author`, `isBot`, `lastAuthor`, the first comment's `alert`, `priority` badge, `title` and `url`         |
+| `issue.view(id, { number, comments? })`         | Number, title, state, body, URL, author and labels, plus every comment with `comments: true`                                                                                                 |
+| `codeScanning.alerts(id, { ref, state? })`      | `{ status: 'ok', alerts }`, or `{ status: 'unavailable', reason, alerts: [] }`                                                                                                               |
+| `epic.snapshot(id, { number, headRefPrefix? })` | The epic and its items in checklist order, from one unpaginated command; see [epics](#epics)                                                                                                 |
+| `epic.items(id, { numbers, headRefPrefix? })`   | Up to 100 issues as epic items, for tickets only the checklist names: `{ items, pullRequests, missing }`; see [checklist tickets](#checklist-tickets-that-are-not-sub-issues)                |
 
 `checks` follows one set of rules, exported as `summarizeChecks`: a commit status passes when
 `SUCCESS`, is pending when `PENDING` or `EXPECTED`, and fails otherwise; a check run is pending

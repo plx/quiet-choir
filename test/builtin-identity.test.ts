@@ -688,10 +688,10 @@ describe('quiet-choir/github read identity', () => {
       command: 'f089e5f7152ff90d96e442c823363e3e2ddccce9ae9b9c113dfec19075ed82ae',
       schema: '18ca13faafb7ec255bab4395f149706f85c69ec97f9473af7833193f54ab88a6',
     },
-    // Recaptured on #665 (each check's start time, event and workflow).
+    // Recaptured on #665 (each check's start time, event and workflow) and #667 (the author).
     'pr.view': {
-      command: '4e020b0ffd98b493c0ab5412407d68deffa2847aeae0d23963f1dec7198c602d',
-      schema: '852bfbe00ff70fd1ad4a1f5c9e2e9f398f212bb973d8c1b24c7225f44fc7e07b',
+      command: 'ffc52a8ab0860fd3aef3b0ed6848f31e1a9dc4ee5227cc10052a420e02d7b626',
+      schema: '1d20056925d8b08f686d3f73fa84e67a106f5adf8aab537cb12aae5beb880a04',
     },
     'pr.list': {
       command: 'efa8d91dfbf2b5273171758c0ad3de1f107a852459f57c26ffc696a33b4346a1',

@@ -637,6 +637,8 @@ describe('labels, policy and arguments', () => {
       state: 'MERGED',
       headRefOid: '9fd831de10de270b1f355f7f7e0c56e2c36ca864',
       baseRefName: 'main',
+      author: 'human-author',
+      authorIsBot: false,
       closingIssues: [{ number: 154, repository: 'octo-org/quiet-choir' }],
       checks: { state: 'success', passed: 3, failed: [], pending: [] },
     });
@@ -667,6 +669,27 @@ describe('labels, policy and arguments', () => {
     expect(
       list.seen[0]?.argv.some((arg) => arg.startsWith('head=') || arg.startsWith('base=')),
     ).toBe(false);
+  });
+
+  it.each([
+    [
+      { login: 'dependabot', __typename: 'Bot' },
+      { author: 'dependabot', authorIsBot: true },
+    ],
+    [null, { author: 'ghost', authorIsBot: false }],
+  ])('maps the pull request author %j', async (author, expected) => {
+    const response = json('pr-view.json') as {
+      data: { repository: { pullRequest: { author: unknown } } };
+    };
+    response.data.repository.pullRequest.author = author;
+    const { runner } = fakeGh(() => ({ stdout: JSON.stringify(response) }));
+    const run = await runWorkflow(
+      definition((ctx) =>
+        github(ctx, { repo: 'octo-org/quiet-choir' }).pr.view('pr', { number: 329 }),
+      ),
+      { ...setup(), processRunner: runner },
+    );
+    expect(run.output).toMatchObject(expected);
   });
 
   it('passes only timeoutMs, maxOutputBytes and retry through as policy', async () => {

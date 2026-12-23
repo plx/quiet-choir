@@ -9,6 +9,7 @@
 - Amended by #665: `pr.view` also reads each check run's start time, event and workflow name, and
   each commit status's creation time, so `summarizeChecks` can drop the runs that a newer run of the
   same check replaced. The query and schema changed, and with them the identity of `pr.view`.
+- Amended by #667: `pr.view` also reads the author, in the same change of its identity.
 
 ## Context
 

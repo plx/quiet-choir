@@ -13,6 +13,10 @@
         "headRefOid": "9fd831de10de270b1f355f7f7e0c56e2c36ca864",
         "headRefName": "epic-99/154-add-a-static-durability-lint-qc001-qc006",
         "baseRefName": "main",
+        "author": {
+          "login": "human-author",
+          "__typename": "User"
+        },
         "closingIssuesReferences": {
           "pageInfo": {
             "hasNextPage": false,

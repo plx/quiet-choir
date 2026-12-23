@@ -230,10 +230,10 @@ invalid input fails before the run starts.
 - **The scribe drafts, the workflow files.** Follow-ups are structured drafts filed with
   `issue.create` under the follow-up epic (or a comment on the duplicate); the report scribe returns
   the comment and the workflow posts it.
-- **Dependency PRs** are recognized by a `dependabot/` head branch, because `pr.view` returns no
-  author. A Dependabot PR that does not close itself within 90 s of its closing comment is closed
-  with `pr.close`, and `notes` says so. One merged instead of closed meanwhile is `blocked` at
-  `close` (its merge commit in `mergeCommit` when the wait saw it).
+- **Dependency PRs** are the ones the Dependabot bot opened, whatever their head branch is called. A
+  Dependabot PR that does not close itself within 90 s of its closing comment is closed with
+  `pr.close`, and `notes` says so. One merged instead of closed meanwhile is `blocked` at `close`
+  (its merge commit in `mergeCommit` when the wait saw it).
 - **The follow-up epic** gets each new follow-up as a sub-issue, then one `- [ ] #N title` line each
   at the end of its checklist, as natively. A body that someone else keeps editing is left alone
   after five reads, and `notes` names the lines it lacks.
@@ -334,7 +334,6 @@ follow-up epic #594:
 | Gap                                                                                       | ADR       | Issue |
 | ----------------------------------------------------------------------------------------- | --------- | ----- |
 | Waits accept only an ancestor as a stale head, not the head a rebase push leased against  | 0045      | #666  |
-| `pr.view` returns no author, so a Dependabot PR is recognized by its branch               | 0044      | #667  |
 | No timeline read, and `issue.view` cannot tell an issue from a pull request number        | 0044      | #669  |
 | The Codex harness has no review mode, so `codex review` is a command effect               | 0063      | #670  |
 | `std` has no shell-capable roster fragment and no limits sized for long fix rounds        | 0063      | #671  |

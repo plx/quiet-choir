@@ -171,7 +171,7 @@ export default defineWorkflow({
     const { pr: PR, issue: ISSUE, info } = prepared;
     const DEF = info.defaultBranch;
     if (DEF === null) return blocked('prepare', `${repo} has no default branch`);
-    const kind = isDependency(PR.headRefName) ? 'dependency' : 'change';
+    const kind = isDependency(PR) ? 'dependency' : 'change';
     Object.assign(record, {
       url: PR.url,
       title: PR.title,

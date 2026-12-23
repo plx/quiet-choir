@@ -155,6 +155,11 @@
   `retry.on: ['process']` no longer retries it. The same holds for any other `ENOENT` or `EPIPE`
   error that did not come from starting a process, such as one from `node:fs` in a step callback.
   Record schema revision 24; failures saved before replay as they were.
+- Return the author of a pull request from `pr.view` (#667; amends ADR 0044): `author` is the login,
+  or `ghost` for a deleted account, and `authorIsBot` says whether it is a bot. The merge-down
+  package now takes a pull request as a dependency update when the Dependabot bot opened it, not
+  when its branch starts with `dependabot/`. The response schema requires the field, so add `author`
+  to a hand-written `pr.view` fixture.
 - Judge CI on the latest run of each check (#665; amends ADRs 0044 and 0045). A run that a
   concurrency group cancelled for a newer duplicate, and an attempt that a rerun replaced, no longer
   fail a passing commit in `pr.view`, `waitChecks`, `waitReview` and the exported `summarizeChecks`,

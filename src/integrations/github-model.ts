@@ -158,7 +158,7 @@ query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       number title url body state isDraft mergeable mergeStateStatus
-      headRefOid headRefName baseRefName
+      headRefOid headRefName baseRefName author { login __typename }
       closingIssuesReferences(first: 100) {
         pageInfo { hasNextPage }
         nodes { number repository { nameWithOwner } }
@@ -376,6 +376,8 @@ export interface RawPullRequest {
   readonly headRefName: string;
   /** Base branch. */
   readonly baseRefName: string;
+  /** Author, or null for a deleted account. */
+  readonly author: RawActor | null;
   /** Issues the pull request closes on merge. */
   readonly closingIssuesReferences: RawConnection<{
     /** Issue number. */
@@ -728,6 +730,7 @@ export const pullRequestViewResponseSchema: z.ZodType<RawPullRequestViewResponse
           headRefOid: z.string(),
           headRefName: z.string(),
           baseRefName: z.string(),
+          author: actor.nullable(),
           closingIssuesReferences: connection(
             z.object({
               number: issueNumber,
@@ -1126,6 +1129,13 @@ export interface GithubPullRequest {
   readonly headRefName: string;
   /** Base branch. */
   readonly baseRefName: string;
+  /**
+   * Author login, or `ghost` for a deleted account. A bot's login has no `[bot]` suffix, such as
+   * `dependabot`.
+   */
+  readonly author: string;
+  /** Whether the author is a bot. */
+  readonly authorIsBot: boolean;
   /** Issues the pull request closes on merge, in GitHub's order. */
   readonly closingIssues: readonly GithubIssueRef[];
   /** Checks of the head commit. */
@@ -1319,6 +1329,8 @@ export function mapPullRequest(raw: RawPullRequestViewResponse): GithubPullReque
     headRefOid: pr.headRefOid,
     headRefName: pr.headRefName,
     baseRefName: pr.baseRefName,
+    author: login(pr.author),
+    authorIsBot: pr.author?.__typename === 'Bot',
     closingIssues: pr.closingIssuesReferences.nodes.map((issue) => ({
       number: issue.number,
       repository: issue.repository.nameWithOwner,

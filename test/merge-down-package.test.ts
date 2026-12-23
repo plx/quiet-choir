@@ -11,6 +11,7 @@ import {
   escalationReasons,
   failedStep,
   fallbackHeadline,
+  isDependency,
   itemsFrom,
   keepOpenBody,
   laterInStack,
@@ -480,6 +481,15 @@ describe('Codex round policy', () => {
 });
 
 describe('small rules', () => {
+  it('takes a dependency PR from its author, not from its branch', () => {
+    expect(isDependency({ author: 'dependabot', authorIsBot: true })).toBe(true);
+    // A person can use a dependabot/ branch or that login; a deleted author is a ghost.
+    expect(isDependency({ author: 'dependabot', authorIsBot: false })).toBe(false);
+    expect(isDependency({ author: 'human-author', authorIsBot: false })).toBe(false);
+    expect(isDependency({ author: 'renovate', authorIsBot: true })).toBe(false);
+    expect(isDependency({ author: 'ghost', authorIsBot: false })).toBe(false);
+  });
+
   it('detects a major Dependabot bump', () => {
     expect(majorBump('Bump vitest from v1.2 to v2.0')).toBe(true);
     expect(majorBump('Bump zod from 4.1.0 to 4.2.0')).toBe(false);

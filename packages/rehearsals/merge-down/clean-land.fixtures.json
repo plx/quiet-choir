@@ -64,6 +64,7 @@
               "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
               "headRefName": "feature/41-widget",
               "baseRefName": "feature/40-base",
+              "author": { "login": "acme-dev", "__typename": "User" },
               "closingIssuesReferences": {
                 "pageInfo": {
                   "hasNextPage": false
@@ -499,6 +500,7 @@
               "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
               "headRefName": "feature/41-widget",
               "baseRefName": "main",
+              "author": { "login": "acme-dev", "__typename": "User" },
               "closingIssuesReferences": {
                 "pageInfo": { "hasNextPage": false },
                 "nodes": [{ "number": 41, "repository": { "nameWithOwner": "acme/widgets" } }]
@@ -1038,6 +1040,7 @@
               "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
               "headRefName": "feature/41-widget",
               "baseRefName": "main",
+              "author": { "login": "acme-dev", "__typename": "User" },
               "closingIssuesReferences": {
                 "pageInfo": {
                   "hasNextPage": false
