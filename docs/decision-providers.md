@@ -57,8 +57,9 @@ export default defineWorkflow({
   `{ choice, probabilities, confidence }`. The option names give the type of `choice` and the keys
   of `probabilities`, and the probabilities sum to one.
 - **`score({ instructions, levels })`** places the state on an ordered scale of 2 to 10 levels,
-  lowest first. The answer is `{ score, probabilities, legend, confidence }`. `score` is the
-  probability-weighted level index and may fall between levels; `probabilities[i]` belongs to
+  lowest first. The upstream API also accepts a single level; quiet-choir refuses it, because its
+  answer would be fixed. The answer is `{ score, probabilities, legend, confidence }`. `score` is
+  the probability-weighted level index and may fall between levels; `probabilities[i]` belongs to
   `legend[i]`.
 
 Answers are inferred from the questions: `DecisionAnswers<typeof questions>` keys every answer like
@@ -103,7 +104,7 @@ HTTP failures map to `DecisionError` kinds:
 | Response                     | Kind              | Retried by `on: ['transient']` |
 | ---------------------------- | ----------------- | ------------------------------ |
 | 429                          | `rate-limit`      | yes                            |
-| 5xx                          | `overloaded`      | yes                            |
+| 5xx, such as 529             | `overloaded`      | yes                            |
 | 401                          | `authentication`  | no                             |
 | 403                          | `permission`      | no                             |
 | other 4xx                    | `invalid-request` | no                             |

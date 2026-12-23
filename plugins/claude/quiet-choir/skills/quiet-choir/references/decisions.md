@@ -41,8 +41,8 @@ export default defineWorkflow({
 - **Questions.** `noul({ instructions, criteria? })` answers `{ noul }`, the probability of yes.
   `choice({ instructions, options })` answers `{ choice, probabilities, confidence }`, and the
   option names type `choice`. `score({ instructions, levels })` answers
-  `{ score, probabilities, legend, confidence }` on 2 to 10 levels, lowest first. Only `choice` and
-  `score` carry `confidence`.
+  `{ score, probabilities, legend, confidence }` on 2 to 10 levels, lowest first (a single level is
+  refused, because its answer would be fixed). Only `choice` and `score` carry `confidence`.
 - **The call.**
   `ctx.decide(id, { provider?, model?, state, questions, onError?, retry?, timeoutMs? })`.
   `provider` may be omitted only when the workflow declares one provider. `retry` and `timeoutMs`

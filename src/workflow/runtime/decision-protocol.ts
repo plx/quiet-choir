@@ -66,6 +66,10 @@ export const decisionWire = Object.freeze({
 const decisionProviderNamePattern = /^[a-z][a-z0-9-]{0,31}$/u;
 const kinds: readonly DecisionKind[] = ['noul', 'choice', 'score'];
 const maxOptions = 255;
+/**
+ * Fewest and most levels of a score question. The upstream API also accepts one level, but a
+ * one-level scale has only one possible answer, so it is refused here (ADR 0066).
+ */
 const levelRange = [2, 10] as const;
 /** Probability maps must sum to one within this tolerance. */
 const sumTolerance = 1e-6;

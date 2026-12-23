@@ -2,6 +2,8 @@
 
 - Status: proposed
 - Issue: #20
+- Amended by #650: why a score needs at least two levels, and what the upstream error reference
+  documents (see the last section)
 - Builds on: [0027](0027-typed-harness-registry-and-integration-helpers.md) (one durable step per
   helper operation, lazy adapters, explicit configuration),
   [0025](0025-attempt-usage-and-run-budgets.md) (usage) and
@@ -12,7 +14,7 @@
 Issue #20 asked for first-class support for TypeSafe AI's Jev, a model that answers typed questions
 about a state instead of generating text. Since then the request shape has become a protocol with
 several implementations. Jev's API takes a `state` and a map of named questions, each `noul`
-(yes/no), `choice` (one of up to 255 options) or `score` (an ordered scale of 2 to 10 levels), and
+(yes/no), `choice` (one of up to 255 options) or `score` (an ordered scale of up to 10 levels), and
 returns one answer per question: a `noul` probability; a `choice` with per-option `probabilities`
 and a derived `confidence`; or a `score` that may fall between levels, with per-level
 `probabilities`, a `legend` and `confidence`; plus the serving `model` and token `usage`. Secondary
@@ -140,3 +142,16 @@ identity `decision/1` stay replayable.
   this implementation against the protocol; a host's conformance is its own.
 - Documentation: `docs/decision-providers.md` for the API and configuration, an opt-in live smoke
   test gated on credentials, and an example that routes before an agent runs and grades after one.
+
+## Amendment: score levels and documented responses (#650)
+
+The upstream schema accepts score questions with 1 to 10 levels, and the Context section first said
+2 to 10. quiet-choir keeps 2 to 10 on purpose, in `score()` and in a provider's
+`capabilities.levels`. A one-level scale has only one possible answer, so a paid request for it
+decides nothing, and the upstream guide itself says to use at least two.
+
+As read on 2026-12-23, the upstream error reference lists 400, 401, 413, 415, 422, 429 and 529, and
+says to retry 429 and 529 with backoff. That matches section 3: 429 and every 5xx are transient, the
+other listed codes are not. The reference documents no idempotency header, so
+`capabilities.idempotencyKey` is false by default in `jevCompatible` and exists for hosts that
+document one. Without it, a request repeated after a lost response may be billed twice.
