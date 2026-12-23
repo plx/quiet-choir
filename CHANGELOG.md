@@ -23,7 +23,8 @@
   `onError: 'return'`. `worktree` stays optional when the option itself may be missing. You can drop
   `if (!result.worktree) throw …`, but a check inside a settled map's mapper is part of the map's
   identity, so removing it there needs `--accept-code-change` on resume. An options variable that
-  passes `worktree` may no longer carry an unknown key.
+  passes `worktree` may no longer carry an unknown key, and a helper with a type parameter for the
+  options (`O extends BoundCallOptions`) must take `BoundCallOptions` itself instead.
 - Check the role names in `ctx.workflow`'s `options.profiles` in every run, and type them from the
   child's and the parent's rosters (#783; amends ADR 0063 and ADR 0026). The map was ignored without
   `requireGrants`, so a misspelled or renamed entry failed only on the first `--require-grants`

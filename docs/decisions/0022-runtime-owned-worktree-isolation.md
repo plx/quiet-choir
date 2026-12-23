@@ -111,5 +111,6 @@ return `IsolatedAgentResult` when the call certainly passes `worktree`. The sign
 call's whole options object, as `bind` does, and not only the `worktree` value. That keeps the field
 optional for a conditional spread, and keeps one callable `text` on a client chosen at run time. An
 overload per case breaks the second, and inferring only the value breaks the first. An inferred
-object loses TypeScript's excess-property check, so the parameter type restores it. No record,
-schema or step identity changes.
+object loses TypeScript's excess-property check, so the parameter type restores it. That check
+cannot be decided for a type parameter, so a helper takes `options: BoundCallOptions`, not
+`<O extends BoundCallOptions>(options: O)`. No record, schema or step identity changes.

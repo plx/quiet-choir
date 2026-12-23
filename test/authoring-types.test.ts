@@ -831,6 +831,13 @@ it('infers literal and generic defaults through one defineWorkflow signature', (
 
 // A call that certainly passes `worktree` has a captured change; every other call may have none.
 const quiet = defineHarness({ ...tool, name: 'quiet', capabilities: { structuredOutput: 'none' } });
+// A schema that accepts any key gives its options type an index signature.
+const open = defineHarness({
+  ...tool,
+  name: 'open',
+  options: z.looseObject({ prompt: z.string() }),
+  capabilityKeys: [],
+});
 const flag: boolean = Date.now() > 0;
 const provider = flag ? 'claude' : 'codex';
 const mode: ErrorMode = flag ? 'throw' : 'return';
@@ -839,7 +846,7 @@ type Reported = z.infer<typeof Report>;
 const isolatedResults = defineWorkflow({
   ...base,
   name: 'isolated-results',
-  harnesses: [tool, quiet],
+  harnesses: [tool, quiet, open],
   roster: defineRoster({ Editor: { harness: 'codex', sandbox: 'workspace-write' } }),
   async run(ctx) {
     const tree = await ctx.worktree('tree');
@@ -919,6 +926,13 @@ const isolatedResults = defineWorkflow({
     await ctx.claude.text('t', { prompt, worktree: { base: { commit, nope: 1 } } });
     // @ts-expect-error -- a fixed option on a roster call.
     await ctx.roster.Editor.text('t', { prompt, worktree: true, model: 'x' });
+    expectTypeOf(
+      await ctx.agent('open').text('t', { prompt, extra: 1, worktree: true }),
+    ).toEqualTypeOf<Text>();
+    // @ts-expect-error -- an open option schema still requires the prompt.
+    await ctx.agent('open').text('t', { promt: prompt });
+    // @ts-expect-error -- also on a structured call.
+    await ctx.agent('open').object('o', { schema: Report });
     return null;
   },
 });
