@@ -617,6 +617,34 @@ and the file was formatted with Prettier; nothing else was edited. Its read-view
 fixture file it exports, both pinned in `test/record-schema-revision.test.ts`, were computed on the
 same unmodified main from this file.
 
+`revision-twenty-two-checkpoint.json` was generated the same way at origin/main `8858350`, before
+command failures gained `started`, `stdoutHead` and `stderrHead`, their settled form `truncated` and
+`durationMs`, inner command errors `started`, and exec summaries `passEnv` (#760, #761, #762, #792)
+in revision 23. Its run ID is `revision-twenty-two`, and its run completed, because fixture export
+needs a completed run. It ran the definition that the `revision-twenty-two` tests in
+`test/record-schema-revision.test.ts` still run (`failingCommands` there), once, with an
+`execRunner` that answers from a table, so no process was spawned.
+
+It carries `schemaRevision: 22` and none of the new fields. Its steps are the completed `ctx.now`
+effect `prepare` and these commands:
+
+- `exit` (settled): exit 4 with 2721 characters of stderr, of which the record keeps the last 1024.
+- `cut` (settled): exit 3 with a truncated capture.
+- `tail` (settled `exec.json`): exit 1 with the same long text on stdout, so its start is lost.
+- `spawn` (settled): an `ExecError` for a command that could not start.
+- `timeout` (settled): an `ExecError` of kind `timeout` with signal SIGTERM and partial output.
+- `plain` (settled): a runner that rejected with an ordinary `Error`.
+- `killed` (absorbed): a command that ended by SIGKILL.
+- `unmatched` (absorbed): a runner that rejected with a `ConfigurationError`.
+- `log` (completed): a truncated `std.exec.git` read, whose helper then threw.
+- `inner` (completed): a callback that settled a command that could not start, and caught a
+  `ConfigurationError` from another one.
+
+The journal was empty, so only `run.json` is checked in. Stack paths are scrubbed to `/fixture/...`
+and the file was formatted with Prettier; nothing else was edited. Its read-view digest and the
+fixture file it exports, both pinned in `test/record-schema-revision.test.ts`, were computed on the
+same unmodified main from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

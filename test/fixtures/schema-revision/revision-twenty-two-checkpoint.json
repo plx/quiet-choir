@@ -1,0 +1,1171 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": [],
+    "strictProfiles": false
+  },
+  "createdAt": "2026-12-23T19:59:52.878Z",
+  "cwd": "/",
+  "engine": { "node": "v26.15.1", "quietChoir": "0.0.0", "tsx": "4.23.11", "zod": "4.5.4" },
+  "error": null,
+  "errorStack": null,
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-23T19:59:52.881Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-23T19:59:53.024Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.completed"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": "2026-12-23T19:59:53.024Z",
+      "error": null,
+      "errorStack": null,
+      "n": 1,
+      "outcome": "completed",
+      "pid": 10113,
+      "startedAt": "2026-12-23T19:59:52.879Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "3cbc56c8-3b2f-4d78-8d0b-3c3aafd4c012",
+  "grantedProfiles": {},
+  "grants": [],
+  "harness": { "kind": "none", "previousKinds": [] },
+  "id": "revision-twenty-two",
+  "input": null,
+  "maps": {},
+  "maxChildDepth": 8,
+  "nextWakeAt": null,
+  "output": {
+    "cut": {
+      "attempts": 1,
+      "code": 3,
+      "kind": "process",
+      "message": "Command exited with 3.",
+      "signal": null,
+      "stderrTail": "",
+      "stdoutTail": "kept"
+    },
+    "exit": {
+      "attempts": 1,
+      "code": 4,
+      "kind": "process",
+      "message": "Command exited with 4.",
+      "signal": null,
+      "stderrTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY",
+      "stdoutTail": "out"
+    },
+    "inner": {
+      "error": {
+        "attempts": 1,
+        "code": null,
+        "kind": "process",
+        "message": "Cannot start fixture-tool. Check the executable.",
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": ""
+      },
+      "ok": false
+    },
+    "killed": "Command exited with SIGKILL.",
+    "log": "Incomplete Git output: log",
+    "plain": { "attempts": 1, "kind": "unknown", "message": "pipe closed" },
+    "spawn": {
+      "attempts": 1,
+      "code": null,
+      "kind": "process",
+      "message": "Cannot start fixture-tool. Check the executable.",
+      "signal": null,
+      "stderrTail": "",
+      "stdoutTail": ""
+    },
+    "tail": {
+      "attempts": 1,
+      "code": 1,
+      "kind": "process",
+      "message": "Command exited with 1.",
+      "signal": null,
+      "stderrTail": "",
+      "stdoutTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY"
+    },
+    "timeout": {
+      "attempts": 1,
+      "code": null,
+      "kind": "timeout",
+      "message": "fixture-tool exceeded its 300ms deadline.",
+      "signal": "SIGTERM",
+      "stderrTail": "waiting",
+      "stdoutTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY"
+    },
+    "unmatched": "No exec fixture matches."
+  },
+  "phase": null,
+  "policy": [],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "replayWarnings": [],
+  "rootCause": null,
+  "runBudget": { "maxRunAgentAttempts": null, "maxRunCostUsd": null, "maxWindowUtilization": null },
+  "schemaRevision": 22,
+  "seq": 23,
+  "sessionSalt": "6b11d012-5b56-4375-88cb-5badf5fcdd93",
+  "status": "completed",
+  "steps": {
+    "cut": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 2,
+          "effort": null,
+          "error": "Command exited with 3.",
+          "errorKind": "process",
+          "errorStack": "ExecError: Command exited with 3.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:145:7)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "exec": {
+            "command": ["fixture-tool", "cut"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execError": {
+            "code": 3,
+            "durationMs": 0,
+            "signal": null,
+            "stderrTail": "",
+            "stdoutTail": "kept",
+            "truncated": true
+          },
+          "execution": 1,
+          "failureOrigin": "command-exit",
+          "fingerprint": "dbc7f3d6620af24272950ad89f23442616b7457f8c6d07456283e31b93878262",
+          "finishedAt": "2026-12-23T19:59:52.952Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-23T19:59:52.950Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 2,
+      "error": "Command exited with 3.",
+      "errorStack": "ExecError: Command exited with 3.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:145:7)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "exec": {
+        "command": ["fixture-tool", "cut"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "execError": {
+        "code": 3,
+        "durationMs": 0,
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": "kept",
+        "truncated": true
+      },
+      "fingerprint": "dbc7f3d6620af24272950ad89f23442616b7457f8c6d07456283e31b93878262",
+      "finishedAt": "2026-12-23T19:59:52.952Z",
+      "identity": {
+        "command": "0e6bc1f5e8e8c2c1b0b53f0fa4253d21e1317d31bd6c27e503bdc43ca7849609",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 2,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 3,
+      "settleStamp": 3,
+      "settledError": {
+        "attempts": 1,
+        "code": 3,
+        "kind": "process",
+        "message": "Command exited with 3.",
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": "kept"
+      },
+      "startedAt": "2026-12-23T19:59:52.950Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "exit": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 13,
+          "effort": null,
+          "error": "Command exited with 4.",
+          "errorKind": "process",
+          "errorStack": "ExecError: Command exited with 4.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:145:7)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "exec": {
+            "command": ["fixture-tool", "exit"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execError": {
+            "code": 4,
+            "durationMs": 12,
+            "signal": null,
+            "stderrTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY",
+            "stdoutTail": "out",
+            "truncated": false
+          },
+          "execution": 1,
+          "failureOrigin": "command-exit",
+          "fingerprint": "179cec6762c0f07c789d74115fadee1305077d209255b706973e2027df79e7f1",
+          "finishedAt": "2026-12-23T19:59:52.945Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-23T19:59:52.932Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 13,
+      "error": "Command exited with 4.",
+      "errorStack": "ExecError: Command exited with 4.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:145:7)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "exec": {
+        "command": ["fixture-tool", "exit"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "execError": {
+        "code": 4,
+        "durationMs": 12,
+        "signal": null,
+        "stderrTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY",
+        "stdoutTail": "out",
+        "truncated": false
+      },
+      "fingerprint": "179cec6762c0f07c789d74115fadee1305077d209255b706973e2027df79e7f1",
+      "finishedAt": "2026-12-23T19:59:52.945Z",
+      "identity": {
+        "command": "8578e33e7edd0cb9a2e5bcfe46a90e0c9d7d87960480f0336e2cdb4f88c30410",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 1,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 2,
+      "settleStamp": 2,
+      "settledError": {
+        "attempts": 1,
+        "code": 4,
+        "kind": "process",
+        "message": "Command exited with 4.",
+        "signal": null,
+        "stderrTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY",
+        "stdoutTail": "out"
+      },
+      "startedAt": "2026-12-23T19:59:52.932Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "inner": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 4,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "1ba2404dbf6f6aee76390f3e78cdf95d707fa5a1799c1d1e8e6f2c27b22f867e",
+          "finishedAt": "2026-12-23T19:59:53.019Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-23T19:59:53.015Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 4,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "1ba2404dbf6f6aee76390f3e78cdf95d707fa5a1799c1d1e8e6f2c27b22f867e",
+      "finishedAt": "2026-12-23T19:59:53.019Z",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "46d977f82b43a4c315639ead118cea046f21aa0d65f6f72012afa4c98cf1b86f",
+        "version": "391552c099c101b131feaf24c5795a6a15bc8ec82015424e0d2b4274a369a0bf"
+      },
+      "innerCommands": {
+        "attempt": 1,
+        "commands": [
+          {
+            "command": ["fixture-tool", "spawn"],
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "error": {
+              "kind": "process",
+              "message": "Cannot start fixture-tool. Check the executable."
+            },
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "structured": false
+          },
+          {
+            "command": ["fixture-tool", "unmatched"],
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "error": { "kind": "unknown", "message": "No exec fixture matches." },
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "structured": false
+          }
+        ]
+      },
+      "kind": "step",
+      "launchStamp": 10,
+      "output": {
+        "error": {
+          "attempts": 1,
+          "code": null,
+          "kind": "process",
+          "message": "Cannot start fixture-tool. Check the executable.",
+          "signal": null,
+          "stderrTail": "",
+          "stdoutTail": ""
+        },
+        "ok": false
+      },
+      "phase": null,
+      "request": null,
+      "seq": 11,
+      "settleStamp": 11,
+      "startedAt": "2026-12-23T19:59:53.015Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "killed": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 17,
+          "effort": null,
+          "error": "Command exited with SIGKILL.",
+          "errorKind": "process",
+          "errorStack": "ExecError: Command exited with SIGKILL.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:145:7)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "exec": {
+            "command": ["fixture-tool", "killed"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execError": {
+            "code": null,
+            "durationMs": 0,
+            "signal": "SIGKILL",
+            "stderrTail": "partial",
+            "stdoutTail": "",
+            "truncated": false
+          },
+          "execution": 1,
+          "failureOrigin": "command-exit",
+          "fingerprint": "e292e3fe62f298bab164ebb95ba901bfdb638dbb054bf06db93a298c5a21fff9",
+          "finishedAt": "2026-12-23T19:59:52.996Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-23T19:59:52.979Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 17,
+      "error": "Command exited with SIGKILL.",
+      "errorStack": "ExecError: Command exited with SIGKILL.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:145:7)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "exec": {
+        "command": ["fixture-tool", "killed"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "execError": {
+        "code": null,
+        "durationMs": 0,
+        "signal": "SIGKILL",
+        "stderrTail": "partial",
+        "stdoutTail": "",
+        "truncated": false
+      },
+      "failureHistory": [{ "failureStamp": 8, "launchStamp": 7 }],
+      "failureStamp": 8,
+      "fingerprint": "e292e3fe62f298bab164ebb95ba901bfdb638dbb054bf06db93a298c5a21fff9",
+      "finishedAt": "2026-12-23T19:59:52.996Z",
+      "identity": {
+        "command": "e3475ea038b4d9bac2e4cd60b4a919d5cc3f58bf4cfd68f18a73ee83744c5525",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 7,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 8,
+      "settleStamp": 8,
+      "startedAt": "2026-12-23T19:59:52.979Z",
+      "status": "failed",
+      "wakeAt": null
+    },
+    "log": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 2,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "exec": {
+            "command": ["git", "log"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execution": 1,
+          "fingerprint": "93304f2c9d06d41b7ba8c3818de389011272535efa463fce14c64d07303efcc4",
+          "finishedAt": "2026-12-23T19:59:53.013Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-23T19:59:53.011Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 2,
+      "error": null,
+      "errorStack": null,
+      "exec": {
+        "command": ["git", "log"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "fingerprint": "93304f2c9d06d41b7ba8c3818de389011272535efa463fce14c64d07303efcc4",
+      "finishedAt": "2026-12-23T19:59:53.013Z",
+      "identity": {
+        "command": "128a3dba023c29df16c3f5e5f485b6d104a7ffe2b300df923c5c91f2de57add5",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 9,
+      "output": {
+        "code": 0,
+        "durationMs": 0,
+        "signal": null,
+        "stderr": "",
+        "stdout": "commit 1\ncommit 9",
+        "truncated": true
+      },
+      "phase": null,
+      "request": null,
+      "seq": 10,
+      "settleStamp": 10,
+      "startedAt": "2026-12-23T19:59:53.011Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "plain": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 2,
+          "effort": null,
+          "error": "pipe closed",
+          "errorKind": "unknown",
+          "errorStack": "Error: pipe closed\n    at Object.plain (/fixture/generate.mts:52:16)\n    at Object.run (/fixture/generate.mts:61:31)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:134:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2760:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2281:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "exec": {
+            "command": ["fixture-tool", "plain"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "754b2f0eb251c10b3635322b658c15d03aff2a5a7b130ef0e9ba5182502dc629",
+          "finishedAt": "2026-12-23T19:59:52.976Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-23T19:59:52.975Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 2,
+      "error": "pipe closed",
+      "errorStack": "Error: pipe closed\n    at Object.plain (/fixture/generate.mts:52:16)\n    at Object.run (/fixture/generate.mts:61:31)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:134:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2760:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2281:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "exec": {
+        "command": ["fixture-tool", "plain"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "fingerprint": "754b2f0eb251c10b3635322b658c15d03aff2a5a7b130ef0e9ba5182502dc629",
+      "finishedAt": "2026-12-23T19:59:52.976Z",
+      "identity": {
+        "command": "5e19c800eda81d71883d0be1f9dbd005f46fb439eea980d5ec4d6bed617dd353",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 6,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 7,
+      "settleStamp": 7,
+      "settledError": { "attempts": 1, "kind": "unknown", "message": "pipe closed" },
+      "startedAt": "2026-12-23T19:59:52.975Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "prepare": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 14,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+          "finishedAt": "2026-12-23T19:59:52.928Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-23T19:59:52.914Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 14,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+      "finishedAt": "2026-12-23T19:59:52.928Z",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "63cd27a58e68ba86d947651d017132f4047c5f4f75d0984e107921b3293f20c4",
+        "version": "ef6a278dd5d8158fa3434604272b65ef77886edc6efaf60cee77ea6e6f0d8e27"
+      },
+      "kind": "step",
+      "launchStamp": 0,
+      "output": 1798055992928,
+      "phase": null,
+      "request": null,
+      "seq": 1,
+      "settleStamp": 1,
+      "startedAt": "2026-12-23T19:59:52.914Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "spawn": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 3,
+          "effort": null,
+          "error": "Cannot start fixture-tool. Check the executable.",
+          "errorKind": "process",
+          "errorStack": "ExecError: Cannot start fixture-tool. Check the executable.\n    at Object.spawnFailure (/fixture/generate.mts:32:10)\n    at Object.run (/fixture/generate.mts:61:31)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:134:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2760:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2281:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)\nCaused by: Error: Cannot start fixture-tool. Check the executable.\n    at Object.spawnFailure (/fixture/generate.mts:28:31)\n    at Object.run (/fixture/generate.mts:61:31)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:134:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2760:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2281:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "exec": {
+            "command": ["fixture-tool", "spawn"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execError": {
+            "code": null,
+            "durationMs": 0,
+            "signal": null,
+            "stderrTail": "",
+            "stdoutTail": "",
+            "truncated": false
+          },
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "cf8b8c8d31da208f19feb9710a843c80014f1eb33bce9ff4bad2061676d8db03",
+          "finishedAt": "2026-12-23T19:59:52.967Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-23T19:59:52.965Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 3,
+      "error": "Cannot start fixture-tool. Check the executable.",
+      "errorStack": "ExecError: Cannot start fixture-tool. Check the executable.\n    at Object.spawnFailure (/fixture/generate.mts:32:10)\n    at Object.run (/fixture/generate.mts:61:31)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:134:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2760:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2281:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)\nCaused by: Error: Cannot start fixture-tool. Check the executable.\n    at Object.spawnFailure (/fixture/generate.mts:28:31)\n    at Object.run (/fixture/generate.mts:61:31)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:134:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2760:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2281:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "exec": {
+        "command": ["fixture-tool", "spawn"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "execError": {
+        "code": null,
+        "durationMs": 0,
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": "",
+        "truncated": false
+      },
+      "fingerprint": "cf8b8c8d31da208f19feb9710a843c80014f1eb33bce9ff4bad2061676d8db03",
+      "finishedAt": "2026-12-23T19:59:52.967Z",
+      "identity": {
+        "command": "40b61bd20d3ad1e0cdec5a3687b60ae0d7ffcf82153b9a3ff96e067f58556815",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 4,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 5,
+      "settleStamp": 5,
+      "settledError": {
+        "attempts": 1,
+        "code": null,
+        "kind": "process",
+        "message": "Cannot start fixture-tool. Check the executable.",
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": ""
+      },
+      "startedAt": "2026-12-23T19:59:52.965Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "tail": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 2,
+          "effort": null,
+          "error": "Command exited with 1.",
+          "errorKind": "process",
+          "errorStack": "ExecError: Command exited with 1.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:145:7)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "exec": {
+            "command": ["fixture-tool", "tail"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": true
+          },
+          "execError": {
+            "code": 1,
+            "durationMs": 0,
+            "signal": null,
+            "stderrTail": "",
+            "stdoutTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY",
+            "truncated": false
+          },
+          "execution": 1,
+          "failureOrigin": "command-exit",
+          "fingerprint": "6a2890daefd0d3203dbc5ff92aaa338c050d34e07da2b3aad571ae68c9272a25",
+          "finishedAt": "2026-12-23T19:59:52.962Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-23T19:59:52.960Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 2,
+      "error": "Command exited with 1.",
+      "errorStack": "ExecError: Command exited with 1.\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:145:7)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "exec": {
+        "command": ["fixture-tool", "tail"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": true
+      },
+      "execError": {
+        "code": 1,
+        "durationMs": 0,
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY",
+        "truncated": false
+      },
+      "fingerprint": "6a2890daefd0d3203dbc5ff92aaa338c050d34e07da2b3aad571ae68c9272a25",
+      "finishedAt": "2026-12-23T19:59:52.962Z",
+      "identity": {
+        "command": "413b607842031d801c511960d4b4048c4ba3e58d648f4a49625440ac342a8a49",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+        "structured": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+      },
+      "kind": "exec",
+      "launchStamp": 3,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 4,
+      "settleStamp": 4,
+      "settledError": {
+        "attempts": 1,
+        "code": 1,
+        "kind": "process",
+        "message": "Command exited with 1.",
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY"
+      },
+      "startedAt": "2026-12-23T19:59:52.960Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "timeout": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 2,
+          "effort": null,
+          "error": "fixture-tool exceeded its 300ms deadline.",
+          "errorKind": "timeout",
+          "errorStack": "ExecError: fixture-tool exceeded its 300ms deadline.\n    at Object.timeout (/fixture/generate.mts:40:5)\n    at Object.run (/fixture/generate.mts:61:31)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:134:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2760:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2281:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "exec": {
+            "command": ["fixture-tool", "timeout"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execError": {
+            "code": null,
+            "durationMs": 327,
+            "signal": "SIGTERM",
+            "stderrTail": "waiting",
+            "stdoutTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY",
+            "truncated": false
+          },
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "2b3106ddefb59b039190350268581aafc0f866c362c7f76d2d71bb8c1615acf2",
+          "finishedAt": "2026-12-23T19:59:52.972Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-23T19:59:52.970Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 2,
+      "error": "fixture-tool exceeded its 300ms deadline.",
+      "errorStack": "ExecError: fixture-tool exceeded its 300ms deadline.\n    at Object.timeout (/fixture/generate.mts:40:5)\n    at Object.run (/fixture/generate.mts:61:31)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:134:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2760:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2281:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "exec": {
+        "command": ["fixture-tool", "timeout"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "execError": {
+        "code": null,
+        "durationMs": 327,
+        "signal": "SIGTERM",
+        "stderrTail": "waiting",
+        "stdoutTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY",
+        "truncated": false
+      },
+      "fingerprint": "2b3106ddefb59b039190350268581aafc0f866c362c7f76d2d71bb8c1615acf2",
+      "finishedAt": "2026-12-23T19:59:52.972Z",
+      "identity": {
+        "command": "078a117f4badf35925d337f50f229aa035fb7dd18531df2e3cd5b729721ad88f",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 5,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 6,
+      "settleStamp": 6,
+      "settledError": {
+        "attempts": 1,
+        "code": null,
+        "kind": "timeout",
+        "message": "fixture-tool exceeded its 300ms deadline.",
+        "signal": "SIGTERM",
+        "stderrTail": "waiting",
+        "stdoutTail": "at frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nat frame\nSUMMARY"
+      },
+      "startedAt": "2026-12-23T19:59:52.970Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "unmatched": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 7,
+          "effort": null,
+          "error": "No exec fixture matches.",
+          "errorKind": "unknown",
+          "errorStack": "ConfigurationError: No exec fixture matches.\n    at Object.unmatched (/fixture/generate.mts:53:20)\n    at Object.run (/fixture/generate.mts:61:31)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:134:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2760:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2281:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "exec": {
+            "command": ["fixture-tool", "unmatched"],
+            "cwd": "/",
+            "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            "inheritEnv": true,
+            "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "okExitCodes": [0],
+            "structured": false
+          },
+          "execution": 1,
+          "failureOrigin": "configuration",
+          "fingerprint": "9a96426a57bbf6d8f8a30f2149fe5f4a3ae97336188914229d173036207e980b",
+          "finishedAt": "2026-12-23T19:59:53.008Z",
+          "policy": {
+            "maxOutputBytes": 1048576,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000
+          },
+          "request": null,
+          "requestedModel": null,
+          "sources": {
+            "maxOutputBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "runtime"
+          },
+          "startedAt": "2026-12-23T19:59:53.001Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 7,
+      "error": "No exec fixture matches.",
+      "errorStack": "ConfigurationError: No exec fixture matches.\n    at Object.unmatched (/fixture/generate.mts:53:20)\n    at Object.run (/fixture/generate.mts:61:31)\n    at executeCommand (/fixture/src/workflow/runtime/exec.ts:134:54)\n    at context (/fixture/src/workflow/runtime/runner.ts:2760:13)\n    at <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:32)\n    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:66:14)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2281:45)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "exec": {
+        "command": ["fixture-tool", "unmatched"],
+        "cwd": "/",
+        "envSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "inheritEnv": true,
+        "inputSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "okExitCodes": [0],
+        "structured": false
+      },
+      "failureHistory": [{ "failureStamp": 9, "launchStamp": 8 }],
+      "failureStamp": 9,
+      "fingerprint": "9a96426a57bbf6d8f8a30f2149fe5f4a3ae97336188914229d173036207e980b",
+      "finishedAt": "2026-12-23T19:59:53.008Z",
+      "identity": {
+        "command": "0f084b7726b86cc61e17b3fbf11d9af429b9b550d689fca0118c7e1f432f86d4",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "envSha256": "ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d",
+        "inheritEnv": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "inputSha256": "b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab",
+        "kind": "37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73",
+        "okExitCodes": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "schema": "ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a",
+        "structured": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+      },
+      "kind": "exec",
+      "launchStamp": 8,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 9,
+      "settleStamp": 9,
+      "startedAt": "2026-12-23T19:59:53.001Z",
+      "status": "failed",
+      "wakeAt": null
+    }
+  },
+  "updatedAt": "2026-12-23T19:59:53.024Z",
+  "workflow": {
+    "fingerprint": "ddbdfa0eb9502798ee724674e543a9bc6cda21f65abe244d81f9225a38f2bad3",
+    "identity": {
+      "code": "schema-revision",
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "8b1f0f1954d53dcda9d8ee27168bd4222ee1cc2db5edd6124df5dadc86aed09c"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  }
+}
