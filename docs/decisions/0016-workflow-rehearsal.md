@@ -356,8 +356,10 @@ Exec rules gain an optional positive-integer `call`: the nth command of one pare
 - Counters live in the process, as occurrence's do. Replayed steps never count, concurrent commands
   count in arrival order, an observer's `live: true` command that bypasses the rules under
   `--dry-run` is not counted, and a poll that suspends and resumes in a new process starts again at
-  call 1; `--wait-mode block` rehearses several checks in one process. A durable selector, for
-  example one derived from the poll's recorded `previous.checks`, is possible future work.
+  call 1; `--wait-mode block` rehearses several checks in one process. (Superseded by the
+  [#323 amendment](#amendment-rehearsed-repeated-poll-checks-323): under rehearsal, one process now
+  makes up to five checks of a poll in either wait mode.) A durable selector, for example one
+  derived from the poll's recorded `previous.checks`, is possible future work.
 
 The stale-rule warning names `call`. Agent rules, the rehearsal `commands` entries and
 `workflow fixtures` export are unchanged.
@@ -396,9 +398,12 @@ schema revision 15) and export turns them into exec rules. Choices:
 - A poll exports only its terminal observation, and only when a poll completed the wait. Its first
   replayed check then gets the terminal answers and completes, which also works under `--dry-run`
   (one observation, #323), under suspend mode across processes (where call counters restart) and
-  under `--wait-mode block`, without real-time intervals. Intermediate checks have no durable effect
-  the body can see. An observer whose terminal argv depends on `previous` can issue a different
-  command on its first replayed check; it fails as unmatched and needs a hand-written rule.
+  under `--wait-mode block`, without real-time intervals. (Superseded in part by the
+  [#323 amendment](#amendment-rehearsed-repeated-poll-checks-323): a dry run may now make up to five
+  checks. The exported terminal answers still complete the poll on its first check.) Intermediate
+  checks have no durable effect the body can see. An observer whose terminal argv depends on
+  `previous` can issue a different command on its first replayed check; it fails as unmatched and
+  needs a hand-written rule.
 - A rule's `step` is the parent's ID with the full argv and the digests. `call` is added only when
   another recorded command of the parent meets the same filters (the shared `filtersMatch`
   predicate: argv prefix, a shell rule matching any command, equal digests), and is then 1 plus the
