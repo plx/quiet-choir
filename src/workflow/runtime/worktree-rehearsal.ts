@@ -85,6 +85,7 @@ import {
   handleChange,
   isolatedCwdOutsideMessage,
   ownedHandle,
+  pinnedRootWarning,
   queueAdministration,
   rootInsideCheckoutMessage,
   uncommittedSourceWarning,
@@ -271,8 +272,9 @@ export class WorktreeRehearsal {
    * The checks the real `RunWorktrees.ledger()` makes when it creates a run's ledger, in its order:
    * the Git version (with the shared {@link gitVersionRefusal}), the cache root (outside the
    * checkout) and the source checkout's status (any output records the shared
-   * {@link uncommittedSourceWarning}). Only a run without a ledger makes them, since a real run with
-   * one recovers it instead. An empty `--version` answer (a synthesizing runner) skips the version
+   * {@link uncommittedSourceWarning}). Only a run without a ledger makes them. A real run with one
+   * recovers it instead and keeps its pinned cache root, so the only check left is whether the
+   * policy asks for another root, which records the shared {@link pinnedRootWarning}. An empty `--version` answer (a synthesizing runner) skips the version
    * check, and a failure to run it is left to the placeholder path that a missing Git already
    * takes. The status read is refused instead in a partial clone or with a populated submodule
    * on Git older than 2.44 (see {@link refuseLazyFetch}). Memoized once it passes, so concurrent
@@ -280,9 +282,15 @@ export class WorktreeRehearsal {
    */
   private initialize(repo: string, invocation: HarnessInvocation): Promise<void> {
     const git = this.readOnly;
-    if (!git || this.record.worktrees !== undefined) return Promise.resolve();
+    if (!git) return Promise.resolve();
     const shared = { ...invocation, signal: this.runSignal ?? invocation.signal };
     this.initialization ??= (async () => {
+      const ledger = this.record.worktrees;
+      if (ledger !== undefined) {
+        const relocated = await pinnedRootWarning(this.record.cwd, this.policy.root, ledger.root);
+        if (relocated !== null) await this.warn(relocated);
+        return;
+      }
       let version = '';
       try {
         version = await git.text(this.record.cwd, ['--version'], shared);
@@ -299,17 +307,18 @@ export class WorktreeRehearsal {
         ['status', '--porcelain', '--untracked-files=normal', '--no-renames'],
         shared,
       );
-      if (status) {
-        this.record.worktreeWarnings = [
-          ...new Set([...(this.record.worktreeWarnings ?? []), uncommittedSourceWarning]),
-        ];
-        await this.save();
-      }
+      if (status) await this.warn(uncommittedSourceWarning);
     })().catch((error: unknown) => {
       this.initialization = undefined;
       throw error;
     });
     return this.initialization;
+  }
+
+  /** Record a warning the real run would record, once, in the temporary checkpoint. */
+  private async warn(message: string): Promise<void> {
+    this.record.worktreeWarnings = [...new Set([...(this.record.worktreeWarnings ?? []), message])];
+    await this.save();
   }
 
   /**
@@ -567,7 +576,8 @@ export class WorktreeRehearsal {
     }
     const invocation = this.invocation(id, context);
     const repo = await this.repo(invocation);
-    // Checks the cache root only without a ledger: a real resume keeps the root its ledger pinned.
+    // Checks the cache root only without a ledger: a real resume keeps the root its ledger pinned,
+    // and warns when the policy asks for another.
     if (repo !== null) await this.initialize(repo, invocation);
     let base: string;
     let baseSource: 'resolved' | 'recorded' | 'placeholder';

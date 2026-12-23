@@ -46,6 +46,9 @@
   adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
   `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
   on to `defineWorkflow` must take `AnyRoster` instead.
+- Warn in a dry-run resume when `worktrees.root` differs from the cache root the run pinned (#517;
+  amends ADR 0016). The preview already kept the pinned root but did not say that it ignored the
+  other one. It now records the real resume's warning.
 - Preview a merge that already recorded its preparation as the real resume finishes it (#512; amends
   ADR 0016). After a merge failed or was interrupted and `HEAD` or the target moved, a dry-run
   resume merged onto the new commit and could report other conflicts. It now uses the recorded base,

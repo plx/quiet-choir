@@ -3282,6 +3282,30 @@ it("keeps the copied ledger's pinned cache root in a dry-run resume, as the real
   });
   expect(real.status).toBe('completed');
   expect(real.steps['second']?.worktree?.path.startsWith(join(pinned, 'pinned-root-'))).toBe(true);
+  // Both say that the run keeps its root, in the same words (#517).
+  expect(dry.worktreeWarnings).toEqual([
+    `worktrees.root ${join(repo, 'missing', 'caches')} differs from the cache root ${pinned} this run pinned on first use; the run keeps using ${pinned}.`,
+  ]);
+  expect(dry.worktreeWarnings).toEqual(real.worktreeWarnings);
+});
+
+it.each([
+  { name: 'the pinned root', worktrees: () => ({ root }) },
+  { name: 'no root', worktrees: () => ({}) },
+])('records no root warning in a dry-run resume that asks for $name (#517)', async (policy) => {
+  const gate: PreviewGate = { stop: true, options: {} };
+  const workflow = capturedMerge('same-root', ['edit'], gate);
+  await expect(
+    runWorkflow(workflow, { ...options('same-root'), harness: editingHarness(), input: null }),
+  ).rejects.toThrow('stopped before the merge');
+  gate.stop = false;
+  const dry = await runWorkflow(workflow, {
+    ...dryRun('same-root', await copyRun('same-root'), [], processRunner),
+    worktrees: policy.worktrees(),
+    resume: true,
+  });
+  expect(dry.status).toBe('completed');
+  expect(dry.worktreeWarnings ?? []).toEqual([]);
 });
 
 it('runs the dry-run status checks without rename detection, which reads blob contents', async () => {

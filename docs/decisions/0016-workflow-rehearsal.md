@@ -275,8 +275,10 @@ the real code and messages:
   version refusal (`gitVersionRefusal`) and the dirty-source warning text. The rehearsal makes them,
   with the cache-root check, once, at the first isolation or merge that resolves a repository, and
   only while the record has no ledger, so a dry-run resume with a copied ledger skips them as the
-  real recovery path does. An empty `--version` answer or a failure to run Git leaves the existing
-  placeholder path in charge (the #148 decision); outside a working tree no version check runs.
+  real recovery path does. Since #517 it records the one warning that path gives, for a
+  `worktrees.root` that differs from the pinned root (`pinnedRootWarning`). An empty `--version`
+  answer or a failure to run Git leaves the existing placeholder path in charge (the #148 decision);
+  outside a working tree no version check runs.
 - The read-only driver gains four exact argument vectors and nothing else: `check-ref-format <ref>`,
   `symbolic-ref -q <ref>` (one operand that is not an option; a second operand, or `-d`, would write
   the ref), `worktree list --porcelain -z` and

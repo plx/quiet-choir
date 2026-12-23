@@ -68,6 +68,24 @@ export function gitVersionRefusal(version: string): string | null {
     : null;
 }
 
+/**
+ * The warning a run records when `worktrees.root` asks for another cache root than the one its
+ * ledger pinned on first use, which a later execution cannot relocate; null when no root is asked
+ * for or it is the pinned one. Reads paths only; shared with dry-run rehearsal, which records the
+ * same text. @internal
+ */
+export async function pinnedRootWarning(
+  cwd: string,
+  root: string | undefined,
+  pinned: string,
+): Promise<string | null> {
+  if (root === undefined) return null;
+  const requested = await filePath(cwd, root, true).catch(() => resolve(cwd, root));
+  return requested === pinned
+    ? null
+    : `worktrees.root ${requested} differs from the cache root ${pinned} this run pinned on first use; the run keeps using ${pinned}.`;
+}
+
 /** The default cache container for a repository, outside the checkout. @internal */
 export function defaultWorktreeRoot(repo: string): string {
   return join(dirname(defaultStateDir(repo)), 'worktrees');
@@ -298,7 +316,8 @@ export class RunWorktrees {
     if (this.record.worktrees) {
       const ledger = this.record.worktrees;
       this.recovery ??= (async () => {
-        await this.checkPinnedRoot(ledger);
+        const relocated = await pinnedRootWarning(this.record.cwd, this.policy.root, ledger.root);
+        if (relocated !== null) this.warn(relocated);
         if (!Object.values(ledger.caches).some((cache) => cache.state === 'planned')) return;
         const signal = this.runSignal ?? invocation.signal;
         const common = await this.adminKey(ledger, { ...invocation, signal });
@@ -379,21 +398,6 @@ export class RunWorktrees {
       throw error;
     });
     return this.initialization;
-  }
-
-  /**
-   * The ledger pins its cache root on first live use, so a later execution's different
-   * `worktrees.root` cannot relocate it. Say so instead of ignoring the request silently.
-   */
-  private async checkPinnedRoot(ledger: WorktreeLedger): Promise<void> {
-    if (this.policy.root === undefined) return;
-    const requested = await filePath(this.record.cwd, this.policy.root, true).catch(() =>
-      resolve(this.record.cwd, this.policy.root ?? ''),
-    );
-    if (requested !== ledger.root)
-      this.warn(
-        `worktrees.root ${requested} differs from the cache root ${ledger.root} this run pinned on first use; the run keeps using ${ledger.root}.`,
-      );
   }
 
   /**
