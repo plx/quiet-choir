@@ -121,6 +121,15 @@
   of ending `blocked`. execute-epic-ticket ticks and extends the epic checklist with `issue.edit`,
   so it reads the body again, instead of overwriting it, when someone else edited it meanwhile. An
   unfinished run of either package needs `--accept-code-change` to resume.
+- Say why a settled `ctx.readFile` or `ctx.writeFile` failed (#755; amends ADRs 0007 and 0021). Its
+  error, a `FileStepError`, gains `reason` (`missing`, `exists`, `changed`, `not-regular`,
+  `too-large`, `not-utf8` or `io`), the `path` as the workflow passed it and, after a failed
+  `ifMatch`, `foundSha256`. Messages no longer hold the absolute path: a missing file now reads
+  `ENOENT: cannot read docs/a.md; the file does not exist.`, and an `ifMatch` failure names the path
+  and what it found. **Behavior change:** a missing file is kind `unknown`, not `process`, so
+  `retry.on: ['process']` no longer retries it. The same holds for any other `ENOENT` or `EPIPE`
+  error that did not come from starting a process, such as one from `node:fs` in a step callback.
+  Record schema revision 24; failures saved before replay as they were.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

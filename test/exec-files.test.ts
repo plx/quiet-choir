@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmod,
+  mkdir,
   mkdtemp,
   readFile,
   readdir,
@@ -33,6 +34,7 @@ import { inspectRun } from '../src/workflow/loader/inspection.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
 import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
 import { OutputCapture } from '../src/processes/capture.js';
+import { FileEffectError, fileFailure } from '../src/workflow/runtime/file-error.js';
 import { fileDigest } from '../src/workflow/runtime/files.js';
 import { enableRealStorageSync } from './setup/durable-sync.js';
 import { cappedHang } from './setup/hang.js';
@@ -1314,8 +1316,18 @@ it.each(['fsync', 'conflict'] as const)(
           'replacement',
           { ifMatch: fileDigest('original') },
           new AbortController().signal,
+          'label/file',
         ),
-      ).rejects.toThrow(failure === 'fsync' ? 'injected sync failure' : 'baseline changed');
+      ).rejects.toMatchObject(
+        failure === 'fsync'
+          ? { message: 'injected sync failure' }
+          : {
+              message: `File ifMatch failed before publication: baseline changed; label/file has sha256 ${fileDigest('concurrent writer')}, not the expected ${fileDigest('original')}.`,
+              reason: 'changed',
+              path: 'label/file',
+              foundSha256: fileDigest('concurrent writer'),
+            },
+      );
     } finally {
       vi.restoreAllMocks();
       syncBuiltinESMExports();
@@ -1326,6 +1338,59 @@ it.each(['fsync', 'conflict'] as const)(
     expect(await readdir(cwd)).toEqual(['file']);
   },
 );
+
+it('names a racing creator when an exclusive publication finds the file', async () => {
+  const fs = (await import('node:fs/promises')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { replaceFile } = await import('../src/workflow/runtime/files.js');
+  const path = join(cwd, 'file');
+  const originalLink = fs.link;
+  vi.spyOn(fs, 'link').mockImplementation(async (...args) => {
+    await fs.writeFile(path, 'concurrent writer');
+    return originalLink(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await expect(
+      replaceFile(path, 'replacement', { ifMatch: null }, new AbortController().signal, 'file'),
+    ).rejects.toMatchObject({
+      message: `File ifMatch failed before publication: baseline changed; file already exists (sha256 ${fileDigest('concurrent writer')}); ifMatch: null creates only a missing file.`,
+      reason: 'exists',
+      foundSha256: fileDigest('concurrent writer'),
+      code: 'EEXIST',
+    });
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+  expect(await readFile(path, 'utf8')).toBe('concurrent writer');
+  expect(await readdir(cwd)).toEqual(['file']);
+});
+
+it('names a filesystem failure by its code and the workflow path, and leaves an abort alone', () => {
+  const { signal } = new AbortController();
+  const errno = (code: string) =>
+    Object.assign(new Error(`${code}: open '/private/root/a.md'`), { code, syscall: 'open' });
+  for (const [verb, code, reason, message] of [
+    ['read', 'ENOENT', 'missing', 'ENOENT: cannot read a.md; the file does not exist.'],
+    // A write creates a missing file, so this is a directory that vanished under it.
+    ['write', 'ENOENT', 'io', 'ENOENT: cannot write a.md.'],
+    ['read', 'EACCES', 'io', 'EACCES: cannot read a.md.'],
+  ] as const) {
+    const cause = errno(code);
+    const failure = fileFailure(verb, 'a.md', cause, signal);
+    expect(failure).toBeInstanceOf(FileEffectError);
+    expect(failure).toMatchObject({ reason, path: 'a.md', message, code, cause });
+    expect(failure).not.toHaveProperty('foundSha256');
+  }
+  const other = new Error('not a filesystem call');
+  expect(fileFailure('read', 'a.md', other, signal)).toBe(other);
+  const refused = new FileEffectError('not-regular', 'a.md', 'refused');
+  expect(refused).not.toHaveProperty('code');
+  expect(fileFailure('read', 'a.md', refused, signal)).toBe(refused);
+  const aborted = errno('EIO');
+  expect(fileFailure('read', 'a.md', aborted, AbortSignal.abort(aborted))).toBe(aborted);
+});
 
 it('resumes a failed guard restore without rerunning its journaled body', async () => {
   let bodies = 0;
@@ -1897,6 +1962,104 @@ describe("settled commands and files (onError: 'return')", () => {
     expect(resumed.output).toMatchObject({ write: 'unknown' });
     expect((resumed.output as { read: string }).read).toContain('snapshot limit');
     expect(await readFile(join(cwd, 'target'), 'utf8')).toBe('expected');
+  });
+
+  it('settles each file failure with its own reason and replays it after the files change (#755)', async () => {
+    await writeFile(join(cwd, 'big'), '12345');
+    await writeFile(join(cwd, 'binary'), Buffer.from([0xff, 0xfe]));
+    await writeFile(join(cwd, 'target'), 'present');
+    const present = fileDigest('present');
+    const expected = fileDigest('expected');
+    let broken = true;
+    const workflow = definition(async (ctx) => {
+      const back = { onError: 'return' } as const;
+      const settled = {
+        missing: await ctx.readFile('missing', 'docs/none.md', back),
+        directory: await ctx.readFile('directory', '.', back),
+        big: await ctx.readFile('big', 'big', { ...back, maxBytes: 4 }),
+        binary: await ctx.readFile('binary', 'binary', back),
+        create: await ctx.writeFile('create', 'target', 'new', { ...back, ifMatch: null }),
+        stale: await ctx.writeFile('stale', 'target', 'new', { ...back, ifMatch: expected }),
+        gone: await ctx.writeFile('gone', 'docs/none.md', 'new', { ...back, ifMatch: expected }),
+        over: await ctx.writeFile('over', '.', 'new', back),
+      };
+      if (broken) throw new Error('tail');
+      return Object.fromEntries(
+        Object.entries(settled).map(([name, result]) => [name, result.ok ? null : result.error]),
+      );
+    });
+    const failure = (reason: string, path: string, message: string, fields: object = {}) => ({
+      message,
+      kind: 'unknown',
+      attempts: 1,
+      reason,
+      path,
+      ...fields,
+    });
+    const failures = {
+      missing: failure(
+        'missing',
+        'docs/none.md',
+        'ENOENT: cannot read docs/none.md; the file does not exist.',
+      ),
+      directory: failure('not-regular', '.', 'File effects require a regular file.'),
+      big: failure('too-large', 'big', 'File exceeds its 4-byte snapshot limit.'),
+      binary: failure(
+        'not-utf8',
+        'binary',
+        'File is not valid UTF-8; use a local callback for binary content.',
+      ),
+      create: failure(
+        'exists',
+        'target',
+        `File ifMatch failed: target already exists (sha256 ${present}); ifMatch: null creates only a missing file.`,
+        { foundSha256: present },
+      ),
+      stale: failure(
+        'changed',
+        'target',
+        `File ifMatch failed: target has sha256 ${present}, not the expected ${expected}.`,
+        { foundSha256: present },
+      ),
+      gone: failure(
+        'missing',
+        'docs/none.md',
+        `File ifMatch failed: docs/none.md is missing; ifMatch expected sha256 ${expected}.`,
+        { foundSha256: null },
+      ),
+      over: failure('not-regular', '.', 'File effects require a regular file.'),
+    };
+    await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
+    const saved = (await readRun(setup())).steps;
+    for (const [id, error] of Object.entries(failures))
+      expect(saved[id], id).toMatchObject({ status: 'settled-failed', settledError: error });
+    await expect(stat(join(cwd, 'docs'))).rejects.toThrow('ENOENT');
+    // Every effect would now end otherwise; the settled reasons still replay.
+    await mkdir(join(cwd, 'docs'));
+    await writeFile(join(cwd, 'docs/none.md'), 'expected');
+    await writeFile(join(cwd, 'big'), '1');
+    await writeFile(join(cwd, 'binary'), 'text');
+    await rm(join(cwd, 'target'));
+    broken = false;
+    expect((await runWorkflow(workflow, { ...setup(), resume: true })).output).toEqual(failures);
+  });
+
+  it('does not retry a missing file as a failed command, and rethrows its reason (#755)', async () => {
+    let caught: unknown;
+    const workflow = definition(async (ctx) => {
+      await ctx.readFile('read', 'none.md').catch((error: unknown) => {
+        caught = error;
+      });
+      return null;
+    });
+    await runWorkflow(workflow, {
+      ...setup(),
+      policy: [{ kind: 'step', match: 'read', retry: { maxAttempts: 3, delayMs: 0, on: ['process'] } }],
+    });
+    expect(caught).toMatchObject({ reason: 'missing', path: 'none.md', code: 'ENOENT' });
+    const step = (await readRun(setup())).steps['read'];
+    expect(step?.attemptHistory?.map((attempt) => attempt.errorKind)).toEqual(['unknown']);
+    expect(step?.error).not.toContain(cwd);
   });
 
   it.each(['exec', 'readFile', 'writeFile'] as const)(

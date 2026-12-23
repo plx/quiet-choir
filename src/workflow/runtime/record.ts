@@ -1407,9 +1407,11 @@ export function withProjectInstructions(
  * `durationMs` in a settled failure (#761), whose schema `steps`, `maps` and `children` share, and
  * `started` of an inner command's error. It also added the optional `passEnv` names of an exec
  * summary (#792), in `steps` and in a command poll's wait request (`poll.command.exec`).
+ * Revision 24 changed only nested shapes: the optional `reason`, `path` and `foundSha256` of a
+ * settled file failure (#755), whose schema `steps`, `maps` and `children` share.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 23;
+export const SUPPORTED_SCHEMA_REVISION = 24;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

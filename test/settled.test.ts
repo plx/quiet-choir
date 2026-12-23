@@ -17,6 +17,7 @@ import {
   type ErrorMode,
   type ExecResult,
   type ExecStepError,
+  type FileStepError,
   type Harness,
   type HarnessRequest,
   type JsonValue,
@@ -531,14 +532,20 @@ it('types settled exec, exec.json, readFile and writeFile results by error mode'
       Promise<{ passed: boolean }>
     >();
     expectTypeOf(ctx.readFile('r', 'f', { onError: 'return' })).toEqualTypeOf<
-      Promise<Settled<ReadFileResult>>
+      Promise<Settled<ReadFileResult, FileStepError>>
+    >();
+    expectTypeOf(ctx.readFile('r', 'f', { onError: mode })).toEqualTypeOf<
+      Promise<ReadFileResult | Settled<ReadFileResult, FileStepError>>
     >();
     expectTypeOf(ctx.readFile('r', 'f')).toEqualTypeOf<Promise<ReadFileResult>>();
     expectTypeOf(ctx.readFile('r', 'f', { maxBytes: 4, onError: 'throw' })).toEqualTypeOf<
       Promise<ReadFileResult>
     >();
     expectTypeOf(ctx.writeFile('w', 'f', 'c', { onError: 'return' })).toEqualTypeOf<
-      Promise<Settled<WriteFileResult>>
+      Promise<Settled<WriteFileResult, FileStepError>>
+    >();
+    expectTypeOf(ctx.writeFile('w', 'f', 'c', { onError: mode })).toEqualTypeOf<
+      Promise<WriteFileResult | Settled<WriteFileResult, FileStepError>>
     >();
     expectTypeOf(ctx.writeFile('w', 'f', 'c')).toEqualTypeOf<Promise<WriteFileResult>>();
     expectTypeOf(ctx.writeFile('w', 'f', 'c', { ifMatch: null, onError: 'throw' })).toEqualTypeOf<
@@ -676,7 +683,19 @@ it('classifies structured errors without guessing from message text', () => {
   expect(errorKind(Object.assign(new Error('limit'), { code: 'QUIET_CHOIR_OUTPUT_LIMIT' }))).toBe(
     'output-limit',
   );
-  expect(errorKind(Object.assign(new Error('missing'), { code: 'ENOENT' }))).toBe('process');
+  // Node names the failed call: only a missing executable is a process failure, not a missing file.
+  for (const code of ['ENOENT', 'EPIPE'])
+    for (const [syscall, kind] of [
+      ['spawn tool', 'process'],
+      ['spawnSync tool', 'process'],
+      ['open', 'unknown'],
+      ['write', 'unknown'],
+      [undefined, 'unknown'],
+    ] as const)
+      expect(
+        errorKind(Object.assign(new Error('failed'), { code, ...(syscall && { syscall }) })),
+        `${code} ${String(syscall)}`,
+      ).toBe(kind);
   expect(errorKind(Object.assign(new Error('denied'), { code: 'EACCES' }))).toBe('unknown');
   expect(errorKind(Object.assign(new Error('denied'), { code: 'EACCES', phase: 'spawn' }))).toBe(
     'process',

@@ -574,7 +574,11 @@ command poll's wait request (`poll.command.exec`) may carry `passEnv`, the sorte
 variables passed to the command, present only when there are any and never with their values (#792);
 `innerCommands` entries do not have it, as they do not have `scrubEnv`. Nothing backfills these
 fields. Revision-22 records read, replay, resume and fork unchanged without them, and a revision-22
-build refuses to resume, fork or rewrite a revision-23 record.
+build refuses to resume, fork or rewrite a revision-23 record. Revision 24 is nested-only: a settled
+file failure (`settledError`) gains the optional `reason`, `path` and `foundSha256` (#755;
+[file effects](command-effects.md#files)). Nothing backfills them. Revision-23 records read, replay,
+resume and fork unchanged without them, and a revision-23 build refuses to resume, fork or rewrite a
+revision-24 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

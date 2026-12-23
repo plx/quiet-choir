@@ -4449,10 +4449,8 @@ it.each([
   expect(invoke).not.toHaveBeenCalled();
 });
 
-it('surfaces an aborted signal from worktree registration recovery as cancellation, not a configuration error', async () => {
-  // Exercising this precisely through a full interrupted `git worktree add` plus a real-time
-  // abort would race the recovery's own fs reads. Driving the exported recovery function
-  // directly against a synthetic, already-planned registration lets the abort be deterministic.
+/** Run registration recovery directly against a synthetic, already-planned registration. */
+async function recoverPlannedRegistration(signal: AbortSignal): Promise<unknown> {
   const cachePath = join(root, 'owned-run-ns', 'leaf');
   const common = join(directory, 'common-repo');
   const metadata = join(common, 'worktrees', 'leaf');
@@ -4471,17 +4469,38 @@ it('surfaces an aborted signal from worktree registration recovery as cancellati
     handles: {},
     refs: {},
   };
+  return repairWorktreeRegistrations(ledger, 'owned-run', common, signal).catch(
+    (error: unknown) => error,
+  );
+}
+
+it('surfaces an aborted signal from worktree registration recovery as cancellation, not a configuration error', async () => {
+  // Exercising this precisely through a full interrupted `git worktree add` plus a real-time
+  // abort would race the recovery's own fs reads. The direct call lets the abort be deterministic.
   const controller = new AbortController();
   controller.abort(new Error('recovery cancelled'));
-  const rejection: unknown = await repairWorktreeRegistrations(
-    ledger,
-    'owned-run',
-    common,
-    controller.signal,
-  ).catch((error: unknown) => error);
+  const rejection = await recoverPlannedRegistration(controller.signal);
   expect(rejection).toBeInstanceOf(Error);
   expect((rejection as Error).message).toBe('recovery cancelled');
   expect(rejection).not.toBeInstanceOf(ConfigurationError);
+});
+
+it('rethrows a filesystem failure of worktree registration recovery as it is, not as corruption', async () => {
+  // The recovery tells the two apart by an errno `code`, which a refusal of the file itself lacks.
+  const failure = Object.assign(new Error('EIO: i/o error, open'), {
+    code: 'EIO',
+    syscall: 'open',
+  });
+  const fs = (await import('node:fs/promises')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  vi.spyOn(fs, 'open').mockRejectedValue(failure);
+  syncBuiltinESMExports();
+  try {
+    expect(await recoverPlannedRegistration(new AbortController().signal)).toBe(failure);
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
 });
 
 it('throws ConfigurationError when a resumed worktree registration is missing its metadata directory', async () => {

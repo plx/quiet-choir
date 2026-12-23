@@ -64,10 +64,12 @@ import type {
 } from './worktree-model.js';
 import type {
   ReadFileOptions,
+  FileStepError,
   ReadFileResult,
   WriteFileResult,
   WriteFileOptions,
 } from './file-model.js';
+import { fileFailure } from './file-error.js';
 import {
   filePath,
   fileDigest,
@@ -205,7 +207,7 @@ import { NameScopes } from './names.js';
 import { bindContext, type DecideCall } from './context.js';
 import { bindAgent, bindRole, roleOf, type BindHooks } from './bound-agent.js';
 import { rosterReader } from './roster.js';
-import { execStepError, stepError, errorKind, rootCauseKind } from './step-error.js';
+import { execStepError, fileStepError, stepError, errorKind, rootCauseKind } from './step-error.js';
 import { stepEventError } from './step-event-error.js';
 import {
   ConfigurationError,
@@ -2504,9 +2506,14 @@ export async function runWorkflow<
               if (classification.markFatal) origins.markFatal(error);
               if (classification.settle) {
                 step.status = 'settled-failed';
-                // A settled command also keeps its process fields and parsed JSON.
+                // A settled command also keeps its process fields and parsed JSON, and a settled
+                // file effect its reason.
                 step.settledError =
-                  kind === 'exec' ? execStepError(error, step.attempts, around.ran) : outcome;
+                  kind === 'exec'
+                    ? execStepError(error, step.attempts, around.ran)
+                    : kind === 'read-file' || kind === 'write-file'
+                      ? fileStepError(error, step.attempts)
+                      : outcome;
                 settle(step);
                 if (!(await trySave())) throw error;
                 emit('step.settled', id, step, errorDetail(step));
@@ -3797,7 +3804,7 @@ export async function runWorkflow<
         leaf: string,
         path: string,
         settings?: ReadFileOptions & { readonly onError?: TMode | undefined },
-      ): Promise<EffectResult<ReadFileResult, TMode>> => {
+      ): Promise<EffectResult<ReadFileResult, TMode, FileStepError>> => {
         const id = names.qualify(leaf);
         const phase = observations.phase;
         return launch(id, 'read-file', async () => {
@@ -3813,7 +3820,11 @@ export async function runWorkflow<
               const stub = options.rehearsal?.localStep?.(id, schemaJson(readFileResultSchema));
               return stub
                 ? readFileResultSchema.parse(stub.output)
-                : snapshotFile(target, checked.maxBytes ?? 1_048_576, context.signal);
+                : snapshotFile(target, checked.maxBytes ?? 1_048_576, context.signal, path).catch(
+                    (error: unknown) => {
+                      throw fileFailure('read', path, error, context.signal);
+                    },
+                  );
             },
             identity: stepIdentity({
               kind: 'read-file',
@@ -3832,7 +3843,7 @@ export async function runWorkflow<
         path: string,
         content: string,
         settings?: WriteFileOptions & { readonly onError?: TMode | undefined },
-      ): Promise<EffectResult<WriteFileResult, TMode>> => {
+      ): Promise<EffectResult<WriteFileResult, TMode, FileStepError>> => {
         const id = names.qualify(leaf);
         const phase = observations.phase;
         return launch(id, 'write-file', async () => {
@@ -3851,7 +3862,15 @@ export async function runWorkflow<
               const stub = options.rehearsal?.localStep?.(id, schemaJson(writeFileResultSchema));
               return stub
                 ? writeFileResultSchema.parse(stub.output)
-                : replaceFile(target, content, checked as WriteFileOptions, context.signal);
+                : replaceFile(
+                    target,
+                    content,
+                    checked as WriteFileOptions,
+                    context.signal,
+                    path,
+                  ).catch((error: unknown) => {
+                    throw fileFailure('write', path, error, context.signal);
+                  });
             },
             identity: stepIdentity({
               kind: 'write-file',

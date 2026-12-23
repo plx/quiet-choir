@@ -21,6 +21,7 @@ import type { MergeOptions, MergeResult, WorktreePolicy } from './worktree-model
 import type { WorktreeChange, WorktreeHandle, WorktreeCreateOptions } from './worktree-model.js';
 import type {
   ReadFileOptions,
+  FileStepError,
   ReadFileResult,
   WriteFileOptions,
   WriteFileResult,
@@ -130,7 +131,7 @@ export type ErrorMode = 'throw' | 'return';
 
 /**
  * Return type selected by an effect's error mode. `TError` is the saved failure shape of a settled
- * result: {@link StepError} by default, `ExecStepError` for commands.
+ * result: {@link StepError} by default, `ExecStepError` for commands, `FileStepError` for files.
  */
 export type EffectResult<T, TMode extends ErrorMode, TError = StepError> = TMode extends 'return'
   ? Settled<T, TError>
@@ -995,37 +996,37 @@ export interface WorkflowContext<
   /**
    * Atomically publish UTF-8 content and save a hash-only receipt. Creates missing parent
    * directories. With `onError: 'return'`, a failure such as an `ifMatch` conflict is saved and
-   * replayed as a settled result.
+   * replayed as a settled result, whose `reason` says what went wrong.
    */
   writeFile(
     id: string,
     path: string,
     content: string,
     options: WriteFileOptions & { readonly onError: 'return' },
-  ): Promise<Settled<WriteFileResult>>;
+  ): Promise<Settled<WriteFileResult, FileStepError>>;
   /** Publish UTF-8 content with an inferred or dynamic error mode. */
   writeFile<TMode extends ErrorMode = 'throw'>(
     id: string,
     path: string,
     content: string,
     options?: WriteFileOptions & { readonly onError?: TMode | undefined },
-  ): Promise<EffectResult<WriteFileResult, TMode>>;
+  ): Promise<EffectResult<WriteFileResult, TMode, FileStepError>>;
   /**
    * Save a size-capped UTF-8 snapshot; later reads with this ID replay it. With
-   * `onError: 'return'`, a failure such as an oversized file is saved and replayed as a settled
-   * result.
+   * `onError: 'return'`, a failure such as a missing file is saved and replayed as a settled
+   * result, whose `reason` says what went wrong.
    */
   readFile(
     id: string,
     path: string,
     options: ReadFileOptions & { readonly onError: 'return' },
-  ): Promise<Settled<ReadFileResult>>;
+  ): Promise<Settled<ReadFileResult, FileStepError>>;
   /** Save a snapshot with an inferred or dynamic error mode. */
   readFile<TMode extends ErrorMode = 'throw'>(
     id: string,
     path: string,
     options?: ReadFileOptions & { readonly onError?: TMode | undefined },
-  ): Promise<EffectResult<ReadFileResult, TMode>>;
+  ): Promise<EffectResult<ReadFileResult, TMode, FileStepError>>;
   /** Record the current clock once and replay it as a stable deadline anchor. */
   now(id: string): Promise<number>;
   /**

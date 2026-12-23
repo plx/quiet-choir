@@ -7,6 +7,8 @@ import { CancelledError } from './fan-out.js';
 import { HarnessError } from './harness-error.js';
 import { outputLimitCode } from '../../processes/output-limit.js';
 import type { ExecStepError } from './exec-model.js';
+import { FileEffectError } from './file-error.js';
+import type { FileFailureReason, FileStepError } from './file-model.js';
 import type { ErrorKind, StepError } from './model.js';
 
 /** Code of the error a poll raises when a note fails its `noteSchema`; kind `schema`. @internal */
@@ -57,6 +59,16 @@ export const failureOriginSchema = z.enum([
   'other',
 ] satisfies readonly FailureOrigin[]);
 
+const fileFailureReasonSchema = z.enum([
+  'missing',
+  'exists',
+  'changed',
+  'not-regular',
+  'too-large',
+  'not-utf8',
+  'io',
+] satisfies readonly FileFailureReason[]);
+
 /** The kinds the `'transient'` retry filter stands for. @internal */
 export const transientErrorKinds = ['rate-limit', 'overloaded', 'timeout', 'idle-timeout'] as const;
 
@@ -81,7 +93,8 @@ export const retryOnSchema = z.enum([...errorKindSchema.options, 'transient']);
 
 /**
  * Checkpoint representation of a terminal failure. The optional process fields are filled only for
- * a settled command ({@link execStepError}); the schema stays non-strict. @internal
+ * a settled command ({@link execStepError}) and the file fields only for a settled file effect
+ * ({@link fileStepError}); the schema stays non-strict. @internal
  */
 export const stepErrorSchema = z.object({
   message: z.string(),
@@ -98,6 +111,14 @@ export const stepErrorSchema = z.object({
   durationMs: z.number().nonnegative().optional(),
   started: z.boolean().optional(),
   parsed: z.json().optional(),
+  // Revision 24 (#755).
+  reason: fileFailureReasonSchema.optional(),
+  path: z.string().optional(),
+  foundSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .nullable()
+    .optional(),
 });
 
 /** Classify structured metadata, never guessed substrings of user-controlled error messages. @internal */
@@ -118,7 +139,14 @@ export function errorKind(error: unknown): ErrorKind {
     if (code === 'ABORT_ERR') return 'cancelled';
     if (code === outputLimitCode) return 'output-limit';
     if (code === pollNoteInvalidCode) return 'schema';
-    if (code === 'ENOENT' || code === 'EPIPE') return 'process';
+    // Node names the call that failed, such as `spawn git`: a missing file is no process failure.
+    if (
+      (code === 'ENOENT' || code === 'EPIPE') &&
+      'syscall' in error &&
+      typeof error.syscall === 'string' &&
+      error.syscall.startsWith('spawn')
+    )
+      return 'process';
   }
   return 'unknown';
 }
@@ -193,4 +221,15 @@ export function execStepError(error: unknown, attempts: number, ran?: boolean): 
     durationMs: diagnostics.durationMs,
     ...(error.parsed === undefined ? {} : { parsed: error.parsed }),
   };
+}
+
+/**
+ * The saved failure of a settled file effect: its {@link StepError}, and the reason, path and found
+ * digest of a {@link FileEffectError}. @internal
+ */
+export function fileStepError(error: unknown, attempts: number): FileStepError {
+  const failure = stepError(error, attempts);
+  if (!(error instanceof FileEffectError)) return failure;
+  const { reason, path, foundSha256 } = error;
+  return { ...failure, reason, path, ...(foundSha256 === undefined ? {} : { foundSha256 }) };
 }

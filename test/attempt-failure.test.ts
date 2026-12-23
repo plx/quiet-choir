@@ -80,7 +80,7 @@ function harnessFailure(apiStatus: number): InstanceType<typeof secondHarness.Ha
 }
 
 function spawnFailure(): Error {
-  return Object.assign(new Error('missing'), { code: 'ENOENT' });
+  return Object.assign(new Error('missing'), { code: 'ENOENT', syscall: 'spawn tool' });
 }
 
 function abortError(): Error {

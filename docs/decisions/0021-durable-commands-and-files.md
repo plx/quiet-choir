@@ -1,8 +1,9 @@
 # 0021: Keep deterministic commands and file effects in the durable core contract
 
 Status: accepted in the prototype stack. Amended by #349 (an accepted nonzero exit whose stdout is
-not JSON is kind `process`), by #792 (`passEnv` passes host variables by name) and by #790
-(`overflow: 'fail'` refuses partial plain output).
+not JSON is kind `process`), by #792 (`passEnv` passes host variables by name), by #790
+(`overflow: 'fail'` refuses partial plain output) and by #755 (a file failure says why; see
+[ADR 0007](0007-durable-failure-outcomes.md#amendment-why-a-file-effect-failed-755)).
 
 ## Context
 

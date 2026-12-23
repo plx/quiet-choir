@@ -4,6 +4,7 @@ import { link, lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { syncDirectory, syncHandle } from './storage-io.js';
+import { FileEffectError } from './file-error.js';
 import type { ReadFileResult, WriteFileOptions, WriteFileResult } from './file-model.js';
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -72,27 +73,37 @@ export async function filePath(
     throw new Error('File symlink target escapes cwd; allowOutsideCwd is required.');
   return resolved;
 }
-async function regular(path: string) {
+async function regular(path: string, label: string) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const info = await handle.stat();
-    if (!info.isFile()) throw new Error('File effects require a regular file.');
+    if (!info.isFile())
+      throw new FileEffectError('not-regular', label, 'File effects require a regular file.');
     return { handle, info };
   } catch (error) {
     await handle.close();
     throw error;
   }
 }
-/** Bounded actual read, independent of a potentially stale stat size. @internal */
+/**
+ * Bounded actual read, independent of a potentially stale stat size. `label` names the file in
+ * failures: the path as the workflow passed it. @internal
+ */
 export async function snapshotFile(
   path: string,
   maxBytes: number,
   signal: AbortSignal,
+  label: string = path,
 ): Promise<ReadFileResult> {
-  const { handle, info } = await regular(path);
+  const tooLarge = (): FileEffectError =>
+    new FileEffectError(
+      'too-large',
+      label,
+      `File exceeds its ${String(maxBytes)}-byte snapshot limit.`,
+    );
+  const { handle, info } = await regular(path, label);
   try {
-    if (info.size > maxBytes)
-      throw new Error(`File exceeds its ${String(maxBytes)}-byte snapshot limit.`);
+    if (info.size > maxBytes) throw tooLarge();
     const chunks: Buffer[] = [];
     let bytes = 0;
     for (;;) {
@@ -101,8 +112,7 @@ export async function snapshotFile(
       const { bytesRead } = await handle.read(buffer);
       if (!bytesRead) break;
       bytes += bytesRead;
-      if (bytes > maxBytes)
-        throw new Error(`File exceeds its ${String(maxBytes)}-byte snapshot limit.`);
+      if (bytes > maxBytes) throw tooLarge();
       chunks.push(buffer.subarray(0, bytesRead));
     }
     const content = Buffer.concat(chunks);
@@ -111,9 +121,12 @@ export async function snapshotFile(
       decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content);
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
-      throw new Error('File is not valid UTF-8; use a local callback for binary content.', {
-        cause: error,
-      });
+      throw new FileEffectError(
+        'not-utf8',
+        label,
+        'File is not valid UTF-8; use a local callback for binary content.',
+        { cause: error },
+      );
     }
     return { content: decoded, sha256: fileDigest(content) };
   } finally {
@@ -123,8 +136,9 @@ export async function snapshotFile(
 async function currentFile(
   path: string,
   signal: AbortSignal,
+  label: string,
 ): Promise<{ sha256: string; mode: number } | null> {
-  const opened = await regular(path).catch((error: unknown) => {
+  const opened = await regular(path, label).catch((error: unknown) => {
     if (!missing(error)) throw error;
     return null;
   });
@@ -156,23 +170,48 @@ async function parents(path: string): Promise<void> {
     } else if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
   }
 }
-/** Atomic publication with an optimistic baseline check; not a lock against external writers. @internal */
+/** The refusal of a write whose `ifMatch` baseline met other content, or no file, at `label`. */
+function ifMatchFailure(
+  prefix: string,
+  label: string,
+  expected: string | null,
+  found: string | null,
+  options?: ErrorOptions & { readonly code?: string },
+): FileEffectError {
+  const [reason, what] =
+    expected === null
+      ? ([
+          'exists',
+          `already exists${found === null ? '' : ` (sha256 ${found})`}; ifMatch: null creates only a missing file.`,
+        ] as const)
+      : found === null
+        ? (['missing', `is missing; ifMatch expected sha256 ${expected}.`] as const)
+        : (['changed', `has sha256 ${found}, not the expected ${expected}.`] as const);
+  return new FileEffectError(reason, label, `${prefix} ${label} ${what}`, {
+    ...options,
+    // A creator that won the race may leave nothing to read, so only a real answer is recorded.
+    foundSha256: expected === null && found === null ? undefined : found,
+  });
+}
+/**
+ * Atomic publication with an optimistic baseline check; not a lock against external writers.
+ * `label` names the file in failures: the path as the workflow passed it. @internal
+ */
 export async function replaceFile(
   path: string,
   content: string,
   options: WriteFileOptions,
   signal: AbortSignal,
+  label: string = path,
 ): Promise<WriteFileResult> {
   const bytes = Buffer.from(content);
   const sha256 = fileDigest(bytes);
-  const before = await currentFile(path, signal);
+  const before = await currentFile(path, signal, label);
   const receipt = { path, sha256, bytes: bytes.length, previousSha256: before?.sha256 ?? null };
   if (before?.sha256 === sha256) return receipt;
-  const match = (): void => {
-    if (options.ifMatch !== undefined && options.ifMatch !== (before?.sha256 ?? null))
-      throw new Error('File ifMatch failed: current content does not match the expected baseline.');
-  };
-  match();
+  if (options.ifMatch !== undefined && options.ifMatch !== (before?.sha256 ?? null))
+    throw ifMatchFailure('File ifMatch failed:', label, options.ifMatch, before?.sha256 ?? null);
+  const raced = 'File ifMatch failed before publication: baseline changed;';
   await parents(dirname(path));
   const temporary = resolve(dirname(path), `.quiet-choir-${randomUUID()}.tmp`);
   try {
@@ -186,12 +225,21 @@ export async function replaceFile(
     }
     signal.throwIfAborted();
     if (options.ifMatch !== undefined) {
-      const current = await currentFile(path, signal);
+      const current = await currentFile(path, signal, label);
       if (current?.sha256 === sha256) return { ...receipt, previousSha256: current.sha256 };
       if ((current?.sha256 ?? null) !== options.ifMatch)
-        throw new Error('File ifMatch failed before publication: baseline changed.');
+        throw ifMatchFailure(raced, label, options.ifMatch, current?.sha256 ?? null);
     }
-    if (options.ifMatch === null) await link(temporary, path);
+    if (options.ifMatch === null)
+      await link(temporary, path).catch(async (error: unknown) => {
+        // A creator raced the check above; name what it published rather than the temporary file.
+        if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+        const winner = await currentFile(path, signal, label).catch(() => null);
+        throw ifMatchFailure(raced, label, null, winner?.sha256 ?? null, {
+          cause: error,
+          code: error.code,
+        });
+      });
     else await rename(temporary, path);
     await syncDirectory(dirname(path));
     return receipt;
