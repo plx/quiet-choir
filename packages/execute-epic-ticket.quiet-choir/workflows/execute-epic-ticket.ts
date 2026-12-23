@@ -158,7 +158,7 @@ export default defineWorkflow({
         );
     };
     // The snapshot is frozen within a run, which pins the candidate; a new run reads it again.
-    const survey = async (...key: string[]) => {
+    const survey = async (prefer: number | null, ...key: string[]) => {
       const headRefPrefix = ticketPrefix(E, A.branchPrefix);
       const snapshot = await gh.epic.snapshot(
         ctx.id(...key, 'epic', E),
@@ -191,13 +191,12 @@ export default defineWorkflow({
           record.notes.push(note);
         }
       }
-      return {
-        snap,
-        selection: nextTicket(snap, { outside, holdLabels: holdLabels(A.holdLabels) }),
-        outside,
-      };
+      const policy = { outside, holdLabels: holdLabels(A.holdLabels) };
+      const selection =
+        prefer === null ? nextTicket(snap, policy) : nextTicket(snap, { ...policy, prefer });
+      return { snap, selection, outside };
     };
-    const { snap, selection, outside } = await survey('survey');
+    const { snap, selection, outside } = await survey(A.ticket ?? null, 'survey');
     record.epicTitle = snap.epic.title;
     if (!snap.items.length && !snap.checklist.length)
       return blocked('survey', `#${String(E)} has no sub-issues and no checklist; is it an epic?`);
@@ -1013,7 +1012,8 @@ export default defineWorkflow({
         at,
       }),
     });
-    const after = await survey('report', 'survey');
+    // Without the named ticket: `next` is the epic's own next one.
+    const after = await survey(null, 'report', 'survey');
     record.remaining = counts(after.snap.items, after.selection);
     const next = after.selection.pick;
     record.next = next ? { number: next.number, title: next.title, status: next.status } : null;

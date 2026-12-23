@@ -1752,6 +1752,14 @@ export interface NextTicketPolicy {
    * knows counts as open.
    */
   readonly outside?: readonly NextTicketOutsideIssue[];
+  /** See {@link PreferredTicketPolicy}, which gives `prefer`. */
+  readonly prefer?: undefined;
+}
+
+/** Options of {@link nextTicket} for a ticket the caller has already chosen. */
+export interface PreferredTicketPolicy extends Omit<NextTicketPolicy, 'prefer'> {
+  /** The number of the ticket to pick, an item of the snapshot's own repository. */
+  readonly prefer: number;
 }
 
 /** The item `nextTicket` picked. */
@@ -1796,6 +1804,31 @@ export interface NextTicketResult {
   readonly done: boolean;
 }
 
+/** The item a {@link PreferredTicketPolicy} names, whatever its status. */
+export interface PreferredTicketPick extends Omit<NextTicketPick, 'status' | 'openSlices'> {
+  /** Its own status, such as `held` or `waiting`: naming a ticket does not make it ready. */
+  readonly status: Exclude<GithubEpicItemStatus, 'done'>;
+  /** Its open or unknown slices (for `split`). */
+  readonly openSlices: readonly number[];
+  /** Its open or unknown dependencies (for `waiting`). */
+  readonly waitingOn: readonly number[];
+}
+
+/** What {@link nextTicket} decided about a named ticket. */
+export interface PreferredTicketResult {
+  /** The named item when `preferred` is `open`, else null: another item is never picked instead. */
+  readonly pick: PreferredTicketPick | null;
+  /**
+   * Whether the named ticket is an `open` item of the epic, a `closed` one, or `absent`: not an item,
+   * another repository's sub-issue, or only a checklist line.
+   */
+  readonly preferred: 'open' | 'closed' | 'absent';
+  /** Every other open item, as in {@link NextTicketResult}, the default choice included. */
+  readonly skipped: readonly NextTicketSkip[];
+  /** True when every item is closed. */
+  readonly done: boolean;
+}
+
 const DEFAULT_HOLD_LABELS = ['blocked', 'needs-decision', 'on-hold'] as const;
 const isClosedState = (state: string): boolean => state.toUpperCase() === 'CLOSED';
 
@@ -1807,7 +1840,8 @@ interface Assessed {
   readonly pullRequests: readonly number[];
 }
 
-function validPolicy(policy: NextTicketPolicy): {
+function validPolicy(policy: NextTicketPolicy | PreferredTicketPolicy): {
+  readonly prefer: number | null;
   readonly order: 'listing' | 'number';
   readonly hold: ReadonlySet<string>;
   readonly outside: readonly NextTicketOutsideIssue[];
@@ -1831,6 +1865,8 @@ function validPolicy(policy: NextTicketPolicy): {
   )
     throw new Error('nextTicket outside must be an array of { number, state }.');
   return {
+    prefer:
+      policy.prefer === undefined ? null : positiveInteger(policy.prefer, 'nextTicket prefer'),
     order,
     hold: new Set(holdLabels.map((label: string) => label.toLowerCase())),
     outside: outside as NextTicketOutsideIssue[],
@@ -1854,16 +1890,28 @@ function ownItems(snapshot: GithubEpicSnapshot): Map<number, GithubEpicItem> {
  * snapshot's items, then from `policy.outside`; an unknown one counts as open. Assignees are
  * ignored. Throws when the snapshot holds fewer items than its `total`, rather than reporting an
  * incomplete epic as done.
+ *
+ * With `policy.prefer`, the pick is the named ticket when it is an open item, with its own status,
+ * and null otherwise, with `preferred` saying whether it is closed or absent.
  */
 export function nextTicket(
   snapshot: GithubEpicSnapshot,
-  policy: NextTicketPolicy = {},
-): NextTicketResult {
+  policy: PreferredTicketPolicy,
+): PreferredTicketResult;
+/** Pick the next item in the selector's own order. */
+export function nextTicket(
+  snapshot: GithubEpicSnapshot,
+  policy?: NextTicketPolicy,
+): NextTicketResult;
+export function nextTicket(
+  snapshot: GithubEpicSnapshot,
+  policy: NextTicketPolicy | PreferredTicketPolicy = {},
+): NextTicketResult | PreferredTicketResult {
   if (snapshot.items.length < snapshot.total)
     throw new Error(
       `The epic snapshot of #${String(snapshot.epic.number)} holds ${String(snapshot.items.length)} items but counts ${String(snapshot.total)}; it is incomplete, so no ticket is picked.`,
     );
-  const { order, hold, outside } = validPolicy(policy);
+  const { prefer, order, hold, outside } = validPolicy(policy);
   const own = ownItems(snapshot);
   const outsideStates = new Map(outside.map((issue) => [issue.number, issue.state]));
   const isOpen = (number: number): boolean => {
@@ -1904,10 +1952,13 @@ export function nextTicket(
                 : 'ready';
       return { item, status, waitingOn, openSlices, pullRequests };
     });
+  const named = prefer === null ? undefined : own.get(prefer);
   const chosen =
-    assessed.find((entry) => entry.status === 'in-flight') ??
-    assessed.find((entry) => entry.status === 'close-split') ??
-    assessed.find((entry) => entry.status === 'ready');
+    prefer !== null
+      ? assessed.find((entry) => entry.item === named)
+      : (assessed.find((entry) => entry.status === 'in-flight') ??
+        assessed.find((entry) => entry.status === 'close-split') ??
+        assessed.find((entry) => entry.status === 'ready'));
   const skipped: NextTicketSkip[] = assessed
     .filter((entry) => entry !== chosen)
     .map(({ item, status, waitingOn, openSlices, pullRequests }) => ({
@@ -1921,18 +1972,32 @@ export function nextTicket(
   for (const line of snapshot.checklist)
     if (!line.isItem && !line.checked)
       skipped.push({ number: line.number, title: line.title, reason: 'not-a-sub-issue' });
-  const pick: NextTicketPick | null =
-    chosen === undefined
-      ? null
-      : {
-          number: chosen.item.number,
-          title: chosen.item.title,
-          url: chosen.item.url,
-          status: chosen.status as NextTicketPick['status'],
-          pullRequests: chosen.pullRequests,
-          openSlices: chosen.openSlices,
-        };
-  return { pick, skipped, done: pick === null && skipped.length === 0 };
+  const done = chosen === undefined && skipped.length === 0;
+  const pick = chosen && {
+    number: chosen.item.number,
+    title: chosen.item.title,
+    url: chosen.item.url,
+    pullRequests: chosen.pullRequests,
+    openSlices: chosen.openSlices,
+  };
+  if (prefer === null)
+    return {
+      pick: pick ? { ...pick, status: chosen.status as NextTicketPick['status'] } : null,
+      skipped,
+      done,
+    };
+  return {
+    pick: pick
+      ? {
+          ...pick,
+          status: chosen.status as PreferredTicketPick['status'],
+          waitingOn: chosen.status === 'waiting' ? chosen.waitingOn : [],
+        }
+      : null,
+    preferred: named === undefined ? 'absent' : pick ? 'open' : 'closed',
+    skipped,
+    done,
+  };
 }
 
 /**

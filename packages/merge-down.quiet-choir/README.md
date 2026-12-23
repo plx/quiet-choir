@@ -27,6 +27,7 @@ merge-down.quiet-choir/
   lib/policy.ts            pure decision rules (unit-tested in test/merge-down-package.test.ts)
   lib/prepare.ts           GitHub reads and the state files
   lib/git.ts, checks.ts, codex.ts   git, check-suite and local-review mechanics as durable steps
+  lib/checklist.ts, epic.ts         epic checklist edits, pure and as durable steps
   lib/teams.ts             FixTeam and ResolveTeam slots
   tsconfig.json            maps quiet-choir, quiet-choir/github and quiet-choir/std to src/
 ```

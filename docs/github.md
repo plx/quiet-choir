@@ -333,8 +333,8 @@ checkbox.
 
 ### Picking the next ticket
 
-`nextTicket(snapshot, { order?, holdLabels?, outside? })` gives each open item a status, in this
-precedence:
+`nextTicket(snapshot, { order?, holdLabels?, outside?, prefer? })` gives each open item a status, in
+this precedence:
 
 | Status        | When                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------ |
@@ -368,6 +368,19 @@ the first `ready`, in `order`: `listing` (default) or `number`. It returns
 `done` is true only when there is no pick and nothing is skipped, that is, every item is closed.
 Open items with no pick (all waiting, held or split) are a stall, not done. Assignees are recorded
 but not used: claims are out of scope.
+
+**A ticket you have already chosen.** Pass its number as `prefer`, and the pick is that ticket or
+nothing, never another one. The result then also has `preferred`:
+
+| `preferred` | The named ticket is                                                                                                                             | `pick`                                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `open`      | An open item                                                                                                                                    | The ticket with its own status, which can be `held`, `waiting` or `split`; also with `openSlices` and `waitingOn` |
+| `closed`    | A closed item                                                                                                                                   | null                                                                                                              |
+| `absent`    | Not in the epic, another repository's sub-issue, or only a checklist line (see [checklist tickets](#checklist-tickets-that-are-not-sub-issues)) | null                                                                                                              |
+
+`skipped` still lists every other open item, the usual pick included. `prefer` has a policy and a
+result type of its own, so a call without it keeps its narrower type. When the number may be
+missing, branch on it: `prefer: undefined` through a variable does not type-check.
 
 A dependency or slice resolves from a snapshot item of the same repository, then from
 `policy.outside`; one that neither knows counts as open, since it is not known to be done.

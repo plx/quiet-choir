@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   ExecError,
   readRun,
@@ -26,6 +26,7 @@ import {
   type NextTicketOutsideIssue,
   type NextTicketPolicy,
   type NextTicketResult,
+  type PreferredTicketResult,
   type RawEpicItemsResponse,
   type RawEpicSnapshotResponse,
   type RawEpicSubIssue,
@@ -878,7 +879,10 @@ describe('task-list fallback', () => {
 
 /** `[number, reason]` of every skipped item. */
 const reasons = (result: NextTicketResult) =>
-  result.skipped.map(({ number, reason }) => [number, reason]);
+  result.skipped.map(({ number, reason }) => [number, reason] as const);
+/** Where a `[number, reason]` entry stands in the snapshot's items. */
+const listed = (snapshot: GithubEpicSnapshot, [number]: readonly [number, string]): number =>
+  snapshot.items.findIndex((entry) => entry.number === number);
 
 describe('checklist items', () => {
   type ItemNode = Mutable<RawEpicItemsResponse>['data']['items'][string];
@@ -1546,6 +1550,106 @@ describe('nextTicket over the recorded #99 snapshot', () => {
     });
   });
 
+  describe('with a preferred ticket', () => {
+    const blockedBy = (state: string) => ({
+      pageInfo: { hasNextPage: false },
+      nodes: [{ number: 700, state, repository: { nameWithOwner: REPO } }],
+    });
+    it.each<[string, number, (raw: RawEpic) => void, object]>([
+      ['a ready ticket after the default pick', 167, () => undefined, { status: 'ready' }],
+      [
+        'an in-flight ticket',
+        167,
+        (raw) => {
+          node(raw, 167).closedByPullRequestsReferences.nodes = [pr(400, 'OPEN')];
+        },
+        { status: 'in-flight', pullRequests: [400] },
+      ],
+      [
+        'a held ticket',
+        167,
+        (raw) => {
+          node(raw, 167).labels.nodes = [{ name: 'on-hold' }];
+        },
+        { status: 'held' },
+      ],
+      [
+        'a waiting ticket',
+        167,
+        (raw) => {
+          node(raw, 167).blockedBy = blockedBy('OPEN');
+        },
+        { status: 'waiting', waitingOn: [700] },
+      ],
+      [
+        'a split ticket with an open slice',
+        158,
+        reopen(158, 340),
+        { status: 'split', openSlices: [340] },
+      ],
+      ['a split ticket whose slices are closed', 158, reopen(158), { status: 'close-split' }],
+    ])('picks %s with its own status', (_name, prefer, mutate, expected) => {
+      const snapshot = snapshotOf(mutate);
+      const result = nextTicket(snapshot, { prefer });
+      expect(result).toMatchObject({
+        pick: { number: prefer, pullRequests: [], openSlices: [], waitingOn: [], ...expected },
+        preferred: 'open',
+        done: false,
+      });
+      // Every other open item is skipped with its usual reason, the default pick included.
+      const usual = nextTicket(snapshot);
+      const open = snapshot.items.filter((entry) => entry.state === 'OPEN').length;
+      expect(result.skipped).toHaveLength(open - 1);
+      expect(reasons({ ...usual, skipped: result.skipped })).toEqual(
+        [
+          ...(usual.pick ? [[usual.pick.number, usual.pick.status] as const] : []),
+          ...reasons(usual),
+        ]
+          .filter(([number]) => number !== prefer)
+          .sort((a, b) => listed(snapshot, a) - listed(snapshot, b)),
+      );
+    });
+
+    it('never falls back to another ticket for one that is closed or absent', () => {
+      const snapshot = snapshotOf((raw) => {
+        epicOf(raw).body += '\n- [ ] #900 Not a sub-issue\n';
+        node(raw, 164).repository = { nameWithOwner: 'octo-org/other' };
+      });
+      const verdict = (prefer: number) => {
+        const { pick, preferred, done } = nextTicket(snapshot, { prefer });
+        return { pick, preferred, done };
+      };
+      const none = { pick: null, done: false };
+      expect(verdict(109)).toEqual({ ...none, preferred: 'closed' });
+      // Not in the epic, another repository's sub-issue, and only a line of the checklist.
+      for (const number of [5, 164, 900])
+        expect(verdict(number)).toEqual({ ...none, preferred: 'absent' });
+      expect(reasons({ ...nextTicket(snapshot, { prefer: 900 }), pick: null })).toEqual(
+        expect.arrayContaining([
+          [164, 'other-repository'],
+          [900, 'not-a-sub-issue'],
+        ]),
+      );
+      const finished = snapshotOf(close(163, 164, 167, 168));
+      expect(nextTicket(finished, { prefer: 163 })).toEqual({
+        pick: null,
+        preferred: 'closed',
+        skipped: [],
+        done: true,
+      });
+    });
+
+    it('has its own result type, which a policy without a preference never gets', () => {
+      const snapshot = snapshotOf();
+      expectTypeOf(nextTicket(snapshot)).toEqualTypeOf<NextTicketResult>();
+      expectTypeOf(nextTicket(snapshot, { order: 'number' })).toEqualTypeOf<NextTicketResult>();
+      expectTypeOf(nextTicket(snapshot, { prefer: 163 })).toEqualTypeOf<PreferredTicketResult>();
+      const maybe = { prefer: 163 as number | undefined };
+      // @ts-expect-error A preference that may be missing fits neither policy: branch on it.
+      expect(nextTicket(snapshot, maybe)).toMatchObject({ preferred: 'open' });
+    });
+  });
+
   it('reports done when every item is closed', () => {
     const result = nextTicket(snapshotOf(close(163, 164, 167, 168)));
     expect(result).toEqual({ pick: null, skipped: [], done: true });
@@ -1566,6 +1670,7 @@ describe('nextTicket over the recorded #99 snapshot', () => {
     ['order', { order: 'random' as 'listing' }],
     ['holdLabels', { holdLabels: 'blocked' as unknown as string[] }],
     ['outside', { outside: [{ number: 1 }] as unknown as readonly NextTicketOutsideIssue[] }],
+    ['prefer', { prefer: 0 } as unknown as NextTicketPolicy],
   ])('rejects an invalid policy %s', (_name, policy) => {
     expect(() => nextTicket(snapshotOf(), policy)).toThrow(/^nextTicket /u);
   });

@@ -87,6 +87,11 @@
   copied only the run record, so a question answered with `workflow answer` but not yet consumed
   still ended the preview as suspended, while the real resume continued. The preview now consumes a
   copy of the delivery, and the real resume still finds the original.
+- Let `nextTicket` be told which ticket to pick (#684; amends ADR 0048). With `prefer: N` the pick
+  is that ticket with its own status, such as `held` or `waiting`. For a ticket that is closed or
+  not in the epic, the pick is null and `preferred` says which, and another ticket is never picked
+  instead. Calls without `prefer` and their types are unchanged. execute-epic-ticket's `ticket`
+  input uses it.
 - Let the next-ticket selector see tickets that only an epic's checklist names (#688; amends ADR
   0048). An issue can be a sub-issue of one epic only, and an epic can have 100, so a longer
   checklist hid the rest. `checklistOnly(snapshot)` lists them, `gh.epic.items` reads up to 100, and

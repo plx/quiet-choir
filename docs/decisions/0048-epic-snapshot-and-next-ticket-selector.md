@@ -3,8 +3,8 @@
 - Status: accepted
 - Issue: #163 (slice D of #21, question 4: selection and dispatch recovery)
 - Builds on: [0044](0044-gh-backed-github-reads.md) (complete-or-throw reads)
-- Amended by: #357 (the opt-in `headRefPrefix` read; see the last Decision bullet) and #688 (tickets
-  only the checklist names; see the amendment below)
+- Amended by: #357 (the opt-in `headRefPrefix` read; see the last Decision bullet), #688 (tickets
+  only the checklist names) and #684 (a preferred ticket); see the amendments below
 
 ## Context
 
@@ -152,3 +152,18 @@ the checklist names, in checklist order, then the sub-issues it does not name.
   dropped, and the selector still lists an unchecked one as `not-a-sub-issue`.
 - **Complete or throw, still.** `withChecklistItems` throws when a number was not read, and adds
   only what it was given to `total`, so an incomplete snapshot stays incomplete for `nextTicket`.
+
+## Amendment: a preferred ticket (#684)
+
+A caller can already know which ticket it wants. `execute-epic-ticket` rebuilt that choice from the
+pick, the skipped entries and the items, a second copy of the selection rules. `policy.prefer` names
+the ticket instead.
+
+- **The status stays the ticket's own.** Naming a held or waiting ticket does not make it ready. The
+  pick carries whichever status it has, with its open slices and dependencies, and the caller
+  decides.
+- **No fallback.** A closed or absent ticket gives a null pick and `preferred: 'closed'` or
+  `'absent'`. Picking another ticket instead would do work nobody asked for.
+- **Its own policy and result types.** `PreferredTicketPolicy` and `PreferredTicketResult` keep the
+  pick's status narrow for every other caller. `NextTicketPolicy` declares `prefer` as never given,
+  so an options object whose `prefer` may be missing fits neither and has to branch.

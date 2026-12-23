@@ -515,13 +515,14 @@ inline code ignored). A checklist can also name tickets that are not sub-issues 
 past GitHub's 100): read `checklistOnly(snapshot)` with `gh.epic.items(id, { numbers })`, at most
 100 a call, and `withChecklistItems(snapshot, items)` makes them items too, in checklist order. Any
 truncated connection, or fewer sub-issues than GitHub counts, throws `IncompleteCollectionError`.
-The pure `nextTicket(snapshot, { order?, holdLabels?, outside? })` picks the first `in-flight` item
-(an open linked pull request), else a `close-split` parent, else the first `ready` one, and lists
-every other open item in `skipped` with its reason (`waiting`, `held`, `split`, `other-repository`,
-`not-a-sub-issue`, or a later `ready`); `done` is true only when nothing is open. Pass
-`headRefPrefix` (for example `'epic-172/'`) to `epic.snapshot` to also link open same-repository,
-non-fork pull requests on a branch named `<prefix><N>` or `<prefix><N>-...` to item N (off by
-default; the read throws above 100 open pull requests). A dependency outside the epic counts as open
-until you read it: pass the `gh.issue.view` results for `outsideReferences(snapshot)` as `outside`.
-Key the snapshot by round (`ctx.id('epic', n, round)`) to see fresh state. See
-[epics](github.md#epics).
+The pure `nextTicket(snapshot, { order?, holdLabels?, outside?, prefer? })` picks the first
+`in-flight` item (an open linked pull request), else a `close-split` parent, else the first `ready`
+one, and lists every other open item in `skipped` with its reason (`waiting`, `held`, `split`,
+`other-repository`, `not-a-sub-issue`, or a later `ready`); `done` is true only when nothing is
+open. With `prefer: N` the pick is ticket N with its own status, or null with `preferred` saying it
+is `closed` or `absent`, never another ticket. Pass `headRefPrefix` (for example `'epic-172/'`) to
+`epic.snapshot` to also link open same-repository, non-fork pull requests on a branch named
+`<prefix><N>` or `<prefix><N>-...` to item N (off by default; the read throws above 100 open pull
+requests). A dependency outside the epic counts as open until you read it: pass the `gh.issue.view`
+results for `outsideReferences(snapshot)` as `outside`. Key the snapshot by round
+(`ctx.id('epic', n, round)`) to see fresh state. See [epics](github.md#epics).
