@@ -22,6 +22,7 @@ import {
   recordSchemaRefusalMessage,
   type RunRecord,
 } from '../runtime/store.js';
+import { reportsStrandedLock } from '../runtime/lock.js';
 import { readRequiredRun } from '../runtime/read-required-run.js';
 import {
   isValidRunId,
@@ -133,7 +134,9 @@ export interface TickSkippedEntry {
    * Present for orphans, crash-loop, incompatible, unreadable and cancelled runs, and for a deadline
    * skip of a run tick never read. An orphans message says tick never signals a process and names
    * the `workflow resume` command with `--kill-orphans`; a cancelled message names the cancel
-   * request's time and the exited owner's PID.
+   * request's time and the exited owner's PID. A locked run has one only when tick moved a live
+   * owner's lock aside and could not put it back: it names where that lock is kept, and this
+   * invocation does not look at the run again.
    */
   readonly message?: string;
   /** Present for runs that are not due or no longer due, and for deadline skips of runs read. */
@@ -709,8 +712,13 @@ export class TickWorkflowExecutor implements Executor<
                   this.options.commandLauncher,
                 ),
               });
-            else if (error instanceof RunRefusedError && error.code === 'run.locked')
-              skip(id, 'locked');
+            else if (error instanceof RunRefusedError && error.code === 'run.locked') {
+              const stranded = reportsStrandedLock(error);
+              skip(id, 'locked', stranded ? { message } : {});
+              // A later --watch pass would replace the only report, or resume the run while the
+              // displaced owner may still be working on it.
+              if (stranded) final.add(id);
+            }
             // A record newer than this build (lock-free or owned read): the same skip as above.
             else if (error instanceof RunRefusedError && error.code === 'run.incompatible')
               skip(id, 'incompatible', { message });

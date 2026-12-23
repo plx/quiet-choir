@@ -172,15 +172,19 @@ recoverer first links an atomically written `recovery.json` (`{ pid, host, osSta
 into the dead owner's lock; a live, unknown or remote recoverer holds the lock, and the next acquire
 reclaims the marker of a dead one. The next owner sweeps the `.tmp` directories of dead creators and
 its lock's `.gone` tombstones; a SIGKILL at any of these steps leaves a run that a plain resume
-recovers. A tombstone whose `owner.json` names a process that is alive or unverifiable stays. It is
-a lock that was moved aside by mistake and could not be put back, because another owner took its
-place in that moment, or one its owner could not delete. In the first case the command that moved it
-fails with `run.locked` (or "ownership was lost") and names the tombstone: check whether that
-process is still working on the run before you continue. Such a tombstone of the legacy guard can
-outlive `workflow rm` of its run; a later start or rm of the same ID sweeps it once the process has
-exited. An older build's `recovery/` directory is ignored. A lock that resume refuses (incomplete
-metadata, a damaged marker, or a gone foreign host) is cleared with `workflow unlock RUN`, never by
-deleting the directory; see [process ownership](process-lifecycle.md).
+recovers. A sweep leaves a tombstone whose `owner.json` names a process that is alive or
+unverifiable. It is a lock that was moved aside by mistake and could not be put back, because
+another owner took its place in that moment, or one its owner could not delete. In the first case
+the command that moved it fails with `run.locked` (or "ownership was lost") and names the tombstone.
+`workflow tick` names it in the message of its `locked` entry, and `workflow prune` in its `skipped`
+entry or, for an interrupted removal, in a warning. Check whether that process is still working on
+the run before you continue, and above all before you remove the run: a tombstone of `lock/` is
+inside `<runId>/`, so `workflow rm` and `workflow prune` delete it with the run, without a refusal
+or a warning. A tombstone of the legacy guard is beside the run and can outlive its removal; a later
+start or rm of the same ID sweeps it once the process has exited. An older build's `recovery/`
+directory is ignored. A lock that resume refuses (incomplete metadata, a damaged marker, or a gone
+foreign host) is cleared with `workflow unlock RUN`, never by deleting the directory; see
+[process ownership](process-lifecycle.md).
 
 ### Worktree administration lock
 
@@ -321,9 +325,10 @@ in either inbox that a resume could still consume (consumed and rejected deliver
 or a held lock or live orphan is never selected; it is listed in `skipped` with its reason, as is a
 run that rm refuses at removal time, and the batch goes on. Prune sweeps dead rm tombstones in every
 runs container it scans, then finishes every interrupted flat-run removal it finds there, under each
-ID's run lock and with the same refusals and re-checks as rm (a held one is skipped silently), and
-lists them in `unfinishedRemovals`; rm by ID does not scan its container. Its `--dry-run` takes no
-lock and changes nothing. Flags, reasons and result are in the [CLI contract](cli-contract.md).
+ID's run lock and with the same refusals and re-checks as rm (a held one is skipped silently, unless
+a live lock was left at a tombstone, which is a warning), and lists them in `unfinishedRemovals`; rm
+by ID does not scan its container. Its `--dry-run` takes no lock and changes nothing. Flags, reasons
+and result are in the [CLI contract](cli-contract.md).
 
 `workflow prune --leftover-launches` also removes the leftover launch directories in every scanned
 container ([ADR 0069](decisions/0069-prune-leftover-launches-on-request.md)), oldest first and each

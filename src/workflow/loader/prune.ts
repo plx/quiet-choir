@@ -11,7 +11,7 @@ import {
   type LaunchLeftover,
   type LaunchSettleOptions,
 } from '../runtime/launch-leftovers.js';
-import { inspectRunOwnership, isErrno } from '../runtime/lock.js';
+import { inspectRunOwnership, isErrno, reportsStrandedLock } from '../runtime/lock.js';
 import type { JsonValue } from '../runtime/model.js';
 import {
   defaultStateDir,
@@ -380,19 +380,23 @@ function refusalReason(code: CliErrorCode): PruneSkipReason {
 }
 
 /** The codes with which a finish refuses a leftover that ownership holds or that changed. */
-const quietRefusals: ReadonlySet<CliErrorCode> = new Set([
+const quietCodes: ReadonlySet<CliErrorCode> = new Set([
   'run.locked',
   'run.orphans',
   'run.exists',
   'run.not_found',
 ]);
 
+/** Whether a finish failed only because the leftover is held or changed, and left no lock aside. */
+const quietRefusal = (error: unknown): boolean =>
+  error instanceof RunRefusedError && quietCodes.has(error.code) && !reportsStrandedLock(error);
+
 /**
  * Finish (or, in a dry run, list) the interrupted flat-run removals in every scanned container
  * (ADR 0061). A dry run lists the leftovers ownership does not hold; a real run finishes each one
  * through `finishInterruptedRemoval`, which judges ownership and re-checks under the run lock. A
- * leftover that is held or changed (usually a run being created) is skipped silently, and any other
- * failure becomes a warning. A signal stops it between leftovers, or inside one, with `error` set.
+ * leftover that is held or changed (usually a run being created) is skipped silently. Any other
+ * failure, and a refusal that left a live owner's lock aside, becomes a warning. A signal stops it between leftovers, or inside one, with `error` set.
  * `attributed` holds every path of the listed leftovers, for the project-root judgement.
  */
 async function sweepInterruptedRemovals(
@@ -443,7 +447,7 @@ async function sweepInterruptedRemovals(
           }
         } catch (error) {
           if (signal?.aborted) return { paths, attributed, error };
-          if (!(error instanceof RunRefusedError && quietRefusals.has(error.code)))
+          if (!quietRefusal(error))
             warnings.push(
               `Could not finish the interrupted removal of ${removal.path}: ${message(error)}`,
             );

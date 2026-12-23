@@ -572,6 +572,14 @@ export function strandedDetail(stranded: StrandedLock | undefined): { tombstone?
 }
 
 /**
+ * Whether a refusal reports a {@link StrandedLock}. A caller that otherwise skips a held run without
+ * a word must then pass the message on: nothing else says where the lock is. @internal
+ */
+export function reportsStrandedLock({ details }: RunRefusedError): boolean {
+  return typeof details === 'object' && details !== null && 'tombstone' in details;
+}
+
+/**
  * Move a verified lock out of the way in one rename, check that the tombstone is the lock that was
  * verified, then delete it. A mismatch renames it back and throws `mismatch()`, or
  * `mismatch(stranded)` when that rename fails: the lock then stays at its tombstone, which a sweep

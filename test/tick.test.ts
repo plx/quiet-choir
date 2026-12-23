@@ -1,11 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import type * as fs from 'node:fs/promises';
 import {
   appendFile,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -46,6 +48,14 @@ import type { Harness } from '../src/workflow/runtime/model.js';
 import * as store from '../src/workflow/runtime/store.js';
 import * as inbox from '../src/workflow/runtime/inbox.js';
 import * as requiredRun from '../src/workflow/runtime/read-required-run.js';
+import { strandLock } from './strand-lock.js';
+
+// Pass through to the real rename, so a test can strand a lock between a retire's two renames.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return { ...actual, rename: vi.fn(actual.rename) };
+});
+const { rename: actualRename } = await vi.importActual<typeof fs>('node:fs/promises');
 
 // Spy through to the real implementations, so the deadline tests can count (or slow) tick's
 // per-run reads and checks; every other test sees the actual behaviour.
@@ -1238,6 +1248,52 @@ export default defineWorkflow({ name: 'debounce', version: '1', input: z.null(),
     expect(await readFile(f.imports, 'utf8')).toBe('import\n');
     expect((await readRun(f.plan)).status).toBe('suspended');
   });
+
+  it.for([false, true])(
+    'names a live lock it moved aside and could not put back (watch: %s)',
+    async (watch) => {
+      const f = await fixture();
+      const lock = await deadOwnerLock(f.stateDir, 'run');
+      const live = () =>
+        JSON.stringify({ pid: process.pid, host: hostname(), token: randomUUID() });
+      const [displaced, third] = [live(), live()];
+      const restore = strandLock(vi.mocked(rename), actualRename, lock, { displaced, third });
+      let result: TickWorkflowsResult;
+      try {
+        // A later watch pass would find the third owner's lock and report only `locked`.
+        result = oneEntryPerRun(await tick.execute({ ...f.tickPlan, watch, timeoutMs: 20_000 }));
+      } finally {
+        restore();
+      }
+      const names = await readdir(join(f.stateDir, 'run'));
+      const tombstone = join(
+        f.stateDir,
+        'run',
+        names.find((name) => name.endsWith('.gone')) ?? 'no tombstone',
+      );
+      expect(result).toEqual({
+        kind: 'workflow.tick.result',
+        ok: true,
+        resumed: [],
+        skipped: [
+          {
+            runId: 'run',
+            reason: 'locked',
+            message: expect.stringContaining(
+              `could not be put back (ENOTEMPTY: directory not empty`,
+            ) as unknown,
+          },
+        ],
+        observed: 0,
+        exitCode: 75,
+      });
+      expect(result.skipped[0]?.message).toContain(`stays at ${tombstone};`);
+      expect(await readFile(join(tombstone, 'owner.json'), 'utf8')).toBe(displaced);
+      expect(await readFile(join(lock, 'owner.json'), 'utf8')).toBe(third);
+      expect(await readFile(f.imports, 'utf8')).toBe('import\n');
+      expect((await readRun(f.plan)).status).toBe('suspended');
+    },
+  );
 
   it('recovers a running run whose owner is gone and clears the counter on completion', async () => {
     const f = await fixture();

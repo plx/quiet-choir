@@ -419,8 +419,8 @@ changed before or under the lock, that removal refuses and the run is skipped wi
 another error of that one removal, `workflow.storage`). Before removing anything prune sweeps
 abandoned rm tombstones in every scanned container, then finishes every interrupted removal (above)
 it finds there, whatever the filters, through the same refusals and under-lock re-checks as rm; one
-that is held or changed is skipped silently, and any other failure is a warning. Success (exit 0,
-also with skipped runs) returns
+that is held or changed is skipped silently, and any other failure is a warning, as is a refusal
+that leaves a live owner's lock at a tombstone. Success (exit 0, also with skipped runs) returns
 `{kind:"workflow.prune.result", ok:true, dryRun, stateDirs, filters:{olderThanMs, statuses, missingCwd, leftoverLaunches, all, refs}, removed, skipped, bytes, leftoverLaunches, tombstones, unfinishedRemovals, roots, warnings}`:
 `removed[]` entries are
 `{runId, stateDir, status, updatedAt, cwd, bytes, paths, caches, refsRemoved, keptRefs, warnings}`
@@ -1119,9 +1119,12 @@ count is saved before the resume starts, so any crash during it counts, but a ha
 mismatch (below) is skipped before the count and never counts. An `orphans` entry's message says
 tick never signals a process and names `workflow resume RUN --state-dir DIR --kill-orphans`, behind
 the detected launcher like other emitted commands and with the state directory shell-quoted when it
-needs quoting. With --run, exits are 0 completed (now or earlier), 75 pending, interrupted, locked,
-orphans or deadline, and 1 failed, cancelled (a run saved as cancelled, including a `cancelled`
-skip), crash-loop, incompatible or unreadable; batch per-run failures remain data with exit 0. A
+needs quoting. A `locked` entry has a `message` only when tick, while recovering a dead owner's
+lock, moved a live owner's lock aside and could not put it back: the message names the
+[tombstone](storage.md#commit-and-read) that keeps it, and this tick does not look at the run again.
+With --run, exits are 0 completed (now or earlier), 75 pending, interrupted, locked, orphans or
+deadline, and 1 failed, cancelled (a run saved as cancelled, including a `cancelled` skip),
+crash-loop, incompatible or unreadable; batch per-run failures remain data with exit 0. A
 `cancelled` skip is a stale or due run behind the lock of an owner that `workflow cancel` targeted
 and that was force-killed before it saved: when tick retires exactly that owner's lock and the run's
 cancel request names its token, it saves the run `cancelled` without importing it and removes the

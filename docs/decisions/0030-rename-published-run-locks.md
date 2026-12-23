@@ -93,7 +93,9 @@ lock layout is unchanged:
   the path of the tombstone (`details.tombstone` where the refusal has details), and has the
   rename's error as its cause. It does not say who is right: the displaced owner may still be
   running and believe it holds the lock, so the operator is told to check that process. A tombstone
-  that is already gone strands nothing and keeps the plain refusal.
+  that is already gone strands nothing and keeps the plain refusal. Callers that skip a held run
+  without a word report this case: tick puts the message on its `locked` entry and does not look at
+  the run again in that invocation, and prune's sweep of interrupted removals (0061) warns.
 - A sweep reads `owner.json` in a `.gone` tombstone and leaves it while that owner is alive or
   unverifiable, as it already left such a creator's `.tmp`. A dead, released or remote owner's
   tombstone, and one without readable metadata, is swept as before. Remote ones come from

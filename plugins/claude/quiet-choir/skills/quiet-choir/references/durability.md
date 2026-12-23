@@ -528,26 +528,27 @@ A per-run `lock/` has `owner.json` containing a PID, hostname, birth identity an
 change is one rename: an acquire publishes a sibling directory that already holds a fsynced
 `owner.json`, and release or recovery renames the verified lock to a `.gone` tombstone before
 deleting it, so a SIGKILL at any step leaves a run that a plain resume recovers. The next owner
-sweeps dead acquirers' `.tmp` directories and the tombstones of owners that are gone. A refusal that
-says a lock "could not be put back" names a tombstone with a displaced owner's lock: check whether
-the process in its `owner.json` still runs before you resume. Dead/released same-host owners can be
-recovered only after checking child records in `processes/<pgid>.json` (PID on Windows). One
-recoverer at a time holds an atomically linked `recovery.json` (PID, host, birth identity, token) in
-the lock; a live, unknown or remote recoverer refuses others with "lock recovery is in progress",
-and the next acquire reclaims a dead recoverer's marker. Live and foreign-host owners are refused.
-Confirmed live or unverified children cause exit 3 before replacement work. Inspect first;
-`--resume --kill-orphans` stops only identity-confirmed groups and verifies they are gone. Reused
-PIDs are never signaled; missing identity, malformed records and leaderless surviving groups remain
-for separate inspection. A lock without readable `owner.json` (damage, or an older build's
-interrupted acquire), with an unreadable `recovery.json`, or owned by a foreign host that was
-renamed or is gone is cleared with `workflow unlock RUN --state-dir DIR` (`--force-remote` asserts
-the foreign host is this machine or gone) after confirming there is no active owner. Unlock refuses
-live or unverifiable owners, recoverers and children, removes locks only by the tombstone rename,
-and never signals. An older build's `recovery/` directory is ignored. Never delete lock directories
-by hand, and do not unlock merely because a run looks stalled. Migrated runs acquire the legacy
-guard before the current lock and hold both through release; new children belong to the current
-lock. This prevents an abandoned old guard from bypassing a live new owner. Owner-only cleanup
-removes recognized UUID snapshot temporary files for that run and preserves unrelated data.
+sweeps dead acquirers' `.tmp` directories and the tombstones of owners that are gone. A refusal, a
+tick `locked` entry or a prune warning that says a lock "could not be put back" names a tombstone
+with a displaced owner's lock: check whether the process in its `owner.json` still runs before you
+resume or remove the run, since `workflow rm` deletes the run's tombstones with it. Dead/released
+same-host owners can be recovered only after checking child records in `processes/<pgid>.json` (PID
+on Windows). One recoverer at a time holds an atomically linked `recovery.json` (PID, host, birth
+identity, token) in the lock; a live, unknown or remote recoverer refuses others with "lock recovery
+is in progress", and the next acquire reclaims a dead recoverer's marker. Live and foreign-host
+owners are refused. Confirmed live or unverified children cause exit 3 before replacement work.
+Inspect first; `--resume --kill-orphans` stops only identity-confirmed groups and verifies they are
+gone. Reused PIDs are never signaled; missing identity, malformed records and leaderless surviving
+groups remain for separate inspection. A lock without readable `owner.json` (damage, or an older
+build's interrupted acquire), with an unreadable `recovery.json`, or owned by a foreign host that
+was renamed or is gone is cleared with `workflow unlock RUN --state-dir DIR` (`--force-remote`
+asserts the foreign host is this machine or gone) after confirming there is no active owner. Unlock
+refuses live or unverifiable owners, recoverers and children, removes locks only by the tombstone
+rename, and never signals. An older build's `recovery/` directory is ignored. Never delete lock
+directories by hand, and do not unlock merely because a run looks stalled. Migrated runs acquire the
+legacy guard before the current lock and hold both through release; new children belong to the
+current lock. This prevents an abandoned old guard from bypassing a live new owner. Owner-only
+cleanup removes recognized UUID snapshot temporary files for that run and preserves unrelated data.
 
 Map failures default to `drain`: stop scheduling and let active mappers checkpoint without an abort
 signal before rejecting with `FanOutError`. Body rejections, including `Promise.all`, close the

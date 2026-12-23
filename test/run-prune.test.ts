@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import type * as fs from 'node:fs/promises';
 import {
   chmod,
   lstat,
@@ -9,6 +10,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   symlink,
   utimes,
@@ -39,6 +41,14 @@ import * as lockStore from '../src/workflow/runtime/store.js';
 import { runBytes } from '../src/workflow/runtime/run-size.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
 import { testInvocation } from './harness-invocation.js';
+import { strandLock } from './strand-lock.js';
+
+// Pass through to the real rename, so a test can strand a lock between a retire's two renames.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return { ...actual, rename: vi.fn(actual.rename) };
+});
+const { rename: actualRename } = await vi.importActual<typeof fs>('node:fs/promises');
 
 vi.mock('../src/workflow/runtime/store.js', async (importOriginal) => {
   const actual = await importOriginal<typeof lockStore>();
@@ -778,6 +788,30 @@ describe('workflow prune and interrupted flat-run removals', () => {
       expect(result).toMatchObject({ unfinishedRemovals: [], warnings: [] });
     }
     expect(await snapshot(stateDir)).toEqual(before);
+  });
+
+  it('warns when finishing one leaves a live lock aside, naming where it is kept', async () => {
+    const leftover = await interruptedRemoval('raced');
+    const [displaced, third] = ['displaced', 'third'].map((token) =>
+      JSON.stringify(liveOwner(token)),
+    ) as [string, string];
+    const lock = join(leftover, 'lock');
+    const restore = strandLock(vi.mocked(rename), actualRename, lock, { displaced, third });
+    let result: PruneResult;
+    try {
+      result = await prune({ statuses: ['completed'] });
+    } finally {
+      restore();
+    }
+    const [name] = (await readdir(leftover)).filter((entry) => entry.endsWith('.gone'));
+    const tombstone = join(leftover, name ?? 'no tombstone');
+    expect(result).toMatchObject({ unfinishedRemovals: [], skipped: [] });
+    expect(result.warnings).toEqual([
+      expect.stringContaining(`Could not finish the interrupted removal of ${leftover}: Run raced`),
+    ]);
+    expect(result.warnings[0]).toContain(`stays at ${tombstone};`);
+    expect(await readFile(join(tombstone, 'owner.json'), 'utf8')).toBe(displaced);
+    expect(await readFile(join(lock, 'owner.json'), 'utf8')).toBe(third);
   });
 
   it('skips one that became a run before the lock, keeping the run', async () => {
