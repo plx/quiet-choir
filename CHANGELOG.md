@@ -187,6 +187,11 @@
   identities of `pr.view`, `waitChecks` and `waitReview` changed, so a run that has a completed
   `pr.view`, or a `waitChecks` or `waitReview` in any state, open or completed, refuses to resume:
   start a new run. `waitPr` is unaffected.
+- Keep `truncated` when `workflow fixtures` exports a command whose output was cut (#865; amends ADR
+  0016). An exec result rule takes an optional `truncated`, and export writes it for a completed
+  command, for one that failed on its exit code and for a `context.exec` command, which got no rule
+  before. The replay used to report `truncated: false`, so a body that branches on it took the other
+  path. Rules for complete output do not change.
 - Bound the output of `context.exec` commands that a run records for fixture export to 16 MiB over
   all its steps (#524; amends ADR 0016). Only each step's attempt was bounded, to 1 MiB, so a map of
   many chatty steps kept growing the record. Past the bound a step counts its commands as omitted,

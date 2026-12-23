@@ -156,11 +156,15 @@ describe('exec fixture rules', () => {
     expect(() => parse({ step: 'x', error: 'e', json: null })).toThrow('Exactly one of json');
     expect(() => parse({ step: 'x', kind: 'timeout', stdout: '' })).toThrow('kind requires error');
     expect(() => parse({ step: 'x', error: 'e', stderr: 'oops' })).toThrow(
-      'stderr and code require json or stdout',
+      'stderr, code and truncated require json or stdout',
     );
     expect(() => parse({ step: 'x', error: 'e', code: 1 })).toThrow(
-      'stderr and code require json or stdout',
+      'stderr, code and truncated require json or stdout',
     );
+    for (const truncated of [true, false])
+      expect(() => parse({ step: 'x', error: 'e', truncated })).toThrow(
+        'stderr, code and truncated require json or stdout',
+      );
     expect(() => parse({ step: 'x', error: '' })).toThrow();
     expect(() => parse({ step: 'x', error: 'e', kind: 'exploded' })).toThrow();
     const diagnostics = {
@@ -1610,6 +1614,68 @@ describe('fixture export of settled and absorbed exec failures', () => {
     },
   );
 
+  it('keeps truncated on completed and rejected plain commands (#865)', async () => {
+    const workflow = definition(z.json(), async (ctx) => {
+      const list = await ctx.exec('list', ['tool']);
+      const settled = await ctx.exec('settled', ['tool', 'fail'], { onError: 'return' });
+      const thrown = await ctx.exec('thrown', ['tool', 'fail']).then(
+        () => null,
+        (error: unknown) => (error instanceof ExecError ? { ...error.diagnostics } : null),
+      );
+      const whole = await ctx.exec('whole', ['tool', 'whole']);
+      return jsonValue([list, settled, thrown, whole]);
+    });
+    const source = await runWorkflow(workflow, {
+      ...options('source'),
+      harness: new FixtureHarness({ version: 1, calls: [] }),
+      processRunner: {
+        run: ({ command }) => {
+          const name = (command as readonly string[])[1];
+          return Promise.resolve({
+            code: name === 'fail' ? 2 : 0,
+            signal: null,
+            stdout: 'head...tail',
+            stderr: '',
+            truncated: name !== 'whole',
+            durationMs: 1,
+          });
+        },
+      },
+    });
+    expect(source.output).toMatchObject([
+      { truncated: true },
+      { ok: false, error: { truncated: true } },
+      { truncated: true },
+      { truncated: false },
+    ]);
+    const fixtures = fixturesFromRun(source);
+    const failed = { stdout: 'head...tail', code: 2, truncated: true };
+    expect(fixtures.exec).toEqual([
+      { ...key(source, 'list'), stdout: 'head...tail', truncated: true },
+      { ...key(source, 'settled'), ...failed },
+      { ...key(source, 'thrown'), ...failed },
+      { ...key(source, 'whole'), stdout: 'head...tail' },
+    ]);
+    const { dry, fixture } = await replays(workflow, fixtures);
+    for (const replay of [dry, fixture]) {
+      expect(replay.output).toEqual(unmeasured(source.output));
+      expect(JSON.stringify(fixturesFromRun(replay))).toBe(JSON.stringify(fixtures));
+    }
+  });
+
+  it('fails a structured command and overflow: fail on a truncated rule (#865)', async () => {
+    const { run } = rehearsal({ exec: [{ step: '*', json: { n: 1 }, truncated: true }] });
+    const result = await runWorkflow(
+      definition(z.json(), async (ctx) => {
+        const json = await ctx.exec.json('json', ['tool'], { schema: Shape, onError: 'return' });
+        const plain = await ctx.exec('plain', ['tool'], { overflow: 'fail', onError: 'return' });
+        return [json, plain].map((entry) => (entry.ok ? 'ok' : entry.error.kind));
+      }),
+      { ...options(), ...run },
+    );
+    expect(result.output).toEqual(['output-limit', 'output-limit']);
+  });
+
   it('exports no rule for a missing process adapter, whose replay stays fatal (#507)', async () => {
     const workflow = definition(z.string(), (ctx) =>
       ctx.exec('probe', ['tool'], { onError: 'return' }).then(
@@ -2399,6 +2465,7 @@ describe('fixture export of inner context.exec commands (#317)', () => {
         diagnostics: { started: true },
       },
       { ...key('failed', ['gh', 'fine']), stdout: 'ok' },
+      { ...key('odd', ['gh', 'big']), stdout: 'head...tail', truncated: true },
       { ...key('odd', ['gh', 'fine']), stdout: 'ok' },
     ]);
     const refuse = { run: () => Promise.reject(new Error('spawned a real command')) };
@@ -2416,7 +2483,7 @@ describe('fixture export of inner context.exec commands (#317)', () => {
     // The callback catches the unmatched command here; its text shows that it had no rule.
     expect(replayed.output).toMatchObject({
       odd: [
-        'No exec fixture matches step odd: ["gh","big"] (attempt 1).',
+        true,
         'No exec fixture matches step odd: ["gh","killed"] (attempt 1).',
         'No exec fixture matches step odd: ["gh","lost"] (attempt 1).',
         'No exec fixture matches step odd: ["gh","unmatched"] (attempt 1).',

@@ -116,10 +116,17 @@ export interface FixtureExecCall {
   /** Exit code, default 0; checked against the step's `okExitCodes` like a real exit. */
   readonly code?: number;
   /**
+   * Whether the captured output was cut, default false, as `ExecResult.truncated` reports it. A
+   * truncated result fails `exec.json` and `overflow: 'fail'` with kind `output-limit`, as a real one
+   * does. `workflow fixtures` writes it for a command whose output was cut.
+   */
+  readonly truncated?: boolean;
+  /**
    * Simulated command failure, such as a missing binary or a timeout: the command rejects with an
    * `ExecError` whose message is this text verbatim (no step prefix), immediately, as a real
    * spawn failure does. Its diagnostics have a zero duration and what `diagnostics` says, or else a
-   * null exit code and signal and no output. The rule's own `stderr` and `code` do not apply.
+   * null exit code and signal and no output. The rule's own `stderr`, `code` and `truncated` do not
+   * apply.
    */
   readonly error?: string;
   /**
@@ -297,6 +304,7 @@ const execRule = z
     stdout: z.string().optional(),
     stderr: z.string().optional(),
     code: z.number().int().min(0).max(255).optional(),
+    truncated: z.boolean().optional(),
     error: z.string().min(1).optional(),
     kind: errorKindSchema.optional(),
     diagnostics: execDiagnostics.optional(),
@@ -309,8 +317,9 @@ const execRule = z
   .refine((value) => value.kind === undefined || value.error !== undefined, 'kind requires error.')
   .refine(
     (value) =>
-      value.error === undefined || (value.stderr === undefined && value.code === undefined),
-    'stderr and code require json or stdout; an error rule takes them in diagnostics.',
+      value.error === undefined ||
+      [value.stderr, value.code, value.truncated].every((field) => field === undefined),
+    'stderr, code and truncated require json or stdout; an error rule takes them in diagnostics.',
   )
   .refine(
     (value) => value.diagnostics === undefined || value.error !== undefined,

@@ -101,19 +101,20 @@ error class. Workflow code that must replay faithfully should branch on `kind` r
 full argv as `argvPrefix` (omitted for a shell command), and the recorded `envSha256` and
 `inputSha256`; environment overlay values and stdin are never read or written, only those digests. A
 structured command exports its parsed value as `json`; a plain one exports `stdout`, plus `stderr`
-and `code` when they are not empty or zero. A command failure the run settled (`onError: 'return'`)
-or absorbed (a step left `failed` in a completed run) becomes the same kind of rule when a command
-result can reproduce it: an exit code outside `okExitCodes`, an `exec.json` accepted nonzero exit
-whose stdout is not JSON (kind `process`), or an `exec.json` stdout that did not parse or match its
-schema (kind `schema`). The rule carries the exit `code`, the recorded stderr as `stderr`, and
-either the failure's `parsed` value as `json` or the recorded stdout as `stdout` (complete
+and `code` when they are not empty or zero and `truncated: true` when its output was cut. A command
+failure the run settled (`onError: 'return'`) or absorbed (a step left `failed` in a completed run)
+becomes the same kind of rule when a command result can reproduce it: an exit code outside
+`okExitCodes`, an `exec.json` accepted nonzero exit whose stdout is not JSON (kind `process`), or an
+`exec.json` stdout that did not parse or match its schema (kind `schema`). The rule carries the exit
+`code`, the recorded stderr as `stderr`, `truncated: true` when a plain command's output was cut,
+and either the failure's `parsed` value as `json` or the recorded stdout as `stdout` (complete
 pretty-printed JSON under 2048 characters keeps its bytes). The recorded output of a stream is its
 head followed by its tail, at most 1024 characters each. The replay sends that result through the
 same exit-code and schema checks, so the settled error or thrown `ExecError` has the same message,
-kind, code, signal, heads, tails and `parsed`. Long pretty-printed JSON replays compact (its
-`stdoutHead` and `stdoutTail` differ in whitespace), output rebuilt from `parsed` uses the
+kind, code, signal, `truncated`, heads, tails and `parsed`. Long pretty-printed JSON replays compact
+(its `stdoutHead` and `stdoutTail` differ in whitespace), output rebuilt from `parsed` uses the
 checkpoint's sorted key order (a schema failure's message can list its issues in a different order),
-and a replayed `ExecError` reports `truncated: false` and `durationMs: 0`.
+and a replayed `ExecError` reports `durationMs: 0`.
 
 Every other command failure becomes an [exec error rule](#command-fixtures): a command that could
 not start, a timeout, a signal kill, an `output-limit` failure or a custom runner's own error. It
@@ -149,24 +150,24 @@ observation that completed a wait. Each rule's `step` is the parent's ID, with t
 are never stored. The record does keep the raw stdout and stderr, up to 1 MiB per attempt, even when
 an `exec.json` schema parsed only part of it, so output a command prints, including secrets, can be
 stored in the checkpoint and journal and exported into the fixture file; keep secrets out of command
-output. The rule carries the raw result (`stdout`, plus `stderr` and `code` when not empty or zero),
-so a replay runs the same `okExitCodes` and `exec.json` schema checks and inner failures, thrown,
-caught or returned, replay the same way. A rule gets `call` only when another recorded command of
-the parent meets its filters (the same argv prefix, or any command for a shell rule, with equal
-digests), so two identical `gh pr checks` get calls 1 and 2 and a unique command gets none. No rule
-pins an attempt. A poll exports only its terminal check, so a replay completes on its first check
-(`checks: 1`) under `--dry-run`, suspend mode or `--wait-mode block`; an observer whose terminal
-argv depends on `previous` can fail as unmatched and needs a hand-written rule. Waits that ended by
-deadline or signal, failed waits and asks export no inner rules. A command whose runner gave no
-result (a spawn failure or a timeout) gets an error rule with its kind, message and `started`, but
-not a timeout's signal or partial output. A cancelled one, one of kind `configuration` or `unknown`
-(a configuration error in older records) and a result with a signal, no exit code or truncated
-output get no rule. Recording keeps at most 256 commands and 1 MiB of stdout plus stderr per parent
-attempt, and 16 MiB of that output per run, as a contiguous prefix with the rest counted as
-`omitted`; export warns about each parent it cannot cover and emits rules for the prefix, each with
-`call` when the record is incomplete, so an omitted command matching a retained rule's filters fails
-as unmatched. A parent with any recorded inner command sets `"commands": "fixture"`. Runs recorded
-before schema revision 15 have no inner command records.
+output. The rule carries the raw result (`stdout`, plus `stderr` and `code` when not empty or zero
+and `truncated: true` when it was cut), so a replay runs the same `okExitCodes` and `exec.json`
+schema checks and inner failures, thrown, caught or returned, replay the same way. A rule gets
+`call` only when another recorded command of the parent meets its filters (the same argv prefix, or
+any command for a shell rule, with equal digests), so two identical `gh pr checks` get calls 1 and 2
+and a unique command gets none. No rule pins an attempt. A poll exports only its terminal check, so
+a replay completes on its first check (`checks: 1`) under `--dry-run`, suspend mode or
+`--wait-mode block`; an observer whose terminal argv depends on `previous` can fail as unmatched and
+needs a hand-written rule. Waits that ended by deadline or signal, failed waits and asks export no
+inner rules. A command whose runner gave no result (a spawn failure or a timeout) gets an error rule
+with its kind, message and `started`, but not a timeout's signal or partial output. A cancelled one,
+one of kind `configuration` or `unknown` (a configuration error in older records) and a result with
+a signal or no exit code get no rule. Recording keeps at most 256 commands and 1 MiB of stdout plus
+stderr per parent attempt, and 16 MiB of that output per run, as a contiguous prefix with the rest
+counted as `omitted`; export warns about each parent it cannot cover and emits rules for the prefix,
+each with `call` when the record is incomplete, so an omitted command matching a retained rule's
+filters fails as unmatched. A parent with any recorded inner command sets `"commands": "fixture"`.
+Runs recorded before schema revision 15 have no inner command records.
 
 Completed `ctx.decide` steps export as `decisions` entries keyed by full step ID, with their
 `answers`, the served `model` when one was recorded and the last attempt's known token counts as
@@ -272,19 +273,21 @@ plain `--dry-run`:
 Here the poll `ci` sees `pending` on its first check and `success` on its second.
 
 Exactly one of `json` (serialized as stdout), `stdout` and `error` is required. A result rule takes
-`stderr`, default empty, and `code` (0-255), default 0; the result then goes through the step's
-usual checks: a code outside `okExitCodes` fails like a real exit (kind `process`), and
-`ctx.exec.json` parses and validates the stdout with its schema.
+`stderr`, default empty, `code` (0-255), default 0, and `truncated`, default false, for output that
+was cut; the result then goes through the step's usual checks: a code outside `okExitCodes` fails
+like a real exit (kind `process`), and `ctx.exec.json` parses and validates the stdout with its
+schema. A truncated result completes a plain command with `truncated: true`, and fails
+`ctx.exec.json` and `overflow: 'fail'` with kind `output-limit`.
 
 An error rule (`error`: the message, plus an optional `kind` and `diagnostics` that require `error`;
-the rule's own `stderr` and `code` are refused beside it) simulates a command with no result, such
-as a missing binary or a timeout. It matches like any rule (filters, first match, occurrence and
-call counting) and the command rejects immediately with an `ExecError` of that `kind` (default
-`process`, not the `unknown` of agent rules, because the real runner reports unclassified failures
-as `process`) whose message is the `error` text verbatim, with no `Step <id>: ` prefix. Without
-`diagnostics` the error has a null `code` and `signal`, no output and `truncated: false`, and does
-not say whether the command started. `diagnostics` sets any of `code`, `signal`, `stdout`, `stderr`,
-`truncated`, `started` and, for `ctx.exec.json`, `parsed`, such as
+the rule's own `stderr`, `code` and `truncated` are refused beside it) simulates a command with no
+result, such as a missing binary or a timeout. It matches like any rule (filters, first match,
+occurrence and call counting) and the command rejects immediately with an `ExecError` of that `kind`
+(default `process`, not the `unknown` of agent rules, because the real runner reports unclassified
+failures as `process`) whose message is the `error` text verbatim, with no `Step <id>: ` prefix.
+Without `diagnostics` the error has a null `code` and `signal`, no output and `truncated: false`,
+and does not say whether the command started. `diagnostics` sets any of `code`, `signal`, `stdout`,
+`stderr`, `truncated`, `started` and, for `ctx.exec.json`, `parsed`, such as
 `{ "signal": "SIGTERM", "stdout": "FAIL a.test.ts", "started": true }` for a timeout or
 `{ "started": false }` for a missing binary. The duration is always 0. `retry.on` (`transient`
 covers `timeout`), `onError: 'return'` and `try/catch` then behave as with the real runner, so

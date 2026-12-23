@@ -521,8 +521,9 @@ rule cannot reproduce the failure. Choices:
   which can settle or be retried; the unmatched command is fatal, as the original was.
 - An inner command's error exports its kind, message and `started`, which is all its record holds.
   Kind `unknown` gets no rule, since the record cannot tell a `ConfigurationError` from an ordinary
-  error, and neither does `cancelled`. An inner result with a signal or truncated output still gets
-  none.
+  error, and neither does `cancelled`. An inner result with a signal still gets none, and one with
+  truncated output got none until the
+  [#865 amendment](#amendment-truncated-results-in-exec-rules-865).
 
 ## Amendment: virtual time for the GitHub waits (#673)
 
@@ -571,3 +572,16 @@ and a changed query broke every rule that spelled it. Exec rules gain an optiona
   no new field, and an exported rule still notices a changed command.
 - The commands of a GitHub write have no `op`. One step runs them in order, so `argvPrefix` and
   `call` are enough.
+
+## Amendment: truncated results in exec rules (#865)
+
+A plain command whose output was cut completes with `truncated: true`, but its exported rule could
+not say so. The replay reported `false`, and a body that branches on it took the other path. A
+result rule (`json` or `stdout`) gains an optional `truncated`, default false. Choices:
+
+- Export writes it only when it is true, so rules for complete output stay as they were.
+- It covers a completed plain command, a plain command that failed on its exit code, and an inner
+  command, which now gets a rule.
+- The replay goes through the usual checks, so a truncated result still fails `exec.json` and
+  `overflow: 'fail'` with kind `output-limit`.
+- An `exec.json` exit failure with a truncated capture keeps its error rule from #507.

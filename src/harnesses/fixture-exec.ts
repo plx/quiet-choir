@@ -98,7 +98,7 @@ export class FixtureExecRules {
       signal: null,
       stdout: Object.hasOwn(rule, 'json') ? JSON.stringify(rule.json) : (rule.stdout ?? ''),
       stderr: rule.stderr ?? '',
-      truncated: false,
+      truncated: rule.truncated ?? false,
       durationMs: 0,
     };
   }
