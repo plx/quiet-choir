@@ -46,6 +46,11 @@
 - Give package authors one ignore pattern that keeps Prettier off every package's prompt templates,
   `**/*.quiet-choir/prompts/` (#674). A formatter that rewraps a template changes step identity.
   `docs/packages.md` says where the line goes.
+- Let `workflow rm ID --unreadable` remove a flat run whose `<runId>` path is a file instead of a
+  directory (#555; amends ADR 0060). `rm` called such a run damaged and named `--unreadable`, which
+  then always refused it with `run.locked`. It now takes only the legacy guard, moves the file away
+  first and deletes the flat record. It still refuses while another process holds the guard, and it
+  never follows a link.
 - Add `workflow prune --leftover-launches`, which removes the launch directories of starts that
   failed before their record, logs included (#462; ADR 0069, amends ADRs 0050 and 0055). They had to
   be removed one `workflow rm ID` at a time. The flag counts as a filter and alone removes no run;

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Stats } from 'node:fs';
-import { lstat, readdir, rename, rm, rmdir } from 'node:fs/promises';
+import { lstat, readdir, rename, rm, rmdir, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { pidState } from '../../processes/identity.js';
 import type { ProcessSupervisor } from '../../processes/supervisor.js';
@@ -31,6 +31,7 @@ import {
   ownershipHold,
   removalRefusal,
   removalVerdict,
+  type OwnershipHold,
   type RemovalVerdict,
 } from './removal-decision.js';
 import { RunRefusedError } from './run-errors.js';
@@ -139,9 +140,18 @@ export type RunRemovalOutcome =
       readonly warnings: readonly string[];
     };
 
-/** The deletion steps, in order, that the internal `afterStep` seam observes. @internal */
+/**
+ * The deletion steps, in order, that the internal `afterStep` seam observes. Only the removal of a
+ * run whose `<runId>` is no directory has `displaced`. @internal
+ */
 export type RemovalStep =
-  'siblings' | 'flat' | 'backups' | 'primary-released' | 'renamed' | 'tombstone-deleted';
+  | 'displaced'
+  | 'siblings'
+  | 'flat'
+  | 'backups'
+  | 'primary-released'
+  | 'renamed'
+  | 'tombstone-deleted';
 
 /** Live collaborators kept out of the plain-data request. @internal */
 export interface RemoveRunLive {
@@ -606,7 +616,7 @@ async function removeOwned(
  * is already gone, so running it again finishes a removal that stopped part-way (ADR 0061).
  */
 async function deleteRunFiles(
-  owned: ReleasableOwnedRun,
+  owned: Pick<ReleasableOwnedRun, 'releaseOwner'>,
   stateDir: string,
   runId: string,
   live: RemoveRunLive,
@@ -736,6 +746,45 @@ function inFlightRefusal(
   );
 }
 
+/**
+ * Run `body`, which removes everything of `runId`, under only the legacy guard, and sweep the
+ * guard's strays. Once `body` is done nothing is left to protect, so a guard that cannot be released
+ * is the returned warning rather than an error.
+ */
+async function removeUnderGuard(
+  stateDir: string,
+  runId: string,
+  live: RemoveRunLive,
+  body: () => Promise<void>,
+): Promise<string[]> {
+  const { signal } = live;
+  const guard = `${legacyRunPath(stateDir, runId)}.lock`;
+  const warnings: string[] = [];
+  // Set inside the guarded callback; an object, so the catch below reads the current value.
+  const progress = { removed: false };
+  try {
+    await withRunGuard(
+      stateDir,
+      runId,
+      async () => {
+        await body();
+        progress.removed = true;
+      },
+      {
+        commandLauncher: live.commandLauncher,
+        ...(signal === undefined ? {} : { signal }),
+      },
+    );
+  } catch (error) {
+    if (!progress.removed) throw error;
+    warnings.push(
+      `Removed ${runId} but could not release ${guard}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  await sweepStrays(guard);
+  return warnings;
+}
+
 /** The dry run of a leftover launch directory: what {@link removeLaunchLeftover} would do now. @internal */
 export async function planLeftoverRemoval(
   stateDir: string,
@@ -800,11 +849,7 @@ export async function removeLaunchLeftover(
   if (hold) throw refusalError(runId, stateDir, hold, live.commandLauncher);
   signal?.throwIfAborted();
   await live.beforeLock?.();
-  const guard = `${legacyRunPath(stateDir, runId)}.lock`;
-  const warnings: string[] = [];
-  // Set inside the guarded callback; an object, so the catch below reads the current values.
-  const progress = { committed: false, bodyFailed: false };
-  const removeGuarded = async (): Promise<void> => {
+  const warnings = await removeUnderGuard(stateDir, runId, live, async () => {
     const current = await inspectLaunchLeftover(stateDir, runId, live.launchSettle);
     if (current === null) {
       if (await runRecordPresent(stateDir, runId))
@@ -822,36 +867,10 @@ export async function removeLaunchLeftover(
     const tombstone = join(stateDir, tombstoneName(runId));
     await rename(runDirectory(stateDir, runId), tombstone);
     await syncDirectory(stateDir);
-    progress.committed = true;
     await live.afterStep?.('renamed');
     await rm(tombstone, { recursive: true, force: true });
     await live.afterStep?.('tombstone-deleted');
-  };
-  try {
-    await withRunGuard(
-      stateDir,
-      runId,
-      async () => {
-        try {
-          await removeGuarded();
-        } catch (error) {
-          progress.bodyFailed = true;
-          throw error;
-        }
-      },
-      {
-        commandLauncher: live.commandLauncher,
-        ...(signal === undefined ? {} : { signal }),
-      },
-    );
-  } catch (error) {
-    // Past the rename the directory is gone; a failed guard release then only warns.
-    if (progress.bodyFailed || !progress.committed) throw error;
-    warnings.push(
-      `Removed the leftover launch directory but could not release ${guard}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  await sweepStrays(guard);
+  });
   return {
     runId,
     stateDir,
@@ -989,6 +1008,33 @@ async function refuseInFlightLaunches(
     throw inFlightRefusal(runId, launches ?? [], inFlightUnreadableMessage(runId, launches ?? []));
 }
 
+/**
+ * Whether `<runId>` exists but is no directory, nor a link to one: a stray file beside a flat record,
+ * which makes every read of the run fail with `ENOTDIR`. No primary lock and no launch can exist
+ * below such a path. A dangling link is not judged one, since its target may only be unmounted.
+ */
+async function blocksRunDirectory(stateDir: string, runId: string): Promise<boolean> {
+  try {
+    return !(await stat(runDirectory(stateDir, runId))).isDirectory();
+  } catch (error) {
+    if (isErrno(error, 'ENOENT')) return false;
+    throw error;
+  }
+}
+
+/** The {@link ownershipHold} of a damaged run; only the legacy guard can hold a `blocked` one. */
+async function unreadableHold(
+  stateDir: string,
+  runId: string,
+  blocked: boolean,
+): Promise<OwnershipHold | null> {
+  const ownership = await inspectRunOwnership({ runId, stateDir });
+  if (!blocked) return ownershipHold(ownership);
+  // With a guard present, the observed owner and child records are the guard's.
+  const locks = ownership.locks.filter((lock) => lock.kind === 'guard');
+  return locks.length ? ownershipHold({ ...ownership, locks }) : null;
+}
+
 /** The dry run of an unreadable removal: what {@link removeUnreadable} would meet now. */
 async function planUnreadableRemoval(
   stateDir: string,
@@ -996,7 +1042,8 @@ async function planUnreadableRemoval(
   live: RemoveRunLive,
 ): Promise<RunRemovalResult> {
   const { runId } = options;
-  const hold = ownershipHold(await inspectRunOwnership({ runId, stateDir }));
+  const blocked = await blocksRunDirectory(stateDir, runId);
+  const hold = await unreadableHold(stateDir, runId, blocked);
   const launches = hold ? [] : await inspectRunLaunches(stateDir, runId, live.launchSettle);
   return {
     runId,
@@ -1029,7 +1076,9 @@ async function planUnreadableRemoval(
  * be in flight. It takes the run lock as ordinary rm does (recovering a dead owner's), reads the
  * record again under it, which no writer can change meanwhile (`run.exists` when it is readable
  * now, `run.not_found` when it is gone), judges the launches again and then follows the ordinary
- * guard-held deletion order. No caches or refs are touched, since the ledger cannot be read.
+ * guard-held deletion order. No caches or refs are touched, since the ledger cannot be read. A run
+ * whose `<runId>` is no directory takes {@link removeBlockedFlatRun} instead, since the primary lock
+ * cannot be created there.
  */
 async function removeUnreadable(
   stateDir: string,
@@ -1038,40 +1087,77 @@ async function removeUnreadable(
   tombstones: readonly string[],
 ): Promise<RunRemovalOutcome> {
   const { runId } = options;
-  const hold = ownershipHold(await inspectRunOwnership({ runId, stateDir }));
+  const blocked = await blocksRunDirectory(stateDir, runId);
+  const hold = await unreadableHold(stateDir, runId, blocked);
   if (hold) throw refusalError(runId, stateDir, hold, live.commandLauncher);
   await refuseInFlightLaunches(stateDir, runId, live);
   // Measured before the lock exists, so a real removal reports what its dry run reports.
   const paths = await existingPaths(stateDir, runId);
   const bytes = await runBytes(stateDir, runId);
+  const outcome = (warnings: readonly string[]): RunRemovalOutcome => ({
+    kind: 'removed',
+    result: {
+      runId,
+      stateDir,
+      dryRun: false,
+      force: options.force ?? false,
+      refs: options.refs ?? false,
+      verdict: 'remove',
+      removed: true,
+      launchOnly: false,
+      unreadable: true,
+      interrupted: false,
+      paths,
+      caches: [],
+      refsRemoved: [],
+      keptRefs: [],
+      bytes,
+      tombstones,
+      warnings: [unreadableWarning(runId), ...warnings],
+    },
+  });
   live.signal?.throwIfAborted();
   await live.beforeLock?.();
+  if (blocked) return outcome(await removeBlockedFlatRun(stateDir, runId, live));
   return withOwnedRun(stateDir, runId, live, async (owned) => {
     await confirmDamaged(stateDir, runId);
     await refuseInFlightLaunches(stateDir, runId, live);
     await deleteRunFiles(owned, stateDir, runId, live);
-    return {
-      kind: 'removed',
-      result: {
+    return outcome([]);
+  });
+}
+
+/**
+ * Remove a damaged flat run whose `<runId>` is no directory (ADR 0060), under only the legacy guard,
+ * which every writer takes first. After checking both again it renames that path to a tombstone (a
+ * link itself, never its target) and flushes the container, then deletes the flat run's own files in
+ * the ordinary order. The stray path goes first because, left alone without a record, it could not
+ * be removed by rm; a stop after the rename leaves only the flat record, which the next rm judges.
+ * The signal is honoured up to the rename. Returns the warnings.
+ */
+async function removeBlockedFlatRun(
+  stateDir: string,
+  runId: string,
+  live: RemoveRunLive,
+): Promise<string[]> {
+  return removeUnderGuard(stateDir, runId, live, async () => {
+    if (!(await blocksRunDirectory(stateDir, runId)))
+      throw new RunRefusedError(
+        'run.exists',
         runId,
-        stateDir,
-        dryRun: false,
-        force: options.force ?? false,
-        refs: options.refs ?? false,
-        verdict: 'remove',
-        removed: true,
-        launchOnly: false,
-        unreadable: true,
-        interrupted: false,
-        paths,
-        caches: [],
-        refsRemoved: [],
-        keptRefs: [],
-        bytes,
-        tombstones,
-        warnings: [unreadableWarning(runId)],
-      },
-    };
+        `${runDirectory(stateDir, runId)} changed after rm inspected it; nothing was removed. Rerun rm to judge the run.`,
+        jsonValue({ stateDir }),
+      );
+    await confirmDamaged(stateDir, runId);
+    // The last point where an abort leaves everything in place.
+    live.signal?.throwIfAborted();
+    const tombstone = join(stateDir, tombstoneName(runId));
+    await rename(runDirectory(stateDir, runId), tombstone);
+    await syncDirectory(stateDir);
+    await live.afterStep?.('displaced');
+    const noPrimaryLock = { releaseOwner: () => Promise.resolve() };
+    await deleteRunFiles(noPrimaryLock, stateDir, runId, { ...live, signal: undefined });
+    await rm(tombstone, { recursive: true, force: true });
   });
 }
 

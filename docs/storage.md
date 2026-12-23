@@ -300,7 +300,10 @@ re-reads the record under it (`run.exists` when it is readable now, so rm judges
 time), judges the launches again and deletes in the order above. It touches no worktree caches or
 pinned refs, because the ledger that names them cannot be read: the result has `unreadable: true`
 and a warning that points to `git worktree list` in the repository and `refs/quiet-choir/<runId>/`.
-A readable run is removed as without the flag. `workflow prune` never selects an unreadable run.
+When a file sits where the run directory of a flat record belongs, no lock can exist below it, so rm
+judges and takes only the legacy guard, and moves the file (or a link to one, never its target) out
+of the way before it deletes the flat record. A readable run is removed as without the flag.
+`workflow prune` never selects an unreadable run.
 
 `workflow prune` removes runs in bulk, still only when asked
 ([ADR 0050](decisions/0050-select-runs-for-prune-conservatively.md)). It selects finished runs by

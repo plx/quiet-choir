@@ -362,10 +362,11 @@ record under it and refuses with `run.exists` when it has become readable (`erro
 launches again and deletes in the ordinary order. No worktree cache or ref is removed: the result
 has `unreadable: true` (false for every other removal), `caches`, `refsRemoved` and `keptRefs` empty
 (so `--refs` changes nothing), `paths` and `bytes` measured as usual, and a warning naming
-`git worktree list` and `refs/quiet-choir/<runId>/`. A dry run takes no lock and reports `remove` or
-the `run.locked`, `run.orphans` or `run.active` verdict a removal would meet now. A readable run or
-a leftover launch directory is handled exactly as without the flag. `workflow prune` never selects
-an unreadable run.
+`git worktree list` and `refs/quiet-choir/<runId>/`. When `<runId>` is a file beside a flat
+`<runId>.json`, only the legacy guard can hold the run, so rm judges and takes that one alone and
+removes both paths. A dry run takes no lock and reports `remove` or the `run.locked`, `run.orphans`
+or `run.active` verdict a removal would meet now. A readable run or a leftover launch directory is
+handled exactly as without the flag. `workflow prune` never selects an unreadable run.
 
 An [interrupted removal](storage.md#removing-runs) is what an rm of an unmigrated flat run left when
 it stopped after deleting `<runId>.json` and before renaming `<runId>/` away

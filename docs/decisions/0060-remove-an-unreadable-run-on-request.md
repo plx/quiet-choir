@@ -11,6 +11,16 @@
   accepts that code as damaged content while the record file is present. The "what counts as
   damaged" bullet and the consequence "other commands keep their codes" describe the original
   design.
+- Amended by #555: a flat run whose `<runId>` path is a file (or a link to one) can be removed too.
+  Its record reads as `ENOTDIR`, which counted as damaged, but the primary lock cannot be created
+  below a file, so rm named `--unreadable` and then refused it with `run.locked`. For this shape rm
+  judges and takes only the legacy guard `<runId>.json.lock`, which every writer takes first. Under
+  it rm checks the path and the record again, renames the path to a tombstone (a link itself, never
+  its target) and flushes the container, then deletes the flat files in the ordinary order. The path
+  goes first because without a record rm could not remove it; a stop after the rename leaves only
+  the flat record for the next rm. The signal is honoured up to the rename. "Takes the run lock as
+  ordinary rm does" below still holds for every other shape. A dangling link keeps the ordinary
+  path, since its target may only be unmounted.
 
 ## Context
 
