@@ -862,11 +862,19 @@ describe('StartWorkflowExecutor', () => {
     async () => {
       const { pid, exited } = await legacyGuardWithStubbornChild();
       const controller = new AbortController();
-      setTimeout(() => {
-        controller.abort(new RunInterruptedError('Interrupted by SIGINT.'));
-      }, 50);
+      // Recovery tracks the child between its last abort check and SIGTERM. An interrupt before
+      // that check leaves the child alone, and `exited` would never settle.
+      class InterruptingSupervisor extends ProcessSupervisor {
+        public override track(process: HarnessProcess): () => void {
+          controller.abort(new RunInterruptedError('Interrupted by SIGINT.'));
+          return super.track(process);
+        }
+      }
       const failure = failed(
-        await executor({ signal: controller.signal }).execute(
+        await executor({
+          signal: controller.signal,
+          processSupervisor: new InterruptingSupervisor(),
+        }).execute(
           plan(`${own} ${forever}`, { resume: true, killOrphans: true, killGraceMs: 400 }),
         ),
       );
