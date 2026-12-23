@@ -210,6 +210,10 @@
   After a resume, the rules for steps replayed from a checkpoint are listed too.
   `workflow answer --resume` now prints the warnings of a completed run on stderr, as `execute` and
   `resume` do; before, only its JSON result had them.
+- Add `std.exec.repositoryPrefix` (#775). Captured files and merge conflicts name paths from the
+  repository root, while a run started in a subdirectory works from there. The helper records one
+  `git rev-parse --show-prefix` and maps paths both ways (`toRoot`, `toCwd`). Its `root` is a `cwd`
+  that starts an isolated call at the root of its checkout.
 - Remove a completed isolated call's checkout as soon as its result is saved (#795; amends ADR
   0022), not when the execution ends. A wide fan-out no longer holds every checkout, with its
   installed dependencies, at once. `keep: 'none'` also removes a failed attempt's checkout at once,

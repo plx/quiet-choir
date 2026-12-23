@@ -8,6 +8,8 @@
  * - {@link git} returns complete Git output; {@link head}, {@link status}, {@link assertClean},
  *   {@link diff}, {@link diffStat}, {@link changedFiles}, {@link commits} and {@link log} build on
  *   it for common queries.
+ * - {@link repositoryPrefix} maps paths between the repository root and the directory a command runs
+ *   in, for a run started in a subdirectory.
  * - {@link committedArtifact} publishes a new file through a managed checkout.
  *
  * Each command helper records one `ctx.exec` step under the `id` it is given, so a resume replays
@@ -38,7 +40,7 @@
  */
 import { createHash } from 'node:crypto';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute, relative, resolve, sep, win32 } from 'node:path';
 import {
   z,
   type Command,
@@ -212,6 +214,93 @@ export async function head(
   options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<string> {
   return checkSha(id, (await git(ctx, id, ['rev-parse', 'HEAD'], options)).trim());
+}
+
+/**
+ * Where a directory lies in its repository, as {@link repositoryPrefix} returns it. Two members are
+ * functions, so it is not JSON: give a step's `input` or a result only `prefix` or `root`.
+ */
+export interface RepositoryPrefix {
+  /** The directory from the repository root, with a trailing slash (`pkg/app/`); empty at the root. */
+  readonly prefix: string;
+  /** The repository root from the directory, ready to pass as `cwd`: `../../`, or `.` at the root. */
+  readonly root: string;
+  /**
+   * The repository-relative form of a path that is relative to the directory: under `pkg/app`,
+   * `src/x.ts` is `pkg/app/src/x.ts` and `../y.ts` is `pkg/y.ts`. The root itself is `.`. Throws a
+   * `TypeError` for an empty or absolute path, and for one that leaves the repository.
+   */
+  readonly toRoot: (path: string) => string;
+  /**
+   * The form relative to the directory of a repository-relative path, such as one from
+   * `worktree.files` or a merge conflict, or null when the path is outside the directory. The
+   * directory itself is `.`. Throws as `toRoot` does.
+   */
+  readonly toCwd: (path: string) => string | null;
+}
+
+/** The segments of a relative POSIX path under `from`, resolving `.` and `..` by name. */
+function segments(path: string, from: readonly string[] = []): string[] {
+  if (path === '' || win32.isAbsolute(path))
+    throw new TypeError(
+      `Expected a relative path inside the repository, got ${JSON.stringify(path)}`,
+    );
+  const parts = [...from];
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part !== '..') parts.push(part);
+    else if (parts.pop() === undefined)
+      throw new TypeError(`Path leaves the repository: ${JSON.stringify(path)}`);
+  }
+  return parts;
+}
+
+/**
+ * Where the run's directory lies in its repository, from `git rev-parse --show-prefix` as the
+ * durable command `id`, with functions that map paths between the two. Captured `worktree.files`,
+ * merge conflicts, {@link status} and {@link changedFiles} name paths from the repository root,
+ * while `ctx.cwd`, `ctx.readFile` and an agent's own `cwd` start in the directory where the run
+ * started, so in a run from a subdirectory the two do not match without a mapping.
+ *
+ * ```ts
+ * const at = await std.exec.repositoryPrefix(ctx, 'prefix');
+ * // Start an isolated call at the root of its checkout, not in the run's subdirectory.
+ * const edit = await team.editor.text('edit', { prompt, cwd: at.root, worktree: true });
+ * const local = edit.worktree?.files.map((file) => at.toCwd(file.path)) ?? [];
+ * ```
+ *
+ * The saved output rebuilds the same result on a resume, without Git. `options.cwd` names another
+ * directory, which the result then describes instead of `ctx.cwd`. A `--dry-run` rehearsal
+ * synthesizes empty stdout for a command, which reads as a run at the root: to rehearse one from a
+ * subdirectory, answer `id` with an exec fixture such as `pkg/app/` and a line feed.
+ *
+ * @param ctx - The workflow context.
+ * @param id - The command's step ID.
+ * @param options - `ctx.exec` options, such as `cwd` or `worktree`; failures always throw.
+ * @returns The prefix, the way back to the root, and the two mappings.
+ * @throws Error - From {@link git}, as outside a repository, or when the output is not a prefix.
+ */
+export async function repositoryPrefix(
+  ctx: WorkflowContext,
+  id: string,
+  options?: Omit<ExecOptions, 'onError'>,
+): Promise<RepositoryPrefix> {
+  const output = await git(ctx, id, ['rev-parse', '--show-prefix'], options);
+  // Only the line feed that ends the output goes: a directory name may contain any other character.
+  const prefix = output.endsWith('\n') ? output.slice(0, -1) : output;
+  const base = prefix === '' ? [] : segments(prefix);
+  if (prefix !== base.map((part) => `${part}/`).join(''))
+    throw new Error(`Expected a Git prefix (${id}), got ${JSON.stringify(prefix.slice(0, 200))}`);
+  return {
+    prefix,
+    root: '../'.repeat(base.length) || '.',
+    toRoot: (path) => segments(path, base).join('/') || '.',
+    toCwd(path) {
+      const parts = segments(path);
+      if (base.some((part, index) => part !== parts[index])) return null;
+      return parts.slice(base.length).join('/') || '.';
+    },
+  };
 }
 
 /**

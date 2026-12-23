@@ -503,6 +503,10 @@ Git would read it as an option, so text from data cannot change the command. `gi
 - `head(ctx, id, options?)` records `git rev-parse HEAD` and returns the full commit ID. It throws
   as `git` does (a repository without a commit, for example) or when the output is not a full object
   ID.
+- `repositoryPrefix(ctx, id, options?)` records `git rev-parse --show-prefix` and returns where the
+  run's directory (or `options.cwd`) lies in its repository, for a run started in a subdirectory:
+  `prefix` (`pkg/app/`, or empty at the root), `root` (`../../`, or `.`), `toRoot(path)` and
+  `toCwd(path)`. See [paths in a subdirectory run](worktrees.md#runs-started-in-a-subdirectory).
 - `status(ctx, id, options?)` records
   `git --no-optional-locks status --porcelain=v1 --untracked-files=all` and returns the status lines
   (`XY path`, or `XY orig -> path` for a staged rename), without ignored files; empty when the tree
@@ -546,7 +550,13 @@ every uncommitted change to tracked files, or a range such as `main...HEAD`. Unt
 never included. `status` shows a path with unusual characters quoted as Git quotes it; use
 `changedFiles` for exact paths. `assertClean` records the status, so a resume decides the same way
 even after the tree changes. Under `--dry-run`, a command's stdout is empty, so `head` throws unless
-an exec fixture answers its `id`.
+an exec fixture answers its `id`, and `repositoryPrefix` describes the repository root.
+
+`toRoot` turns a path relative to the directory into a repository-relative one, resolving `.` and
+`..`. `toCwd` does the reverse, and returns null for a path outside the directory. Both compare
+whole path segments, return `.` for the directory itself, and throw a `TypeError` for an empty or
+absolute path or one that leaves the repository. The result holds functions, so it is not JSON: pass
+`prefix` or `root`, not the object, to a step's `input` or a workflow's output.
 
 `committedArtifact` publishes a new file through a managed checkout: it creates the worktree
 `document`, writes `content` to `path` in the local step `write` (identified by the constant

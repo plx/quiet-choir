@@ -124,6 +124,28 @@ sandbox: give the role read-only tools as well. A read-only call is not promised
 own. `'write'` is the default, and only `'read'` enters the step identity. A `ctx.worktree` handle
 takes no `access`.
 
+## Runs started in a subdirectory
+
+An isolated call starts in the directory of its checkout that matches the run's directory, and
+`ctx.cwd`, `ctx.readFile` and `ctx.writeFile` use that directory too. But a receipt's `files`, a
+merge's conflicting `files` and `worktrees.captureExclude` always name paths from the repository
+root. In a run started in `pkg/app`, an agent's new `src/x.ts` is reported as `pkg/app/src/x.ts`.
+`std.exec.repositoryPrefix` maps between the two with one durable Git call:
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx, std and an Editor roster entry declared and granted. -->
+
+```ts
+const at = await std.exec.repositoryPrefix(ctx, 'prefix');
+const edit = await ctx.roster.Editor.text('edit', { prompt: 'Fix it.', worktree: true });
+// Relative to ctx.cwd, or null for a file outside it.
+const local = edit.worktree?.files.map((file) => at.toCwd(file.path));
+// The repository-relative path of one that is relative to ctx.cwd.
+const planned = at.toRoot('src/x.ts');
+```
+
+Pass `cwd: at.root` to start an isolated call at the root of its checkout. At the repository root,
+`at.root` is `.` and both functions return the path unchanged.
+
 ## Shared write, test, fix sequences
 
 `ctx.worktree(id, { base? })` returns a JSON `{ id, path, base }` handle owned by the creating run.
