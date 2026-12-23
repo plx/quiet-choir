@@ -1366,7 +1366,8 @@ it('gives a stale or failed summary a resume next entry and prints it as Next:',
   expect(stale.summary.status).toBe('stale');
   expect(stale.summary.next?.map((entry) => entry.argv)).toEqual([resume('stale')]);
   expect(toRunListRow(stale.summary)).not.toHaveProperty('next');
-  // A failed run's entry needs recorded work to reuse (#284); one that recorded nothing gets none.
+  // A failed run's entry needs recorded work to reuse (#284). One that recorded nothing gets none,
+  // unless its saved cause is a missing grant (#480), which this record does not have.
   await save({ ...record('empty'), status: 'failed', error: 'Body failed.', launch });
   expect((await inspectRun({ stateDir, runId: 'empty' })).summary.next).toEqual([]);
   await save({

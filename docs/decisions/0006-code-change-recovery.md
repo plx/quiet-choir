@@ -563,7 +563,9 @@ The loader's pure `runNextCommands` chooses a failed run's entries from that cau
 | `budget`                                                       | `resume RUN --state-dir DIR FLAG <LIMIT>`                       |
 | `configuration`, `authoring`, `effect`, `cancelled`, or absent | `resume RUN --state-dir DIR`, unchanged                         |
 
-The two grant rows are the original ones; #479, below, changed them to `resume`.
+The first row, the two grant rows and the first sentence of the next paragraph describe the original
+design. #479, below, changed the grant entries to `resume`, and #480, below, gave a grant cause its
+entry on a run that recorded nothing.
 
 The grant entry uses `execute --resume` because `workflow resume` has no `--grant` flag; it resumes
 the stored entrypoint like `resume`, and the grant is saved for later resumes. A call with call-site

@@ -1410,8 +1410,9 @@ export function runGeneration(run: Pick<RunRecord, 'createdAt' | 'generation'>):
 }
 
 /**
- * Whether a run recorded any work: at least one step or settled map. A failed run without any gets
- * no recovery hint and no `next` commands, because there is nothing to reuse. @internal
+ * Whether a run recorded any work: at least one step or settled map. A failed run without any has
+ * nothing to reuse, so it gets a recovery hint and `next` commands only for a missing grant
+ * (`resumableWhenEmpty` in `recovery-hint.ts`). @internal
  */
 export function hasRecordedWork(record: Pick<RunRecord, 'steps' | 'maps'>): boolean {
   return Object.keys(record.steps).length > 0 || Object.keys(record.maps ?? {}).length > 0;
