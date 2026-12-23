@@ -72,11 +72,34 @@ describe('durability lint', () => {
     },
   );
 
-  it('neither crashes on nor falsely flags calls through bound agents', () => {
-    // bind is not an effect, and bound calls with distinct IDs are clean. ID namespaces resolve
-    // only through .claude, .codex and .agent(x) receivers, so the fixture's reused ID through a
-    // bound agent goes unreported: a known coverage gap of #578, not a regression.
-    expect(found('bound-agent')).toEqual([]);
+  it('flags an ID reused through a bound agent, but not bind or distinct IDs', () => {
+    expect(found('bound-agent')).toEqual(['QC005@19']);
+  });
+
+  it('keys the IDs of roster and bound agents by the context they come from', () => {
+    // A roster agent, a decider and a raw client sharing one ID (24-26), a looped ID (28), a step
+    // and an agent under one within prefix (30), a const agent bound again and one from a const
+    // roster (36, 37), an agent from a const view (42), one from an inline within in a loop (44) and
+    // a voided decision (46). One agent under several prefixes, in named-map items, in its view's
+    // own scope and under a per-item prefix is clean; a destructured agent and one passed to a
+    // helper are unknown.
+    expect(found('agent-receivers')).toEqual([
+      'QC005@24',
+      'QC005@25',
+      'QC005@26',
+      'QC005@28',
+      'QC005@30',
+      'QC005@36',
+      'QC005@37',
+      'QC005@42',
+      'QC005@44',
+      'QC001@46',
+    ]);
+    const message = (line: number) =>
+      of('agent-receivers').find((finding) => finding.line === line)?.message;
+    expect(message(25)).toContain("Literal ID 'one' is already used at line 23");
+    expect(message(42)).toContain("Literal ID 'nap' is already used at line 41");
+    expect(message(44)).toContain("Literal ID 'looped' is inside a loop of its ID namespace");
   });
 
   it('flags discarded effect, scope and phase promises, also through then chains', () => {

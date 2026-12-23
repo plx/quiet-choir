@@ -1,7 +1,7 @@
 # 0041: Static durability lint at load time
 
 - Status: accepted; amended by #339 (QC006 retired), #326 (identifier-bound zones and same-file
-  helpers) and #327 (literal prefixes and within receivers)
+  helpers), #327 (literal prefixes and within receivers) and #612 (agent receivers)
 - Issue: #154
 
 ## Context
@@ -60,17 +60,17 @@ check with no errors and before import.
   - QC005: a literal ID (string or no-substitution template) as the first argument of an effect on a
     resolved receiver (the `WorkflowContext` parameter, and since #327 a `const` view from
     `ctx.within(...)` or an inline `.within(...)` call; or `.claude`, `.codex`, `.agent(x)`,
-    `.exec`, `.exec.json` on one), either inside a loop of its ID namespace (`for`, `for-in`,
-    `for-of`, `while`, `do`, an array iteration or `sort`/`toSorted` callback, `Array.from` with a
-    mapper, and until #339 a positional `ctx.map` mapper) or reused in that namespace. Since #327 a
-    literal `ctx.scope` or `ctx.within` prefix created inside a loop is also reported, at the
-    prefix, when a literal-ID effect runs under it (see the amendment below). The workflow function,
-    a named-map mapper, a non-literal prefix and a child workflow each start a namespace; literal
-    `ctx.scope` and `ctx.within` prefixes extend it to a path. Different branches of one
-    `if`/`else`, `?:` or `switch` (when the earlier clause ends in `break`, `continue`, `return` or
-    `throw`), and an `if` branch ending in `return` or `throw` versus code after that `if` in the
-    same function, are exclusive and not reuse; since #330 a `return` inside a nested function does
-    not count. Every occurrence after the first is reported.
+    `.exec`, `.exec.json` on one, and since #612 any agent of one), either inside a loop of its ID
+    namespace (`for`, `for-in`, `for-of`, `while`, `do`, an array iteration or `sort`/`toSorted`
+    callback, `Array.from` with a mapper, and until #339 a positional `ctx.map` mapper) or reused in
+    that namespace. Since #327 a literal `ctx.scope` or `ctx.within` prefix created inside a loop is
+    also reported, at the prefix, when a literal-ID effect runs under it (see the amendment below).
+    The workflow function, a named-map mapper, a non-literal prefix and a child workflow each start
+    a namespace; literal `ctx.scope` and `ctx.within` prefixes extend it to a path. Different
+    branches of one `if`/`else`, `?:` or `switch` (when the earlier clause ends in `break`,
+    `continue`, `return` or `throw`), and an `if` branch ending in `return` or `throw` versus code
+    after that `if` in the same function, are exclusive and not reuse; since #330 a `return` inside
+    a nested function does not count. Every occurrence after the first is reported.
   - QC006: a call resolving to a `@deprecated` `WorkflowContext.map` overload, detected through the
     JSDoc tag, so the rule disappears when #158 removes the positional overloads. Retired by #339;
     see the amendment below.
@@ -218,3 +218,25 @@ own `WorkflowContext` parameter stay unknown and silent. A non-literal prefix is
 its siblings, even when it is loop-invariant. #330 fixed the early-return exclusivity: a `return` or
 `throw` counts only within one function, so sibling literal scopes whose first callback returns
 early now report their shared inner ID.
+
+## Amendment: agent receivers (#612)
+
+Workflows now call agents mostly through a roster (`ctx.roster.Name`) or an agent returned by
+`bind`, but QC005 resolved only `.claude`, `.codex` and `.agent(x)`. An ID reused through the other
+two passed the lint and failed at run time. A roster decider's `decide` was not an effect to the
+lint at all.
+
+- **Effects.** `RosterDecider.decide` is an effect, like `ctx.decide`, so QC001, QC003 and QC004
+  cover it too.
+- **Namespace.** An agent uses the namespace of its context, because the runtime gives a bound or
+  roster call its step ID prefix where it is called, exactly as it does for `ctx.claude`. The agents
+  of a context `X` are `X.claude`, `X.codex`, `X.agent(name)`, `X.roster.Name`, and `A.bind(...)` on
+  any of them. One ID used on `ctx.claude` and on `ctx.roster.Reviewer` is therefore a reuse, and
+  one bound agent used in two scopes is not.
+- **Variables.** A `const` initialized directly from an agent or from `X.roster` is resolved too. If
+  `X` is a context parameter or a view, each call uses the namespace `X` has at that call. If `X` is
+  an inline `Y.within('a')`, the agent keeps the path that `within` call opened, under the same
+  conditions as a `const` view.
+
+Limits: agents and rosters in `let` or `var`, destructured (`const { Reviewer } = ctx.roster`),
+stored in an object or array, received as a parameter or passed to a helper stay unknown and silent.

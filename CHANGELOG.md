@@ -215,6 +215,12 @@
   `noteSchema` (TS7006, TS2322) when an observer poll with the same note type came earlier in the
   workflow, and TypeScript 7.0 rejected every one. The inline form always worked. Only the order of
   the members of `CommandPollSource` changes.
+- Report literal step IDs reused through roster and bound agents (#612, ADR 0041). QC005 now covers
+  `ctx.roster.Name`, agents from `bind` and a `const` that holds one. An agent uses the ID namespace
+  of its context, so an ID shared by `ctx.claude` and `ctx.roster.Name` is a reuse. A decision
+  through a roster decider now counts as a durable effect, so QC001 reports one that is not awaited.
+  `workflow validate` can therefore fail on a workflow that passed before, whose run fails at the
+  second use of the ID.
 - Keep the package text of a human `workflow list-defs` row in the fourth column (#646). A package
   workflow without its own description now has an empty description column; before, the package text
   moved into it.
