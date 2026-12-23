@@ -190,4 +190,9 @@ export class FixtureProcessRunner implements ProcessRunner {
       return Promise.reject(this.#rules.unmatched(request, invocation));
     return this.#fallback.run(request, invocation);
   }
+
+  /** Indices of rules that have matched no command so far. */
+  public stale(): number[] {
+    return this.#rules.stale();
+  }
 }

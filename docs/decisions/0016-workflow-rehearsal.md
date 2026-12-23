@@ -354,8 +354,9 @@ The report also lists agent rules that matched no call as `staleCallFixtures`, w
 `staleExecFixtures` does for exec rules. Entries are `{ harness, index }` with the index in the
 rule's own file (`harness` is the name of a `--harness NAME=fixture:FILE` file, or null for the
 global file), not the combined index that `calls[].fixtureIndex` uses, because a combined index
-means nothing to the author of named files. Tracking is rehearsal-only, and rules for steps replayed
-from a checkpoint are always stale.
+means nothing to the author of named files. Rules for steps replayed from a checkpoint are always
+stale. Tracking was rehearsal-only until the
+[#508 amendment](#amendment-unused-rules-of-a-real-run-508).
 
 ## Amendment: a call selector for inner commands (#318)
 
@@ -533,3 +534,18 @@ the wall clock. Choices:
   that the waits store in their notes.
 - It is set only when the offset is not zero, so no live check carries it.
 - An author's own observer still sees real time from `Date.now()`.
+
+## Amendment: unused rules of a real run (#508)
+
+A run under `--harness fixture` without `--dry-run` ignored rules that matched nothing. An unused
+exec rule then let the real command run. `FixtureHarness` and `FixtureExecRules` now count the rules
+they use, a dry run reads the same counts, and a real run returns them as warnings. Choices:
+
+- The warnings are part of the invocation's result, like a failed lock release. They are not saved,
+  because a later resume uses other rules.
+- Only a run that completes in this invocation reports them. A failed or suspended run has not
+  reached all its rules yet.
+- Counts stay per process. After a resume, the rules that an earlier process used are reported as
+  unused, and the warning says so.
+- There is one warning per kind of rule, naming at most ten rules, because a compact result shows a
+  limited number of warnings.

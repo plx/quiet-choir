@@ -37,12 +37,14 @@ import {
   harnessConfigDigest,
   inheritHarnessSelection,
   launchPolicyOf,
+  namedFixtureHarnesses,
   selectedAdapters,
 } from './harness-selection.js';
 import { checkWorktreeKeep, checkWorktreeRoot } from '../runtime/worktree-policy.js';
 import { FixtureHarness } from '../../harnesses/fixture.js';
 import { FixtureProcessRunner } from '../../harnesses/fixture-exec.js';
 import { RehearsalHarness, rehearsalState } from './rehearsal.js';
+import { staleFixtureWarnings } from './stale-fixtures.js';
 import { divergenceRefusal } from './code-change-preflight.js';
 import {
   acceptedReplayDivergence,
@@ -347,7 +349,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
     let previewState: Awaited<ReturnType<typeof rehearsalState>> | undefined;
     let harness = this.#options.harness;
     // Answers ctx.exec from fixture exec rules under a non-dry-run fixture harness.
-    let execRunner: ProcessRunner | undefined;
+    let execRunner: FixtureProcessRunner | undefined;
     // Answers ctx.decide in place of every provider transport under a fixture or dry-run harness.
     let decisionHarness: FixtureHarness | undefined;
     let stage: CliErrorCode = 'load.typecheck';
@@ -1125,7 +1127,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         });
         events.open();
       }
-      const adapters = plan.dryRun ? {} : selectedAdapters(selection, harness);
+      const namedFixtures = namedFixtureHarnesses(selection);
+      const adapters = plan.dryRun ? {} : selectedAdapters(selection, harness, namedFixtures);
       const declaredNames = new Set<string>(['claude', 'codex']);
       const declaredDecisions = new Set<string>();
       const pendingDeclarations = [definition as unknown as WorkflowDeclaration];
@@ -1286,6 +1289,17 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       // The real accepted resume refuses this divergence although the body caught it.
       const caught = recordedDivergence?.();
       if (caught) throw caught;
+      // Only a completed run shows which rules were never needed. A run that was already completed
+      // executed nothing, and a dry run has its own report. Like a lock-release warning, these belong
+      // to this invocation and are not saved.
+      const staleFixtures =
+        rehearsal === undefined && run.status === 'completed' && saved?.status !== 'completed'
+          ? staleFixtureWarnings({
+              global: decisionHarness,
+              named: namedFixtures,
+              exec: execRunner,
+            })
+          : [];
       return {
         kind: 'workflow.run.result',
         ok: true,
@@ -1296,7 +1310,9 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
                 resumeCommand: null,
                 pending: run.pending.map((question) => ({ ...question, answerCommand: null })),
               }
-            : run,
+            : staleFixtures.length > 0
+              ? { ...run, warnings: [...(run.warnings ?? []), ...staleFixtures] }
+              : run,
         ...(rehearsal === undefined ? {} : { rehearsal: rehearsal.report(run) }),
       };
     } catch (thrown: unknown) {

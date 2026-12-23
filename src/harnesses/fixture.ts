@@ -329,11 +329,17 @@ export class FixtureHarness implements Harness {
   /** Recorded provenance; changing to native execution requires explicit authorization. */
   public readonly kind: string = 'fixture';
   private readonly fixtures: HarnessFixtures;
+  /** Indices of the agent rules and step IDs of the decision entries that matched so far. */
+  private readonly usedCalls = new Set<number>();
+  private readonly usedDecisions = new Set<string>();
   /** Copy and validate fixture rules so later caller mutation cannot change routing. */
   public constructor(fixtures: HarnessFixtures) {
     this.fixtures = parseHarnessFixtures(fixtures);
   }
-  /** Find the first rule for a named attempt; exposed for rehearsal output-source diagnostics. */
+  /**
+   * Find the first rule for a named attempt and count it as used; exposed for rehearsal
+   * output-source diagnostics.
+   */
   protected match(
     request: HarnessRequest,
   ): { readonly fixture: FixtureCall; readonly index: number } | undefined {
@@ -344,14 +350,35 @@ export class FixtureHarness implements Harness {
         (entry.attempt === undefined || entry.attempt === request.call.attempt),
     );
     const fixture = this.fixtures.calls[index];
-    return fixture === undefined ? undefined : { fixture, index };
+    if (fixture === undefined) return undefined;
+    this.usedCalls.add(index);
+    return { fixture, index };
   }
-  /** The decision entry for exactly this step ID, or undefined. */
+  /** The decision entry for exactly this step ID, counted as used, or undefined. */
   protected matchDecision(stepId: string): FixtureDecision | undefined {
     const { decisions } = this.fixtures;
-    return decisions !== undefined && Object.hasOwn(decisions, stepId)
-      ? decisions[stepId]
-      : undefined;
+    if (decisions === undefined || !Object.hasOwn(decisions, stepId)) return undefined;
+    this.usedDecisions.add(stepId);
+    return decisions[stepId];
+  }
+  /**
+   * Agent rules that have matched no call so far, with their indices. The state is per process, so
+   * a rule for a step replayed from a checkpoint is always here.
+   *
+   * @internal
+   */
+  public staleCalls(): { readonly fixture: FixtureCall; readonly index: number }[] {
+    return this.fixtures.calls
+      .map((fixture, index) => ({ fixture, index }))
+      .filter(({ index }) => !this.usedCalls.has(index));
+  }
+  /**
+   * Step IDs of the decision entries that have answered no attempt so far.
+   *
+   * @internal
+   */
+  public staleDecisions(): string[] {
+    return Object.keys(this.fixtures.decisions ?? {}).filter((key) => !this.usedDecisions.has(key));
   }
   /**
    * Answer one `ctx.decide` attempt for the runtime's decision fixture hook: the step's own entry,

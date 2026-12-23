@@ -187,6 +187,11 @@
   identities of `pr.view`, `waitChecks` and `waitReview` changed, so a run that has a completed
   `pr.view`, or a `waitChecks` or `waitReview` in any state, open or completed, refuses to resume:
   start a new run. `waitPr` is unaffected.
+- Warn about unused fixture rules after a real run (#508; amends ADR 0016). A run under
+  `--harness fixture` or `--harness NAME=fixture:FILE` that completes now names the agent rules,
+  exec rules and decision entries that matched nothing, in the result's `warnings` and on stderr.
+  Before, only `--dry-run` did, so a mistyped exec rule went unnoticed while the real command ran.
+  After a resume, the rules for steps replayed from a checkpoint are listed too.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

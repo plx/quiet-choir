@@ -73,6 +73,16 @@ fixture run records its fixture files by absolute path and digest, so `resume`, 
 and `tick` without `--harness` continue it with the same files (see
 [launch policy](cli-contract.md#launch-policy)).
 
+A run under `--harness fixture` or `--harness NAME=fixture:FILE` that completes warns about rules it
+never used, so a typo in a step ID does not go unnoticed. There is one warning for exec rules, one
+for decision entries and one for agent rules. Each names the rules by their index in their own file
+(`codex:1` is rule 1 of the `codex` file), and agent rules also with their step, harness and
+attempt; past ten rules it only counts the rest. The warnings are in the result's `warnings`, and
+`execute` and `resume` print them on stderr. They are not saved in the run record, and `tick` does
+not report them. Usage is counted per process, so after a resume the rules for steps replayed from a
+checkpoint are listed too. A run that fails or suspends, and a resume of an already completed run,
+warn about no rule. A dry run lists unused rules in its [report](#synthesis-and-report).
+
 Export successful agent outputs, command results and decisions from a completed run without
 importing its workflow or acquiring its lock:
 

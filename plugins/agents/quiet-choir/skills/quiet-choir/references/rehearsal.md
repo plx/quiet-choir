@@ -74,6 +74,11 @@ Fixture execution writes ordinary durable records. Use `--dry-run --harness fixt
 for temporary state, immediate sleeps, and synthesis of unmatched calls regardless of the file's
 `unmatched` setting. Fixture overrides can direct branches and supply data that synthesis cannot.
 
+A run under `--harness fixture` that completes warns, on stderr and in the result's `warnings`,
+about exec rules, decision entries and agent rules it never used, by their index in their own file.
+Usage is counted per process, so after a resume the rules for steps replayed from a checkpoint are
+listed too. A failed or suspended run warns about none. A dry run lists them in its report.
+
 Export successful agent outputs, command results and decisions from a completed run without
 importing its workflow or acquiring its lock:
 

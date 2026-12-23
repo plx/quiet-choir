@@ -32,6 +32,7 @@ import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { fixturesFromRun } from '../src/workflow/loader/fixtures.js';
 import { readHarnessSelection } from '../src/workflow/loader/harness-selection.js';
 import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
+import { staleFixtureWarnings } from '../src/workflow/loader/stale-fixtures.js';
 import { digest, jsonValue } from '../src/workflow/runtime/json.js';
 import type { RunRecord } from '../src/workflow/runtime/store.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
@@ -2650,5 +2651,139 @@ export default defineWorkflow({
     expect(result.run.output).toEqual({ outcome: 'merged', rounds: 2 });
     expect(result.run.harness?.kind).toBe('fixture');
     expect(result.run.steps['merge']?.output).toMatchObject({ code: 0, stdout: 'merged\n' });
+  });
+});
+
+// Each executor case type-checks a workflow module that imports the engine source, like the suite
+// above, and has its timeout. measured: alone on a 4-core machine at a load of 24, 39.7 s for the
+// first case, which compiles without a warm cache, and 9.2-12.9 s for the others.
+describe('unused fixture rules of a real run (#508)', { timeout: 50_000 }, () => {
+  const workflowSource =
+    () => `import { defineWorkflow, z } from ${JSON.stringify(join(repository, 'src/index.js'))};
+export default defineWorkflow({
+  name: 'unused-rules', version: '1', input: z.enum(['finish', 'fail', 'pause']), output: z.string(),
+  async run(ctx, input) {
+    const one = await ctx.claude.text('one', { prompt: 'a' });
+    if (input === 'fail') throw new Error('stopped early');
+    if (input === 'pause') await ctx.sleep('pause', 60_000);
+    const two = await ctx.codex.text('two', { prompt: 'b' });
+    const three = await ctx.exec('three', ['qc-test-missing-binary']);
+    return one.output + two.output + three.stdout;
+  },
+});
+`;
+  /** Every rule is used, by a run that completes in one process. */
+  const used: HarnessFixtures = {
+    version: 1,
+    calls: [{ step: 'one', text: '1' }],
+    exec: [{ step: 'three', stdout: '3' }],
+  };
+  const usedByCodex: HarnessFixtures = { version: 1, calls: [{ step: 'two', text: '2' }] };
+  /** Logs of the executor, so a test sees that a warning is returned and not printed twice. */
+  let logged: string[];
+  beforeEach(async () => {
+    logged = [];
+    await writeFile(join(root, 'package.json'), '{"type":"module"}');
+    await symlink(join(repository, 'node_modules'), join(root, 'node_modules'));
+    await writeFile(join(root, 'workflow.ts'), workflowSource());
+  });
+  async function execute(
+    input: string,
+    global: HarnessFixtures,
+    codex: HarnessFixtures = usedByCodex,
+    extra: { readonly resume?: boolean; readonly dryRun?: boolean } = {},
+  ) {
+    await writeFile(join(root, 'global.json'), JSON.stringify(global));
+    await writeFile(join(root, 'codex.json'), JSON.stringify(codex));
+    const analysis = analyzeTypecheckEntrypoint(join(root, 'workflow.ts'), root);
+    if (!analysis.ok) throw new Error('invalid workflow fixture');
+    return new WorkflowExecutor({
+      typecheckCache,
+      logger: new ThresholdLogger('warn', (line) => logged.push(line)),
+      ...(extra.resume ? { clock: { now: () => Date.now() + 120_000, sleep: vi.fn() } } : {}),
+    }).execute({
+      kind: 'workflow.execute',
+      typecheck: analysis.plan,
+      runId: 'run',
+      stateDir,
+      cwd: root,
+      resume: false,
+      waitMode: 'suspend',
+      ...(extra.resume ? {} : { input }),
+      harness: await readHarnessSelection(
+        ['fixture:global.json', 'codex=fixture:codex.json'],
+        undefined,
+        root,
+      ),
+      ...extra,
+    });
+  }
+  function runOf(result: Awaited<ReturnType<typeof execute>>) {
+    if (result.kind !== 'workflow.run.result') throw new Error(JSON.stringify(result));
+    return result.run;
+  }
+  const unusedRules = {
+    ...used,
+    calls: [{ step: 'one', harness: 'codex', attempt: 2, text: 'typo' }, ...used.calls],
+    exec: [...(used.exec ?? []), { step: 'three', argvPrefix: ['other'], stdout: '' }],
+    decisions: { 'typo/route': { error: 'busy' } },
+  } as const satisfies HarnessFixtures;
+
+  it('warns about each kind of unused rule by index, and names the filters of agent rules (AC1, AC2)', async () => {
+    const run = runOf(
+      await execute('finish', unusedRules, {
+        version: 1,
+        calls: [...usedByCodex.calls, { step: 'tow', text: 'typo' }],
+      }),
+    );
+    expect(run).toMatchObject({ status: 'completed', output: '123' });
+    expect(run.warnings).toEqual([
+      'Exec fixture rules 1 matched no command; check their step, argvPrefix, digests, occurrence and call. Rules for steps replayed from a checkpoint are always stale.',
+      'Decision fixture entries typo/route answered no decision; check their step IDs, which must be exact and fully qualified. Entries for steps replayed from a checkpoint are always stale.',
+      'Agent fixture rules codex:1 (step tow), 0 (step one, harness codex, attempt 2) matched no call; check their step, harness and attempt. Rules for steps replayed from a checkpoint are always stale.',
+    ]);
+    expect(logged).toEqual([]);
+    // The warnings belong to the invocation: the record does not keep them, and a resume of the
+    // completed run, which executes nothing, does not repeat them.
+    expect(JSON.stringify(await readRun({ runId: 'run', stateDir }))).not.toContain('matched no');
+    const again = runOf(await execute('finish', unusedRules, usedByCodex, { resume: true }));
+    expect(again.status).toBe('completed');
+    expect(again.warnings).toBeUndefined();
+  });
+
+  it('names at most ten rules of a kind, and warns about none when there are none', () => {
+    const global = new FixtureHarness({
+      version: 1,
+      calls: Array.from({ length: 12 }, (_, index) => ({ step: `s${String(index)}`, text: '' })),
+    });
+    expect(staleFixtureWarnings({ global, named: new Map() })).toEqual([
+      expect.stringContaining('8 (step s8), 9 (step s9), and 2 more matched no call;'),
+    ]);
+    expect(staleFixtureWarnings({ named: new Map() })).toEqual([]);
+  });
+
+  it('reports nothing when every rule is used, and nothing for a failed run or a dry run (AC3)', async () => {
+    expect(runOf(await execute('finish', used)).warnings).toBeUndefined();
+    await rm(stateDir, { recursive: true, force: true });
+    const failed = await execute('fail', unusedRules);
+    expect(failed).toMatchObject({ ok: false, code: 'workflow.failed' });
+    expect(JSON.stringify(failed)).not.toContain('matched no');
+    // A dry run keeps its own report, beside the run instead of in it.
+    const dry = await execute('finish', unusedRules, usedByCodex, { dryRun: true });
+    expect(runOf(dry).warnings).toBeUndefined();
+    expect(dry).toMatchObject({
+      rehearsal: { staleExecFixtures: [1], staleCallFixtures: [{ harness: null, index: 0 }] },
+    });
+  });
+
+  it('says nothing at a suspension, and counts only the last process of a resumed run', async () => {
+    const suspended = runOf(await execute('pause', used));
+    expect(suspended.status).toBe('suspended');
+    expect(suspended.warnings).toBeUndefined();
+    const run = runOf(await execute('pause', used, usedByCodex, { resume: true }));
+    expect(run.status).toBe('completed');
+    expect(run.warnings).toEqual([
+      'Agent fixture rules 0 (step one) matched no call; check their step, harness and attempt. Rules for steps replayed from a checkpoint are always stale.',
+    ]);
   });
 });
