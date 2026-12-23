@@ -280,8 +280,7 @@ export async function polls(ctx: WorkflowContext, ready: boolean): Promise<void>
     // @ts-expect-error Without noteSchema the previous note is any JSON value.
     done: (_output, previous: Seen['previous']) => ({ done: false, note: previous.note }),
   });
-  // ctx.wait poll sources with zero-parameter conditional callbacks, written inline: under
-  // TypeScript 7 a spread command source loses its contextual type in ctx.wait.
+  // ctx.wait poll sources with zero-parameter conditional callbacks, written inline.
   const waited = await ctx.wait('waited', {
     timeoutMs: 60_000,
     poll: {
@@ -302,6 +301,46 @@ export async function polls(ctx: WorkflowContext, ready: boolean): Promise<void>
       done: () => (ready ? { done: true, value: 'red' } : { done: false }),
     },
   });
+  // The same built by spreading. These need `observe?: never` as the first member of
+  // CommandPollSource (src/workflow/runtime/wait-model.ts). Otherwise TypeScript 7.0 rejects every
+  // spread command source, and TypeScript 6 the noted one, because an observer poll with the same
+  // note type comes earlier in this file.
+  const spreadDone: Color = await ctx.wait('spread-done', {
+    poll: {
+      ...poll,
+      ...command,
+      done: () => (ready ? { done: true, value: 'red' } : { done: false }),
+    },
+  });
+  const spreadParameters: Color = await ctx.wait('spread-parameters', {
+    poll: {
+      ...poll,
+      ...command,
+      done: (output, previous) => {
+        const checks: number = previous.checks;
+        return output !== null && checks > 0 ? { done: true, value: 'green' } : { done: false };
+      },
+    },
+  });
+  const spreadNoted: Color = await ctx.wait('spread-noted', {
+    poll: {
+      ...noted,
+      ...command,
+      done: (_output, previous) => {
+        const seen: boolean | undefined = previous.note?.seen;
+        return seen ? { done: true, value: 'red' } : { done: false, note: { seen: true } };
+      },
+    },
+  });
+  const spreadObserved: Color = await ctx.wait('spread-observed', {
+    poll: {
+      ...noted,
+      observe: async () => (ready ? { done: true, value: 'red' } : { done: false }),
+    },
+  });
+  const seen = { ...noted, ...command };
+  // @ts-expect-error The note must match noteSchema.
+  await ctx.wait('seen', { poll: { ...seen, done: () => ({ done: false, note: { seen: 1 } }) } });
   const waitedColor: Color = waited;
   const waitedDoneColor: Color = waitedDone;
   keep(
@@ -324,6 +363,10 @@ export async function polls(ctx: WorkflowContext, ready: boolean): Promise<void>
     weakValues,
     waitedColor,
     waitedDoneColor,
+    spreadDone,
+    spreadParameters,
+    spreadNoted,
+    spreadObserved,
   );
 }
 

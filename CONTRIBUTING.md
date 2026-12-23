@@ -88,6 +88,11 @@ primitive supersedes a workaround, update its recipe and traps in the same PR.
   `no-restricted-imports` and a pure module's guard under
   `@typescript-eslint/no-restricted-imports`. `test/import-boundaries.test.ts` names every guard
   that another entry replaces, and every guard whose file has moved.
+- `npm run typecheck` checks the test tree, negative type tests included, with TypeScript 7 only. An
+  assertion about types that workflow authors see must also hold under the packaged TypeScript 6,
+  which `workflow validate` uses, so put it in `test/fixtures/schema-first-types.ts`: both compilers
+  check that file. Write a rejected call on one line below its `@ts-expect-error`, because the
+  compilers can report the same error at different places.
 - Add or update an architecture decision record under `docs/decisions/` when a choice has durable,
   cross-cutting consequences.
 - The import closure of `src/workflow/runtime/model.ts` (the authoring model, including
@@ -293,12 +298,17 @@ removed or changed file that affects the global scope in its old or new version 
 with a `declare global` block, or a UMD `export as namespace`), and the
 `assumeChangesOnlyAffectDirectDependencies` option. The replay-loader, registry, registry-cli,
 typecheck, tick, durability-lint-loader, launch-policy, loader, rehearsal, github-waits, cancel,
-scriptable-errors and exec-fixtures suites do this, as does `test/github-fake.ts` for the GitHub
-suites' rehearsals; typecheck keeps schema-only inference as an uncached full-engine check. Locally
-(macOS, Node 26.10, worst of three `npm run test:coverage` runs on a shared machine) the symlink
-case fell from 31.5 s to 8.7 s, doctor from 24.2 s to 6.4 s, the slowest registry invalidation case
-from 13.1 s to 3.6 s, and the whole run from 247-270 s to 163-164 s; schema-only inference stayed at
-about 6 s. The CLI passes no cache.
+scriptable-errors, exec-fixtures, window-budget, schema-revision-cli, events, prompts-cli,
+workflow-package-cli, decide-then-act and node-free-model suites do this, as does
+`test/github-fake.ts` for the GitHub suites' rehearsals; typecheck keeps schema-only inference as an
+uncached full-engine check. The CLI passes no cache, so cases that run the real command classes
+compile from scratch on every command: those of workflow-package-cli and prompts-cli, and the type
+checks of cli.test.ts, whose one-line files do not import the engine. A suite needs no cache when it
+compiles once, as github.test.ts does, or when its plans never type-check a workflow: inspect,
+watch, events, pending, list, prune, rm, unlock and clean. Locally (macOS, Node 26.10, worst of
+three `npm run test:coverage` runs on a shared machine) the symlink case fell from 31.5 s to 8.7 s,
+doctor from 24.2 s to 6.4 s, the slowest registry invalidation case from 13.1 s to 3.6 s, and the
+whole run from 247-270 s to 163-164 s; schema-only inference stayed at about 6 s.
 
 Timeout rule: a test or suite timeout above Vitest's 5 s default needs an adjacent comment of the
 form `// measured: 1.2 s alone, 4.1 s in the full coverage run (dominated by tsImport compile)`.
@@ -308,6 +318,14 @@ default with at least 3x headroom, and otherwise set the value to about 3x the l
 and at least 2x the slowest CI leg. A timeout that flakes on a CI leg gets a new measured value and
 comment, not the old number. Subprocess, `tsImport`, typecheck and Git suites usually keep a raised
 value because compiles and process startup, not fsync, dominate them.
+
+A child process that hangs on purpose, such as a fake harness CLI that waits to be stopped, runs
+`cappedHang` from `test/setup/hang.ts` and exits by itself after ten minutes. One that polls for
+something only the test provides, such as a gate file, runs `lifetimeCap`, and a shell command that
+leads a process group starts with `groupCap`. quiet-choir starts commands, harness CLIs and the
+runners of `workflow start` in process groups of their own, so they survive a test worker or a CLI
+smoke that is killed before its cleanup runs (#692). Code that waits inside a Vitest worker needs no
+cap: when the main Vitest process dies, Vitest 5's watchdog kills the workers.
 
 ## Per-test state directories
 

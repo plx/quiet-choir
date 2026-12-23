@@ -25,6 +25,10 @@ function names(value: unknown): string[] {
  * Codex item types that are tool calls (live 0.157.1 evidence in #109). The `mcp_tool_call` and
  * `web_search` shapes are pinned by the captures in `test/fixtures/harness-tools/` (codex-cli
  * 0.160.0, also reproduced on 0.157.1), which `npm run test:contract -- --tools` re-checks.
+ *
+ * `tool_search` is left out on purpose. Codex 0.160 looks up a deferred MCP tool with it, which only
+ * discovers the tool; the call itself is the `mcp_tool_call` that follows. The JSONL stream of
+ * 0.160.0 shows no such item, and the contract run fails if one appears.
  */
 const codexToolItems = new Set(['command_execution', 'file_change', 'mcp_tool_call', 'web_search']);
 /** Bound for deduplication sets; a protocol that exceeds it can only overcount, never warn. */

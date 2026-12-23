@@ -16,6 +16,7 @@ import {
 } from '../src/harnesses/protocol.js';
 import type { HarnessRequestInput } from '../src/workflow/runtime/model.js';
 import { HarnessStream } from '../src/harnesses/stream.js';
+import { cappedHang } from './setup/hang.js';
 
 // Existing success/malformed-shape checks exercise the classified parser result.
 function response(outcome: ProtocolOutcome) {
@@ -419,7 +420,7 @@ describe('headless CLI adapter', () => {
 
   it('enforces the combined stdout and stderr byte limit', async () => {
     const { binary } = await fixture(
-      "process.stdout.write('x'.repeat(40)); process.stderr.write('x'.repeat(40)); setInterval(() => {}, 1000)",
+      `process.stdout.write('x'.repeat(40)); process.stderr.write('x'.repeat(40)); ${cappedHang}`,
     );
     await expect(
       new CliHarness({ claudeBinary: binary, maxStreamBytes: 64 }).invoke(
@@ -430,9 +431,7 @@ describe('headless CLI adapter', () => {
   });
 
   it('kills a process that ignores SIGTERM after its deadline', async () => {
-    const { binary } = await fixture(
-      "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)",
-    );
+    const { binary } = await fixture(`process.on('SIGTERM', () => {}); ${cappedHang}`);
     await expect(
       new CliHarness({ claudeBinary: binary, killGraceMs: 20 }).invoke(
         { ...request('claude'), options: { prompt: 'hi', timeoutMs: 150 } },
@@ -444,8 +443,8 @@ describe('headless CLI adapter', () => {
   it('cancels a running process and removes its descendants', async () => {
     const { binary, directory } =
       await fixture(`const fs = require('node:fs'); const { spawn } = require('node:child_process');
-      const descendant = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' });
-      fs.writeFileSync('child-pid', String(descendant.pid)); setInterval(() => {}, 1000);`);
+      const descendant = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); ${cappedHang}"], { stdio: 'ignore' });
+      fs.writeFileSync('child-pid', String(descendant.pid)); ${cappedHang}`);
     const controller = new AbortController();
     const invocation = new CliHarness({ claudeBinary: binary, killGraceMs: 20 }).invoke(
       request('claude', directory),
@@ -594,6 +593,14 @@ describe('HarnessStream tool-use count', () => {
         item('reasoning', 'item.completed', 'i6'),
       ]),
     ).toBe(5);
+  });
+
+  it('counts the MCP call that a Codex tool_search found, not the search', async () => {
+    const pair = (type: string, id: string) =>
+      ['item.started', 'item.completed'].map((event) => ({ type: event, item: { id, type } }));
+    const search = pair('tool_search', 'i1');
+    expect(await count('codex', [...search, ...pair('mcp_tool_call', 'i2')])).toBe(1);
+    expect(await count('codex', search)).toBe(0);
   });
 });
 

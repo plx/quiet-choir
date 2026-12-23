@@ -32,6 +32,7 @@ import { formatAgentEventDetail } from '../src/workflow/loader/executor.js';
 import { maxRateLimitWindows } from '../src/workflow/runtime/rate-limit.js';
 import { recordEventLines } from '../src/workflow/loader/event-follow.js';
 import { EventLineMemory, formatEventLine, type EventLine } from '../src/workflow/loader/events.js';
+import { cappedHang } from './setup/hang.js';
 
 let directory: string;
 beforeEach(async () => {
@@ -339,8 +340,8 @@ it.each(['claude', 'codex'] as const)(
   async (provider) => {
     const agent = await binary(
       provider === 'claude'
-        ? `const id = process.argv[process.argv.indexOf('--session-id') + 1]; console.log(JSON.stringify({type:'system',subtype:'init',session_id:id,model:'observed-model',claude_code_version:'1.2.3'})); setInterval(() => {}, 1000);`
-        : `console.log(JSON.stringify({type:'thread.started',thread_id:'early-codex'})); setInterval(() => {}, 1000);`,
+        ? `const id = process.argv[process.argv.indexOf('--session-id') + 1]; console.log(JSON.stringify({type:'system',subtype:'init',session_id:id,model:'observed-model',claude_code_version:'1.2.3'})); ${cappedHang}`
+        : `console.log(JSON.stringify({type:'thread.started',thread_id:'early-codex'})); ${cappedHang}`,
     );
     const controller = new AbortController();
     const events: WorkflowEvent[] = [];
@@ -760,7 +761,7 @@ it.each([{ maxRetainedBytes: 64 }, { maxStreamBytes: 64 }] satisfies PolicyOverr
   'enforces a live adapter cap from invocation policy: %j',
   async (policy) => {
     const agent = await binary(
-      `console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'x'.repeat(1024)}})); setInterval(() => {}, 1000);`,
+      `console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'x'.repeat(1024)}})); ${cappedHang}`,
     );
     await expect(
       new CliHarness({ codexBinary: agent, killGraceMs: 20 }).invoke(
@@ -1088,7 +1089,6 @@ it('keeps the discovered Codex CLI version when the stream reports none', async 
 });
 
 describe('idle deadline', () => {
-  const hang = 'setInterval(() => {}, 1000);';
   const stalled = (
     retry?: { maxAttempts: number; delayMs: number; on: ('timeout' | 'idle-timeout')[] },
     idle = 200,
@@ -1103,7 +1103,7 @@ describe('idle deadline', () => {
     });
 
   it('ends a silent Claude CLI with kind idle-timeout and a resume hint, and reaps it', async () => {
-    const agent = await protocolBinary([claudeInit], hang);
+    const agent = await protocolBinary([claudeInit], cappedHang);
     const harness = new CliHarness({ claudeBinary: agent, killGraceMs: 20 });
     await expect(runWorkflow(stalled(), { ...setup(), harness })).rejects.toThrow(
       'produced no output for 200ms (idleTimeoutMs)',
@@ -1121,7 +1121,7 @@ describe('idle deadline', () => {
     [['idle-timeout'] as const, 2],
     [['timeout'] as const, 1],
   ])('lets retry.on %j target idle-timeout', async (on, attempts) => {
-    const agent = await protocolBinary([claudeInit], hang);
+    const agent = await protocolBinary([claudeInit], cappedHang);
     const harness = new CliHarness({ claudeBinary: agent, killGraceMs: 20 });
     await expect(
       runWorkflow(stalled({ maxAttempts: 2, delayMs: 0, on: [...on] }), { ...setup(), harness }),

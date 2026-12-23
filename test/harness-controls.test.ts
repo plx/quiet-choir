@@ -30,6 +30,7 @@ import {
   withProjectInstructions,
 } from '../src/workflow/runtime/record.js';
 import { parse } from 'smol-toml';
+import { cappedHang } from './setup/hang.js';
 let directory: string;
 const signal = new AbortController().signal;
 const reply = {
@@ -256,7 +257,7 @@ it.each(['failure', 'timeout', 'abort'] as const)(
   'removes all prepared files on %s',
   async (mode) => {
     const path = await binary(
-      `const fs=require('node:fs');const a=process.argv.slice(2);fs.writeFileSync('temp-path',a[a.indexOf('--system-prompt-file')+1]);${mode === 'failure' ? 'process.exit(1);' : 'setInterval(()=>{},1000);'}`,
+      `const fs=require('node:fs');const a=process.argv.slice(2);fs.writeFileSync('temp-path',a[a.indexOf('--system-prompt-file')+1]);${mode === 'failure' ? 'process.exit(1);' : cappedHang}`,
     );
     const controller = new AbortController();
     const invocation = new CliHarness({ claudeBinary: path }).invoke(

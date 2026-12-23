@@ -30,6 +30,7 @@ import {
   type WriteFileResult,
 } from '../src/index.js';
 import { errorKind } from '../src/workflow/runtime/step-error.js';
+import { cappedHang } from './setup/hang.js';
 
 let stateDir: string;
 const options = () => ({ stateDir, runId: 'outcomes', input: null });
@@ -920,7 +921,7 @@ it('replaces a timer race with a durable timeout outcome even when the agent wou
   const binary = join(stateDir, 'agent');
   await writeFile(
     binary,
-    `#!${process.execPath}\nif (process.argv.includes("--version")) { console.log("0.157.1"); process.exit(0); }\nsetInterval(() => {}, 1000);\n`,
+    `#!${process.execPath}\nif (process.argv.includes("--version")) { console.log("0.157.1"); process.exit(0); }\n${cappedHang}\n`,
   );
   await chmod(binary, 0o700);
   const harness = new CliHarness({ claudeBinary: binary, killGraceMs: 10 });

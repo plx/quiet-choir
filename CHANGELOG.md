@@ -183,6 +183,23 @@
   implement work in repositories that are not npm projects. execute-epic-ticket passes it to its
   merge-down child. Without it, the roster calls, their fingerprints and the rendered prompts are
   unchanged.
+- Stop reporting complete command output as truncated when quiet-choir itself stalls (#414). The
+  two-second limit on draining a finished command's pipes could expire before Node.js had read
+  output and an end of file that had already arrived, for example during a synchronous compile. A
+  worktree Git call then failed with `Git output exceeded its capture limit.`, and `ctx.exec.json`
+  with `output-limit`, although nothing was missing. Pending output is now read before the limit is
+  judged. If something really holds Git's pipes open, the message is now
+  `Git <command> output is incomplete: its pipes were closed before they ended.`
+- Count a process group that holds only zombies as gone at once on macOS too (#400). macOS refuses
+  even a zero signal to such a group, so quiet-choir could not confirm that the group had exited
+  until Node.js reaped its leader, and it sent one more signal or reported the state as `unknown`. A
+  group that refuses the signal and still has a live member stays `unknown`, and `--kill-orphans`
+  never signals it.
+- Keep the types of `done` in a `ctx.wait` command poll source built by spreading, such as
+  `poll: { ...source, ...command, done: … }` (#525). `workflow validate` could reject one that has a
+  `noteSchema` (TS7006, TS2322) when an observer poll with the same note type came earlier in the
+  workflow, and TypeScript 7.0 rejected every one. The inline form always worked. Only the order of
+  the members of `CommandPollSource` changes.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at

@@ -217,6 +217,11 @@ export interface CommandPollSource<T, O = unknown, N extends JsonInput = JsonVal
   PollSource<T, N>,
   'observe' | 'command'
 > {
+  // Declared first on purpose. Declared later, a `ctx.wait` source built by spreading can be taken
+  // for an observer poll, and `done` loses its contextual type. The spread cases in
+  // test/fixtures/schema-first-types.ts guard the order (#525).
+  /** Only an observer {@link PollSource} has `observe`. */
+  readonly observe?: never;
   /**
    * The command for each check, an argv or `{ shell }`. With the canonical working directory and
    * the environment overlay, stdin digest and accepted exit codes from `commandOptions`, it is part
@@ -259,8 +264,6 @@ export interface CommandPollSource<T, O = unknown, N extends JsonInput = JsonVal
       previous: PollContext<N>['previous'],
     ) => PollResult<T, N> | Promise<PollResult<T, N>>
   >;
-  /** Only an observer {@link PollSource} has `observe`. */
-  readonly observe?: never;
 }
 
 /**

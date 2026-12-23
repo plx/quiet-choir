@@ -18,6 +18,7 @@ import {
 } from '../src/workflow/runtime/lock.js';
 import { OrphanProcessesError } from '../src/workflow/runtime/process-registry.js';
 import { lockRun } from '../src/workflow/runtime/store.js';
+import { cappedHang } from './setup/hang.js';
 
 // Each hook runs once, just before the first matching call, which then proceeds for real.
 type Operation = 'open' | 'readFile' | 'rename';
@@ -244,7 +245,7 @@ describe.skipIf(process.platform === 'win32')('run lock orphan release', () => {
   async function withOrphan(
     test: (lock: Awaited<ReturnType<typeof lockRun>>, primary: string) => Promise<void>,
   ): Promise<void> {
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    const child = spawn(process.execPath, ['-e', cappedHang], {
       detached: true,
       stdio: 'ignore',
     });

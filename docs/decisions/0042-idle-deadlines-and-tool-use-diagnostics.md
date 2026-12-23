@@ -10,6 +10,9 @@
 - Amended by #624: the warning names the call's role,
   `no-tool-use: Role <name> expects tool use, …`, because roster entries replaced profiles (ADR
   0063).
+- Amended by #540: a Codex `tool_search` item is not counted. It only finds a deferred MCP tool, and
+  the `mcp_tool_call` that follows is the call. `mcp_tool_call` and `web_search` now have captured
+  fixtures, from codex-cli 0.160.0, in `test/fixtures/harness-tools/`.
 
 ## Context
 

@@ -10,6 +10,7 @@ import { tsImport } from 'tsx/esm/api';
 import { CliHarness, defineWorkflow, readRun, runWorkflow, stepId, z } from '../dist/index.js';
 import { packages, repository, sourceExample } from '../scripts/check-skills.mjs';
 import { fences } from '../scripts/skill-markdown.mjs';
+import { groupCap } from './setup/hang.ts';
 
 const root = await mkdtemp(join(tmpdir(), 'qc-skill-recipes-'));
 function command(binary, args, options = {}) {
@@ -46,7 +47,8 @@ async function claudeRecipe(skillRoot, directory, target, state, env) {
   assert.equal(last.status, 'completed', launched);
   assert.deepEqual(last.output, { message: 'Hello from a durable local step.' });
   const events = join(state, 'review-42.events.jsonl');
-  const monitor = spawn('sh', ['-c', await example(skillRoot, 'SKILL.md', 'claude-monitor')], {
+  const fence = await example(skillRoot, 'SKILL.md', 'claude-monitor');
+  const monitor = spawn('sh', ['-c', groupCap + fence], {
     cwd: directory,
     env,
     detached: true,
@@ -87,7 +89,7 @@ async function claudeRecipe(skillRoot, directory, target, state, env) {
 }
 /** Spawn a shell fence in the background, collecting its stdout, as Monitor would run it. */
 function background(code, options) {
-  const child = spawn('sh', ['-c', code], {
+  const child = spawn('sh', ['-c', groupCap + code], {
     ...options,
     detached: true,
     stdio: ['ignore', 'pipe', 'inherit'],

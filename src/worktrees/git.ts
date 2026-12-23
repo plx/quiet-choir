@@ -191,8 +191,13 @@ export class WorktreeGit {
         invocation,
       ),
     );
+    // `capture: 'error'` rejects output over the limit, so this output is only missing its end.
     if (result.truncated)
-      throw new ExecError('Git output exceeded its capture limit.', 'output-limit', result);
+      throw new ExecError(
+        `Git ${args[0] ?? 'command'} output is incomplete: its pipes were closed before they ended.`,
+        'output-limit',
+        result,
+      );
     if (
       result.code === null ||
       result.signal !== null ||

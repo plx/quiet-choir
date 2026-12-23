@@ -9,6 +9,7 @@ import { runProcess, type ProcessRequest } from '../src/harnesses/process.js';
 import { groupState, processIdentity, signalProcess } from '../src/processes/identity.js';
 import { CliHarness, ProcessSupervisor, RunInterruptedError } from '../src/index.js';
 import { executionSignals, terminalError, writeAllSync } from '../src/cli/signals.js';
+import { cappedHang } from './setup/hang.js';
 
 let directory: string;
 const leftovers = new Map<number, string | null>();
@@ -116,6 +117,71 @@ describe.skipIf(process.platform === 'win32')('bounded POSIX process ownership',
     expect(groupState({ pid, pgid: pid })).toBe('alive');
   });
 
+  /** Block the event loop, as a starved worker or a synchronous compile does, until `pid` has exited. */
+  function stall(minimumMs: number, pid: number): void {
+    const end = performance.now() + minimumMs;
+    while (performance.now() < end || !(processIdentity(pid)?.zombie ?? true))
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  }
+
+  it('does not call output truncated when a stalled event loop left its end unread past the drain', async () => {
+    const path = join(directory, 'escaped');
+    const drainMs = 1000;
+    const result = await runProcess(
+      request(
+        `
+      const child = require('node:child_process').spawn('/bin/sleep', ['0.3'], { detached: true, stdio: ['ignore', 1, 2] });
+      require('node:fs').writeFileSync(process.argv[1], String(child.pid));
+      child.unref(); console.log('whole'); process.exit(0);
+    `,
+        {
+          drainMs,
+          trackProcess: async (leader) => {
+            // Once Node has reaped the leader it has reported 'exit', which starts the drain.
+            while (processIdentity(leader.pid)) await delay(5);
+            stall(drainMs, Number(await readFile(path, 'utf8')));
+            return { release: () => Promise.resolve() };
+          },
+        },
+        path,
+      ),
+    );
+    expect(result).toMatchObject({ code: 0, stdout: 'whole\n', truncated: false, warnings: [] });
+  });
+
+  it('does not call output truncated when a stalled event loop hides the end of a killed leader', async () => {
+    const path = join(directory, 'ready');
+    const backstopMs = 200;
+    const controller = new AbortController();
+    const kill = process.kill.bind(process);
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal === 'SIGKILL') setImmediate(stall, backstopMs, -pid);
+      return kill(pid, signal);
+    });
+    const error = await runProcess(
+      request(
+        `process.on('SIGTERM', () => {}); process.stdout.write('whole'); require('node:fs').writeFileSync(process.argv[1], ''); ${cappedHang}`,
+        {
+          timeoutMs: 30_000,
+          killGraceMs: 100,
+          backstopMs,
+          signal: controller.signal,
+          trackProcess: async () => {
+            await waitForFile(path);
+            controller.abort();
+            return { release: () => Promise.resolve() };
+          },
+        },
+        path,
+      ),
+    ).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({
+      code: 'ABORT_ERR',
+      processResult: { signal: 'SIGKILL', stdout: 'whole', truncated: false },
+      processWarnings: ['Process cleanup escalated to SIGKILL.'],
+    });
+  });
+
   it('keeps draining a reaped successful leader past a short grace and backstop', async () => {
     const path = join(directory, 'escaped');
     const started = performance.now();
@@ -145,7 +211,7 @@ describe.skipIf(process.platform === 'win32')('bounded POSIX process ownership',
         `
       const child = require('node:child_process').spawn('/bin/sleep', ['30'], { detached: true, stdio: ['ignore', 1, 2] });
       require('node:fs').writeFileSync(process.argv[1], String(child.pid)); child.unref();
-      process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);
+      process.on('SIGTERM', () => {}); ${cappedHang}
     `,
         { timeoutMs: 700, killGraceMs: 120, backstopMs: 180, drainMs: 9000 },
         path,
@@ -196,7 +262,7 @@ describe.skipIf(process.platform === 'win32')('bounded POSIX process ownership',
     await expect(
       runProcess(
         request(
-          `process.stdin.on('data', () => require('node:fs').writeFileSync(process.argv[1], 'unsafe')); setInterval(() => {}, 1000);`,
+          `process.stdin.on('data', () => require('node:fs').writeFileSync(process.argv[1], 'unsafe')); ${cappedHang}`,
           {
             input: 'task',
             trackProcess: (child) => {
@@ -229,7 +295,7 @@ describe.skipIf(process.platform === 'win32')('bounded POSIX process ownership',
       process.execPath,
       [
         '-e',
-        `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], 'ready'); setInterval(() => {}, 1000);`,
+        `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], 'ready'); ${cappedHang}`,
         path,
       ],
       { detached: true, stdio: 'ignore' },

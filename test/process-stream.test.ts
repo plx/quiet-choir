@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runProcess, type ProcessRequest } from '../src/processes/run.js';
+import { cappedHang } from './setup/hang.js';
 
 let directory: string;
 beforeEach(async () => {
@@ -62,7 +63,7 @@ process.stdin.resume();process.stdin.on('end',async()=>{
 
 it('terminates a producer when the total stream cap is exceeded', async () => {
   const config = await request(
-    `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write('x'.repeat(65536));setInterval(()=>{},1000);});`,
+    `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write('x'.repeat(65536));${cappedHang}});`,
   );
   await expect(
     runProcess({
@@ -77,7 +78,7 @@ it('terminates a producer when the total stream cap is exceeded', async () => {
 
 it('preserves a failed asynchronous consumer and reaps its producer', async () => {
   const config = await request(
-    `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write('session\\n');setInterval(()=>{},1000);});`,
+    `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write('session\\n');${cappedHang}});`,
   );
   const failure = new Error('Durable session callback failed');
   await expect(
@@ -98,7 +99,7 @@ it('preserves a failed asynchronous consumer and reaps its producer', async () =
 
 it('delivers the first event while a producer is still running, before cancellation', async () => {
   const config = await request(
-    `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write('session\\n');setInterval(()=>{},1000);});`,
+    `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write('session\\n');${cappedHang}});`,
   );
   const controller = new AbortController();
   let first = '';
@@ -150,7 +151,7 @@ const quietStream = { maxBytes: 1024 * 1024, stdout: () => undefined, stderr: ()
 
 it('ends a silent child at idleTimeoutMs, well before its wall deadline', async () => {
   const config = await request(
-    `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write('init\\n');setInterval(()=>{},1000);});`,
+    `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write('init\\n');${cappedHang}});`,
   );
   const started = performance.now();
   await expect(
@@ -217,7 +218,7 @@ setTimeout(()=>{
 
 it('still arms the idle deadline when the child closes stdin without reading the prompt', async () => {
   // Closing fd 0 makes the pending write fail with EPIPE, so stdin never emits 'finish'.
-  const config = await request(`require('node:fs').closeSync(0);setInterval(()=>{},1000);`);
+  const config = await request(`require('node:fs').closeSync(0);${cappedHang}`);
   await expect(
     runProcess({
       ...config,

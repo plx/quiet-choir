@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { lifetimeCap } from './setup/hang.ts';
 
 const project = fileURLToPath(new URL('..', import.meta.url));
 const runtime = JSON.stringify(join(project, 'dist/index.js'));
@@ -74,6 +75,7 @@ writeFileSync(
   `import { defineWorkflow, z } from ${runtime};
 import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
+${lifetimeCap}
 const hold = (file: string) => async () => {
   while (!existsSync(file)) await delay(25);
   return null;

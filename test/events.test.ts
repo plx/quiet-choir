@@ -22,6 +22,7 @@ import { recordEventLines } from '../src/workflow/loader/event-follow.js';
 import type { AttemptRecord, RunRecord } from '../src/workflow/runtime/record.js';
 import { eventLogEntry, WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
+import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
 import type { AgentUsage } from '../src/workflow/runtime/model.js';
 
 // Fail the sink's file writes on demand; every other fs call stays real.
@@ -1137,8 +1138,9 @@ export default defineWorkflow({ name: 'events', version: '1', input: z.null(), o
     };
   }
 
-  // measured: 1.7 s alone, 26.2 s in a full coverage run on a loaded machine (twice 20 s+; two
-  // executions dominated by full TypeScript type checks and tsImport compiles)
+  // measured, before both runs shared a program cache: 1.7 s alone, 26.2 s in a full coverage run on
+  // a loaded machine (twice 20 s+), 8.2-10.5 s on five Node 26 coverage CI shards (Dec 2026)
+  // (TypeScript type checks and tsImport compiles)
   it(
     'writes to the injected stdout writer and to an appended file',
     { timeout: 80_000 },
@@ -1147,6 +1149,8 @@ export default defineWorkflow({ name: 'events', version: '1', input: z.null(), o
       const lines: string[] = [];
       const executor = new WorkflowExecutor({
         logger: { log: () => undefined },
+        // Both runs check the same workflow.
+        typecheckCache: new TypecheckProgramCache(),
         eventsStdout: (line) => lines.push(line),
       });
       expect(await executor.execute({ ...plan, runId: 'stdout', events: '-' })).toMatchObject({

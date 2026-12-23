@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { cappedHang, lifetimeCap } from './setup/hang.ts';
 
 if (process.platform === 'win32') {
   console.log('SKIP detached workflow start (POSIX sessions) on Windows');
@@ -84,6 +85,7 @@ const gated = workflowFile(
   `import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defineWorkflow, z } from ${dist};
+${lifetimeCap}
 export default defineWorkflow({ name: 'gated', version: '1', input: z.object({}), output: z.string(),
   async run(ctx) {
     return ctx.step('gate', { input: null, schema: z.string(), run: async () => {
@@ -110,6 +112,7 @@ const held = workflowFile(
   `import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defineWorkflow, z } from ${dist};
+${lifetimeCap}
 export default defineWorkflow({ name: 'held', version: '1', input: z.object({ gate: z.string() }),
   output: z.string(),
   async run(ctx, input) {
@@ -122,7 +125,7 @@ export default defineWorkflow({ name: 'held', version: '1', input: z.object({ ga
 const hanging = workflowFile(
   'hanging.workflow.mts',
   `import { defineWorkflow, z } from ${dist};
-await new Promise(() => { setInterval(() => {}, 1000); });
+await new Promise(() => { ${cappedHang} });
 export default defineWorkflow({ name: 'hanging', version: '1', input: z.object({}), output: z.number(),
   async run() { return 1; } });`,
 );

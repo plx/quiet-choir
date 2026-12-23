@@ -23,6 +23,7 @@ import {
   type HarnessConformanceCase,
   type HarnessInvocation,
 } from '../src/harness-kit.js';
+import { cappedHang } from './setup/hang.js';
 
 type Builtin = 'claude' | 'codex';
 type ConformanceOptions = Parameters<typeof assertHarnessConformance>[0];
@@ -129,7 +130,7 @@ function builtinFixture(
       for await (const _ of process.stdin) mark();
       mark();
       writeFileSync(${JSON.stringify(probe.environment)}, JSON.stringify(Object.keys(process.env)));
-      ${hang ? 'setInterval(() => {}, 1000);' : `process.stdout.write(${JSON.stringify(stdout)}); process.exitCode = ${String(exitCode)};`}
+      ${hang ? cappedHang : `process.stdout.write(${JSON.stringify(stdout)}); process.exitCode = ${String(exitCode)};`}
     `,
     );
     const call = {

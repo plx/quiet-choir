@@ -17,8 +17,9 @@ import {
   type HarnessProcess,
   type ProcessRunner,
 } from '../src/index.js';
-import { groupMembersExited, processIdentity } from '../src/processes/identity.js';
+import { groupMembersExited, groupState, processIdentity } from '../src/processes/identity.js';
 import { runProcess, type ProcessRequest } from '../src/processes/run.js';
+import { cappedHang } from './setup/hang.js';
 
 /**
  * When enabled, every spawned child's stdin fails each write with ENOTCONN, as macOS reports for a
@@ -263,7 +264,7 @@ describe.skipIf(process.platform === 'win32')('cleanup of a group that already e
     expect(exited.pid).toBeDefined();
     expect(groupMembersExited({ pid: exited.pid ?? 0, pgid: exited.pid ?? 0 })).toBe(true);
 
-    const live = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {
+    const live = spawn(process.execPath, ['-e', cappedHang], {
       detached: true,
       stdio: 'ignore',
     });
@@ -274,6 +275,83 @@ describe.skipIf(process.platform === 'win32')('cleanup of a group that already e
     } finally {
       live.kill('SIGKILL');
     }
+  });
+
+  /**
+   * Kill the group and wait, synchronously, until its leader is a zombie: the event loop cannot reap
+   * it before the caller returns, which is the window macOS reports as EPERM.
+   */
+  function leaveZombie(pgid: number): void {
+    process.kill(-pgid, 'SIGKILL');
+    while (processIdentity(pgid) && !processIdentity(pgid)?.zombie) {
+      /* spin until the leader has exited */
+    }
+  }
+
+  /** Refuse the zero signal to an existing group with EPERM, and record every other group signal. */
+  function refuseGroupProbe(before: (pgid: number) => void = () => undefined): {
+    sent: (string | number | undefined)[];
+  } {
+    const original = process.kill.bind(process);
+    const sent: (string | number | undefined)[] = [];
+    let probed = false;
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid >= 0) return original(pid, signal);
+      if (signal !== 0) {
+        sent.push(signal);
+        return original(pid, signal);
+      }
+      if (!probed) before(-pid);
+      probed = true;
+      original(pid, 0);
+      throw Object.assign(new Error('kill EPERM'), { code: 'EPERM', syscall: 'kill' });
+    });
+    return { sent };
+  }
+
+  it('groupState calls a group that refuses its probe dead only when every member is a zombie', async () => {
+    const child = spawn(process.execPath, ['-e', cappedHang], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    await once(child, 'spawn');
+    const pid = child.pid ?? 0;
+    const group = { pid, pgid: pid };
+    const platform = process.platform;
+    try {
+      refuseGroupProbe();
+      // A live member it may not signal: 'alive' would let --kill-orphans try.
+      expect(groupState(group)).toBe('unknown');
+      expect(groupState({ pid, pgid: null })).toBe('alive');
+      leaveZombie(pid);
+      expect(groupState(group)).toBe('dead');
+      expect(groupState({ pid, pgid: null })).toBe('dead');
+      // Members cannot be listed on this platform.
+      Object.defineProperty(process, 'platform', { value: 'freebsd' });
+      expect(groupState(group)).toBe('unknown');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      child.kill('SIGKILL');
+    }
+    await once(child, 'exit');
+    expect(groupState(group)).toBe('dead');
+  });
+
+  it('counts a group of zombies that refuses its probe as reaped before Node reaps the leader', async () => {
+    const release = vi.fn(() => Promise.resolve());
+    // The deadline's first look at the group finds a zombie leader.
+    const { sent } = refuseGroupProbe(leaveZombie);
+    const error = await runProcess(
+      request(cappedHang, {
+        timeoutMs: 300,
+        trackProcess: () => Promise.resolve({ release }),
+      }),
+    ).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: 'ETIMEDOUT' });
+    expect(error).not.toHaveProperty('processWarnings');
+    // Only the test's own SIGKILL: runProcess signalled nothing after that look.
+    expect(sent).toEqual(['SIGKILL']);
+    expect(release).toHaveBeenCalledOnce();
   });
 
   /** Fail the next group signal with EPERM, as macOS does for a group of unreaped zombies. */
@@ -292,16 +370,9 @@ describe.skipIf(process.platform === 'win32')('cleanup of a group that already e
   }
 
   it('does not warn when signalling a group whose members have all exited fails with EPERM', async () => {
-    const spy = failGroupSignal((pgid) => {
-      // Kill the group and wait, synchronously, until its leader is a zombie: the event loop cannot
-      // reap it before this signal attempt returns, which is the window macOS reports as EPERM.
-      process.kill(-pgid, 'SIGKILL');
-      while (processIdentity(pgid) && !processIdentity(pgid)?.zombie) {
-        /* spin until the leader has exited */
-      }
-    });
+    const spy = failGroupSignal(leaveZombie);
     const error = await runProcess(
-      request('setInterval(()=>{},1000)', {
+      request(cappedHang, {
         timeoutMs: 300,
         trackProcess: () => Promise.resolve(lease),
       }),
@@ -315,7 +386,7 @@ describe.skipIf(process.platform === 'win32')('cleanup of a group that already e
   it('still warns when the EPERM group has a live member', async () => {
     const spy = failGroupSignal(() => undefined);
     const error = await runProcess(
-      request('setInterval(()=>{},1000)', {
+      request(cappedHang, {
         timeoutMs: 300,
         trackProcess: () => Promise.resolve(lease),
       }),

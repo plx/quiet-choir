@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import childProcess from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -1501,15 +1502,17 @@ it('selects a shipped fake CLI envelope by prompt pattern and logs its original 
 // One case type-checks a workflow module that imports the engine source. measured: 1.4 s alone; the
 // sibling exec-fixtures executor suite budgets 50 s for the same loader compile on CI's slowest leg.
 // Node 24 coverage CI shards, six runs (Oct 2026, #715): 16.8-24.8 s for the slowest case.
-describe('dry-run worktree synthesis through the executor', { timeout: 50_000 }, () => {
+describe('rehearsed worktrees through the executor', { timeout: 50_000 }, () => {
   /**
-   * A temporary repository with a one-command, one-worktree-call workflow, executed as a dry run
-   * under the given harness selection. A spy ProcessRunner records every argv that reaches the
-   * executor's injected (real) runner and delegates to it.
+   * A temporary repository with a workflow of the given body, executed under the given harness
+   * selection. A spy ProcessRunner records every argv that reaches the executor's injected (real)
+   * runner and delegates to it.
    */
-  async function dryRun(
+  async function execute(
+    body: string,
     selection: (root: string) => Promise<HarnessSelection> | HarnessSelection,
-    fixtureFile?: object,
+    fixtureFile: object | undefined,
+    options: { dryRun: true } | { worktrees: { root: string } },
   ) {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'choir-rehearsal-worktrees-')));
     roots.push(root);
@@ -1532,10 +1535,7 @@ describe('dry-run worktree synthesis through the executor', { timeout: 50_000 },
 export default defineWorkflow({
   name: 'dry-worktrees', version: '1', input: z.null(), output: z.string(),
   async run(ctx) {
-    await ctx.exec('probe', ['qc-never-spawned', 'status']);
-    const edit = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-    if (!edit.worktree) throw new Error('missing change');
-    return (await ctx.merge('integrate', [edit.worktree])).commit;
+${body}
   },
 });
 `,
@@ -1567,11 +1567,33 @@ export default defineWorkflow({
       input: null,
       resume: false,
       harness: await selection(root),
-      dryRun: true,
+      ...options,
     });
-    if (result.kind !== 'workflow.run.result' || !result.rehearsal)
-      throw new Error(JSON.stringify(result));
-    return { result, rehearsal: result.rehearsal, commands, head, git, root };
+    if (result.kind !== 'workflow.run.result') throw new Error(JSON.stringify(result));
+    const worktrees = () =>
+      git('worktree', 'list', '--porcelain')
+        .split('\n')
+        .filter((line) => line.startsWith('worktree '));
+    return { result, commands, head, git, root, worktrees };
+  }
+
+  /** Dry-run a one-command, one-worktree-call workflow. */
+  async function dryRun(
+    selection: (root: string) => Promise<HarnessSelection> | HarnessSelection,
+    fixtureFile?: object,
+  ) {
+    const executed = await execute(
+      `await ctx.exec('probe', ['qc-never-spawned', 'status']);
+    const edit = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
+    if (!edit.worktree) throw new Error('missing change');
+    return (await ctx.merge('integrate', [edit.worktree])).commit;`,
+      selection,
+      fixtureFile,
+      { dryRun: true },
+    );
+    const { rehearsal } = executed.result;
+    if (!rehearsal) throw new Error(JSON.stringify(executed.result));
+    return { ...executed, rehearsal };
   }
 
   /**
@@ -1599,7 +1621,7 @@ export default defineWorkflow({
   }
 
   it('sends ctx.exec to the synthesizing runner and only read-only Git to the injected runner', async () => {
-    const { result, rehearsal, commands, head, git, root } = await dryRun(() => ({
+    const { result, rehearsal, commands, head, git, root, worktrees } = await dryRun(() => ({
       kind: 'cli',
       config: {},
     }));
@@ -1635,17 +1657,13 @@ export default defineWorkflow({
     expect(git('for-each-ref', '--format=%(refname)')).toBe(
       'refs/heads/' + git('branch', '--show-current'),
     );
-    expect(
-      git('worktree', 'list', '--porcelain')
-        .split('\n')
-        .filter((line) => line.startsWith('worktree ')),
-    ).toHaveLength(1);
+    expect(worktrees()).toHaveLength(1);
   });
 
   it('serves worktree Git from the real runner under commands: fixture, which no exec rule covers', async () => {
     // The exec rules cover only 'probe'. A Git call routed through the fixture-backed runner would
     // fail with 'No exec fixture matches step', so completing proves Git uses the real runner.
-    const { result, rehearsal, commands, head, git } = await dryRun(
+    const { result, rehearsal, commands, head, git, worktrees } = await dryRun(
       (root) => readHarnessSelection('fixture:f.json', undefined, root),
       {
         version: 1,
@@ -1675,11 +1693,43 @@ export default defineWorkflow({
     expect(git('for-each-ref', '--format=%(refname)')).toBe(
       'refs/heads/' + git('branch', '--show-current'),
     );
-    expect(
-      git('worktree', 'list', '--porcelain')
-        .split('\n')
-        .filter((line) => line.startsWith('worktree ')),
-    ).toHaveLength(1);
+    expect(worktrees()).toHaveLength(1);
+  });
+
+  it('answers a command on a real worktree from its fixture without --dry-run', async () => {
+    const cache = await realpath(await mkdtemp(join(tmpdir(), 'choir-rehearsal-cache-')));
+    roots.push(cache);
+    // As above, one exec rule under commands: fixture proves that no Git command needed a rule.
+    const { result, commands, head, root, worktrees } = await execute(
+      `const tree = await ctx.worktree('tree');
+    const { stdout } = await ctx.exec('probe', ['qc-never-spawned', 'status'], { worktree: tree });
+    const checkout = await ctx.step('checkout', {
+      input: tree.path,
+      schema: z.boolean(),
+      run: async () => (await import('node:fs')).existsSync(tree.path + '/workflow.ts'),
+    });
+    return JSON.stringify({ stdout, checkout, base: tree.base, path: tree.path });`,
+      (directory) => readHarnessSelection('fixture:f.json', undefined, directory),
+      {
+        version: 1,
+        calls: [],
+        exec: [{ step: 'probe', stdout: 'from the rule' }],
+        commands: 'fixture',
+      },
+      { worktrees: { root: cache } },
+    );
+    expect(result.rehearsal).toBeUndefined();
+    expect(result.run).toMatchObject({ status: 'completed', harness: { kind: 'fixture' } });
+    const output = JSON.parse(z.string().parse(result.run.output)) as { path: string };
+    expect(output).toMatchObject({ stdout: 'from the rule', checkout: true, base: head });
+    expect(output.path.startsWith(join(cache, '/'))).toBe(true);
+    // The injected runner saw only Git, which really created the checkout; the command never
+    // reached it.
+    expect(new Set(commands.map(([program]) => program))).toEqual(new Set(['git']));
+    expect(commands.some((argv) => argv.includes('worktree') && argv.includes('add'))).toBe(true);
+    // Completion removes the checkout, as for any run.
+    expect(existsSync(output.path)).toBe(false);
+    expect(worktrees()).toEqual([`worktree ${root}`]);
   });
 });
 

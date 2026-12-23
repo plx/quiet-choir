@@ -8,9 +8,11 @@ exit (including success), and checks surviving records before recovering an aban
 
 The leader's `exit` event ends the execution deadline. stdout/stderr can remain open in a background
 helper, so the adapter drains them until both end or two seconds elapse. It then closes the pipes
-and parses the bytes received. Valid successful protocol output retains its result and usage;
-truncated or invalid output still fails protocol validation. Cleanup notices accompany successful
-responses as step warnings.
+and parses the bytes received. Buffered output that has already arrived is read before an elapsed
+drain is judged, so a quiet-choir process that stalls past it does not report complete output as
+truncated. Valid successful protocol output retains its result and usage; truncated or invalid
+output still fails protocol validation. Cleanup notices accompany successful responses as step
+warnings.
 
 After any exit, a surviving group receives SIGTERM, followed by SIGKILL after the cleanup grace. The
 default grace is **3000ms**, configurable with `workflow execute --kill-grace-ms 5000` or
@@ -30,7 +32,8 @@ and that EOF also waits for registration. A child may close stdin or exit before
 written, as a fast `git rev-parse` can under load; the resulting `EPIPE` or `ENOTCONN` does not fail
 the call, so a `ctx.exec`, runtime Git call or harness process is judged by its exit status. When a
 cleanup signal fails with `EPERM` because the group holds only exited (zombie) members, as macOS
-reports for a leader not yet waited for, no cleanup warning is recorded.
+reports for a leader not yet waited for, no cleanup warning is recorded. A group that refuses even a
+zero signal that way counts as reaped at once, without waiting for Node.js to reap its leader.
 
 A 500ms backstop after escalation closes inherited pipes and settles the invocation even when an
 escaped descendant holds them. It is skipped when a leader exited without failure and its group is

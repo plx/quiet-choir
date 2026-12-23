@@ -13,14 +13,21 @@ function code(error: unknown): unknown {
   return error instanceof Error && 'code' in error ? error.code : undefined;
 }
 
-/** Distinguish absence from permission and observation failures. @internal */
-export function pidState(pid: number): 'alive' | 'dead' | 'unknown' {
+/** Zero-signal a PID, or a group as a negative PID. `denied` is EPERM: it exists but refuses us. */
+function probe(pid: number): 'alive' | 'dead' | 'denied' | 'unknown' {
   try {
     process.kill(pid, 0);
     return 'alive';
   } catch (error) {
-    return code(error) === 'ESRCH' ? 'dead' : 'unknown';
+    const reason = code(error);
+    return reason === 'ESRCH' ? 'dead' : reason === 'EPERM' ? 'denied' : 'unknown';
   }
+}
+
+/** Distinguish absence from permission and observation failures. @internal */
+export function pidState(pid: number): 'alive' | 'dead' | 'unknown' {
+  const state = probe(pid);
+  return state === 'denied' ? 'unknown' : state;
 }
 
 function command(binary: string, args: string[]): string {
@@ -116,14 +123,21 @@ function groupMembers(pgid: number): ProcessIdentity[] | undefined {
 export function groupState(
   child: Pick<HarnessProcess, 'pid' | 'pgid'>,
 ): 'alive' | 'dead' | 'unknown' {
-  const state = pidState(child.pgid === null ? child.pid : -child.pgid);
-  if (state !== 'alive') return state;
-  if (child.pgid === null) return processIdentity(child.pid)?.zombie ? 'dead' : 'alive';
+  if (child.pgid === null) {
+    const state = pidState(child.pid);
+    return state === 'alive' && processIdentity(child.pid)?.zombie ? 'dead' : state;
+  }
+  // macOS refuses even a zero signal to a group of zombies, such as a leader Node has not yet waited
+  // for, so a refused probe does not end the observation.
+  const state = probe(-child.pgid);
+  if (state === 'dead' || state === 'unknown') return state;
   try {
     const group = groupMembers(child.pgid);
     if (!group) return 'unknown';
     if (!group.length) return pidState(-child.pgid) === 'dead' ? 'dead' : 'unknown';
-    return group.some((member) => !member.zombie) ? 'alive' : 'dead';
+    if (group.every((member) => member.zombie)) return 'dead';
+    // 'alive' lets recovery signal the group, and this one just refused a signal.
+    return state === 'denied' ? 'unknown' : 'alive';
   } catch {
     return 'unknown';
   }

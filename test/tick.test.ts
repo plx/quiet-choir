@@ -388,9 +388,11 @@ describe('resumeOutcome', () => {
   });
 });
 
-// Each test spawns real tick-loader child processes against temporary fixtures.
-// measured: the slowest case takes 1.9 s alone, 5.1-13.4 s in local full coverage runs and 19.5 s on
-// the Node 22.13 CI leg (child Node startup and tsImport compiles).
+// Each test type-checks and imports a temporary fixture workflow and ticks it in this process. The
+// only children are empty Node processes that yield a dead PID. The compiles share one program cache.
+// measured: 5.7-11.9 s for the slowest case on five Node 26 coverage CI shards (Dec 2026), and on a
+// heavily loaded machine 10.5 s in a run of this file and 26.5 s with coverage (TypeScript and
+// tsImport compiles). The timeout stays at three times the slowest shard.
 describe('tick loader and operator hooks', { timeout: 40_000 }, () => {
   it('resumes a due timer from its saved entrypoint and skips completed imports', async () => {
     const f = await fixture();
@@ -1206,6 +1208,62 @@ export default defineWorkflow({ name: 'debounce', version: '1', input: z.null(),
     expect(await readFile(f.imports, 'utf8')).toBe('import\n');
   });
 
+  // Tick reports a lost claim only as `locked`, so its launcher shows on the refusal it got.
+  it.each([
+    { name: 'the default', commandLauncher: undefined, program: ['quiet-choir'] },
+    {
+      name: 'the detected',
+      commandLauncher: ['node', '/opt/qc/bin/run.js'] as const,
+      program: ['node', '/opt/qc/bin/run.js'],
+    },
+  ])(
+    'claims a run with $name command launcher, so a lost claim names it',
+    async ({ commandLauncher, program }) => {
+      const f = await fixture();
+      const guard = join(f.stateDir, 'run.json.lock');
+      let refusal: unknown;
+      const open = vi
+        .spyOn(FileRunStore.prototype, 'open')
+        .mockImplementationOnce(async (...args) => {
+          // Another host takes the run between tick's ownership check and its claim.
+          await mkdir(guard);
+          await writeFile(
+            join(guard, 'owner.json'),
+            JSON.stringify({ pid: 1, host: 'elsewhere', token: randomUUID() }),
+          );
+          // The spy replaces one call only, so this one reaches the real claim.
+          return new FileRunStore(f.stateDir).open(...args).catch((error: unknown) => {
+            refusal = error;
+            throw error;
+          });
+        });
+      let result: TickWorkflowsResult;
+      try {
+        result = oneEntryPerRun(
+          await new TickWorkflowExecutor({ logger, typecheckCache, commandLauncher }).execute(
+            f.tickPlan,
+          ),
+        );
+      } finally {
+        open.mockRestore();
+      }
+      expect(result.skipped).toEqual([{ runId: 'run', reason: 'locked' }]);
+      expect(refusal).toMatchObject({
+        code: 'run.locked',
+        details: {
+          next: [
+            {
+              argv: [
+                ...program,
+                ...['workflow', 'unlock', 'run', '--state-dir', f.stateDir, '--force-remote'],
+              ],
+            },
+          ],
+        },
+      });
+    },
+  );
+
   it('resumes a run whose recoverer died, reclaiming its recovery marker', async () => {
     const f = await fixture();
     const lock = await deadOwnerLock(f.stateDir, 'run');
@@ -1779,12 +1837,12 @@ function sourceChecksFor(root: string) {
 const unreadDeadline = "Tick's timeout passed before this run was read; a later tick checks it.";
 
 // Issue #199: tick's deadline interrupts into a resumable suspension, and a margin stops claims.
-// measured: 6.7 s alone for the timeout case (a fixed 6 s tick timeout, sized for a slow import on
-// a loaded CI leg, plus tsImport compiles) and 2.3 s for the margin case; the compile-heavy tail
-// sets the budget (below). Issue #205's many-run cases measured 4.6 s and 3.6 s alone
-// (twelve run starts with a shared program cache dominate), and the watch case 1.9 s.
-// Node 24 coverage CI shards, six runs (Oct 2026, #715): 13.0-24.3 s for the margin case.
-describe('tick deadline interruption and claim margin', { timeout: 50_000 }, () => {
+// measured: 12.9-26.5 s for the slowest case on five Node 26 coverage CI shards (Dec 2026): one of
+// issue #205's many-run cases, where a dozen run starts dominate even with a shared program cache.
+// The timeout case took 8.3-9.7 s there (a fixed 6 s tick timeout, sized for a slow import on a
+// loaded CI leg). On a heavily loaded machine the slowest took 14.2 s in a run of this file and over
+// 50 s with coverage. The timeout is three times the slowest shard.
+describe('tick deadline interruption and claim margin', { timeout: 80_000 }, () => {
   it('suspends a run interrupted by the tick timeout and completes it on the next tick', async () => {
     const f = await fixture('gated');
     // The timeout must leave room to import the workflow and complete `before` on a loaded runner.

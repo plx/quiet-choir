@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, type TestContext } from 'vitest';
 import { defineWorkflow, WorkflowRunError, z } from '../src/index.js';
 import { it } from './setup/state-dir.js';
+import { cappedHang } from './setup/hang.js';
 
 // Regression for #174. Tests in one file run in order, so each `it.fails` case below records what
 // it observed in module variables and the next case asserts on them. `it.fails` lets a case time
@@ -150,7 +151,7 @@ it.fails(
         process.execPath,
         [
           '-e',
-          "setInterval(() => require('node:fs').appendFileSync(process.argv[1], 'x\\n'), 5);",
+          `setInterval(() => require('node:fs').appendFileSync(process.argv[1], 'x\\n'), 5); ${cappedHang}`,
           join(stateDir, 'out.txt'),
         ],
         { signal: runs.signal, killSignal: 'SIGKILL', stdio: 'ignore' },

@@ -414,3 +414,23 @@ it('writes quarantined objects outside the repository, reads it through the alte
   expect(unsafe.code).not.toBe(0);
   expect(unsafe.stderr).toContain('quarantine');
 });
+
+it('reports output cut short by closed pipes as incomplete, not as over a size limit', async () => {
+  // As NodeProcessRunner returns it when something holds Git's pipes open past the drain.
+  const result: ExecResult = {
+    code: 0,
+    signal: null,
+    stdout: 'abc',
+    stderr: '',
+    truncated: true,
+    durationMs: 2000,
+  };
+  const runner: ProcessRunner = { run: () => Promise.resolve(result) };
+  await expect(
+    new WorktreeGit(runner).run(directory, ['rev-parse', 'HEAD'], invocation),
+  ).rejects.toMatchObject({
+    name: 'ExecError',
+    message: 'Git rev-parse output is incomplete: its pipes were closed before they ended.',
+    kind: 'output-limit',
+  });
+});

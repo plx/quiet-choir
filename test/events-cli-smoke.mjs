@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { groupCap, lifetimeCap } from './setup/hang.ts';
 
 const project = fileURLToPath(new URL('..', import.meta.url));
 const runtime = JSON.stringify(join(project, 'dist/index.js'));
@@ -102,6 +103,7 @@ writeFileSync(
   `import { defineWorkflow, z } from ${runtime};
 import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
+${lifetimeCap}
 export default defineWorkflow({ name: 'live', version: '1', input: z.object({}), output: z.string(),
   async run(ctx) {
     try {
@@ -273,7 +275,7 @@ try {
     const runClosed = once(run, 'close');
     const monitor = spawn(
       'sh',
-      ['-c', `tail -n +1 -F '${file}' | grep --line-buffered '"ev":"step.failed"'`],
+      ['-c', `${groupCap}tail -n +1 -F '${file}' | grep --line-buffered '"ev":"step.failed"'`],
       { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'ignore'] },
     );
     groups.add(monitor.pid);

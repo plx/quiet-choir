@@ -28,6 +28,7 @@ import {
 import { materializeInvocation, planInvocation } from '../src/harnesses/invocation.js';
 import { processIdentity } from '../src/processes/identity.js';
 import { testInvocation } from './harness-invocation.js';
+import { cappedHang } from './setup/hang.js';
 
 const secret = 'TOKEN_SECRET_MARKER_8812';
 const auth = (lastRefresh: string | null, token = secret): string =>
@@ -568,7 +569,7 @@ let input='';process.stdin.on('data',b=>input+=b);process.stdin.on('end',()=>{
  if(process.env.QC_REFRESH){const t=path.join(home,'auth.json.tmp');fs.writeFileSync(t,process.env.QC_REFRESH);fs.renameSync(t,path.join(home,'auth.json'));}
  if(process.env.QC_REAL_CHANGE)fs.writeFileSync(path.join(process.env.QC_REAL_HOME,'auth.json'),process.env.QC_REAL_CHANGE);
  fs.mkdirSync(path.join(home,'sqlite'),{recursive:true});fs.writeFileSync(path.join(home,'sqlite','state_1.sqlite'),'state');
- if(process.env.QC_HANG){setInterval(()=>{},1000);return;}
+ if(process.env.QC_HANG){${cappedHang}return;}
  if(process.env.QC_EXIT)process.exit(Number(process.env.QC_EXIT));
  console.log([JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'ok'}}),JSON.stringify({type:'turn.completed'})].join('\\n'));
 });`,

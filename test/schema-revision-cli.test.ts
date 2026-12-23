@@ -11,11 +11,14 @@ import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { TickWorkflowExecutor } from '../src/workflow/loader/tick.js';
 import { inspectRun, listRuns } from '../src/workflow/loader/inspection.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
+import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
 import { SUPPORTED_SCHEMA_REVISION } from '../src/workflow/runtime/record.js';
 import type { WorkflowClock } from '../src/index.js';
 
 const project = dirname(dirname(fileURLToPath(import.meta.url)));
 const logger = new ThresholdLogger('silent', () => undefined);
+// check-resume checks the workflow that beforeAll started, so it reuses that compile.
+const typecheckCache = new TypecheckProgramCache();
 const runId = 'drifted';
 const newer = SUPPORTED_SCHEMA_REVISION + 1;
 // The sleep is already due when tick reads the run with the real clock.
@@ -73,7 +76,9 @@ export default defineWorkflow({ name: 'drift', version: '1', input: z.null(), ou
     resume: false,
     input: null,
   };
-  const first = await new WorkflowExecutor({ logger, clock: pastClock }).execute(executePlan);
+  const first = await new WorkflowExecutor({ logger, typecheckCache, clock: pastClock }).execute(
+    executePlan,
+  );
   expect(first).toMatchObject({ ok: true, run: { status: 'suspended' } });
   original = await bytes();
   // measured: 0.6 s alone; the same single type check and suspend as one tick.test.ts fixture,
@@ -87,7 +92,7 @@ afterAll(async () => {
 /** Every write path refuses with run.incompatible and leaves run.json and journal.jsonl alone. */
 async function expectRefusals(named: string): Promise<void> {
   const before = await bytes();
-  const executor = new WorkflowExecutor({ logger });
+  const executor = new WorkflowExecutor({ logger, typecheckCache });
   for (const plan of [
     { kind: 'workflow.resume' as const, runId, stateDir },
     { ...executePlan, resume: true },
@@ -105,7 +110,7 @@ async function expectRefusals(named: string): Promise<void> {
     }
     expect(await bytes()).toEqual(before);
   }
-  const ticked = await new TickWorkflowExecutor({ logger }).execute({
+  const ticked = await new TickWorkflowExecutor({ logger, typecheckCache }).execute({
     kind: 'workflow.tick',
     runId,
     stateDir,
@@ -144,7 +149,7 @@ it('check-resume refuses a record with a newer schemaRevision even with --accept
   await writeFile(journalPath(), original.journal);
   const named = `schemaRevision ${String(newer)}`;
   const before = await bytes();
-  const executor = new WorkflowExecutor({ logger });
+  const executor = new WorkflowExecutor({ logger, typecheckCache });
   // The lock-free preflight reports the same refusal, accepted code changes included.
   const checked = await executor.execute({
     kind: 'workflow.check-resume',
@@ -193,7 +198,7 @@ it.each([
     await writeFile(snapshotPath(), `${JSON.stringify({ ...raw, ...drift, status: 'paused' })}\n`);
     await writeFile(journalPath(), original.journal);
     const before = await bytes();
-    const resumed = await new WorkflowExecutor({ logger }).execute({
+    const resumed = await new WorkflowExecutor({ logger, typecheckCache }).execute({
       kind: 'workflow.resume',
       runId,
       stateDir,
@@ -203,7 +208,7 @@ it.each([
       code: 'run.incompatible',
       details: { reason: 'record_schema', schemaRevision: revision },
     });
-    const ticked = await new TickWorkflowExecutor({ logger }).execute({
+    const ticked = await new TickWorkflowExecutor({ logger, typecheckCache }).execute({
       kind: 'workflow.tick',
       runId,
       stateDir,

@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { lifetimeCap } from './setup/hang.ts';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const fixture = mkdtempSync(join(tmpdir(), 'quiet-choir-fanout-cli-'));
@@ -134,6 +135,7 @@ try {
     `#!/usr/bin/env node
 if (process.argv.includes("--version")) { console.log("2.1.283"); process.exit(0); }
 import fs from 'node:fs';
+${lifetimeCap}
 let prompt = '';
 process.stdin.on('data', chunk => prompt += chunk);
 process.stdin.on('end', () => {

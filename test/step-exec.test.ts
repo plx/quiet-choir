@@ -39,6 +39,7 @@ import {
   MAX_INNER_COMMAND_BYTES,
   MAX_INNER_COMMANDS,
 } from '../src/workflow/runtime/inner-commands.js';
+import { cappedHang } from './setup/hang.js';
 
 let cwd: string;
 let stateDir: string;
@@ -692,7 +693,7 @@ describe('step callbacks', () => {
           run: async (context) => {
             abandoned = context.exec(
               node(
-                `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));setInterval(() => {}, 1000)`,
+                `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));${cappedHang}`,
               ),
             );
             // Return only once the child is running, so the abort really has to stop it.
@@ -792,7 +793,7 @@ describe('poll observers', () => {
           async (context) => {
             const hanging = context.exec(
               node(
-                `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));setInterval(() => {}, 1000)`,
+                `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));${cappedHang}`,
               ),
             );
             await hanging;

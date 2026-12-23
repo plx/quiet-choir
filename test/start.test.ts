@@ -49,6 +49,7 @@ import {
   type StartWorkflowPlan,
   type StartWorkflowResult,
 } from '../src/workflow/loader/start.js';
+import { cappedHang } from './setup/hang.js';
 
 // The detached-start executor against fake runners: small `node -e` scripts that play the runner's
 // observable parts (a record marker, a result document on stdout, an exit). The injected observer
@@ -132,7 +133,7 @@ function failed(result: StartWorkflowResult | WorkflowFailure): WorkflowFailure 
 }
 
 const own = `require('fs').writeFileSync(process.argv[1], JSON.stringify({ status: 'running', ownerPid: process.pid }));`;
-const forever = 'setInterval(() => {}, 1000);';
+const forever = cappedHang;
 const typecheckFailure = JSON.stringify({
   kind: 'workflow.error',
   ok: false,
@@ -741,7 +742,7 @@ describe('StartWorkflowExecutor', () => {
     async () => {
       await mkdir(stateDir, { recursive: true });
       await writeFile(join(stateDir, 'r1.json'), '{}');
-      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      const child = spawn(process.execPath, ['-e', cappedHang], {
         detached: true,
         stdio: 'ignore',
       });
@@ -797,7 +798,7 @@ describe('StartWorkflowExecutor', () => {
     await writeFile(join(stateDir, 'r1.json'), '{}');
     const child = spawn(
       process.execPath,
-      ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"],
+      ['-e', `process.on('SIGTERM', () => {}); ${cappedHang}`],
       { detached: true, stdio: 'ignore' },
     );
     const pid = child.pid;
@@ -862,11 +863,19 @@ describe('StartWorkflowExecutor', () => {
     async () => {
       const { pid, exited } = await legacyGuardWithStubbornChild();
       const controller = new AbortController();
-      setTimeout(() => {
-        controller.abort(new RunInterruptedError('Interrupted by SIGINT.'));
-      }, 50);
+      // Recovery tracks the child between its last abort check and SIGTERM. An interrupt before
+      // that check leaves the child alone, and `exited` would never settle.
+      class InterruptingSupervisor extends ProcessSupervisor {
+        public override track(process: HarnessProcess): () => void {
+          controller.abort(new RunInterruptedError('Interrupted by SIGINT.'));
+          return super.track(process);
+        }
+      }
       const failure = failed(
-        await executor({ signal: controller.signal }).execute(
+        await executor({
+          signal: controller.signal,
+          processSupervisor: new InterruptingSupervisor(),
+        }).execute(
           plan(`${own} ${forever}`, { resume: true, killOrphans: true, killGraceMs: 400 }),
         ),
       );

@@ -15,7 +15,8 @@ const release = await acquireWorktreeAdminLock(commonGitDir, {
   probeOwner: false,
 });
 process.send?.({ held: Date.now() });
-if (hold === 'forever') setInterval(() => undefined, 60_000);
+// Bounded like cappedHang in test/setup/hang.ts, in case the test cannot kill it.
+if (hold === 'forever') setTimeout(() => process.exit(1), 600_000);
 else {
   await delay(Number(hold));
   const released = Date.now();

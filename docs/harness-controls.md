@@ -144,7 +144,8 @@ too-small deadline turns `'transient'` retries into repeated failures.
 Each attempt's `diagnostics.toolUses` counts tool calls from the parsed stream (not from the lossy
 progress events): Claude assistant `tool_use` blocks by ID, without the `StructuredOutput` tool that
 carries structured output, and distinct Codex `command_execution`, `file_change`, `mcp_tool_call`
-and `web_search` items, counted from the header when the parser skips an oversized line. The
+and `web_search` items, counted from the header when the parser skips an oversized line. A Codex
+`tool_search`, which only finds a deferred MCP tool, does not count; the call that follows does. The
 `mcp_tool_call` and `web_search` item shapes are pinned by the captures in
 `test/fixtures/harness-tools/`. A skipped oversized Claude assistant line leaves a zero count
 unknown (`null`). When the entry's `expectsToolUse` is true and a completed attempt reports

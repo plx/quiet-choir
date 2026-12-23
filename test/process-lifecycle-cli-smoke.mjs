@@ -15,6 +15,7 @@ import { dirname, join, delimiter } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { groupState, processIdentity } from '../dist/processes/identity.js';
+import { cappedHang } from './setup/hang.ts';
 
 if (process.platform === 'win32') {
   console.log('SKIP POSIX signal/group CLI fixtures on Windows');
@@ -128,6 +129,20 @@ async function inspectOwnership(runId, budget = 10_000) {
     await delay(25);
   }
 }
+// And for --kill-orphans: recovery refuses when it cannot observe one of the orphans, so repeat it
+// while its refusal names an 'unknown' one. The others may still be 'alive' then, as they should be.
+// Anything else, such as a refusal over orphans that are all 'alive', is returned at once.
+async function recoverOrphans(args, env, budget = 10_000) {
+  const until = performance.now() + budget;
+  for (;;) {
+    const result = cli(args, env);
+    if (result.status !== 3 || performance.now() >= until) return result;
+    const { error } = JSON.parse(result.stdout);
+    if (error.code !== 'run.orphans') return result;
+    if (!error.details.processes.some((entry) => entry.state === 'unknown')) return result;
+    await delay(25);
+  }
+}
 async function ready(runId) {
   await waitFor(() => calls(runId).length === 3, `${runId}: three recorded live agents`);
   const records = calls(runId);
@@ -164,7 +179,7 @@ process.stdin.resume();process.stdin.on('end',()=>{
  }
  fs.appendFileSync(run+'.calls',JSON.stringify({pid:process.pid,osStartTime:record.osStartTime,mode:process.env.QC_PROCESS_MODE,registered:record.runId===run&&record.stepId.startsWith('agents/')&&record.attempt>=1})+'\\n');
  if(process.env.QC_PROCESS_MODE==='finish'){console.log(JSON.stringify({type:'result',subtype:'success',result:'ok'}));process.exit(0);}
- setInterval(()=>{},1000);
+ ${cappedHang}
 });`,
     { mode: 0o700 },
   );
@@ -205,7 +220,7 @@ export default defineWorkflow({name:'process-lifecycle-cli',version:'1',input:z.
   assert.equal(calls('killed').length, 3);
   assert.equal(readFileSync(join(state, 'killed', 'run.json'), 'utf8'), checkpoint);
   assert.equal(readFileSync(join(state, 'killed', 'journal.jsonl'), 'utf8'), journal);
-  const recovered = cli(
+  const recovered = await recoverOrphans(
     [...argsFor('killed'), '--resume', '--kill-orphans', '--full'],
     envFor('killed', 'finish'),
   );
@@ -267,7 +282,7 @@ import fs from 'node:fs';
 import {processIdentity} from ${JSON.stringify(pathToFileURL(join(root, 'dist/processes/identity.js')).href)};
 process.on('SIGTERM',()=>{});
 fs.appendFileSync(process.env.QC_PROCESS_RUN+'.calls',JSON.stringify({pid:process.pid,osStartTime:processIdentity(process.pid)?.start??null})+'\\n');
-setInterval(()=>{},1000);`,
+${cappedHang}`,
     { mode: 0o700 },
   );
   for (const forced of [false, true]) {

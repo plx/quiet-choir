@@ -28,6 +28,7 @@ import { ThresholdLogger } from '../src/application/execution.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { TickWorkflowExecutor } from '../src/workflow/loader/tick.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
+import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
 import { MAX_EPOCH_MS } from '../src/workflow/runtime/clock.js';
 import { FailureOrigins } from '../src/workflow/runtime/fan-out.js';
 import {
@@ -695,6 +696,8 @@ describe('the gate in a run', () => {
 
 describe('tick', () => {
   const logger = new ThresholdLogger('silent', () => undefined);
+  // The run and the tick that resumes it check the same workflow.
+  const typecheckCache = new TypecheckProgramCache();
 
   // measured: 1.9 s alone, 2.5 s in a full local coverage run, 5.0 s on the Node 22.13 CI leg, 4.5 s
   // on Node 26, 12.9 s on the Node 24 coverage shard and over 15 s on a contended run of that shard
@@ -723,6 +726,7 @@ export default defineWorkflow({ name: 'window', version: '1', input: z.null(), o
     const agent = harness(() => reportAt(0.6));
     const first = await new WorkflowExecutor({
       logger,
+      typecheckCache,
       harness: agent,
       clock: clockAt(wake - hour),
     }).execute({
@@ -740,7 +744,12 @@ export default defineWorkflow({ name: 'window', version: '1', input: z.null(), o
       run: { status: 'suspended', nextWakeAt: wake },
     });
     const tick = (at: number) =>
-      new TickWorkflowExecutor({ logger, harness: agent, clock: clockAt(at) }).execute({
+      new TickWorkflowExecutor({
+        logger,
+        typecheckCache,
+        harness: agent,
+        clock: clockAt(at),
+      }).execute({
         kind: 'workflow.tick',
         runId: 'run',
         stateDir,

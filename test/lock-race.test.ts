@@ -10,6 +10,7 @@ import { lockRun } from '../src/workflow/runtime/store.js';
 import { processIdentity } from '../src/processes/identity.js';
 import { OrphanProcessesError } from '../src/workflow/runtime/process-registry.js';
 import { openFileOwnedRun } from '../src/workflow/runtime/run-store.js';
+import { cappedHang } from './setup/hang.js';
 
 // Locks are published and retired by rename (ADR 0030), so no process may ever see a lock directory
 // without a complete owner.json. Separate processes race here, not one event loop.
@@ -183,7 +184,7 @@ it.each([
 it.skipIf(process.platform === 'win32')(
   'releaseOwner refuses live children once, and the full release then frees only the guard',
   async () => {
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    const child = spawn(process.execPath, ['-e', cappedHang], {
       detached: true,
       stdio: 'ignore',
     });
