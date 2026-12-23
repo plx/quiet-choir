@@ -139,6 +139,10 @@ Several related workflows can share contracts, a roster and prompts as one packa
 runs its entry, `--workflow <name>` another declared workflow, and `validate`, `--dry-run`,
 `check-resume` and resume by run ID take the same forms. See [workflow packages](docs/packages.md).
 
+Long prompts can live in Markdown template files. `definePrompts(root, entries)` returns one typed
+function per template, and `workflow validate` and `workflow execute` check the templates a workflow
+lists before any effect. See [prompt templates](docs/prompts.md).
+
 ## Operations
 
 | API                                                                            | Behavior                                                                      |
