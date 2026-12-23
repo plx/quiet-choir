@@ -112,16 +112,35 @@ identity and fingerprint equal those of `ctx.decide(id, { provider, model, ... }
 role (no grant or `--profile` override) and cannot fill a team slot; `workflow validate --json`
 lists it under `workflow.deciders` with its provider and model.
 
-<!-- skills-check: fragment; reason: A roster module and one call in a body; the workflow declares decisions: [jev] and has ctx, input and choice in scope. -->
-
 ```ts
+import { defineRoster, defineWorkflow, z } from 'quiet-choir';
+import { choice, jevCompatible } from 'quiet-choir/decision';
+
+const jev = jevCompatible({
+  name: 'jev',
+  apiKeyEnv: 'TYPESAFE_API_KEY',
+  defaultModel: 'jev-latest',
+});
 const roster = defineRoster({
   Triage: { decider: 'jev', model: 'jev-1.13', description: 'Routes support tickets.' },
 });
-// In the body of a workflow with decisions: [jev] and this roster:
 const route = choice({ instructions: 'Which team?', options: { billing: null, support: null } });
-const answers = await ctx.roster.Triage.decide('triage', { state: input, questions: { route } });
-// answers.route.choice is 'billing' | 'support'
+
+export default defineWorkflow({
+  name: 'triage',
+  version: '1',
+  decisions: [jev],
+  roster,
+  input: z.object({ ticket: z.string() }),
+  output: z.enum(['billing', 'support']),
+  async run(ctx, input) {
+    const answers = await ctx.roster.Triage.decide('triage', {
+      state: input,
+      questions: { route },
+    });
+    return answers.route.choice; // 'billing' | 'support'
+  },
+});
 ```
 
 ### Teams
