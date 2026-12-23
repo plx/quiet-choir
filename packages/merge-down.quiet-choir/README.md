@@ -68,7 +68,8 @@ node bin/run.js workflow execute packages/merge-down.quiet-choir \
   closing it with the merge note when GitHub did not. The ledger lists them in `alsoClosed`. An
   issue whose closing reference was dropped from the PR during the run is left as it is. The review
   gives one disposition for all of them, so `keep-open` blocks such a PR at `review`: drop the
-  closing references of the issues that should stay open and start a new run.
+  closing references of the issues that should stay open and start a new run. An issue in another
+  repository is named in the ledger's notes but not reviewed, and only GitHub closes it.
 - A PR in a GitHub-native stack (#747) lands through GitHub's asynchronous merge endpoint, which is
   the only one that merges stacks: when the synchronous `PUT` answers its 403, the land step
   requests a direct merge pinned to the gated head with `mergeMethod`, polls it for up to ten
@@ -255,7 +256,7 @@ invalid input fails before the run starts.
 - Claude Code runs headless with the roster's `allowedTools` shell patterns (or a `toolchain`'s); a
   command a prompt does not anticipate is denied rather than prompted. The roster limits (for
   example `Surgeon` at 200 turns, USD 25 and two hours) can be raised on resume with
-  `--profile Surgeon.maxTurns=…`.
+  `--profile Surgeon.maxTurns=…`, or with `'*.maxTurns=…'` when the run has a `toolchain`.
 - `HOST/OWNER/REPO` (GitHub Enterprise) is not supported by the few raw `gh api` reads in
   `lib/prepare.ts` and the polls.
 

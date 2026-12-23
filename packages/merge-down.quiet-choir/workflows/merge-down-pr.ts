@@ -37,6 +37,7 @@ import {
   deferrable,
   deferredDetail,
   ensureClosesBody,
+  issueRef,
   escalationReasons,
   fallbackHeadline,
   followupFooter,
@@ -231,7 +232,7 @@ export default defineWorkflow({
     const ALSO = prepared.also;
     if (ISSUE?.alsoCloses.length)
       record.notes.push(
-        `PR closes ${[ISSUE.number, ...ISSUE.alsoCloses].map((n) => (typeof n === 'number' ? `#${String(n)}` : n)).join(', ')}; reviewed against ${ALSO.length ? 'all of this repository’s' : 'the first'}, #${String(ISSUE.number)} as the primary issue`,
+        `PR closes ${[ISSUE.number, ...ISSUE.alsoCloses].map(issueRef).join(', ')}; reviewed against ${ALSO.length ? 'all of this repository’s' : 'the first'}, #${String(ISSUE.number)} as the primary issue`,
       );
     if (SYNC.status === 'blocked') return blocked('rebase', SYNC.reason ?? 'sync refused');
     if (SYNC.status === 'error')
@@ -890,11 +891,11 @@ export default defineWorkflow({
     // A PR body that says "Closes #N" would close an issue the review decided to keep open.
     const keepsIssueOpen = kind === 'change' && ISSUE !== null && disposition === 'keep-open';
     // The disposition says that something is unfinished, not in which of several issues (#736), and
-    // the merge would still close the others.
-    if (keepsIssueOpen && ALSO.length)
+    // the merge would still close the others, those of other repositories included.
+    if (keepsIssueOpen && ISSUE.alsoCloses.length)
       return blocked(
         'review',
-        `the review found unfinished work, and this PR closes several issues (${[ISSUE, ...ALSO].map((i) => `#${String(i.number)}`).join(', ')}); drop the closing references of those that should stay open and start a new run, or land it by hand`,
+        `the review found unfinished work, and this PR closes several issues (${[ISSUE.number, ...ISSUE.alsoCloses].map(issueRef).join(', ')}); drop the closing references of those that should stay open and start a new run, or land it by hand`,
       );
     let replies = firstRound.replies;
     const rerunHeads = new Set<string>();

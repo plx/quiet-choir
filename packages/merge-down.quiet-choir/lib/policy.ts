@@ -120,6 +120,10 @@ export function linkedIssue(pr: LinkSource, repo: string): LinkedIssue | null {
   return { number, keyword, closes: /^(close|fix|resolve)/.test(keyword), alsoCloses };
 }
 
+/** An entry of `LinkedIssue.alsoCloses` as GitHub writes it: `#N`, or `OWNER/REPO#N` elsewhere. */
+export const issueRef = (issue: number | string): string =>
+  typeof issue === 'number' ? `#${String(issue)}` : issue;
+
 /** The issues of `repo` that merging this pull request closes, as its description reads now. */
 export function closedOnMerge(pr: LinkSource, repo: string): readonly number[] {
   const link = linkedIssue(pr, repo);
