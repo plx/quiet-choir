@@ -19,7 +19,8 @@ export default class WorkflowFixtures extends WorkflowCommand {
       default: false,
     }),
   };
-  public static override readonly summary = 'Export completed agent outputs for fixture rehearsal';
+  public static override readonly summary =
+    'Export agent, command and decision results, and the failures a fixture can replay, for rehearsal';
   public async run(): Promise<void> {
     const { args, flags } = await this.parse(WorkflowFixtures);
     const stateDir = this.runContext(args.runId, flags['state-dir']);

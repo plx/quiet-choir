@@ -297,7 +297,8 @@ or `{ error, kind? }` for a failure. Answers go through the same validation as a
 Under `--harness fixture`, a decision without an entry is a configuration error unless
 `"unmatched": "synthesize"` is set. `--dry-run` synthesizes every unmatched decision: the first
 option and lowest level with confidence 1, and noul 0. `workflow fixtures RUN` exports completed
-decisions as entries. See [decision fixtures](rehearsal.md#decision-fixtures).
+decisions as entries, and settled or absorbed decision failures as `error` entries. See
+[decision fixtures](rehearsal.md#decision-fixtures).
 
 ## Inspect and events
 

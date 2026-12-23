@@ -77,8 +77,8 @@ rehearsed path is covered; minimal arrays can understate fan-out.
 
 Use `--harness fixture:./fixtures.json` for named fixture responses (agent `calls` and command
 `exec` rules), or combine it with `--dry-run` for temporary execution and synthesis of missing
-calls. `workflow fixtures RUN_ID --json` exports completed agent outputs, settled and absorbed agent
-failures, command results and settled or absorbed command failures from a completed run.
+calls. `workflow fixtures RUN_ID --json` exports the agent, command and decision results of a
+completed run, and the settled or absorbed failures a fixture can replay.
 `--dry-run --resume --run-id RUN_ID` previews the remaining work on a copy of real state. Changing a
 recorded harness kind for actual resume/fork requires `--allow-harness-change`. Configure CLI
 paths/limits with `--harness-config` JSON or @file; a run records its digest, so resume and tick

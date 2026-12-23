@@ -95,7 +95,7 @@ errors, and answers; keep them private. See
 | `workflow execute FILE`                  | Typechecks, warns about durability lint findings, imports, and executes or resumes                          |
 | `workflow start FILE`                    | Launches execute detached; returns once the run record exists; `--resume --run-id ID` resumes detached      |
 | `workflow check-resume FILE --run-id ID` | Typechecks/imports and compares run gates without a writer lock or workflow-body execution                  |
-| `workflow fixtures RUN_ID`               | Export agent outputs, settled and absorbed agent failures as reusable fixture JSON without importing source |
+| `workflow fixtures RUN_ID`               | Export agent, command and decision results and replayable failures as fixture JSON without importing source |
 | `workflow list`                          | Lists run summaries with status filters without importing source                                            |
 | `workflow inspect RUN_ID`                | Reads the saved run without importing workflow code or acquiring a writer lock                              |
 | `workflow events RUN_ID`                 | Prints compact event lines derived from the saved record without importing source; `--follow` tails them    |
