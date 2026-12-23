@@ -98,13 +98,14 @@ package, and the recipe smoke in the CLI smokes job. The skill check:
 - Rejects symlinks and verifies Markdown links/anchors stay inside their physical installed package.
   External URLs are syntax-checked; validation does not depend on network availability. A link into
   the repository's `docs/` tree (`https://github.com/plx/quiet-choir/blob/main/docs/...` or `tree`)
-  is rejected in skill and command Markdown, because the repository is private and an installed
-  plugin cannot open it: bundle a skill-relative reference instead, as `references/github.md` does
-  for [GitHub reads, waits and writes](github.md).
+  is rejected in skill and command Markdown, because an installed plugin must stand alone and a link
+  to a branch can describe another version than the installed one: bundle a skill-relative reference
+  instead, as `references/github.md` does for [GitHub reads, waits and writes](github.md).
 - Keeps the write, gate and land `ts` fences of the bundled `references/github.md` equal to the ones
   in [docs/github.md](github.md), in both copies. The vitest suites run the `docs/github.md` fences,
-  so equality carries that coverage to the bundle; the rest of the bundled file is a condensed
-  rewrite that is reviewed with the guide.
+  so equality carries that coverage to the bundle. Also checks that the guide and both copies state
+  the source's `graceMs` and `tolerate` defaults, epic output cap and write versions. The rest of
+  the bundled file is a condensed rewrite that is reviewed with the guide.
 - Compares the physical skill trees against the narrow difference allowlist.
 - Compiles every complete `ts`/`typescript` fence from both copies against `src/index.ts`, with the
   repository's strict compiler options. Only recognized module import specifiers are redirected;

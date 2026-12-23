@@ -136,8 +136,9 @@ function inlineDestination(body, start, file) {
 }
 
 /**
- * An absolute link into this repository's docs tree. The repository is private, so an installed
- * plugin cannot open it; the operational content belongs in a bundled, skill-relative reference.
+ * An absolute link into this repository's docs tree. An installed plugin must stand alone, and a
+ * link to a branch can describe another version than the installed one; the operational content
+ * belongs in a bundled, skill-relative reference.
  * Branch refs may contain slashes, so any `/docs` path segment after `blob/` or `tree/` counts, even
  * when it is really a nested `src/docs` directory; that conservative reading cannot be told apart.
  */
@@ -175,7 +176,7 @@ export async function checkLinks(file, text, packageRoot) {
   for (const destination of new Set(destinations)) {
     if (repositoryDocsLink.test(destination))
       throw new Error(
-        `${file}: link into the repository's docs/ tree, which an installed plugin cannot open: ${destination}; bundle a skill-relative reference instead`,
+        `${file}: link into the repository's docs/ tree, which can describe another version than the installed plugin: ${destination}; bundle a skill-relative reference instead`,
       );
     if (/^(?:https?:|mailto:)/iu.test(destination)) {
       new URL(destination);

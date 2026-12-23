@@ -130,7 +130,7 @@ npm run cli -- workflow execute examples/duet.workflow.ts \
 Install and sign in to `claude` and `codex` separately. The adapters invoke the installed CLIs and
 retain native authentication; restricted configuration loading is the default. No separate provider
 API key is required. See [harness isolation](docs/harness-isolation.md). The source examples import
-`../src/index.js` so they work directly in this private repository. An installed consumer imports
+`../src/index.js` so they work directly in this checkout. An installed consumer imports
 `quiet-choir` as above.
 
 Several related workflows can share contracts, a roster and prompts as one package: a
