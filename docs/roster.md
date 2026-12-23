@@ -652,11 +652,12 @@ check happen before **any** workflow effects, and `--grant` hints and `next` com
 missing grant.
 
 The check covers every entry the workflow lists because it runs before the body, which alone knows
-what this input reaches. An input that skips a stage therefore does not shorten the grant list: a
-run of the [execute-epic-ticket](../packages/execute-epic-ticket.quiet-choir/README.md) package with
-`until: 'plan'` still needs grants for `Mechanic` and `Surgeon`, which only its later stages call.
-When part of the work should run on fewer grants, split it by authority. Ship one workflow per
-authority level in the same [package](packages.md), and let each list only the entries it calls:
+what this input reaches. An input that skips a stage therefore does not shorten the grant list.
+Every entry of the [execute-epic-ticket](../packages/execute-epic-ticket.quiet-choir/README.md)
+package has a shell, so a run with `until: 'plan'` needs a grant for all five, including `Mechanic`,
+`Surgeon` and `Scribe`, which only later stages call. When part of the work should run on fewer
+grants, split it by authority. Ship one workflow per authority level in the same
+[package](packages.md), and let each list only the entries it calls:
 
 ```ts
 // roster.ts, shared by the package
