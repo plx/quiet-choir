@@ -2,6 +2,11 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Point a repeated `workflow cancel` at the next tick after a force-kill, not at `workflow unlock`
+  (#491; amends ADR 0058). Following the old advice made the kept cancel request useless. The
+  `run.locked` refusal now says that the next `workflow tick` ends the run, with
+  `error.details.requestKept: true` and no `next` entry. A dead or released owner without such a
+  request gets the unlock command as before.
 - Finish a forced `workflow cancel` on a later tick when the first one could not save it (#493;
   amends ADR 0058). A tick that failed to save, or died before it, left a request that matched
   nothing, and the next tick resumed the run. Tick now marks the request as accepted for the run's

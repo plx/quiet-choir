@@ -71,7 +71,8 @@ holds, such as a parked `suspended` run, an interrupted one, or a `running` reco
 owner's lock was cleared, is saved `cancelled` under the run lock without a signal
 ([ADR 0057](decisions/0057-end-an-unowned-run-as-cancelled.md)); cancel never recovers a dead or
 released owner's lock itself, so for such a lock it refuses with the `workflow unlock` command, and
-a second cancel after the unlock ends the run. For a locked run it refuses (`run.locked`, exit 3)
+a second cancel after the unlock ends the run. If an earlier cancel left a request that the next
+tick honours (below), it names that tick instead. For a locked run it refuses (`run.locked`, exit 3)
 unless the lock owner is alive on this host with the OS birth identity it recorded, then writes
 `cancel.json` in the run directory bound to that owner's lock token, re-verifies the owner, and
 sends one SIGINT to its PID, never a group. The owner's executor sees the request in its

@@ -499,21 +499,24 @@ or remove it), or format 2 to 5 checkpoint, which is read-only (inspect it, or r
 recorded or with a mismatched `osStartTime` (`error.details` has `lockPath`, `pid`, `host`, `state`,
 `osStartTime` and `reason`, plus `next` with the `workflow unlock` command for a released, dead or
 mismatched owner, the cases whose message names it). After `workflow unlock` clears a dead owner's
-lock, a second cancel ends the run. After the signal, an owner that exits without saving a terminal
-status is `run.unowned` with `details.reason: "owner-exited"`, `signalsSent`, `forced` and
-`requestKept: true`; `run.unowned` has no other reason. Cancel keeps its request, bound to the
-exited owner's token, and the tick that retires exactly that owner's lock saves the run `cancelled`
-instead of resuming it ([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). If
-that tick cannot save, the next one ends the run, unless an explicit resume executed it in between.
-When the owner was force-killed and its lock still carries the targeted token, the message says the
-next tick ends the run. When the lock is gone or re-owned (a tick reclaiming it, or an embedder that
-suspended and released it), the message says a tick that retires that owner's lock ends the run and
-that otherwise the next tick may resume it; after a clean release no acquisition retires that lock,
-so the request is inert. The wait is bounded by `--timeout` per signal: past it, `watch.timeout`
-(exit 79) with `details: {timeoutMs, signalsSent, forced, pid}` and the last saved `status`; the
-request stays for the owner to honour late. With `--force`, cancel first sends a second SIGINT if
-the same verified owner still holds the run at the deadline; the owner then force-kills its groups
-and exits 130, usually leaving `running` behind its dead lock, and cancel reports `run.unowned` with
+lock, a second cancel ends the run. While an earlier cancel's request still applies to such a lock
+(below), the refusal instead says that the next tick ends the run, with `requestKept: true` and no
+`next`, because an unlock would make that request inert. After the signal, an owner that exits
+without saving a terminal status is `run.unowned` with `details.reason: "owner-exited"`,
+`signalsSent`, `forced` and `requestKept: true`; `run.unowned` has no other reason. Cancel keeps its
+request, bound to the exited owner's token, and the tick that retires exactly that owner's lock
+saves the run `cancelled` instead of resuming it
+([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). If that tick cannot save,
+the next one ends the run, unless an explicit resume executed it in between. When the owner was
+force-killed and its lock still carries the targeted token, the message says the next tick ends the
+run. When the lock is gone or re-owned (a tick reclaiming it, or an embedder that suspended and
+released it), the message says a tick that retires that owner's lock ends the run and that otherwise
+the next tick may resume it; after a clean release no acquisition retires that lock, so the request
+is inert. The wait is bounded by `--timeout` per signal: past it, `watch.timeout` (exit 79) with
+`details: {timeoutMs, signalsSent, forced, pid}` and the last saved `status`; the request stays for
+the owner to honour late. With `--force`, cancel first sends a second SIGINT if the same verified
+owner still holds the run at the deadline; the owner then force-kills its groups and exits 130,
+usually leaving `running` behind its dead lock, and cancel reports `run.unowned` with
 `requestKept: true`. The cancelled owner itself exits 130 with `workflow.interrupted` and a saved
 `cancelled` status, which tick observes and never resumes.
 
@@ -921,6 +924,7 @@ placeholders. Text inspect and human failure messages print each entry as
 | `run.locked`, holder local, gone or damaged           | `unlock RUN --state-dir DIR` from `error.details.next`                                                                    |
 | `run.locked`, holder on a foreign host                | `unlock RUN --state-dir DIR --force-remote` from `error.details.next`, and no other entry                                 |
 | `run.locked` from `cancel` or `rm`, live owner        | none: the message does not name `workflow unlock`                                                                         |
+| `run.locked` from `cancel` with `requestKept: true`   | none: the next `workflow tick` ends the run, and an unlock would undo the request                                         |
 | `run.unreadable` from `rm`, damaged record            | `rm RUN --state-dir DIR --unreadable` (with `--dry-run` for a dry run) from `error.details.next`                          |
 | `worktree.locked`                                     | `unlock --worktree-admin DIR`, with `--force-remote` for a foreign holder, from `error.details.next`                      |
 | `run.incompatible`, code or schema change only        | `resume … --accept-code-change` (unless the run completed), then a fork                                                   |

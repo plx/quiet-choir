@@ -16,7 +16,12 @@
   cancellation was already decided under the lock. Two cases remain accepted risks, and the next
   tick then resumes the run as before: tick dies between retiring the dead lock and writing the
   mark, or both the mark and the save fail, as on a full disk. `cancel.json` keeps `version: 1`, and
-  older builds ignore the field. The text below describes the original design.
+  older builds ignore the field.
+- Amended by #491: a repeated `workflow cancel` no longer names `workflow unlock` while a request
+  still applies to the ownerless lock it finds, because the unlock would make that request inert.
+  The `run.locked` refusal says that the next tick ends the run, and has `details.requestKept: true`
+  and no `next` entry. It uses the same `cancelRequestApplies` rule. The text below describes the
+  original design, before both amendments.
 
 ## Context
 

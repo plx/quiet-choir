@@ -10,6 +10,7 @@ import { workflowErrorDocument, workflowExitCodes } from '../src/cli/workflow-er
 import { processIdentity } from '../src/processes/identity.js';
 import {
   cancelRequestApplies,
+  writeCancelRequest,
   type CancelRequest,
 } from '../src/workflow/runtime/cancel-request.js';
 import { cancelRun } from '../src/workflow/loader/cancel.js';
@@ -368,6 +369,55 @@ describe('workflow cancel refusals', () => {
         expect(failure.message).not.toContain('--force-remote');
         // The document's top-level next is the same list, so JSON callers need no parsing.
         expect(failure.next).toEqual([{ why: expect.any(String) as unknown, argv }]);
+      }
+    },
+  );
+
+  // Issue #491: whatever the refusal says about the owner, a request that the next tick honours must
+  // not be undone by an unlock.
+  it.each([
+    ['a dead owner', () => ({ pid: DEAD }), 'held', undefined, true],
+    ['a released owner', () => ({ released: true }), 'held', undefined, true],
+    ['a mismatched osStartTime', () => ({ osStartTime: 'bogus' }), 'held', undefined, true],
+    // A tick that died after accepting the request left its own token in the lock.
+    ['a dead tick that accepted it', () => ({ pid: DEAD }), 'other', 1, true],
+    ['a dead owner it does not name', () => ({ pid: DEAD }), 'other', undefined, false],
+  ] as const)(
+    'names the next tick or the unlock command for a request left behind: %s',
+    async (_name, change, token, execution, kept) => {
+      await suspendedRun();
+      await plantOwner({
+        pid: process.pid,
+        host: hostname(),
+        token: 'held',
+        osStartTime: ownStart(),
+        ...change(),
+      });
+      await writeCancelRequest(stateDir, 'run-1', {
+        version: 1,
+        requestId: 'request',
+        token,
+        pid: DEAD,
+        host: hostname(),
+        osStartTime: 'then',
+        requestedAt: '2026-10-08T00:00:00.000Z',
+        ...(execution === undefined ? {} : { accepted: { execution } }),
+      });
+      const failure = failed(await cancel(vi.fn()));
+      expect(failure.code).toBe('run.locked');
+      if (kept) {
+        expect(failure.message).toContain(
+          'A cancel request (requested 2026-10-08T00:00:00.000Z) is still in place: the next workflow tick that finds the run due ends the run as cancelled',
+        );
+        expect(failure.message).not.toContain('unlock');
+        expect(failure.details).toMatchObject({ requestKept: true });
+        expect(failure.details).not.toHaveProperty('next');
+      } else {
+        expect(failure.message).toContain('workflow unlock run-1');
+        expect(failure.details).toMatchObject({
+          next: [{ argv: expect.arrayContaining(['unlock']) as unknown }],
+        });
+        expect(failure.details).not.toHaveProperty('requestKept');
       }
     },
   );
@@ -905,9 +955,21 @@ describe('workflow cancel waits', () => {
     );
     expect(failure.run?.status).toBe('running');
     expect(existsSync(requestPath())).toBe(true);
-    const { requestedAt } = JSON.parse(await readFile(requestPath(), 'utf8')) as {
-      readonly requestedAt: string;
-    };
+    const request = await readFile(requestPath(), 'utf8');
+    const { requestedAt } = JSON.parse(request) as { readonly requestedAt: string };
+
+    // Issue #491: cancelling again points at the tick. An unlock would make the request inert.
+    const signalAgain = vi.fn();
+    const repeated = failed(await cancel(signalAgain));
+    expect(repeated.code).toBe('run.locked');
+    expect(repeated.message).toBe(
+      `Run run-1's owner PID ${String(DEAD)} is gone; there is no live owner to cancel. A cancel request (requested ${requestedAt}) is still in place: the next workflow tick ends the run as cancelled, once none of that owner's child processes is left.`,
+    );
+    expect(repeated.details).toMatchObject({ reason: 'dead', requestKept: true });
+    expect(repeated.details).not.toHaveProperty('next');
+    expect(repeated.next ?? []).toEqual([]);
+    expect(signalAgain).not.toHaveBeenCalled();
+    expect(await readFile(requestPath(), 'utf8')).toBe(request);
 
     const ticked = await new TickWorkflowExecutor({ typecheckCache, logger }).execute({
       kind: 'workflow.tick',
