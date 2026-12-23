@@ -1,8 +1,8 @@
 import type {
+  AgentWorktreeOptions,
   MergeRefusal,
   MergeResult,
   WorktreeChange,
-  WorktreeCreateOptions,
   WorktreeHandle,
 } from './worktree-model.js';
 import { z } from 'zod';
@@ -19,15 +19,18 @@ export const worktreeBaseSchema = z.union([text, z.strictObject({ commit: oid })
 export const worktreeHandleSchema = z.strictObject({ id: text, path: text, base: oid });
 /** @internal */
 export const worktreeCreateSchema = z.strictObject({ base: worktreeBaseSchema.optional() });
+const agentWorktreeOptionsSchema = worktreeCreateSchema.extend({
+  access: z.enum(['read', 'write']).optional(),
+});
 /**
- * Every accepted agent checkout selection: the public `true`, `{ base? }` and handle forms, plus the
- * pre-#340 `'worktree'` string and `{ kind: 'worktree', base? }` object, which still run so recorded
- * checkpoints resume unchanged. @internal
+ * Every accepted agent checkout selection: the public `true`, `{ base?, access? }` and handle forms,
+ * plus the pre-#340 `'worktree'` string and `{ kind: 'worktree', base? }` object, which still run so
+ * recorded checkpoints resume unchanged. @internal
  */
 export const worktreeSelectionSchema = z.union([
   z.literal(true),
   z.literal('worktree'),
-  worktreeCreateSchema,
+  agentWorktreeOptionsSchema,
   z.strictObject({ kind: z.literal('worktree'), base: worktreeBaseSchema.optional() }),
   worktreeHandleSchema,
 ]);
@@ -37,14 +40,20 @@ export const legacyWorktreeIsolationSchema = z.union([
   z.strictObject({ kind: z.literal('worktree'), base: worktreeBaseSchema.optional() }),
   worktreeHandleSchema,
 ]);
-/** Canonical checkout selection: a fresh per-attempt checkout's base, or a shared handle. @internal */
-export type ResolvedWorktree = WorktreeCreateOptions | WorktreeHandle;
+/**
+ * Canonical checkout selection: a fresh per-attempt checkout, whose default `access` is left out, or
+ * a shared handle. @internal
+ */
+export type ResolvedWorktree = AgentWorktreeOptions | WorktreeHandle;
 /** Normalize any accepted (including legacy) checkout selection to its canonical form. @internal */
 export function resolveWorktree(value: unknown): ResolvedWorktree {
   const selection = worktreeSelectionSchema.parse(value);
   if (selection === true || selection === 'worktree') return {};
   if ('id' in selection) return selection;
-  return selection.base === undefined ? {} : { base: selection.base };
+  return {
+    ...(selection.base === undefined ? {} : { base: selection.base }),
+    ...('access' in selection && selection.access === 'read' ? { access: 'read' } : {}),
+  };
 }
 /** @internal */
 export const worktreeChangeSchema = z.strictObject({

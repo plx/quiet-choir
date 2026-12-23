@@ -83,11 +83,45 @@ itself may be missing, as in a conditional spread, `result.worktree` stays optio
 `ref` are null when unchanged from the base. File statuses are added, modified, deleted, or renamed;
 rename paths name the destination. Ordinary and legacy results omit `worktree`, keeping their
 existing schema and replay identities. `value()` returns only the output; use a result method or a
-shared handle when later integration needs the captured change.
+shared handle when later integration needs the captured change, or `access: 'read'` when there must
+be none.
 
 The directory is a cache. Pinned commits are the durable record. Completed replay runs neither Git
 nor the harness. Effects remain at least once: a crash before checkpoint completion may repeat an
 agent call, and external writes outside the isolated tree are not rolled back.
+
+### Calls that only read
+
+`worktree: { base, access: 'read' }` declares that a gate, audit or review only reads its checkout.
+After the output validates, the runtime compares the checkout with its base instead of capturing it.
+An unchanged checkout returns the usual receipt, `{ base, commit: null, ref: null, files: [] }`. A
+changed one fails the attempt with kind `permission` and a message that names the files, up to ten.
+`retry.on: ['permission']` tries again in a fresh checkout, `onError: 'return'` settles the failure,
+and no snapshot commit or pin is made. So `value()` is safe here: no change can be lost with the
+receipt.
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx, a merge result, a list of lenses, a Verdict schema and a Reviewer roster entry. -->
+
+```ts
+const commit = integrated.commit;
+const verdicts = await ctx.map(
+  'review',
+  lenses,
+  { key: (lens) => lens, version: '1', concurrency: 4 },
+  (lens) =>
+    ctx.roster.Reviewer.value('read', {
+      prompt: `Review this commit for ${lens}.`,
+      schema: Verdict,
+      worktree: { base: { commit }, access: 'read' },
+    }),
+);
+```
+
+A commit that the agent makes counts as a change. Ignored files, what `worktrees.setup` created or
+modified, and `worktrees.captureExclude` matches do not. This is a check after the call, not a
+sandbox: give the role read-only tools as well. A read-only call is not promised a checkout of its
+own. `'write'` is the default, and only `'read'` enters the step identity. A `ctx.worktree` handle
+takes no `access`.
 
 ## Shared write, test, fix sequences
 

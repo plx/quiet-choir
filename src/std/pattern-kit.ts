@@ -44,7 +44,8 @@ import { canonicalJson, uniqueKeys, type Health } from './data.js';
 export type CallDefaults = Omit<BoundCallOptions, 'prompt' | 'onError'>;
 
 /**
- * A worktree selection as JSON: a handle by its ID and pinned base, else the base it starts from.
+ * A worktree selection as JSON: a handle by its ID and pinned base, else the base it starts from
+ * and, when it is read-only, its access.
  * The legacy `'worktree'` spelling the runtime still accepts counts as `true`; any other value that
  * is not an object (from an untyped caller) is kept when it is a string, number or boolean, else
  * recorded as null, and the call itself reports it.
@@ -60,7 +61,10 @@ function worktreeIdentity(worktree: AgentWorktree): JsonValue {
       : null;
   }
   if ('id' in worktree) return { id: worktree.id, base: worktree.base };
-  return { base: worktree.base ?? 'HEAD' };
+  return {
+    base: worktree.base ?? 'HEAD',
+    ...(worktree.access === 'read' ? { access: 'read' } : {}),
+  };
 }
 
 /**

@@ -150,3 +150,23 @@ that the effect changed nothing. Receipts stay cumulative, and saved ones replay
 The files of one effect need no new field or option: `HEAD` in a handle's checkout is its latest
 snapshot, which is now a documented guarantee, so `std.exec.head` and `std.exec.changedFiles` answer
 it for agents, commands and steps alike.
+
+## Amendment: read access for isolated calls (#770)
+
+Gates and reviewers run in a fresh checkout of one commit, and the runtime captured whatever they
+changed and reported success. Workflows checked the receipt in their body, after the step had
+completed, where neither `retry` nor `onError` could act on it. A per-call checkout now takes
+`access: 'read'`.
+
+- The check runs in place of the capture, inside the attempt, so the failure follows ADR 0007 like
+  any other: it can be retried or settled, and the attempt keeps its usage and session.
+- Its kind is `permission`, which `onPermissionDenied: 'fail'` already uses for an agent that went
+  beyond its role. A new kind would add a value to every retry filter for no new decision.
+- It compares the staged tree with the base, through the same pathspecs as a capture. When
+  `worktrees.setup` is declared, it compares with the tree that setup left, so a setup that rewrites
+  a lockfile is not blamed on the agent.
+- Only `'read'` enters the step identity, so other calls keep theirs. The default normalizes away.
+- `ctx.worktree` does not take it: a handle exists to be written by several effects.
+
+The guide does not promise that a read-only call has its checkout to itself, which leaves room for
+readers of one commit to share a checkout (#771).

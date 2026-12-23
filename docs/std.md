@@ -1909,7 +1909,7 @@ export async function summarize(ctx: WorkflowContext, options: SummarizeOptions)
 ```
 
 A pattern that accepts `calls.worktree` must also put a JSON form of it in each item, such as the
-handle's `id` and `base`, or the base of a fresh checkout.
+handle's `id` and `base`, or the base of a fresh checkout and `access: 'read'` when it is set.
 
 [std-acceptance]: ../examples/patterns/std-acceptance.workflow.ts
 [std-approved-plan]: ../examples/patterns/std-approved-plan.workflow.ts

@@ -48,6 +48,19 @@ export interface WorktreeCreateOptions {
   readonly base?: WorktreeBase;
 }
 
+/** A fresh per-attempt agent checkout: where it starts, and whether the call may change it. */
+export interface AgentWorktreeOptions extends WorktreeCreateOptions {
+  /**
+   * `'write'` (the default) captures what the agent changed. `'read'` declares that the call only
+   * reads: a changed checkout fails the attempt with kind `permission`, naming the files, and nothing
+   * is committed or pinned. Files that capture leaves out (ignored files, what `worktrees.setup`
+   * created or modified, and `worktrees.captureExclude` matches) do not count. It is a check after
+   * the call, not a sandbox: it neither removes tools nor sees a change outside the checkout. Only
+   * `'read'` enters the step identity.
+   */
+  readonly access?: 'read' | 'write' | undefined;
+}
+
 /**
  * Live dependency-provisioning context; setup is not a durable workflow callback, so it has no
  * `exec`.

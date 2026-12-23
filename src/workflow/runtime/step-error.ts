@@ -15,6 +15,9 @@ import type { ErrorKind, StepError } from './model.js';
 /** Code of the error a poll raises when a note fails its `noteSchema`; kind `schema`. @internal */
 export const pollNoteInvalidCode = 'QUIET_CHOIR_POLL_NOTE_INVALID';
 
+/** Code of the error an agent call with `access: 'read'` raises when its checkout changed. @internal */
+export const worktreeReadViolationCode = 'QUIET_CHOIR_WORKTREE_READ_VIOLATION';
+
 /** Shared validation for retry filters and saved failures. @internal */
 export const errorKindSchema = z.enum([
   'timeout',
@@ -147,6 +150,7 @@ export function errorKind(error: unknown): ErrorKind {
     if (code === 'ABORT_ERR') return 'cancelled';
     if (code === outputLimitCode) return 'output-limit';
     if (code === pollNoteInvalidCode) return 'schema';
+    if (code === worktreeReadViolationCode) return 'permission';
     // Node names the call that failed, such as `spawn git`: a missing file is no process failure.
     if (
       (code === 'ENOENT' || code === 'EPIPE') &&

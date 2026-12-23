@@ -2408,7 +2408,8 @@ export async function runWorkflow<
               // A resolved, valid result is durable work even if cancellation arrived meanwhile.
               // The scope still rejects its next launch.
               const output = schema.parse(result);
-              step.output = jsonValue(output, `Step "${id}" output`);
+              // Saved only once the capture accepts the checkout, so a failed attempt has no output.
+              let completed = jsonValue(output, `Step "${id}" output`);
               if (lease) {
                 const activeLease = lease;
                 const { base, commit, ref, files } = await inEffect.run(true, () =>
@@ -2416,11 +2417,12 @@ export async function runWorkflow<
                 );
                 const change = { base, commit, ref, files };
                 if (agent)
-                  step.output = jsonValue(
+                  completed = jsonValue(
                     schema.parse({ ...output, worktree: change }),
                     `Step "${id}" output`,
                   );
               }
+              step.output = completed;
             } catch (caught) {
               let cause: unknown =
                 around.ran === undefined ? caught : failureAroundCommand(caught, around.ran);

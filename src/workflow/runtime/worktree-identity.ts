@@ -8,5 +8,10 @@ import { resolveWorktree } from './worktree-schema.js';
 export function isolationIdentity(value: unknown): JsonValue {
   const worktree = resolveWorktree(value);
   if ('id' in worktree) return { id: worktree.id, base: worktree.base };
-  return { kind: 'worktree', base: worktree.base ?? 'HEAD' };
+  return {
+    kind: 'worktree',
+    base: worktree.base ?? 'HEAD',
+    // Only when read-only, so every other call keeps its identity.
+    ...(worktree.access === 'read' ? { access: 'read' } : {}),
+  };
 }

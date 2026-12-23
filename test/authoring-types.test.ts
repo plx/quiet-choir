@@ -171,6 +171,15 @@ export const strict = defineWorkflow({
     // @ts-expect-error -- minimal is a Codex-only effort level.
     await ctx.claude.text('t', { prompt, effort: 'minimal' });
     await ctx.codex.text('t', { prompt, worktree: { base: { commit } } });
+    // Read access applies to every call form of a fresh checkout, and to no handle.
+    const read = { base: { commit }, access: 'read' } as const;
+    await ctx.claude.text('t', { prompt, worktree: read });
+    await ctx.codex.value('t', { prompt, worktree: read });
+    await ctx.agent('codex').object('t', { prompt, schema: z.null(), worktree: read });
+    // @ts-expect-error -- access is read or write.
+    await ctx.claude.text('t', { prompt, worktree: { access: 'none' } });
+    // @ts-expect-error -- a shared handle is written by every effect on it.
+    await ctx.worktree('tree', { access: 'read' });
     const tree = await ctx.worktree('tree');
     await ctx.claude.text('t', { prompt, worktree: tree, isolation: 'restricted' });
     await ctx.agent('codex').text('t', { prompt, worktree: tree });

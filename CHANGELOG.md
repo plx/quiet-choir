@@ -210,6 +210,11 @@
   After a resume, the rules for steps replayed from a checkpoint are listed too.
   `workflow answer --resume` now prints the warnings of a completed run on stderr, as `execute` and
   `resume` do; before, only its JSON result had them.
+- Let an isolated agent call declare that it only reads (#770; amends ADR 0022).
+  `worktree: { base, access: 'read' }` fails the attempt with kind `permission` when the agent
+  changed its checkout, naming the files, and makes no snapshot commit or pin. `retry.on` and
+  `onError: 'return'` apply, so a reviewer no longer needs a check of its receipt in the workflow
+  body, and may use `value()`. Existing calls keep their identity.
 - Keep a handle's snapshot when an effect on it changes nothing (#774; amends ADR 0022). Before, a
   command that only read, or an agent that edited nothing, still added a snapshot commit and a pin
   to a handle that earlier effects had changed. Its receipt now repeats the previous `commit`, so a

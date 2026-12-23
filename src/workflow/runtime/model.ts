@@ -280,7 +280,8 @@ export interface AgentOptions {
   readonly isolation?: HarnessIsolation | undefined;
   /**
    * Run in a runtime-owned checkout: `true` for a fresh worktree from HEAD per attempt, `{ base }`
-   * for one from another ref or commit, or a `ctx.worktree` handle to share that checkout.
+   * for one from another ref or commit, or a `ctx.worktree` handle to share that checkout. With
+   * `{ access: 'read' }` an attempt that changes its fresh checkout fails.
    */
   readonly worktree?: AgentWorktree | undefined;
   /** Additional tool directories; Codex treats these as writable roots. */

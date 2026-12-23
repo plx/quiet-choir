@@ -372,6 +372,7 @@ export type {
   WorktreeHandle,
   WorktreeChange,
   WorktreeCreateOptions,
+  AgentWorktreeOptions,
   WorktreeSetupContext,
   WorktreePolicy,
   MergeOptions,

@@ -272,8 +272,9 @@ retry all effect failures except cancellation, configuration, checkpoint-write, 
 none. `transient` is only a filter: saved failures and attempts never have that kind. Harness
 process failures (`process`, including any CLI launch failure such as a missing or non-executable
 binary), `authentication`, and `permission` are ordinary effect failures: they are settled under
-`onError: 'return'`, and `retry.on` should exclude them. It is execution policy and can be changed
-on resume. Each attempt retains its error and category. Every agent retry starts a fresh session;
+`onError: 'return'`, and `retry.on` should exclude them, except `permission` for an isolated call
+that [only reads](worktrees.md#calls-that-only-read). It is execution policy and can be changed on
+resume. Each attempt retains its error and category. Every agent retry starts a fresh session;
 previous filesystem edits remain.
 
 Kinds include `timeout`, `idle-timeout` (no output for `idleTimeoutMs`), `rate-limit`, `overloaded`,

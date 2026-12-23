@@ -10,6 +10,7 @@ import type { RunRecord, StepRecord, AttemptRecord } from './record.js';
 import type { WorktreeBase, WorktreeHandle, WorktreePolicy } from './worktree-model.js';
 import type { ResolvedWorktree, WorktreeLedger, WorktreeStep } from './worktree-schema.js';
 import { resolveWorktree } from './worktree-schema.js';
+import { worktreeReadViolationCode } from './step-error.js';
 import { defaultStateDir } from './paths.js';
 import { digest } from './json.js';
 import { CheckpointError } from './checkpoint.js';
@@ -258,6 +259,21 @@ export function handleChange(saved: WorktreeLedger['handles'][string]): Worktree
   };
 }
 
+/** Changed files a read violation's message names before it only counts the rest. */
+const violationFilesShown = 10;
+
+/** The failure of a call with `access: 'read'` that changed its checkout. */
+function readViolation(id: string, files: WorktreeChange['files']): Error {
+  const shown = files.slice(0, violationFilesShown).map(({ path, status }) => `${status} ${path}`);
+  const more = files.length - shown.length;
+  return Object.assign(
+    new Error(
+      `Step ${id} declared read access but changed its checkout: ${shown.join(', ')}${more ? `, and ${String(more)} more` : ''}.`,
+    ),
+    { code: worktreeReadViolationCode },
+  );
+}
+
 /** A live attempt owns the handle through result validation, capture, and durable save. @internal */
 export interface WorktreeLease {
   readonly cwd: string;
@@ -449,6 +465,25 @@ export class RunWorktrees {
     if (paths.length) cache.setupPaths = paths;
     else delete cache.setupPaths;
     await this.save();
+  }
+
+  /** Stage everything a capture may take, reading setup's paths from the saved ledger entry. */
+  private async stage(
+    ledger: WorktreeLedger,
+    path: string,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    await this.driver().run(
+      path,
+      ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'],
+      invocation,
+      {
+        input: capturePathspecs(
+          ledger.caches[digest(path)]?.setupPaths ?? [],
+          this.policy.captureExclude ?? [],
+        ),
+      },
+    );
   }
 
   /** Warn about each captured symlink whose target lies outside the repository, lexically. */
@@ -729,6 +764,13 @@ export class RunWorktrees {
         stepId: id,
       });
       await this.recordSetupPaths(path, cache, invocation);
+      const readOnly = !('id' in parsed) && parsed.access === 'read';
+      // The tree a read-only call must leave as it is; setup may have modified tracked files.
+      let expected = base;
+      if (readOnly && this.policy.setup) {
+        await this.stage(ledger, path, invocation);
+        expected = commitId(await this.driver().text(path, ['write-tree'], invocation));
+      }
       return {
         cwd,
         release,
@@ -749,18 +791,18 @@ export class RunWorktrees {
           // and registered under the same owner, but does not inherit the already-aborted scope.
           const capture = { ...invocation, signal: new AbortController().signal };
           const git = this.driver();
-          // Read setup's paths from the saved ledger entry, so a resumed capture excludes them too.
-          await git.run(
-            path,
-            ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'],
-            capture,
-            {
-              input: capturePathspecs(
-                ledger.caches[digest(path)]?.setupPaths ?? [],
-                this.policy.captureExclude ?? [],
-              ),
-            },
-          );
+          await this.stage(ledger, path, capture);
+          if (readOnly) {
+            // Against the index, not HEAD, so a commit that the agent made counts as well.
+            const changed = await git.run(
+              path,
+              ['diff', '--cached', '--name-status', '-z', '--find-renames', expected, '--'],
+              capture,
+            );
+            const files = changedFiles(changed.stdout);
+            if (files.length) throw readViolation(id, files);
+            return state;
+          }
           const tree = commitId(await git.text(path, ['write-tree'], capture));
           const treeOf = async (commit: string): Promise<string> =>
             commitId(await git.text(ledger.repo, ['rev-parse', `${commit}^{tree}`], capture));
