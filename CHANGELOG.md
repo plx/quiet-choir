@@ -37,8 +37,9 @@
   is missing in type 'AnyRoster'". A definition with a roster, or one imported from its own module,
   already worked.
 - Say what is wrong when `defineRoster` refuses an entry that matches no harness (#627). The type
-  error named only `never`. It now says to check the harness name and the option types, and to
-  declare a shared entry with `satisfies RosterEntry`, which needs no `as const`.
+  error named only `never`. It now says to check the harness name and the option types, to pass a
+  registered harness in `harnesses`, and to declare a shared entry with `satisfies RosterEntry`,
+  which needs no `as const`.
 - Type `ctx.roster` from the entries a workflow's roster still has (#794; ADR 0063). A copy such as
   `const { Writer, ...readers } = roster` kept every entry in the type, so a call to
   `ctx.roster.Writer` compiled and failed at run time. That call now fails typecheck. A copy that

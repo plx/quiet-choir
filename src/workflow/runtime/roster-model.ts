@@ -361,9 +361,9 @@ export type CheckedRoster<TRoster> = 0 extends 1 & TRoster
  * {@link RosterEntry} member, and {@link NoExtraKeys} rejects keys that member does not declare,
  * which a generic parameter would otherwise accept. This is what rejects a `codex` block or
  * `sandbox` on a Claude entry. An entry map whose names did not infer as literals is refused, since
- * it cannot type `ctx.roster`: an entry matches no harness, a shared entry lost its literal
- * `harness` (declare it with `satisfies RosterEntry`), or the value is typed
- * `Record<string, RosterEntry>`.
+ * it cannot type `ctx.roster`: an entry matches neither a built-in harness nor one passed in
+ * `harnesses`, a shared entry lost its literal `harness` (declare it with `satisfies RosterEntry`),
+ * or the value is typed `Record<string, RosterEntry>`.
  */
 export type CheckedRosterEntries<
   E,
@@ -372,7 +372,7 @@ export type CheckedRosterEntries<
   ? // The entry map did not infer literally (an entry matched no harness): refuse it, rather than
     // silently typing `ctx.roster` with an index signature. TypeScript prints this text as the
     // parameter type.
-    'An entry matches no harness: check its harness name and the type of each option, and declare a shared entry with `satisfies RosterEntry`'
+    'An entry matches no harness: check its harness name and the type of each option, pass a registered harness in `harnesses`, and declare a shared entry with `satisfies RosterEntry`'
   : E & {
       readonly [K in keyof E]: NoExtraKeys<E[K], RosterEntry<H>>;
     };

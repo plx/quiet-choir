@@ -398,7 +398,7 @@ it('refuses an entry that matches no harness, saying what to check (#627)', () =
   // The parameter type is what the compiler prints: a sentence, not `never`.
   type Parameter = CheckedRosterEntries<RosterEntries, readonly []>;
   expectTypeOf<Parameter>().not.toBeNever();
-  expectTypeOf<Parameter>().toExtend<`${string}satisfies RosterEntry${string}`>();
+  expectTypeOf<Parameter>().toExtend<`${string}\`harnesses\`${string}satisfies RosterEntry${string}`>();
 });
 
 it('makes registered harness options readonly at every depth, keeping tuples', () => {

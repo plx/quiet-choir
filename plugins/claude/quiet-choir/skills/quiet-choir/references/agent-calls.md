@@ -84,8 +84,9 @@ export default defineWorkflow({
   `const Reviewer = { harness: 'claude', … } satisfies RosterEntry`, which keeps the literal harness
   without `as const` (`satisfies RosterEntry<readonly [typeof myHarness]>` for a registered one).
   The typecheck error `An entry matches no harness` means a misspelled harness, an option of the
-  wrong type or a shared constant without `satisfies`. An entry sets no per-call keys (`prompt`,
-  `schema`, `cwd`, `worktree`, `onError`, `retry`); a standing prompt is a string or a rendered
+  wrong type, a shared constant without `satisfies`, or a registered harness missing from this
+  call's `{ harnesses: [...] }`. An entry sets no per-call keys (`prompt`, `schema`, `cwd`,
+  `worktree`, `onError`, `retry`); a standing prompt is a string or a rendered
   [`Prompt`](prompts.md) in `appendSystemPrompt`. Names are PascalCase identifiers; `text`,
   `readonly` and `edit` are refused.
 - `ctx.roster.Name` is the entry's harness client bound to it, so a call takes the prompt, the

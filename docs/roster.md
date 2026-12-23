@@ -83,7 +83,8 @@ export const roster = defineRoster({ Reader, DeepReader: { ...Reader, model: 'op
 
 For an entry of a registered harness, write `satisfies RosterEntry<readonly [typeof fake]>`. When
 `defineRoster` reports `An entry matches no harness`, some entry has a misspelled harness name, an
-option of the wrong type, or a shared constant whose `harness` widened to `string`.
+option of the wrong type, or a shared constant whose `harness` widened to `string`, or it uses a
+registered harness that this call does not pass in `{ harnesses: [...] }`.
 
 Names are identifiers (`/^[A-Za-z][A-Za-z0-9_]*$/`, at most 64 characters), PascalCase by
 convention, so `ctx.roster.Name` dot access always works. The reserved names `text` (the default
