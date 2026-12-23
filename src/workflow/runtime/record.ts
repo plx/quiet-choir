@@ -1023,6 +1023,8 @@ const recordFieldsSchema = z.object({
         data: jsonSchema,
         stepId: z.string().nullable(),
         frame: z.string().nullable().optional(),
+        // Revision 24 (#515).
+        errorKind: errorKindSchema.nullable().optional(),
       }),
     )
     .max(MAX_RUN_EVENTS)
@@ -1408,7 +1410,8 @@ export function withProjectInstructions(
  * `started` of an inner command's error. It also added the optional `passEnv` names of an exec
  * summary (#792), in `steps` and in a command poll's wait request (`poll.command.exec`).
  * Revision 24 changed only nested shapes: the optional `reason`, `path` and `foundSha256` of a
- * settled file failure (#755), whose schema `steps`, `maps` and `children` share.
+ * settled file failure (#755), whose schema `steps`, `maps` and `children` share, and the optional
+ * `errorKind` of a `run.failed` entry in `events` (#515).
  * @internal
  */
 export const SUPPORTED_SCHEMA_REVISION = 24;

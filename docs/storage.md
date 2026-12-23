@@ -578,8 +578,10 @@ variables passed to the command, present only when there are any and never with 
 fields. Revision-22 records read, replay, resume and fork unchanged without them, and a revision-22
 build refuses to resume, fork or rewrite a revision-23 record. Revision 24 is nested-only: a settled
 file failure (`settledError`) gains the optional `reason`, `path` and `foundSha256` (#755;
-[file effects](command-effects.md#files)). Nothing backfills them. Revision-23 records read, replay,
-resume and fork unchanged without them, and a revision-23 build refuses to resume, fork or rewrite a
+[file effects](command-effects.md#files)), and a `run.failed` entry in `events` that names a root
+effect gains `errorKind`, the root cause's kind at that time (#515;
+[observability](observability.md)). Nothing backfills them. Revision-23 records read, replay, resume
+and fork unchanged without them, and a revision-23 build refuses to resume, fork or rewrite a
 revision-24 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown

@@ -121,6 +121,12 @@
   of ending `blocked`. execute-epic-ticket ticks and extends the epic checklist with `issue.edit`,
   so it reads the body again, instead of overwriting it, when someone else edited it meanwhile. An
   unfinished run of either package needs `--accept-code-change` to resume.
+- Keep the error kind of a refused execution in `workflow events` after a resume (#515; amends ADR
+  0038). A run refused before any attempt, such as for a missing grant, wrote `errorKind` and
+  `retryable` on its live `run.failed` line, but the line replayed from the record lost both once a
+  resume replaced `rootCause`. A `run.failed` entry that names a root effect now keeps `errorKind`
+  in the record (`RunEvent`, record schema revision 24), so `inspect --json` shows it too. Entries
+  saved before are read as they were.
 - Record kind `configuration` for a configuration failure inside an attempt (#514; amends ADR 0007).
   A missing harness adapter, a command without a process runner or a worktree base that does not
   resolve recorded `unknown` on the attempt, on `rootCause` and in events, although a refusal before

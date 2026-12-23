@@ -113,7 +113,7 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '22': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 23 (#760) changed only nested shapes of failed commands, so it repeats 22.
   '23': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
-  // Revision 24 (#755) changed only the nested settled failure of a file effect, so it repeats 23.
+  // Revision 24 (#755, #515) changed only nested shapes of failures and events, so it repeats 23.
   '24': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
@@ -223,7 +223,7 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   },
   '24': {
     zod: '4.6.7',
-    run: '89c5078135ec4170f454f1f918aaeb840f9893aeeb5aece06eb368c616a0c866',
+    run: 'cb9b56071b92a2a5e6cb3fbba4becb89c93ccf29582b6a06ffc56fe7e0a433e7',
     steps: 'b416e0721efb7d55d9a2385fb77a557809c6f26e9e5c8f3979569a99e74bb273',
   },
 };
@@ -3684,6 +3684,26 @@ describe('revision-twenty-three records (settled file failures before reasons, #
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
     expect(saved.steps).toEqual(original.steps);
     expect(saved.children).toEqual(original.children);
+  });
+
+  it('resume into the same refusal, whose event keeps its kind beside the old one (#515)', async () => {
+    await install();
+    stage = 'refused';
+    const resume = { ...options, stateDir, runId, resume: true, execRunner } as const;
+    await expect(runWorkflow(failingFiles, resume)).rejects.toThrow('--grant write');
+    stage = 'tail';
+    await expect(runWorkflow(failingFiles, resume)).rejects.toThrow('fixture tail');
+    const record = await readRun({ stateDir, runId });
+    const refusals = record.events?.filter((event) => event.stepId === 'edit') ?? [];
+    expect(refusals.map((event) => event.errorKind)).toEqual([undefined, 'configuration']);
+    const lines = runFailedLines(record);
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).not.toHaveProperty('errorKind');
+    expect(lines[2]).toMatchObject({ step: 'edit', errorKind: 'configuration', retryable: false });
+    await editSnapshot(runId, (raw) => {
+      for (const event of raw['events'] as Record<string, unknown>[]) event['errorKind'] = 'other';
+    });
+    await expect(readRun({ stateDir, runId })).rejects.toThrow();
   });
 
   it('fork with every settled file failure copied as saved', async () => {

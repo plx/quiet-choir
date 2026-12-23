@@ -699,6 +699,33 @@ describe('recordEventLines failure kinds', () => {
     expect(earlier).not.toHaveProperty('errorKind');
   });
 
+  it('takes a run.failed kind saved on the event first, in any execution (#515)', () => {
+    const run = record({
+      status: 'failed',
+      executions: [
+        { ...execution(1, 0, 50), outcome: 'failed' },
+        { ...execution(2, 60, 120), outcome: 'failed' },
+      ],
+      events: [
+        event('run.failed', 50, { stepId: 'refused', errorKind: 'configuration' }),
+        event('run.failed', 55, { stepId: 'a', errorKind: 'rate-limit' }),
+        event('run.failed', 120, { execution: 2, stepId: 'a', errorKind: null }),
+      ],
+      rootCause: { stepId: 'a', error: 'boom', errorKind: 'schema', effect: null },
+      steps: {
+        a: step([attempt(1, 'failed', 40, { errorKind: 'timeout', execution: 1 })], {
+          status: 'failed',
+        }),
+      },
+    });
+    const failures = parse(read(run).lines).filter((line) => line.ev === 'run.failed');
+    expect(failures.map((line) => [line.step, line.errorKind, line.retryable])).toEqual([
+      ['refused', 'configuration', false],
+      ['a', 'rate-limit', true],
+      ['a', null, false],
+    ]);
+  });
+
   it('keeps an oversized step.failed line within 512 bytes and keeps the pair', () => {
     const run = record({
       steps: {
@@ -912,9 +939,65 @@ describe('recordEventLines following', () => {
 });
 
 describe('recordEventLines parity with the live stream', () => {
+  /** The `run.failed` lines that `--events` writes live for `events`. */
+  const liveFailures = (events: readonly WorkflowEvent[]) => {
+    const memory = new EventLineMemory();
+    return parse(
+      events
+        .map((event) => formatEventLine(event, memory))
+        .filter((line): line is string => line !== null),
+    ).filter((line) => line.ev === 'run.failed');
+  };
+  const recordedFailures = (run: RunRecord) =>
+    parse(recordEventLines(run, null, 'all').lines).filter((line) => line.ev === 'run.failed');
+  // The live ms reads the event times and the recorded one the execution's start and end, each
+  // sampled from the clock separately, so the two agree only to within scheduling jitter: a few
+  // milliseconds idle, tens under the coverage run's load.
+  const withoutMs = (lines: EventLine[]) => lines.map((line) => ({ ...line, ms: null }));
+
+  // #515: the refusal leaves no attempt to read the kind from once a resume replaced the root cause.
+  stateIt(
+    'keeps the kind of a refusal before an attempt after a resume replaced the root cause',
+    async ({ stateDir, runs }) => {
+      let refused = true;
+      const definition = defineWorkflow({
+        name: 'refused',
+        version: '1',
+        input: z.null(),
+        output: z.null(),
+        async run(ctx) {
+          if (refused)
+            await ctx.claude.text('edit', {
+              prompt: 'x',
+              tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write'],
+            });
+          throw new Error('tail');
+        },
+      });
+      const options = { stateDir, runId: 'refused', input: null, requireGrants: true };
+      const events: WorkflowEvent[] = [];
+      const onEvent = (event: WorkflowEvent) => void events.push(event);
+      await expect(runs.run(definition, { ...options, onEvent })).rejects.toThrow('--grant write');
+      const live = liveFailures(events);
+      expect(live).toMatchObject([{ step: 'edit', errorKind: 'configuration', retryable: false }]);
+      expect((await readRun(options)).steps).toEqual({});
+
+      refused = false;
+      await expect(runs.run(definition, { ...options, resume: true })).rejects.toThrow('tail');
+      const final = await readRun(options);
+      expect(final.rootCause).toMatchObject({ stepId: null, errorKind: null });
+      const recorded = recordedFailures(final);
+      expect(recorded).toHaveLength(2);
+      expect(withoutMs(recorded.slice(0, 1))).toEqual(withoutMs(live));
+      // A body failure names no effect, so its event and line have no kind.
+      expect(recorded[1]).not.toHaveProperty('errorKind');
+      expect(final.events?.at(-1)).not.toHaveProperty('errorKind');
+    },
+  );
+
   // #476: a nested ctx.map failure's root cause is the leaf's own failure, so the follower's
-  // earlier-execution run.failed line, which reads the leaf's last failed attempt, matches the line
-  // --events printed live, even after a resume replaced the root cause.
+  // earlier-execution run.failed line matches the line --events printed live, even after a resume
+  // replaced the root cause.
   stateIt(
     'derives an earlier execution nested-map run.failed line that matches the live one',
     async ({ stateDir, runs }) => {
@@ -945,12 +1028,7 @@ describe('recordEventLines parity with the live stream', () => {
       await expect(
         runs.run(definition, { ...options, onEvent: (event) => void events.push(event) }),
       ).rejects.toThrow('slow');
-      const memory = new EventLineMemory();
-      const live = parse(
-        events
-          .map((event) => formatEventLine(event, memory))
-          .filter((line): line is string => line !== null),
-      ).filter((line) => line.ev === 'run.failed');
+      const live = liveFailures(events);
       expect(live).toMatchObject([
         { step: 'outer/0/inner/0/run', errorKind: 'timeout', retryable: true },
       ]);
@@ -960,14 +1038,11 @@ describe('recordEventLines parity with the live stream', () => {
       const final = await readRun(options);
       expect(final.status).toBe('completed');
       expect(final.rootCause ?? null).toBeNull();
-      const recorded = parse(recordEventLines(final, null, 'all').lines).filter(
-        (line) => line.ev === 'run.failed',
-      );
-      // The live ms reads the event times and the recorded one the execution's start and end, each
-      // sampled from the clock separately, so the two agree only to within scheduling jitter: a few
-      // milliseconds idle, tens under the coverage run's load.
-      const withoutMs = (lines: EventLine[]) => lines.map((line) => ({ ...line, ms: null }));
+      const recorded = recordedFailures(final);
       expect(withoutMs(recorded)).toEqual(withoutMs(live));
+      // A record from before the event kept its kind reads the leaf's last failed attempt instead.
+      for (const event of final.events ?? []) delete (event as { errorKind?: unknown }).errorKind;
+      expect(withoutMs(recordedFailures(final))).toEqual(withoutMs(live));
       const [recordedMs, liveMs] = [recorded[0]?.ms, live[0]?.ms];
       expect(recordedMs).toEqual(expect.any(Number));
       expect(liveMs).toEqual(expect.any(Number));

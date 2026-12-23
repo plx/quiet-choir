@@ -304,10 +304,10 @@ from the record have limits:
 
 - Live-only `agent.*` events are not persisted.
 - `step.failed` lines carry that attempt's recorded `errorKind` (null when none) and `retryable`,
-  and `run.failed` lines that name a root effect carry the pair from `rootCause`, so you can branch
+  and `run.failed` lines that name a root effect carry the pair of the live line, so you can branch
   on `retryable` without re-reading the record. It means a transient kind, not a guaranteed retry.
-  An older execution's `run.failed` takes the root step's attempt kind from that execution and omits
-  the pair when the record has none.
+  In a record from before schema revision 24, a resume can lose the pair of an earlier execution's
+  `run.failed` when that failure came before any attempt, such as a missing grant.
 - The record keeps only the latest 500 run events, so `phase`, `log` and `wait.tolerated` lines can
   be evicted before a slow follower reads them. Step and question lines are not subject to that cap.
 - `toolUses` comes from the attempt's recorded `diagnostics.toolUses`. The `step.completed` warnings

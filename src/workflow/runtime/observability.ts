@@ -161,6 +161,8 @@ export class RunObservations {
       this.execution.errorStack = errorStack(error);
       this.#record.errorStack = this.execution.errorStack;
     }
+    const rootCause = type === 'run.failed' ? this.#record.rootCause : undefined;
+    const stepId = rootCause?.stepId ?? null;
     const event: RunEvent = {
       at: new Date().toISOString(),
       execution: this.execution.n,
@@ -169,7 +171,9 @@ export class RunObservations {
       total: this.phase?.total ?? null,
       message: this.execution.error,
       data: null,
-      stepId: type === 'run.failed' ? (this.#record.rootCause?.stepId ?? null) : null,
+      stepId,
+      // A body failure names no effect and has no kind.
+      ...(stepId === null ? {} : { errorKind: rootCause?.errorKind ?? null }),
     };
     this.#append(event);
     return event;

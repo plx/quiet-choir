@@ -4424,10 +4424,6 @@ export async function runWorkflow<
           message: record.error,
           attempt: 0,
           runId: record.id,
-          // The root effect's recorded kind; a body failure names no effect and carries none.
-          ...(failed.type === 'run.failed' && record.rootCause.stepId !== null
-            ? { errorKind: record.rootCause.errorKind ?? null }
-            : {}),
         });
       }
       throw error;
