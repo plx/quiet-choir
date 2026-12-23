@@ -429,12 +429,8 @@ describe('workflow cancel refusals', () => {
       expect(failure.message).toContain(`format version ${String(formatVersion)}`);
       expect(failure.details).toMatchObject({ formatVersion, status: 'running' });
       expect(await readFile(legacy, 'utf8')).toBe(before);
-      // Taking the lock creates an empty run directory; nothing else, no `.vN` backup, remains.
-      expect((await readdir(stateDir)).filter((name) => name !== '.gitignore')).toEqual([
-        'run-1',
-        'run-1.json',
-      ]);
-      expect(await readdir(join(stateDir, 'run-1'))).toEqual([]);
+      // Neither the run directory that taking the lock creates nor a `.vN` backup remains.
+      expect(await readdir(stateDir)).toEqual(['.gitignore', 'run-1.json']);
     },
   );
 
@@ -656,10 +652,11 @@ describe('ending a run no process owns (ADR 0057)', () => {
     expect(record).toEqual(original);
   });
 
-  it('refuses a run that vanished before the lock with run.not_found', async () => {
+  it('refuses a run that vanished before the lock with run.not_found and leaves no directory', async () => {
     await expect(cancelUnownedRun({ stateDir, runId: 'run-1' })).rejects.toMatchObject({
       code: 'run.not_found',
     });
+    expect(await readdir(stateDir)).toEqual(['.gitignore']);
   });
 
   it('migrates a flat format-6 record as it saves the cancellation', async () => {

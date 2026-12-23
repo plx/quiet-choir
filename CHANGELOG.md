@@ -2,6 +2,10 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Leave no empty run directory behind when a command locks a run that was removed just before
+  (#489). `workflow cancel`, `tick`, `resume` and the other writers created `<stateDir>/<runId>/`
+  for the lock and kept it. Every release of the run lock now removes that directory if it is empty,
+  also for a run whose record is still a flat `<runId>.json`. A directory with any content stays.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

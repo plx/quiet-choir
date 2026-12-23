@@ -1091,6 +1091,20 @@ export default defineWorkflow({ name: 'debounce', version: '1', input: z.null(),
       exitCode: 1,
     });
   });
+  it('leaves no run directory behind when the run is removed just before its lock', async () => {
+    const f = await fixture();
+    ownershipSpy.mockImplementationOnce(async (options) => {
+      const ownership = await actualStore.inspectRunOwnership(options);
+      await rm(join(f.stateDir, 'run'), { recursive: true });
+      return ownership;
+    });
+    expect(oneEntryPerRun(await tick.execute(f.tickPlan))).toMatchObject({
+      resumed: [],
+      skipped: [{ runId: 'run', reason: 'unreadable' }],
+    });
+    expect(await readdir(f.stateDir)).toEqual(['.gitignore']);
+  });
+
   it('resumes a due suspended run behind a dead owner lock without counting a stale recovery', async () => {
     const f = await fixture();
     await deadOwnerLock(f.stateDir, 'run');

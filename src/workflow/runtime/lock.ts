@@ -1,6 +1,6 @@
 import { createStorageDirectory, syncDirectory, syncHandle } from './storage-io.js';
 import { randomUUID } from 'node:crypto';
-import { link, lstat, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readFile, readdir, rename, rm, rmdir } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -428,9 +428,20 @@ export async function withRunGuard<T>(
 }
 
 /**
+ * Remove `<runId>/` when it holds nothing, which is what locking a run that is gone, or whose record
+ * is still a flat file, leaves behind. Call it only while holding the legacy guard: every writer
+ * takes that first, so none can be about to publish its lock in the directory. `rmdir` keeps a
+ * directory with any content, and no failure here may fail a release.
+ */
+async function removeEmptyRunDirectory(stateDir: string, runId: string): Promise<void> {
+  await rmdir(runDirectory(stateDir, runId)).catch(() => undefined);
+}
+
+/**
  * Acquire both the legacy guard and current ownership, always in the same order, for every run —
  * migrated or not — so a pre-format-7 binary starting the same run ID in the same explicit state
- * container is excluded even when no legacy record exists yet. @internal
+ * container is excluded even when no legacy record exists yet. The release removes a run directory
+ * that is then empty, as when `workflow rm` removed the run just before the lock. @internal
  */
 export async function lockRun(
   stateDir: string,
@@ -444,6 +455,7 @@ export async function lockRun(
   try {
     owner = await acquireLock(stateDir, runId, primary, options);
   } catch (error) {
+    await removeEmptyRunDirectory(stateDir, runId);
     try {
       await guard();
     } catch (releaseError) {
@@ -466,6 +478,7 @@ export async function lockRun(
       } catch (error) {
         errors.push(error);
       }
+    await removeEmptyRunDirectory(stateDir, runId);
     try {
       await guard();
     } catch (error) {
