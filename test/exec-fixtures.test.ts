@@ -1475,7 +1475,8 @@ describe('fixture export of settled and absorbed exec failures', () => {
     }
   });
 
-  // measured: 4.9 s alone on a busy 4-core machine (dominated by process startup and four deadlines)
+  // measured: 4.8 s alone and 4.6 s in a coverage run of this file, both on a loaded 4-core machine
+  // (dominated by process startup and four deadlines)
   it(
     'exports every other command failure as an error rule, and the replay fails the same way (#507)',
     { timeout: 20_000 },

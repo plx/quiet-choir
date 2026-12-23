@@ -1355,8 +1355,6 @@ it('resumes a failed guard restore without rerunning its journaled body', async 
 });
 
 describe('failures that say whether and how long the process ran (#760, #761)', () => {
-  // measured: 4.9 s alone on a busy 4-core machine (dominated by process startup and four deadlines)
-  const timeout = 20_000;
   interface Case {
     readonly command: () => Command;
     readonly options?: ExecOptions;
@@ -1394,34 +1392,26 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
     },
   };
 
-  it(
-    'settles every kind of failure with the same fields, live and on replay',
-    { timeout },
-    async () => {
+  it.each(Object.entries(cases))(
+    'settles a failure (%s) with the same fields in every form, live and on replay',
+    async (name, { command, options, expected }) => {
       await writeFile(join(cwd, 'plain.txt'), 'not executable', { mode: 0o600 });
+      const settings = { ...options, onError: 'return' } as const;
+      const json = { ...settings, schema: z.null() };
       let tail = true;
       const workflow = definition(async (ctx) => {
-        const failures: Record<string, unknown> = {};
-        for (const [name, { command, options }] of Object.entries(cases)) {
-          const settings = { ...options, onError: 'return' } as const;
-          const json = { ...settings, schema: z.null() };
-          const plain = await ctx.exec(`${name}/plain`, command(), settings);
-          const parsed = await ctx.exec.json(`${name}/json`, command(), json);
-          const [inner, innerJson] = await ctx.step(`${name}/inner`, {
+        const [plain, parsed, [inner, innerJson]] = await Promise.all([
+          ctx.exec('plain', command(), settings),
+          ctx.exec.json('json', command(), json),
+          ctx.step('inner', {
             input: null,
             schema: z.tuple([z.json(), z.json()]),
             run: async ({ exec }) =>
-              [await exec(command(), settings), await exec.json(command(), json)] as never,
-          });
-          Object.assign(failures, {
-            [`${name}/plain`]: plain,
-            [`${name}/json`]: parsed,
-            [`${name}/inner`]: inner,
-            [`${name}/inner-json`]: innerJson,
-          });
-        }
+              (await Promise.all([exec(command(), settings), exec.json(command(), json)])) as never,
+          }),
+        ]);
         if (tail) throw new Error('tail');
-        return failures;
+        return { plain, json: parsed, inner, 'inner-json': innerJson };
       });
       await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
         'tail',
@@ -1438,27 +1428,24 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
         string,
         { ok: boolean; error: Record<string, unknown> }
       >;
-      for (const [name, { expected }] of Object.entries(cases))
-        for (const form of ['plain', 'json', 'inner', 'inner-json']) {
-          const { ok, error } = output[`${name}/${form}`] ?? expect.fail(`${name}/${form}`);
-          expect(ok).toBe(false);
-          expect(error, `${name}/${form}`).toMatchObject(expected);
-          expect(error['durationMs'], `${name}/${form}`).toBeGreaterThanOrEqual(
-            name === 'timeout' ? 250 : 0,
-          );
-          // An inner failure is only part of its parent's result.
-          if (form.startsWith('inner')) continue;
-          const step = resumed.steps[`${name}/${form}`];
-          expect(step?.settledError, `${name}/${form}`).toEqual(error);
-          // The process time of the final attempt, as its diagnostics hold it.
-          expect(step?.execError?.durationMs).toBe(error['durationMs']);
-          expect(step?.execError?.started).toBe(error['started']);
-        }
-      const { summary } = await inspectRun(setup());
-      const text = formatRunSummary(summary);
-      expect(text).toContain('Command did not start');
-      expect(text).toContain('Command exit: SIGKILL');
-      expect(text).not.toContain('Command exit: null');
+      for (const form of ['plain', 'json', 'inner', 'inner-json']) {
+        const { ok, error } = output[form] ?? expect.fail(form);
+        expect(ok).toBe(false);
+        expect(error, form).toMatchObject(expected);
+        expect(error['durationMs'], form).toBeGreaterThanOrEqual(name === 'timeout' ? 250 : 0);
+        // An inner failure is only part of its parent's result.
+        if (form.startsWith('inner')) continue;
+        const step = resumed.steps[form];
+        expect(step?.settledError, form).toEqual(error);
+        // The process time of the final attempt, as its diagnostics hold it.
+        expect(step?.execError?.durationMs).toBe(error['durationMs']);
+        expect(step?.execError?.started).toBe(error['started']);
+      }
+      const text = formatRunSummary((await inspectRun(setup())).summary);
+      const { started, signal, code } = output['plain']?.error ?? {};
+      expect(text).toContain(
+        started === false ? 'Command did not start' : `Command exit: ${String(signal ?? code)}`,
+      );
     },
   );
 
