@@ -180,6 +180,8 @@ const revisionTwentyTwoExportDigest =
 // digest(readRun(...)) of the installed revision-twenty-three fixture, computed on unmodified main a4fd4a2.
 const revisionTwentyThreeReadDigest =
   '2d7aff703c64c3eae8cdf22c2f08447b0353984c2203ffe624552ad3830200d9';
+// digest(readRun(...)) of the installed settled-merges fixture, computed on unmodified main effb37c.
+const settledMergesReadDigest = 'a4016d24a548f250e70954fdba1994d481933dcb7a103824a595a46e8d917eae';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -3760,6 +3762,27 @@ describe('revision-twenty-three records (settled file failures before reasons, #
       await edit({ reason: 'missing', path: 'docs/none.md', foundSha256: null, ...bad });
       await expect(readRun({ stateDir, runId })).rejects.toThrow();
     }
+  });
+});
+
+describe('records with settled merges before their reasons (#796)', () => {
+  const runId = 'settled-merges';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/settled-merges-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+
+  it('read exactly as on main', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(22);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(settledMergesReadDigest);
   });
 });
 

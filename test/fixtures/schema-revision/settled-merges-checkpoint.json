@@ -1,0 +1,460 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": [],
+    "strictProfiles": false
+  },
+  "createdAt": "2026-12-23T22:48:15.959Z",
+  "cwd": "/",
+  "engine": { "node": "v26.15.1", "quietChoir": "0.0.0", "tsx": "4.23.16", "zod": "4.6.7" },
+  "error": "fixture tail",
+  "errorStack": "Error: fixture tail\n    at Object.run (/fixture/gen-merges.mts:53:11)\n    at async executeOwned (/fixture/src/workflow/runtime/runner.ts:4146:22)\n    at async runWorkflow (/fixture/src/workflow/runtime/runner.ts:4396:32)\n    at async <anonymous> (/fixture/gen-merges.mts:58:1)",
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-23T22:48:15.962Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-23T22:48:18.996Z",
+      "data": null,
+      "execution": 1,
+      "message": "fixture tail",
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.failed"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": "2026-12-23T22:48:18.995Z",
+      "error": "fixture tail",
+      "errorStack": "Error: fixture tail\n    at Object.run (/fixture/gen-merges.mts:53:11)\n    at async executeOwned (/fixture/src/workflow/runtime/runner.ts:4146:22)\n    at async runWorkflow (/fixture/src/workflow/runtime/runner.ts:4396:32)\n    at async <anonymous> (/fixture/gen-merges.mts:58:1)",
+      "n": 1,
+      "outcome": "failed",
+      "pid": 10231,
+      "startedAt": "2026-12-23T22:48:15.961Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "430d408c-1fb3-41e1-95e1-744f26fe9294",
+  "grantedProfiles": {},
+  "grants": [],
+  "harness": { "kind": "none", "previousKinds": [] },
+  "id": "settled-merges",
+  "input": null,
+  "maps": {},
+  "maxChildDepth": 8,
+  "nextWakeAt": null,
+  "output": null,
+  "phase": null,
+  "policy": [],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "recoveryCause": { "kind": "authoring" },
+  "recoveryHint": "All recorded work has terminal outcomes, including settled map items. Fix the workflow tail, output or configuration and use --resume --accept-code-change to re-finalize; unchanged identities reuse their results.",
+  "replayWarnings": [],
+  "rootCause": { "effect": null, "error": "fixture tail", "errorKind": null, "stepId": null },
+  "runBudget": { "maxRunAgentAttempts": null, "maxRunCostUsd": null, "maxWindowUtilization": null },
+  "schemaRevision": 22,
+  "seq": 19,
+  "sessionSalt": "ef831349-4770-45c1-9e8e-b63aa5f0b7f1",
+  "status": "failed",
+  "steps": {
+    "conflict": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 1123,
+          "effort": null,
+          "error": "Merge input f615e61842de8fd64086b282c0caeda2e6178245 conflicts: a.txt",
+          "errorKind": "unknown",
+          "errorStack": "Error: Merge input f615e61842de8fd64086b282c0caeda2e6178245 conflicts: a.txt\n    at computeIntegration (/fixture/src/workflow/runtime/worktree-merge.ts:289:15)\n    at async integrate (/fixture/src/workflow/runtime/worktree-merge.ts:384:23)\n    at async RunWorktrees.merge (/fixture/src/workflow/runtime/worktrees.ts:801:12)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "70ccb3a3f78fe2af1307c1bd2248fd751949dd64f0a19f3d2f497a70f8131f30",
+          "finishedAt": "2026-12-23T22:48:18.438Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-23T22:48:17.315Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 1123,
+      "error": "Merge input f615e61842de8fd64086b282c0caeda2e6178245 conflicts: a.txt",
+      "errorStack": "Error: Merge input f615e61842de8fd64086b282c0caeda2e6178245 conflicts: a.txt\n    at computeIntegration (/fixture/src/workflow/runtime/worktree-merge.ts:289:15)\n    at async integrate (/fixture/src/workflow/runtime/worktree-merge.ts:384:23)\n    at async RunWorktrees.merge (/fixture/src/workflow/runtime/worktrees.ts:801:12)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "fingerprint": "70ccb3a3f78fe2af1307c1bd2248fd751949dd64f0a19f3d2f497a70f8131f30",
+      "finishedAt": "2026-12-23T22:48:18.438Z",
+      "identity": {
+        "input": "83621ccbf0187193d3b7eff64ff6209f22ce1b76b5f29a822a960599f1260f82",
+        "kind": "532f53631c5865a58c44aeb6665e3c39eff9fcb1369e4ff3066568c964adf93f",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "44ebdf54404a4ee69016a24a6db2aded96b661997d655dc55e0e544111d66fed"
+      },
+      "kind": "merge",
+      "launchStamp": 1,
+      "merge": {
+        "base": "2ef65d328256da90291754131041584abc8229dd",
+        "changes": [
+          {
+            "base": "2ef65d328256da90291754131041584abc8229dd",
+            "commit": "12609147e9aa4dafefc2f39de989698d60bd920a",
+            "files": [],
+            "ref": null
+          },
+          {
+            "base": "2ef65d328256da90291754131041584abc8229dd",
+            "commit": "f615e61842de8fd64086b282c0caeda2e6178245",
+            "files": [],
+            "ref": null
+          }
+        ],
+        "checkoutBranch": null,
+        "date": "2026-12-23T22:48:17.315Z",
+        "expected": null,
+        "ref": "refs/quiet-choir/settled-merges/9fbd6544-e2b8-4c7a-89e6-bd1e2f13e247/06b39409763db96470c5c8bfadd14bc0ae2234216276b0d2c405fd81e0f25bad",
+        "target": "ref"
+      },
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 2,
+      "settleStamp": 2,
+      "settledError": {
+        "attempts": 1,
+        "kind": "unknown",
+        "message": "Merge input f615e61842de8fd64086b282c0caeda2e6178245 conflicts: a.txt"
+      },
+      "startedAt": "2026-12-23T22:48:17.315Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "dirty": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 90,
+          "effort": null,
+          "error": "Merge target checkout is dirty; commit or stash changes before integration.",
+          "errorKind": "unknown",
+          "errorStack": "Error: Merge target checkout is dirty; commit or stash changes before integration.\n    at cleanCheckout (/fixture/src/workflow/runtime/worktree-merge.ts:204:11)\n    at async checkMergeTarget (/fixture/src/workflow/runtime/worktree-merge.ts:225:28)\n    at async integrate (/fixture/src/workflow/runtime/worktree-merge.ts:351:5)\n    at async RunWorktrees.merge (/fixture/src/workflow/runtime/worktrees.ts:801:12)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "eeb7cf655cdb51f9f05fbe16847ce544ccfcacb143735c4bcd3eaaffc692c706",
+          "finishedAt": "2026-12-23T22:48:18.602Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-23T22:48:18.512Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 90,
+      "error": "Merge target checkout is dirty; commit or stash changes before integration.",
+      "errorStack": "Error: Merge target checkout is dirty; commit or stash changes before integration.\n    at cleanCheckout (/fixture/src/workflow/runtime/worktree-merge.ts:204:11)\n    at async checkMergeTarget (/fixture/src/workflow/runtime/worktree-merge.ts:225:28)\n    at async integrate (/fixture/src/workflow/runtime/worktree-merge.ts:351:5)\n    at async RunWorktrees.merge (/fixture/src/workflow/runtime/worktrees.ts:801:12)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "fingerprint": "eeb7cf655cdb51f9f05fbe16847ce544ccfcacb143735c4bcd3eaaffc692c706",
+      "finishedAt": "2026-12-23T22:48:18.602Z",
+      "identity": {
+        "input": "33592a9540948aaf547d79ce866c082ea79e6d4686a26c2a028f83a896b12657",
+        "kind": "532f53631c5865a58c44aeb6665e3c39eff9fcb1369e4ff3066568c964adf93f",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "44ebdf54404a4ee69016a24a6db2aded96b661997d655dc55e0e544111d66fed"
+      },
+      "kind": "merge",
+      "launchStamp": 2,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 3,
+      "settleStamp": 3,
+      "settledError": {
+        "attempts": 1,
+        "kind": "unknown",
+        "message": "Merge target checkout is dirty; commit or stash changes before integration."
+      },
+      "startedAt": "2026-12-23T22:48:18.512Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "invalid": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 68,
+          "effort": null,
+          "error": "Git check-ref-format failed: 1",
+          "errorKind": "process",
+          "errorStack": "ExecError: Git check-ref-format failed: 1\n    at WorktreeGit.run (/fixture/src/worktrees/git.ts:201:13)\n    at async checkMergeTarget (/fixture/src/workflow/runtime/worktree-merge.ts:222:5)\n    at async integrate (/fixture/src/workflow/runtime/worktree-merge.ts:351:5)\n    at async RunWorktrees.merge (/fixture/src/workflow/runtime/worktrees.ts:801:12)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "execError": {
+            "code": 1,
+            "durationMs": 48,
+            "signal": null,
+            "stderrTail": "",
+            "stdoutTail": "",
+            "truncated": false
+          },
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "6fa6f65a820925f86ea9fa632d5534529eab6eaa1744aee22e1677b1181594e0",
+          "finishedAt": "2026-12-23T22:48:18.973Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-23T22:48:18.905Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 68,
+      "error": "Git check-ref-format failed: 1",
+      "errorStack": "ExecError: Git check-ref-format failed: 1\n    at WorktreeGit.run (/fixture/src/worktrees/git.ts:201:13)\n    at async checkMergeTarget (/fixture/src/workflow/runtime/worktree-merge.ts:222:5)\n    at async integrate (/fixture/src/workflow/runtime/worktree-merge.ts:351:5)\n    at async RunWorktrees.merge (/fixture/src/workflow/runtime/worktrees.ts:801:12)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "execError": {
+        "code": 1,
+        "durationMs": 48,
+        "signal": null,
+        "stderrTail": "",
+        "stdoutTail": "",
+        "truncated": false
+      },
+      "fingerprint": "6fa6f65a820925f86ea9fa632d5534529eab6eaa1744aee22e1677b1181594e0",
+      "finishedAt": "2026-12-23T22:48:18.973Z",
+      "identity": {
+        "input": "ee3d79fb9db4b2bb0f564d282d6dac0329c47e96e285b7412256ee5685da75c4",
+        "kind": "532f53631c5865a58c44aeb6665e3c39eff9fcb1369e4ff3066568c964adf93f",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "44ebdf54404a4ee69016a24a6db2aded96b661997d655dc55e0e544111d66fed"
+      },
+      "kind": "merge",
+      "launchStamp": 4,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 5,
+      "settleStamp": 5,
+      "settledError": {
+        "attempts": 1,
+        "kind": "process",
+        "message": "Git check-ref-format failed: 1"
+      },
+      "startedAt": "2026-12-23T22:48:18.905Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "merged": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 1200,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "6f48c422afcaeefcf86f9f9d2a441afe8943b2908683ac2368ca279862d82584",
+          "finishedAt": "2026-12-23T22:48:17.288Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-23T22:48:16.088Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 1200,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "6f48c422afcaeefcf86f9f9d2a441afe8943b2908683ac2368ca279862d82584",
+      "finishedAt": "2026-12-23T22:48:17.288Z",
+      "identity": {
+        "input": "1a963c6700352792ecaf43974714fd04dd86eeb710d468a70e838bed3e9b06a4",
+        "kind": "532f53631c5865a58c44aeb6665e3c39eff9fcb1369e4ff3066568c964adf93f",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "44ebdf54404a4ee69016a24a6db2aded96b661997d655dc55e0e544111d66fed"
+      },
+      "kind": "merge",
+      "launchStamp": 0,
+      "merge": {
+        "base": "2ef65d328256da90291754131041584abc8229dd",
+        "changes": [
+          {
+            "base": "2ef65d328256da90291754131041584abc8229dd",
+            "commit": "12609147e9aa4dafefc2f39de989698d60bd920a",
+            "files": [],
+            "ref": null
+          }
+        ],
+        "checkoutBranch": null,
+        "date": "2026-12-23T22:48:16.088Z",
+        "expected": null,
+        "ref": "refs/quiet-choir/settled-merges/9fbd6544-e2b8-4c7a-89e6-bd1e2f13e247/d34ae19d103b95c12c25ea2fd591ffa7badf9ba6cc51a2aba43c4816a0955375",
+        "result": {
+          "commit": "639c37a9964242e3f1f0e32dcc2e9bc1216e7302",
+          "conflicts": [],
+          "merged": ["12609147e9aa4dafefc2f39de989698d60bd920a"]
+        },
+        "target": "ref"
+      },
+      "output": {
+        "commit": "639c37a9964242e3f1f0e32dcc2e9bc1216e7302",
+        "conflicts": [],
+        "merged": ["12609147e9aa4dafefc2f39de989698d60bd920a"]
+      },
+      "phase": null,
+      "request": null,
+      "seq": 1,
+      "settleStamp": 1,
+      "startedAt": "2026-12-23T22:48:16.088Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "occupied": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 255,
+          "effort": null,
+          "error": "Merge target refs/heads/main is checked out; use target: 'checkout' explicitly for this checkout.",
+          "errorKind": "unknown",
+          "errorStack": "Error: Merge target refs/heads/main is checked out; use target: 'checkout' explicitly for this checkout.\n    at branchFree (/fixture/src/workflow/runtime/worktree-merge.ts:185:11)\n    at async checkMergeTarget (/fixture/src/workflow/runtime/worktree-merge.ts:223:5)\n    at async integrate (/fixture/src/workflow/runtime/worktree-merge.ts:351:5)\n    at async RunWorktrees.merge (/fixture/src/workflow/runtime/worktrees.ts:801:12)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "ef2e28b294f349471a0e7f21698fa1154eece7320c242304634a083d15636bdd",
+          "finishedAt": "2026-12-23T22:48:18.874Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-23T22:48:18.619Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 255,
+      "error": "Merge target refs/heads/main is checked out; use target: 'checkout' explicitly for this checkout.",
+      "errorStack": "Error: Merge target refs/heads/main is checked out; use target: 'checkout' explicitly for this checkout.\n    at branchFree (/fixture/src/workflow/runtime/worktree-merge.ts:185:11)\n    at async checkMergeTarget (/fixture/src/workflow/runtime/worktree-merge.ts:223:5)\n    at async integrate (/fixture/src/workflow/runtime/worktree-merge.ts:351:5)\n    at async RunWorktrees.merge (/fixture/src/workflow/runtime/worktrees.ts:801:12)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2357:26)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2281:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1637:20)",
+      "fingerprint": "ef2e28b294f349471a0e7f21698fa1154eece7320c242304634a083d15636bdd",
+      "finishedAt": "2026-12-23T22:48:18.874Z",
+      "identity": {
+        "input": "01d2fbf663f55ab02b91a6f3795146c132d9abb85cd62434176d28a72aa3bb87",
+        "kind": "532f53631c5865a58c44aeb6665e3c39eff9fcb1369e4ff3066568c964adf93f",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "schema": "44ebdf54404a4ee69016a24a6db2aded96b661997d655dc55e0e544111d66fed"
+      },
+      "kind": "merge",
+      "launchStamp": 3,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 4,
+      "settleStamp": 4,
+      "settledError": {
+        "attempts": 1,
+        "kind": "unknown",
+        "message": "Merge target refs/heads/main is checked out; use target: 'checkout' explicitly for this checkout."
+      },
+      "startedAt": "2026-12-23T22:48:18.619Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    }
+  },
+  "updatedAt": "2026-12-23T22:48:18.996Z",
+  "workflow": {
+    "fingerprint": "1229e5ea621ac11ceb1703df6828b46ce6a97f810fec9a4b7d27b56ebabd1fc3",
+    "identity": {
+      "code": null,
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  },
+  "worktreeWarnings": [
+    "Worktree isolation sees committed files only; the source checkout has uncommitted changes."
+  ],
+  "worktrees": {
+    "caches": {},
+    "handles": {},
+    "namespace": "9fbd6544-e2b8-4c7a-89e6-bd1e2f13e247",
+    "refs": {
+      "refs/quiet-choir/settled-merges/9fbd6544-e2b8-4c7a-89e6-bd1e2f13e247/2b3b6598dabb5409d57ec22238ee4433b50f6460859b1f1552baf5a838910a96": "2ef65d328256da90291754131041584abc8229dd",
+      "refs/quiet-choir/settled-merges/9fbd6544-e2b8-4c7a-89e6-bd1e2f13e247/60a500cf980de4f262e36a715068b10b29483ff5757ab0b54b5d9118355d776f": "639c37a9964242e3f1f0e32dcc2e9bc1216e7302",
+      "refs/quiet-choir/settled-merges/9fbd6544-e2b8-4c7a-89e6-bd1e2f13e247/d34ae19d103b95c12c25ea2fd591ffa7badf9ba6cc51a2aba43c4816a0955375": "639c37a9964242e3f1f0e32dcc2e9bc1216e7302",
+      "refs/quiet-choir/settled-merges/9fbd6544-e2b8-4c7a-89e6-bd1e2f13e247/f9b14ae4ba0a152349fc56f0451d88e9d8ca11317c5af7188174524d83151884": "2ef65d328256da90291754131041584abc8229dd"
+    },
+    "repo": "/fixture/repo",
+    "root": "/fixture/caches"
+  }
+}
