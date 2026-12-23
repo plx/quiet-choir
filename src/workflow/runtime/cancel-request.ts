@@ -4,13 +4,16 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { runCancelRequestPath, runLockPath } from './paths.js';
 import { atomicStorageWrite } from './storage-io.js';
+import type { RunRecord } from './store.js';
 
 /**
  * A `workflow cancel` request, bound to the lock token of the one execution it targets. Every lock
  * acquisition draws a fresh token, so a request left over from an earlier execution never matches a
  * later one, in the same process or another (ADR 0039). A request still bound to the token of an
  * owner that was force-killed before it saved is honoured by tick's stale recovery, which ends the
- * run as cancelled when it retires exactly that owner's lock (ADR 0058).
+ * run as cancelled when it retires exactly that owner's lock (ADR 0058). Retiring the lock uses the
+ * token up, so tick first marks the request as accepted, and a later tick can finish what a failed
+ * save or a crash left undone. See {@link cancelRequestApplies}.
  */
 const cancelRequestSchema = z.object({
   version: z.literal(1),
@@ -22,6 +25,11 @@ const cancelRequestSchema = z.object({
   host: z.string(),
   osStartTime: z.string(),
   requestedAt: z.string(),
+  /**
+   * Set by a tick that decided, under the run lock, to honour this request: the number of the run's
+   * latest execution then, or 0 for a record without one. Any later execution makes it inert.
+   */
+  accepted: z.object({ execution: z.number().int().nonnegative() }).optional(),
 });
 
 /** A stored cancel request. @internal */
@@ -50,24 +58,67 @@ export async function readCancelRequest(path: string): Promise<CancelRequest | u
   }
 }
 
+/** The run fields that decide whether a cancel request still applies to it. */
+type CancellableRun = Pick<RunRecord, 'status' | 'executions'>;
+
+function latestExecution(run: CancellableRun): number {
+  return run.executions?.at(-1)?.n ?? 0;
+}
+
 /**
- * The run's cancel request with its path when it is bound to the token in the run's current
- * `owner.json`, whoever that owner is and whether or not it is alive. A lock-free hint only: tick
- * decides under ownership, against the token of the lock it retired itself (ADR 0058). Any read or
- * parse failure means no request. @internal
+ * Whether tick's stale recovery ends the unfinished `run` for `request` (ADR 0058). Either the
+ * request names `token`, the token of the dead or released owner whose lock that tick retires, or an
+ * earlier tick accepted it and the run has executed nothing since. An explicit resume starts a new
+ * execution, so the later decision wins. @internal
  */
-export async function readBoundCancelRequest(
+export function cancelRequestApplies(
+  request: CancelRequest,
+  run: CancellableRun,
+  token: string | undefined,
+): boolean {
+  if (run.status !== 'running' && run.status !== 'suspended') return false;
+  return request.token === token || request.accepted?.execution === latestExecution(run);
+}
+
+/**
+ * The run's stored cancel request when it applies to `run` under `token` (see
+ * {@link cancelRequestApplies}), or undefined. Only tick decides on it, holding the run lock and
+ * passing the token of the lock it retired; with the token of a lock merely observed the answer is a
+ * lock-free hint. @internal
+ */
+export async function readApplicableCancelRequest(
   stateDir: string,
-  runId: string,
-): Promise<{ readonly request: CancelRequest; readonly path: string } | undefined> {
-  const path = runCancelRequestPath(stateDir, runId);
-  const request = await readCancelRequest(path);
-  if (request === undefined) return undefined;
+  run: CancellableRun & Pick<RunRecord, 'id'>,
+  token: string | undefined,
+): Promise<CancelRequest | undefined> {
+  const request = await readCancelRequest(runCancelRequestPath(stateDir, run.id));
+  return request && cancelRequestApplies(request, run, token) ? request : undefined;
+}
+
+/**
+ * Durably mark `request` as accepted for `run`'s latest execution, before the caller, which holds
+ * the run lock, saves the run cancelled. The request keeps its `requestId`. @internal
+ */
+export async function acceptCancelRequest(
+  stateDir: string,
+  run: CancellableRun & Pick<RunRecord, 'id'>,
+  request: CancelRequest,
+): Promise<void> {
+  await writeCancelRequest(stateDir, run.id, {
+    ...request,
+    accepted: { execution: latestExecution(run) },
+  });
+}
+
+/**
+ * The token in the run's current `owner.json`, whoever that owner is and whether or not it is alive,
+ * or undefined when there is no readable owner. @internal
+ */
+export async function readOwnerToken(stateDir: string, runId: string): Promise<string | undefined> {
   try {
-    const owner = ownerTokenSchema.parse(
+    return ownerTokenSchema.parse(
       JSON.parse(await readFile(join(runLockPath(stateDir, runId), 'owner.json'), 'utf8')),
-    );
-    return owner.token === request.token ? { request, path } : undefined;
+    ).token;
   } catch {
     return undefined;
   }

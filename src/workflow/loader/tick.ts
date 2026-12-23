@@ -10,8 +10,9 @@ import {
   type RunStore,
 } from '../runtime/run-store.js';
 import {
-  readBoundCancelRequest,
-  readCancelRequest,
+  acceptCancelRequest,
+  readApplicableCancelRequest,
+  readOwnerToken,
   removeCancelRequest,
 } from '../runtime/cancel-request.js';
 import { runCancelRequestPath } from '../runtime/paths.js';
@@ -354,25 +355,25 @@ function harnessConfigPreflight(
 
 /**
  * Honour a forced `workflow cancel` under the lock tick just took (ADR 0058): when this writer
- * retired a dead or released owner's lock whose token the run's stored cancel request names, save
- * the unfinished `run` as cancelled, remove that request and return the skip message. Undefined
- * leaves the run to ordinary stale recovery. A request from any other acquisition never matches,
- * since every acquisition draws a fresh token.
+ * retired a dead or released owner's lock whose token the run's stored cancel request names, or an
+ * earlier tick accepted the request without saving, save the unfinished `run` as cancelled, remove
+ * that request and return the skip message. Undefined leaves the run to ordinary stale recovery. A
+ * request from any other acquisition never matches, since every acquisition draws a fresh token.
  */
 async function honourForcedCancel(
   stateDir: string,
   owned: OwnedRunStore,
   run: RunRecord,
 ): Promise<string | undefined> {
-  if (run.status !== 'running' && run.status !== 'suspended') return undefined;
-  const reclaimed = reclaimedOwnerToken(owned);
-  if (reclaimed === undefined) return undefined;
-  const path = runCancelRequestPath(stateDir, run.id);
-  const request = await readCancelRequest(path);
-  if (request?.token !== reclaimed) return undefined;
+  const request = await readApplicableCancelRequest(stateDir, run, reclaimedOwnerToken(owned));
+  if (request === undefined) return undefined;
+  // The retired lock was the only thing the request matched. Once accepted, it still ends the run if
+  // the save below fails or this process dies first. The save may succeed where this write failed,
+  // so it is tried either way.
+  await acceptCancelRequest(stateDir, run, request).catch(() => undefined);
   const message = `Run ${run.id} cancelled by workflow cancel (requested ${request.requestedAt}); its owner PID ${String(request.pid)} exited before saving, so stale recovery ended it instead of resuming it.`;
   await saveCancelledUnderLock(owned, run, new Error(message));
-  await removeCancelRequest(path, request.requestId);
+  await removeCancelRequest(runCancelRequestPath(stateDir, run.id), request.requestId);
   return message;
 }
 
@@ -598,11 +599,17 @@ export class TickWorkflowExecutor implements Executor<
               });
               continue;
             }
-            // A forced cancel's request bound to the dead owner's lock is honoured even for a
-            // crash-looping or source-changed run, since cancelling runs no workflow code (ADR 0058).
+            // A forced cancel's request bound to the dead owner's lock, or accepted by an earlier
+            // tick, is honoured even for a crash-looping or source-changed run, since cancelling
+            // runs no workflow code (ADR 0058).
             // This lock-free match is only a hint; the decision is made under ownership, and a hint
             // that no longer holds there falls through to the post-open checks below.
-            const cancelHint = (await readBoundCancelRequest(plan.stateDir, id)) !== undefined;
+            const cancelHint =
+              (await readApplicableCancelRequest(
+                plan.stateDir,
+                run,
+                await readOwnerToken(plan.stateDir, id),
+              )) !== undefined;
             // Leave a crash-looping run, and any dead lock it holds, untouched.
             if (!cancelHint && run.status === 'running' && staleDecision(run).kind === 'crash-loop')
               continue;

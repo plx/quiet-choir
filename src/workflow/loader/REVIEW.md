@@ -16,7 +16,8 @@ The loader resolves, type-checks, lints and imports workflow code, owns the CLI'
   honored on `execute` but not repeated on `resume`, `answer --resume` or `tick`.
 - An ambient abort or interrupt that overrides the saved checkpoint status. The saved status is
   authoritative, and storage failures win over interruption.
-- A cancel request honored without being bound to the current lock token (ADR 0039, ADR 0058).
+- A cancel request honored without being bound to the current lock token, or accepted by a tick for
+  the run's latest execution (ADR 0039, ADR 0058).
 - Removal or prune that deletes anything not proven unowned (ADR 0049, ADR 0050, ADR 0051), or that
   cannot be finished after an interruption (ADR 0061).
 - A change to the cached registry entry shape without bumping its envelope `version` (checked with

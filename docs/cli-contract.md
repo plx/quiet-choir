@@ -503,7 +503,8 @@ lock, a second cancel ends the run. After the signal, an owner that exits withou
 status is `run.unowned` with `details.reason: "owner-exited"`, `signalsSent`, `forced` and
 `requestKept: true`; `run.unowned` has no other reason. Cancel keeps its request, bound to the
 exited owner's token, and the tick that retires exactly that owner's lock saves the run `cancelled`
-instead of resuming it ([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)).
+instead of resuming it ([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). If
+that tick cannot save, the next one ends the run, unless an explicit resume executed it in between.
 When the owner was force-killed and its lock still carries the targeted token, the message says the
 next tick ends the run. When the lock is gone or re-owned (a tick reclaiming it, or an embedder that
 suspended and released it), the message says a tick that retires that owner's lock ends the run and
@@ -1129,31 +1130,33 @@ crash-loop, incompatible or unreadable; batch per-run failures remain data with 
 and that was force-killed before it saved: when tick retires exactly that owner's lock and the run's
 cancel request names its token, it saves the run `cancelled` without importing it and removes the
 request ([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). The message names
-the request time and the dead PID. A matching request is honoured before the crash-loop and source
-checks, uses no `--max-runs` attempt and counts no stale recovery; a request from any other lock
-acquisition is ignored. An `interrupted` outcome is a resume the deadline stopped before the runtime
-reopened a stale run, which stays `running` for the next tick. Usage/infrastructure errors retain
-the command failure document. Every tick is bounded by --timeout (default 540s), including --watch,
-with --max-runs limiting executed resumes. Without --run, runs are visited in ascending run-ID order
-(by character code), so --max-runs takes the first due runs in that order. When the timeout fires,
-tick interrupts in-flight resumes into resumable suspensions: each is reported `suspended` with
-`message: "Tick timeout reached."` and is due on the next tick, which reuses its completed steps.
-`--claim-margin` (same duration syntax; default 10% of --timeout, `0ms` disables it, and it must be
-smaller than --timeout) stops new claims once less than the margin remains: a ready run is then left
-untouched and reported as skipped `deadline`, and --watch ends there. Inside the margin tick still
-reads each record (terminal runs are observed, not-due runs not due) but checks no locks, orphans,
-crash-loop count or sources, so a due or stale run is reported `deadline` with its `nextWakeAt` even
-if a full scan would have found it locked or incompatible. After the timeout tick reads no more
-records: each run not yet reported is skipped `deadline` with a `message` and no `nextWakeAt` (an
-earlier --watch pass's entry is kept), and the exit codes above are unchanged. `--harness-config`
-supplies CLI harness configuration (JSON or `@file`) for resumed CLI runs, and omitting it means the
-defaults. It must match the configuration digest the run recorded at its latest live execution:
-otherwise the run is reported as skipped `incompatible` with the `run.incompatible` message and left
-unchanged, before tick imports it, counts a stale recovery or uses a `--max-runs` attempt (with a
-fixture selection the resume itself ends `incompatible`), unless `--allow-harness-config-change`
-accepts the change for every run that tick resumes. `--harness` (repeatable, the same values as on
-`resume`) selects the harness for every run that tick resumes; without it, each run uses its
-recorded [launch policy](#launch-policy). `workflow resume`, `execute --resume` and
-`answer --resume` refuse the same mismatch with `run.incompatible` (exit 3,
-`error.details.previousConfigDigest` and `error.details.requestedConfigDigest`) and accept the same
-flag. See [waits](waits.md) for due detection and notification hooks.
+the request time and the dead PID. If the save fails, the run is skipped `unreadable` and the next
+tick tries again, unless an explicit resume has executed the run since. A matching request is
+honoured before the crash-loop and source checks, uses no `--max-runs` attempt and counts no stale
+recovery; a request from any other lock acquisition is ignored. An `interrupted` outcome is a resume
+the deadline stopped before the runtime reopened a stale run, which stays `running` for the next
+tick. Usage/infrastructure errors retain the command failure document. Every tick is bounded by
+--timeout (default 540s), including --watch, with --max-runs limiting executed resumes. Without
+--run, runs are visited in ascending run-ID order (by character code), so --max-runs takes the first
+due runs in that order. When the timeout fires, tick interrupts in-flight resumes into resumable
+suspensions: each is reported `suspended` with `message: "Tick timeout reached."` and is due on the
+next tick, which reuses its completed steps. `--claim-margin` (same duration syntax; default 10% of
+--timeout, `0ms` disables it, and it must be smaller than --timeout) stops new claims once less than
+the margin remains: a ready run is then left untouched and reported as skipped `deadline`, and
+--watch ends there. Inside the margin tick still reads each record (terminal runs are observed,
+not-due runs not due) but checks no locks, orphans, crash-loop count or sources, so a due or stale
+run is reported `deadline` with its `nextWakeAt` even if a full scan would have found it locked or
+incompatible. After the timeout tick reads no more records: each run not yet reported is skipped
+`deadline` with a `message` and no `nextWakeAt` (an earlier --watch pass's entry is kept), and the
+exit codes above are unchanged. `--harness-config` supplies CLI harness configuration (JSON or
+`@file`) for resumed CLI runs, and omitting it means the defaults. It must match the configuration
+digest the run recorded at its latest live execution: otherwise the run is reported as skipped
+`incompatible` with the `run.incompatible` message and left unchanged, before tick imports it,
+counts a stale recovery or uses a `--max-runs` attempt (with a fixture selection the resume itself
+ends `incompatible`), unless `--allow-harness-config-change` accepts the change for every run that
+tick resumes. `--harness` (repeatable, the same values as on `resume`) selects the harness for every
+run that tick resumes; without it, each run uses its recorded [launch policy](#launch-policy).
+`workflow resume`, `execute --resume` and `answer --resume` refuse the same mismatch with
+`run.incompatible` (exit 3, `error.details.previousConfigDigest` and
+`error.details.requestedConfigDigest`) and accept the same flag. See [waits](waits.md) for due
+detection and notification hooks.

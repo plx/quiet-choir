@@ -328,9 +328,11 @@ stays bound to the exited owner. After a forced kill (`--force`, or a cancel who
 owner's second signal) the tick that retires its dead lock saves the run `cancelled` instead of
 resuming it and reports it skipped `cancelled`. An explicit resume or `workflow unlock` of that dead
 lock, or an embedder that suspended and released its lock, makes the kept request inert, and tick
-may resume the run. After `--timeout` (default 30s) it exits 79 with the last saved `status`;
-`--force` then sends one more SIGINT to the same verified owner, which force-kills its groups.
-Cancelling a run that tick is executing stops that tick pass.
+may resume the run. If the tick that honours a request cannot save (it reports `unreadable`), the
+next tick ends the run, even after an unlock; an explicit resume still overrides the cancel. After
+`--timeout` (default 30s) it exits 79 with the last saved `status`; `--force` then sends one more
+SIGINT to the same verified owner, which force-kills its groups. Cancelling a run that tick is
+executing stops that tick pass.
 
 For code/schema edits use [acceptance or fork recovery](durability.md#choose-a-recovery-path);
 `--resume --accept-code-change` retains per-step compatibility checks and refuses, without changing

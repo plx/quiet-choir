@@ -8,6 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThresholdLogger } from '../src/application/execution.js';
 import { workflowErrorDocument, workflowExitCodes } from '../src/cli/workflow-errors.js';
 import { processIdentity } from '../src/processes/identity.js';
+import {
+  cancelRequestApplies,
+  type CancelRequest,
+} from '../src/workflow/runtime/cancel-request.js';
 import { cancelRun } from '../src/workflow/loader/cancel.js';
 import { cancellableRunSignal } from '../src/workflow/loader/cancel-signal.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
@@ -1006,6 +1010,49 @@ describe('workflow cancel waits', () => {
     expect(saved.recoveryCause).toEqual({ kind: 'cancelled' });
     expect(existsSync(requestPath())).toBe(false);
     for (const lock of locks) expect(existsSync(lock)).toBe(false);
+  });
+});
+
+// ADR 0058: the one rule by which tick, its lock-free hint and cancel's refusal judge a request.
+describe('cancelRequestApplies', () => {
+  const request: CancelRequest = {
+    version: 1,
+    requestId: 'request',
+    token: 'dead',
+    pid: DEAD,
+    host: hostname(),
+    osStartTime: 'then',
+    requestedAt: '2026-10-08T00:00:00.000Z',
+  };
+  const execution = (n: number) => ({
+    n,
+    pid: DEAD,
+    startedAt: '2026-10-08T00:00:00.000Z',
+    endedAt: null,
+    outcome: 'running' as const,
+    error: null,
+    errorStack: null,
+  });
+  const twice = [execution(1), execution(2)];
+
+  it.each([
+    ['the token of the retired owner', 'running', twice, 'dead', undefined, true],
+    ['the token, for a suspended run', 'suspended', twice, 'dead', undefined, true],
+    ['another token', 'running', twice, 'other', undefined, false],
+    ['no retired owner', 'running', twice, undefined, undefined, false],
+    ['an acceptance for the latest execution', 'running', twice, undefined, 2, true],
+    ['an acceptance under another token', 'suspended', twice, 'other', 2, true],
+    ['an acceptance before any execution entry', 'running', undefined, undefined, 0, true],
+    ['an acceptance for an earlier execution', 'running', twice, undefined, 1, false],
+    ['a run that already ended', 'cancelled', twice, 'dead', 2, false],
+  ] as const)('judges %s', (_name, status, executions, token, accepted, applies) => {
+    expect(
+      cancelRequestApplies(
+        accepted === undefined ? request : { ...request, accepted: { execution: accepted } },
+        executions === undefined ? { status } : { status, executions: [...executions] },
+        token,
+      ),
+    ).toBe(applies);
   });
 });
 

@@ -89,9 +89,12 @@ lock. The tick that retires exactly that owner's lock saves the run `cancelled` 
 it, and reports it skipped as `cancelled`
 ([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). An explicit resume or
 `workflow unlock` of that lock retires the token first, and an embedder that released its lock
-cleanly leaves nothing to retire; either leaves the request inert. Plain signals and tick deadlines
-write no request and still leave a resumable stale run. The identity check right before each signal
-narrows, but cannot close, the window for PID reuse described below.
+cleanly leaves nothing to retire; either leaves the request inert. A tick that starts to honour the
+request marks it as accepted before it saves the run. If that save fails or the tick dies, the next
+tick ends the run, even after an unlock; only an explicit resume, which executes the run again,
+overrides an accepted request. Plain signals and tick deadlines write no request and still leave a
+resumable stale run. The identity check right before each signal narrows, but cannot close, the
+window for PID reuse described below.
 
 `configuration doctor` uses the same signal handling and three-second cleanup grace, with an
 in-memory supervisor for probes. It has no resumable workflow or durable child registry. Embedded

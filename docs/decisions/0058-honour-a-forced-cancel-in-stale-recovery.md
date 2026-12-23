@@ -5,6 +5,18 @@
 - Amends the Waiting and Force decisions and the Consequences of
   [ADR 0039](0039-cancel-a-live-run-through-a-token-bound-request.md), which left a force-killed
   owner's `running` record for stale recovery to resume.
+- Amended by #493: a request survives a tick that could not finish it. Retiring the dead lock uses
+  up the token that the request names. A failed save, or a crash of tick before the save, therefore
+  left a request that matched nothing, and the next tick resumed the run. Tick now first rewrites
+  the request with `accepted: {execution: N}`, where `N` is the number of the run's latest execution
+  entry. A request applies to a run when it names the retired token or when it is accepted for the
+  run's latest execution; `cancelRequestApplies` in `cancel-request.ts` holds this rule for tick's
+  hint and for its decision under the lock. An explicit resume still wins, because it adds an
+  execution. `workflow unlock` alone no longer undoes a request that a tick accepted, since the
+  cancellation was already decided under the lock. Two cases remain accepted risks, and the next
+  tick then resumes the run as before: tick dies between retiring the dead lock and writing the
+  mark, or both the mark and the save fail, as on a full disk. `cancel.json` keeps `version: 1`, and
+  older builds ignore the field. The text below describes the original design.
 
 ## Context
 

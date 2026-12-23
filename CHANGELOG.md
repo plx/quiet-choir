@@ -2,6 +2,11 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Finish a forced `workflow cancel` on a later tick when the first one could not save it (#493;
+  amends ADR 0058). A tick that failed to save, or died before it, left a request that matched
+  nothing, and the next tick resumed the run. Tick now marks the request as accepted for the run's
+  latest execution before it saves. An explicit resume still overrides the cancel; `workflow unlock`
+  alone no longer undoes a request that a tick accepted.
 - Leave no empty run directory behind when a command locks a run that was removed just before
   (#489). `workflow cancel`, `tick`, `resume` and the other writers created `<stateDir>/<runId>/`
   for the lock and kept it. Every release of the run lock now removes that directory if it is empty,

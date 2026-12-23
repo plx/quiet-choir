@@ -36,7 +36,7 @@ import {
   type WorkflowClock,
 } from '../src/index.js';
 import { countCompletedSteps } from '../src/workflow/runtime/recovery-decision.js';
-import { writeCancelRequest } from '../src/workflow/runtime/cancel-request.js';
+import * as cancelRequest from '../src/workflow/runtime/cancel-request.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
 import {
   harnessConfigDigest,
@@ -67,6 +67,10 @@ vi.mock('../src/workflow/runtime/inbox.js', async (importOriginal) => {
   const actual = await importOriginal<typeof inbox>();
   return { ...actual, questionCodeChanged: vi.fn(actual.questionCodeChanged) };
 });
+vi.mock('../src/workflow/runtime/cancel-request.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof cancelRequest>();
+  return { ...actual, acceptCancelRequest: vi.fn(actual.acceptCancelRequest) };
+});
 vi.mock('../src/workflow/runtime/read-required-run.js', async (importOriginal) => {
   const actual = await importOriginal<typeof requiredRun>();
   return { ...actual, readRequiredRun: vi.fn(actual.readRequiredRun) };
@@ -79,6 +83,7 @@ const actualRequiredRun = await vi.importActual<typeof requiredRun>(
 const ownershipSpy = vi.mocked(store.inspectRunOwnership);
 const sourcesSpy = vi.mocked(inbox.questionCodeChanged);
 const readSpy = vi.mocked(requiredRun.readRequiredRun);
+const acceptSpy = vi.mocked(cancelRequest.acceptCancelRequest);
 
 const project = dirname(dirname(fileURLToPath(import.meta.url)));
 const roots: string[] = [];
@@ -1602,7 +1607,12 @@ export default defineWorkflow({ name: 'debounce', version: '1', input: z.null(),
 async function forcedCancelLeft(
   stateDir: string,
   runId: string,
-  options: { readonly requestToken?: string; readonly runDir?: boolean } = {},
+  options: {
+    readonly requestToken?: string;
+    readonly runDir?: boolean;
+    /** The mark of an earlier tick that accepted the request and then died before saving. */
+    readonly accepted?: { readonly execution: number };
+  } = {},
 ): Promise<{ readonly pid: number; readonly token: string; readonly requestPath: string }> {
   if (options.runDir) await mkdir(join(stateDir, runId), { recursive: true });
   const lock = await deadOwnerLock(stateDir, runId);
@@ -1610,7 +1620,7 @@ async function forcedCancelLeft(
     readonly pid: number;
     readonly token: string;
   };
-  const requestPath = await writeCancelRequest(stateDir, runId, {
+  const requestPath = await cancelRequest.writeCancelRequest(stateDir, runId, {
     version: 1,
     requestId: randomUUID(),
     token: options.requestToken ?? owner.token,
@@ -1618,6 +1628,7 @@ async function forcedCancelLeft(
     host: hostname(),
     osStartTime: 'Thu Oct  8 00:00:00 2026',
     requestedAt: '2026-10-08T00:00:00.000Z',
+    ...(options.accepted === undefined ? {} : { accepted: options.accepted }),
   });
   return { pid: owner.pid, token: owner.token, requestPath };
 }
@@ -1710,6 +1721,90 @@ describe('tick honouring a forced workflow cancel', { timeout: 40_000 }, () => {
       at: expect.any(String) as unknown,
     });
     // The request stays inert: no later execution can match it.
+    expect(await readFile(requestPath, 'utf8')).toBe(request);
+  });
+
+  // Issue #493: retiring the dead lock uses up the token that the request names.
+  it('saves the run cancelled on the next tick when the first one could not save', async () => {
+    const f = await fixture();
+    await crashedWhileRunning(f.stateDir, 'run');
+    const before = await readRun(f.plan);
+    const { pid, requestPath } = await forcedCancelLeft(f.stateDir, 'run');
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the instance below
+    const realOpen = FileRunStore.prototype.open;
+    const opened = vi.spyOn(FileRunStore.prototype, 'open').mockImplementationOnce(async function (
+      this: FileRunStore,
+      ...args
+    ) {
+      const owned = await realOpen.apply(this, args);
+      owned.append = () => Promise.reject(new Error('disk failure'));
+      return owned;
+    });
+    try {
+      expect(oneEntryPerRun(await tick.execute(f.tickPlan))).toEqual({
+        kind: 'workflow.tick.result',
+        ok: true,
+        resumed: [],
+        skipped: [{ runId: 'run', reason: 'unreadable', message: 'disk failure' }],
+        observed: 0,
+        exitCode: 1,
+      });
+    } finally {
+      opened.mockRestore();
+    }
+    // The tick released its lock, so nothing but the accepted request tells the next tick.
+    expect(await readRun(f.plan)).toEqual(before);
+    await expect(stat(join(f.stateDir, 'run', 'lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(JSON.parse(await readFile(requestPath, 'utf8'))).toMatchObject({
+      accepted: { execution: before.executions?.at(-1)?.n },
+    });
+
+    expect(oneEntryPerRun(await tick.execute(f.tickPlan))).toEqual(honoured('run', pid));
+    expect((await readRun(f.plan)).status).toBe('cancelled');
+    expect(await readFile(f.imports, 'utf8')).toBe('import\n');
+    await expect(stat(f.effects)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(requestPath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('still saves the run cancelled when only the acceptance could not be written', async () => {
+    const f = await fixture();
+    await crashedWhileRunning(f.stateDir, 'run');
+    const { pid } = await forcedCancelLeft(f.stateDir, 'run');
+    acceptSpy.mockRejectedValueOnce(new Error('disk failure'));
+    expect(oneEntryPerRun(await tick.execute(f.tickPlan))).toEqual(honoured('run', pid));
+    expect((await readRun(f.plan)).status).toBe('cancelled');
+  });
+
+  it('finishes a cancel that a crashed tick had accepted, also for a crash-looping run', async () => {
+    const f = await fixture();
+    await crashedWhileRunning(f.stateDir, 'run', (completedSteps) => ({
+      count: 3,
+      completedSteps,
+    }));
+    const execution = (await readRun(f.plan)).executions?.at(-1)?.n ?? 0;
+    // The dead lock is the crashed tick's, so its token is not the one the request names.
+    const { pid } = await forcedCancelLeft(f.stateDir, 'run', {
+      requestToken: randomUUID(),
+      accepted: { execution },
+    });
+    expect(oneEntryPerRun(await tick.execute(f.tickPlan))).toEqual(honoured('run', pid));
+    expect((await readRun(f.plan)).status).toBe('cancelled');
+  });
+
+  it('ignores an accepted request once the run has executed again', async () => {
+    const f = await fixture('failure');
+    await crashedWhileRunning(f.stateDir, 'run');
+    const execution = (await readRun(f.plan)).executions?.at(-1)?.n ?? 0;
+    const { requestPath } = await forcedCancelLeft(f.stateDir, 'run', {
+      requestToken: randomUUID(),
+      accepted: { execution: execution - 1 },
+    });
+    const request = await readFile(requestPath, 'utf8');
+    expect(oneEntryPerRun(await tick.execute(f.tickPlan))).toMatchObject({
+      resumed: [{ runId: 'run', outcome: 'failed' }],
+      skipped: [],
+    });
+    expect(await readFile(f.effects, 'utf8')).toBe('effect\n');
     expect(await readFile(requestPath, 'utf8')).toBe(request);
   });
 
