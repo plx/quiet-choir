@@ -44,9 +44,9 @@ export function profileLimitError(
     limit === undefined ? (field === 'maxTurns' ? 60 : 5) : limit * 2,
   );
   const annotated = cloneHarnessError(error);
-  annotated.message = `${error.message}; Step ${id} hit ${field}=${String(limit ?? 'unknown')} (profile ${profile}; turns=${String(error.turns ?? 'unknown')}; costUsd=${String(error.usage?.costUsd ?? 'unknown')}). Retry: --resume --profile ${profile}.${field}=${String(next)}`;
+  annotated.message = `${error.message}; Step ${id} hit ${field}=${String(limit ?? 'unknown')} (role ${profile}; turns=${String(error.turns ?? 'unknown')}; costUsd=${String(error.usage?.costUsd ?? 'unknown')}). Retry: --resume --profile ${profile}.${field}=${String(next)}`;
   if (execution.sources[field]?.startsWith('override:'))
-    annotated.message += `; A step policy overrides this profile. Also append --policy '${JSON.stringify({ match: id, [field]: next })}'.`;
+    annotated.message += `; A step policy overrides this role's limit. Also append --policy '${JSON.stringify({ match: id, [field]: next })}'.`;
   return annotated;
 }
 
@@ -68,9 +68,9 @@ export function idleTimeoutError(
   if (error.message.includes(`Step ${id} produced no output for idleTimeoutMs=`)) return error;
   const limit = execution.policy.idleTimeoutMs;
   const next = limit === undefined ? 120_000 : Math.min(2_147_483_647, limit * 2);
-  let hint = `Step ${id} produced no output for idleTimeoutMs=${String(limit ?? 'unknown')} (profile ${profile}). Retry: --resume --profile ${profile}.idleTimeoutMs=${String(next)}`;
+  let hint = `Step ${id} produced no output for idleTimeoutMs=${String(limit ?? 'unknown')} (role ${profile}). Retry: --resume --profile ${profile}.idleTimeoutMs=${String(next)}`;
   if (execution.sources['idleTimeoutMs']?.startsWith('override:'))
-    hint += `; A step policy overrides this profile. Also append --policy '${JSON.stringify({ match: id, idleTimeoutMs: next })}'.`;
+    hint += `; A step policy overrides this role's limit. Also append --policy '${JSON.stringify({ match: id, idleTimeoutMs: next })}'.`;
   if (error instanceof HarnessError) {
     const annotated = cloneHarnessError(error);
     annotated.message = `${error.message}; ${hint}`;

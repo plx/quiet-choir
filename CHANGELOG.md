@@ -6,6 +6,24 @@
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.
   A fixture file copied from the recipe needs an answer for the new `grounded` question.
+- Give a grant failure on a run's first effect its recovery hint and `next` entry (#480; amends ADR
+  0006). Such a run has recorded no step or map, so it got neither, although resuming with `--grant`
+  completes it. Every other cause on an empty run still gets none.
+- Accept `--grant` on `workflow resume` (#479; amends ADR 0006), with the meaning it has on
+  `execute`. A grant failure's `next` entry is now `resume RUN --state-dir DIR --grant ROLE`, not
+  `execute --resume --run-id RUN …`, and its recovery hint names `workflow resume RUN --grant ROLE`,
+  or the `grants` option for an embedded run without a stored entrypoint. `--profile`, `--policy`,
+  `--policy-reset` and `--allow-model-override` stay on `execute --resume` and `start --resume`.
+- Point a bound or roster call that passes `profile` at `defineRoster` and `ctx.roster.Name` (#731).
+  The old message said to bind `profile` or to call the harness client directly, and both refuse it
+  too. The refusal is now a `ConfigurationError`, as at `bind`, not a `TypeError`.
+- Name roles and roster entries, not profiles, in the remaining messages (#698, #624). A misspelled
+  `--profile` name fails with `Unknown override role: X.`; the step warnings read
+  `Role X: N permission denials reported.` and `no-tool-use: Role X expects tool use, …`; and the
+  turn-limit, budget-limit and idle-timeout hints, the grant recovery hint and `next` entry, the
+  dry-run limit warning and the `sensitiveOptions` refusal of `defineHarness` changed the same way.
+  The `no-tool-use:` prefix, the `--profile` flag and the `profile` record fields keep their names.
+  Text already saved in a run record does not change.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at

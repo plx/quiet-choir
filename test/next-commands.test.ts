@@ -16,7 +16,7 @@ import {
   StepIdentityChangedError,
 } from '../src/workflow/runtime/run-errors.js';
 import type { JsonValue } from '../src/workflow/runtime/model.js';
-import type { RecoveryCause } from '../src/workflow/runtime/recovery-hint.js';
+import { chooseRecoveryHint, type RecoveryCause } from '../src/workflow/runtime/recovery-hint.js';
 import type { RunRecord } from '../src/workflow/runtime/store.js';
 
 const launcher = ['/x/node', '/y/bin/run.js'];
@@ -73,18 +73,7 @@ const resumeInput = (...flags: string[]) => [
   '<INPUT_JSON>',
 ];
 const forkInput = [...fork(entrypoint), '--input', '<INPUT_JSON>'];
-const grantResume = (profile: string, ...flags: string[]) => [
-  ...prefix,
-  'execute',
-  '--resume',
-  '--run-id',
-  'r1',
-  '--state-dir',
-  stateDir,
-  '--grant',
-  profile,
-  ...flags,
-];
+const grantResume = (name: string, ...flags: string[]) => resume('--grant', name, ...flags);
 const answer = (stepId: string, human = false) => [
   ...prefix,
   'answer',
@@ -976,7 +965,7 @@ describe('launch policy on next entries', () => {
 
 describe('cause-aware failed-run entries (#284)', () => {
   const grant: RecoveryCause = { kind: 'grant', profile: 'edit', access: 'write' };
-  // Call-site capability overrides ignore profile grants, so the entry grants the access class.
+  // Call-site capability overrides ignore roster entry grants, so the entry grants the access class.
   const classGrant: RecoveryCause = {
     kind: 'grant',
     profile: 'text',
@@ -1016,15 +1005,34 @@ describe('cause-aware failed-run entries (#284)', () => {
       expect(failure({ code, run: saved }), code).toEqual(expected);
   });
 
+  // A resume with the grant fixes the failure, so that cause alone keeps its entry (#480).
   it.each(causes)(
-    'a failed run whose cause is %s and that recorded nothing gets no entry',
-    (_label, cause) => {
+    'a failed run whose cause is %s and that recorded nothing gets an entry only for a grant',
+    (_label, cause, expected) => {
       const empty = failed(cause, { steps: {} });
-      expect(runNextCommands(empty, 'failed', stateDir, launcher)).toEqual([]);
-      expect(failure({ run: empty })).toEqual([]);
-      expect(failure({ code: 'start.timeout', run: empty })).toEqual([]);
+      const entries = cause?.kind === 'grant' ? expected : [];
+      expect(argvs(runNextCommands(empty, 'failed', stateDir, launcher))).toEqual(entries);
+      expect(failure({ run: empty })).toEqual(entries);
+      expect(failure({ code: 'start.timeout', run: empty })).toEqual(entries);
     },
   );
+
+  it('gives an empty run an entry exactly when it gets a hint', () => {
+    for (const [label, cause] of causes) {
+      if (cause === undefined) continue;
+      const hint = chooseRecoveryHint({
+        cause,
+        rehearsal: false,
+        recordedWork: false,
+        allTerminal: false,
+        sourceChanged: false,
+        runId: 'r1',
+        launchable: true,
+      });
+      const entries = runNextCommands(failed(cause, { steps: {} }), 'failed', stateDir);
+      expect(entries.length > 0, label).toBe(hint !== undefined);
+    }
+  });
 
   it.each(causes)('a rehearsal whose cause is %s gets no entry', (_label, cause) => {
     expect(failure({ run: failed(cause), rehearsal: true })).toEqual([]);
@@ -1073,10 +1081,10 @@ describe('cause-aware failed-run entries (#284)', () => {
     const why = (cause: RecoveryCause | undefined) =>
       runNextCommands(failed(cause), 'failed', stateDir).map((entry) => entry.why);
     expect(why(grant)).toEqual([
-      'Profile edit needs write access; grant it and resume. The grant is saved for later resumes, and completed steps are reused.',
+      'Role edit needs write access; grant it and resume. The grant is saved for later resumes, and completed steps are reused.',
     ]);
     expect(why(classGrant)).toEqual([
-      'Profile text needs write access for call-site capability overrides, which profile grants do not cover; grant the access class and resume. The grant is saved for later resumes, and completed steps are reused.',
+      'Role text needs write access for call-site capability overrides, which roster entry grants do not cover; grant the access class and resume. The grant is saved for later resumes, and completed steps are reused.',
     ]);
     expect(why({ kind: 'budget', flag: '--max-run-cost-usd' })).toEqual([
       'A run budget stopped the run and stays in force on resume; substitute <LIMIT> with a higher --max-run-cost-usd value or off. Completed steps are reused.',

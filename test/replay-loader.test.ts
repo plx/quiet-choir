@@ -893,7 +893,7 @@ return (await ctx.claude.text('edit', { prompt: 'x', tools: ['Edit'] })).output;
     if (failed.ok) throw new Error(JSON.stringify(failed));
     expect(failed.code).toBe('workflow.failed');
     expect(failed.message).toMatch(/^Step edit \(claude\) failed:/u);
-    expect(failed.message).toContain('--resume --grant write');
+    expect(failed.message).toContain('workflow resume grant --grant write');
     expect(failed.message).not.toContain('accept-code-change');
     expect((await readRun({ stateDir, runId: 'grant' })).requireGrants).toBe(true);
     await expect(execute('grant', { harness, resume: true })).resolves.toMatchObject({

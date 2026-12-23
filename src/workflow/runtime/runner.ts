@@ -514,9 +514,9 @@ export interface RunOptions extends WorkflowCodeOptions {
   /** Sticky named limit rules, appended on resume; policyReset clears them as well. */
   readonly profileOverrides?: readonly ProfileOverride[];
   /**
-   * Authorize elevated profiles by name, access class (write/exec), or all; saved across resumes.
-   * Names are validated and saved, and named grants pin their capabilities, whether or not the
-   * layer is on; they are checked only under `requireGrants`.
+   * Authorize elevated roster entries by name, by access class (write/exec) or with all; saved
+   * across resumes. Names are validated and saved, and named grants pin their capabilities, whether
+   * or not the layer is on; they are checked only under `requireGrants`.
    */
   readonly grants?: readonly string[];
   /**
@@ -1114,10 +1114,10 @@ export async function runWorkflow<
         requireGrant(role, grants, grantedProfiles);
       } catch (error) {
         // The refusal ends this execution before either later save of the sticky flag. A run that
-        // opts in here keeps it, so the printed retry (`--resume --grant P`, without
-        // --require-grants) still enforces. Only the flag (with the format stamps any save carries)
-        // is saved; grants, policy and the rest of the record stay as they were. A rehearsal or an
-        // accepted-replay probe owns a disposable copy, and a fork has no record yet.
+        // opts in here keeps it, so the printed retry (`--grant P`, without --require-grants) still
+        // enforces. Only the flag (with the format stamps any save carries) is saved; grants,
+        // policy and the rest of the record stay as they were. A rehearsal or an accepted-replay
+        // probe owns a disposable copy, and a fork has no record yet.
         if (
           !(error instanceof GrantRequiredError) ||
           !existing ||
@@ -3253,7 +3253,7 @@ export async function runWorkflow<
                   const denials = error.permissionDenials ?? 0;
                   if (denials > 0)
                     step.warnings = [
-                      `Profile ${profile.name}: ${String(denials)} permission denials reported.`,
+                      `Role ${profile.name}: ${String(denials)} permission denials reported.`,
                     ];
                   throw idleTimeoutError(
                     profileLimitError(error, id, profile.name, execution),
@@ -3286,7 +3286,7 @@ export async function runWorkflow<
                 const deniedNames = Array.isArray(tools)
                   ? tools.filter((tool) => typeof tool === 'string').join(', ')
                   : '';
-                const warning = `Profile ${profile.name}: ${String(response.permissionDenials)} permission denials reported${deniedNames ? ` (${deniedNames})` : ''}.`;
+                const warning = `Role ${profile.name}: ${String(response.permissionDenials)} permission denials reported${deniedNames ? ` (${deniedNames})` : ''}.`;
                 step.warnings = [...(step.warnings ?? []), warning];
                 if (onPermissionDenied === 'fail')
                   throw new HarnessError({
@@ -3321,7 +3321,7 @@ export async function runWorkflow<
               )
                 step.warnings = [
                   ...(step.warnings ?? []),
-                  `no-tool-use: Profile ${profile.name} expects tool use, but the ${harness} attempt completed without a tool call.`,
+                  `no-tool-use: Role ${profile.name} expects tool use, but the ${harness} attempt completed without a tool call.`,
                 ];
               return {
                 output,

@@ -706,12 +706,15 @@ it('names a role-bound call through the role channel, never a profile key', asyn
   expect(roleOf({ profile: 'X' })).toBeUndefined();
   expect(roleOf('x')).toBeUndefined();
   expect(roleOf(null)).toBeUndefined();
-  // A role-bound call still cannot set profile, and a re-bind is refused as the removed option.
-  await expect(agent.value('profile', { prompt, profile: 'scout' })).rejects.toThrow(
-    new TypeError(
-      'A bound agent call cannot set profile; bind it instead, or call the harness client directly (ADR 0063).',
-    ),
-  );
+  // Every bound call and a re-bind refuse the removed profile option and point at the roster.
+  const bound = bindAgent(client as never, {}) as unknown as StubAgent;
+  for (const caller of [agent, bound, bound.bind({ addDirs: ['b'] })]) {
+    const refused = caller.value('profile', { prompt, profile: 'scout' });
+    await expect(refused).rejects.toThrow(ConfigurationError);
+    await expect(refused).rejects.toThrow(
+      'A bound agent call cannot set profile; it was removed (#726): declare the agent with defineRoster and call ctx.roster.Name.',
+    );
+  }
   expect(() => agent.bind({ profile: 'scout' })).toThrow(ConfigurationError);
   expect(() => agent.bind({ profile: 'scout' })).toThrow(
     'bind cannot set profile; it was removed (#726): declare the agent with defineRoster and call ctx.roster.Name.',

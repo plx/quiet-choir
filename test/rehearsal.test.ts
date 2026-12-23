@@ -966,7 +966,7 @@ describe('rehearsal execution and isolation', () => {
     });
     expect(report.calls[1]?.prompt).toBe('dry-run:items/values/0');
     expect(report.calls[1]?.stepId).toBe('review/0/ask');
-    expect(report.warnings.join(' ')).toContain('default/profile limits');
+    expect(report.warnings.join(' ')).toContain('default/role limits');
   });
 
   it('reports agent rules that matched no call, by file and per-file index, with a warning (AC2)', async () => {

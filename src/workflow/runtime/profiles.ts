@@ -77,7 +77,7 @@ export const profileOverrideSchema = z
       rule.idleTimeoutMs !== undefined ||
       rule.maxTurns !== undefined ||
       rule.maxBudgetUsd !== undefined,
-    'A profile override must set a limit.',
+    'A role override must set a limit.',
   );
 /** Checkpoint/launch grant validator. @internal */
 export const grantsSchema = z.array(nameSchema);
@@ -402,7 +402,7 @@ export function validateProfileOverrides(
   const rules = z.array(profileOverrideSchema).parse(jsonValue(value));
   for (const rule of rules)
     if (rule.profile !== '*' && !Object.hasOwn(manifest.profiles, rule.profile))
-      throw new Error(`Unknown override profile: ${rule.profile}.`);
+      throw new Error(`Unknown override role: ${rule.profile}.`);
   return rules as ProfileOverride[];
 }
 

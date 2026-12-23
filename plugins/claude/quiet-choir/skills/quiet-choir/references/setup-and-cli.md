@@ -261,8 +261,9 @@ Launch grants are opt-in. `--require-grants` on `execute` (also with `--resume` 
 does: write and exec roles then need `--grant ROLE`, `--grant write`, `--grant exec` or
 `--grant all` before effects, and child roles are bounded by their parent's. The flag is saved with
 the run (even by a resume refused for a missing grant), so `resume`, `answer --resume`, `tick` and
-emitted commands keep it without repeating it; a fork does not inherit it. `--grant` (repeatable) is
-accepted and saved with or without it. See
+emitted commands keep it without repeating it; a fork does not inherit it. `--grant` (repeatable, on
+the same commands) is accepted and saved with or without it. `--profile`, `--policy`,
+`--policy-reset` and `--allow-model-override` are not on `resume`; use `execute --resume`. See
 [agent calls](agent-calls.md#requiregrants-launch-grants).
 
 ## Worktree flags

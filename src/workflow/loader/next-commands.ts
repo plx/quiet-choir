@@ -10,7 +10,7 @@ import {
 import type { CliErrorCode } from '../runtime/run-errors.js';
 import type { JsonValue } from '../runtime/model.js';
 import { hasRecordedWork, recordSchemaDrift } from '../runtime/record.js';
-import type { RecoveryCause } from '../runtime/recovery-hint.js';
+import { resumableWhenEmpty, type RecoveryCause } from '../runtime/recovery-hint.js';
 import type { RunRecord } from '../runtime/store.js';
 
 // The runtime builds its own refusal commands, so these live there; they stay importable here.
@@ -95,25 +95,21 @@ function failedNext(
     case 'grant':
       // Only under requireGrants, which the record keeps (saved before the body starts, and by a
       // pre-body grant refusal that first opts the run in), so the resume need not repeat
-      // --require-grants. `workflow resume` takes no --grant; `execute --resume` resumes the stored
-      // entrypoint too.
-      // Call-site capability overrides ignore profile grants, so only the access class admits them.
+      // --require-grants.
+      // A call with call-site capability overrides ignores roster entry grants, so only the access
+      // class admits it.
       return [
         {
           why: cause.classOnly
-            ? `Profile ${cause.profile} needs ${cause.access} access for call-site capability overrides, which profile grants do not cover; grant the access class and resume. The grant is saved for later resumes, and completed steps are reused.`
-            : `Profile ${cause.profile} needs ${cause.access} access; grant it and resume. The grant is saved for later resumes, and completed steps are reused.`,
-          argv: workflowArgv(
+            ? `Role ${cause.profile} needs ${cause.access} access for call-site capability overrides, which roster entry grants do not cover; grant the access class and resume. The grant is saved for later resumes, and completed steps are reused.`
+            : `Role ${cause.profile} needs ${cause.access} access; grant it and resume. The grant is saved for later resumes, and completed steps are reused.`,
+          argv: resume(
             launcher,
-            'execute',
-            '--resume',
-            '--run-id',
+            run,
             run.id,
-            '--state-dir',
             stateDir,
             '--grant',
             cause.classOnly ? cause.access : cause.profile,
-            ...launchPolicyFlags(run.launch),
           ),
         },
       ];
@@ -154,12 +150,12 @@ function failedNext(
  * Follow-ups for a saved run in a given (possibly derived) status: for a failed run, the entries
  * its saved `recoveryCause` selects (`--grant` for a grant failure, a fork after a replay
  * divergence or settled-map change, `<flag> <LIMIT>` after a run-budget stop, otherwise a plain
- * resume), and none when it recorded no step or map, matching its absent recovery hint; resume a
- * stale run; answer a suspended run's waiting questions (at most {@link maxAnswerEntries}), then
- * resume it. A run without a stored entrypoint (an embedded run) cannot be resumed by ID and gets
- * none, and neither does a run this build cannot fully read (`recordSchemaDrift`): it refuses to
- * resume it until quiet-choir is upgraded. Resume entries repeat the run's recorded launch policy
- * (fixture harness, block wait mode).
+ * resume), and none when it recorded no step or map and lacks no grant, matching its absent recovery
+ * hint; resume a stale run; answer a suspended run's waiting questions (at most
+ * {@link maxAnswerEntries}), then resume it. A run without a stored entrypoint (an embedded run)
+ * cannot be resumed by ID and gets none, and neither does a run this build cannot fully read
+ * (`recordSchemaDrift`): it refuses to resume it until quiet-choir is upgraded. Resume entries
+ * repeat the run's recorded launch policy (fixture harness, block wait mode).
  * @internal
  */
 export function runNextCommands(
@@ -170,7 +166,9 @@ export function runNextCommands(
 ): NextCommand[] {
   if (!run.launch || recordSchemaDrift(run)) return [];
   if (status === 'failed')
-    return hasRecordedWork(run) ? failedNext(run, run.launch.entrypoint, stateDir, launcher) : [];
+    return hasRecordedWork(run) || resumableWhenEmpty(run.recoveryCause)
+      ? failedNext(run, run.launch.entrypoint, stateDir, launcher)
+      : [];
   if (status === 'stale')
     return [
       {

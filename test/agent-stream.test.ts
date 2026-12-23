@@ -873,7 +873,7 @@ function taskCompletedLines(result: Awaited<ReturnType<typeof toolUseRun>>) {
 }
 
 const noToolUse = (harness: string, profile = 'Reader') =>
-  `no-tool-use: Profile ${profile} expects tool use, but the ${harness} attempt completed without a tool call.`;
+  `no-tool-use: Role ${profile} expects tool use, but the ${harness} attempt completed without a tool call.`;
 
 it('warns when a Claude attempt that expects tools completes without one', async () => {
   const { step, toolUses, finished } = await toolUseRun('claude', [

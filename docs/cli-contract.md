@@ -886,8 +886,8 @@ placeholders. Text inspect and human failure messages print each entry as
 
 | Source                                                | Entries                                                                                                                   |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `workflow.failed`, saved failed run, nothing recorded | none, as there is no recovery hint: the run recorded no step or map                                                       |
-| `workflow.failed`, saved failed run, grant cause      | under `requireGrants` only: `execute --resume --run-id RUN --state-dir DIR --grant PROFILE`, or `ACCESS` for overrides    |
+| `workflow.failed`, saved failed run, nothing recorded | none, as there is no recovery hint, when the run recorded no step or map; a grant cause still gets its entry              |
+| `workflow.failed`, saved failed run, grant cause      | under `requireGrants` only: `resume RUN --state-dir DIR --grant ROLE`, or `ACCESS` for overrides                          |
 | `workflow.failed`, saved failed run, divergence       | a fork from the stored entrypoint; none for a legacy checkpoint                                                           |
 | `workflow.failed`, saved failed run, map changed      | `resume … --accept-code-change`, then a fork, when only the mapper changed; otherwise only a fork                         |
 | `workflow.failed`, saved failed run, budget stop      | `resume RUN --state-dir DIR <FLAG> <LIMIT>`, FLAG being the stopping cap's flag                                           |
@@ -942,8 +942,7 @@ plain resume would repeat a grant, divergence, settled-map or run-budget failure
 get the grant, fork or cap the hint names. The grant and cap entries repeat the recorded launch
 policy, as resume entries do; `--grant` is saved with the run, so later resumes need not repeat it.
 A grant cause arises only under `requireGrants`, whose run-level flag the record also keeps, so the
-grant entry does not repeat `--require-grants`. The grant entry uses `execute --resume` because
-`workflow resume` takes no `--grant`. A call with call-site capability overrides (under
+grant entry does not repeat `--require-grants`. A call with call-site capability overrides (under
 `strictProfiles: false`) ignores named-entry grants, so its grant cause carries `classOnly` and its
 entry grants the access class (`write` or `exec`) instead of the entry. A `workflow.interrupted` or
 `start.timeout` document whose saved run failed gets the same entries.
@@ -1011,7 +1010,12 @@ passes null for a selection built from data, which a later resume could not repr
   top-level `requireGrants: true`, not in `launch.policy`, and is sticky: `resume`,
   `execute --resume`, `answer --resume`, `tick` and emitted commands keep it without repeating it,
   and it cannot be turned off. A fork does not inherit it; `--fork-from … --require-grants` sets it
-  on the fork. `--grant` is accepted and saved either way.
+  on the fork.
+- `--grant NAME` (repeatable), on the same commands, authorizes a roster entry by name, the access
+  class `write` or `exec`, or `all`. It is accepted and saved with or without `--require-grants`,
+  and an unknown name is refused. `resume` takes it because it answers a grant refusal and only adds
+  an authorization. The flags that change saved policy, `--profile`, `--policy`, `--policy-reset`
+  and `--allow-model-override`, are not on `resume`: use `execute --resume` or `start --resume`.
 - `--profile Name.limit=value` (repeatable, sticky on resume) takes a roster entry name or `*`
   (every role, raw calls included); for example `--profile Reviewer.maxTurns=60` raises a roster
   entry's turn cap ([recovery](roster.md#recovery-and-diagnostics)).

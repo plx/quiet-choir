@@ -93,7 +93,7 @@ export function defineHarness<
   const sensitive = definition.sensitiveOptions ?? [];
   for (const key of sensitive) {
     const reason = profileForbiddenHarnessOptions.includes(key)
-      ? 'profiles cannot set it, so it never appears in a capability manifest'
+      ? "a role's harness options cannot set it, so it never appears among them in a capability manifest"
       : key === 'model'
         ? 'the model stays reviewable in capability manifests and attempt request summaries'
         : key === 'env'

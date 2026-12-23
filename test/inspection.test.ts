@@ -1366,7 +1366,8 @@ it('gives a stale or failed summary a resume next entry and prints it as Next:',
   expect(stale.summary.status).toBe('stale');
   expect(stale.summary.next?.map((entry) => entry.argv)).toEqual([resume('stale')]);
   expect(toRunListRow(stale.summary)).not.toHaveProperty('next');
-  // A failed run's entry needs recorded work to reuse (#284); one that recorded nothing gets none.
+  // A failed run's entry needs recorded work to reuse (#284). One that recorded nothing gets none,
+  // unless its saved cause is a missing grant (#480), which this record does not have.
   await save({ ...record('empty'), status: 'failed', error: 'Body failed.', launch });
   expect((await inspectRun({ stateDir, runId: 'empty' })).summary.next).toEqual([]);
   await save({
@@ -1398,7 +1399,7 @@ it('gives a stale or failed summary a resume next entry and prints it as Next:',
 
 it('shows the tool-use count, step warnings and idle deadline of agent calls', () => {
   const warning =
-    'no-tool-use: Profile readonly expects tool use, but the claude attempt completed without a tool call.';
+    'no-tool-use: Role Reviewer expects tool use, but the claude attempt completed without a tool call.';
   const counted = agentStep(1, { harness: 'claude', model: 'sonnet', effort: 'high' });
   const [attempt] = counted.attemptHistory ?? [];
   if (!attempt) throw new Error('fixture attempt missing');

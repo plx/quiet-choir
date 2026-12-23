@@ -8,13 +8,15 @@
  *
  * Invariants:
  * - A rehearsal (dry-run) never gets resume advice.
- * - A run with no recorded step or map gets no hint: there is nothing to reuse.
+ * - A run with no recorded step or map gets a hint only for a grant failure
+ *   ({@link resumableWhenEmpty}): there is nothing to reuse, and only the missing grant is fixed by
+ *   the resume itself.
  * - Only a configuration or authoring failure, or a settled map whose only change is its mapper,
- *   suggests `--accept-code-change`. A grant failure names `--grant` (with the access class alone
- *   when call-site capability overrides make a profile grant ineffective), a replay divergence
- *   names `--fork-from` and, only for a run with a stored launch, `workflow resume RUN
- *   --strict-replay` (an embedded run without one is told to resume strictly through its embedding
- *   application), and any other settled map change names `--fork-from`.
+ *   suggests `--accept-code-change`. A grant failure names `workflow resume RUN --grant` (with the
+ *   access class alone when call-site capability overrides make a roster entry grant ineffective), a
+ *   replay divergence names `--fork-from` and `workflow resume RUN --strict-replay`, and any other
+ *   settled map change names `--fork-from`. `workflow resume` needs a stored launch, so an embedded
+ *   run without one is told the option to set in its embedding application instead.
  * - A divergence with unchanged source blames a value computed in the body outside a durable effect.
  * - A configuration or authoring failure after all recorded work is terminal keeps the re-finalize
  *   text, including "All recorded work has terminal outcomes" and "re-finalize".
@@ -31,8 +33,8 @@
  * `recoveryHint` and the run's `next` commands both follow it.
  *
  * - `grant`: a missing access grant, which arises only under `requireGrants`; `profile` is the
- *   profile that needs it and `access` the access level it requires. `classOnly` when the call has
- *   call-site capability overrides, which a grant of the profile does not cover, so only
+ *   role that needs it and `access` the access level it requires. `classOnly` when the call has
+ *   call-site capability overrides, which a grant of the roster entry does not cover, so only
  *   `--grant <access>` or `--grant all` admits it.
  * - `divergence`: a replay that left the recorded path.
  * - `map-changed`: a settled map that changed after an item completed; `mapperOnly` when only its
@@ -49,13 +51,13 @@ export type RecoveryCause =
   | {
       /** A missing access grant. */
       readonly kind: 'grant';
-      /** The profile that needs the grant, as `--grant` names it. */
+      /** The role that needs the grant, as `--grant` names it. */
       readonly profile: string;
-      /** The access level the profile requires, such as `write`. */
+      /** The access level the role requires, such as `write`. */
       readonly access: string;
       /**
-       * Present when the call has call-site capability overrides: a grant of the profile does not
-       * admit it, only an access-class grant does.
+       * Present when the call has call-site capability overrides: a grant of the roster entry
+       * does not admit it, only an access-class grant does.
        */
       readonly classOnly?: true;
     }
@@ -104,7 +106,7 @@ export interface RecoveryHintInput {
   readonly allTerminal: boolean;
   /** Whether this invocation accepted a workflow code or schema change. */
   readonly sourceChanged: boolean;
-  /** The run's ID, for fork advice. */
+  /** The run's ID, for resume and fork advice. */
   readonly runId: string;
   /**
    * Whether the run has a stored launch, so `workflow resume RUN` can resume it. An embedded run
@@ -113,15 +115,33 @@ export interface RecoveryHintInput {
   readonly launchable: boolean;
 }
 
+/**
+ * Whether a failed run that recorded no step or map still gets its hint and `next` entry. The hint
+ * and the loader's `runNextCommands` share this rule, so one never appears without the other.
+ * @internal
+ */
+export function resumableWhenEmpty(cause: RecoveryCause | undefined): boolean {
+  return cause?.kind === 'grant';
+}
+
 /** The recovery hint to save on a failed run, or undefined for none. @internal */
 export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined {
   const { cause } = input;
-  if (input.rehearsal || !input.recordedWork) return undefined;
+  if (input.rehearsal || !(input.recordedWork || resumableWhenEmpty(cause))) return undefined;
   switch (cause.kind) {
-    case 'grant':
+    case 'grant': {
+      const spell = (name: string) =>
+        input.launchable ? `--grant ${name}` : `grants: ['${name}']`;
+      const names = cause.classOnly
+        ? `${spell(cause.access)} (or ${spell('all')})`
+        : `${spell(cause.profile)} (or ${spell(cause.access)}, or ${spell('all')})`;
+      const how = input.launchable
+        ? `workflow resume ${input.runId} ${names}`
+        : `set ${names} in the embedding application`;
       return cause.classOnly
-        ? `Grant the access class, then resume: --resume --grant ${cause.access} (or --grant all); a call with call-site capability overrides ignores profile grants. Completed steps are reused.`
-        : `Grant the access, then resume: --resume --grant ${cause.profile} (or --grant ${cause.access}, or --grant all); completed steps are reused.`;
+        ? `Grant the access class, then resume: ${how}; a call with call-site capability overrides ignores roster entry grants. Completed steps are reused.`
+        : `Grant the access, then resume: ${how}; completed steps are reused.`;
+    }
     case 'divergence': {
       const strict = input.launchable
         ? `workflow resume ${input.runId} --strict-replay`

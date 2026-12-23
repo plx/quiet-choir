@@ -742,5 +742,5 @@ it('does not warn in rehearsal about limits a custom harness never declares', as
   const { warnings, calls } = rehearsal.report(result);
   expect(calls).toMatchObject([{ stepId: 'ask', harness: 'ocode' }]);
   expect(warnings.filter((warning) => /maxTurns|maxBudgetUsd/u.test(warning))).toEqual([]);
-  expect(warnings).toContain('Step ask: default/profile limits remain in use for timeoutMs.');
+  expect(warnings).toContain('Step ask: default/role limits remain in use for timeoutMs.');
 });

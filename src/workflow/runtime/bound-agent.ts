@@ -171,6 +171,8 @@ function merge(bound: Options, call: unknown): Options {
   const merged: Record<string, unknown> = { ...bound };
   for (const [key, value] of entries(call, 'A bound agent call')) {
     if (value === undefined) continue;
+    // Neither a bind nor a raw call takes the removed profile option (#726) either.
+    if (key === 'profile') throw removedProfileSurface('bound-call');
     if (!perCallOnly.has(key) && !bothSides.has(key))
       throw new TypeError(
         `A bound agent call cannot set ${key}; bind it instead, or call the harness client directly (ADR 0063).`,

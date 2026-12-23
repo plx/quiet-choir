@@ -27,7 +27,8 @@ export class ConfigurationError extends Error {
 }
 
 /** A spelling of the profile authoring surface that #726 removed. @internal */
-export type RemovedProfileSurface = 'profiles' | 'defaults.profile' | 'call' | 'bind';
+export type RemovedProfileSurface =
+  'profiles' | 'defaults.profile' | 'call' | 'bind' | 'bound-call';
 
 /**
  * The refusal of a removed profile spelling (#726, ADR 0063 section 4), naming `defineRoster` and
@@ -53,6 +54,10 @@ export function removedProfileSurface(
       );
     case 'bind':
       return new ConfigurationError(`bind cannot set profile; it was removed (#726): ${tail}`);
+    case 'bound-call':
+      return new ConfigurationError(
+        `A bound agent call cannot set profile; it was removed (#726): ${tail}`,
+      );
   }
 }
 

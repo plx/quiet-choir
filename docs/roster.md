@@ -84,8 +84,8 @@ Roster entries are the only declared roles (#726). The removed workflow `profile
 `extends` and the `readonly`/`edit` presets), `defaults.profile` and the `profile` call option fail
 typecheck, and untyped code is refused with a `ConfigurationError` that points at `defineRoster`:
 when the definition loads (`Workflow review declares profiles, which were removed (#726); …`), and
-before a raw call, a `ctx.agent(name)` call or a `bind` that passes `profile` runs anything. A raw
-call runs in the implicit `text` role, which `defaults` shapes.
+before a raw call, a `ctx.agent(name)` call, a `bind`, or a bound or roster call that passes
+`profile` runs anything. A raw call runs in the implicit `text` role, which `defaults` shapes.
 
 ### How an entry resolves
 
@@ -344,7 +344,7 @@ export default defineWorkflow({
   call inside `ctx.scope` or `ctx.map` takes the IDs `ctx.decide` would. Inside an inline child,
   `ctx.roster` is the child's roster and resolves against the child's `decisions`.
 - **Not a role.** A decider entry has no capabilities, grant, pin or `--profile` override (an
-  override naming one fails with `Unknown override profile: Triage.`), needs no grant under
+  override naming one fails with `Unknown override role: Triage.`), needs no grant under
   `requireGrants`, and is not an `Agent`, so it cannot fill a [team](#teams) slot or be passed to a
   helper typed `Agent`.
 
@@ -561,7 +561,7 @@ on a registered harness expects tools when that harness's access is above `none`
 `std.claude.Text` is false, `std.claude.ReadOnly` and `std.claude.Edit` are true, and an entry that
 only adds Codex `workspace-write` is true; set it explicitly to override. When it is true and a
 completed attempt reports zero tool calls, the step gets the warning
-`no-tool-use: Profile <name> expects tool use, but the <harness> attempt completed without a tool call.`
+`no-tool-use: Role <name> expects tool use, but the <harness> attempt completed without a tool call.`
 The count comes from the attempt's stream (`attemptHistory[].diagnostics.toolUses`); a Claude call
 with an empty tool list, or an adapter that reports no count, never warns. The warning never fails
 the attempt.
@@ -632,10 +632,10 @@ and the workflow's TypeScript is trusted code either way. Turn the layer on with
 ignored; children inherit the root's setting. The run-level flag is sticky: it is saved with the run
 (`requireGrants: true` in the record), so every later resume, `workflow tick` and the emitted grant
 command keep it without repeating it, and it cannot be turned off. A resume that first gives it and
-is refused for a missing grant before the body still saves it (and nothing else), so the printed
-`--resume --grant` retry enforces; if that save fails, the refusal says to repeat
-`--require-grants`. A fork is a new run and does not inherit it. Removing the definition field under
-`--accept-code-change` turns the layer off unless the run-level flag was given.
+is refused for a missing grant before the body still saves it (and nothing else), so a retry with
+only `--grant` enforces; if that save fails, the refusal says to repeat `--require-grants`. A fork
+is a new run and does not inherit it. Removing the definition field under `--accept-code-change`
+turns the layer off unless the run-level flag was given.
 
 ```sh
 quiet-choir workflow execute review.workflow.ts --run-id review-1 --require-grants --grant Mechanic
@@ -684,6 +684,7 @@ export default defineWorkflow({
 The caller then picks `--workflow report` or `--workflow fix` instead of passing a flag such as
 `fix: false`.
 
+`workflow resume RUN --grant Mechanic` adds a grant to an existing run, as `execute --resume` does.
 Grants persist on resume. Named grants are pinned to exact tools, allowed rules, sandbox, the other
 declared capability controls and an entry's pinned harness; after those change (including repinning
 an entry to another harness), supply the grant again, even with `--accept-code-change`. Class/all

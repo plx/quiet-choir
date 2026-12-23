@@ -1091,6 +1091,24 @@ describe('resume command exit and error codes', () => {
     expect(execute.mock.calls[1]?.[0]).not.toHaveProperty('strictReplay');
   });
 
+  it('forwards every --grant', async ({ cli }) => {
+    const stateDir = await stateDirectory();
+    const execute = vi.spyOn(WorkflowExecutor.prototype, 'execute').mockResolvedValue({
+      kind: 'workflow.run.result',
+      ok: true,
+      run: runRecord,
+    });
+    const args = ['test-run', '--state-dir', stateDir];
+    const granted = await cli.run(WorkflowResume, [...args, '--grant', 'Fixer', '--grant', 'exec']);
+    expect(granted.error).toBeUndefined();
+    expect(execute.mock.calls[0]?.[0]).toMatchObject({
+      kind: 'workflow.resume',
+      grants: ['Fixer', 'exec'],
+    });
+    await cli.run(WorkflowResume, args);
+    expect(execute.mock.calls[1]?.[0]).toMatchObject({ grants: [] });
+  });
+
   it('exits 0 and renders a completed run', async ({ cli }) => {
     const stateDir = await stateDirectory();
     vi.spyOn(WorkflowExecutor.prototype, 'execute').mockResolvedValue({

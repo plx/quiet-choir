@@ -175,16 +175,19 @@ describe('launch overrides and the manifest', () => {
     );
     expect(() =>
       validateProfileOverrides([{ profile: 'Reviewr', maxTurns: 60 }], capabilities),
-    ).toThrow('Unknown override profile');
+    ).toThrow('Unknown override role');
     // The removed presets (#726) are unknown roles, so a saved rule naming one is refused too.
     for (const preset of ['readonly', 'edit'])
       expect(() =>
         validateProfileOverrides([{ profile: preset, maxTurns: 60 }], capabilities),
-      ).toThrow(`Unknown override profile: ${preset}.`);
+      ).toThrow(`Unknown override role: ${preset}.`);
+    expect(() => validateProfileOverrides([{ profile: 'Reviewer' }], capabilities)).toThrow(
+      'A role override must set a limit.',
+    );
     const options = { stateDir, runId, input: null };
     await expect(
       runs.run(definition, { ...options, profileOverrides: [{ profile: 'Reviewr', maxTurns: 2 }] }),
-    ).rejects.toThrow('Unknown override profile');
+    ).rejects.toThrow('Unknown override role');
     await expect(runs.run(definition, { ...options, grants: ['Reviewr'] })).rejects.toThrow(
       'Unknown grant',
     );
@@ -528,8 +531,9 @@ describe('call-time grant cause through a raw class-only call', () => {
         errorKind: 'configuration',
       });
       expect(saved.recoveryCause).toEqual(classOnly);
-      expect(saved.recoveryHint).toContain('--resume --grant write (or --grant all)');
-      expect(saved.recoveryHint).not.toContain('--grant Fixer');
+      // An embedded run has no stored launch, so the hint names the option, not a command.
+      expect(saved.recoveryHint).toContain("grants: ['write'] (or grants: ['all'])");
+      expect(saved.recoveryHint).not.toContain('Fixer');
       expect(saved.recoveryHint).not.toContain('accept-code-change');
       // An embedded run stores no entrypoint, so give it one to see the CLI's next entry.
       const launch = { entrypoint: join(stateDir, 'w.mts'), tsconfig: null };
@@ -547,24 +551,33 @@ describe('call-time grant cause through a raw class-only call', () => {
     },
   );
 
-  it('saves the cause but no recovery hint when the raw call is the first effect', async ({
+  it('gives the same advice when the raw call is the first effect (#480)', async ({
     stateDir,
     runs,
   }) => {
     const { invoke, harness } = fake();
+    const definition = rawEdit(true, false);
+    const options = { stateDir, runId, input: null, harness };
     const error: unknown = await runs
-      .run(rawEdit(true, false), { stateDir, runId, input: null, harness, grants: ['Fixer'] })
+      .run(definition, { ...options, grants: ['Fixer'] })
       .catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(WorkflowRunError);
-    // The message itself still carries the grant advice; there is nothing recorded to resume.
     expect((error as Error).message).toMatch(
       /^Step edit \(claude\) failed:.*--grant write or --grant all/u,
     );
     expect((error as Error).message).not.toContain('(unknown)');
     const saved = await readRun({ stateDir, runId });
-    expect(saved.recoveryHint).toBeUndefined();
+    expect(saved.steps).toEqual({});
     expect(saved.recoveryCause).toEqual(classOnly);
+    expect(saved.recoveryHint).toContain("grants: ['write'] (or grants: ['all'])");
+    const launch = { entrypoint: join(stateDir, 'w.mts'), tsconfig: null };
+    const next = runNextCommands({ ...saved, launch }, 'failed', stateDir);
+    expect(next.map(({ argv }) => argv.slice(-2))).toEqual([['--grant', 'write']]);
     expect(invoke).not.toHaveBeenCalled();
+    // The advice works: a resume with the access class completes the run that recorded nothing.
+    await expect(
+      runs.run(definition, { ...options, resume: true, grants: ['write'] }),
+    ).resolves.toMatchObject({ status: 'completed' });
   });
 });
 

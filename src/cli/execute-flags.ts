@@ -252,12 +252,12 @@ export const executeFlags: Interfaces.FlagInput<WorkflowExecuteFlags> = {
   }),
   profile: Flags.string({
     description:
-      'Named limit override, e.g. scout.maxTurns=50 or scout.idleTimeoutMs=120000; repeatable and sticky on resume',
+      'Limit override for a roster entry, or * for every role, e.g. Reviewer.maxTurns=60 or *.idleTimeoutMs=120000; repeatable and sticky on resume',
     multiple: true,
   }),
   grant: Flags.string({
     description:
-      'Authorize an elevated profile, write/exec class, or all; saved across resumes and checked under --require-grants',
+      'Authorize an elevated roster entry, write/exec class, or all; saved across resumes and checked under --require-grants',
     multiple: true,
   }),
   'require-grants': Flags.boolean({
