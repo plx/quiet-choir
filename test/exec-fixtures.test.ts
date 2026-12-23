@@ -15,6 +15,7 @@ import {
   runWorkflow,
   z,
   type Command,
+  type ExecOptions,
   type ExecResult,
   type FailureOrigin,
   type HarnessFixtures,
@@ -161,6 +162,23 @@ describe('exec fixture rules', () => {
     );
     expect(() => parse({ step: 'x', error: '' })).toThrow();
     expect(() => parse({ step: 'x', error: 'e', kind: 'exploded' })).toThrow();
+    const diagnostics = {
+      code: null,
+      signal: 'SIGTERM',
+      stdout: 'half',
+      stderr: '',
+      truncated: true,
+      started: true,
+      parsed: { n: null },
+    };
+    expect(parse({ step: 'x', error: 'e', diagnostics }).exec).toEqual([
+      { step: 'x', error: 'e', diagnostics },
+    ]);
+    expect(() => parse({ step: 'x', stdout: '', diagnostics })).toThrow(
+      'diagnostics requires error',
+    );
+    for (const bad of [{ durationMs: 1 }, { code: 1.5 }, { signal: 9 }, { stdoutTail: 'x' }])
+      expect(() => parse({ step: 'x', error: 'e', diagnostics: bad })).toThrow();
     // Result rules are unchanged: stderr and code stay valid, and a result rule may not carry kind.
     expect(parse({ step: 'x', json: null, stderr: 'warn', code: 2 }).exec).toEqual([
       { step: 'x', json: null, stderr: 'warn', code: 2 },
@@ -361,6 +379,45 @@ describe('exec error rules', () => {
     expect(slowFailure.kind).toBe('timeout');
     expect(slowFailure.message).toBe('exceeded its 1000ms deadline.');
     expect(slowFailure.diagnostics.code).toBeNull();
+  });
+
+  it('builds the diagnostics an error rule describes, as a real failure bounds them (#507)', async () => {
+    const answered = async (diagnostics: FixtureExecCall['diagnostics']) => {
+      const entries = rules([
+        { step: 'x', error: 'e', kind: 'timeout', ...(diagnostics && { diagnostics }) },
+      ]);
+      const match = entries.match(request(['a']), at('x')) ?? expect.fail();
+      const error: unknown = await entries.answer(match.rule).catch((caught: unknown) => caught);
+      if (!(error instanceof ExecError)) throw new Error('expected an ExecError');
+      return error;
+    };
+    const none = { code: null, signal: null, stdoutTail: '', stderrTail: '' };
+    const idle = { truncated: false, durationMs: 0 };
+    // Nothing says whether it started, even when there is output.
+    expect((await answered(undefined)).diagnostics).toEqual({ ...none, ...idle });
+    expect((await answered({ code: 1, stderr: 'no' })).diagnostics).toEqual({
+      ...none,
+      ...idle,
+      code: 1,
+      stderrTail: 'no',
+    });
+    const full = await answered({
+      signal: 'SIGTERM',
+      stdout: `S${'x'.repeat(3000)}`,
+      truncated: true,
+      started: true,
+      parsed: [1],
+    });
+    expect(full.parsed).toEqual([1]);
+    expect(full.diagnostics).toEqual({
+      ...none,
+      signal: 'SIGTERM',
+      stdoutHead: `S${'x'.repeat(1023)}`,
+      stdoutTail: 'x'.repeat(1024),
+      truncated: true,
+      durationMs: 0,
+      started: true,
+    });
   });
 
   it('keeps first-match order and occurrence counting for error rules', () => {
@@ -928,7 +985,7 @@ describe('fixture export of settled and absorbed exec failures', () => {
     }
   });
 
-  it('exports complete output past the tail bound, and refuses the same record without its head (#762)', async () => {
+  it('exports complete output past the tail bound as a result, and the same record without its head as an error (#762)', async () => {
     // Not JSON (no `parsed`), but its last 1024 characters are valid JSON that matches the schema.
     const complete = `x${' '.repeat(1100)}{"n":1}`;
     const workflow = definition(z.json(), async (ctx) => {
@@ -961,13 +1018,15 @@ describe('fixture export of settled and absorbed exec failures', () => {
     // A record from before schema revision 23 has a full tail and does not say that it was cut.
     const old = structuredClone(source);
     delete (old.steps['long']?.settledError as { stdoutHead?: string }).stdoutHead;
-    expect(fixturesFromRun(old).exec).toBeUndefined();
-    expect(fixturesFromRun(old).commands).toBe('fixture');
+    expect(fixturesFromRun(old).exec).toMatchObject([
+      { step: 'long', kind: 'schema', diagnostics: { code: 0, stdout: complete.slice(-1024) } },
+    ]);
   });
 
-  it('exports no rule for an unparsed schema failure whose output may be cut, and keeps commands: fixture (AC2, AC6)', async () => {
+  it('exports an unparsed schema failure whose output may be cut as an error rule (AC2, #507)', async () => {
     // More than 1024 whitespace characters on both sides of an invalid one, then schema-valid JSON:
-    // the stdout is not JSON (no `parsed`), but the recorded head and tail are together.
+    // the stdout is not JSON (no `parsed`), but the recorded head and tail are together, so a
+    // result rule would replay as a success.
     const hidden = `${' '.repeat(1100)}x${' '.repeat(1100)}{"n":1}`;
     const workflow = definition(z.json(), async (ctx) => {
       const long = await ctx.exec.json(
@@ -980,48 +1039,42 @@ describe('fixture export of settled and absorbed exec failures', () => {
     const { source, fixtures } = await exportSource(workflow);
     expect(source.output).toBe('schema');
     expect(source.steps['long']?.status).toBe('settled-failed');
-    expect(JSON.parse(hidden.slice(0, 1024) + hidden.slice(-1024))).toEqual({ n: 1 });
-    expect(fixtures).toEqual({ version: 1, unmatched: 'error', calls: [], commands: 'fixture' });
-
-    await writeFile(join(root, 'export.json'), JSON.stringify(fixtures));
-    const selection = await readHarnessSelection('fixture:export.json', undefined, root);
-    const harness = new RehearsalHarness(selection);
-    await expect(
-      runWorkflow(workflow, {
-        ...options('dry'),
-        harness,
-        rehearsal: harness.hooks,
-        processRunner: harness.processRunner,
-      }),
-    ).rejects.toMatchObject({
-      stepId: 'long',
-      message: expect.stringContaining('No exec fixture matches step long') as unknown,
+    const recorded = hidden.slice(0, 1024) + hidden.slice(-1024);
+    expect(JSON.parse(recorded)).toEqual({ n: 1 });
+    await expectErrorRule(workflow, source, fixtures, 'long', {
+      error: source.steps['long']?.settledError?.message ?? '',
+      kind: 'schema',
+      diagnostics: { code: 0, stdout: recorded, started: true },
     });
   });
 
-  /** Replaying `fixtures` with `commands: 'fixture'` fails at `stepId` for lack of a matching rule. */
-  async function expectReplayFailsAt(
-    workflow: ReturnType<typeof definition<string>>,
+  /** The export is one error rule for `stepId`, and its replays fail the same way and export it again. */
+  async function expectErrorRule<T>(
+    workflow: ReturnType<typeof definition<T>>,
+    source: RunRecord,
     fixtures: HarnessFixtures,
     stepId: string,
+    outcome: Pick<FixtureExecCall, 'error' | 'kind' | 'diagnostics'>,
   ) {
-    await writeFile(join(root, 'export.json'), JSON.stringify(fixtures));
-    const selection = await readHarnessSelection('fixture:export.json', undefined, root);
-    const harness = new RehearsalHarness(selection);
-    await expect(
-      runWorkflow(workflow, {
-        ...options('dry'),
-        harness,
-        rehearsal: harness.hooks,
-        processRunner: harness.processRunner,
-      }),
-    ).rejects.toMatchObject({
-      stepId,
-      message: expect.stringContaining(`No exec fixture matches step ${stepId}`) as unknown,
+    expect(fixtures).toEqual({
+      version: 1,
+      unmatched: 'error',
+      calls: [],
+      exec: [{ ...key(source, stepId), ...outcome }],
+      commands: 'fixture',
     });
+    const { dry, fixture } = await replays(workflow, fixtures);
+    for (const replay of [dry, fixture]) {
+      expect(replay.output).toEqual(source.output);
+      expect(replay.steps[stepId]?.status).toBe(source.steps[stepId]?.status);
+      expect(replay.steps[stepId]?.error).toBe(source.steps[stepId]?.error);
+      const settled = source.steps[stepId]?.settledError;
+      expect(replay.steps[stepId]?.settledError).toEqual(settled && unmeasured(settled));
+      expect(JSON.stringify(fixturesFromRun(replay))).toBe(JSON.stringify(fixtures));
+    }
   }
 
-  it('exports no rule for an absorbed exec.json exit failure whose cut output could replay as parsed, and keeps commands: fixture (AC2, AC5, AC6)', async () => {
+  it('exports an absorbed exec.json exit failure whose cut output could replay as parsed as an error rule (AC2, AC5, #507)', async () => {
     // Valid JSON longer than the recorded head and tail: the record of a thrown ExecError keeps no
     // `parsed`, but the two are valid JSON, so replaying them could invent a `parsed` value.
     const padded = `${' '.repeat(2200)}{"n":1}`;
@@ -1043,12 +1096,15 @@ describe('fixture export of settled and absorbed exec failures', () => {
     const { source, fixtures } = await exportSource(workflow);
     expect(source.output).toBe('process');
     expect(source.steps['probe']?.status).toBe('failed');
-    expect(JSON.parse(padded.slice(0, 1024) + padded.slice(-1024))).toEqual({ n: 1 });
-    expect(fixtures).toEqual({ version: 1, unmatched: 'error', calls: [], commands: 'fixture' });
-    await expectReplayFailsAt(workflow, fixtures, 'probe');
+    const recorded = padded.slice(0, 1024) + padded.slice(-1024);
+    expect(JSON.parse(recorded)).toEqual({ n: 1 });
+    await expectErrorRule(workflow, source, fixtures, 'probe', {
+      error: 'Command exited with 1.',
+      diagnostics: { code: 1, stdout: recorded, started: true },
+    });
   });
 
-  it('exports no rule for a settled exec.json exit failure with invalid stdout that is cut (AC2, AC6)', async () => {
+  it('exports a settled exec.json exit failure with invalid stdout that is cut as an error rule (AC2, #507)', async () => {
     // Not JSON (so no `parsed`), but its recorded head and tail are together.
     const hidden = `${' '.repeat(1100)}x${' '.repeat(1100)}{"n":1}`;
     const workflow = definition(z.string(), async (ctx) => {
@@ -1062,11 +1118,17 @@ describe('fixture export of settled and absorbed exec failures', () => {
     const { source, fixtures } = await exportSource(workflow);
     expect(source.output).toBe('process');
     expect(source.steps['probe']?.status).toBe('settled-failed');
-    expect(fixtures).toEqual({ version: 1, unmatched: 'error', calls: [], commands: 'fixture' });
-    await expectReplayFailsAt(workflow, fixtures, 'probe');
+    await expectErrorRule(workflow, source, fixtures, 'probe', {
+      error: 'Command exited with 1.',
+      diagnostics: {
+        code: 1,
+        stdout: hidden.slice(0, 1024) + hidden.slice(-1024),
+        started: true,
+      },
+    });
   });
 
-  it('exports no rule for a settled exec.json exit failure recorded as truncated, and keeps commands: fixture (AC2, AC6)', async () => {
+  it('exports a settled exec.json exit failure recorded as truncated as an error rule (AC2, #507)', async () => {
     // A custom runner can report a truncated capture whose short stdout is still complete JSON. The
     // runtime keeps no `parsed` for it, but replaying the tail would invent one.
     const workflow = definition(z.string(), async (ctx) => {
@@ -1094,12 +1156,13 @@ describe('fixture export of settled and absorbed exec failures', () => {
       truncated: true,
       stdoutTail: '{"n":1}',
     });
-    const fixtures = fixturesFromRun(source);
-    expect(fixtures).toEqual({ version: 1, unmatched: 'error', calls: [], commands: 'fixture' });
-    await expectReplayFailsAt(workflow, fixtures, 'probe');
+    await expectErrorRule(workflow, source, fixturesFromRun(source), 'probe', {
+      error: 'Command exited with 1.',
+      diagnostics: { code: 1, stdout: '{"n":1}', truncated: true, started: true },
+    });
   });
 
-  it('exports no rule when json: parsed would serialize past the parsed byte bound (AC2, AC6)', async () => {
+  it('exports an error rule when json: parsed would serialize past the parsed byte bound (AC2, #507)', async () => {
     // 15000 bytes as printed, which the runtime keeps as `parsed`, but 66000 bytes once each 1e20
     // is re-serialized as 100000000000000000000, so the replay would lose `parsed`.
     const printed = `[${'1e20,'.repeat(2999)}1e20]`;
@@ -1117,8 +1180,15 @@ describe('fixture export of settled and absorbed exec failures', () => {
     const { source, fixtures } = await exportSource(workflow);
     expect(source.output).toBe('process:parsed');
     expect(Buffer.byteLength(JSON.stringify(JSON.parse(printed)))).toBeGreaterThan(16_384);
-    expect(fixtures).toEqual({ version: 1, unmatched: 'error', calls: [], commands: 'fixture' });
-    await expectReplayFailsAt(workflow, fixtures, 'probe');
+    await expectErrorRule(workflow, source, fixtures, 'probe', {
+      error: 'Command exited with 1.',
+      diagnostics: {
+        code: 1,
+        stdout: printed.slice(0, 1024) + printed.slice(-1024),
+        started: true,
+        parsed: JSON.parse(printed) as JsonValue,
+      },
+    });
   });
 
   it('still exports and replays an unparsed schema failure whose tail is under 1024 characters (AC2, AC7)', async () => {
@@ -1368,7 +1438,7 @@ describe('fixture export of settled and absorbed exec failures', () => {
     });
   });
 
-  it('a settled frame whose failure export cannot reproduce fails the replay at that step instead of settling (#383)', async () => {
+  it('exports a spawn failure inside a settled frame, which settles the same error again (#383, #507)', async () => {
     const lonely = kid('lonely-kid', (ctx) => ctx.exec('missing', ['qc-test-missing-binary']));
     const workflow = settledParent([lonely], [['c', 0]]);
     const { source, fixtures } = await exportSource(workflow);
@@ -1377,55 +1447,128 @@ describe('fixture export of settled and absorbed exec failures', () => {
       ok: false,
       error: { stepId: 'c/missing' },
     });
-    expect(fixtures).toEqual({ version: 1, unmatched: 'error', calls: [], commands: 'fixture' });
-
-    await writeFile(join(root, 'export.json'), JSON.stringify(fixtures));
-    const selection = await readHarnessSelection('fixture:export.json', undefined, root);
-    const harness = new RehearsalHarness(selection);
-    await expect(
-      runWorkflow(workflow, {
-        ...options('dry'),
-        harness,
-        rehearsal: harness.hooks,
-        processRunner: harness.processRunner,
-      }),
-    ).rejects.toMatchObject({
-      stepId: 'c/missing',
-      message: expect.stringContaining('No exec fixture matches step c/missing') as unknown,
-    });
-    const replayed = await readRun({ stateDir, runId: 'dry' });
-    expect(replayed.children?.['c']?.settled).toBeUndefined();
+    expect(fixtures.exec).toMatchObject([{ step: 'c/missing', diagnostics: { started: false } }]);
+    const { dry, fixture } = await replays(workflow, fixtures);
+    for (const replay of [dry, fixture]) {
+      expect(settledOutcomes(replay)).toEqual(settledOutcomes(source));
+      expect(fixturesFromRun(replay)).toEqual(fixtures);
+    }
   });
 
-  it('exports no rule for a spawn failure but keeps commands: fixture, so the replay fails at that step (AC6)', async () => {
-    const workflow = definition(z.json(), async (ctx) => {
-      const missing = await ctx.exec('missing', ['qc-test-missing-binary'], { onError: 'return' });
-      // An absorbed spawn failure has no process fields either.
-      const absent = await ctx.exec('absent', ['qc-test-missing-binary']).then(
-        () => 'ran',
-        (error: unknown) => (error instanceof Error ? error.name : 'unknown'),
-      );
-      return [missing.ok ? 'ran' : missing.error.kind, absent];
-    });
-    const { source, fixtures } = await exportSource(workflow);
-    expect(source.steps['missing']?.status).toBe('settled-failed');
-    expect(source.steps['absent']?.status).toBe('failed');
-    expect(fixtures).toEqual({ version: 1, unmatched: 'error', calls: [], commands: 'fixture' });
+  // measured: 4.9 s alone on a busy 4-core machine (dominated by process startup and four deadlines)
+  it(
+    'exports every other command failure as an error rule, and the replay fails the same way (#507)',
+    { timeout: 20_000 },
+    async () => {
+      // A shell starts at once, so it has printed everything well before its deadline.
+      const print = "printf S; head -c 3000 /dev/zero | tr '\\0' x";
+      const failures: Record<string, readonly [Command, ExecOptions]> = {
+        missing: [['qc-test-missing-binary'], {}],
+        directory: [node(''), { cwd: 'absent' }],
+        timeout: [['sh', '-c', `${print}; printf stuck >&2; exec sleep 30`], { timeoutMs: 700 }],
+        killed: [node("process.stderr.write('bye',()=>process.kill(process.pid,'SIGKILL'))"), {}],
+      };
+      const workflow = definition(z.json(), async (ctx) => {
+        const seen: Record<string, unknown> = {};
+        for (const [id, [command, settings]] of Object.entries(failures)) {
+          const settled = await ctx.exec(id, command, { ...settings, onError: 'return' });
+          seen[id] = settled.ok ? 'ran' : settled.error;
+          const json = { ...settings, schema: Shape, onError: 'return' } as const;
+          const structured = await ctx.exec.json(`${id}/json`, command, json);
+          seen[`${id}/json`] = structured.ok ? 'ran' : structured.error;
+          seen[`${id}/thrown`] = await ctx.exec(`${id}/thrown`, command, settings).then(
+            () => 'ran',
+            (error: unknown) =>
+              error instanceof ExecError
+                ? { kind: error.kind, message: error.message, ...error.diagnostics }
+                : 'other',
+          );
+        }
+        // The runner stops exec.json on overflow, so its partial output is not a result.
+        const flood = await ctx.exec.json('flood', ['sh', '-c', `${print}; exec sleep 30`], {
+          schema: Shape,
+          maxOutputBytes: 2500,
+          onError: 'return',
+        });
+        seen['flood'] = flood.ok ? 'ran' : flood.error;
+        return jsonValue(seen);
+      });
+      const { source, fixtures } = await exportSource(workflow);
+      const cannotStart = (binary: string) =>
+        `Cannot start ${binary}. Check the executable, PATH, and the working directory.`;
+      const absent = { cwd: join(root, 'absent') };
+      const notStarted = { diagnostics: { started: false } };
+      const stopped = {
+        error: 'sh exceeded its 700ms deadline.',
+        kind: 'timeout',
+        diagnostics: {
+          signal: 'SIGTERM',
+          stdout: `S${'x'.repeat(2047)}`,
+          stderr: 'stuck',
+          started: true,
+        },
+      };
+      const killed = {
+        error: 'Command exited with SIGKILL. stderr: bye',
+        diagnostics: { signal: 'SIGKILL', stderr: 'bye', started: true },
+      };
+      expect(source.steps['directory']?.exec).toMatchObject(absent);
+      expect(fixtures.commands).toBe('fixture');
+      expect(fixtures.exec).toEqual([
+        ...['missing', 'missing/json', 'missing/thrown'].map((id) => ({
+          ...key(source, id),
+          error: cannotStart('qc-test-missing-binary'),
+          ...notStarted,
+        })),
+        ...['directory', 'directory/json', 'directory/thrown'].map((id) => ({
+          ...key(source, id),
+          error: cannotStart(process.execPath),
+          ...notStarted,
+        })),
+        ...['timeout', 'timeout/json', 'timeout/thrown'].map((id) => ({
+          ...key(source, id),
+          ...stopped,
+        })),
+        ...['killed', 'killed/json', 'killed/thrown'].map((id) => ({
+          ...key(source, id),
+          ...killed,
+        })),
+        {
+          ...key(source, 'flood'),
+          error: 'sh exceeded its 2500-byte output limit.',
+          kind: 'output-limit',
+          diagnostics: {
+            signal: 'SIGTERM',
+            stdout: expect.stringMatching(/^Sx{2047}$/u) as unknown,
+            truncated: true,
+            started: true,
+          },
+        },
+      ]);
+      const { dry, fixture, report } = await replays(workflow, fixtures);
+      for (const replay of [dry, fixture]) {
+        expect(replay.output).toEqual(unmeasured(source.output));
+        expect(JSON.stringify(fixturesFromRun(replay))).toBe(JSON.stringify(fixtures));
+      }
+      expect(report.staleExecFixtures).toEqual([]);
+    },
+  );
 
-    await writeFile(join(root, 'export.json'), JSON.stringify(fixtures));
-    const selection = await readHarnessSelection('fixture:export.json', undefined, root);
-    const harness = new RehearsalHarness(selection);
-    await expect(
-      runWorkflow(workflow, {
-        ...options('dry'),
-        harness,
-        rehearsal: harness.hooks,
-        processRunner: harness.processRunner,
-      }),
-    ).rejects.toMatchObject({
-      stepId: 'missing',
-      message: expect.stringContaining('No exec fixture matches step missing') as unknown,
-    });
+  it('exports no rule for a missing process adapter, whose replay stays fatal (#507)', async () => {
+    const workflow = definition(z.string(), (ctx) =>
+      ctx.exec('probe', ['tool'], { onError: 'return' }).then(
+        (result) => (result.ok ? 'ran' : 'settled'),
+        (error: unknown) => (error instanceof ConfigurationError ? 'fatal' : 'other'),
+      ),
+    );
+    const source = await runWorkflow(workflow, options('source'));
+    expect(source.output).toBe('fatal');
+    const fixtures = fixturesFromRun(source);
+    expect(fixtures).toEqual({ version: 1, unmatched: 'error', calls: [], commands: 'fixture' });
+    const { dry, fixture } = await replays(workflow, fixtures);
+    expect(dry.output).toBe('fatal');
+    expect(fixture.output).toBe('fatal');
+    expect(fixturesFromRun(fixture)).toEqual(fixtures);
   });
 });
 
@@ -1458,12 +1601,16 @@ describe('fixture export by the recorded failure origin (#831)', () => {
   interface Case {
     readonly answers: readonly Outcome[];
     readonly origin: FailureOrigin;
-    /** The rule's fields beyond its key, or null when the failure exports none. */
-    readonly rule: Partial<FixtureExecCall> | null;
+    /** The rule's fields beyond its key. */
+    readonly rule: Partial<FixtureExecCall>;
+    /** Them for the thrown failure, whose record has no `parsed` and no plain error's marker. */
+    readonly thrown?: Partial<FixtureExecCall>;
     readonly plain?: true;
-    /** Whether the text rules for older attempts would export it. */
+    /** Whether the text rules for older attempts would export a result rule instead. */
     readonly byText?: boolean;
   }
+  const large = `[${'1e20,'.repeat(2999)}1e20]`;
+  const notStarted = { error: 'spawn tool ENOENT', diagnostics: { started: false } };
   const cases: Record<string, Case> = {
     exit: {
       plain: true,
@@ -1474,7 +1621,8 @@ describe('fixture export by the recorded failure origin (#831)', () => {
     'exit-json': {
       answers: [{ code: 2, stdout: '{"n":1}' }],
       origin: 'command-exit',
-      rule: { code: 2 },
+      rule: { json: { n: 1 }, code: 2 },
+      thrown: { stdout: '{"n":1}', code: 2 },
     },
     'no-json': {
       answers: [{ code: 1, stderr: 'dropped' }],
@@ -1486,48 +1634,95 @@ describe('fixture export by the recorded failure origin (#831)', () => {
       origin: 'command-schema',
       rule: { stdout: 'not json' },
     },
-    mismatch: { answers: [{ stdout: '{"n":"x"}' }], origin: 'command-schema', rule: {} },
+    mismatch: {
+      answers: [{ stdout: '{"n":"x"}' }],
+      origin: 'command-schema',
+      rule: { json: { n: 'x' } },
+      thrown: { stdout: '{"n":"x"}' },
+    },
     // The guards on what a result rule can carry stay in force whatever the origin.
     signal: {
       plain: true,
       answers: [{ code: null, signal: 'SIGTERM' }],
       origin: 'command-exit',
-      rule: null,
+      rule: {
+        error: 'Command exited with SIGTERM.',
+        diagnostics: { signal: 'SIGTERM', started: true },
+      },
     },
     // A runner may report the shell's code beside the signal; only the signal guard refuses this one.
     'signal-code': {
       plain: true,
       answers: [{ code: 143, signal: 'SIGTERM' }],
       origin: 'command-exit',
-      rule: null,
+      rule: {
+        error: 'Command exited with SIGTERM.',
+        diagnostics: { code: 143, signal: 'SIGTERM', started: true },
+      },
     },
-    'wide-code': { plain: true, answers: [{ code: 300 }], origin: 'command-exit', rule: null },
+    'wide-code': {
+      plain: true,
+      answers: [{ code: 300 }],
+      origin: 'command-exit',
+      rule: { error: 'Command exited with 300.', diagnostics: { code: 300, started: true } },
+    },
     'truncated-exit': {
       answers: [{ code: 2, stdout: '{"n":1}', truncated: true }],
       origin: 'command-exit',
-      rule: null,
+      rule: {
+        error: 'Command exited with 2.',
+        diagnostics: { code: 2, stdout: '{"n":1}', truncated: true, started: true },
+      },
     },
     'full-head': {
       answers: [{ code: 2, stdout: `${' '.repeat(1100)}x${' '.repeat(1100)}{"n":1}` }],
       origin: 'command-exit',
-      rule: null,
+      rule: {
+        error: 'Command exited with 2.',
+        diagnostics: { code: 2, stdout: `${' '.repeat(2041)}{"n":1}`, started: true },
+      },
     },
     'large-parsed': {
-      answers: [{ code: 2, stdout: `[${'1e20,'.repeat(2999)}1e20]` }],
+      answers: [{ code: 2, stdout: large }],
       origin: 'command-exit',
-      rule: null,
+      rule: {
+        error: 'Command exited with 2.',
+        diagnostics: {
+          code: 2,
+          stdout: large.slice(0, 1024) + large.slice(-1024),
+          started: true,
+          parsed: JSON.parse(large) as JsonValue,
+        },
+      },
+      thrown: {
+        error: 'Command exited with 2.',
+        diagnostics: {
+          code: 2,
+          stdout: large.slice(0, 1024) + large.slice(-1024),
+          started: true,
+        },
+      },
     },
     'output-limit': {
       answers: [{ stdout: '{"n":1}', truncated: true }],
       origin: 'other',
-      rule: null,
+      rule: {
+        error: 'Structured command output was truncated.',
+        kind: 'output-limit',
+        diagnostics: { code: 0, stdout: '{"n":1}', truncated: true, started: true },
+      },
     },
-    spawn: { answers: [spawn()], origin: 'other', rule: null },
+    spawn: {
+      answers: [spawn()],
+      origin: 'other',
+      rule: notStarted,
+      thrown: { error: 'spawn tool ENOENT' },
+    },
     'like-exit': {
       plain: true,
       answers: [lookalike('Command exited with 3.', 'process', { code: 3 })],
       origin: 'other',
-      rule: null,
+      rule: { error: 'Command exited with 3.', diagnostics: { code: 3, started: true } },
       byText: true,
     },
     'like-no-json': {
@@ -1535,13 +1730,20 @@ describe('fixture export by the recorded failure origin (#831)', () => {
         lookalike('Command exited with 1 without JSON on stdout: x', 'process', { code: 1 }),
       ],
       origin: 'other',
-      rule: null,
+      rule: {
+        error: 'Command exited with 1 without JSON on stdout: x',
+        diagnostics: { code: 1, started: true },
+      },
       byText: true,
     },
     'like-schema': {
       answers: [lookalike('Command stdout did not match its JSON schema: x', 'schema', {})],
       origin: 'other',
-      rule: null,
+      rule: {
+        error: 'Command stdout did not match its JSON schema: x',
+        kind: 'schema',
+        diagnostics: { code: 0, started: true },
+      },
       byText: true,
     },
     // The text rules take the no-JSON and schema texts only from `exec.json`, and the no-JSON text
@@ -1552,18 +1754,28 @@ describe('fixture export by the recorded failure origin (#831)', () => {
         lookalike('Command exited with 1 without JSON on stdout: x', 'process', { code: 1 }),
       ],
       origin: 'other',
-      rule: null,
+      rule: {
+        error: 'Command exited with 1 without JSON on stdout: x',
+        diagnostics: { code: 1, started: true },
+      },
     },
     'like-no-json-zero': {
       answers: [lookalike('Command exited with 0 without JSON on stdout: x', 'process', {})],
       origin: 'other',
-      rule: null,
+      rule: {
+        error: 'Command exited with 0 without JSON on stdout: x',
+        diagnostics: { code: 0, started: true },
+      },
     },
     'like-schema-plain': {
       plain: true,
       answers: [lookalike('Command stdout did not match its JSON schema: x', 'schema', {})],
       origin: 'other',
-      rule: null,
+      rule: {
+        error: 'Command stdout did not match its JSON schema: x',
+        kind: 'schema',
+        diagnostics: { code: 0, started: true },
+      },
     },
     // The latest attempt decides, in either order.
     'spawn-then-exit': {
@@ -1576,7 +1788,8 @@ describe('fixture export by the recorded failure origin (#831)', () => {
       plain: true,
       answers: [{ code: 5 }, spawn()],
       origin: 'other',
-      rule: null,
+      rule: notStarted,
+      thrown: { error: 'spawn tool ENOENT' },
     },
   };
   const names = Object.keys(cases);
@@ -1614,12 +1827,11 @@ describe('fixture export by the recorded failure origin (#831)', () => {
         Object.fromEntries(Object.entries(cases).map(([name, { answers }]) => [name, answers])),
       ),
     });
-  const exportedSteps = (record: RunRecord) =>
-    fixturesFromRun(record).exec?.map((rule) => rule.step) ?? [];
-  const stepIds = (select: (value: Case) => boolean) =>
-    modes.flatMap((mode) =>
-      names.filter((name) => select(cases[name] ?? expect.fail())).map((name) => `${mode}-${name}`),
-    );
+  /** The steps a result rule answers, as against an error rule. */
+  const resultSteps = (record: RunRecord) =>
+    fixturesFromRun(record)
+      .exec?.filter((rule) => rule.error === undefined)
+      .map((rule) => rule.step) ?? [];
   /** A copy of the record with each step's text, and then its attempts, edited. */
   function edited(
     record: RunRecord,
@@ -1630,7 +1842,7 @@ describe('fixture export by the recorded failure origin (#831)', () => {
     return copy;
   }
 
-  it('records the origin of settled and thrown failures and exports exactly the rejected results', async () => {
+  it('records the origin of settled and thrown failures, and exports only the rejected results as results', async () => {
     const source = await run();
     for (const mode of modes)
       for (const name of names) {
@@ -1644,9 +1856,20 @@ describe('fixture export by the recorded failure origin (#831)', () => {
       }
     const exported = fixturesFromRun(source);
     expect(exported.commands).toBe('fixture');
-    expect(exportedSteps(source)).toEqual(stepIds(({ rule }) => rule !== null));
-    for (const rule of exported.exec ?? [])
-      expect(rule).toMatchObject(cases[rule.step.replace(/^\w+-/u, '')]?.rule ?? expect.fail());
+    expect(exported.exec).toEqual(
+      modes.flatMap((mode) =>
+        names.map((name) => {
+          const { rule, thrown } = cases[name] ?? expect.fail();
+          return {
+            step: `${mode}-${name}`,
+            argvPrefix: ['tool', name],
+            envSha256: digest({}),
+            inputSha256: sha256(''),
+            ...(mode === 'thrown' ? (thrown ?? rule) : rule),
+          };
+        }),
+      ),
+    );
     // The file is the same after a replay, whose failures `executeCommand` raises again.
     const spawned: string[] = [];
     const replayed = exported.exec?.map((rule) => rule.step) ?? [];
@@ -1685,7 +1908,6 @@ describe('fixture export by the recorded failure origin (#831)', () => {
 
   it('ignores reworded and misleading text wherever the latest attempt has an origin', async () => {
     const source = await run();
-    const exported = fixturesFromRun(source);
     const reworded = edited(source, (step, id) => {
       // A rejection loses its text; every other failure gets the text of one with its own code.
       const other = cases[id.replace(/^\w+-/u, '')]?.origin === 'other';
@@ -1698,7 +1920,11 @@ describe('fixture export by the recorded failure origin (#831)', () => {
       for (const attempt of step.attemptHistory ?? [])
         Object.assign(attempt, { error: text, errorStack: step.errorStack });
     });
-    expect(fixturesFromRun(reworded)).toEqual(exported);
+    expect(resultSteps(reworded)).toEqual(resultSteps(source));
+    expect(resultSteps(source)).not.toHaveLength(0);
+    // An error rule carries the recorded text, whatever it says.
+    for (const rule of fixturesFromRun(reworded).exec ?? [])
+      if (rule.error !== undefined) expect(rule.error).toBe(reworded.steps[rule.step]?.error);
   });
 
   it('reads only the latest attempt of a history that mixes old and new attempts', async () => {
@@ -1717,12 +1943,14 @@ describe('fixture export by the recorded failure origin (#831)', () => {
       const message = step.settledError?.message.replace(/;? stderr: .*$/u, '') ?? expect.fail(id);
       if (step.settledError) step.settledError = { ...step.settledError, message };
     });
-    expect(exportedSteps(old)).toEqual([
+    const result = (name: string) => cases[name]?.rule.error === undefined;
+    expect(resultSteps(old)).toEqual([
       ...names
-        .filter((name) => cases[name]?.rule !== null || cases[name].byText === true)
+        .filter((name) => result(name) || cases[name]?.byText === true)
         .map((name) => `settled-${name}`),
-      ...names.filter((name) => cases[name]?.rule !== null).map((name) => `thrown-${name}`),
+      ...names.filter(result).map((name) => `thrown-${name}`),
     ]);
+    expect(fixturesFromRun(old).exec).toHaveLength(exported.exec?.length ?? 0);
   });
 });
 
@@ -2028,49 +2256,117 @@ describe('fixture export of inner context.exec commands (#317)', () => {
     expect(fixture.steps['merge']?.attempts).toBe(1);
   });
 
-  it('exports no rule for a spawn failure, a timeout or a truncated result, but keeps commands: fixture', async () => {
-    const workflow = definition(z.json(), (ctx) =>
-      ctx.step('probe', {
+  it('exports a spawn failure and a timeout as error rules, and no rule for what a rule cannot say (#507)', async () => {
+    const workflow = definition(z.json(), async (ctx) => {
+      const failed = await ctx.step('failed', {
         input: null,
         schema: z.json(),
-        run: async (context) => {
-          const missing = await context.exec(['gh', 'missing'], { onError: 'return' });
-          const slow = await context.exec(['gh', 'slow'], { onError: 'return' });
-          const big = await context.exec(['gh', 'big']);
-          const fine = await context.exec(['gh', 'fine']);
-          return [
-            missing.ok ? 'ran' : missing.error.kind,
-            slow.ok ? 'ran' : slow.error.kind,
-            big.truncated,
-            fine.stdout,
-          ];
+        run: async ({ exec }) => {
+          const seen: unknown[] = [];
+          for (const name of ['missing', 'slow', 'fine']) {
+            const result = await exec(['gh', name], { onError: 'return' });
+            const { kind, message, started } = result.ok
+              ? { kind: 'ok', message: result.value.stdout, started: undefined }
+              : result.error;
+            seen.push([kind, message, started ?? 'unknown']);
+          }
+          return seen as JsonValue;
         },
-      }),
-    );
+      });
+      const odd = await ctx.step('odd', {
+        input: null,
+        schema: z.json(),
+        run: async ({ exec }) => {
+          const seen: unknown[] = [];
+          for (const name of ['big', 'killed', 'lost', 'unmatched', 'fine'])
+            seen.push(
+              await exec(['gh', name]).then(
+                (result) => result.truncated,
+                (error: unknown) => (error instanceof Error ? error.message : 'other'),
+              ),
+            );
+          return seen as JsonValue;
+        },
+      });
+      return { failed, odd };
+    });
     const { source, fixtures } = await exportSource(
       workflow,
       scripted({
-        'gh missing': [Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })],
-        'gh slow': [Object.assign(new Error('timed out'), { name: 'TimeoutError' })],
+        'gh missing': [
+          new ExecError('Cannot start gh.', 'process', undefined, {
+            cause: Object.assign(new Error('spawn gh ENOENT'), { phase: 'spawn' }),
+          }),
+        ],
+        'gh slow': [new ExecError('gh timed out', 'timeout', reply('half', { code: null }))],
         'gh big': [reply('head...tail', { truncated: true })],
-        'gh fine': [reply('ok')],
+        'gh killed': [reply('', { code: null, signal: 'SIGKILL' })],
+        'gh lost': [new Error('connection lost')],
+        // Recorded with kind `unknown`, like the one above: exporting it would make it ordinary.
+        'gh unmatched': [new ConfigurationError('No exec fixture matches.')],
+        'gh fine': [reply('ok'), reply('ok')],
       }),
     );
-    expect(source.output).toEqual(['process', 'timeout', true, 'ok']);
-    expect(
-      source.steps['probe']?.innerCommands?.commands.map((entry) => entry.error?.kind),
-    ).toEqual(['process', 'timeout', undefined, undefined]);
+    expect(source.output).toEqual({
+      failed: [
+        ['process', 'Cannot start gh.', false],
+        ['timeout', 'gh timed out', true],
+        ['ok', 'ok', 'unknown'],
+      ],
+      odd: [
+        true,
+        'Command exited with SIGKILL.',
+        'connection lost',
+        'No exec fixture matches.',
+        false,
+      ],
+    });
+    expect(source.steps['odd']?.innerCommands?.commands.map((entry) => entry.error?.kind)).toEqual([
+      undefined,
+      undefined,
+      'unknown',
+      'unknown',
+      undefined,
+    ]);
     expect(fixtures.commands).toBe('fixture');
-    expect(fixtures.exec).toEqual([{ ...key('probe', ['gh', 'fine']), stdout: 'ok' }]);
+    expect(fixtures.exec).toEqual([
+      {
+        ...key('failed', ['gh', 'missing']),
+        error: 'Cannot start gh.',
+        diagnostics: { started: false },
+      },
+      // The record of an inner failure has no signal and no output.
+      {
+        ...key('failed', ['gh', 'slow']),
+        error: 'gh timed out',
+        kind: 'timeout',
+        diagnostics: { started: true },
+      },
+      { ...key('failed', ['gh', 'fine']), stdout: 'ok' },
+      { ...key('odd', ['gh', 'fine']), stdout: 'ok' },
+    ]);
     const refuse = { run: () => Promise.reject(new Error('spawned a real command')) };
-    await expect(
-      runWorkflow(workflow, {
-        ...options('fixture'),
-        harness: new FixtureHarness(fixtures),
-        processRunner: refuse,
-        execRunner: new FixtureProcessRunner(fixtures, refuse),
-      }),
-    ).rejects.toThrow('No exec fixture matches step probe: ["gh","missing"]');
+    const replayed = await runWorkflow(workflow, {
+      ...options('fixture'),
+      harness: new FixtureHarness(fixtures),
+      processRunner: refuse,
+      execRunner: new FixtureProcessRunner(fixtures, refuse),
+    });
+    expect(replayed.output).toMatchObject({
+      failed: (source.output as Record<string, JsonValue>)['failed'],
+    });
+    const failed = fixturesFromRun(replayed).exec?.filter((rule) => rule.step === 'failed');
+    expect(failed).toEqual(fixtures.exec?.slice(0, 3));
+    // The callback catches the unmatched command here; its text shows that it had no rule.
+    expect(replayed.output).toMatchObject({
+      odd: [
+        'No exec fixture matches step odd: ["gh","big"] (attempt 1).',
+        'No exec fixture matches step odd: ["gh","killed"] (attempt 1).',
+        'No exec fixture matches step odd: ["gh","lost"] (attempt 1).',
+        'No exec fixture matches step odd: ["gh","unmatched"] (attempt 1).',
+        false,
+      ],
+    });
   });
 
   it('exports only the recorded prefix past the command bound', async () => {

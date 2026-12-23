@@ -219,10 +219,11 @@ spawning; unmatched commands run for real there, and worktree Git always does. A
 exports completed command results as exec rules keyed by argv and environment/stdin digests, and
 settled or absorbed command failures as rules with their exit `code` and recorded output when a
 command result reproduces them (an exit code outside `okExitCodes`, an `exec.json` accepted nonzero
-exit without JSON, or an `exec.json` schema failure). A spawn failure, timeout, signal or
-output-limit failure gets no exported rule yet (an `exec` rule with `error` and optional `kind` can
-describe one by hand); the export still sets `"commands": "fixture"`, so a replay of that run fails
-at that step. File effects, local callbacks, and top-level workflow code still run for real unless
+exit without JSON, or an `exec.json` schema failure). Any other failure, such as a command that
+could not start, a timeout, a signal or an output-limit failure, becomes an `exec` rule with
+`error`: the command rejects with an `ExecError` of that message, of `kind` (default `process`),
+with the exit code, signal, output and `started` in `diagnostics`. Such a rule can be written by
+hand too. File effects, local callbacks, and top-level workflow code still run for real unless
 selected by `--stub-steps`.
 
 Commands a callback or observer runs through `context.exec` are rehearsed the same way: synthesized

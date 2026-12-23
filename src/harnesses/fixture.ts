@@ -43,6 +43,28 @@ export interface FixtureCall {
 }
 
 /**
+ * What the process of a simulated command failure left behind, in
+ * {@link FixtureExecCall.diagnostics}. Every field is optional; a missing one is what a failure
+ * without a process result reports.
+ */
+export interface FixtureExecDiagnostics {
+  /** Exit code, default null. */
+  readonly code?: number | null;
+  /** Termination signal, such as `SIGTERM` for a timeout; default null. */
+  readonly signal?: string | null;
+  /** Captured stdout, default empty. The `ExecError` keeps its start and end, as of real output. */
+  readonly stdout?: string;
+  /** Captured stderr, default empty, kept like `stdout`. */
+  readonly stderr?: string;
+  /** Whether the capture was incomplete, default false. */
+  readonly truncated?: boolean;
+  /** Whether the process started: false for a missing binary. Unknown, so absent, by default. */
+  readonly started?: boolean;
+  /** `ctx.exec.json` only: stdout parsed as JSON, as `ExecError.parsed` holds it. */
+  readonly parsed?: JsonValue;
+}
+
+/**
  * One first-match command rule for `ctx.exec` and `ctx.exec.json`; exactly one of `json`, `stdout`
  * or `error` must be present. Every filter that is present must hold, whichever kind of rule it is.
  */
@@ -89,9 +111,8 @@ export interface FixtureExecCall {
   /**
    * Simulated command failure, such as a missing binary or a timeout: the command rejects with an
    * `ExecError` whose message is this text verbatim (no step prefix), immediately, as a real
-   * spawn failure does. The error carries no process result, so its diagnostics have a null exit
-   * code and signal, empty output tails and zero duration; a real timeout's signal and partial
-   * output are not reproduced. `stderr` and `code` do not apply to an error rule.
+   * spawn failure does. Its diagnostics have a zero duration and what `diagnostics` says, or else a
+   * null exit code and signal and no output. The rule's own `stderr` and `code` do not apply.
    */
   readonly error?: string;
   /**
@@ -100,6 +121,12 @@ export interface FixtureExecCall {
    * precisely (unlike an agent rule, whose default is `unknown`). Requires `error`.
    */
   readonly kind?: ErrorKind;
+  /**
+   * What the failed process left behind, for a workflow that reads the signal or the partial
+   * output of a timeout. `workflow fixtures` writes it for the failures it exports. Requires
+   * `error`.
+   */
+  readonly diagnostics?: FixtureExecDiagnostics;
 }
 
 /**
@@ -239,6 +266,16 @@ const rule = z
   )
   .refine((value) => value.kind === undefined || value.error !== undefined, 'kind requires error.');
 
+const execDiagnostics = z.strictObject({
+  code: z.number().int().nullable().optional(),
+  signal: z.string().nullable().optional(),
+  stdout: z.string().optional(),
+  stderr: z.string().optional(),
+  truncated: z.boolean().optional(),
+  started: z.boolean().optional(),
+  parsed: z.json().optional(),
+});
+
 const execRule = z
   .object({
     step: stepGlob,
@@ -254,6 +291,7 @@ const execRule = z
     code: z.number().int().min(0).max(255).optional(),
     error: z.string().min(1).optional(),
     kind: errorKindSchema.optional(),
+    diagnostics: execDiagnostics.optional(),
   })
   .strict()
   .refine(
@@ -264,7 +302,11 @@ const execRule = z
   .refine(
     (value) =>
       value.error === undefined || (value.stderr === undefined && value.code === undefined),
-    'stderr and code require json or stdout; an error rule has no process result.',
+    'stderr and code require json or stdout; an error rule takes them in diagnostics.',
+  )
+  .refine(
+    (value) => value.diagnostics === undefined || value.error !== undefined,
+    'diagnostics requires error.',
   );
 
 /** Validate untrusted fixture data before importing or executing workflow code. */

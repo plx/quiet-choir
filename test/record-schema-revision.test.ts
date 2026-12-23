@@ -214,7 +214,7 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   '23': {
     zod: '4.6.7',
     run: '37e2d96b2429443c1fb52883310b63956284fa7694057c17997955a7329dd6b4',
-    steps: '07cb996deab45bd976c3bfc8a85d92f48218fc25102f81f7ba0210bc57e3d5e7',
+    steps: '84e9b7489cb146629f3bd5728bca30ac4bd30ecfc814d1dd67684080f4c5983e',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -2863,6 +2863,12 @@ describe('revision-twenty records (a launch before launch.package, #584)', () =>
   });
 });
 
+/** The export as it was before command failures got error rules (#507). */
+const withoutErrorRules = (fixtures: HarnessFixtures): HarnessFixtures => ({
+  ...fixtures,
+  exec: fixtures.exec?.filter((rule) => rule.error === undefined) ?? [],
+});
+
 describe('revision-twenty-one records (failed attempts before failureOrigin, #831)', () => {
   const runId = 'revision-twenty-one';
   async function install(): Promise<void> {
@@ -2998,7 +3004,8 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
       }
   }
   const exportedSteps = (fixtures: HarnessFixtures) => ({
-    exec: fixtures.exec?.map((rule) => rule.step),
+    exec: withoutErrorRules(fixtures).exec?.map((rule) => rule.step),
+    errors: fixtures.exec?.filter((rule) => rule.error !== undefined).map((rule) => rule.step),
     decisions: Object.keys(fixtures.decisions ?? {}),
   });
 
@@ -3014,13 +3021,14 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
         expect(attempt).not.toHaveProperty('failureOrigin');
   });
 
-  it('export exactly as on main, by message and stack heading, lookalikes included', async () => {
+  it('export exactly as on main, by message and stack heading, plus an error rule (#507)', async () => {
     await install();
     const exported = fixturesFromRun(await readRun({ stateDir, runId }));
-    expect(digest(exported)).toBe(revisionTwentyOneExportDigest);
+    expect(digest(withoutErrorRules(exported))).toBe(revisionTwentyOneExportDigest);
     expect(exportedSteps(exported)).toEqual({
       // `lookalike` is taken for an exit failure.
       exec: ['rejected', 'absorbed', 'no-json', 'malformed', 'mismatch', 'lookalike'],
+      errors: ['spawn'],
       // `sdk` is taken for a configuration failure like `refused`, and so left out.
       decisions: ['plain'],
     });
@@ -3028,15 +3036,7 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
 
   it('replay from that export takes the branches of the old run', async () => {
     await install();
-    const exported = fixturesFromRun(await readRun({ stateDir, runId }));
-    // Export describes no spawn failure (#507), so its rule is written by hand.
-    const fixtures: HarnessFixtures = {
-      ...exported,
-      exec: [
-        ...(exported.exec ?? []),
-        { step: 'spawn', error: 'spawn fixture-tool ENOENT', kind: 'process' },
-      ],
-    };
+    const fixtures = fixturesFromRun(await readRun({ stateDir, runId }));
     const harness = new FixtureHarness(fixtures);
     const replay = await runWorkflow(failingSteps, {
       ...options,
@@ -3069,7 +3069,7 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
     expect(saved.schemaRevision).toBe(SUPPORTED_SCHEMA_REVISION);
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect(saved.steps).toEqual(original.steps);
-    expect(digest(fixturesFromRun(saved))).toBe(revisionTwentyOneExportDigest);
+    expect(digest(withoutErrorRules(fixturesFromRun(saved)))).toBe(revisionTwentyOneExportDigest);
   });
 
   it('resume with the old attempts kept as saved, and export each step by its latest one', async () => {
@@ -3112,6 +3112,7 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
     // Replayed steps still export by their text; the lookalikes that ran again no longer mislead.
     expect(exportedSteps(fixturesFromRun(saved))).toEqual({
       exec: ['rejected', 'absorbed', 'no-json', 'malformed', 'mismatch'],
+      errors: ['spawn', 'lookalike'],
       decisions: ['plain', 'sdk'],
     });
   });
@@ -3142,6 +3143,7 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
     for (const id of reused) expect(attemptsOf(fork, id)).toEqual(attemptsOf(source, id));
     expect(exportedSteps(fixturesFromRun(fork))).toEqual({
       exec: ['rejected', 'absorbed', 'no-json', 'malformed', 'mismatch'],
+      errors: ['spawn', 'lookalike'],
       decisions: ['plain', 'sdk'],
     });
     // A fork of the fork copies the recorded origins of settled failures as well.
@@ -3393,10 +3395,56 @@ describe('revision-twenty-two records (failed commands before started and heads,
     expect(digest(record)).toBe(revisionTwentyTwoReadDigest);
   });
 
-  it('export exactly as on main', async () => {
+  it('export exactly as on main, plus an error rule for each other command failure (#507)', async () => {
     await install();
-    const exported = fixturesFromRun(await readRun({ stateDir, runId }));
-    expect(digest(exported)).toBe(revisionTwentyTwoExportDigest);
+    const record = await readRun({ stateDir, runId });
+    const exported = fixturesFromRun(record);
+    expect(digest(withoutErrorRules(exported))).toBe(revisionTwentyTwoExportDigest);
+    const tail = long.slice(-1024);
+    const errors = exported.exec?.filter((rule) => rule.error !== undefined) ?? [];
+    expect(
+      Object.fromEntries(
+        errors.map(({ step, argvPrefix, error, kind, diagnostics }) => [
+          `${step} ${argvPrefix?.[1] ?? ''}`,
+          { error, kind, diagnostics },
+        ]),
+      ),
+    ).toEqual({
+      // A tail of the full 1024 characters may have been cut, and nothing says whether it started.
+      'tail tail': { error: 'Command exited with 1.', diagnostics: { code: 1, stdout: tail } },
+      'spawn spawn': { error: 'Cannot start fixture-tool. Check the executable.' },
+      'timeout timeout': {
+        error: 'fixture-tool exceeded its 300ms deadline.',
+        kind: 'timeout',
+        diagnostics: { signal: 'SIGTERM', stdout: tail, stderr: 'waiting' },
+      },
+      'plain plain': { error: 'pipe closed', kind: 'unknown' },
+      'killed killed': {
+        error: 'Command exited with SIGKILL.',
+        diagnostics: { signal: 'SIGKILL', stderr: 'partial' },
+      },
+      'inner spawn': { error: 'Cannot start fixture-tool. Check the executable.' },
+    });
+
+    // The replay settles each error as recorded: it does not invent `started`.
+    const harness = new FixtureHarness(exported);
+    const replay = await runWorkflow(failingCommands, {
+      ...options,
+      stateDir,
+      runId: 'replay',
+      input: null,
+      harness,
+      execRunner: new FixtureProcessRunner(exported, execRunner),
+    });
+    expect(ran).toEqual([]);
+    for (const id of ['tail', 'spawn', 'timeout', 'plain'])
+      expect(replay.steps[id]?.settledError, id).not.toHaveProperty('started');
+    expect(replay.steps['timeout']?.settledError).toMatchObject(
+      record.steps['timeout']?.settledError ?? {},
+    );
+    expect(fixturesFromRun(replay).exec?.filter((rule) => rule.error !== undefined)).toEqual(
+      errors,
+    );
   });
 
   it('resume with every settled command replayed as saved', async () => {

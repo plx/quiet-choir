@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CheckpointError } from './checkpoint.js';
 import { ConfigurationError } from './configuration-error.js';
 import { executeCommand, prepareExec, processRequest } from './exec.js';
+import { commandStarted } from './exec-error.js';
 import { execResultSchema } from './exec-schema.js';
 import { InnerCommandRecorder, type InnerCommands } from './inner-commands.js';
 import type {
@@ -122,7 +123,11 @@ function recorded(
       try {
         value = await runner.run(request, invocation);
       } catch (error) {
-        slot.rejected(errorKind(error), error instanceof Error ? error.message : String(error));
+        slot.rejected(
+          errorKind(error),
+          error instanceof Error ? error.message : String(error),
+          commandStarted(error),
+        );
         throw error;
       }
       // executeCommand applies the same parse and fails the call when it does not hold.

@@ -45,6 +45,12 @@ export function isLaunchFailure(error: unknown): boolean {
   return error instanceof Error && 'phase' in error && error.phase === 'spawn';
 }
 
+/** What a command's failure says about whether its process started; undefined when nothing. @internal */
+export function commandStarted(error: unknown): boolean | undefined {
+  if (error instanceof ExecError) return error.diagnostics.started;
+  return isLaunchFailure(error) ? false : undefined;
+}
+
 /** Structured command failure; runtime attempt history retains its bounded diagnostics. */
 export class ExecError extends Error {
   static {

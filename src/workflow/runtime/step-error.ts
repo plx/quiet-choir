@@ -1,4 +1,4 @@
-import { ExecError, commandFailureOrigin, isLaunchFailure } from './exec-error.js';
+import { ExecError, commandFailureOrigin, commandStarted, isLaunchFailure } from './exec-error.js';
 import { z } from 'zod';
 
 import { ConfigurationError } from './configuration-error.js';
@@ -174,11 +174,11 @@ export function stepError(error: unknown, attempts: number): StepError {
  * @internal
  */
 export function execStepError(error: unknown, attempts: number): ExecStepError {
-  const failure = stepError(error, attempts);
-  if (!(error instanceof ExecError))
-    return isLaunchFailure(error) ? { ...failure, started: false } : failure;
+  const started = commandStarted(error);
+  const failure = { ...stepError(error, attempts), ...(started === undefined ? {} : { started }) };
+  if (!(error instanceof ExecError)) return failure;
   const { diagnostics } = error;
-  const { stdoutHead, stderrHead, started } = diagnostics;
+  const { stdoutHead, stderrHead } = diagnostics;
   return {
     ...failure,
     code: diagnostics.code,
@@ -189,7 +189,6 @@ export function execStepError(error: unknown, attempts: number): ExecStepError {
     stderrTail: diagnostics.stderrTail.slice(-1024),
     truncated: diagnostics.truncated,
     durationMs: diagnostics.durationMs,
-    ...(started === undefined ? {} : { started }),
     ...(error.parsed === undefined ? {} : { parsed: error.parsed }),
   };
 }

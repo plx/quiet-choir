@@ -706,7 +706,12 @@ const innerCommandsSchema = z.object({
             })
             .optional(),
           error: z
-            .object({ kind: errorKindSchema, message: z.string().max(MAX_INNER_COMMAND_MESSAGE) })
+            .object({
+              kind: errorKindSchema,
+              message: z.string().max(MAX_INNER_COMMAND_MESSAGE),
+              // Revision 23 (#760): absent when unknown.
+              started: z.boolean().optional(),
+            })
             .optional(),
         })
         .refine(
@@ -1398,8 +1403,9 @@ export function withProjectInstructions(
  * Revision 22 (#831) changed only a nested shape: the optional `failureOrigin` of attempt history
  * entries in `steps`.
  * Revision 23 changed only nested shapes: the optional `started`, `stdoutHead` and `stderrHead` of
- * a failed command's diagnostics in `steps` (#760, #762), and those three with `truncated` and
- * `durationMs` in a settled failure (#761), whose schema `steps`, `maps` and `children` share.
+ * a failed command's diagnostics in `steps` (#760, #762), those three with `truncated` and
+ * `durationMs` in a settled failure (#761), whose schema `steps`, `maps` and `children` share, and
+ * `started` of an inner command's error.
  * @internal
  */
 export const SUPPORTED_SCHEMA_REVISION = 23;

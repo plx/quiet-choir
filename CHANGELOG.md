@@ -87,6 +87,14 @@
   `workflow unlock` then refused with `run.orphans`. It now prints their `Process:` lines and gives
   no hint while one is alive or unverifiable. In JSON, `ownership.processes` (also returned by
   `inspectRunOwnership`) holds these records for such a lock instead of `[]`; its shape is the same.
+- Export every command failure as a fixture rule (#507; ADR 0007, ADR 0016). `workflow fixtures`
+  wrote nothing for a command that could not start, timed out, was killed by a signal or hit the
+  output limit, so replaying the file failed at that step. It now writes an exec `error` rule with
+  the recorded message and `kind`, and a new optional `diagnostics` object: `code`, `signal`,
+  `stdout`, `stderr`, `truncated`, `started` and `parsed`. Hand-written error rules can use it too,
+  for example to give a simulated timeout its signal and partial output. Inner `context.exec`
+  failures export their kind, message and `started`. Rules for rejected exits and schema failures
+  are unchanged, and an absorbed configuration error still exports none.
 - Name the stderr reason in a failed command's message (#763; ADR 0007). A rejected exit or signal,
   and an `exec.json` accepted nonzero exit without JSON, now end with what the command printed:
   `Command exited with 128. stderr: fatal: Needed a single revision` instead of

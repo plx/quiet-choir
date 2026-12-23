@@ -565,9 +565,10 @@ and adds optional fields to what a command leaves in `steps`. The diagnostics of
 (`execError`) gain `started`, false when the process never started (#760), and `stdoutHead` and
 `stderrHead`, at most 1024 characters from the start of a stream that its tail misses (#762). A
 settled command (`settledError`) gains the same three and copies `truncated` and `durationMs` from
-its diagnostics (#761; [command effects](command-effects.md)). Nothing backfills them. Revision-22
-records read, replay, resume and fork unchanged without them, and a revision-22 build refuses to
-resume, fork or rewrite a revision-23 record.
+its diagnostics (#761; [command effects](command-effects.md)). The error of an inner command
+(`innerCommands`) gains `started`. Nothing backfills them. Revision-22 records read, replay, resume
+and fork unchanged without them, and a revision-22 build refuses to resume, fork or rewrite a
+revision-23 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

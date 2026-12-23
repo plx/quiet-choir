@@ -264,6 +264,7 @@ export type {
   FixtureCall,
   FixtureDecision,
   FixtureExecCall,
+  FixtureExecDiagnostics,
   HarnessFixtures,
 } from './harnesses/fixture.js';
 export { synthesizeOutput } from './harnesses/synthesize.js';

@@ -1161,7 +1161,7 @@ it('resumes a failed guard restore without rerunning its journaled body', async 
 });
 
 describe('failures that say whether and how long the process ran (#760, #761)', () => {
-  // measured: 2.1 s alone (about fifty child processes)
+  // measured: 4.9 s alone on a busy 4-core machine (dominated by process startup and four deadlines)
   const timeout = 20_000;
   interface Case {
     readonly command: () => Command;
@@ -1270,14 +1270,13 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
 
   it('keeps the first line of a long stderr after an exit and a timeout, live, on replay and in inspect (#762)', async () => {
     const print =
-      "process.stderr.write('Error: Cannot find module dep\\n'+'    at frame (x.js:1:1)\\n'.repeat(200)+'SUMMARY')";
+      "printf 'Error: Cannot find module dep\\n' >&2; head -c 5000 /dev/zero | tr '\\0' x >&2; printf SUMMARY >&2";
+    const shell = (end: string): Command => ['sh', '-c', `${print}; ${end}`];
     let tail = true;
     const workflow = definition(async (ctx) => {
-      const exit = await ctx.exec('exit', node(`${print};process.exitCode=1`), {
-        onError: 'return',
-      });
-      const hung = await ctx.exec('hung', node(`${print};setInterval(()=>{},1000)`), {
-        timeoutMs: 1500,
+      const exit = await ctx.exec('exit', shell('exit 1'), { onError: 'return' });
+      const hung = await ctx.exec('hung', shell('exec sleep 30'), {
+        timeoutMs: 700,
         onError: 'return',
       });
       if (tail) throw new Error('tail');
