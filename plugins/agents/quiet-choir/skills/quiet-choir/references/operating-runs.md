@@ -78,9 +78,11 @@ refused. Tick always suspends waits, without changing the recorded mode. A recor
 that is gone fails with `usage.flag`; pass `--harness`. `run.not_found` lists `details.candidates`
 (`{stateDir, cwd}`): other runs containers that hold the ID, such as the project root when you are
 in a subdirectory, with `next` inspecting it there; the missing ID is `details.runId`, which is the
-`--fork-from` source when that is what is missing. A moved or deleted stored entrypoint is
-`run.incompatible` with `details.reason:"entrypoint_missing"`; fork from the new location
-(`<PACKAGE_DIR>` for a package run).
+`--fork-from` source when that is what is missing. When a start of that ID failed before its record,
+the message names its log and, once the leftover can be removed, `next` has the `workflow rm`
+command; read the log first. A moved or deleted stored entrypoint is `run.incompatible` with
+`details.reason:"entrypoint_missing"`; fork from the new location (`<PACKAGE_DIR>` for a package
+run).
 
 ## Poll the saved state
 

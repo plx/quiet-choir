@@ -46,6 +46,11 @@
 - Give package authors one ignore pattern that keeps Prettier off every package's prompt templates,
   `**/*.quiet-choir/prompts/` (#674). A formatter that rewraps a template changes step identity.
   `docs/packages.md` says where the line goes.
+- Say in `run.not_found` when the ID names only the launch directory of a start that failed before
+  its record (#463). The message names the directory and its log. Once the leftover can be removed
+  it also names `workflow list` and `workflow rm ID`, and `next` has that `rm` command; while the
+  start may still be running it suggests no removal, which `rm` would refuse. The new
+  `error.details.leftoverLaunch` is `{path, log, removable}`. Other missing IDs read as before.
 - Report a run whose record has lost a part, such as `run.json` without `journal.jsonl`, as
   `run.unreadable` from every command (#471; amends ADR 0060). `inspect`, `resume`, `cancel`,
   `events` and the others answered `run.not_found` and listed the same run as present; only `rm` and

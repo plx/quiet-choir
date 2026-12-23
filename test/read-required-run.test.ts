@@ -204,3 +204,74 @@ describe('a record with a missing part', () => {
     expect(error.code).toBe('run.not_found');
   });
 });
+
+describe('the leftover launch directory of a failed start', () => {
+  let stateDir: string;
+  beforeEach(() => {
+    stateDir = join(root, 'runs');
+  });
+  const base = 'Run left not found in';
+  const details = () => ({
+    runId: 'left',
+    stateDir,
+    available: [],
+    count: 0,
+    candidates: [],
+  });
+  /** `<stateDir>/left/launch/` with these files, last written `ageMs` ago. */
+  async function launch(names: readonly string[], ageMs = 0): Promise<string> {
+    const directory = join(stateDir, 'left', 'launch');
+    await mkdir(directory, { recursive: true });
+    const at = new Date(Date.now() - ageMs);
+    for (const name of names) {
+      await writeFile(join(directory, name), '');
+      await fs.utimes(join(directory, name), at, at);
+    }
+    return directory;
+  }
+  const twoHours = 2 * 3_600_000;
+
+  it('names a settled leftover and how to remove it, still as run.not_found', async () => {
+    const directory = await launch(['1.log', '1.result.json'], twoHours);
+    const error = await refusal(readRequiredRun({ runId: 'left', stateDir, cwd: root }));
+    const [path, log] = [join(stateDir, 'left'), join(directory, '1.log')];
+    expect(error.code).toBe('run.not_found');
+    expect(error.message).toBe(
+      `${base} ${stateDir} (0 runs present). --state-dir resolves against the current directory. A start of run left failed before it had a record and left ${path} (log ${log}). In this state directory, workflow list shows it and workflow rm left removes it.`,
+    );
+    expect(error.details).toEqual({
+      ...details(),
+      leftoverLaunch: { path, log, removable: true },
+    });
+  });
+
+  it('does not suggest rm while the start may still be running', async () => {
+    const directory = await launch(['1.log']);
+    const error = await refusal(readRequiredRun({ runId: 'left', stateDir, cwd: root }));
+    const [path, log] = [join(stateDir, 'left'), join(directory, '1.log')];
+    expect(error.code).toBe('run.not_found');
+    expect(error.message).toContain(
+      `A start of run left has no record yet and may still be running; its files are in ${path} (log ${log}).`,
+    );
+    expect(error.message).not.toContain('workflow rm');
+    expect(error.details).toMatchObject({ leftoverLaunch: { path, log, removable: false } });
+  });
+
+  it('names no log when the leftover has none', async () => {
+    await launch(['1.result.json'], twoHours);
+    const error = await refusal(readRequiredRun({ runId: 'left', stateDir, cwd: root }));
+    expect(error.message).toContain(`left ${join(stateDir, 'left')}. In this state directory`);
+    expect(error.details).toMatchObject({ leftoverLaunch: { log: null } });
+  });
+
+  it('keeps the message and details of an ID without one', async () => {
+    await launch(['1.log', 'notes.txt'], twoHours);
+    for (const runId of ['left', 'absent']) {
+      const error = await refusal(readRequiredRun({ runId, stateDir, cwd: root }));
+      expect(error.message).toBe(
+        `Run ${runId} not found in ${stateDir} (0 runs present). --state-dir resolves against the current directory.`,
+      );
+      expect(error.details).toEqual({ ...details(), runId });
+    }
+  });
+});

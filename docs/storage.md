@@ -103,8 +103,9 @@ slot that is not bound to its own log, so the launch is judged by its age. When 
 another, start is the stale generation and leaves the newer start's record alone; only a small
 window between that check and the removal remains. A launch that failed before the record existed
 (for example a type error) leaves `<runId>/launch/` without `run.json`, and the log keeps the only
-copy of the compiler output. `inspect` reports `run.not_found` for it. Such a directory is a
-leftover launch directory when the ID has no `run.json` or `<runId>.json`, no `<runId>.inbox/`,
+copy of the compiler output. `inspect` reports `run.not_found` for it, names the directory and its
+log, and names `workflow rm ID` once the leftover can be removed. Such a directory is a leftover
+launch directory when the ID has no `run.json` or `<runId>.json`, no `<runId>.inbox/`,
 `<runId>.cancel.json` or `<runId>.json.v<N>` sibling, and `<runId>/` holds only `launch/` with
 nothing but numbered `<n>.log`, `<n>.result.json`, `<n>.input.json` and `<n>.runner.json` files.
 Each launch number is settled when its `<n>.runner.json` names a runner that is dead, or, without a

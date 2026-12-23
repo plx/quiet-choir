@@ -175,7 +175,14 @@ try {
   assert.ok(existsSync(typecheck.launch.log));
   assert.match(readFileSync(typecheck.launch.log, 'utf8'), /not assignable/u);
   assert.equal(existsSync(join(stateDir, 'broken', 'run.json')), false);
-  assert.equal(inspectSummary('broken').status, 3);
+  // inspect says why there is no record, and its next entry removes what the start left.
+  const recordless = documentOf(inspectSummary('broken'), 3);
+  assert.equal(recordless.error.code, 'run.not_found');
+  assert.ok(recordless.error.message.includes(typecheck.launch.log), recordless.error.message);
+  assert.deepEqual(
+    recordless.next.map((entry) => entry.argv.slice(-5)),
+    [['workflow', 'rm', 'broken', '--state-dir', stateDir]],
+  );
   // Its runner has exited, so list reports the leftover launch directory and rm removes it.
   const listed = documentOf(cli(['list', '--state-dir', stateDir, '--json']), 0);
   assert.deepEqual(

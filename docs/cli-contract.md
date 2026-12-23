@@ -778,8 +778,11 @@ readable document is `start.exited` (exit 70). A first signal to start stops the
 and reports `workflow.interrupted` (exit 130); a second one kills it at once. A runner that had
 saved a record leaves a resumable suspension, reported with its `runId` and a resume entry in
 `next`. The launch directory of a pre-record failure has no `run.json`, so `inspect` reports
-`run.not_found`; a retry with the same ID uses the next `n`. Once its runner has exited,
-`workflow list` reports it in `leftoverLaunches` and `workflow rm ID` removes it
+`run.not_found`, as does every command that needs the run. The message names the directory and its
+log, and `error.details.leftoverLaunch` is `{path, log, removable}` (absent when the ID has no such
+directory). While `removable` is false the start may still be running and the message suggests no
+removal. A retry with the same ID uses the next `n`. Once its runner has exited, `workflow list`
+reports it in `leftoverLaunches` and `workflow rm ID` removes it
 ([ADR 0055](decisions/0055-remove-leftover-launch-directories.md)). See
 [ADR 0036](decisions/0036-detached-start.md) and [ADR 0056](decisions/0056-detached-resume.md).
 Detached sessions are POSIX behaviour; Windows is not covered.
@@ -909,6 +912,7 @@ placeholders. Text inspect and human failure messages print each entry as
 | `input_not_restorable` on a resume, either code       | `execute --resume --run-id RUN --state-dir DIR --input <INPUT_JSON>` if `canResupplyInput`, then a fork (exception below) |
 | `run.incompatible`, supplied input, `inputRequired`   | as for that change without `inputRequired`, with `--input <INPUT_JSON>` on each command                                   |
 | `run.not_found` with `details.candidates`             | `inspect RUN --state-dir CANDIDATE` for at most 5 candidates, RUN being `details.runId`                                   |
+| `run.not_found`, removable `details.leftoverLaunch`   | after any candidates, `rm RUN --state-dir DIR`, RUN and DIR being `details.runId` and `details.stateDir`                  |
 | Failed summary                                        | as for `workflow.failed` with a saved failed run                                                                          |
 | Stale summary                                         | `resume RUN --state-dir DIR`                                                                                              |
 | Suspended summary                                     | `answer RUN STEP --state-dir DIR --json <ANSWER_JSON> [--by human:<NAME>]` for at most 5 waiting questions, then `resume` |

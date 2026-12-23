@@ -1,6 +1,7 @@
 import { lstat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { errorCode } from './checkpoint.js';
+import { inspectLaunchLeftover, type LaunchLeftover } from './launch-leftovers.js';
 import { defaultStateDir, projectCwd, projectStateDirectories, resolveStateDir } from './paths.js';
 import { RunRefusedError } from './run-errors.js';
 import { readRun, listRunIds, type ReadRunOptions, type RunRecord } from './store.js';
@@ -64,7 +65,21 @@ export async function findRunCandidates(
     .slice(0, maxRunCandidates);
 }
 
-/** Explain a missing checkpoint with a bounded directory listing and any other roots holding it. @internal */
+/**
+ * The sentence about the launch directory a start left without a record. Only a settled leftover
+ * names `workflow rm`, which refuses one whose runner may still create the record.
+ */
+function leftoverHint({ runId, path, log, removable }: LaunchLeftover): string {
+  const where = `${path}${log === null ? '' : ` (log ${log})`}`;
+  return removable
+    ? ` A start of run ${runId} failed before it had a record and left ${where}. In this state directory, workflow list shows it and workflow rm ${runId} removes it.`
+    : ` A start of run ${runId} has no record yet and may still be running; its files are in ${where}.`;
+}
+
+/**
+ * Explain a missing checkpoint with a bounded directory listing, any other roots holding it and the
+ * leftover launch directory of a start that failed before its record. @internal
+ */
 export async function missingRunError(
   options: ReadRunOptions,
   cause?: unknown,
@@ -81,16 +96,27 @@ export async function missingRunError(
   const found = first
     ? ` Found in ${first.stateDir} (project ${first.cwd}); rerun with --state-dir ${first.stateDir}.${candidates.length > 1 ? ` ${String(candidates.length - 1)} more in details.candidates.` : ''}`
     : '';
+  // The hint is an extra: a directory that cannot be inspected never changes the refusal.
+  const leftover = await inspectLaunchLeftover(stateDir, options.runId).catch(() => null);
   return new RunRefusedError(
     'run.not_found',
     options.runId,
-    `Run ${options.runId} not found in ${stateDir} (${String(ids.length)} runs present${ids.length ? `: ${available.join(', ')}${ids.length > 20 ? ', …' : ''}` : ''}). --state-dir resolves against the current directory.${found}`,
+    `Run ${options.runId} not found in ${stateDir} (${String(ids.length)} runs present${ids.length ? `: ${available.join(', ')}${ids.length > 20 ? ', …' : ''}` : ''}). --state-dir resolves against the current directory.${found}${leftover ? leftoverHint(leftover) : ''}`,
     {
       runId: options.runId,
       stateDir,
       available,
       count: ids.length,
       candidates: candidates.map((candidate) => ({ ...candidate })),
+      ...(leftover
+        ? {
+            leftoverLaunch: {
+              path: leftover.path,
+              log: leftover.log,
+              removable: leftover.removable,
+            },
+          }
+        : {}),
     },
     { cause },
   );

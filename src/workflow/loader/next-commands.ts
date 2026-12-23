@@ -467,7 +467,7 @@ export function failureNextCommands(context: FailureNextContext): NextCommand[] 
     const candidates = Array.isArray(details?.['candidates']) ? details['candidates'] : [];
     // The missing run can be a --fork-from source, not the run the command named.
     const missing = typeof details?.['runId'] === 'string' ? details['runId'] : runId;
-    return candidates.slice(0, maxCandidateEntries).flatMap((candidate) => {
+    const inspections = candidates.slice(0, maxCandidateEntries).flatMap((candidate) => {
       const entry = record(candidate);
       const candidateDir = entry?.['stateDir'];
       return missing !== null && typeof candidateDir === 'string'
@@ -479,6 +479,17 @@ export function failureNextCommands(context: FailureNextContext): NextCommand[] 
           ]
         : [];
     });
+    const searched = details?.['stateDir'];
+    const removable = record(details?.['leftoverLaunch'] ?? null)?.['removable'] === true;
+    return missing !== null && typeof searched === 'string' && removable
+      ? [
+          ...inspections,
+          {
+            why: `Remove the launch directory that a failed start of ${missing} left; read its log first.`,
+            argv: workflowArgv(launcher, 'rm', missing, '--state-dir', searched),
+          },
+        ]
+      : inspections;
   }
   // The worktree administration lock belongs to a repository, so its refusal names no run.
   if (code === 'worktree.locked') return detailsNext(details);
