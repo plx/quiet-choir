@@ -533,7 +533,11 @@ it('prints no Unlock line for a live owner, a live child, no lock or no state di
   const orphans = held([lockView('primary', holder('dead'))], {
     processes: [{ file: '1.json', process: null, state: 'alive' }],
   });
-  for (const ownership of [alive, warnedAlive, orphans, unlocked])
+  // The same without a readable owner: its child records still count.
+  const damaged = held([lockView('primary', null, { warning: 'owner.json: bad JSON' })], {
+    processes: [{ file: '1.json', process: null, state: 'alive' }],
+  });
+  for (const ownership of [alive, warnedAlive, orphans, damaged, unlocked])
     expect(formatRunSummary(withStateDir(ownership))).not.toContain('Unlock:');
   // summarizeRun alone carries no state directory, so there is no runnable command.
   const abandoned = held([lockView('primary', holder('dead'))]);

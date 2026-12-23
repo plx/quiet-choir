@@ -477,6 +477,17 @@ describe('unlockAdvice', () => {
     expect(advice({ ...ownership('alive', 'none'), locks: [aliveWarned] })).toBeNull();
   });
 
+  it('judges the children of a lock without a readable owner', () => {
+    const damaged = { locks: [{ ...lock('primary', null), warning: 'owner.json: bad JSON' }] };
+    for (const state of ['alive', 'unknown'] as const) {
+      const value = { ...ownership(null, state), ...damaged };
+      expect(advice(value)).toBeNull();
+      expect(classifyRecovery(value)).toBe('held');
+    }
+    for (const state of ['dead', 'reused'] as const)
+      expect(advice({ ...ownership(null, state), ...damaged })).toEqual({ kind: 'unlock' });
+  });
+
   it('handles observations without a per-lock view', () => {
     expect(
       advice({ locked: true, owner: null, processes: [], warning: 'lock: EACCES', locks: [] }),

@@ -569,7 +569,8 @@ from a closed terminal do not interrupt cleanup.
 
 SIGKILL or a crash cannot run handlers. Use `workflow inspect ID --state-dir PATH --json` to see
 `ownership.owner` liveness and `ownership.processes` with binary, PID/group, step, attempt and
-state. To stop confirmed survivors before retrying:
+state. The children are listed even when the owner's metadata is unreadable. To stop confirmed
+survivors before retrying:
 
 ```sh
 node "$QC_CHECKOUT/bin/run.js" workflow execute review.workflow.ts \

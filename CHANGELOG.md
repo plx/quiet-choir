@@ -46,6 +46,11 @@
 - Give package authors one ignore pattern that keeps Prettier off every package's prompt templates,
   `**/*.quiet-choir/prompts/` (#674). A formatter that rewraps a template changes step identity.
   `docs/packages.md` says where the line goes.
+- Show the child processes of a run whose lock has a missing or damaged `owner.json` (#416).
+  `workflow inspect` listed none, so it could print an `Unlock:` hint for a command that
+  `workflow unlock` then refused with `run.orphans`. It now prints their `Process:` lines and gives
+  no hint while one is alive or unverifiable. In JSON, `ownership.processes` (also returned by
+  `inspectRunOwnership`) holds these records for such a lock instead of `[]`; its shape is the same.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at

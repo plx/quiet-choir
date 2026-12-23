@@ -203,7 +203,12 @@ export interface RunOwnership {
      */
     readonly osStartTime: string | null;
   } | null;
-  /** Child/group records, including unverifiable entries. */
+  /**
+   * Child/group records of the lock that ownership resolves to, including unverifiable entries.
+   * They are listed even when that lock has no readable owner; its host is then unknown, so their
+   * states are local PID observations, the same basis `workflow unlock` uses. When the records
+   * themselves cannot be listed, one `unknown` entry stands for them.
+   */
   readonly processes: readonly HarnessProcessInspection[];
   /** Read-only inspection failures; never permission to remove the lock. */
   readonly warning?: string;
@@ -300,8 +305,10 @@ export async function inspectRunOwnership(options: ReadRunOptions): Promise<RunO
     return {
       locked: true,
       owner: null,
-      processes: [],
-      warning: error instanceof Error ? error.message : String(error),
+      processes: await inspectProcesses(lockPath, options.runId, null).catch((cause: unknown) => [
+        { file: 'processes', process: null, state: 'unknown' as const, detail: message(cause) },
+      ]),
+      warning: message(error),
       locks,
     };
   }
