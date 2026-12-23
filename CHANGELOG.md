@@ -46,6 +46,10 @@
   adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
   `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
   on to `defineWorkflow` must take `AnyRoster` instead.
+- List prompt warnings in a package's `validate --json` (#860). A package that declares its prompt
+  sets on the manifest got them only on stderr. `package.prompts[].entries[].warnings` now carries
+  them, as `workflow.prompts[].entries[].warnings` does for a workflow's own sets. A set listed in
+  several places gets the warnings of all of them once.
 - Put the run summary in the dry-run report (#686). `execute --dry-run --json` has a `summary` in
   the shape of `inspect --json --summary`, also under `rehearsal` in a failure document, so a script
   can read child frames and counts without importing from `dist/`. It is null when a resume was

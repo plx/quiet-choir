@@ -104,9 +104,13 @@ describe('the package section prompt inventory', () => {
   const b = definePrompts(templates, {
     Review: { file: 'B.md', params: z.object({ title: z.string(), extra: z.string() }) },
   });
-  const check = (file: string, variables: readonly string[]): PromptSetCheck => ({
+  const check = (
+    file: string,
+    variables: readonly string[],
+    warnings: readonly string[] = [],
+  ): PromptSetCheck => ({
     root: templates,
-    entries: [{ name: 'Review', file, description: null, variables, warnings: [] }],
+    entries: [{ name: 'Review', file, description: null, variables, warnings }],
   });
   const section = (sets: readonly AnyPromptSet[], checks: PromptSetCheck[]) =>
     packageManifestSection(
@@ -127,6 +131,7 @@ describe('the package section prompt inventory', () => {
             description: null,
             params: ['title'],
             variables: ['title'],
+            warnings: [],
           },
           {
             name: 'Review',
@@ -134,6 +139,7 @@ describe('the package section prompt inventory', () => {
             description: null,
             params: ['extra', 'title'],
             variables: ['extra', 'title'],
+            warnings: [],
           },
         ],
       },
@@ -144,6 +150,21 @@ describe('the package section prompt inventory', () => {
     const prompts = section([a, a], [check('A.md', ['title']), check('A.md', ['title'])]);
     expect(prompts).toHaveLength(1);
     expect(prompts[0]?.entries.map((entry) => entry.file)).toEqual(['A.md']);
+  });
+
+  it('lists the warnings of every place that declares an entry, without repeats (#860)', () => {
+    const prompts = section(
+      [a, a, b],
+      [
+        check('A.md', ['title'], ['unused', 'joined']),
+        check('A.md', ['title'], ['joined', 'shared']),
+        check('B.md', ['extra', 'title'], ['other']),
+      ],
+    );
+    expect(prompts[0]?.entries.map((entry) => entry.warnings)).toEqual([
+      ['unused', 'joined', 'shared'],
+      ['other'],
+    ]);
   });
 
   it('lists the same file twice when its params differ', () => {

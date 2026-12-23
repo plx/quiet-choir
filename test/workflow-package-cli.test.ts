@@ -442,14 +442,19 @@ describe('packages through the executor', { timeout: 60_000 }, () => {
       'demo.quiet-choir/prompts/Review.md',
     );
     const unused = await project({ template: 'Review.\n' });
-    await executor(lines).execute({
+    const warned = await executor(lines).execute({
       kind: 'workflow.validate',
       typecheck: unused.typecheck,
       package: unused.selection(null),
     });
-    expect(lines).toContain(
-      '[warn] Prompt Review (Review.md): parameter title is never read by the template or its includes',
-    );
+    const warning =
+      'Prompt Review (Review.md): parameter title is never read by the template or its includes';
+    expect(lines).toContain(`[warn] ${warning}`);
+    // The package section carries it too, not only stderr (#860).
+    if (warned.kind !== 'workflow.validate.result') throw new Error('Expected a result.');
+    expect(warned.package?.prompts.map((set) => set.entries)).toEqual([
+      [expect.objectContaining({ name: 'Review', warnings: [warning] })],
+    ]);
     const bad = await project({ template: '{{ title }}{% include title %}' });
     const result = await executor().execute({
       kind: 'workflow.validate',
@@ -1194,6 +1199,7 @@ describe('package sections and registry names through the CLI', { timeout: 120_0
               description: null,
               params: ['title'],
               variables: ['title'],
+              warnings: [],
             },
           ],
         },

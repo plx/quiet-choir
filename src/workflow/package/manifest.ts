@@ -72,6 +72,8 @@ export interface PackagePromptSet {
     readonly params: readonly string[];
     /** Top-level variables the template reads, sorted. */
     readonly variables: readonly string[];
+    /** The load-time findings about the entry, such as an unused parameter, without repeats. */
+    readonly warnings: readonly string[];
   }[];
 }
 
@@ -179,17 +181,25 @@ export function packageManifestSection(
     }
     for (const entry of checked.entries) {
       const params = descriptor.entries[entry.name]?.params;
-      const listed = {
+      const listed: PromptInventoryEntry = {
         name: entry.name,
         file: entry.file,
         description: entry.description,
         params: params === undefined ? [] : Object.keys(params.shape).sort(),
         variables: entry.variables,
+        warnings: [...entry.warnings],
       };
       // Two sets on one root can map a name to different files or params: list each declaration
-      // once and keep the differing ones side by side.
-      if (set.entries.some((known) => sameDeclaration(known, listed))) continue;
-      set.entries.push(listed);
+      // once and keep the differing ones side by side. A repeated declaration can carry other
+      // warnings, since a set reports each shared fragment under the first prompt that reaches it.
+      const index = set.entries.findIndex((known) => sameDeclaration(known, listed));
+      const known = set.entries[index];
+      if (known === undefined) set.entries.push(listed);
+      else
+        set.entries[index] = {
+          ...known,
+          warnings: [...new Set([...known.warnings, ...listed.warnings])],
+        };
     }
   };
   pkg.prompts.forEach((set, index) => {
