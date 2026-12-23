@@ -3414,16 +3414,23 @@ export async function runWorkflow<
           },
         );
       }
+      function text<TMode extends ErrorMode = 'throw'>(
+        id: string,
+        agentOptions: TOptions & { readonly onError?: TMode | undefined },
+      ): Promise<EffectResult<AgentResult<string>, TMode>> {
+        return invoke(
+          id,
+          agentOptions,
+          () => z.string(),
+          false,
+          (result) => result,
+        );
+      }
       const agentClient: AgentClient<TOptions> = {
-        text: (id, agentOptions) =>
-          invoke(
-            id,
-            agentOptions,
-            () => z.string(),
-            false,
-            (result) => result,
-          ),
-        object,
+        // Cast: the public signatures type the result's worktree from the call's options.
+        // agentResultIdentitySchema requires it for every call that passes one, also on replay.
+        text: text as AgentClient<TOptions>['text'],
+        object: object as AgentClient<TOptions>['object'],
         value,
         bind: (bound) => bindAgent(agentClient, bound, bindHooks(harness)),
       };

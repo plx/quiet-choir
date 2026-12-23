@@ -132,7 +132,7 @@ it.each(['claude', 'codex'] as const)(
       output: z.string(),
       async run(ctx) {
         const result = await ctx[provider].text('edit', { prompt: 'edit', worktree: true });
-        if (!result.worktree?.commit) throw new Error('missing captured change');
+        if (!result.worktree.commit) throw new Error('missing captured change');
         return result.worktree.commit;
       },
     });
@@ -252,10 +252,7 @@ it('never overlaps worktree administration for concurrent isolated calls', async
         { concurrency: 3 },
         async (item) => (await ctx.codex.text('edit', { prompt: item, worktree: true })).worktree,
       );
-      const merged = await ctx.merge(
-        'integrate',
-        changes.flatMap((change) => (change ? [change] : [])),
-      );
+      const merged = await ctx.merge('integrate', changes);
       return merged.conflicts.length;
     },
   });
@@ -620,7 +617,7 @@ it('composes inherited configuration with both legacy and explicit checkout sele
       });
       const second = await ctx.codex.text('explicit', { prompt: '', worktree: true });
       expect(first.worktree?.commit).toBeTruthy();
-      expect(second.worktree?.commit).toBeTruthy();
+      expect(second.worktree.commit).toBeTruthy();
       return null;
     },
   });
@@ -764,7 +761,7 @@ it('keeps a missing repository a configuration failure that settled maps cannot 
           }),
       );
       if (!result?.ok || !result.value.ok) throw new Error('isolated call did not complete');
-      return result.value.value.worktree?.commit !== undefined;
+      return 'commit' in result.value.value.worktree;
     },
   });
   const setup = { ...options('late-repo'), cwd: plain, harness };
@@ -814,7 +811,7 @@ it('treats an unresolvable isolation base as a configuration failure that settle
           }),
       );
       if (!result?.ok || !result.value.ok) throw new Error('isolated call did not complete');
-      return result.value.value.worktree?.commit !== undefined;
+      return 'commit' in result.value.value.worktree;
     },
   });
   const missing: unknown = await runWorkflow(definition, {
@@ -921,10 +918,7 @@ it.each(['rebase', 'merge', 'squash'] as const)(
         );
         return ctx.within('integration').merge(
           'result',
-          results.map((result) => {
-            assert(result.worktree);
-            return result.worktree;
-          }),
+          results.map((result) => result.worktree),
           { strategy },
         );
       },
@@ -1016,7 +1010,6 @@ it('refuses dirty checkout targets, then fast-forwards the explicit checkout on 
     output: z.string(),
     async run(ctx) {
       const result = await ctx.codex.text('change', { prompt: 'edit', worktree: true });
-      assert(result.worktree);
       return (await ctx.merge('publish', [result.worktree], { target: 'checkout' })).commit;
     },
   });
@@ -1356,7 +1349,7 @@ it('captures a validated agent result after cancellation without repeating that 
     output: z.string(),
     async run(ctx) {
       const result = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-      assert(result.worktree?.commit);
+      assert(result.worktree.commit);
       return result.worktree.commit;
     },
   });
@@ -1593,7 +1586,6 @@ it('uses a labelled placeholder base outside a Git working tree', async () => {
     output: z.string(),
     async run(ctx) {
       const edit = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-      if (!edit.worktree) throw new Error('missing synthesized change');
       return (await ctx.merge('integrate', [edit.worktree])).commit;
     },
   });
@@ -1694,7 +1686,6 @@ it('merges into an existing branch target and reuses a recorded base under dry-r
     output: z.string(),
     async run(ctx) {
       const edit = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-      if (!edit.worktree) throw new Error('missing synthesized change');
       return (await ctx.merge('integrate', [edit.worktree], { target: { branch: 'master-x' } }))
         .commit;
     },
@@ -1865,7 +1856,7 @@ function capturedMerge(name: string, edits: readonly string[], gate: PreviewGate
       const changes = [];
       for (const edit of edits) {
         const result = await ctx.codex.text(edit, { prompt: edit, worktree: true });
-        if (!result.worktree?.commit) throw new Error('missing captured change');
+        if (!result.worktree.commit) throw new Error('missing captured change');
         changes.push(result.worktree);
       }
       if (gate.stop) throw new Error('stopped before the merge');
@@ -2006,14 +1997,13 @@ it('keeps a preview commit resolvable by later rehearsal steps', async () => {
     output: z.string(),
     async run(ctx) {
       const edit = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-      if (!edit.worktree?.commit) throw new Error('missing captured change');
+      if (!edit.worktree.commit) throw new Error('missing captured change');
       if (stop) throw new Error('stopped before the merge');
       const merged = await ctx.merge('integrate', [edit.worktree]);
       const review = await ctx.codex.text('review', {
         prompt: 'review',
         worktree: { base: { commit: merged.commit } },
       });
-      if (!review.worktree) throw new Error('missing synthesized change');
       const again = await ctx.merge('again', [review.worktree]);
       return JSON.stringify({ merged, review: review.worktree.base, again });
     },
@@ -2295,7 +2285,7 @@ it.each([
         const changes = [];
         for (const edit of ['one', 'two']) {
           const result = await ctx.codex.text(edit, { prompt: edit, worktree: true });
-          if (!result.worktree?.commit) throw new Error('missing captured change');
+          if (!result.worktree.commit) throw new Error('missing captured change');
           changes.push(result.worktree);
         }
         if (stop) throw new Error('stopped before the merge');
@@ -2350,7 +2340,7 @@ it('does not chain previews into ref targets, which move no ref', async () => {
       const changes = [];
       for (const edit of ['one', 'two']) {
         const result = await ctx.codex.text(edit, { prompt: edit, worktree: true });
-        if (!result.worktree?.commit) throw new Error('missing captured change');
+        if (!result.worktree.commit) throw new Error('missing captured change');
         changes.push(result.worktree);
       }
       if (stop) throw new Error('stopped before the merge');
@@ -2399,7 +2389,7 @@ function previewParity(
     async run(ctx) {
       const capture = async (edit: string) => {
         const result = await ctx.codex.text(edit, { prompt: edit, worktree: true });
-        if (!result.worktree?.commit) throw new Error('missing captured change');
+        if (!result.worktree.commit) throw new Error('missing captured change');
         return result.worktree;
       };
       const changes: [WorktreeChange, WorktreeChange] = [
@@ -2478,7 +2468,7 @@ it.each([
     const workflow = previewParity('isolation-base', gate, async (ctx, [one]) => {
       const merged = await ctx.merge('integrate', [one], { target });
       const after = await ctx.codex.text('after', { prompt: 'after', worktree });
-      return { merged, base: after.worktree?.base };
+      return { merged, base: after.worktree.base };
     });
     const { dry, real, one } = await dryAndReal('isolation-base', workflow, gate);
     const preview = dry as { merged: MergeResult; base: string };
@@ -3168,7 +3158,7 @@ it("refuses a dry-run 'checkout' target's status read in a partial clone on Git 
     async run(ctx) {
       const edit = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
       if (stop) throw new Error('stopped before the merge');
-      return ctx.merge('publish', edit.worktree ? [edit.worktree] : [], { target: 'checkout' });
+      return ctx.merge('publish', [edit.worktree], { target: 'checkout' });
     },
   });
   // The real run creates the ledger, so the dry-run resume skips the ledger's own status read.
@@ -3292,7 +3282,7 @@ it("refuses a dry-run 'checkout' target's status read with a populated submodule
     async run(ctx) {
       const edit = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
       if (stop) throw new Error('stopped before the merge');
-      return ctx.merge('publish', edit.worktree ? [edit.worktree] : [], { target: 'checkout' });
+      return ctx.merge('publish', [edit.worktree], { target: 'checkout' });
     },
   });
   // The real run creates the ledger, so the dry-run resume skips the ledger's own status read.
@@ -3445,7 +3435,7 @@ it.each([
     effect: 'a merge of a captured commit',
     prefix: async (ctx: WorkflowContext, edited: boolean) => {
       const edit = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-      if (!edit.worktree?.commit) throw new Error('missing captured change');
+      if (!edit.worktree.commit) throw new Error('missing captured change');
       if (edited) await ctx.merge('integrate', [edit.worktree]);
     },
   },
@@ -3557,7 +3547,7 @@ it('re-finalizes a tail-only fix after completed worktree, handle and merge effe
       const handle = await ctx.worktree('cache');
       await ctx.codex.text('shared', { prompt: 'shared', worktree: handle });
       const fresh = await ctx.codex.text('fresh', { prompt: 'fresh', worktree: true });
-      if (!fresh.worktree?.commit) throw new Error('missing captured change');
+      if (!fresh.worktree.commit) throw new Error('missing captured change');
       const merged = await ctx.merge('integrate', [fresh.worktree], {
         target: { branch: 'integration' },
       });
@@ -3599,7 +3589,7 @@ it('runs one real merge when a tail-only fix adds it after completed work', asyn
     output: z.string(),
     async run(ctx) {
       const fresh = await ctx.codex.text('fresh', { prompt: 'fresh', worktree: true });
-      if (!fresh.worktree?.commit) throw new Error('missing captured change');
+      if (!fresh.worktree.commit) throw new Error('missing captured change');
       const value = await ctx.step('local', { input: null, schema: z.string(), run: () => 'v' });
       if (!fixed) throw new Error('tail');
       const merged = await ctx.merge('integrate', [fresh.worktree], {
@@ -3719,7 +3709,7 @@ it('treats a failed Git version probe as a configuration error that settled maps
           }),
       );
       if (!result?.ok || !result.value.ok) throw new Error('isolated call did not complete');
-      return result.value.value.worktree?.commit !== undefined;
+      return 'commit' in result.value.value.worktree;
     },
   });
   await expect(
@@ -3950,7 +3940,7 @@ it.each(['owned', 'different-owner'] as const)(
       output: z.string(),
       async run(ctx) {
         const result = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-        assert(result.worktree?.commit);
+        assert(result.worktree.commit);
         return result.worktree.commit;
       },
     });
@@ -4044,7 +4034,7 @@ it.each([
       output: z.string(),
       async run(ctx) {
         const result = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-        assert(result.worktree?.commit);
+        assert(result.worktree.commit);
         return result.worktree.commit;
       },
     });
@@ -4122,7 +4112,7 @@ it.each([
     output: z.string(),
     async run(ctx) {
       const result = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-      assert(result.worktree?.commit);
+      assert(result.worktree.commit);
       return result.worktree.commit;
     },
   });
@@ -4216,7 +4206,7 @@ it('throws ConfigurationError when a resumed worktree registration is missing it
     output: z.string(),
     async run(ctx) {
       const result = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-      assert(result.worktree?.commit);
+      assert(result.worktree.commit);
       return result.worktree.commit;
     },
   });
@@ -4280,7 +4270,7 @@ it('keeps a resumed different-owner worktree registration a configuration failur
     output: z.string(),
     async run(ctx) {
       const result = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-      assert(result.worktree?.commit);
+      assert(result.worktree.commit);
       return result.worktree.commit;
     },
   });
@@ -4303,7 +4293,7 @@ it('keeps a resumed different-owner worktree registration a configuration failur
           }),
       );
       if (!result?.ok || !result.value.ok) throw new Error('isolated call did not complete');
-      assert(result.value.value.worktree?.commit);
+      assert(result.value.value.worktree.commit);
       return result.value.value.worktree.commit;
     },
   });

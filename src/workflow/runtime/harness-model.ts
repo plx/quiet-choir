@@ -1,12 +1,13 @@
 import type { z } from 'zod';
 import type {
+  AgentCallOptions,
   AgentClient,
   AgentOptions,
+  AgentResultOf,
   BindExcess,
   BindOptions,
   BoundOptionsOf,
   SelectBranch,
-  AgentResult,
   ClaudeOptions,
   CodexOptions,
   EffectResult,
@@ -21,6 +22,7 @@ import type {
   ProjectInstructions,
   Prompt,
   PromptText,
+  WorktreeSelection,
 } from './model.js';
 import type { AccessClass } from './profiles-model.js';
 import type { HarnessIsolation } from './agent-isolation.js';
@@ -292,10 +294,10 @@ export type RegisteredAgentClient<
         options: B & BindExcess<B, O>,
       ): RegisteredAgentClient<BoundOptionsOf<SelectBranch<O, B>, B>, C>;
       /** Invoke a text response and retain session/usage diagnostics. */
-      text<TMode extends ErrorMode = 'throw'>(
+      text<TMode extends ErrorMode = 'throw', P extends WorktreeSelection = WorktreeSelection>(
         id: string,
-        options: O & { readonly onError?: TMode | undefined },
-      ): Promise<EffectResult<AgentResult<string>, TMode>>;
+        options: AgentCallOptions<O, { readonly onError?: TMode | undefined }, P>,
+      ): Promise<EffectResult<AgentResultOf<string, P>, TMode>>;
       /** Return only text; schemas are unavailable for this registration. */
       value<TMode extends ErrorMode = 'throw'>(
         id: string,

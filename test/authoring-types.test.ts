@@ -5,16 +5,23 @@ import { expect, expectTypeOf, it } from 'vitest';
 import type { claudeCapabilityKeys, codexCapabilityKeys } from '../src/index.js';
 import {
   defineHarness,
+  defineRoster,
   defineWorkflow,
   runWorkflow,
   z,
+  type Agent,
   type AgentDefaults,
   type AgentResult,
+  type BoundCallOptions,
   type BuiltInHarnesses,
   type CallOptions,
   type CapabilityKeysOf,
+  type ClaudeOptions,
+  type EffectResult,
   type EmptyRoster,
+  type ErrorMode,
   type HarnessIsolation,
+  type IsolatedAgentResult,
   type JsonValue,
   type MapStepError,
   type Settled,
@@ -22,6 +29,7 @@ import {
   type WorkflowDeclaration,
   type WorkflowDefinition,
   type WorkflowResult,
+  type WorktreeChange,
 } from '../src/index.js';
 
 const base = { version: '1', input: z.null(), output: z.null() } as const;
@@ -819,4 +827,110 @@ it('infers literal and generic defaults through one defineWorkflow signature', (
     WorkflowDefinition<null, null, readonly [], true, readonly [], 'generic-defaults', EmptyRoster>
   >();
   expect(genericFactoryTypos({})).toHaveLength(3);
+});
+
+// A call that certainly passes `worktree` has a captured change; every other call may have none.
+const quiet = defineHarness({ ...tool, name: 'quiet', capabilities: { structuredOutput: 'none' } });
+const flag: boolean = Date.now() > 0;
+const provider = flag ? 'claude' : 'codex';
+const mode: ErrorMode = flag ? 'throw' : 'return';
+const Report = z.object({ summary: z.string() });
+type Reported = z.infer<typeof Report>;
+const isolatedResults = defineWorkflow({
+  ...base,
+  name: 'isolated-results',
+  harnesses: [tool, quiet],
+  roster: defineRoster({ Editor: { harness: 'codex', sandbox: 'workspace-write' } }),
+  async run(ctx) {
+    const tree = await ctx.worktree('tree');
+    type Text = IsolatedAgentResult<string>;
+    type Structured = IsolatedAgentResult<Reported>;
+
+    // Each form of worktree, on each kind of client.
+    const text = await ctx.claude.text('t', { prompt, worktree: true });
+    expectTypeOf(text).toEqualTypeOf<Text>();
+    expectTypeOf(text.worktree).toEqualTypeOf<WorktreeChange>();
+    expectTypeOf(
+      await ctx.codex.text('t', { prompt, worktree: { base: 'main' } }),
+    ).toEqualTypeOf<Text>();
+    expectTypeOf(
+      await ctx.codex.text('t', { prompt, worktree: { base: { commit } } }),
+    ).toEqualTypeOf<Text>();
+    expectTypeOf(await ctx.claude.text('t', { prompt, worktree: tree })).toEqualTypeOf<Text>();
+    expectTypeOf(await ctx.claude.text('t', worktreeOptions)).toEqualTypeOf<Text>();
+    expectTypeOf(
+      await ctx.codex.object('o', { prompt, schema: Report, worktree: tree }),
+    ).toEqualTypeOf<Structured>();
+    expectTypeOf(
+      await ctx.agent('tool').object('o', { prompt, schema: Report, worktree: true }),
+    ).toEqualTypeOf<Structured>();
+    expectTypeOf(
+      await ctx.agent('quiet').text('t', { prompt, worktree: true }),
+    ).toEqualTypeOf<Text>();
+    expectTypeOf(
+      await ctx.roster.Editor.text('t', { prompt, worktree: true }),
+    ).toEqualTypeOf<Text>();
+    const bound = ctx.claude.bind({ model: 'haiku' });
+    expectTypeOf(
+      await bound.object('o', { prompt, schema: Report, worktree: { base: 'main' } }),
+    ).toEqualTypeOf<Structured>();
+    // A provider chosen at run time still has one callable text method.
+    expectTypeOf(await ctx[provider].text('t', { prompt, worktree: true })).toEqualTypeOf<Text>();
+
+    // The ok value of a settled call, and a dynamic error mode.
+    expectTypeOf(
+      await ctx.claude.text('t', { prompt, worktree: true, onError: 'return' }),
+    ).toEqualTypeOf<Settled<Text>>();
+    expectTypeOf(
+      await ctx.codex.object('o', { prompt, schema: Report, worktree: true, onError: 'return' }),
+    ).toEqualTypeOf<Settled<Structured>>();
+    expectTypeOf(
+      await ctx.roster.Editor.object('o', {
+        prompt,
+        schema: Report,
+        worktree: tree,
+        onError: mode,
+      }),
+    ).toEqualTypeOf<EffectResult<Structured, ErrorMode>>();
+
+    // No worktree, or one that may be missing: the change may be too.
+    expectTypeOf(await ctx.claude.text('t', { prompt })).toEqualTypeOf<AgentResult<string>>();
+    expectTypeOf(
+      await ctx.codex.object('o', { prompt, schema: Report, ...(flag ? { worktree: tree } : {}) }),
+    ).toEqualTypeOf<AgentResult<Reported>>();
+    expectTypeOf(
+      await ctx.claude.text('t', { prompt, worktree: flag ? tree : undefined }),
+    ).toEqualTypeOf<AgentResult<string>>();
+    // value() returns only the output.
+    expectTypeOf(
+      await ctx.claude.value('v', { prompt, schema: Report, worktree: true }),
+    ).toEqualTypeOf<Reported>();
+
+    // Inferring the options keeps the excess-property checks.
+    // @ts-expect-error -- an unknown key.
+    await ctx.claude.text('t', { prompt, worktree: true, nope: 1 });
+    // @ts-expect-error -- text takes no schema.
+    await ctx.claude.text('t', { prompt, schema: Report });
+    // @ts-expect-error -- an unknown key on a structured call.
+    await ctx.claude.object('o', { prompt, schema: Report, nope: 1 });
+    // @ts-expect-error -- an unknown key inside worktree.
+    await ctx.claude.text('t', { prompt, worktree: { base: 'main', nope: 1 } });
+    // @ts-expect-error -- an unknown key inside base.
+    await ctx.claude.text('t', { prompt, worktree: { base: { commit, nope: 1 } } });
+    // @ts-expect-error -- a fixed option on a roster call.
+    await ctx.roster.Editor.text('t', { prompt, worktree: true, model: 'x' });
+    return null;
+  },
+});
+
+it('types the captured change as present on a call that passes worktree (#769)', () => {
+  // Never called. An options variable of a client's own type keeps its error mode.
+  const forward = [
+    (agent: Agent, options: BoundCallOptions) => agent.text('t', options),
+    (ctx: WorkflowContext, options: Omit<ClaudeOptions, 'profile'>) =>
+      ctx.claude.text('t', options),
+  ] as const;
+  type Forwarded = Promise<AgentResult<string> | Settled<AgentResult<string>>>;
+  expectTypeOf<ReturnType<(typeof forward)[number]>>().toEqualTypeOf<Forwarded>();
+  expect([isolatedResults.name, forward.length]).toEqual(['isolated-results', 2]);
 });

@@ -92,7 +92,6 @@ export default defineWorkflow({
           schema: z.object({ summary: z.string() }),
           prompt: `Apply only concern ${concern.name}. You own exactly ${json(concern.files)}. Do not run commands or edit other files.\nApproved plan digest: ${approvedDigest}\nApproved plan:\n${json(plan)}`,
         });
-        if (!result.worktree) throw new Error('Setter did not produce an isolated receipt');
         const unexpected = result.worktree.files.filter(
           (file) => !concern.files.includes(file.path) || file.status === 'renamed',
         );

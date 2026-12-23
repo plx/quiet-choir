@@ -17,7 +17,6 @@ export default defineWorkflow({
           worktree: true,
           prompt: `Implement: ${item}`,
         });
-        if (!result.worktree) throw new Error('Missing isolated change');
         return result.worktree;
       },
     );

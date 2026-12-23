@@ -407,6 +407,8 @@ export async function isolatedEdits<T>(
   }
   const map = settledMap<EditRecord>(options);
   return ctx.scope(id, async () => {
+    // The mapper's text is part of the map's identity, so its check for a captured change stays,
+    // although the types now promise one. The cast that keeps the check typed is erased.
     const results: Settled<EditValue, MapStepError>[] = await ctx.map(
       'item',
       records,
@@ -417,7 +419,7 @@ export async function isolatedEdits<T>(
           prompt: record.prompt,
           worktree: record.base === null ? true : { base: record.base },
         });
-        const change = result.worktree;
+        const change = result.worktree as WorktreeChange | undefined;
         if (change === undefined)
           throw new Error(`The edit of ${record.key} returned no captured change.`);
         // A captured rename names only its destination; list both paths, so a file moved in from

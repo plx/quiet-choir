@@ -102,3 +102,14 @@ before any commit is made, so retries and resumes reproduce the same commit IDs;
 from git config. The message goes on the final commit only. The requested form enters step identity
 only when supplied, so existing merge digests are unchanged. Snapshot commits keep the fixed
 `quiet-choir` identity.
+
+## Amendment: the types promise the captured change (#769)
+
+The result schema already required `worktree` on every isolated agent result, but `AgentResult`
+typed it as optional, so callers guarded against a case that cannot happen. `text` and `object` now
+return `IsolatedAgentResult` when the call certainly passes `worktree`. The signatures infer the
+call's whole options object, as `bind` does, and not only the `worktree` value. That keeps the field
+optional for a conditional spread, and keeps one callable `text` on a client chosen at run time. An
+overload per case breaks the second, and inferring only the value breaks the first. An inferred
+object loses TypeScript's excess-property check, so the parameter type restores it. No record,
+schema or step identity changes.

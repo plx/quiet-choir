@@ -40,7 +40,7 @@ import type {
 } from './wait-model.js';
 import type { PhaseOptions } from './observability-model.js';
 import type { z } from 'zod';
-import type { AgentDefaults } from './profiles-model.js';
+import type { AgentDefaults, NoExtraKeys } from './profiles-model.js';
 import type { MapStepError } from './fan-out.js';
 import type { ModelUsage, TokenCounts } from './usage-model.js';
 import type { ChildOptions, WorkflowDeclaration, WorkflowPhase } from './child-model.js';
@@ -483,7 +483,10 @@ export interface Harness {
 export interface AgentResult<T> {
   /** Extensible native diagnostics; absent from legacy or custom results. */
   readonly diagnostics?: AgentDiagnostics;
-  /** Captured change for isolated calls; absent for ordinary and legacy results. */
+  /**
+   * The captured change. A call that passes `worktree` always has one ({@link IsolatedAgentResult});
+   * ordinary and legacy results have none.
+   */
   readonly worktree?: WorktreeChange;
   /** Validated output, inferred from the schema for object calls. */
   readonly output: T;
@@ -492,6 +495,59 @@ export interface AgentResult<T> {
   /** Harness-reported usage. */
   readonly usage: AgentUsage;
 }
+
+/**
+ * The result of an agent call that passes `worktree`: the captured change is always present, live,
+ * on replay and in the `ok` value of a settled call.
+ */
+export type IsolatedAgentResult<T> = AgentResult<T> & {
+  /** The captured change; its `files` are empty when the agent changed nothing. */
+  readonly worktree: WorktreeChange;
+};
+
+/** The options an agent call infers to tell whether it passes `worktree`; see {@link AgentResultOf}. */
+export interface WorktreeSelection {
+  /** The call's checkout selector; see {@link AgentOptions.worktree}. */
+  readonly worktree?: AgentWorktree | undefined;
+}
+
+/**
+ * The result of a `text` or `object` call with options `P`: an {@link IsolatedAgentResult} when `P`
+ * certainly passes `worktree`, else an {@link AgentResult} whose `worktree` may be absent. An
+ * optional or possibly `undefined` `worktree`, such as one from a conditional spread, is not
+ * certain.
+ */
+export type AgentResultOf<T, P> = [P] extends [Readonly<Record<'worktree', AgentWorktree>>]
+  ? IsolatedAgentResult<T>
+  : AgentResult<T>;
+
+/**
+ * What an agent call's inferred options `P` must also match: no key outside `K`, and no unknown key
+ * inside `worktree`. A generic parameter is not checked for excess properties, so this restores the
+ * check, as {@link BindExcess} does for `bind`.
+ */
+export type CallExcess<P, K> = Readonly<Record<Exclude<keyof P, K>, never>> &
+  (P extends {
+    /** The call's checkout selector. */
+    readonly worktree?: infer W;
+  }
+    ? {
+        /** Refuses a key that no {@link AgentWorktree} form declares. */
+        readonly worktree?: NoExtraKeys<W, AgentWorktree>;
+      }
+    : unknown);
+
+/**
+ * The `options` parameter of `text` and `object` on a client with options `O`: `O` with the fields
+ * `X` that the signature types itself (`onError`, and `schema` for `object`), plus the options `P`
+ * inferred from the call, which type the result ({@link AgentResultOf}). `O` is taken without its
+ * own `onError`: TypeScript infers nothing from an argument whose type equals a member of this
+ * intersection, so a variable typed as the client's options would lose its error mode.
+ */
+export type AgentCallOptions<O, X, P> = (O extends unknown ? Omit<O, 'onError'> : never) &
+  X &
+  P &
+  CallExcess<P, (O extends unknown ? keyof O : never) | keyof X>;
 
 /**
  * Option keys that only a call may set (ADR 0063 section 1): the prompt and schema are the work,
@@ -643,21 +699,35 @@ export interface AgentClient<TOptions extends AgentOptions> {
     id: string,
     options: TOptions & { readonly schema?: never; readonly onError?: TMode | undefined },
   ): Promise<EffectResult<string, TMode>>;
-  /** Invoke the harness for a plain text response. */
-  text<TMode extends ErrorMode = 'throw'>(
+  /**
+   * Invoke the harness for a plain text response. The result of a call that passes `worktree`
+   * always has the captured change ({@link AgentResultOf}).
+   */
+  text<TMode extends ErrorMode = 'throw', P extends WorktreeSelection = WorktreeSelection>(
     id: string,
-    options: TOptions & { readonly onError?: TMode | undefined },
-  ): Promise<EffectResult<AgentResult<string>, TMode>>;
-  /** Request structured output and validate it locally before checkpointing. */
-  object<T>(
+    options: AgentCallOptions<TOptions, { readonly onError?: TMode | undefined }, P>,
+  ): Promise<EffectResult<AgentResultOf<string, P>, TMode>>;
+  /**
+   * Request structured output and validate it locally before checkpointing. The result of a call
+   * that passes `worktree` always has the captured change ({@link AgentResultOf}).
+   */
+  object<T, P extends WorktreeSelection = WorktreeSelection>(
     id: string,
-    options: TOptions & { readonly schema: z.ZodType<T>; readonly onError: 'return' },
-  ): Promise<Settled<AgentResult<T>>>;
+    options: AgentCallOptions<
+      TOptions,
+      { readonly schema: z.ZodType<T>; readonly onError: 'return' },
+      P
+    >,
+  ): Promise<Settled<AgentResultOf<T, P>>>;
   /** Request structured output with an inferred or dynamic error mode. */
-  object<T, TMode extends ErrorMode = 'throw'>(
+  object<T, TMode extends ErrorMode = 'throw', P extends WorktreeSelection = WorktreeSelection>(
     id: string,
-    options: TOptions & { readonly schema: z.ZodType<T>; readonly onError?: TMode | undefined },
-  ): Promise<EffectResult<AgentResult<T>, TMode>>;
+    options: AgentCallOptions<
+      TOptions,
+      { readonly schema: z.ZodType<T>; readonly onError?: TMode | undefined },
+      P
+    >,
+  ): Promise<EffectResult<AgentResultOf<T, P>, TMode>>;
 }
 
 /** Retry policy explicitly opted into for an effect that is safe to repeat. */

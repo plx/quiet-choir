@@ -17,6 +17,13 @@
   (#489). `workflow cancel`, `tick`, `resume` and the other writers created `<stateDir>/<runId>/`
   for the lock and kept it. Every release of the run lock now removes that directory if it is empty,
   also for a run whose record is still a flat `<runId>.json`. A directory with any content stays.
+- Type the captured change as present on an agent call that passes `worktree` (#769; amends ADR
+  0022). `text` and `object` with `worktree: true`, `{ base }` or a handle now return
+  `IsolatedAgentResult`, on every client, roster entry and bound agent, and in the `ok` value of
+  `onError: 'return'`. `worktree` stays optional when the option itself may be missing. You can drop
+  `if (!result.worktree) throw …`, but a check inside a settled map's mapper is part of the map's
+  identity, so removing it there needs `--accept-code-change` on resume. An options variable that
+  passes `worktree` may no longer carry an unknown key.
 - Check the role names in `ctx.workflow`'s `options.profiles` in every run, and type them from the
   child's and the parent's rosters (#783; amends ADR 0063 and ADR 0026). The map was ignored without
   `requireGrants`, so a misspelled or renamed entry failed only on the first `--require-grants`

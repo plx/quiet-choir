@@ -524,7 +524,7 @@ git-lfs, on a file whose timestamps changed.
 `ctx.worktree`, `ctx.exec` or `ctx.step` on a worktree handle, and an agent call isolated on a
 handle still fail before Git or agent invocation with a configuration error. Rehearse those with a
 fixture harness in a temporary repository. A branch that depends on a captured change, such as
-`if (edit.worktree?.commit)`, takes the unchanged path in rehearsal.
+`if (edit.worktree.commit)`, takes the unchanged path in rehearsal.
 
 ## Synthesis and report
 
