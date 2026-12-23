@@ -594,6 +594,14 @@ describe('HarnessStream tool-use count', () => {
       ]),
     ).toBe(5);
   });
+
+  it('counts the MCP call that a Codex tool_search found, not the search', async () => {
+    const pair = (type: string, id: string) =>
+      ['item.started', 'item.completed'].map((event) => ({ type: event, item: { id, type } }));
+    const search = pair('tool_search', 'i1');
+    expect(await count('codex', [...search, ...pair('mcp_tool_call', 'i2')])).toBe(1);
+    expect(await count('codex', search)).toBe(0);
+  });
 });
 
 describe('captured Codex tool items', () => {

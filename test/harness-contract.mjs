@@ -150,6 +150,11 @@ async function assertToolCapture(name, result, api) {
     assert.equal(completed.item.server, 'fixture');
     assert.equal(completed.item.tool, 'echo');
     assert.equal(completed.item.status, 'completed');
+    // Also under --refresh, which skips the comparison with the checked-in item types.
+    assert(
+      !entries.some((entry) => entry.item?.type?.startsWith('tool_search')),
+      `${name}: the stream now has a tool_search item; check that codexToolItems in src/harnesses/stream.ts should still leave it out`,
+    );
   } else {
     const completed = items('item.completed', 'web_search');
     assert.equal(completed.length, 1, `${name}: expected one web_search item.completed`);
