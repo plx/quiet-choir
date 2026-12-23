@@ -10,7 +10,7 @@ import {
 } from '../../harnesses/fixture.js';
 import type { ErrorKind, JsonValue } from '../runtime/model.js';
 import { SETTLED_PARSED_MAX_BYTES } from '../runtime/exec.js';
-import { EXEC_TAIL_LIMIT } from '../runtime/exec-error.js';
+import { EXEC_HEAD_LIMIT, EXEC_TAIL_LIMIT } from '../runtime/exec-error.js';
 import type { ExecSummary } from '../runtime/exec-model.js';
 import { execResultSchema, execSummarySchema } from '../runtime/exec-schema.js';
 import { RunRefusedError } from '../runtime/run-errors.js';
@@ -386,7 +386,9 @@ interface ExecFailure {
   readonly kind: ErrorKind;
   readonly code?: number | null | undefined;
   readonly signal?: string | null | undefined;
+  readonly stdoutHead?: string | undefined;
   readonly stdoutTail?: string | undefined;
+  readonly stderrHead?: string | undefined;
   readonly stderrTail?: string | undefined;
   readonly parsed?: JsonValue | undefined;
   /** Whether the runner cut the captured output; only an exit failure can record it. */
@@ -403,22 +405,24 @@ interface ExecFailure {
  * exec error rules can describe them by hand, but they carry no signal, output tails or exit code,
  * and export does not produce them yet.
  *
- * The rule carries the code and the recorded output tails, which are all the workflow saw. When the
- * failure kept `parsed`, the rule uses `json: parsed` unless the tail is complete JSON that parses
- * to it in another layout (pretty-printed output under 1024 characters keeps its bytes), so a
- * truncated tail still reproduces `parsed`, and export, replay and export again give the same rule.
+ * The rule carries the code and the recorded output, each stream's head followed by its tail, which
+ * is all the workflow saw and which a replay cuts into the same head and tail. When the failure kept
+ * `parsed`, the rule uses `json: parsed` unless that text is complete JSON that parses to it in
+ * another layout (pretty-printed output under 2048 characters keeps its bytes), so cut output still
+ * reproduces `parsed`, and export, replay and export again give the same rule.
  *
  * A failure recorded before #349 as kind `schema` for an accepted nonzero exit with non-JSON stdout
  * still exports its `{ stdout, code }` rule, but the current runtime replays it as kind `process`
  * with the new message, so a body that branches on the kind can diverge in that rehearsal.
  *
- * An `exec.json` failure (kind `process` or `schema`) without `parsed` whose stdout tail fills the
- * tail bound (`EXEC_TAIL_LIMIT`) may have lost its start. For a `schema` failure the surviving
- * suffix can be valid JSON that matches the schema (an unparsable prefix, then more than 1024
- * whitespace characters, then good JSON), and for an exit failure it can be valid JSON that the
- * replay would record as an invented `parsed`. Either way the replay would differ from the source,
- * so no rule is exported and the replay fails at the step instead. A plain `exec` exit failure has
- * no `parsed` and is unaffected.
+ * An `exec.json` failure (kind `process` or `schema`) without `parsed` may have lost part of its
+ * stdout: its middle when the head is full (`EXEC_HEAD_LIMIT`), or its start when the tail is full
+ * (`EXEC_TAIL_LIMIT`) and there is no head, as in a record from before schema revision 23. For a
+ * `schema` failure what is left can be valid JSON that matches the schema (an unparsable middle
+ * among whitespace), and for an exit failure it can be valid JSON that the replay would record as an
+ * invented `parsed`. Either way the replay would differ from the source, so no rule is exported and
+ * the replay fails at the step instead. A plain `exec` exit failure has no `parsed` and is
+ * unaffected.
  *
  * `json: parsed` is replayed as compact JSON, and the runtime keeps `parsed` only when stdout is at
  * most `SETTLED_PARSED_MAX_BYTES` bytes. When the compact form of `parsed` is larger (such as `1e20`
@@ -449,11 +453,14 @@ function execFailureRule(
     return undefined;
   if (!rejectedResult(summary, failure, code)) return undefined;
   if (summary.structured && failure.truncated === true) return undefined;
-  const stdout = failure.stdoutTail ?? '';
-  const stderr = failure.stderrTail ?? '';
-  const { parsed } = failure;
-  if (summary.structured && parsed === undefined && stdout.length >= EXEC_TAIL_LIMIT)
-    return undefined;
+  const { parsed, stdoutHead, stdoutTail = '' } = failure;
+  const stdout = `${stdoutHead ?? ''}${stdoutTail}`;
+  const stderr = `${failure.stderrHead ?? ''}${failure.stderrTail ?? ''}`;
+  const cut =
+    stdoutHead === undefined
+      ? stdoutTail.length >= EXEC_TAIL_LIMIT
+      : stdoutHead.length >= EXEC_HEAD_LIMIT;
+  if (summary.structured && parsed === undefined && cut) return undefined;
   let output: { json: JsonValue } | { stdout: string } = { stdout };
   if (parsed !== undefined && (stdout === JSON.stringify(parsed) || !parsesTo(stdout, parsed))) {
     if (Buffer.byteLength(JSON.stringify(parsed), 'utf8') > SETTLED_PARSED_MAX_BYTES)

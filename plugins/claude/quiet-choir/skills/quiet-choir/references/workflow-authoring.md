@@ -212,9 +212,9 @@ Every effect that can fail takes `onError: 'return'`. `value`, `text`, `object`,
 `ctx.readFile`, `ctx.writeFile` and `ctx.merge` return `Settled<T>` in this mode:
 `{ ok: true, value }` or `{ ok: false, error: { message, kind, attempts } }`. `ctx.exec` and
 `ctx.exec.json` return `Settled<T, ExecStepError>`, whose error adds the exit `code`, `signal`,
-whether the command `started`, output tails and, for `exec.json`, the bounded `parsed` stdout (see
-[commands and files](commands-files.md)). `ctx.workflow` returns `Settled<O, MapStepError>` and
-saves the child frame's outcome, so resume skips the child body (see
+whether the command `started`, output heads and tails and, for `exec.json`, the bounded `parsed`
+stdout (see [commands and files](commands-files.md)). `ctx.workflow` returns
+`Settled<O, MapStepError>` and saves the child frame's outcome, so resume skips the child body (see
 [child workflows](child-workflows.md)). The success value retains its normal type; `text`/`object`
 values include `output`, `sessionId`, and `usage`, while `value` returns only output. The final
 failure, after applicable retries, is saved as `settled-failed`. Replay returns that exact failure

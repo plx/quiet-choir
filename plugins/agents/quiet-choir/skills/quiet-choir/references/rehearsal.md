@@ -100,26 +100,28 @@ when they are not empty or zero. A command failure the run settled (`onError: 'r
 (a step left `failed` in a completed run) becomes the same kind of rule when a command result can
 reproduce it: an exit code outside `okExitCodes`, an `exec.json` accepted nonzero exit whose stdout
 is not JSON (kind `process`), or an `exec.json` stdout that did not parse or match its schema (kind
-`schema`). The rule carries the exit `code`, the recorded stderr tail as `stderr`, and either the
-failure's `parsed` value as `json` or the recorded stdout tail as `stdout` (complete pretty-printed
-JSON under 1024 characters keeps its bytes). The replay sends that result through the same exit-code
-and schema checks, so the settled error or thrown `ExecError` has the same message, kind, code,
-signal, tails and `parsed`. Long pretty-printed JSON replays compact (its `stdoutTail` differs in
-whitespace), output rebuilt from `parsed` uses the checkpoint's sorted key order (a schema failure's
-message can list its issues in a different order), and a replayed `ExecError` reports
-`truncated: false` and `durationMs: 0`. Any `exec.json` failure (exit code or schema) without
-`parsed` whose stdout tail fills all 1024 characters gets no rule (the tail may have lost its start
-and replay as valid output or an invented `parsed`), neither does an `exec.json` exit failure
-recorded as `truncated`, and neither does a `parsed` whose compact form is over 16 KiB, so its
-replay fails at that step. Spawn failures, timeouts, signal kills, `output-limit` failures and a
-custom runner's own errors get no exported rule (an exec error rule can describe them by hand;
-export does not produce them yet). The latest attempt's recorded `failureOrigin` tells these apart,
-not its message; only attempts recorded before schema revision 22 go by their text. When the run has
-any completed, settled-failed or failed command, export also sets `"commands": "fixture"`, even when
-a failure produced no rule, so a replay whose argv or inputs drift, or that reaches such a failure,
-fails at that step instead of running the real command; shorten `argvPrefix` or drop a digest by
-hand when a value legitimately changes per run. A run without commands exports exactly as before. It
-does not modify the source checkpoint.
+`schema`). The rule carries the exit `code`, the recorded stderr as `stderr`, and either the
+failure's `parsed` value as `json` or the recorded stdout as `stdout` (complete pretty-printed JSON
+under 2048 characters keeps its bytes). The recorded output of a stream is its head followed by its
+tail, at most 1024 characters each. The replay sends that result through the same exit-code and
+schema checks, so the settled error or thrown `ExecError` has the same message, kind, code, signal,
+heads, tails and `parsed`. Long pretty-printed JSON replays compact (its `stdoutHead` and
+`stdoutTail` differ in whitespace), output rebuilt from `parsed` uses the checkpoint's sorted key
+order (a schema failure's message can list its issues in a different order), and a replayed
+`ExecError` reports `truncated: false` and `durationMs: 0`. Any `exec.json` failure (exit code or
+schema) without `parsed` whose stdout may have been cut gets no rule (what is left could replay as
+valid output or an invented `parsed`): its head fills all 1024 characters, or, in a record from
+before schema revision 23, its tail does. Neither does an `exec.json` exit failure recorded as
+`truncated`, nor a `parsed` whose compact form is over 16 KiB, so its replay fails at that step.
+Spawn failures, timeouts, signal kills, `output-limit` failures and a custom runner's own errors get
+no exported rule (an exec error rule can describe them by hand; export does not produce them yet).
+The latest attempt's recorded `failureOrigin` tells these apart, not its message; only attempts
+recorded before schema revision 22 go by their text. When the run has any completed, settled-failed
+or failed command, export also sets `"commands": "fixture"`, even when a failure produced no rule,
+so a replay whose argv or inputs drift, or that reaches such a failure, fails at that step instead
+of running the real command; shorten `argvPrefix` or drop a digest by hand when a value legitimately
+changes per run. A run without commands exports exactly as before. It does not modify the source
+checkpoint.
 
 Steps inside an `onError: 'return'` child frame export like any absorbed failure: the frame settles
 its error but leaves each failed step `failed`, so its rules appear under frame-prefixed step IDs

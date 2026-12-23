@@ -74,7 +74,10 @@ export const execSummarySchema = z.object({
 export const execDiagnosticsSchema = z.object({
   code: z.number().int().nullable(),
   signal: z.string().nullable(),
+  // Revision 23 (#762): present only when the tail misses the start.
+  stdoutHead: z.string().max(1024).optional(),
   stdoutTail: z.string().max(1024),
+  stderrHead: z.string().max(1024).optional(),
   stderrTail: z.string().max(1024),
   truncated: z.boolean(),
   durationMs: z.number().nonnegative(),

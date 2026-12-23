@@ -107,10 +107,10 @@ const merged = await ctx.merge('integrate', [tree]);
 ```
 
 With `onError: 'return'` a failing test (a nonzero exit, a signal or a timeout) settles as
-`{ ok: false, error }` instead of rejecting. The error keeps the exit code and output tails and
-replays on resume without rerunning the command, so later steps can branch on `test.ok`; a caught
-throwing command would rerun on resume. A settled failure, like any failed effect, does not advance
-the handle's snapshot. See [command effects](commands-files.md).
+`{ ok: false, error }` instead of rejecting. The error keeps the exit code and the start and end of
+the output, and replays on resume without rerunning the command, so later steps can branch on
+`test.ok`; a caught throwing command would rerun on resume. A settled failure, like any failed
+effect, does not advance the handle's snapshot. See [command effects](commands-files.md).
 
 Effects on one handle serialize through result validation, snapshot capture, and checkpoint save.
 Before each live attempt the cache resets to its latest completed snapshot and cleans untracked

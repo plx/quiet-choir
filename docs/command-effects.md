@@ -19,11 +19,12 @@ arguments or shell source: command descriptions are recorded and visible in insp
 
 `ExecResult` contains `code`, `signal`, `stdout`, `stderr`, `truncated`, and `durationMs`. By
 default, only exit 0 succeeds. Non-ok exits throw `ExecError`; attempt history preserves the exit
-code, signal, classification, and the last 1024 characters of each output stream. `ctx.exec.json`
-parses stdout with its required Zod schema and checkpoints that value instead of raw output.
-Truncated output fails with kind `output-limit`. Stdout that is not JSON after an accepted nonzero
-exit (in `okExitCodes`, or `'any'`) fails with kind `process`, because the command failed without a
-body; any other invalid JSON or schema mismatch fails with kind `schema`.
+code, signal, classification, and at most 1024 characters of the start and of the end of each output
+stream, which `inspect` prints for stderr. `ctx.exec.json` parses stdout with its required Zod
+schema and checkpoints that value instead of raw output. Truncated output fails with kind
+`output-limit`. Stdout that is not JSON after an accepted nonzero exit (in `okExitCodes`, or
+`'any'`) fails with kind `process`, because the command failed without a body; any other invalid
+JSON or schema mismatch fails with kind `schema`.
 
 A `try/catch` around a command is not a durable decision: resume runs the command again and can take
 the other branch. To branch on a failure, pass `onError: 'return'`, as every effect that can fail
@@ -34,7 +35,11 @@ replays on resume without running the command. `ExecStepError` adds these proces
 
 - `code` and `signal`, how the process ended.
 - `stdoutTail` and `stderrTail`, the last 1024 characters of each stream.
-- `truncated`, whether the capture was incomplete, so that the tails may miss output.
+- `stdoutHead` and `stderrHead`, the start of a stream that its tail misses, at most 1024
+  characters. A stream that fits in its tail has no head, and the two never overlap. Text between
+  them is lost when the stream was longer than 2048 characters. A tool that prints its error first
+  and a stack trace after it keeps both.
+- `truncated`, whether the capture was incomplete, so that the heads and tails may miss output.
 - `durationMs`, how long the final attempt's process ran, not how long the step took. It differs
   between executions, so give a prompt or a later step's `input` only the fields it needs.
 - `started`, false when the command never ran: a missing executable or working directory, a
@@ -138,12 +143,12 @@ stdout and stderr), at most 256 commands and 1 MiB of output per attempt.
 > and [rehearsal](rehearsal.md).
 
 A failure throws an `ExecError` into the parent attempt; left uncaught, it fails the step and the
-attempt history keeps its exit code and 1024-character output tails. `onError: 'return'` resolves to
-`{ ok: false, error }` with the same `ExecStepError` fields as a settled `ctx.exec`, but the failure
-is not a reusable result: a rerun of the parent runs the command again. Cancellation and a missing
-process adapter still reject. Sticky run policy rules (`RunOptions.policy`) do not apply to these
-commands; set `timeoutMs` and `maxOutputBytes` in the call. Nothing about them enters identity: a
-step is still identified by its callback source, and a wait by its observer.
+attempt history keeps its exit code and bounded output heads and tails. `onError: 'return'` resolves
+to `{ ok: false, error }` with the same `ExecStepError` fields as a settled `ctx.exec`, but the
+failure is not a reusable result: a rerun of the parent runs the command again. Cancellation and a
+missing process adapter still reject. Sticky run policy rules (`RunOptions.policy`) do not apply to
+these commands; set `timeoutMs` and `maxOutputBytes` in the call. Nothing about them enters
+identity: a step is still identified by its callback source, and a wait by its observer.
 
 When a poll's check is one command, use the [command form of `ctx.poll`](waits.md#command-polls)
 (`{ command, output, done }`) instead of an observer. Each check runs the command through this same
@@ -213,9 +218,9 @@ from reality. `--harness fixture` answers agents from `calls` and commands from 
 spawning; unmatched commands run for real there, and worktree Git always does. A file with
 `"commands": "fixture"` fails an unmatched command at its step in both modes. `workflow fixtures`
 exports completed command results as exec rules keyed by argv and environment/stdin digests, and
-settled or absorbed command failures as rules with their exit `code` and recorded output tails when
-a command result reproduces them (an exit code outside `okExitCodes`, an `exec.json` accepted
-nonzero exit without JSON, or an `exec.json` schema failure). A spawn failure, timeout, signal or
+settled or absorbed command failures as rules with their exit `code` and recorded output when a
+command result reproduces them (an exit code outside `okExitCodes`, an `exec.json` accepted nonzero
+exit without JSON, or an `exec.json` schema failure). A spawn failure, timeout, signal or
 output-limit failure gets no exported rule yet; the export still sets `"commands": "fixture"`, so a
 replay of that run fails at that step. An `exec` rule with `error` (and optionally `kind`) can
 describe such a failure by hand: the command rejects with an `ExecError` of kind `process` by

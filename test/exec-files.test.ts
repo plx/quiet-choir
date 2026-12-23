@@ -940,9 +940,26 @@ describe('head/tail byte capture', () => {
   });
 });
 
-it('classifies ExecError while preserving only bounded diagnostic tails', () => {
-  const error = new ExecError('failure', 'process', { ...reply, stderr: 'x'.repeat(2000) });
-  expect(error.diagnostics.stderrTail).toHaveLength(1024);
+it('classifies ExecError while preserving only a bounded head and tail of each stream', () => {
+  const text = (length: number) =>
+    Array.from({ length }, (_, index) => String.fromCharCode(97 + (index % 26))).join('');
+  for (const [length, head] of [
+    [0, undefined],
+    [1000, undefined],
+    [1024, undefined],
+    [1025, 1],
+    [1500, 476],
+    [2048, 1024],
+    [5000, 1024],
+  ] as const) {
+    const stream = text(length);
+    const { diagnostics } = new ExecError('failure', 'process', { ...reply, stderr: stream });
+    expect(diagnostics.stderrTail).toBe(stream.slice(-1024));
+    // Never an overlap, and no key at all when the tail holds everything.
+    expect(diagnostics.stderrHead).toBe(head === undefined ? undefined : stream.slice(0, head));
+    expect(Object.hasOwn(diagnostics, 'stderrHead')).toBe(head !== undefined);
+    expect(diagnostics).not.toHaveProperty('stdoutHead');
+  }
 });
 
 it.each(['timeout', 'cancel'] as const)(
@@ -1249,6 +1266,43 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
       expect(text).not.toContain('Command exit: null');
     },
   );
+
+  it('keeps the first line of a long stderr after an exit and a timeout, live, on replay and in inspect (#762)', async () => {
+    const print =
+      "process.stderr.write('Error: Cannot find module dep\\n'+'    at frame (x.js:1:1)\\n'.repeat(200)+'SUMMARY')";
+    let tail = true;
+    const workflow = definition(async (ctx) => {
+      const exit = await ctx.exec('exit', node(`${print};process.exitCode=1`), {
+        onError: 'return',
+      });
+      const hung = await ctx.exec('hung', node(`${print};setInterval(()=>{},1000)`), {
+        timeoutMs: 1500,
+        onError: 'return',
+      });
+      if (tail) throw new Error('tail');
+      return [exit, hung];
+    });
+    await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+      'tail',
+    );
+    tail = false;
+    const resumed = await runWorkflow(workflow, { ...setup(), resume: true });
+    const [exit, hung] = resumed.output as { error: Record<string, string> }[];
+    expect(exit?.error).toMatchObject({ kind: 'process', code: 1 });
+    expect(hung?.error).toMatchObject({ kind: 'timeout', signal: 'SIGTERM' });
+    for (const failure of [exit, hung]) {
+      expect(failure?.error['stderrHead']).toHaveLength(1024);
+      expect(failure?.error['stderrHead']).toMatch(/^Error: Cannot find module dep\n/u);
+      expect(failure?.error['stderrTail']).toMatch(/SUMMARY$/u);
+      expect(failure?.error).not.toHaveProperty('stdoutHead');
+    }
+    expect(resumed.steps['exit']?.attemptHistory?.[0]?.execError?.stderrHead).toBe(
+      exit?.error['stderrHead'],
+    );
+    const text = formatRunSummary((await inspectRun(setup())).summary);
+    expect(text).toContain('Command exit: 1; stderr head: "Error: Cannot find module dep');
+    expect(text).toContain('Command exit: SIGTERM; stderr head: "Error: Cannot find module dep');
+  });
 
   it('reads the launch marker of a custom runner, on its error or the cause, and guesses nothing', async () => {
     const marked = () =>

@@ -866,12 +866,12 @@ describe('fixture export of settled and absorbed exec failures', () => {
     expect(JSON.stringify(fixturesFromRun(fixture))).toBe(JSON.stringify(fixtures));
   });
 
-  it('exports long output as the recorded tail, and long pretty-printed JSON as json: parsed (AC2, AC7)', async () => {
+  it('exports long output as its recorded head and tail, and long pretty-printed JSON as json: parsed (AC2, AC7)', async () => {
     const big = { items: Array.from({ length: 80 }, (_, index) => ({ index, label: 'item' })) };
     const workflow = definition(z.json(), async (ctx) => {
       const plain = await ctx.exec(
         'plain',
-        node("process.stdout.write('x'.repeat(3000)+'END');process.exit(1)"),
+        node("process.stdout.write('START'+'x'.repeat(3000)+'END');process.exitCode=1"),
         { onError: 'return' },
       );
       const long = await ctx.exec.json(
@@ -885,33 +885,71 @@ describe('fixture export of settled and absorbed exec failures', () => {
       };
     });
     const { source, fixtures } = await exportSource(workflow);
+    const stdoutHead = `START${'x'.repeat(1019)}`;
     const plainTail = `${'x'.repeat(1021)}END`;
-    expect(source.output).toMatchObject({ plain: { stdoutTail: plainTail } });
-    expect(JSON.stringify(big, null, 2).length).toBeGreaterThan(1024);
+    expect(source.output).toMatchObject({ plain: { stdoutHead, stdoutTail: plainTail } });
+    expect(JSON.stringify(big, null, 2).length).toBeGreaterThan(2048);
     expect(fixtures.exec).toEqual([
-      { ...key(source, 'plain'), stdout: plainTail, code: 1 },
+      { ...key(source, 'plain'), stdout: stdoutHead + plainTail, code: 1 },
       { ...key(source, 'long'), json: big },
     ]);
 
     const { dry, fixture } = await replays(workflow, fixtures);
-    // The long JSON tail replays from the compact form of parsed, so only its whitespace differs.
+    // The long JSON replays from the compact form of parsed, so only its whitespace differs.
     const { long: sourceLong, plain: sourcePlain } = unmeasured(source.output) as Failures;
     for (const replay of [dry, fixture]) {
       const { long, plain } = replay.output as Failures;
       expect(plain).toEqual(sourcePlain);
-      const { stdoutTail, ...rest } = long;
-      const { stdoutTail: sourceTail, ...sourceRest } = sourceLong;
+      const { stdoutHead, stdoutTail, ...rest } = long;
+      const { stdoutHead: sourceHead, stdoutTail: sourceTail, ...sourceRest } = sourceLong;
       expect(rest).toEqual(sourceRest);
+      expect(stdoutHead).toBe(JSON.stringify(big).slice(0, 1024));
+      expect(sourceHead).toBe(JSON.stringify(big, null, 2).slice(0, 1024));
       expect(stdoutTail).toBe(JSON.stringify(big).slice(-1024));
       expect(sourceTail).toBe(JSON.stringify(big, null, 2).concat('\n').slice(-1024));
       expect(JSON.stringify(fixturesFromRun(replay))).toBe(JSON.stringify(fixtures));
     }
   });
 
-  it('exports no rule for an unparsed schema failure whose tail may be truncated, and keeps commands: fixture (AC2, AC6)', async () => {
-    // An invalid prefix, more than 1024 whitespace characters, then schema-valid JSON: the stdout is
-    // not JSON (no `parsed`), but its last 1024 characters are valid JSON that matches the schema.
-    const hidden = `x${' '.repeat(1100)}{"n":1}`;
+  it('exports complete output past the tail bound, and refuses the same record without its head (#762)', async () => {
+    // Not JSON (no `parsed`), but its last 1024 characters are valid JSON that matches the schema.
+    const complete = `x${' '.repeat(1100)}{"n":1}`;
+    const workflow = definition(z.json(), async (ctx) => {
+      const long = await ctx.exec.json(
+        'long',
+        node(
+          `process.stdout.write(${JSON.stringify(complete)});process.stderr.write('e'.repeat(1500))`,
+        ),
+        { schema: Shape, onError: 'return' },
+      );
+      return long.ok ? 'ran' : jsonValue(long.error);
+    });
+    const { source, fixtures } = await exportSource(workflow);
+    expect(source.output).toMatchObject({
+      kind: 'schema',
+      stdoutHead: complete.slice(0, -1024),
+      stderrHead: 'e'.repeat(476),
+      stderrTail: 'e'.repeat(1024),
+    });
+    expect(fixtures.exec).toEqual([
+      { ...key(source, 'long'), stdout: complete, stderr: 'e'.repeat(1500) },
+    ]);
+    const { dry, fixture } = await replays(workflow, fixtures);
+    for (const replay of [dry, fixture]) {
+      expect(replay.output).toEqual(unmeasured(source.output));
+      expect(fixturesFromRun(replay)).toEqual(fixtures);
+    }
+    // A record from before schema revision 23 has a full tail and does not say that it was cut.
+    const old = structuredClone(source);
+    delete (old.steps['long']?.settledError as { stdoutHead?: string }).stdoutHead;
+    expect(fixturesFromRun(old).exec).toBeUndefined();
+    expect(fixturesFromRun(old).commands).toBe('fixture');
+  });
+
+  it('exports no rule for an unparsed schema failure whose output may be cut, and keeps commands: fixture (AC2, AC6)', async () => {
+    // More than 1024 whitespace characters on both sides of an invalid one, then schema-valid JSON:
+    // the stdout is not JSON (no `parsed`), but the recorded head and tail are together.
+    const hidden = `${' '.repeat(1100)}x${' '.repeat(1100)}{"n":1}`;
     const workflow = definition(z.json(), async (ctx) => {
       const long = await ctx.exec.json(
         'long',
@@ -923,7 +961,7 @@ describe('fixture export of settled and absorbed exec failures', () => {
     const { source, fixtures } = await exportSource(workflow);
     expect(source.output).toBe('schema');
     expect(source.steps['long']?.status).toBe('settled-failed');
-    expect(JSON.parse(hidden.slice(-1024))).toEqual({ n: 1 });
+    expect(JSON.parse(hidden.slice(0, 1024) + hidden.slice(-1024))).toEqual({ n: 1 });
     expect(fixtures).toEqual({ version: 1, unmatched: 'error', calls: [], commands: 'fixture' });
 
     await writeFile(join(root, 'export.json'), JSON.stringify(fixtures));
@@ -964,10 +1002,10 @@ describe('fixture export of settled and absorbed exec failures', () => {
     });
   }
 
-  it('exports no rule for an absorbed exec.json exit failure whose full tail could replay as parsed, and keeps commands: fixture (AC2, AC5, AC6)', async () => {
-    // Valid JSON longer than the 1024-character tail: the thrown ExecError keeps no `parsed`, but
-    // the last 1024 characters are valid JSON, so replaying them would invent a `parsed` value.
-    const padded = `${' '.repeat(1100)}{"n":1}`;
+  it('exports no rule for an absorbed exec.json exit failure whose cut output could replay as parsed, and keeps commands: fixture (AC2, AC5, AC6)', async () => {
+    // Valid JSON longer than the recorded head and tail: the record of a thrown ExecError keeps no
+    // `parsed`, but the two are valid JSON, so replaying them could invent a `parsed` value.
+    const padded = `${' '.repeat(2200)}{"n":1}`;
     const workflow = definition(z.string(), async (ctx) => {
       try {
         await ctx.exec.json(
@@ -986,14 +1024,14 @@ describe('fixture export of settled and absorbed exec failures', () => {
     const { source, fixtures } = await exportSource(workflow);
     expect(source.output).toBe('process');
     expect(source.steps['probe']?.status).toBe('failed');
-    expect(JSON.parse(padded.slice(-1024))).toEqual({ n: 1 });
+    expect(JSON.parse(padded.slice(0, 1024) + padded.slice(-1024))).toEqual({ n: 1 });
     expect(fixtures).toEqual({ version: 1, unmatched: 'error', calls: [], commands: 'fixture' });
     await expectReplayFailsAt(workflow, fixtures, 'probe');
   });
 
-  it('exports no rule for a settled exec.json exit failure with invalid stdout and a full tail (AC2, AC6)', async () => {
-    // Not JSON (so no `parsed`), but its last 1024 characters are valid JSON.
-    const hidden = `x${' '.repeat(1100)}{"n":1}`;
+  it('exports no rule for a settled exec.json exit failure with invalid stdout that is cut (AC2, AC6)', async () => {
+    // Not JSON (so no `parsed`), but its recorded head and tail are together.
+    const hidden = `${' '.repeat(1100)}x${' '.repeat(1100)}{"n":1}`;
     const workflow = definition(z.string(), async (ctx) => {
       const result = await ctx.exec.json(
         'probe',
@@ -1445,8 +1483,8 @@ describe('fixture export by the recorded failure origin (#831)', () => {
       origin: 'command-exit',
       rule: null,
     },
-    'full-tail': {
-      answers: [{ code: 2, stdout: `x${' '.repeat(1100)}{"n":1}` }],
+    'full-head': {
+      answers: [{ code: 2, stdout: `${' '.repeat(1100)}x${' '.repeat(1100)}{"n":1}` }],
       origin: 'command-exit',
       rule: null,
     },

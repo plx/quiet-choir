@@ -104,34 +104,36 @@ or absorbed (a step left `failed` in a completed run, such as a body `try/catch`
 kind of rule when a command result can reproduce it: an exit code outside `okExitCodes`, an
 `exec.json` accepted nonzero exit whose stdout is not JSON (kind `process`), or an `exec.json`
 stdout that did not parse or match its schema (kind `schema`). The rule carries the exit `code`, the
-recorded stderr tail as `stderr`, and one output field. That is `json` with the failure's `parsed`
-value, unless the recorded stdout tail is complete JSON for it in another layout (pretty-printed
-output under 1024 characters keeps its bytes as `stdout`); without `parsed` it is the stdout tail as
+recorded stderr as `stderr`, and one output field. That is `json` with the failure's `parsed` value,
+unless the recorded stdout is complete JSON for it in another layout (pretty-printed output under
+2048 characters keeps its bytes as `stdout`); without `parsed` it is the recorded stdout as
 `stdout`. The replay sends that result through the same exit-code and schema checks, so the settled
-error or the thrown `ExecError` has the same message, kind, code, signal, output tails and `parsed`,
-and a retried failure fails every attempt again. The tails are the last 1024 characters, which is
-all the workflow saw. Three edges are lossy: a long pretty-printed `exec.json` output replays in
-compact form, so its `stdoutTail` differs in whitespace; output rebuilt from `parsed` uses the
-checkpoint's sorted key order, so a schema failure's message can list its issues in a different
-order; and a replayed `ExecError` reports `truncated: false` and `durationMs: 0`. Any `exec.json`
-failure (exit code or schema) without `parsed` (not JSON, over 16 KiB, or thrown rather than
-settled) whose stdout tail fills all 1024 characters gets no rule, because the tail may have lost
-its start and could replay as valid output or an invented `parsed`; an `exec.json` exit failure
-recorded as `truncated` gets no rule either, since a short tail can still be valid JSON that replay
-would turn into an invented `parsed`; and a `parsed` value whose compact form is over 16 KiB gets no
-rule, as the replay would drop it. Export still sets `"commands": "fixture"`, so the replay fails at
-that step. Spawn failures, timeouts, signal kills, `output-limit` failures and a custom process
-runner's own errors get no exported rule: [exec error rules](#command-fixtures) can describe them by
-hand, but export does not produce them yet. Export tells these apart by the `failureOrigin` recorded
-on the step's latest attempt, never by its message, so a custom runner's own `ExecError` gets no
-rule even when its text reads like a rejected exit. Attempts recorded before schema revision 22 have
-no origin; for those, export still goes by the recorded message. When the run has any completed,
-settled-failed or failed command, export also sets `"commands": "fixture"`, even when a failure
-produced no rule, so a replay whose argv or inputs drift, or that reaches such a failure, fails at
-that step instead of running the real command or synthesizing a success; shorten `argvPrefix` or
-drop a digest by hand when a value legitimately changes per run. A run without commands exports
-exactly as before. A message that already carries the same step's prefix is exported without it, so
-export, replay and export again give the same file. It does not modify the source checkpoint.
+error or the thrown `ExecError` has the same message, kind, code, signal, output heads, tails and
+`parsed`, and a retried failure fails every attempt again. The recorded output of a stream is its
+head followed by its tail, at most 1024 characters each, which is all the workflow saw. Three edges
+are lossy: a long pretty-printed `exec.json` output replays in compact form, so its `stdoutHead` and
+`stdoutTail` differ in whitespace; output rebuilt from `parsed` uses the checkpoint's sorted key
+order, so a schema failure's message can list its issues in a different order; and a replayed
+`ExecError` reports `truncated: false` and `durationMs: 0`. Any `exec.json` failure (exit code or
+schema) without `parsed` (not JSON, over 16 KiB, or thrown rather than settled) whose stdout may
+have been cut gets no rule, because what is left could replay as valid output or an invented
+`parsed`: its head fills all 1024 characters, or, in a record from before schema revision 23, its
+tail does; an `exec.json` exit failure recorded as `truncated` gets no rule either, since short
+output can still be valid JSON that replay would turn into an invented `parsed`; and a `parsed`
+value whose compact form is over 16 KiB gets no rule, as the replay would drop it. Export still sets
+`"commands": "fixture"`, so the replay fails at that step. Spawn failures, timeouts, signal kills,
+`output-limit` failures and a custom process runner's own errors get no exported rule:
+[exec error rules](#command-fixtures) can describe them by hand, but export does not produce them
+yet. Export tells these apart by the `failureOrigin` recorded on the step's latest attempt, never by
+its message, so a custom runner's own `ExecError` gets no rule even when its text reads like a
+rejected exit. Attempts recorded before schema revision 22 have no origin; for those, export still
+goes by the recorded message. When the run has any completed, settled-failed or failed command,
+export also sets `"commands": "fixture"`, even when a failure produced no rule, so a replay whose
+argv or inputs drift, or that reaches such a failure, fails at that step instead of running the real
+command or synthesizing a success; shorten `argvPrefix` or drop a digest by hand when a value
+legitimately changes per run. A run without commands exports exactly as before. A message that
+already carries the same step's prefix is exported without it, so export, replay and export again
+give the same file. It does not modify the source checkpoint.
 
 Steps inside a child frame invoked with `onError: 'return'` export like any absorbed failure. The
 frame settles its error but leaves each failed step `failed`, so its agent and command rules appear

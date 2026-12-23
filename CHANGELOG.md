@@ -87,6 +87,14 @@
   `workflow unlock` then refused with `run.orphans`. It now prints their `Process:` lines and gives
   no hint while one is alive or unverifiable. In JSON, `ownership.processes` (also returned by
   `inspectRunOwnership`) holds these records for such a lock instead of `[]`; its shape is the same.
+- Keep the start of a failed command's output as well as its end (#762; ADR 0007). A tool that
+  prints its error first and a stack trace or a long report after it lost the useful line, because
+  only the last 1024 characters of each stream were kept. `ExecDiagnostics` and `ExecStepError` gain
+  `stdoutHead` and `stderrHead`: at most 1024 characters, present only when the tail misses the
+  start. This covers timeouts and signals too. `inspect` prints the stderr head, and
+  `workflow fixtures` writes the head followed by the tail. An `exec.json` failure without JSON on
+  stdout now exports a rule for output up to 2047 characters, not 1023. Part of record schema
+  revision 23.
 - Say whether, how long and how completely a settled command ran (#760, #761; ADR 0007). The
   `ExecStepError` of `ctx.exec`, `ctx.exec.json` and `context.exec` under `onError: 'return'` gains
   `started`, `truncated` and `durationMs`. `started` is false for a command that could not start,

@@ -838,11 +838,11 @@ question becomes `withdrawn` when the body completes; normal failures retain wai
 
 Run a trusted argv directly and branch on its actual exit code. With `onError: 'return'`, a failed
 exit, signal or timeout becomes a settled result that replays on resume and keeps the exit code and
-output tails; cancellation still rejects. `error.started` is false when the command never ran, such
-as a misspelled executable or a missing directory: report that as not run, because it says nothing
-about the code under test. A timeout or a signal did run, so it is red. Do not `try/catch` instead:
-resume reruns a caught command. These commands have operator privileges. Agent-proposed commands
-need approval bound to their saved plan before this call.
+the start and end of each output stream; cancellation still rejects. `error.started` is false when
+the command never ran, such as a misspelled executable or a missing directory: report that as not
+run, because it says nothing about the code under test. A timeout or a signal did run, so it is red.
+Do not `try/catch` instead: resume reruns a caught command. These commands have operator privileges.
+Agent-proposed commands need approval bound to their saved plan before this call.
 
 <!-- skills-check: example pattern-command-verdict -->
 

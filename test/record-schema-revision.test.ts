@@ -213,8 +213,8 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   },
   '23': {
     zod: '4.6.7',
-    run: '9f2e2594c9baed6699087749d588cf1648f515e7951cc0705659801cabd51d16',
-    steps: '67664b6b318b4400f3e79f0268fe512e819e84bea5be07da7ef1bb57e713c0e3',
+    run: '37e2d96b2429443c1fb52883310b63956284fa7694057c17997955a7329dd6b4',
+    steps: '07cb996deab45bd976c3bfc8a85d92f48218fc25102f81f7ba0210bc57e3d5e7',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -3449,10 +3449,21 @@ describe('revision-twenty-two records (failed commands before started and heads,
         if (step === undefined) throw new Error('fixture has no spawn step');
         Object.assign(step['settledError'] ?? {}, fields);
       });
-    const added = { started: false, truncated: false, durationMs: 4 };
+    const added = {
+      started: false,
+      truncated: false,
+      durationMs: 4,
+      stdoutHead: 'a',
+      stderrHead: 'b',
+    };
     await edit(added);
     expect((await readRun({ stateDir, runId })).steps['spawn']?.settledError).toMatchObject(added);
-    for (const bad of [{ started: 'no' }, { truncated: 1 }, { durationMs: -1 }]) {
+    for (const bad of [
+      { started: 'no' },
+      { truncated: 1 },
+      { durationMs: -1 },
+      { stdoutHead: 'x'.repeat(1025) },
+    ]) {
       await edit({ ...added, ...bad });
       await expect(readRun({ stateDir, runId })).rejects.toThrow();
     }

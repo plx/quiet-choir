@@ -664,6 +664,7 @@ describe('step callbacks', () => {
           code: 4,
           signal: null,
           stdoutTail: '{"partial":true}',
+          stderrHead: 'x'.repeat(976),
           stderrTail: 'x'.repeat(1024),
           truncated: false,
           durationMs: 1,

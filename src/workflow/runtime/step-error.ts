@@ -91,7 +91,9 @@ export const stepErrorSchema = z.object({
   signal: z.string().nullable().optional(),
   stdoutTail: z.string().max(1024).optional(),
   stderrTail: z.string().max(1024).optional(),
-  // Revision 23 (#760, #761).
+  // Revision 23 (#760, #761, #762).
+  stdoutHead: z.string().max(1024).optional(),
+  stderrHead: z.string().max(1024).optional(),
   truncated: z.boolean().optional(),
   durationMs: z.number().nonnegative().optional(),
   started: z.boolean().optional(),
@@ -175,16 +177,18 @@ export function execStepError(error: unknown, attempts: number): ExecStepError {
   const failure = stepError(error, attempts);
   if (!(error instanceof ExecError))
     return isLaunchFailure(error) ? { ...failure, started: false } : failure;
-  const { code, signal, stdoutTail, stderrTail, truncated, durationMs, started } =
-    error.diagnostics;
+  const { diagnostics } = error;
+  const { stdoutHead, stderrHead, started } = diagnostics;
   return {
     ...failure,
-    code,
-    signal,
-    stdoutTail: stdoutTail.slice(-1024),
-    stderrTail: stderrTail.slice(-1024),
-    truncated,
-    durationMs,
+    code: diagnostics.code,
+    signal: diagnostics.signal,
+    ...(stdoutHead === undefined ? {} : { stdoutHead: stdoutHead.slice(0, 1024) }),
+    stdoutTail: diagnostics.stdoutTail.slice(-1024),
+    ...(stderrHead === undefined ? {} : { stderrHead: stderrHead.slice(0, 1024) }),
+    stderrTail: diagnostics.stderrTail.slice(-1024),
+    truncated: diagnostics.truncated,
+    durationMs: diagnostics.durationMs,
     ...(started === undefined ? {} : { started }),
     ...(error.parsed === undefined ? {} : { parsed: error.parsed }),
   };

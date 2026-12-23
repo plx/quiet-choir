@@ -77,11 +77,18 @@ export interface ExecStepError extends StepError {
   readonly code?: number | null;
   /** Termination signal, or null on ordinary exit. */
   readonly signal?: string | null;
+  /**
+   * Start of the captured stdout, at most 1024 characters, present only when `stdoutTail` misses
+   * it. The two never overlap; text between them is missing when the capture was longer.
+   */
+  readonly stdoutHead?: string;
   /** Last 1024 characters of stdout. */
   readonly stdoutTail?: string;
+  /** Start of the captured stderr that `stderrTail` misses, like `stdoutHead`. */
+  readonly stderrHead?: string;
   /** Last 1024 characters of stderr. */
   readonly stderrTail?: string;
-  /** Whether output capture was incomplete, so the tails may miss output. */
+  /** Whether output capture was incomplete, so the heads and tails may miss output. */
   readonly truncated?: boolean;
   /**
    * How long the final attempt's process ran, with its cleanup: not the step's duration. Zero when
@@ -279,8 +286,15 @@ export interface ExecDiagnostics {
   readonly code: number | null;
   /** Observed signal, if available. */
   readonly signal: string | null;
+  /**
+   * Start of the captured stdout, at most 1024 characters, present only when `stdoutTail` misses
+   * it. The two never overlap; text between them is missing when the capture was longer.
+   */
+  readonly stdoutHead?: string;
   /** Last 1024 characters of stdout. */
   readonly stdoutTail: string;
+  /** Start of the captured stderr that `stderrTail` misses, like `stdoutHead`. */
+  readonly stderrHead?: string;
   /** Last 1024 characters of stderr. */
   readonly stderrTail: string;
   /** Whether output capture was incomplete. */

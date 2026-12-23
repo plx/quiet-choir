@@ -2,8 +2,17 @@ import { brandError, isBranded } from './error-brand.js';
 import type { ErrorKind, JsonValue } from './model.js';
 import type { ExecDiagnostics, ExecResult } from './exec-model.js';
 
-/** Characters of each output stream that an `ExecError` and its recorded diagnostics keep. @internal */
+/** Characters of the end of each output stream that an `ExecError` and its recorded diagnostics keep. @internal */
 export const EXEC_TAIL_LIMIT = 1024;
+
+/** Most characters of the start of a stream kept beside its tail, when the tail misses it. @internal */
+export const EXEC_HEAD_LIMIT = 1024;
+
+/** The start of a stream that its tail does not reach, or undefined when the tail is all of it. */
+function streamHead(text: string): string | undefined {
+  const missed = text.length - EXEC_TAIL_LIMIT;
+  return missed > 0 ? text.slice(0, Math.min(EXEC_HEAD_LIMIT, missed)) : undefined;
+}
 
 /**
  * Where `executeCommand` rejected a result the process runner returned: an exit outside
@@ -85,10 +94,14 @@ export class ExecError extends Error {
           : result === undefined
             ? null
             : true;
+    const stdoutHead = streamHead(result?.stdout ?? '');
+    const stderrHead = streamHead(result?.stderr ?? '');
     this.diagnostics = {
       code: result?.code ?? null,
       signal: result?.signal ?? null,
+      ...(stdoutHead === undefined ? {} : { stdoutHead }),
       stdoutTail: result?.stdout.slice(-EXEC_TAIL_LIMIT) ?? '',
+      ...(stderrHead === undefined ? {} : { stderrHead }),
       stderrTail: result?.stderr.slice(-EXEC_TAIL_LIMIT) ?? '',
       truncated: result?.truncated ?? false,
       durationMs: result?.durationMs ?? 0,
