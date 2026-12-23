@@ -344,24 +344,24 @@ damaged is removed only with `--unreadable`
 ([ADR 0060](decisions/0060-remove-an-unreadable-run-on-request.md)). Damaged means a
 `run.unreadable` read whose `error.details.filesystemCode` is null (invalid JSON or schema, a
 journal sequence gap, a format-7 marker whose directory is missing), `EISDIR` or `ENOTDIR`, or a
-missing companion such as `journal.jsonl` beside a present `run.json`, which rm reports as
-`run.unreadable` rather than `run.not_found`. Without the flag rm refuses such a run with
-`run.unreadable` (exit 3); its message names the command, and `error.details` adds `next`, one
-`{why, argv}` entry for `workflow rm ID --state-dir DIR --unreadable` (with `--dry-run` when the
-refused rm was a dry run) behind the invocation's launcher, which the top-level `next` passes
-through. Other commands' `run.unreadable` refusals carry no `details.next`. Any other filesystem
-code (`EACCES`, `EPERM`, `EIO`, `EMFILE` and the rest) is still refused with `run.unreadable`, even
-with the flag, whose message then says it removes only damaged content, and `run.incompatible` is
-never removed this way. With `--unreadable` rm refuses, in this order and changing nothing:
-`run.locked` and `run.orphans` exactly as above, even with `--force`; then `run.active`, even with
-`--force`, while a launch in `<runId>/launch/` may still be in flight by the leftover rule
-(`error.details` is `{status:"starting", waiting:[], launches}`; files there that are not launch
-evidence are ignored). It takes the run lock (recovering a dead owner's), re-reads the record under
-it and refuses with `run.exists` when it has become readable (`error.details` has `status` and
-`createdAt`; rerun rm to judge it), or `run.not_found` when it is gone, judges the launches again
-and deletes in the ordinary order. No worktree cache or ref is removed: the result has
-`unreadable: true` (false for every other removal), `caches`, `refsRemoved` and `keptRefs` empty (so
-`--refs` changes nothing), `paths` and `bytes` measured as usual, and a warning naming
+missing companion such as `journal.jsonl` beside a present `run.json`, which every command reports
+as `run.unreadable` with `filesystemCode` `ENOENT`, not `run.not_found`. Without the flag rm refuses
+such a run with `run.unreadable` (exit 3); its message names the command, and `error.details` adds
+`next`, one `{why, argv}` entry for `workflow rm ID --state-dir DIR --unreadable` (with `--dry-run`
+when the refused rm was a dry run) behind the invocation's launcher, which the top-level `next`
+passes through. Other commands' `run.unreadable` refusals carry no `details.next`. Any other
+filesystem code (`EACCES`, `EPERM`, `EIO`, `EMFILE` and the rest) is still refused with
+`run.unreadable`, even with the flag, whose message then says it removes only damaged content, and
+`run.incompatible` is never removed this way. With `--unreadable` rm refuses, in this order and
+changing nothing: `run.locked` and `run.orphans` exactly as above, even with `--force`; then
+`run.active`, even with `--force`, while a launch in `<runId>/launch/` may still be in flight by the
+leftover rule (`error.details` is `{status:"starting", waiting:[], launches}`; files there that are
+not launch evidence are ignored). It takes the run lock (recovering a dead owner's), re-reads the
+record under it and refuses with `run.exists` when it has become readable (`error.details` has
+`status` and `createdAt`; rerun rm to judge it), or `run.not_found` when it is gone, judges the
+launches again and deletes in the ordinary order. No worktree cache or ref is removed: the result
+has `unreadable: true` (false for every other removal), `caches`, `refsRemoved` and `keptRefs` empty
+(so `--refs` changes nothing), `paths` and `bytes` measured as usual, and a warning naming
 `git worktree list` and `refs/quiet-choir/<runId>/`. A dry run takes no lock and reports `remove` or
 the `run.locked`, `run.orphans` or `run.active` verdict a removal would meet now. A readable run or
 a leftover launch directory is handled exactly as without the flag. `workflow prune` never selects

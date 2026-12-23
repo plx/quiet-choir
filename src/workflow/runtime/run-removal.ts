@@ -25,12 +25,7 @@ import { inspectInterruptedRemoval, type InterruptedRemoval } from './interrupte
 import { isErrno, sweepStrays, withRunGuard } from './lock.js';
 import { legacyRunPath, resolveStateDir, runDirectory } from './paths.js';
 import { OrphanProcessesError } from './process-registry.js';
-import {
-  holdsRun,
-  missingRunError,
-  readRequiredRun,
-  unreadableRunError,
-} from './read-required-run.js';
+import { holdsRun, missingRunError, readRequiredRun } from './read-required-run.js';
 import {
   damagedRecordCode,
   ownershipHold,
@@ -904,28 +899,23 @@ function detailsObject(details: JsonValue): Record<string, JsonValue> {
 
 /**
  * The `run.unreadable` refusal of a record read failure whose record file (`<runId>/run.json` or
- * `<runId>.json`) is present and whose content is damaged, by {@link damagedRecordCode}, or null.
- * A `run.not_found` while the record file is present (a missing companion, such as `run.json`
- * without `journal.jsonl`) counts as damaged and becomes `run.unreadable`. Every other failure,
- * including `run.incompatible`, is null.
+ * `<runId>.json`) is present and whose content is damaged, or null. Damaged is what
+ * {@link damagedRecordCode} accepts, plus `ENOENT`: with the record file present, it means a
+ * missing companion, such as `run.json` without `journal.jsonl`. Every other failure, including
+ * `run.incompatible`, is null.
  */
 async function damagedRecordFailure(
   stateDir: string,
   runId: string,
   error: unknown,
 ): Promise<RunRefusedError | null> {
-  if (!(error instanceof RunRefusedError)) return null;
-  if (error.code === 'run.unreadable') {
-    const code = detailsObject(error.details)['filesystemCode'];
-    return (code === null || typeof code === 'string') &&
-      damagedRecordCode(code) &&
-      (await holdsRun(stateDir, runId))
-      ? error
-      : null;
-  }
-  if (error.code === 'run.not_found' && (await holdsRun(stateDir, runId)))
-    return unreadableRunError({ runId, stateDir }, error.cause ?? error);
-  return null;
+  if (!(error instanceof RunRefusedError) || error.code !== 'run.unreadable') return null;
+  const code = detailsObject(error.details)['filesystemCode'];
+  return (code === null || typeof code === 'string') &&
+    (code === 'ENOENT' || damagedRecordCode(code)) &&
+    (await holdsRun(stateDir, runId))
+    ? error
+    : null;
 }
 
 /** rm's refusal of a damaged record without `--unreadable`: it names the command that removes it. */

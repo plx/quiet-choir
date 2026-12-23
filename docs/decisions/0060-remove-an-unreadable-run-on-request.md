@@ -5,6 +5,12 @@
 - Builds on: [0049](0049-guard-held-run-removal.md) (guard-held `workflow rm`) and
   [0055](0055-remove-leftover-launch-directories.md) (leftover launch directories and their
   in-flight judgement)
+- Amended by #471: every command, not only rm, now reports `run.unreadable` with the filesystem code
+  `ENOENT` when the record file is present but a companion is missing. `readRequiredRun` looks for
+  the record file after a failed read, and reads once more in case the record was being created. rm
+  accepts that code as damaged content while the record file is present. The "what counts as
+  damaged" bullet and the consequence "other commands keep their codes" describe the original
+  design.
 
 ## Context
 

@@ -46,6 +46,12 @@
 - Give package authors one ignore pattern that keeps Prettier off every package's prompt templates,
   `**/*.quiet-choir/prompts/` (#674). A formatter that rewraps a template changes step identity.
   `docs/packages.md` says where the line goes.
+- Report a run whose record has lost a part, such as `run.json` without `journal.jsonl`, as
+  `run.unreadable` from every command (#471; amends ADR 0060). `inspect`, `resume`, `cancel`,
+  `events` and the others answered `run.not_found` and listed the same run as present; only `rm` and
+  `pending --run` told the two apart. The exit code is still 3, `error.details.filesystemCode` is
+  `ENOENT` and the message names the missing file. `workflow prune` skips a run damaged after it was
+  selected as `refused` instead of `gone`.
 - Show the child processes of a run whose lock has a missing or damaged `owner.json` (#416).
   `workflow inspect` listed none, so it could print an `Unlock:` hint for a command that
   `workflow unlock` then refused with `run.orphans`. It now prints their `Process:` lines and gives

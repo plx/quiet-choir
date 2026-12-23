@@ -2244,7 +2244,8 @@ describe('workflow rm --unreadable of a run whose record is damaged', () => {
     const directory = join(stateDir, 'torn');
     await rm(join(directory, 'journal.jsonl'));
     await expect(readRequiredRun({ stateDir, runId: 'torn' })).rejects.toMatchObject({
-      code: 'run.not_found',
+      code: 'run.unreadable',
+      details: { filesystemCode: 'ENOENT' },
     });
     const refusal = refused(await remove('torn'), 'run.unreadable');
     expect(refusal.details).toMatchObject({

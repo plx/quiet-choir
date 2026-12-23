@@ -107,14 +107,32 @@ export function unreadableRunError(options: ReadRunOptions, cause: unknown): Run
   );
 }
 
+/**
+ * Read a run, or report it `absent` with the ENOENT that says so. Only a container without a record
+ * file for the ID lacks the run: a record with a missing part, such as `run.json` without
+ * `journal.jsonl`, is `run.unreadable`, like every other failed read. @internal
+ */
+export async function readHeldRun(
+  options: ReadRunOptions,
+): Promise<{ readonly run: RunRecord } | { readonly absent: unknown }> {
+  for (let look = 0; ; look++)
+    try {
+      return { run: await readRun(options) };
+    } catch (cause) {
+      // A record newer than this build that it cannot parse is already a run.incompatible refusal.
+      if (cause instanceof RunRefusedError) throw cause;
+      if (errorCode(cause) === 'ENOENT') {
+        if (!(await holdsRun(resolveStateDir(options), options.runId))) return { absent: cause };
+        // The record may have been created or migrated after the failed read: read it once more.
+        if (look === 0) continue;
+      }
+      throw unreadableRunError(options, cause);
+    }
+}
+
 /** Typed read boundary for operations that require an existing checkpoint. @internal */
 export async function readRequiredRun(options: ReadRunOptions): Promise<RunRecord> {
-  try {
-    return await readRun(options);
-  } catch (cause) {
-    // A record newer than this build that it cannot parse is already a run.incompatible refusal.
-    if (cause instanceof RunRefusedError) throw cause;
-    if (errorCode(cause) === 'ENOENT') throw await missingRunError(options, cause);
-    throw unreadableRunError(options, cause);
-  }
+  const read = await readHeldRun(options);
+  if ('absent' in read) throw await missingRunError(options, read.absent);
+  return read.run;
 }

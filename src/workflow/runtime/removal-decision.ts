@@ -200,8 +200,9 @@ const damagedContentCodes: ReadonlySet<string> = new Set(['EISDIR', 'ENOTDIR']);
  * ([ADR 0060](../../../docs/decisions/0060-remove-an-unreadable-run-on-request.md)). It is an
  * allowlist: null (a parse or validation failure, a journal sequence gap, a format-7 marker whose
  * directory is missing), `EISDIR` or `ENOTDIR` qualify. Every other code, such as `EACCES`,
- * `EPERM`, `EIO`, `EMFILE` or `ENOENT`, means the record could not be read and may be intact, so it
- * never qualifies. @internal
+ * `EPERM`, `EIO` or `EMFILE`, means the record could not be read and may be intact, so it never
+ * qualifies. `ENOENT` alone names no damage either: rm accepts it only while the record file is
+ * present, when it means a missing companion. @internal
  */
 export function damagedRecordCode(filesystemCode: string | null): boolean {
   return filesystemCode === null || damagedContentCodes.has(filesystemCode);
