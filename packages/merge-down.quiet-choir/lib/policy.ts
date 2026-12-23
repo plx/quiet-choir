@@ -120,6 +120,15 @@ export function linkedIssue(pr: LinkSource, repo: string): LinkedIssue | null {
   return { number, keyword, closes: /^(close|fix|resolve)/.test(keyword), alsoCloses };
 }
 
+/** The issues of `repo` that merging this pull request closes, as its description reads now. */
+export function closedOnMerge(pr: LinkSource, repo: string): readonly number[] {
+  const link = linkedIssue(pr, repo);
+  if (link === null) return [];
+  return [...(link.closes ? [link.number] : []), ...link.alsoCloses].filter(
+    (n) => typeof n === 'number',
+  );
+}
+
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**

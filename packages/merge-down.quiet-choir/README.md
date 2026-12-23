@@ -65,7 +65,10 @@ node bin/run.js workflow execute packages/merge-down.quiet-choir \
 - A PR that closes several issues lands (#736): the first closing reference is the primary issue
   (its disposition, summary and closing keyword work as for a one-issue PR), every other issue of
   this repository is written into `issue.md` for the review, and land confirms each one closed,
-  closing it with the merge note when GitHub did not. The ledger lists them in `alsoClosed`.
+  closing it with the merge note when GitHub did not. The ledger lists them in `alsoClosed`. An
+  issue whose closing reference was dropped from the PR during the run is left as it is. The review
+  gives one disposition for all of them, so `keep-open` blocks such a PR at `review`: drop the
+  closing references of the issues that should stay open and start a new run.
 - A PR in a GitHub-native stack (#747) lands through GitHub's asynchronous merge endpoint, which is
   the only one that merges stacks: when the synchronous `PUT` answers its 403, the land step
   requests a direct merge pinned to the gated head with `mergeMethod`, polls it for up to ten
@@ -279,15 +282,16 @@ whose failed jobs were already re-run: the gate still waits, records the flake a
 from the land guards' rollup: blocked at `land`, no merge), `fork-head` (a PR whose head is in a
 fork: blocked at `prepare` before any git command or push), `land-retry` (the first merge attempt
 passes its guards but its PUT fails; the retry rereads them, finds a new unanswered thread and
-blocks at `land` without a second PUT), `multi-issue` (a PR that closes two issues of its repository
-and one of another: reviewed against both of its own, whose closes land confirms), `ci-ignore`
-(`ci: 'ignore'` on a PR whose checks all failed: no CI wait or rollup read, merged with the note
-that CI was not consulted), and `toolchain` (`fix-round`'s fixtures with a `toolchain` input: the
-reviewer and the fixer get its shell rules and guidance and no npm ones). Every agent call and
-command is answered by its fixtures (`"commands": "fixture"`), no rule may go unused, no command may
-fail except the simulations a case lists in `failures`, and a case's `order` lists steps that must
-start in that order (the retarget before the push). It runs in `npm run check` and in the Package
-rehearsals CI job.
+blocks at `land` without a second PUT), `multi-issue` (a PR that closes three issues of its
+repository and one of another: reviewed against its own three, of which land confirms two and leaves
+the one whose closing reference is gone by the merge), `multi-issue-keep-open` (the review finds one
+of them unfinished: blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose
+checks all failed: no CI wait or rollup read, merged with the note that CI was not consulted), and
+`toolchain` (`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its
+shell rules and guidance and no npm ones). Every agent call and command is answered by its fixtures
+(`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case
+lists in `failures`, and a case's `order` lists steps that must start in that order (the retarget
+before the push). It runs in `npm run check` and in the Package rehearsals CI job.
 
 ## Measurements
 

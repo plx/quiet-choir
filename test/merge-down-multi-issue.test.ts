@@ -15,11 +15,14 @@ const load = async <T>(name: string): Promise<T> => {
   const url = new URL(`../packages/merge-down.quiet-choir/${name}.ts`, import.meta.url);
   return (await import(url.href)) as T;
 };
-const { linkedIssue } = await load<{
-  linkedIssue: (
-    pr: { body: string; headRefName: string; closingIssues: [] },
-    repo: string,
-  ) => unknown;
+interface Link {
+  body: string;
+  headRefName: string;
+  closingIssues: { number: number; repository: string }[];
+}
+const { closedOnMerge, linkedIssue } = await load<{
+  closedOnMerge: (pr: Link, repo: string) => readonly number[];
+  linkedIssue: (pr: Link, repo: string) => unknown;
 }>('lib/policy');
 const { prompts } = await load<{
   prompts: Record<string, (params: Record<string, unknown>) => { text: string }>;
@@ -69,6 +72,21 @@ describe('several closed issues', () => {
     expect(link).toMatchObject({ number: 20, closes: true, alsoCloses: [10, 11, 'other/repo#3'] });
   });
 
+  it('counts only what a merge closes in this repository', () => {
+    const link = (body: string, ...numbers: number[]): Link => ({
+      body,
+      headRefName: 'feature/20-audit',
+      closingIssues: numbers.map((number) => ({ number, repository: 'acme/widgets' })),
+    });
+    expect(closedOnMerge(link('Closes #11 and closes other/repo#3.', 20), 'acme/widgets')).toEqual([
+      20, 11,
+    ]);
+    // A reference or a branch name links the primary issue without closing it.
+    expect(closedOnMerge(link('Refs #20. Closes #11.'), 'acme/widgets')).toEqual([11]);
+    expect(closedOnMerge(link('Refs #20.'), 'acme/widgets')).toEqual([]);
+    expect(closedOnMerge(link('Nothing linked.'), 'acme/widgets')).toEqual([]);
+  });
+
   it('names the other issues in the Situation and asks for a review against all of them', () => {
     const text = review([
       { number: 10, title: 'Raw providing' },
@@ -79,8 +97,15 @@ describe('several closed issues', () => {
     );
   });
 
+  it('asks one disposition for all of them, since the merge closes each', () => {
+    expect(review([{ number: 10, title: 'Raw providing' }])).toContain(
+      'say\n   keep-open when any of them is left unfinished, and name it in what remains.\n4. escalate:',
+    );
+  });
+
   it('reads as before for a one-issue PR', () => {
     expect(review([])).toContain('which implements issue #20\n"Audit". The PR is checked');
+    expect(review([])).toContain('none when there is no linked\n   issue.\n4. escalate:');
   });
 });
 

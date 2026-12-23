@@ -33,6 +33,7 @@ import {
   checkItem,
   ciItem,
   closedNote,
+  closedOnMerge,
   deferrable,
   deferredDetail,
   ensureClosesBody,
@@ -888,6 +889,13 @@ export default defineWorkflow({
     const closesIssue = kind === 'change' && ISSUE !== null && disposition === 'close';
     // A PR body that says "Closes #N" would close an issue the review decided to keep open.
     const keepsIssueOpen = kind === 'change' && ISSUE !== null && disposition === 'keep-open';
+    // The disposition says that something is unfinished, not in which of several issues (#736), and
+    // the merge would still close the others.
+    if (keepsIssueOpen && ALSO.length)
+      return blocked(
+        'review',
+        `the review found unfinished work, and this PR closes several issues (${[ISSUE, ...ALSO].map((i) => `#${String(i.number)}`).join(', ')}); drop the closing references of those that should stay open and start a new run, or land it by hand`,
+      );
     let replies = firstRound.replies;
     const rerunHeads = new Set<string>();
     let head = SYNC.origHead ?? PR.headRefOid;
@@ -1317,12 +1325,23 @@ export default defineWorkflow({
       Object.assign(record.issue, { state, closedManually });
     }
     // The other issues it closes (#736): GitHub closes them on merge; close any it did not.
-    if (kind === 'change' && ALSO.length)
+    if (kind === 'change' && ALSO.length) {
+      // Someone may have dropped a closing reference since Prepare read the PR.
+      const merged = await gh.pr.view('land/also-refs', { number: A.pr }, write);
+      const closing = new Set(closedOnMerge(merged, info.nameWithOwner));
+      const [still, dropped] = [true, false].map((kept) =>
+        ALSO.map((other) => other.number).filter((n) => closing.has(n) === kept),
+      ) as [number[], number[]];
+      if (dropped.length)
+        record.notes.push(
+          `the PR no longer closed ${dropped.map((n) => `#${String(n)}`).join(', ')} when it merged; left as is`,
+        );
       record.alsoClosed = await confirmClosed(ctx, gh, {
         repo: info.nameWithOwner,
-        issues: ALSO.map((other) => other.number),
+        issues: still,
         comment: closedNote(A.pr, mergeCommit),
       });
+    }
     // GitHub deletes the merged head branch and retargets children shortly after the merge.
     if (prepared.children.length) {
       await ctx.sleep('land/retarget', 10_000);

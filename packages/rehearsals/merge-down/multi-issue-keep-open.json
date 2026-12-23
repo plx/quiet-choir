@@ -1,0 +1,14 @@
+{
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7
+  },
+  "expect": {
+    "status": "blocked",
+    "blocked": {
+      "stage": "review",
+      "reason": "the review found unfinished work, and this PR closes several issues (#41, #43, #44); drop the closing references of those that should stay open and start a new run, or land it by hand"
+    }
+  }
+}
