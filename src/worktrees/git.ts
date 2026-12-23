@@ -92,6 +92,13 @@ export function alternateEntry(path: string, separator: string = delimiter): str
   return `${quoted}"`;
 }
 
+/** The Git subcommand of `args`: the first word after any leading `-c name=value` settings. */
+function subcommand(args: readonly string[]): string {
+  let index = 0;
+  while (args[index] === '-c') index += 2;
+  return args[index] ?? 'command';
+}
+
 /** Command protocol for local Git operations; the caller owns sequencing and checkpoint policy. @internal */
 export class WorktreeGit {
   /** Fixed environment applied last, so neither the caller's nor the per-call environment overrides it. */
@@ -204,7 +211,7 @@ export class WorktreeGit {
       !(options.codes ?? [0]).includes(result.code)
     )
       throw new ExecError(
-        `Git ${args[0] ?? 'command'} failed: ${result.stderr ? result.stderr.slice(-1024) : (result.signal ?? String(result.code))}`,
+        `Git ${subcommand(args)} failed: ${result.stderr ? result.stderr.slice(-1024) : (result.signal ?? String(result.code))}`,
         'process',
         result,
       );

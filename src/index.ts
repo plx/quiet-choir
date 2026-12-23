@@ -376,7 +376,9 @@ export type {
   WorktreePolicy,
   MergeOptions,
   MergeCommitOptions,
+  MergeRefusal,
   MergeResult,
+  MergeStepError,
 } from './workflow/runtime/worktree-model.js';
 
 export type { HarnessIsolation, AgentWorktree } from './workflow/runtime/agent-isolation.js';

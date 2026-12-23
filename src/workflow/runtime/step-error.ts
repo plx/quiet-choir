@@ -6,6 +6,7 @@ import { DecisionError } from './decision-error.js';
 import { CancelledError } from './fan-out.js';
 import { HarnessError } from './harness-error.js';
 import { outputLimitCode } from '../../processes/output-limit.js';
+import { mergeRefusalSchema, mergeResultSchema } from './worktree-schema.js';
 import type { ExecStepError } from './exec-model.js';
 import { FileEffectError } from './file-error.js';
 import type { FileFailureReason, FileStepError } from './file-model.js';
@@ -93,8 +94,9 @@ export const retryOnSchema = z.enum([...errorKindSchema.options, 'transient']);
 
 /**
  * Checkpoint representation of a terminal failure. The optional process fields are filled only for
- * a settled command ({@link execStepError}) and the file fields only for a settled file effect
- * ({@link fileStepError}); the schema stays non-strict. @internal
+ * a settled command ({@link execStepError}), the file fields only for a settled file effect
+ * ({@link fileStepError}) and the refusal fields only for a settled merge (`mergeRefusalFields`).
+ * Files and merges share `reason`; the schema stays non-strict. @internal
  */
 export const stepErrorSchema = z.object({
   message: z.string(),
@@ -111,14 +113,19 @@ export const stepErrorSchema = z.object({
   durationMs: z.number().nonnegative().optional(),
   started: z.boolean().optional(),
   parsed: z.json().optional(),
-  // Revision 24 (#755).
-  reason: fileFailureReasonSchema.optional(),
+  // Revision 24 (#755); revision 25 added the reasons of a merge to `reason`.
+  reason: z.enum([...fileFailureReasonSchema.options, ...mergeRefusalSchema.options]).optional(),
   path: z.string().optional(),
   foundSha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/u)
     .nullable()
     .optional(),
+  // Revision 25 (#796).
+  conflicts: mergeResultSchema.shape.conflicts.optional(),
+  target: z.string().optional(),
+  expected: z.string().nullable().optional(),
+  actual: z.string().nullable().optional(),
 });
 
 /** Classify structured metadata, never guessed substrings of user-controlled error messages. @internal */

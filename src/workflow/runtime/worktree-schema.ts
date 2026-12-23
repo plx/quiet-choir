@@ -1,4 +1,5 @@
 import type {
+  MergeRefusal,
   MergeResult,
   WorktreeChange,
   WorktreeCreateOptions,
@@ -183,6 +184,20 @@ export const mergeResultSchema = z.object({
   merged: z.array(oid),
   conflicts: z.array(z.object({ commit: oid, files: z.array(text) })),
 });
+
+/** Validation for a saved {@link MergeRefusal}. @internal */
+export const mergeRefusalSchema = z.enum([
+  'conflict',
+  'dirty-target',
+  'target-moved',
+  'branch-changed',
+  'branch-occupied',
+  'invalid-target',
+  'target-exists',
+  'no-base',
+  'input-unavailable',
+  'publish-refused',
+] satisfies readonly MergeRefusal[]);
 
 /** @internal */
 export const mergePreparationSchema = z.object({

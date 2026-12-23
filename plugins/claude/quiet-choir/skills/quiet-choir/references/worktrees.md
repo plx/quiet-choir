@@ -143,7 +143,7 @@ handles are resolved to saved snapshots under their locks before integration sta
 | `target: 'checkout'`   | Explicitly fast-forward the source checkout; refuse dirty state or a changed target     |
 | `commit: { message }`  | Message of the final commit; intermediate commits keep generated messages               |
 | `commit.author`        | `'quiet-choir'` (default), `'git-config'` or `{ name, email }` for every created commit |
-| `onError: 'return'`    | Save a merge failure and return `Settled<MergeResult>`; resume replays it without Git   |
+| `onError: 'return'`    | Save a merge failure and return it as `Settled`; resume replays it without Git          |
 
 `onError: 'return'` makes a failed merge a durable branch decision: an `onConflict: 'fail'`
 conflict, a dirty checkout target or a target that moved is saved as a settled failure and returned
@@ -152,6 +152,30 @@ failures (including a rehearsal Git refusal) and checkpoint failures still rejec
 options reject before the step is recorded. `'return'` changes the merge's identity; omitting it or
 passing `'throw'` does not. The default `onConflict: 'report'` already returns conflicts as data, so
 with `'return'` it yields `{ ok: true, value }` holding the same conflicts.
+
+The settled `error` is a `MergeStepError`. Beside `message`, `kind` and `attempts` it says why the
+merge was refused, so branch on `error.reason`, never on the message:
+
+| `reason`            | The merge was refused because                                              |
+| ------------------- | -------------------------------------------------------------------------- |
+| `conflict`          | an input conflicted under `onConflict: 'fail'`                             |
+| `dirty-target`      | the checkout has uncommitted or untracked changes                          |
+| `target-moved`      | the target no longer holds the commit the merge expected                   |
+| `branch-changed`    | another branch was checked out after the merge was prepared                |
+| `branch-occupied`   | the target branch is checked out in a worktree                             |
+| `invalid-target`    | the target is not a valid branch name, or it is a symbolic ref             |
+| `target-exists`     | the run-owned target ref exists, but the run did not record it             |
+| `no-base`           | `HEAD` has no commit to start from                                         |
+| `input-unavailable` | an input commit is not in the repository                                   |
+| `publish-refused`   | Git refused to move the target, as when it would overwrite an ignored file |
+
+`conflicts` lists every input that conflicts, in the form of `MergeResult.conflicts`; the message
+names only the first. `target` is the refused target: `HEAD` for the checkout, otherwise the full
+ref name. For `target-moved`, `expected` and `actual` are commits, and null means that the ref does
+not exist. For `branch-changed` they are full branch refs, and null means a detached `HEAD`. A
+failure that is not one of these refusals has no `reason`, such as a Git command that could not
+start, and neither has one saved by a build without these fields. A dry run settles a refused
+preview with the same fields.
 
 The result is `{ commit, merged, conflicts: [{ commit, files }] }`. `commit` always names the last
 clean integrated tree, never a tree containing conflict markers. Conflict path lists can be empty

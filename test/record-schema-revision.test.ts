@@ -115,6 +115,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '23': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 24 (#755, #515) changed only nested shapes of failures and events, so it repeats 23.
   '24': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 25 (#796) changed only the nested settled failure shape, so it repeats 24.
+  '25': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -227,6 +229,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.6.7',
     run: 'cb9b56071b92a2a5e6cb3fbba4becb89c93ccf29582b6a06ffc56fe7e0a433e7',
     steps: 'b416e0721efb7d55d9a2385fb77a557809c6f26e9e5c8f3979569a99e74bb273',
+  },
+  '25': {
+    zod: '4.6.7',
+    run: '0',
+    steps: '0',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -1895,7 +1902,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(24);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(25);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -3776,6 +3783,38 @@ describe('records with settled merges before their reasons (#796)', () => {
     await writeFile(paths(runId).snapshot, fixture);
     await writeFile(paths(runId).journal, '');
   }
+  // The commits of the generating run's temporary repository, which no test has.
+  const base = '2ef65d328256da90291754131041584abc8229dd';
+  const input = (commit: string) => ({ base, commit, ref: null, files: [] });
+  const one = input('12609147e9aa4dafefc2f39de989698d60bd920a');
+  const two = input('f615e61842de8fd64086b282c0caeda2e6178245');
+  let results: Record<string, unknown> = {};
+  // The generating run's definition, which now keeps its results instead of failing.
+  const settledMerges = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.null(),
+    async run(ctx) {
+      results = {
+        merged: await ctx.merge('merged', [one]),
+        conflict: await ctx.merge('conflict', [one, two], {
+          onConflict: 'fail',
+          onError: 'return',
+        }),
+        dirty: await ctx.merge('dirty', [one], { target: 'checkout', onError: 'return' }),
+        occupied: await ctx.merge('occupied', [one], {
+          target: { branch: 'main' },
+          onError: 'return',
+        }),
+        invalid: await ctx.merge('invalid', [one], {
+          target: { branch: 'bad..name' },
+          onError: 'return',
+        }),
+      };
+      return null;
+    },
+  });
 
   it('read exactly as on main', async () => {
     await install();
@@ -3783,6 +3822,41 @@ describe('records with settled merges before their reasons (#796)', () => {
     expect(record.schemaRevision).toBe(22);
     expect(recordSchemaDrift(record)).toBeUndefined();
     expect(digest(record)).toBe(settledMergesReadDigest);
+  });
+
+  it('replay every merge as saved, without Git', async () => {
+    await install();
+    const original = await readRun({ stateDir, runId });
+    const run = vi.fn<ProcessRunner['run']>(() => {
+      throw new Error('replay must not run Git');
+    });
+    await runWorkflow(settledMerges, {
+      ...options,
+      stateDir,
+      runId,
+      resume: true,
+      // The generating run's body ended with a throw, so its text differs.
+      acceptCodeChange: true,
+      processRunner: { run },
+    });
+    expect(run).not.toHaveBeenCalled();
+    const settled = (id: string) => ({ ok: false, error: original.steps[id]?.settledError });
+    expect(results).toEqual({
+      merged: original.steps['merged']?.output,
+      conflict: settled('conflict'),
+      dirty: settled('dirty'),
+      occupied: settled('occupied'),
+      invalid: settled('invalid'),
+    });
+    for (const id of ['conflict', 'dirty', 'occupied', 'invalid'])
+      expect(Object.keys(original.steps[id]?.settledError ?? {}).sort()).toEqual([
+        'attempts',
+        'kind',
+        'message',
+      ]);
+    const saved = await readRun({ stateDir, runId });
+    expect(saved.steps).toEqual(original.steps);
+    expect(saved.schemaRevision).toBe(SUPPORTED_SCHEMA_REVISION);
   });
 });
 

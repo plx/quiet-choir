@@ -1412,9 +1412,11 @@ export function withProjectInstructions(
  * Revision 24 changed only nested shapes: the optional `reason`, `path` and `foundSha256` of a
  * settled file failure (#755), whose schema `steps`, `maps` and `children` share, and the optional
  * `errorKind` of a `run.failed` entry in `events` (#515).
+ * Revision 25 changed only nested shapes: the optional `reason`, `conflicts`, `target`, `expected`
+ * and `actual` of a settled merge failure (#796), whose schema `steps`, `maps` and `children` share.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 24;
+export const SUPPORTED_SCHEMA_REVISION = 25;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

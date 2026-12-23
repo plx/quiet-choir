@@ -62,8 +62,10 @@ import {
   checkPublication,
   commitTree,
   computeIntegration,
+  noMergeBase,
   preparedResult,
   resolveCommit,
+  unavailableMergeInput,
   type IntegrationRuntime,
   type TargetCheckRuntime,
 } from './worktree-merge.js';
@@ -945,15 +947,14 @@ export class WorktreeRehearsal {
     const head =
       (moved === null ? null : await this.tip(repo, moved, invocation)) ??
       (await this.headTip(repo, invocation));
-    if (head === null)
-      throw new Error('Merge requires a committed HEAD or existing target branch.');
+    if (head === null) throw noMergeBase();
     for (const change of changes)
       if (
         (await this.revision(repo, change.base, invocation)) !== change.base ||
         (change.commit !== null &&
           (await this.revision(repo, change.commit, invocation)) !== change.commit)
       )
-        throw new Error('Merge input commit is unavailable in this repository.');
+        throw unavailableMergeInput();
     if (changes.every((change) => change.commit === null)) {
       // The real no-op merge still creates a missing target branch at its base.
       if (moved !== null) this.tips.set(moved, head);

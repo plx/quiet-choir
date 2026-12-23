@@ -210,6 +210,13 @@
   After a resume, the rules for steps replayed from a checkpoint are listed too.
   `workflow answer --resume` now prints the warnings of a completed run on stderr, as `execute` and
   `resume` do; before, only its JSON result had them.
+- Say why a settled `ctx.merge` was refused (#796; amends ADR 0007). With `onError: 'return'` its
+  error is now a `MergeStepError` with an optional `reason`, such as `conflict`, `dirty-target`,
+  `target-moved` or `branch-occupied`, the `target`, and the `expected` and `actual` commits of a
+  target that moved. An `onConflict: 'fail'` refusal lists every conflicting input in `conflicts`;
+  before, the merge stopped at the first one and kept its paths only in the message. Messages and
+  kinds are unchanged, except that a refused fast-forward reads `Git merge failed`, not
+  `Git -c failed`. Run records are now schema revision 23; older records replay without the fields.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

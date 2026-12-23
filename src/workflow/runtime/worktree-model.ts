@@ -1,4 +1,4 @@
-import type { ErrorMode, StepContext } from './model.js';
+import type { ErrorMode, StepContext, StepError } from './model.js';
 
 /** A ref resolved once, or an explicitly pinned commit. */
 export type WorktreeBase =
@@ -142,9 +142,10 @@ export interface MergeOptions {
    */
   readonly commit?: MergeCommitOptions;
   /**
-   * Throw failures by default, or save the final failure and return it as `Settled`, such as an
-   * `onConflict: 'fail'` conflict, a dirty checkout target or a target that moved. Cancellation,
-   * configuration and checkpoint failures still reject. `'return'` changes the step identity.
+   * Throw failures by default, or save the final failure and return it as `Settled` with a
+   * {@link MergeStepError}, such as an `onConflict: 'fail'` conflict, a dirty checkout target or a
+   * target that moved. Cancellation, configuration and checkpoint failures still reject.
+   * `'return'` changes the step identity.
    */
   readonly onError?: ErrorMode | undefined;
 }
@@ -162,4 +163,51 @@ export interface MergeResult {
     /** Conflicted paths reported by Git, never inferred from marker text. */
     readonly files: readonly string[];
   }[];
+}
+
+/**
+ * Why a merge was refused:
+ *
+ * - `conflict`: an input conflicted under `onConflict: 'fail'`.
+ * - `dirty-target`: the checkout target has uncommitted or untracked changes.
+ * - `target-moved`: the target no longer holds the commit that the merge expected.
+ * - `branch-changed`: another branch was checked out after the merge was prepared.
+ * - `branch-occupied`: the target branch is checked out in a worktree.
+ * - `invalid-target`: the target is not a valid branch name, or it is a symbolic ref.
+ * - `target-exists`: the run-owned target ref exists, but this run did not record it.
+ * - `no-base`: there is no commit to start from, because `HEAD` has none.
+ * - `input-unavailable`: an input commit is not in the repository.
+ * - `publish-refused`: Git refused to move the target, for example because the fast-forward would
+ *   overwrite an ignored file.
+ */
+export type MergeRefusal =
+  | 'conflict'
+  | 'dirty-target'
+  | 'target-moved'
+  | 'branch-changed'
+  | 'branch-occupied'
+  | 'invalid-target'
+  | 'target-exists'
+  | 'no-base'
+  | 'input-unavailable'
+  | 'publish-refused';
+
+/**
+ * Saved failure of a settled merge. The added fields are absent when the failure is not a refusal
+ * (for example a Git command that could not start), or was saved before these fields existed.
+ */
+export interface MergeStepError extends StepError {
+  /** Why the merge was refused. */
+  readonly reason?: MergeRefusal;
+  /** `conflict` only: every input that conflicts, in input order, as in {@link MergeResult}. */
+  readonly conflicts?: MergeResult['conflicts'];
+  /** The refused target: `HEAD` for the checkout, otherwise the full ref name. */
+  readonly target?: string;
+  /**
+   * `target-moved`: the commit the target had to hold, or null for a ref that must not exist.
+   * `branch-changed`: the full ref of the branch that was checked out, or null for a detached HEAD.
+   */
+  readonly expected?: string | null;
+  /** What was found instead of `expected`, in the same form. */
+  readonly actual?: string | null;
 }

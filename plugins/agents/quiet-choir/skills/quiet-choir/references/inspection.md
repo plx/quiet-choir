@@ -241,9 +241,10 @@ success and on records from older builds. The CLI appends the hint only to this 
 imports trusted source but does not call its body. Unlike inspection alone, it can identify changed
 source files and schemas.
 
-A `settled-failed` step is terminal: `settledError` saves `message`, `kind`, and total `attempts`.
-Failed `attemptHistory` entries retain `errorKind`, and failure documents and summaries now surface
-it (see below). Since schema revision 22 they also retain `failureOrigin` (`configuration`,
+A `settled-failed` step is terminal: `settledError` saves `message`, `kind`, and total `attempts`. A
+settled command adds its exit code and output tails, and a settled merge the `reason` it was
+refused. Failed `attemptHistory` entries retain `errorKind`, and failure documents and summaries now
+surface it (see below). Since schema revision 22 they also retain `failureOrigin` (`configuration`,
 `command-exit`, `command-no-json`, `command-schema` or `other`), shown only in the full record; just
 `workflow fixtures` reads it, so branch on `errorKind` instead. A run may complete with settled
 failures. `step.settled` follows a committed outcome; `replay.divergence` can include `healedStepId`

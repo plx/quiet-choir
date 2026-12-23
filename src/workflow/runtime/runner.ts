@@ -209,6 +209,7 @@ import { bindContext, type DecideCall } from './context.js';
 import { bindAgent, bindRole, roleOf, type BindHooks } from './bound-agent.js';
 import { rosterReader } from './roster.js';
 import { execStepError, fileStepError, stepError, errorKind, rootCauseKind } from './step-error.js';
+import { mergeRefusalFields } from './merge-refusal.js';
 import { stepEventError } from './step-event-error.js';
 import {
   ConfigurationError,
@@ -2509,14 +2510,16 @@ export async function runWorkflow<
               if (classification.markFatal) origins.markFatal(error);
               if (classification.settle) {
                 step.status = 'settled-failed';
-                // A settled command also keeps its process fields and parsed JSON, and a settled
-                // file effect its reason.
+                // A settled command also keeps its process fields and parsed JSON, a settled file
+                // effect its reason, and a settled merge why it was refused.
                 step.settledError =
                   kind === 'exec'
                     ? execStepError(error, step.attempts, around.ran)
                     : kind === 'read-file' || kind === 'write-file'
                       ? fileStepError(error, step.attempts)
-                      : outcome;
+                      : kind === 'merge'
+                        ? { ...outcome, ...mergeRefusalFields(error) }
+                        : outcome;
                 settle(step);
                 if (!(await trySave())) throw error;
                 emit('step.settled', id, step, errorDetail(step));

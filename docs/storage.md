@@ -584,7 +584,13 @@ file failure (`settledError`) gains the optional `reason`, `path` and `foundSha2
 effect gains `errorKind`, the root cause's kind at that time (#515;
 [observability](observability.md)). Nothing backfills them. Revision-23 records read, replay, resume
 and fork unchanged without them, and a revision-23 build refuses to resume, fork or rewrite a
-revision-24 record.
+revision-24 record. Revision 25 is nested-only: a settled failure gains the optional `conflicts`,
+`target`, `expected` and `actual` that a refused `ctx.merge` saves, and `reason` accepts the reasons
+of a merge (#796,
+[ADR 0007](decisions/0007-durable-failure-outcomes.md#amendment-reasons-for-settled-merges-796)).
+The schema is shared by `steps[].settledError`, settled map items and settled child frames, but only
+a merge step fills these fields. Revision-24 records read, replay and resume unchanged, and nothing
+backfills the fields. A revision-24 build refuses to resume, fork or rewrite a revision-25 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record
