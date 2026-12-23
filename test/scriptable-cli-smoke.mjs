@@ -15,6 +15,7 @@ import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { cappedHang } from './setup/hang.ts';
 
 const project = dirname(dirname(fileURLToPath(import.meta.url)));
 const root = mkdtempSync(join(tmpdir(), 'choir-json-cli-'));
@@ -75,7 +76,7 @@ export default defineWorkflow({ name:'json', version:'1',
   async run(ctx, input) {
     console.log('body stdout');
     if (input.mode === 'sleep') await ctx.sleep('wait', 60_000);
-    else if (input.mode === 'stuck') await ctx.step('wait', { input:null, schema:z.null(), run:()=>{ process.stderr.write('stuck started\\n'); return new Promise<null>(()=>{ setInterval(()=>{},1000); }); } });
+    else if (input.mode === 'stuck') await ctx.step('wait', { input:null, schema:z.null(), run:()=>{ process.stderr.write('stuck started\\n'); return new Promise<null>(()=>{ ${cappedHang} }); } });
     return ctx.step('result', { input:input.value, schema:z.number(), run:()=>{
       if (input.mode === 'fail') throw new Error('original failure');
       if (input.mode === 'storage') rmSync(${JSON.stringify(state)}, { recursive:true });

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { cappedHang } from './setup/hang.ts';
 
 // Failure documents must reach a piped consumer whole. Before the fix, the CLI exited before
 // stdout drained, so a document larger than the pipe buffer (64 KiB on macOS) was cut off.
@@ -80,8 +81,8 @@ import { defineWorkflow, z } from ${JSON.stringify(join(project, 'dist/index.js'
 export default defineWorkflow({name:'json-forced',version:'1',input:z.object({}),output:z.null(),async run(ctx){
   await ctx.step('big',{input:null,schema:z.string(),run:()=>'x'.repeat(1_300_000)});
   // Ignores the abort signal, so the first signal cannot finish draining and the second forces exit.
-  // The interval keeps the event loop alive; a bare never-settling promise would let the process exit.
-  await ctx.step('hang',{input:null,schema:z.null(),run:()=>{writeFileSync(${JSON.stringify(marker)},'started');return new Promise<null>(()=>{setInterval(()=>{},1000);});}});
+  // The timer keeps the event loop alive; a bare never-settling promise would let the process exit.
+  await ctx.step('hang',{input:null,schema:z.null(),run:()=>{writeFileSync(${JSON.stringify(marker)},'started');return new Promise<null>(()=>{${cappedHang}});}});
   return null;
 }});`;
 

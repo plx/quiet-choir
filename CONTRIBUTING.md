@@ -320,10 +320,12 @@ comment, not the old number. Subprocess, `tsImport`, typecheck and Git suites us
 value because compiles and process startup, not fsync, dominate them.
 
 A child process that hangs on purpose, such as a fake harness CLI that waits to be stopped, runs
-`cappedHang` from `test/setup/hang.ts` and exits by itself after ten minutes. quiet-choir starts
-commands and harness CLIs in process groups of their own, so they survive a test worker or a CLI
-smoke that is killed before its cleanup runs (#692). The workers themselves need no reaper: when the
-main Vitest process dies, Vitest 5's watchdog kills them.
+`cappedHang` from `test/setup/hang.ts` and exits by itself after ten minutes. One that polls for
+something only the test provides, such as a gate file, runs `lifetimeCap`, and a shell command that
+leads a process group starts with `groupCap`. quiet-choir starts commands, harness CLIs and the
+runners of `workflow start` in process groups of their own, so they survive a test worker or a CLI
+smoke that is killed before its cleanup runs (#692). Code that waits inside a Vitest worker needs no
+cap: when the main Vitest process dies, Vitest 5's watchdog kills the workers.
 
 ## Per-test state directories
 

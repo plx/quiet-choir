@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { lifetimeCap } from './setup/hang.ts';
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const directory = mkdtempSync(join(tmpdir(), 'choir-agent-limits-cli-'));
 const bin = join(directory, 'bin');
@@ -34,6 +35,7 @@ try {
 import fs from 'node:fs';import path from 'node:path';
 const provider=path.basename(process.argv[1]);
 if(process.argv.includes('--version')){console.log(provider==='claude'?'2.1.283':'0.157.1');process.exit(0);}
+${lifetimeCap}
 let prompt='';process.stdin.on('data',data=>prompt+=data);process.stdin.on('end',()=>{
  const log=kind=>fs.appendFileSync('agents.jsonl',JSON.stringify({kind,provider,pid:process.pid})+'\\n');
  log('start');

@@ -17,6 +17,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readRun } from '../dist/index.js';
 import { formatArgv } from '../dist/workflow/runtime/commands.js';
+import { lifetimeCap } from './setup/hang.ts';
 
 // Tick recovers runs whose owner process died, and stops after three recoveries without progress.
 const repository = fileURLToPath(new URL('..', import.meta.url));
@@ -184,6 +185,7 @@ import { appendFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 const root = ${JSON.stringify(root)};
+${lifetimeCap}
 export default defineWorkflow({ name: 'held', version: '1',
   input: z.object({ name: z.string(), nap: z.number() }), output: z.string(),
   async run(ctx, input) {
