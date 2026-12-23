@@ -1,0 +1,26 @@
+{
+  "input": {
+    "ticketInput": {
+      "epic": 7,
+      "repo": "acme/widgets",
+      "followupEpic": 50
+    }
+  },
+  "expect": {
+    "status": "stopped",
+    "runs": [
+      {
+        "run": 1,
+        "ticket": null,
+        "status": "stalled"
+      }
+    ],
+    "stoppedBy": "stalled",
+    "remaining": {
+      "total": 3,
+      "open": 2,
+      "ready": 0
+    },
+    "headline": "Epic #7: 1 run(s), 0 landed, 0 closed without a PR; stopped at the survey (stalled): Nothing in #7 is ready: #9 waiting on #10; #10 held."
+  }
+}

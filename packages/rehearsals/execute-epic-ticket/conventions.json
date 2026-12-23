@@ -1,0 +1,27 @@
+{
+  "input": {
+    "epic": 7,
+    "repo": "acme/widgets",
+    "until": "survey",
+    "branchPrefix": "plx/issue-",
+    "holdLabels": ["discussion-needed"]
+  },
+  "expect": {
+    "status": "stopped",
+    "ticket": {
+      "number": 10,
+      "title": "Widget theme",
+      "status": "in-flight"
+    },
+    "candidates": [10],
+    "remaining": {
+      "total": 3,
+      "open": 3,
+      "ready": 0,
+      "inFlight": 1,
+      "waiting": 0,
+      "held": 2
+    },
+    "blocked": null
+  }
+}

@@ -7,8 +7,11 @@
 // fixture rule unused, fail no command except the `{ step, error }` simulations a case lists in
 // `failures` (each of which must happen), and start the steps a case lists in `order` in that
 // order (by their first command). A case with `child: { label, workflow }` must also end with that
-// inline child frame completed, and the run summary `workflow inspect` prints must show it. Run
-// after `npm run build`; the CLI runs from dist.
+// inline child frame completed, and the run summary `workflow inspect` prints must show it. A case
+// with `agents: [{ step, includes, excludes }]` must send those agent calls a prompt and launch
+// arguments that hold every `includes` text and no `excludes` text, and a case with `logs` must log
+// each of those lines. A case that differs from another one only in its input names that case in
+// `fixtures` instead of copying its fixture file. Run after `npm run build`; the CLI runs from dist.
 //
 //   node scripts/rehearse-packages.mjs [case | package/case ...]
 import { execFile } from 'node:child_process';
@@ -29,7 +32,8 @@ const concurrency = Math.min(4, availableParallelism());
 
 /**
  * The packages and what their `package` section must say: name, entry, workflow names, roster
- * entries (`Name:harness:model`, sorted) and the names in the package's own prompt set.
+ * entries (`Name:harness:model`, sorted) and the names in the package's own prompt set. `input` puts
+ * a case's temporary state root into its input, at the top level by default.
  */
 const PACKAGES = [
   {
@@ -85,7 +89,19 @@ const PACKAGES = [
       'WriteSlices',
     ],
   },
+  {
+    dir: 'epic-burndown.quiet-choir',
+    cases: 'epic-burndown',
+    name: 'epic-burndown',
+    entry: 'epic-burndown',
+    workflows: ['epic-burndown'],
+    roster: [],
+    prompts: [],
+    // Its state root belongs to the execute-epic-ticket input it passes on.
+    input: (input, root) => ({ ...input, ticketInput: { ...input.ticketInput, root } }),
+  },
 ].map((p) => ({
+  input: (input, root) => ({ ...input, root }),
   ...p,
   root: join(repository, 'packages', p.dir),
   caseDir: join(repository, 'packages', 'rehearsals', p.cases),
@@ -158,8 +174,11 @@ async function checkSources(pkg) {
   // function; codex review is a command effect, not ctx.codex.
   for (const file of await sources(pkg.root)) {
     const text = await readFile(file, 'utf8');
+    // roster.ts may bind the roster's own roles for a run's toolchain (#735); calls still go
+    // through those roles.
+    const binder = (line) => file.endsWith('/roster.ts') && /\bctx\.claude\.bind\(/.test(line);
     for (const [index, line] of text.split('\n').entries())
-      if (/\bctx\.(claude|codex)\b|\bctx\.agent\(/.test(line))
+      if (/\bctx\.(claude|codex)\b|\bctx\.agent\(/.test(line) && !binder(line))
         fail(
           `${relative(repository, file)}:${String(index + 1)}: raw harness call; use ctx.roster`,
         );
@@ -218,19 +237,22 @@ async function rehearse(pkg, name) {
     expect,
     order = [],
     failures = [],
+    agents = [],
+    logs = [],
+    fixtures = name,
     child,
   } = JSON.parse(await readFile(join(pkg.caseDir, `${name}.json`), 'utf8'));
   const root = await mkdtemp(join(tmpdir(), `${pkg.cases}-${name}-`));
   try {
     const inputFile = join(root, 'input.json');
-    await writeFile(inputFile, JSON.stringify({ ...input, root }));
+    await writeFile(inputFile, JSON.stringify(pkg.input(input, root)));
     const report = await quietChoir([
       'workflow',
       'execute',
       pkg.root,
       '--dry-run',
       '--harness',
-      `fixture:${join(pkg.caseDir, `${name}.fixtures.json`)}`,
+      `fixture:${join(pkg.caseDir, `${fixtures}.fixtures.json`)}`,
       '--input',
       `@${inputFile}`,
       '--json',
@@ -252,6 +274,22 @@ async function rehearse(pkg, name) {
     for (const call of report.calls ?? [])
       if (call.outputSource !== 'fixture')
         fail(`${where}: agent call ${call.stepId} was ${call.outputSource}`);
+    for (const { step, includes = [], excludes = [] } of agents) {
+      const plan = report.calls?.find((call) => call.stepId === step)?.plan;
+      if (!plan) {
+        fail(`${where}: no agent call ${step}`);
+        continue;
+      }
+      const sent = [plan.stdin, ...plan.argv].join('\n');
+      for (const text of includes)
+        if (!sent.includes(text))
+          fail(`${where}: agent call ${step} lacks ${JSON.stringify(text)}`);
+      for (const text of excludes)
+        if (sent.includes(text)) fail(`${where}: agent call ${step} has ${JSON.stringify(text)}`);
+    }
+    for (const line of logs)
+      if (!report.run.events?.some((event) => event.type === 'log' && event.message === line))
+        fail(`${where}: no log line ${JSON.stringify(line)}`);
     // A fixture error rule the case lists in `failures` simulates a failed command on purpose.
     const simulated = (command) =>
       command.fixtureIndex !== null &&

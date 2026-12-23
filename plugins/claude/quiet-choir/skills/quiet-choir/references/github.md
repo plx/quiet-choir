@@ -537,9 +537,11 @@ your own through `ctx.exec` or a step of your own is, unless it reconciles.
   nothing. Not covered: a push or an edit by someone else in between; a concurrent change to the
   same field is overwritten.
 - `pr.merge`: atomic; the `PUT` carries `sha` and GitHub merges only while the head is that SHA;
-  also reconciled by its read. Not covered: readiness (base branch, review threads, alerts, checks)
+  also reconciled by its read. A stacked pull request is merged only as the lowest open one of its
+  stack, pinned the same way. Not covered: readiness (base branch, review threads, alerts, checks)
   is the caller's, since GitHub enforces only branch protection; a merge at `sha` by someone else
-  also returns `merged: true` (with `acted: false`).
+  also returns `merged: true` (with `acted: false`); a change to the stack between its read and the
+  asynchronous request.
 - `checks.rerunFailed`: check-then-act on the attempt baseline (see
   [rerunning failed runs](#rerunning-failed-runs)). Not covered: a rerun of the same run started by
   someone else between the list and the `POST`; GitHub refuses to rerun a running workflow with an
@@ -598,6 +600,7 @@ expects. It reads the pull request first:
 | Open at `sha`: the `PUT` succeeds                     | `merged: true`, `acted: true`, after the confirmation below    |
 | The `PUT` answers 409 (the head moved since the read) | `merged: false`, `reason: 'head-moved'`, GitHub's message      |
 | The `PUT` answers 405                                 | `merged: false`, `reason: 'not-mergeable'`, GitHub's message   |
+| The `PUT` answers 403 for a stacked pull request      | An asynchronous merge, or `'not-mergeable'`; see below         |
 | Any other refusal                                     | Throws with GitHub's message                                   |
 
 Every attempt makes that first read, so a retry after a failed or interrupted attempt never merges a
@@ -606,10 +609,10 @@ After a refused `PUT` the step reads the pull request again, and that read wins:
 (say, by someone else) is success, and a closed pull request, a moved head or a changed base is
 reported as such. `not-mergeable` covers what GitHub refuses with 405: merge conflicts, failing
 required checks or reviews, a draft, or a branch protected by a merge queue, which the REST merge
-does not bypass. A 403, 404 or 422, or an error body without a `status`, throws instead: the step
-never claims a pull request is not mergeable without GitHub saying so. A `PUT` that leaves no JSON
-(a dropped connection) fails the attempt, and the retry's first read finds the merge if GitHub
-committed it.
+does not bypass. Any other 403, a 404 or 422, or an error body without a `status`, throws instead:
+the step never claims a pull request is not mergeable without GitHub saying so. A `PUT` that leaves
+no JSON (a dropped connection) fails the attempt, and the retry's first read finds the merge if
+GitHub committed it.
 
 The merge is `gh api -X PUT repos/O/R/pulls/N/merge -f merge_method=METHOD -f sha=SHA`, never
 `gh pr merge`, `--auto` or a merge queue: `gh pr merge` may enable auto-merge or enqueue the pull
@@ -618,6 +621,21 @@ stdin: both are validated tokens, never free text. After GitHub accepts the merg
 the pull request until it reports merged, at most 20 reads 3 seconds apart with the first at once,
 so a following read sees it merged; if it never does, the step throws, and the retry finds the
 merge.
+
+A pull request in a GitHub-native stack merges only through the asynchronous endpoint (#747): the
+synchronous `PUT` answers 403 ("Use the asynchronous merge endpoint instead"). An asynchronous merge
+also merges the open pull requests below it, whose heads nobody pinned, so on that answer the step
+reads the pull request again with its `stack` and goes on only for the lowest open one, which is the
+one that targets the base of the stack. Any other is `merged: false` with `reason: 'not-mergeable'`
+and a message that says to merge those below it first; when GitHub reports no `stack`, the step
+throws. For the lowest it requests `PUT repos/O/R/pulls/N/merge-async` (API version 2026-03-10) with
+the same method and `sha` and `merge_action=direct_merge`, polls `GET …/merge-async/<uuid>` (the
+first poll at once, then every 5 seconds, up to 120 polls) and confirms the merge with the reads
+above, so the result has the same shape. A `failed` or `enqueued` result is `merged: false` with
+`reason: 'not-mergeable'` and GitHub's message, unless the read finds the pull request merged,
+closed, moved or retargeted. Any other answer (an HTTP error, an unknown status) throws after that
+read, as does a request still pending after the polls, so the step's retry asks again; a 409 that
+names a pending request polls that request.
 
 Readiness is the caller's policy: check the base branch with `pr.view`, and the review threads, open
 alerts and checks with [`waitChecks` and `waitReview`](#waits) (or `pr.reviewThreads` and
@@ -770,7 +788,7 @@ export default defineWorkflow({
 
 When the gate says `land` or `fix-ci`, this step merges at the gated head or reruns the failed runs,
 once per round. The gate already checked CI, the reviewers, untriaged threads and open alerts on
-`sha`; the base branch is also the caller's to check, as `merge-down-pr` does before it lands.
+`sha`; `base` is the branch it must still target, which every attempt of the merge checks again.
 
 ```ts
 import { defineWorkflow, z } from 'quiet-choir';
@@ -783,11 +801,12 @@ export default defineWorkflow({
     repo: z.string(),
     pr: z.int().positive(),
     sha: z.string(),
+    base: z.string(),
     gate: z.enum(['fix-ci', 'land']),
     round: z.int().positive(),
   }),
   output: z.enum(['landed', 'rerun', 'restart', 'blocked']),
-  async run(ctx, { repo, pr, sha, gate, round }) {
+  async run(ctx, { repo, pr, sha, base, gate, round }) {
     const gh = github(ctx, { repo });
     const policy = { retry: { maxAttempts: 3 } };
     if (gate === 'fix-ci') {
@@ -800,7 +819,7 @@ export default defineWorkflow({
       );
       return rerun.rerun.length ? 'rerun' : 'blocked';
     }
-    const merge = await gh.pr.merge(ctx.id('merge', sha), { number: pr, sha }, policy);
+    const merge = await gh.pr.merge(ctx.id('merge', sha), { number: pr, sha, base }, policy);
     if (merge.merged) return 'landed';
     return merge.reason === 'head-moved' ? 'restart' : 'blocked';
   },

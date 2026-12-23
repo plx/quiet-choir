@@ -3,7 +3,13 @@
 // lib/. Stages: Prepare, Rebase (only on conflicts), Review, Fix, Gate (publish, wait, triage, loop),
 // Land, Report. Dependabot PRs take a dependency review (merge, fix, close or defer) and no Codex.
 import { defineWorkflow, z, type JsonValue } from 'quiet-choir';
-import { codeqlReviewer, codexReviewer, github, type GithubReviewThread } from 'quiet-choir/github';
+import {
+  codeqlReviewer,
+  codexReviewer,
+  github,
+  type GithubReviewThread,
+  type WaitChecksResult,
+} from 'quiet-choir/github';
 import * as std from 'quiet-choir/std';
 import {
   CodexTriage,
@@ -21,7 +27,7 @@ import {
 import { FOREIGN_WORKTREE, runCheck } from '../lib/checks.js';
 import { localCodexReview, type LocalReview } from '../lib/codex.js';
 import { cleanupBranch, ownedAgent, publish, snapshot, sync, verifyFixes } from '../lib/git.js';
-import { landMerge } from '../lib/land.js';
+import { confirmClosed, landMerge } from '../lib/land.js';
 import {
   canonicalizeKeys,
   checkItem,
@@ -44,14 +50,22 @@ import {
   underLimit,
   unfixed,
   unregisteredRequired,
+  toolchainNote,
   type PlannedReply,
   type ThreadDecision,
   type WorkItem,
 } from '../lib/policy.js';
-import { preparePr, readThreads, resolvePaths, resolveRepo, summary } from '../lib/prepare.js';
+import {
+  CI_IGNORED_REVIEWER,
+  preparePr,
+  readThreads,
+  resolvePaths,
+  resolveRepo,
+  summary,
+} from '../lib/prepare.js';
 import { FixTeam, ResolveTeam } from '../lib/teams.js';
 import { prompts, type Situation } from '../prompts.js';
-import { roster } from '../roster.js';
+import { roster, toolchainAgents, type Staff } from '../roster.js';
 
 type Ledger = MergeDownResult;
 type Status = Ledger['status'];
@@ -86,7 +100,7 @@ export default defineWorkflow({
   name: 'merge-down-pr',
   version: '1',
   description:
-    'Land one PR: rebase onto main, review against its issue with a local Codex review, triage threads, fix, gate on CI + Codex, squash-merge, report',
+    'Land one PR: rebase onto main, review against its issue with a local Codex review, triage threads, fix, gate on CI + Codex, merge (squash by default), report',
   whenToUse:
     'Merging down a stack of agent-authored PRs (or Dependabot PRs) one PR per run, in stack order.',
   input: MergeDownInput,
@@ -96,6 +110,17 @@ export default defineWorkflow({
   async run(ctx, A) {
     const LOCAL = A.codexMode === 'local';
     const publishing = A.until === 'merge';
+    // ci: 'ignore' (#738): GitHub CI is never read; the local suite and the reviewers gate the merge.
+    const IGNORE_CI = A.ci === 'ignore';
+    // The code-scanning reviewer waits for an analysis check, which CI publishes: without CI it
+    // would wait out its deadline. The reviewer wait still reads the open threads and alerts.
+    const scanner = () => (IGNORE_CI ? CI_IGNORED_REVIEWER : codeqlReviewer());
+    const ciNotConsulted = (sha: string): WaitChecksResult => ({
+      status: 'success',
+      headRefOid: sha,
+      failed: [],
+      pending: [],
+    });
     // The review summary the ledger keeps; a stop short of merge replaces it with the whole review.
     const reviewSummary: ReviewSummary = { escalated: false, alignment: null, findings: [] };
     const record: Ledger = {
@@ -200,11 +225,13 @@ export default defineWorkflow({
       `#${String(A.pr)} ${PR.title}: ${kind}${ISSUE ? `, issue #${String(ISSUE.number)}` : ''}; rebase ${SYNC.status}; ${String(prSummary.codex.unresolvedThreads)} open Codex thread(s); CI ${PR.checks.state}`,
     );
     if (PR.isDraft) return blocked('prepare', 'PR is a draft');
-    if (ISSUE?.alsoCloses.length) {
-      // GitHub would close all of them on merge, but the review judges the PR against one issue.
-      const all = [ISSUE.number, ...ISSUE.alsoCloses].map((n) => `#${String(n)}`).join(', ');
-      return blocked('prepare', `PR closes several issues (${all}); split it or land it by hand`);
-    }
+    // A PR that closes several issues (#736) is reviewed against all of them (issue.md holds every
+    // one of this repository's), and land confirms each one closed.
+    const ALSO = prepared.also;
+    if (ISSUE?.alsoCloses.length)
+      record.notes.push(
+        `PR closes ${[ISSUE.number, ...ISSUE.alsoCloses].map((n) => (typeof n === 'number' ? `#${String(n)}` : n)).join(', ')}; reviewed against ${ALSO.length ? 'all of this repository’s' : 'the first'}, #${String(ISSUE.number)} as the primary issue`,
+      );
     if (SYNC.status === 'blocked') return blocked('rebase', SYNC.reason ?? 'sync refused');
     if (SYNC.status === 'error')
       return blocked('rebase', `rebase failed without conflicts; see ${String(SYNC.log)}`);
@@ -242,7 +269,11 @@ export default defineWorkflow({
       branch: SYNC.localBranch,
       dir: DIR,
       upstreamDelta: SYNC.forkPoint !== null,
+      toolchain: toolchainNote(A.toolchain),
+      alsoCloses: ALSO.map((i) => ({ number: i.number, title: i.title })),
     };
+    // The roster's roles; with a toolchain, bound with its shell rules instead of npm's (#735).
+    const R: Staff = A.toolchain === undefined ? ctx.roster : toolchainAgents(ctx, A.toolchain);
     const place = { cwd: W, addDirs: [DIR], onError: 'return' } as const;
     // What an agent that edits the worktree checks first (see ownedAgent).
     const owner = { workdir: W, pr: A.pr, dir: DIR };
@@ -253,7 +284,7 @@ export default defineWorkflow({
     if (SYNC.status === 'conflict') {
       ctx.phase('Rebase');
       const team: ResolveTeam = ResolveTeam.from({
-        resolver: kind === 'dependency' ? ctx.roster.Mechanic : ctx.roster.Surgeon,
+        resolver: kind === 'dependency' ? R.Mechanic : R.Surgeon,
       });
       const resolved = await ownedAgent(ctx, 'resolve', owner, () =>
         team.resolver.value('resolve', {
@@ -320,18 +351,19 @@ export default defineWorkflow({
     const [check0, firstReview, firstLocal] = await Promise.all([
       check('check-0'),
       kind === 'dependency'
-        ? (majorBump(PR.title) ? ctx.roster.Reviewer : ctx.roster.Mechanic)
+        ? (majorBump(PR.title) ? R.Reviewer : R.Mechanic)
             .value('dependency-review', {
               ...place,
               prompt: prompts.ReviewDependency({
                 situation,
                 rebase,
-                failedChecks: PR.checks.state === 'failure' ? [...PR.checks.failed] : [],
+                failedChecks:
+                  PR.checks.state === 'failure' && !IGNORE_CI ? [...PR.checks.failed] : [],
               }),
               schema: DependencyReview,
             })
             .then((r) => (r.ok ? ({ dependency: r.value } as const) : null))
-        : ctx.roster.Reviewer.value('review', {
+        : R.Reviewer.value('review', {
             ...place,
             prompt: prompts.ReviewChange({
               situation,
@@ -420,7 +452,7 @@ export default defineWorkflow({
           `- ${id}: ${f.title} (${f.verdict ? `${f.verdict}, ` : ''}${f.disposition}${outcome(id, f.disposition)})`,
       );
       const ask = (shortfall: { covered: number; ids: string[] } | null) =>
-        ctx.roster.Reviewer.value(ctx.id('codex-triage', round, shortfall ? 'retry' : 'first'), {
+        R.Reviewer.value(ctx.id('codex-triage', round, shortfall ? 'retry' : 'first'), {
           ...place,
           prompt: prompts.TriageLocalReview({
             situation,
@@ -534,7 +566,7 @@ export default defineWorkflow({
       const reasons = escalationReasons(change);
       if (reasons.length) {
         ctx.log(`Escalating review: ${reasons.join('; ')}`);
-        const deep = await ctx.roster.Judge.value('escalated-review', {
+        const deep = await R.Judge.value('escalated-review', {
           ...place,
           prompt: prompts.EscalatedReview({
             situation,
@@ -582,8 +614,8 @@ export default defineWorkflow({
 
     // ── Fix (∥ follow-up filing) ────────────────────────────────────────────────────────────
     const team: FixTeam = FixTeam.from({
-      mechanic: ctx.roster.Mechanic,
-      surgeon: ctx.roster.Surgeon,
+      mechanic: R.Mechanic,
+      surgeon: R.Surgeon,
     });
     let fixRound = 0;
     let filings = 0;
@@ -610,7 +642,7 @@ export default defineWorkflow({
     const fileFollowups = async (items: WorkItem[]): Promise<Filed | { error: string }> => {
       const batch = ++filings;
       const keys = items.map((i) => i.key) as [string, ...string[]];
-      const drafted = await ctx.roster.Scribe.value(ctx.id('followups', batch, 'draft'), {
+      const drafted = await R.Scribe.value(ctx.id('followups', batch, 'draft'), {
         ...place,
         prompt: prompts.DraftFollowups({
           situation,
@@ -861,6 +893,10 @@ export default defineWorkflow({
     let head = SYNC.origHead ?? PR.headRefOid;
     let base = PR.baseRefName;
     let codexRequests = 0;
+    if (IGNORE_CI && publishing)
+      record.notes.push(
+        "GitHub CI was not consulted (ci: 'ignore'); the local check suite and the reviewers gated the merge",
+      );
 
     // Retarget, push, confirm GitHub sees the head, fix the closing keyword, reply to threads.
     const publishRound = async (r: number): Promise<{ since: number } | { error: string }> => {
@@ -1022,7 +1058,9 @@ export default defineWorkflow({
       const required = A.requiredChecks.length ? { requiredChecks: A.requiredChecks } : {};
       const waitAll = (tag: string, reviewers: Parameters<typeof gh.waitReview>[1]['reviewers']) =>
         Promise.all([
-          gh.waitChecks(ctx.id('gate', r, tag, 'ci'), { ...bound, ...required }),
+          IGNORE_CI
+            ? Promise.resolve(ciNotConsulted(bound.sha))
+            : gh.waitChecks(ctx.id('gate', r, tag, 'ci'), { ...bound, ...required }),
           gh.waitReview(ctx.id('gate', r, tag, 'review'), {
             ...bound,
             since: published.since,
@@ -1030,7 +1068,7 @@ export default defineWorkflow({
           }),
         ]);
       const [[ci0, reviewed0], localReview] = await Promise.all([
-        waitAll('wait', githubCodex ? [codexReviewer(), codeqlReviewer()] : [codeqlReviewer()]),
+        waitAll('wait', githubCodex ? [codexReviewer(), scanner()] : [scanner()]),
         wantCodex && LOCAL ? reviewAt(`r${String(r)}`, head) : Promise.resolve(null),
       ]);
       const early =
@@ -1040,14 +1078,14 @@ export default defineWorkflow({
       // Either the local review or CI can outlast the reviewer wait, so threads and alerts can
       // arrive meanwhile: read the gate again, which costs only the settle delay now that both are
       // done.
-      const [ci, reviewed] = await waitAll('refresh', [codeqlReviewer()]);
+      const [ci, reviewed] = await waitAll('refresh', [scanner()]);
       const late =
         blockedIf([ci, reviewed], 'the refreshed gate') ??
         unregisteredRequired(ci, A.requiredChecks);
       if (late) return blocked('gate', late);
       const codexVerdict = reviewed0.by.find((b) => b.name === 'codex')?.status ?? null;
       ctx.log(
-        `Round ${String(r)}: CI ${ci.status}; Codex ${LOCAL ? (wantCodex ? `local, ${localReview?.error ? 'failed' : `${String(localReview?.findings ?? 0)} finding(s)`}` : 'not run') : String(codexVerdict)}`,
+        `Round ${String(r)}: CI ${IGNORE_CI ? 'not consulted' : ci.status}; Codex ${LOCAL ? (wantCodex ? `local, ${localReview?.error ? 'failed' : `${String(localReview?.findings ?? 0)} finding(s)`}` : 'not run') : String(codexVerdict)}`,
       );
       let ciFailed = ci.status === 'failure';
       let failedChecks = ci.failed.map((f) => f.name);
@@ -1075,7 +1113,7 @@ export default defineWorkflow({
         // Wait whatever the rerun did: when it found the failed jobs already re-run (a reconciled
         // rerun), the CI it left behind may have passed since the gate read it, and when nothing
         // changed the wait returns at once with the same failure.
-        const [again, againReview] = await waitAll('rerun', [codeqlReviewer()]);
+        const [again, againReview] = await waitAll('rerun', [scanner()]);
         const stuck =
           blockedIf([again, againReview], 'the re-run CI') ??
           unregisteredRequired(again, A.requiredChecks);
@@ -1121,7 +1159,7 @@ export default defineWorkflow({
         const fresh = await readThreads(ctx, gh, { number: A.pr, paths, key: `r${String(r)}` });
         for (const t of fresh.threads) threadInfo.set(t.id, t);
         const settled = record.threads.map((t) => `- ${t.title}: ${t.verdict}, ${t.action}`);
-        const triage = await ctx.roster.Reviewer.value(ctx.id('gate', r, 'triage'), {
+        const triage = await R.Reviewer.value(ctx.id('gate', r, 'triage'), {
           ...place,
           prompt: prompts.TriageThreads({
             situation,
@@ -1157,6 +1195,7 @@ export default defineWorkflow({
             pr: A.pr,
             repo: info.nameWithOwner,
             rerun: rerunHeads.has(head),
+            toolchain: A.toolchain !== undefined,
           }),
         );
       }
@@ -1195,13 +1234,15 @@ export default defineWorkflow({
     ctx.phase('Land');
     // The gate's CI success can be hours old (review waits and fix rounds run after it), and a
     // re-run, a new required check or a base update may have turned it red since: read CI again.
-    const landCi = await gh.waitChecks(ctx.id('land', 'ci', head), {
-      pr: A.pr,
-      sha: head,
-      timeoutMs: 2 * HOUR,
-      staleGraceMs: 90_000,
-      ...(A.requiredChecks.length ? { requiredChecks: A.requiredChecks } : {}),
-    });
+    const landCi = IGNORE_CI
+      ? ciNotConsulted(head)
+      : await gh.waitChecks(ctx.id('land', 'ci', head), {
+          pr: A.pr,
+          sha: head,
+          timeoutMs: 2 * HOUR,
+          staleGraceMs: 90_000,
+          ...(A.requiredChecks.length ? { requiredChecks: A.requiredChecks } : {}),
+        });
     const landCiBlock =
       blockedIf([landCi], 'CI before landing') ?? unregisteredRequired(landCi, A.requiredChecks);
     if (landCiBlock) return blocked('land', landCiBlock);
@@ -1221,6 +1262,8 @@ export default defineWorkflow({
       base: DEF,
       viewer: info.viewer,
       requiredChecks: A.requiredChecks,
+      ...(A.mergeMethod === 'squash' ? {} : { method: A.mergeMethod }),
+      ...(IGNORE_CI ? { ignoreCi: true as const } : {}),
     });
     if (!landed.merged) return blocked('land', landed.reason);
     const mergeCommit = landed.mergeCommit ?? 'unknown';
@@ -1273,6 +1316,13 @@ export default defineWorkflow({
       }
       Object.assign(record.issue, { state, closedManually });
     }
+    // The other issues it closes (#736): GitHub closes them on merge; close any it did not.
+    if (kind === 'change' && ALSO.length)
+      record.alsoClosed = await confirmClosed(ctx, gh, {
+        repo: info.nameWithOwner,
+        issues: ALSO.map((other) => other.number),
+        comment: closedNote(A.pr, mergeCommit),
+      });
     // GitHub deletes the merged head branch and retargets children shortly after the merge.
     if (prepared.children.length) {
       await ctx.sleep('land/retarget', 10_000);
@@ -1311,7 +1361,7 @@ export default defineWorkflow({
         codexReviewsRequested: codexRequests,
         notes: record.notes,
       };
-      const report = await ctx.roster.Scribe.value('report', {
+      const report = await R.Scribe.value('report', {
         ...place,
         prompt: prompts.IssueSummary({
           issue: ISSUE.number,
@@ -1320,6 +1370,7 @@ export default defineWorkflow({
           title: PR.title,
           base: DEF,
           mergeCommit: mergeCommit.slice(0, 7),
+          method: A.mergeMethod,
           facts: std.exec.json(facts),
         }),
         schema: Report,

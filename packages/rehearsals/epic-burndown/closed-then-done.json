@@ -1,0 +1,37 @@
+{
+  "input": {
+    "ticketInput": {
+      "epic": 7,
+      "repo": "acme/widgets",
+      "followupEpic": 50
+    }
+  },
+  "expect": {
+    "epic": 7,
+    "status": "epic-done",
+    "runs": [
+      {
+        "run": 1,
+        "ticket": 9,
+        "title": "Cache widget sizes",
+        "status": "closed-obsolete"
+      },
+      {
+        "run": 2,
+        "ticket": null,
+        "status": "epic-done"
+      }
+    ],
+    "stoppedBy": null,
+    "followupEpic": 50,
+    "remaining": {
+      "total": 2,
+      "open": 0
+    },
+    "headline": "Epic #7: 2 run(s), 0 landed, 1 closed without a PR; the epic is done."
+  },
+  "child": {
+    "label": "run/2",
+    "workflow": "execute-epic-ticket"
+  }
+}

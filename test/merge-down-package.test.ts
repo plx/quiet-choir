@@ -254,9 +254,18 @@ describe('work items', () => {
   });
 
   it('turns red CI into a ci: item that says when it survived a rerun', () => {
-    const item = ciItem({ round: 2, failed: ['test (22)'], pr: 9, repo, rerun: true });
+    const facts = { round: 2, failed: ['test (22)'], pr: 9, repo, rerun: true };
+    const item = ciItem({ ...facts, toolchain: false });
     expect(item).toMatchObject({ key: 'ci:2', title: 'CI failed: test (22)', severity: 'major' });
     expect(item.plan).toContain('survived one re-run');
+    expect(item.plan).toContain('reproduce locally if possible (CI runs Node 26), and fix');
+  });
+
+  it('does not say what Node.js version CI runs when the run has a toolchain (#735)', () => {
+    const facts = { round: 1, failed: ['build'], pr: 9, repo, rerun: false };
+    const { plan } = ciItem({ ...facts, toolchain: true });
+    expect(plan).toContain('reproduce locally if possible, and fix the cause.');
+    expect(plan).not.toContain('Node');
   });
 });
 

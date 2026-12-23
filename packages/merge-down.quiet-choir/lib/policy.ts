@@ -87,11 +87,12 @@ const closingPattern = (): RegExp =>
 const refsPattern = (): RegExp => new RegExp(String.raw`\b(refs?)\b:?\s+${REF}`, 'gi');
 
 /**
- * The one issue this pull request is reviewed against: GitHub's closing references first, then a
- * closing keyword anywhere in the body (it beats an earlier `Refs #N`, which only names context),
- * then `Refs #N`, then a `<prefix>/<N>-` branch name. References may be bare or qualified with this
- * repository; other repositories' issues count only as extra closing references in `alsoCloses`.
- * Whether the number is an issue rather than a pull request is the caller's to check.
+ * The primary issue of this pull request, with the others it closes in `alsoCloses`: GitHub's
+ * closing references first, then a closing keyword anywhere in the body (it beats an earlier
+ * `Refs #N`, which only names context), then `Refs #N`, then a `<prefix>/<N>-` branch name.
+ * References may be bare or qualified with this repository; other repositories' issues count only as
+ * extra closing references in `alsoCloses`. Whether the number is an issue rather than a pull
+ * request is the caller's to check.
  */
 export function linkedIssue(pr: LinkSource, repo: string): LinkedIssue | null {
   const same = (name: string): boolean => name.toLowerCase() === repo.toLowerCase();
@@ -298,15 +299,18 @@ export function checkItem(result: CheckOutcome, label: string, conflicted: boole
   ];
 }
 
-/** A red GitHub CI run as a fix item. */
+/** A red GitHub CI run as a fix item. The Node.js version is this repository's own. */
 export function ciItem(input: {
   readonly round: number;
   readonly failed: readonly string[];
   readonly pr: number;
   readonly repo: string;
   readonly rerun: boolean;
+  /** Whether the run has a toolchain (#735), so its CI need not run Node.js. */
+  readonly toolchain: boolean;
 }): WorkItem {
   const names = input.failed.join(', ');
+  const node = input.toolchain ? '' : ' (CI runs Node 26)';
   const survived = input.rerun ? ' The failure survived one re-run of the failed jobs.' : '';
   return {
     key: `ci:${String(input.round)}`,
@@ -314,7 +318,7 @@ export function ciItem(input: {
     title: `CI failed: ${names}`,
     severity: 'major',
     complexity: 'mechanical',
-    plan: `Diagnose with \`gh pr checks ${String(input.pr)} -R ${input.repo}\` and \`gh run view <run-id> -R ${input.repo} --log-failed\`, reproduce locally if possible (CI runs Node 26), and fix the cause.${survived} If the failing code is outside this PR's changes, make the narrowest fix and say so in notes.`,
+    plan: `Diagnose with \`gh pr checks ${String(input.pr)} -R ${input.repo}\` and \`gh run view <run-id> -R ${input.repo} --log-failed\`, reproduce locally if possible${node}, and fix the cause.${survived} If the failing code is outside this PR's changes, make the narrowest fix and say so in notes.`,
     detail: '',
     files: [],
   };
@@ -620,4 +624,31 @@ export function deferredDetail(input: {
   const commit = input.report.commit.trim() ? ` (${input.report.commit.trim()})` : '';
   const notes = input.notes.length ? `\nFixer notes: ${input.notes.join(' ')}` : '';
   return `${input.item.detail}\n\nThe fixer ${how} this in PR #${String(input.pr)}${commit}: ${input.report.summary}${notes}`;
+}
+
+/** Shell rules as the prose an allowlist sentence lists: `Bash(swift build:*)` is `swift build`. */
+export function shellProse(rules: readonly string[]): string {
+  const commands = rules.flatMap((rule) => {
+    const match = /^Bash\((.+?)(?::\*)?\)$/u.exec(rule.trim());
+    return match?.[1] === undefined ? [] : [`\`${match[1]}\``];
+  });
+  return [...new Set(commands)].join(', ');
+}
+
+/** What the Situation fragment says about a run's toolchain (#735), or null for the npm default. */
+export function toolchainNote(
+  toolchain:
+    | {
+        readonly read: readonly string[];
+        readonly edit: readonly string[];
+        readonly guidance: string;
+      }
+    | undefined,
+): { read: string; edit: string; guidance: string } | null {
+  if (toolchain === undefined) return null;
+  return {
+    read: shellProse(toolchain.read),
+    edit: shellProse(toolchain.edit),
+    guidance: toolchain.guidance,
+  };
 }

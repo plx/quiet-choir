@@ -51,7 +51,7 @@ For ready, write the plan: title (an imperative PR title in this repository's st
 CLI harness configuration and refuse mismatched resumes"), approach, ordered steps with files,
 acceptance — one entry per acceptance criterion of the ticket (criterion quoted or paraphrased, and
 how the change satisfies and tests it) plus any the ticket implies, tests to add,
-docs/skills/examples/CHANGELOG/ADR updates, risks, outOfScope (related work this PR must not do —
+{% if situation.toolchain %}documentation updates{% else %}docs/skills/examples/CHANGELOG/ADR updates{% endif %}, risks, outOfScope (related work this PR must not do —
 especially what other epic tickets own), complexity (mechanical: a competent engineer would
 implement the plan the same way; subtle: needs careful reasoning about runtime semantics,
 concurrency, durability, or protocol behavior), and size. Where the ticket leaves a design choice

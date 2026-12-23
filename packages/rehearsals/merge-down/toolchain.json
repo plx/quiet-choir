@@ -1,0 +1,36 @@
+{
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7,
+    "codex": "never",
+    "checkCommand": "just check",
+    "toolchain": {
+      "read": ["Bash(swift package describe:*)"],
+      "edit": ["Bash(swift test:*)"],
+      "guidance": "Run focused tests with `swift test --filter <Suite>`."
+    }
+  },
+  "fixtures": "fix-round",
+  "expect": {
+    "status": "merged",
+    "rounds": 2,
+    "blocked": null
+  },
+  "agents": [
+    {
+      "step": "review",
+      "includes": ["Bash(swift package describe:*)", "swift test --filter <Suite>"],
+      "excludes": ["Bash(npx", "Bash(npm", "Bash(swift test:*)"]
+    },
+    {
+      "step": "fix/1/implement",
+      "includes": [
+        "Bash(swift package describe:*)",
+        "Bash(swift test:*)",
+        "swift test --filter <Suite>"
+      ],
+      "excludes": ["npx", "npm"]
+    }
+  ]
+}
