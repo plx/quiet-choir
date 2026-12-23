@@ -42,6 +42,8 @@ import {
   INCOMPLETE_COLLECTION_PARAM,
   issueCommentsRead,
   issueCommentsRestRead,
+  issueKindRead,
+  issueTimelineRead,
   issueViewRead,
   parseGithubRepo,
   prHeadRead,
@@ -55,6 +57,7 @@ import {
   type GithubCodeScanning,
   type GithubCodeScanningState,
   type GithubIssue,
+  type GithubIssueKind,
   type GithubIssueWithComments,
   type GithubPrListState,
   type GithubPullRequest,
@@ -63,6 +66,7 @@ import {
   type GithubRepo,
   type GithubRepoInfo,
   type GithubReviewThread,
+  type GithubTimelineEvent,
 } from './github-model.js';
 import {
   aggregateReview,
@@ -147,6 +151,8 @@ export {
   codeScanningResponseSchema,
   compareResponseSchema,
   issueCommentsResponseSchema,
+  issueKindResponseSchema,
+  issueTimelineResponseSchema,
   issueViewResponseSchema,
   parseGithubRepo,
   pullRequestHeadResponseSchema,
@@ -267,15 +273,19 @@ export type {
   GithubCodeScanningState,
   GithubCodeScanningUnavailable,
   GithubComment,
+  GithubExistingIssue,
   GithubIssue,
+  GithubIssueKind,
   GithubIssueRef,
   GithubIssueWithComments,
+  GithubMissingIssue,
   GithubPrListState,
   GithubPullRequest,
   GithubPullRequestSummary,
   GithubRepo,
   GithubRepoInfo,
   GithubReviewThread,
+  GithubTimelineEvent,
   RawActor,
   RawCheckContext,
   RawCheckRun,
@@ -288,6 +298,9 @@ export type {
   RawIssue,
   RawIssueCommentsPage,
   RawIssueCommentsResponse,
+  RawIssueKind,
+  RawIssueKindResponse,
+  RawIssueTimelineResponse,
   RawIssueViewResponse,
   RawPageInfo,
   RawPullRequest,
@@ -309,6 +322,7 @@ export type {
   RawReviewThreadsPage,
   RawReviewThreadsResponse,
   RawStatusContext,
+  RawTimelineEvent,
 } from './github-model.js';
 
 /**
@@ -410,15 +424,39 @@ export interface GithubPullRequestReads {
   ): Promise<GithubReviewThread[]>;
 }
 
-/** Issue reads. A pull request number makes gh exit 1, so the read rejects. */
+/** Issue reads. */
 export interface GithubIssueReads {
-  /** One issue with every comment; paginated over comments in one exec. */
+  /**
+   * Whether `number` names an issue, a pull request or nothing the login can see, with its title and
+   * state: one `gh api repos/O/R/issues/N`. `missing` is GitHub's 404 (which it also answers for a
+   * repository the login cannot see) or 410, or an issue transferred to another repository; every
+   * other failure rejects. It replays like any completed read, so ask again under a fresh ID.
+   */
+  kind(
+    id: string,
+    args: { readonly number: number },
+    policy?: GithubReadPolicy,
+  ): Promise<GithubIssueKind>;
+  /**
+   * The timeline of an issue or pull request, in GitHub's order; paginated in one exec. `events` keeps
+   * only those event names, such as `['base_ref_changed']`. It filters in the mapper and is not part
+   * of the step identity. `maxOutputBytes` defaults to 8 MiB, because the rows carry whole comments.
+   */
+  timeline(
+    id: string,
+    args: { readonly number: number; readonly events?: readonly string[] },
+    policy?: GithubReadPolicy,
+  ): Promise<GithubTimelineEvent[]>;
+  /**
+   * One issue with every comment; paginated over comments in one exec. A pull request number makes
+   * gh exit 1, so the read rejects; see {@link GithubIssueReads.kind}.
+   */
   view(
     id: string,
     args: { readonly number: number; readonly comments: true },
     policy?: GithubReadPolicy,
   ): Promise<GithubIssueWithComments>;
-  /** One issue with its labels. */
+  /** One issue with its labels. A pull request number rejects. */
   view(
     id: string,
     args: { readonly number: number; readonly comments?: false },
@@ -1001,7 +1039,12 @@ export function github(
         read(id, reviewThreadsRead(repo, args.number), policy),
       ...writes.pr,
     },
-    issue: { view: issueView, ...writes.issue },
+    issue: {
+      view: issueView,
+      kind: async (id, args, policy) => read(id, issueKindRead(repo, args.number), policy),
+      timeline: async (id, args, policy) => read(id, issueTimelineRead(repo, args), policy),
+      ...writes.issue,
+    },
     codeScanning: {
       alerts: async (id, args, policy) => read(id, codeScanningRead(repo, args), policy),
     },

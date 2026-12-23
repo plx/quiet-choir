@@ -162,7 +162,10 @@
     {
       "step": "issue-kind/41",
       "json": {
-        "pullRequest": false
+        "number": 41,
+        "title": "Widget",
+        "state": "open",
+        "repository_url": "https://api.github.com/repos/acme/widgets"
       }
     },
     {
@@ -306,6 +309,18 @@
     {
       "step": "head-repo/42",
       "json": { "repo": "acme/widgets" }
+    },
+    {
+      "step": "retargets/42",
+      "json": [
+        { "event": "committed" },
+        {
+          "event": "labeled",
+          "id": 1,
+          "actor": { "login": "acme-dev" },
+          "created_at": "2026-10-20T10:00:00Z"
+        }
+      ]
     },
     {
       "step": "**",

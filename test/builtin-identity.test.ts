@@ -638,6 +638,9 @@ describe('quiet-choir/github read identity', () => {
     'pr.reviewThreads': (gh) => gh.pr.reviewThreads('read', { number: 7 }),
     'issue.view': (gh) => gh.issue.view('read', { number: 7 }),
     'issue.view comments': (gh) => gh.issue.view('read', { number: 7, comments: true }),
+    'issue.kind': (gh) => gh.issue.kind('read', { number: 7 }),
+    // The event filter applies in the mapper, so it is not identity.
+    'issue.timeline': (gh) => gh.issue.timeline('read', { number: 7, events: ['closed'] }),
     'codeScanning.alerts': (gh) => gh.codeScanning.alerts('read', { ref: 'refs/pull/7/merge' }),
     'epic.snapshot': (gh) => gh.epic.snapshot('read', { number: 7 }),
     'epic.snapshot headRefPrefix': (gh) =>
@@ -708,6 +711,16 @@ describe('quiet-choir/github read identity', () => {
     'issue.view comments': {
       command: 'ebd330228a548f04dd4894014882004eaef47c39f38a0374ab316ccdcf3c3282',
       schema: 'fd040ea0ecc40bfa0a91eda4ab65297630fbb7c5e05335397edefb836d30183b',
+    },
+    // Captured on #669.
+    'issue.kind': {
+      command: 'e51ff9170aedb428708311ce09f81a8c1c2b7004152a764bfe9008be031502fd',
+      schema: 'd8e20e5fddfd1c83f54273b32f8c0a3e47f5c9d5be77b1ad1d53f02abf9e6c9e',
+      okExitCodes: '463f2998327eb3a694145e6014444480b2235be84aa6cfd57871cc64f1cd816c',
+    },
+    'issue.timeline': {
+      command: 'b8ad7fd72d3062dc058683d07d8858fd1aa2f495eac56a8118543b1128d61555',
+      schema: '2c1ba965d254c7c352beb2cfeaaf8b8885287dfd9a52821d411e4195992bdde0',
     },
     'codeScanning.alerts': {
       command: 'f0f1260181280e10bb60c775e3905cac94a6fc851b1444c1f94c162be558a245',

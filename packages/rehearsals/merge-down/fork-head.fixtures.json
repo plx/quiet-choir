@@ -90,7 +90,10 @@
     {
       "step": "issue-kind/41",
       "json": {
-        "pullRequest": false
+        "number": 41,
+        "title": "Widget",
+        "state": "open",
+        "repository_url": "https://api.github.com/repos/acme/widgets"
       }
     },
     {

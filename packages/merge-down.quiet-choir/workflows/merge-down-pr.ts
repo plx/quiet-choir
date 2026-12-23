@@ -65,6 +65,7 @@ import {
   resolvePaths,
   resolveRepo,
   summary,
+  wasStacked,
 } from '../lib/prepare.js';
 import { FixTeam, ResolveTeam } from '../lib/teams.js';
 import { prompts, type Situation } from '../prompts.js';
@@ -215,6 +216,7 @@ export default defineWorkflow({
         baseRefName: o.baseRefName,
         headRefName: o.headRefName,
       })),
+      retargeted: PR.baseRefName === DEF && (await wasStacked(ctx, gh, A.pr)),
     });
     const SYNC = synced;
     let reviewHead = SYNC.newHead;

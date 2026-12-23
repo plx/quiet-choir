@@ -142,7 +142,7 @@
       "step": "survey/outside/42",
       "argvPrefix": ["gh", "api", "repos/acme/widgets/issues/42"],
       "code": 1,
-      "stdout": "",
+      "json": { "message": "Not Found", "status": "404" },
       "stderr": "gh: Not Found (HTTP 404)\n"
     }
   ],

@@ -10,6 +10,14 @@
   each commit status's creation time, so `summarizeChecks` can drop the runs that a newer run of the
   same check replaced. The query and schema changed, and with them the identity of `pr.view`.
 - Amended by #667: `pr.view` also reads the author, in the same change of its identity.
+- Amended by #669: two more REST reads. `issue.kind` tells an issue, a pull request and a missing
+  number apart. It is a read of its own, because a settling `issue.view` would change that read's
+  identity and result for every caller. It accepts exit 1 only with a 404 or 410 body, as
+  `codeScanning.alerts` accepts "not set up", and reports an issue whose number and repository both
+  differ from the requested ones as missing: GitHub redirected to a transferred issue. A renamed
+  repository answers with the same number and stays the same issue. `issue.timeline` lists every
+  event without `--slurp`, like code scanning; its `events` option filters in the mapper and is not
+  identity, like the `headRefPrefix` of [0048](0048-epic-snapshot-and-next-ticket-selector.md).
 
 ## Context
 

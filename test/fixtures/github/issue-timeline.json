@@ -1,0 +1,60 @@
+[
+  {
+    "event": "committed",
+    "sha": "b348a0221dfa8b8208b50d01e294862e1a881750",
+    "node_id": "C_kwDOTxycVtoAKGIzNDhhMDIyMWRmYThiODIwOGI1MGQwMWUyOTQ4NjJlMWE4ODE3NTA",
+    "message": "Add a static durability lint (QC001-QC006) over the type-check program",
+    "author": {
+      "name": "Human Author",
+      "date": "2026-10-02T21:50:14Z"
+    }
+  },
+  {
+    "event": "commented",
+    "id": 5962554707,
+    "user": {
+      "login": "human-author",
+      "type": "User"
+    },
+    "actor": {
+      "login": "human-author",
+      "type": "User"
+    },
+    "created_at": "2026-10-02T22:35:58Z",
+    "updated_at": "2026-10-02T22:35:58Z",
+    "body": "@codex review"
+  },
+  {
+    "event": "reviewed",
+    "id": 5397388173,
+    "user": {
+      "login": "chatgpt-codex-connector[bot]",
+      "type": "Bot"
+    },
+    "commit_id": "94feca2b2fc9aa364b12a6b35f96cce7d0278f2d",
+    "state": "commented",
+    "submitted_at": "2026-10-02T22:19:34Z"
+  },
+  {
+    "event": "cross-referenced",
+    "actor": {
+      "login": "human-author",
+      "type": "User"
+    },
+    "created_at": "2026-10-02T22:27:46Z",
+    "updated_at": "2026-10-02T22:27:46Z",
+    "source": {
+      "type": "issue"
+    }
+  },
+  {
+    "event": "head_ref_deleted",
+    "id": 32373182966,
+    "actor": {
+      "login": "human-author",
+      "type": "User"
+    },
+    "commit_id": null,
+    "created_at": "2026-10-02T23:49:53Z"
+  }
+]

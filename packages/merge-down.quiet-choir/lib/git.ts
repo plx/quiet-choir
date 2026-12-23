@@ -181,6 +181,8 @@ export interface SyncInput {
   /** The parent pull request (the one whose head is this PR's base), or null without one. */
   readonly parent: { readonly number: number | null; readonly state: string | null } | null;
   readonly open: readonly OpenBranch[];
+  /** Whether the PR targets the default branch now but was retargeted from another one before. */
+  readonly retargeted: boolean;
 }
 
 /**
@@ -194,7 +196,7 @@ export interface SyncInput {
 export function sync(ctx: WorkflowContext, id: string, input: SyncInput): Promise<SyncResult> {
   return ctx.step(id, {
     identity: 'version',
-    version: 'merge-down.sync/1',
+    version: 'merge-down.sync/2',
     input: { ...input, paths: { ...input.paths }, open: input.open.map((o) => ({ ...o })) },
     schema: Sync,
     async run(context) {
@@ -268,7 +270,7 @@ export function sync(ctx: WorkflowContext, id: string, input: SyncInput): Promis
         } else {
           // A stacked PR whose parent branch is gone has no trustworthy fork point: the merge-base
           // with the default branch predates the parent's commits, so the rebase would replay them.
-          if (input.baseRefName !== base || (await wasStacked(context, input))) {
+          if (input.baseRefName !== base || input.retargeted) {
             return {
               ...result,
               status: 'blocked',
@@ -318,26 +320,6 @@ export function sync(ctx: WorkflowContext, id: string, input: SyncInput): Promis
       return result;
     },
   });
-}
-
-/** Whether GitHub's timeline shows the PR was ever retargeted, i.e. stacked on another branch. */
-async function wasStacked(context: StepContext, input: SyncInput): Promise<boolean> {
-  const events = await context.exec.json(
-    [
-      'gh',
-      'api',
-      '--paginate',
-      '--slurp',
-      `repos/${input.repo}/issues/${String(input.pr)}/timeline`,
-    ],
-    {
-      schema: z.array(z.array(z.object({ event: z.string().nullish() }).loose())),
-      maxOutputBytes: LARGE,
-    },
-  );
-  return events
-    .flat()
-    .some((e) => ['base_ref_changed', 'automatic_base_change_succeeded'].includes(e.event ?? ''));
 }
 
 /**

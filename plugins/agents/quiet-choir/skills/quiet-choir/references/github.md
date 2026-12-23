@@ -60,6 +60,8 @@ output hides nested page information, so the reads never use it.
 | `pr.list(id, { head?, base?, state? })`         | Every matching pull request, sorted by number (paginated). `state` is `open` (default), `closed`, `merged` or `all`                                                                          |
 | `pr.reviewThreads(id, { number })`              | Every thread with every comment: `id`, `isResolved`, `isOutdated`, `path`, `line`, `author`, `isBot`, `lastAuthor`, the first comment's `alert`, `priority` badge, `title` and `url`         |
 | `issue.view(id, { number, comments? })`         | Number, title, state, body, URL, author and labels, plus every comment with `comments: true`                                                                                                 |
+| `issue.kind(id, { number })`                    | `{ kind, number, title, state }`: `kind` is `issue`, `pull-request` or `missing`; `state` is `OPEN` or `CLOSED`                                                                              |
+| `issue.timeline(id, { number, events? })`       | Every event of an issue or pull request (paginated): `{ event, id, actor, createdAt }`. `events` keeps only those event names                                                                |
 | `codeScanning.alerts(id, { ref, state? })`      | `{ status: 'ok', alerts }`, or `{ status: 'unavailable', reason, alerts: [] }`                                                                                                               |
 | `epic.snapshot(id, { number, headRefPrefix? })` | The epic and its items in checklist order, from one unpaginated command; see [epics](#epics)                                                                                                 |
 | `epic.items(id, { numbers, headRefPrefix? })`   | Up to 100 issues as epic items, for tickets only the checklist names: `{ items, pullRequests, missing }`; see [checklist tickets](#checklist-tickets-that-are-not-sub-issues)                |
@@ -75,9 +77,10 @@ Runs of one check share a workflow name and a check name, so give the jobs of a 
 names; a check without a workflow, from another GitHub App, always counts. `checks.state` is `none`,
 `pending` (any pending), `failure` (any failed) or `success`, and each item keeps GitHub's state
 string and, for an Actions check, the workflow run ID for `gh run`. A deleted account is reported as
-`ghost`. A pull request number passed to `issue.view` makes gh exit 1, so the read rejects. The
-response schemas (`pullRequestViewResponseSchema`, `reviewThreadsResponseSchema` and so on) and
-their `Raw*` types are exported for fixtures.
+`ghost`. A pull request number passed to `issue.view` makes gh exit 1, so the read rejects; ask
+`issue.kind` first when a number may name either. The response schemas
+(`pullRequestViewResponseSchema`, `reviewThreadsResponseSchema` and so on) and their `Raw*` types
+are exported for fixtures.
 
 ## Occurrence IDs
 
@@ -102,6 +105,10 @@ A read is a memoized snapshot, not a live view:
   GitHub's error body alone and says code scanning is not enabled, has no analysis, or needs
   Advanced Security; it then completes with `status: 'unavailable'`, which replays as data. "No
   alerts" is `status: 'ok'` with an empty list.
+- **A number that names nothing.** `issue.kind` completes with `kind: 'missing'` only for GitHub's
+  404 or 410 body, or for an issue transferred to another repository. GitHub also answers 404 for a
+  repository the login cannot see, and `missing` replays like any result, so ask again under a new
+  ID.
 - **Everything else rejects.** Not Found, bad credentials, a GraphQL error, an empty stdout from a
   network failure, a timeout or any other exit code rejects with an `ExecError` and nothing is
   settled, so a resume retries the read. A gh failure that leaves no JSON on stdout is kind
@@ -116,8 +123,8 @@ A read is a memoized snapshot, not a live view:
   GraphQL error it rejects is kind `schema` too, and its retry may also add `'schema'`, which
   repeats an incomplete collection as well.
 - **Output caps.** A read keeps up to `maxOutputBytes` of stdout (1 MiB by default, 8 MiB for
-  `epic.snapshot` and `epic.items`). Larger output rejects the read instead of shrinking it, so
-  raise the cap for pull requests with many or long review comments, for example
+  `epic.snapshot`, `epic.items` and `issue.timeline`). Larger output rejects the read instead of
+  shrinking it, so raise the cap for pull requests with many or long review comments, for example
   `{ maxOutputBytes: 16 * 1024 * 1024 }`.
 
 The third argument accepts only `timeoutMs`, `maxOutputBytes` and `retry`. They are policy, never
@@ -138,9 +145,10 @@ the "different" path.
 
 To rehearse a specific path, answer a read with an exec fixture rule whose `json` is the raw `gh`
 response: one object for `repo.info`, `pr.view`, `issue.view` and `epic.snapshot`, an array of pages
-for the paginated GraphQL reads, and one alert array (or a GitHub error body) for code scanning.
-Match by step ID, or by `argvPrefix` such as `["gh", "api", "graphql"]`. `workflow fixtures export`
-writes such rules from a completed run. See [command fixtures](rehearsal.md#command-fixtures).
+for the paginated GraphQL reads, one array for `issue.timeline`, one alert array (or a GitHub error
+body) for code scanning, and the issue (or a 404 body with `code: 1`) for `issue.kind`. Match by
+step ID, or by `argvPrefix` such as `["gh", "api", "graphql"]`. `workflow fixtures export` writes
+such rules from a completed run. See [command fixtures](rehearsal.md#command-fixtures).
 
 ## Epics
 

@@ -754,7 +754,10 @@
     {
       "step": "land/issue-kind/9",
       "json": {
-        "pullRequest": false
+        "number": 9,
+        "title": "Add a widget",
+        "state": "open",
+        "repository_url": "https://api.github.com/repos/acme/widgets"
       }
     },
     {
@@ -874,6 +877,18 @@
       "json": {
         "repo": "acme/widgets"
       }
+    },
+    {
+      "step": "land/retargets/42",
+      "json": [
+        { "event": "committed" },
+        {
+          "event": "labeled",
+          "id": 1,
+          "actor": { "login": "acme-dev" },
+          "created_at": "2026-10-20T10:00:00Z"
+        }
+      ]
     },
     {
       "step": "land/**",

@@ -443,12 +443,13 @@ calling the transport. Write new decisions with `ctx.decide` (see
 [decision providers](decisions.md)).
 
 `quiet-choir/github` exports `github(ctx, { repo })` with typed reads (`repo.info`, `pr.view`,
-`pr.list`, `pr.reviewThreads`, `issue.view`, `codeScanning.alerts`). Each read is one
-`ctx.exec.json` over `gh api` argv with your ID, labelled `{ integration: 'github', op }`;
-authentication stays in `gh`. A truncated connection throws `IncompleteCollectionError` and is never
-checkpointed, and code scanning that is not set up returns `status: 'unavailable'`. A completed read
-replays forever under its ID, so observe new state with a fresh ID keyed by round or head SHA. See
-[GitHub snapshots](patterns.md#github-snapshots-through-gh) and [GitHub reads](github.md).
+`pr.list`, `pr.reviewThreads`, `issue.view`, `issue.kind`, `issue.timeline`, `codeScanning.alerts`).
+Each read is one `ctx.exec.json` over `gh api` argv with your ID, labelled
+`{ integration: 'github', op }`; authentication stays in `gh`. A truncated connection throws
+`IncompleteCollectionError` and is never checkpointed, and code scanning that is not set up returns
+`status: 'unavailable'`. A completed read replays forever under its ID, so observe new state with a
+fresh ID keyed by round or head SHA. See [GitHub snapshots](patterns.md#github-snapshots-through-gh)
+and [GitHub reads](github.md).
 
 Its waits `gh.waitChecks(id, { pr, sha, timeoutMs })`, `gh.waitPr(id, { pr, sha, until })` and
 `gh.waitReview(id, { pr, sha, since, reviewers })` are one `ctx.poll` each, so one `wait` record

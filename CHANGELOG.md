@@ -155,6 +155,12 @@
   `retry.on: ['process']` no longer retries it. The same holds for any other `ENOENT` or `EPIPE`
   error that did not come from starting a process, such as one from `node:fs` in a step callback.
   Record schema revision 24; failures saved before replay as they were.
+- Add two GitHub reads (#669; amends ADR 0044). `issue.kind` says whether a number names an issue, a
+  pull request or nothing (`missing`: a 404, a deleted or a transferred issue), with its title and
+  state. `issue.timeline` lists the events of an issue or pull request, all of them or only the
+  names in `events`. The merge-down and execute-epic-ticket packages use them in place of raw `gh`
+  calls. In merge-down, a pull request that names an issue its repository does not have now lands
+  without a linked issue; before, the run failed.
 - Let the windows of the GitHub waits pass in a dry run (#673; amends ADRs 0016 and 0045). The
   checks of a rehearsed wait run back to back, so `graceMs`, `staleGraceMs` and the settle of
   `codeqlReviewer` never expired and the rehearsal suspended. They now follow the virtual time of

@@ -126,14 +126,13 @@ given, else its own default root.
 | Report    | no agent                                                               | Tick the ticket's checklist line, append the ledger line, and survey again for `remaining` and `next`.                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 Every mechanical step is a durable effect that costs no model call. There is no Clerk, Copyist or
-Recopyist and no verified relay. GitHub reads, waits and writes go through `quiet-choir/github`,
-except for an issue read that answers a 404 with null, a versioned step over raw `gh api` in
-`lib/github.ts`. Git and the check suite run as versioned `ctx.step` callbacks (`lib/git.ts`,
-`lib/checks.ts`). The checklist tick and the slice insert are pure edits of the epic body, written
-with `issue.edit` by the steps merge-down uses for its follow-up epic
-(`merge-down.quiet-choir/lib/epic.ts`). Each reads before it writes, so a retry or resume finds the
-state the last attempt left: a ticked line is not ticked again, a listed slice is not listed again,
-a push that happened is skipped.
+Recopyist and no verified relay. GitHub reads, waits and writes go through `quiet-choir/github`, and
+the only package step beside it is the local ledger (`lib/github.ts`). Git and the check suite run
+as versioned `ctx.step` callbacks (`lib/git.ts`, `lib/checks.ts`). The checklist tick and the slice
+insert are pure edits of the epic body, written with `issue.edit` by the steps merge-down uses for
+its follow-up epic (`merge-down.quiet-choir/lib/epic.ts`). Each reads before it writes, so a retry
+or resume finds the state the last attempt left: a ticked line is not ticked again, a listed slice
+is not listed again, a push that happened is skipped.
 
 Nothing unverified is published. The implementer reports criteria, not `checkPassed` or a head;
 `verify` refuses missing reported commits, a branch with no commits of its own and a dirty tree; the
