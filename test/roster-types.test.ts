@@ -586,6 +586,34 @@ it('checks both names of an options.profiles map (#783)', () => {
       return null;
     },
   });
+  // A child picked at run time, from definitions whose rosters differ.
+  const other = defineWorkflow({
+    ...base,
+    name: 'other',
+    roster: defineRoster({ Judge: { harness: 'claude' }, Fixer: { harness: 'codex' } }),
+    run: () => Promise.resolve(null),
+  });
+  const picking = defineWorkflow({
+    ...base,
+    name: 'picking',
+    roster,
+    async run(ctx) {
+      const picked = Date.now() > 0 ? kid : other;
+      expectTypeOf(await ctx.workflow('a', picked, null)).toEqualTypeOf<null>();
+      expectTypeOf(await ctx.workflow('b', picked, null, settled)).toEqualTypeOf<
+        Settled<null, MapStepError>
+      >();
+      await ctx.workflow('c', Date.now() > 0 ? bare : other, null);
+      for (const each of Object.values({ kid, other, bare })) await ctx.workflow('d', each, null);
+      // The map takes the names of every candidate; the run checks the one it picked.
+      await ctx.workflow('e', picked, null, { profiles: { Judge: 'Reader', Fixer: 'text' } });
+      // @ts-expect-error -- no candidate has Judges.
+      await ctx.workflow('f', picked, null, { profiles: { Judges: 'Reader' } });
+      // @ts-expect-error -- this workflow has no Reeder.
+      await ctx.workflow('g', picked, null, { profiles: { Judge: 'Reeder' }, ...settled });
+      return null;
+    },
+  });
   // A bare context, an erased definition and an erased declaration keep any name.
   const permissive = async (
     ctx: WorkflowContext,
@@ -604,7 +632,7 @@ it('checks both names of an options.profiles map (#783)', () => {
       run: (inner) => inner.workflow('e', kid, null, { profiles: { Judge: 'Name' } }),
     });
   };
-  expect([parent.name, typeof permissive]).toEqual(['parent', 'function']);
+  expect([parent.name, picking.name, typeof permissive]).toEqual(['parent', 'picking', 'function']);
   expectTypeOf<RosterRoleNames<typeof roster>>().toEqualTypeOf<'Reader' | 'text'>();
   expectTypeOf<RosterRoleNames<EmptyRoster>>().toEqualTypeOf<'text'>();
   expectTypeOf<RosterRoleNames<Roster>>().toEqualTypeOf<string>();

@@ -112,7 +112,8 @@ name or the built-in `text`; a decider entry is not one. The mapping matters onl
 - **At typecheck**, when the child is passed as a definition or named from literal `children`. A
   bare `WorkflowContext` and an erased definition accept any name. For a child passed as a
   definition, TypeScript reports `No overload matches this call` on the child argument and does not
-  name the map, so check the map as well as the input.
+  name the map, so check the map as well as the input. For a child picked at run time, such as
+  `input.fix ? fix : report`, the map may name a role of either; the next check decides.
 - **When the call is made**, before the child starts. A wrong name is a `ConfigurationError`:
   `Unknown child role mapping: Judges. …` or
   `Child kid maps role Judge to Reeder, which is not a parent roster entry. …`. It rejects even

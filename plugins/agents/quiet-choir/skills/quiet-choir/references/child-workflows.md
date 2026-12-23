@@ -95,7 +95,9 @@ sites; a child definition's `requireGrants` is ignored, since only the root's (o
 mapping matters only under `requireGrants`, but both names are checked in every run: at typecheck
 for a typed child, and as a `ConfigurationError` before the child starts, also under
 `onError: 'return'`. When TypeScript says `No overload matches this call` about a child passed as a
-definition, check the names in the map as well as the input.
+definition, check the names in the map as well as the input. For a child picked at run time
+(`input.fix ? fix : report`), typecheck accepts the roles of either, and the run checks the one it
+picked.
 
 ### requireGrants: delegation ceilings
 

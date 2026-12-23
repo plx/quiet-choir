@@ -906,12 +906,17 @@ export interface WorkflowContext<
     S extends boolean,
     C extends readonly WorkflowDeclaration[],
     M extends string,
-    P extends AnyRoster = EmptyRoster,
+    // The child itself, not its roster: a roster also types the context of `run`, so two rosters
+    // never fit one parameter, and a call could not pick between two children at run time.
+    P extends Pick<WorkflowDeclaration, 'roster'>,
   >(
     id: string,
-    child: WorkflowDefinition<I, O, H, S, C, M, P>,
+    child: WorkflowDefinition<I, O, H, S, C, M> & P,
     input: NoInfer<I>,
-    options: ChildOptions<RosterRoleNames<NoInfer<P>>, RosterRoleNames<TRoster>> & {
+    options: ChildOptions<
+      RosterRoleNames<NonNullable<NoInfer<P>['roster']>>,
+      RosterRoleNames<TRoster>
+    > & {
       readonly onError: 'return';
     },
   ): Promise<Settled<O, MapStepError>>;
@@ -923,13 +928,16 @@ export interface WorkflowContext<
     S extends boolean,
     C extends readonly WorkflowDeclaration[],
     M extends string,
+    P extends Pick<WorkflowDeclaration, 'roster'>,
     TMode extends ErrorMode = 'throw',
-    P extends AnyRoster = EmptyRoster,
   >(
     id: string,
-    child: WorkflowDefinition<I, O, H, S, C, M, P>,
+    child: WorkflowDefinition<I, O, H, S, C, M> & P,
     input: NoInfer<I>,
-    options?: ChildOptions<RosterRoleNames<NoInfer<P>>, RosterRoleNames<TRoster>> & {
+    options?: ChildOptions<
+      RosterRoleNames<NonNullable<NoInfer<P>['roster']>>,
+      RosterRoleNames<TRoster>
+    > & {
       readonly onError?: TMode | undefined;
     },
   ): Promise<EffectResult<O, TMode, MapStepError>>;
