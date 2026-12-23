@@ -227,6 +227,23 @@ refused with a `TypeError`. `std.bash` holds the rule sets: `gitRead`, `ghRead`,
 `npmRun(...scripts)` and `rule(...words)`, plus the deny sets `noPush` and `noRewrite`. A narrowed
 `Bash` still counts as a shell, so a shell entry is `exec` and needs a grant under `requireGrants`.
 
+`std.claude.Web` reads files and can fetch from any site. For a role that only reads the web,
+replace its tools, and name the sites it may fetch with a rule in `allowedTools`:
+
+```ts
+import { defineRoster } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
+
+export const roster = defineRoster({
+  Researcher: {
+    ...std.claude.Web,
+    description: 'Searches the web and reads GitHub pages; reads no files.',
+    tools: ['WebSearch', 'WebFetch'],
+    allowedTools: ['WebSearch', 'WebFetch(domain:github.com)'],
+  },
+});
+```
+
 The Codex fragments carry no `maxTurns` or `maxBudgetUsd`: those are Claude-only limits that
 `CodexOptions` does not have, so a Codex entry cannot set them (and a spread that adds one, or
 `tools`, fails typecheck like any other Claude key on a Codex entry). The tier, limits and persona
@@ -254,7 +271,10 @@ effort: `Clerk` (haiku, low), `Copyist` (sonnet, low), `Scribe` (sonnet, medium)
 (sonnet, high), `Planner` (opus, high), `Skeptic` (opus, medium), `Surgeon` (opus, high) and `Judge`
 (opus, xhigh). A tier alone is a valid entry at the text baseline. `std.limits` resizes an entry:
 `Brief` (10 turns, USD 0.5, 5 minutes), `Standard` (25, 2, 15 minutes), `Extended` (40, 5, 30
-minutes), `Hour` (100, 10, 1 hour) and `Long` (200, 25, 2 hours).
+minutes), `Hour` (100, 10, 1 hour) and `Long` (200, 25, 2 hours). The limits of a capability
+fragment are fixed: a tier spread over it does not change them. `std.claude.Text` has the limits of
+a short answer, so add `std.limits.Standard` or larger to a role without tools that reads or writes
+a whole document.
 
 `std.personas` holds standing system prompts, each
 `{ harness: 'claude', description, appendSystemPrompt }`: `Clerk`, `Scout`, `Researcher`,

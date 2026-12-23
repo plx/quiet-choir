@@ -196,8 +196,12 @@ needs `--grant Fixer`. A parent that only reports composes `report`.
 Build entries from the `quiet-choir/std` fragments instead of retyping options: `std.claude.Text`,
 `ReadOnly` and `Edit` (and `std.codex`) carry the runtime's text, read-only and edit configurations,
 and `std.tiers` fixes a Claude model and effort (`Clerk`, `Copyist`, `Scribe`, `Mechanic`,
-`Planner`, `Skeptic`, `Surgeon`, ...). Compose by spread:
-`Mechanic: { ...std.claude.Edit, ...std.tiers.Mechanic, maxTurns: 200 }`. See
+`Planner`, `Skeptic`, `Surgeon`, ...). `std.limits` (`Brief`, `Standard`, `Extended`, `Hour`,
+`Long`) resizes the turn, spend and time limits, which a tier does not change: add `Standard` or
+larger to a `Text` role that handles a whole document. Compose by spread:
+`Mechanic: { ...std.claude.Edit, ...std.tiers.Mechanic, ...std.limits.Long }`. `std.claude.Web` also
+reads files. For a role that only reads the web, set `tools: ['WebSearch', 'WebFetch']`, and name
+the sites it may fetch with `allowedTools: ['WebSearch', 'WebFetch(domain:github.com)']`. See
 [agent calls](agent-calls.md#roster) for the entry rules.
 
 `validate --json` lists each workflow's roster in the `package` section, so you can check what a
