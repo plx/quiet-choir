@@ -22,10 +22,11 @@
  * });
  * ```
  *
- * A copy of either may leave entries out, but cannot add or change one: for that, build a roster
- * from `std.roles` instead. Under `requireGrants`, every `write` or `exec` entry needs a grant
- * before the body runs, even when the body never calls it: {@link readers} needs none, while
- * {@link standard} needs grants for its five editing roles.
+ * A copy of either may leave entries out, but cannot add or change one: for that, name the entries
+ * to keep in your own `defineRoster` call, from `std.roles` or from either roster. Under
+ * `requireGrants`, every `write` or `exec` entry needs a grant before the body runs, even when the
+ * body never calls it: {@link readers} needs none, while {@link standard} needs grants for its five
+ * editing roles.
  *
  * @module
  */

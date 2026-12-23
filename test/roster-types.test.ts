@@ -529,6 +529,50 @@ it('types ctx.roster from the entries a roster copy keeps (#794)', () => {
   expect(refused).toHaveLength(4);
 });
 
+it('derives a subset and a superset by naming entries (#625, #626)', () => {
+  const limits = { timeoutMs: 300_000 };
+  const shared = defineRoster(
+    {
+      Reader: { harness: 'claude', tools: ['Read'], maxTurns: 20, ...limits },
+      CodexReader: { harness: 'codex', sandbox: 'read-only', ...limits },
+      Scout: { harness: 'fake', thinking: 'deep' },
+      Triage: { decider: 'jev', model: 'jev-1' },
+      Writer: { harness: 'claude', tools: ['Edit'] },
+    },
+    { harnesses: [fake] },
+  );
+  const { Reader, CodexReader, Scout, Triage } = shared;
+  const subset = defineRoster({ Reader, CodexReader });
+  const superset = defineRoster(
+    { Reader, CodexReader, Scout, Triage, Extra: { harness: 'codex', effort: 'high' } },
+    { harnesses: [fake] },
+  );
+  type Shared = RosterAgents<typeof shared>;
+  type Superset = RosterAgents<typeof superset>;
+  expectTypeOf<RosterAgents<typeof subset>>().toEqualTypeOf<
+    Pick<Shared, 'Reader' | 'CodexReader'>
+  >();
+  expectTypeOf<Omit<Superset, 'Extra'>>().toEqualTypeOf<Omit<Shared, 'Writer'>>();
+  expectTypeOf<Superset['Extra']>().toEqualTypeOf<Shared['CodexReader']>();
+  expect(subset).toEqual({ Reader, CodexReader });
+  expect(superset).toEqual({
+    Reader: { harness: 'claude', tools: ['Read'], maxTurns: 20, timeoutMs: 300_000 },
+    CodexReader: { harness: 'codex', sandbox: 'read-only', timeoutMs: 300_000 },
+    Scout: { harness: 'fake', thinking: 'deep' },
+    Triage: { decider: 'jev', model: 'jev-1' },
+    Extra: { harness: 'codex', effort: 'high' },
+  });
+  // Never called: naming Scout alone would also throw at runtime.
+  const refused = () => {
+    // @ts-expect-error -- a registered harness must be passed again.
+    defineRoster({ Scout });
+    const claudeLimits = { ...limits, maxTurns: 20 };
+    // @ts-expect-error -- maxTurns is a Claude-only limit.
+    defineRoster({ CodexReader: { harness: 'codex', ...claudeLimits } });
+  };
+  expect(refused).toBeTypeOf('function');
+});
+
 it('types a decider entry as ctx.decide with the provider and model fixed', () => {
   const jev = defineDecisionProvider({
     name: 'jev',

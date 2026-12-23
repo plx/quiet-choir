@@ -184,8 +184,8 @@ export default defineWorkflow({
 });
 ```
 
-A copy of a roster may also leave entries out (`const { Fixer, ...readers } = roster`), but a copy
-that adds or changes an entry fails typecheck.
+To add an entry, name it beside the entries to keep. A copy may leave entries out
+(`const { Fixer, ...readers } = roster`), but one that adds or changes an entry fails typecheck.
 
 Under `--require-grants` the grant check covers every entry a workflow lists, before the body and
 whatever the input. A flag such as `fix: false` or a stage limit does not shorten the grant list.

@@ -78,7 +78,8 @@ export default defineWorkflow({
   `harness` is the discriminant: `'claude'` takes `ClaudeOptions`, `'codex'` takes `CodexOptions`,
   and a registered harness takes its declared schema. A Codex key on a Claude entry fails typecheck:
   there are no cross-harness `claude:` and `codex:` blocks, so a role that serves both harnesses
-  becomes one entry per harness (`Reader`, `CodexReader`).
+  becomes one entry per harness (`Reader`, `CodexReader`). Spread the limits both accept
+  (`timeoutMs`, `idleTimeoutMs`) from one object; `maxTurns` and `maxBudgetUsd` are Claude-only.
 - There is no `extends`: spread a shared entry (`{ ...Reviewer, model: 'sonnet' }`). Declare one as
   `const Reviewer = { harness: 'claude', … } satisfies RosterEntry`, which keeps the literal harness
   without `as const` (`satisfies RosterEntry<readonly [typeof myHarness]>` for a registered one).
@@ -106,6 +107,9 @@ export default defineWorkflow({
 - A [package](packages.md#roster) keeps one `roster.ts` at its root, which its workflows import.
   Each workflow's `roster` field is a `defineRoster` of only the entries it calls, and
   `workflow validate --json` reports each workflow's roster in the `package` section.
+- To derive a smaller or larger roster, name the entries to keep, and any new ones, in another
+  `defineRoster` call: `defineRoster({ Reader: roster.Reader, Tester: { … } })`. Each entry keeps
+  its type. `{ ...roster, Tester: { … } }` fails typecheck.
 
 A decider entry, `{ decider, model?, description? }`, names one of the workflow's `decisions`
 instead of a harness (checked when the workflow loads). `ctx.roster.Name` is then `{ decide }`:

@@ -103,7 +103,7 @@ when the definition loads (`Workflow review declares profiles, which were remove
 before a raw call, a `ctx.agent(name)` call, a `bind`, or a bound or roster call that passes
 `profile` runs anything. A raw call runs in the implicit `text` role, which `defaults` shapes.
 
-### Subsets of a shared roster
+### Subsets and supersets
 
 A workflow should list only the entries it calls: under `requireGrants`, every `write` or `exec`
 entry in its roster needs a grant, used or not. To use part of a shared roster, name the entries to
@@ -127,6 +127,22 @@ A rest copy that leaves entries out works too: `const { Mechanic, ...readers } =
 `ctx.roster` without `Mechanic`. A copy can only leave entries out. `{ ...roster, Extra: { … } }`,
 or a copy that changes an entry, fails typecheck, because `defineRoster` never checked that entry
 against its harness.
+
+To extend a roster, name its entries beside the new ones in one `defineRoster` call. Any roster's
+entries can be reused this way, `std.rosters.readers` included:
+
+```ts
+import { defineRoster } from 'quiet-choir';
+import { roster } from './roster.js';
+
+export const testingRoster = defineRoster({
+  Reviewer: roster.Reviewer,
+  Mechanic: roster.Mechanic,
+  Tester: { harness: 'codex', sandbox: 'workspace-write', description: 'Writes tests.' },
+});
+```
+
+If a reused entry runs on a registered harness, pass its definition in `harnesses` again.
 
 ### How an entry resolves
 
@@ -216,6 +232,23 @@ The Codex fragments carry no `maxTurns` or `maxBudgetUsd`: those are Claude-only
 `tools`, fails typecheck like any other Claude key on a Codex entry). The tier, limits and persona
 fragments are Claude-only for the same reason.
 
+A role that serves both harnesses is therefore two entries. Spread the limits that both accept
+(`timeoutMs` and `idleTimeoutMs`) from one object, and set the Claude-only ones on the Claude entry.
+Each spread is checked against its entry's harness, so an object that also holds `maxTurns` fails
+typecheck on the Codex entry:
+
+```ts
+import { defineRoster } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
+
+const readLimits = { timeoutMs: 1_200_000 };
+
+export const roster = defineRoster({
+  Reader: { ...std.claude.ReadOnly, ...readLimits, maxTurns: 40 },
+  CodexReader: { ...std.codex.ReadOnly, ...readLimits },
+});
+```
+
 `std.tiers` holds the model tiers of the native epic scripts. Each fixes only a Claude model and
 effort: `Clerk` (haiku, low), `Copyist` (sonnet, low), `Scribe` (sonnet, medium), `Mechanic`
 (sonnet, high), `Planner` (opus, high), `Skeptic` (opus, medium), `Surgeon` (opus, high) and `Judge`
@@ -275,7 +308,7 @@ Spread a role to adjust it, `{ ...std.roles.Mechanic, ...std.limits.Long }`, or 
 own roster. `std.rosters.readers` declares every `none` and `read` role, so it needs no grant under
 `requireGrants`; `std.rosters.standard` declares every role of the table (not the factories) and
 needs grants for `Editor`, `Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`, used or not.
-Neither can be extended with a spread ([above](#subsets-of-a-shared-roster)), so build your own from
+Neither can be extended with a spread ([above](#subsets-and-supersets)), so build your own from
 `std.roles` to add an entry. Changing a role's tools, model, effort or persona changes the identity
 of the calls that use it; its limits do not.
 
