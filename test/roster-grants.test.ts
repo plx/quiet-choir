@@ -696,6 +696,43 @@ describe('requireGrants opt-in on entries (#577)', () => {
     expect(saved.capabilities?.profiles['Fixer']?.access).toBe('write');
   });
 
+  it('needs no grant in a workflow that lists only the read-only entries of a shared roster (#784)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const shared = defineRoster({
+      Reader: { harness: 'claude', tools: ['Read'] },
+      Fixer: fixer,
+    });
+    const { invoke, harness } = fake();
+    const options = { stateDir, input: null, harness, requireGrants: true };
+    // Only Reader is called, but the grant check covers every entry the workflow lists.
+    const body = vi.fn();
+    const full = defineWorkflow({
+      ...base,
+      roster: shared,
+      async run(ctx) {
+        body();
+        return (await ctx.roster.Reader.text('read', { prompt })).output;
+      },
+    });
+    await expect(runs.run(full, { ...options, runId: 'full' })).rejects.toThrow(fixerMessage);
+    expect(body).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+
+    const report = defineWorkflow({
+      ...base,
+      roster: defineRoster({ Reader: shared.Reader }),
+      async run(ctx) {
+        return (await ctx.roster.Reader.text('read', { prompt })).output;
+      },
+    });
+    const run = await runs.run(report, { ...options, runId: 'report' });
+    expect(run).toMatchObject({ status: 'completed', grants: [] });
+    expect(run.capabilities?.requiredGrants).toEqual([]);
+    expect(run.capabilities?.profiles).not.toHaveProperty('Fixer');
+  });
+
   it('records and pins entry grants with the layer off and still rejects unknown names', async ({
     stateDir,
     runs,

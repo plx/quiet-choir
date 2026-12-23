@@ -106,16 +106,23 @@ sites, and a child definition's `requireGrants` is ignored: only the root's sett
 
 Under `requireGrants`, child roles map to parent roles of the same name by default, and
 `options.profiles` maps a child's role to a differently named parent role (an unknown child role in
-it is an error). Child roster entries are checked before child effects. Tools, permissions, sandbox
-and native escape controls cannot exceed the delegated role; opaque controls require matching
-configuration. A child call's directories must be listed by the parent role (`claude.addDirs`,
-`codex.addDirs`): directory membership is literal. Missing or insufficient roles fail explicitly.
-Raw call-site capabilities are checked too, even with `strictProfiles: false`. A parent role that is
-elevated still needs the run's grant before the child uses it. A parent [roster entry](roster.md)
-delegates on its pinned harness only: the child role must be an entry pinned to the same harness at
-no higher access, or delegation fails with `Child role … exceeds parent role …: harness (…)` (or
-`: access`). Restrictions on a harness a child entry cannot run on, such as a parent's Claude
-`disallowedTools` for a Codex entry, do not bind it.
+it is an error). Every entry the child lists is checked before child effects, even one this input
+never reaches. Tools, permissions, sandbox and native escape controls cannot exceed the delegated
+role; opaque controls require matching configuration. A child call's directories must be listed by
+the parent role (`claude.addDirs`, `codex.addDirs`): directory membership is literal. Missing or
+insufficient roles fail explicitly. Raw call-site capabilities are checked too, even with
+`strictProfiles: false`. A parent role that is elevated still needs the run's grant before the child
+uses it. A parent [roster entry](roster.md) delegates on its pinned harness only: the child role
+must be an entry pinned to the same harness at no higher access, or delegation fails with
+`Child role … exceeds parent role …: harness (…)` (or `: access`). Restrictions on a harness a child
+entry cannot run on, such as a parent's Claude `disallowedTools` for a Codex entry, do not bind it.
+
+To compose work without a ceiling for an entry you do not need, compose a narrower child: a workflow
+whose roster lists only the entries it calls ([launch grants](roster.md#launch-grants-and-pins)
+shows the split). A read-only Codex entry can instead map to the built-in `text` role, whose Codex
+sandbox is also read-only: `profiles: { CodexJudge: 'text' }`. The mapping delegates the entry,
+within the text baseline's limits; it does not withhold it, and a call through it runs. No mapping
+withholds an entry.
 
 Under `requireGrants`, child models/effort inherit the mapped parent's values when omitted. Parent
 `--profile` limit overrides pass through role mappings, and child call limits are bounded by the

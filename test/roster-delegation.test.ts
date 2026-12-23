@@ -545,6 +545,67 @@ describe('inline child delegation', () => {
     expect(tools).toHaveLength(2);
   });
 
+  it('needs no ceiling for an entry a narrower child leaves out, and lets a read-only Codex entry run under text (#784)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const judges = defineRoster({
+      Judge: { harness: 'claude', tools: ['Read'] },
+      CodexJudge: { harness: 'codex' },
+    });
+    const both = defineWorkflow({
+      ...base,
+      name: 'both',
+      input: z.object({ crossHarness: z.boolean() }),
+      roster: judges,
+      async run(ctx, { crossHarness }) {
+        await ctx.roster.Judge.text('judge', { prompt: 'j' });
+        if (crossHarness) await ctx.roster.CodexJudge.text('codex-judge', { prompt: 'j' });
+        return null;
+      },
+    });
+    const narrow = defineWorkflow({
+      ...base,
+      name: 'narrow',
+      roster: defineRoster({ Judge: judges.Judge }),
+      async run(ctx) {
+        await ctx.roster.Judge.text('judge', { prompt: 'j' });
+        return null;
+      },
+    });
+    const { invoke, harness } = fake();
+    const parent = defineWorkflow({
+      ...base,
+      name: 'parent',
+      requireGrants: true,
+      children: [both, narrow],
+      roster: defineRoster({ Reader: { harness: 'claude', tools: ['Read'] } }),
+      async run(ctx) {
+        // The child is refused for the entry this input never reaches.
+        await expect(
+          ctx.workflow('refused', both, { crossHarness: false }, { profiles: { Judge: 'Reader' } }),
+        ).rejects.toThrow('Child both role CodexJudge has no parent grant CodexJudge');
+        expect(invoke).not.toHaveBeenCalled();
+        await ctx.workflow('narrow', narrow, null, { profiles: { Judge: 'Reader' } });
+        // The mapping delegates the entry: it does not withhold it.
+        await ctx.workflow(
+          'mapped',
+          both,
+          { crossHarness: true },
+          { profiles: { Judge: 'Reader', CodexJudge: 'text' } },
+        );
+        return null;
+      },
+    });
+    const run = await runs.run(parent, { stateDir, runId: 'narrow', input: null, harness });
+    expect(run.status).toBe('completed');
+    expect(invoke.mock.calls.map(([request]) => request.harness)).toEqual([
+      'claude',
+      'claude',
+      'codex',
+    ]);
+  });
+
   it('ignores a child definition requireGrants: the root decides for every child', async ({
     stateDir,
     runs,
