@@ -1867,6 +1867,28 @@ describe('workflow rm of a leftover launch directory', () => {
     expect(await gone(directory)).toBe(true);
   });
 
+  it('judges a bound record whose launch has no log by its runner', async () => {
+    // A stale start's record landed after rm deleted its log, and the next start skipped the number.
+    const directory = join(stateDir, 'logless');
+    const launch = join(directory, 'launch');
+    await mkdir(launch, { recursive: true });
+    const log = { dev: '1', ino: '2', birthtimeNs: '3' };
+    expect(await writeRunnerIdentity(launch, 1, process.pid, log)).toBe(true);
+    const refusal = refused(await remove('logless', { force: true }), 'run.active');
+    expect(refusal.details).toMatchObject({
+      launches: [{ n: 1, pid: process.pid, state: 'alive', inFlight: true }],
+    });
+    expect((await listRuns({ stateDir })).leftoverLaunches).toEqual([]);
+
+    await rm(join(launch, '1.runner.json'));
+    expect(await writeRunnerIdentity(launch, 1, DEAD, log)).toBe(true);
+    expect((await listRuns({ stateDir })).leftoverLaunches).toMatchObject([
+      { runId: 'logless', launches: [1], log: null },
+    ]);
+    expect(removed(await remove('logless')).launchOnly).toBe(true);
+    expect(await gone(directory)).toBe(true);
+  });
+
   it('previews a removable leftover, changing nothing', async () => {
     const directory = await leftover('broken');
     const before = await snapshot(root);

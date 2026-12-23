@@ -46,6 +46,10 @@
 - Give package authors one ignore pattern that keeps Prettier off every package's prompt templates,
   `**/*.quiet-choir/prompts/` (#674). A formatter that rewraps a template changes step identity.
   `docs/packages.md` says where the line goes.
+- Let `workflow list` report and `workflow rm` remove a launch that holds only a runner record whose
+  log is gone, once that runner is dead (#598; amends ADR 0055). Since #465 it counted as in flight
+  for good and had to be deleted by hand. A record bound to another log than the one present is
+  still never trusted.
 - Keep a live owner's lock that was moved aside by mistake and could not be put back (#595; amends
   ADR 0030). When another process took the lock path in that moment, the failure was hidden and the
   next owner deleted the displaced lock with its child records. The command that moved it now says
@@ -764,16 +768,16 @@
   (#465, [ADR 0055](docs/decisions/0055-remove-leftover-launch-directories.md)). `workflow start`
   now binds `launch/<n>.runner.json` to the `<n>.log` it allocated with a `log` field of
   `{dev, ino, birthtimeNs}` decimal strings. `workflow rm` and `workflow list` judge a record whose
-  binding differs from the current `<n>.log`, or whose launch has no log, as an unreadable runner
-  record, so the launch stays in flight and rm refuses it with `run.active` even with `--force`.
-  When start's own record write fails, it removes any record in that slot not bound to its log, so
-  the launch is judged by its age, unless the slot's log is no longer its own, in which case start
-  is the stale one and keeps the newer start's record. Records from older builds carry no binding
-  and are judged as before. Where Node reports the change time as the birth time, a birth time that
-  alone differs from a log whose birth and change times are equal is ambiguous: a dead runner then
-  settles the launch only past the one-hour floor. A launch that holds only a stale bound record and
-  no log now stays in flight for good, as a damaged record does; remove it by hand. The start
-  outcome and the CLI details are unchanged.
+  binding differs from the current `<n>.log` as an unreadable runner record, so the launch stays in
+  flight and rm refuses it with `run.active` even with `--force`. When start's own record write
+  fails, it removes any record in that slot not bound to its log, so the launch is judged by its
+  age, unless the slot's log is no longer its own, in which case start is the stale one and keeps
+  the newer start's record. Records from older builds carry no binding and are judged as before.
+  Where Node reports the change time as the birth time, a birth time that alone differs from a log
+  whose birth and change times are equal is ambiguous: a dead runner then settles the launch only
+  past the one-hour floor. A launch that holds only a bound record and no log is judged by its
+  runner (#598), so `workflow rm` can remove it once that runner is dead. The start outcome and the
+  CLI details are unchanged.
 - A rare race can no longer mark another process's freshly published run or worktree administration
   lock released (#446, [ADR 0030](docs/decisions/0030-rename-published-run-locks.md)). The
   released-owner rewrite, shared by a run lock's release with live children and the administration

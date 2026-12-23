@@ -200,7 +200,6 @@ describe('judging a launch', () => {
       'another inode, where the birth time is the change time',
       { ...current, ino: '18446744073709551556', ctimeNs: log.birthtimeNs },
     ],
-    ['no current log', null],
   ] as const)(
     'a record bound to %s is unparsable even with a dead runner and old files, reading no liveness',
     ([, observed]) => {
@@ -221,6 +220,22 @@ describe('judging a launch', () => {
       expect(read).toBe(false);
     },
   );
+
+  it('a bound record in a launch without a log follows its runner, whatever its age', () => {
+    for (const state of ['alive', 'dead', 'unknown', 'remote'] as const)
+      expect(
+        judgeLaunch(
+          { n: 1, runnerText: runner(bound), newestMtimeMs: now, log: null },
+          context(state),
+        ),
+      ).toEqual({
+        n: 1,
+        state: state === 'dead' ? 'settled' : 'in-flight',
+        runner: state,
+        pid: identity.pid,
+        host: 'here',
+      });
+  });
 
   it('a record bound to the current log follows its runner', () => {
     const judge = (state: RunnerLiveness) =>
