@@ -344,7 +344,7 @@ export default defineWorkflow({
   call inside `ctx.scope` or `ctx.map` takes the IDs `ctx.decide` would. Inside an inline child,
   `ctx.roster` is the child's roster and resolves against the child's `decisions`.
 - **Not a role.** A decider entry has no capabilities, grant, pin or `--profile` override (an
-  override naming one fails with `Unknown override profile: Triage.`), needs no grant under
+  override naming one fails with `Unknown override role: Triage.`), needs no grant under
   `requireGrants`, and is not an `Agent`, so it cannot fill a [team](#teams) slot or be passed to a
   helper typed `Agent`.
 
@@ -561,7 +561,7 @@ on a registered harness expects tools when that harness's access is above `none`
 `std.claude.Text` is false, `std.claude.ReadOnly` and `std.claude.Edit` are true, and an entry that
 only adds Codex `workspace-write` is true; set it explicitly to override. When it is true and a
 completed attempt reports zero tool calls, the step gets the warning
-`no-tool-use: Profile <name> expects tool use, but the <harness> attempt completed without a tool call.`
+`no-tool-use: Role <name> expects tool use, but the <harness> attempt completed without a tool call.`
 The count comes from the attempt's stream (`attemptHistory[].diagnostics.toolUses`); a Claude call
 with an empty tool list, or an adapter that reports no count, never warns. The warning never fails
 the attempt.

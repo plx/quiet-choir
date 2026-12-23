@@ -443,10 +443,10 @@ describe('decider entries are not roles', () => {
     ).toEqual({});
   });
 
-  it('refuses a --profile override naming a decider as an unknown profile', () => {
+  it('refuses a --profile override naming a decider as an unknown role', () => {
     const { capabilities: manifest } = describeWorkflow(definition);
     expect(() => validateProfileOverrides([{ profile: 'Triage', timeoutMs: 1 }], manifest)).toThrow(
-      'Unknown override profile: Triage.',
+      'Unknown override role: Triage.',
     );
     expect(validateProfileOverrides([{ profile: 'Mechanic', timeoutMs: 1 }], manifest)).toEqual([
       { profile: 'Mechanic', timeoutMs: 1 },

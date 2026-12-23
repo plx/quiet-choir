@@ -110,7 +110,7 @@ writeFileSync('roster-body-started','yes');return (await ctx.roster.${entry}.tex
   assert.match(rosterFirst.stderr, /turns=40;[\s›]*costUsd=0.31/);
   assert.equal(existsSync(join(fixture, 'roster-body-started')), true);
   assert.deepEqual(rosterRecord().steps.pending.warnings, [
-    'Profile Reviewer: 1 permission denials reported.',
+    'Role Reviewer: 1 permission denials reported.',
   ]);
   const rosterResumed = cli(
     ...rosterArgs,

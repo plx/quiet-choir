@@ -6,6 +6,13 @@
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.
   A fixture file copied from the recipe needs an answer for the new `grounded` question.
+- Name roles and roster entries, not profiles, in the remaining messages (#698, #624). A misspelled
+  `--profile` name fails with `Unknown override role: X.`; the step warnings read
+  `Role X: N permission denials reported.` and `no-tool-use: Role X expects tool use, …`; and the
+  turn-limit, budget-limit and idle-timeout hints, the grant recovery hint and `next` entry, the
+  dry-run limit warning and the `sensitiveOptions` refusal of `defineHarness` changed the same way.
+  The `no-tool-use:` prefix, the `--profile` flag and the `profile` record fields keep their names.
+  Text already saved in a run record does not change.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at

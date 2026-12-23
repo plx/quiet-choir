@@ -11,7 +11,7 @@
  * - A run with no recorded step or map gets no hint: there is nothing to reuse.
  * - Only a configuration or authoring failure, or a settled map whose only change is its mapper,
  *   suggests `--accept-code-change`. A grant failure names `--grant` (with the access class alone
- *   when call-site capability overrides make a profile grant ineffective), a replay divergence
+ *   when call-site capability overrides make a roster entry grant ineffective), a replay divergence
  *   names `--fork-from` and, only for a run with a stored launch, `workflow resume RUN
  *   --strict-replay` (an embedded run without one is told to resume strictly through its embedding
  *   application), and any other settled map change names `--fork-from`.
@@ -31,8 +31,8 @@
  * `recoveryHint` and the run's `next` commands both follow it.
  *
  * - `grant`: a missing access grant, which arises only under `requireGrants`; `profile` is the
- *   profile that needs it and `access` the access level it requires. `classOnly` when the call has
- *   call-site capability overrides, which a grant of the profile does not cover, so only
+ *   role that needs it and `access` the access level it requires. `classOnly` when the call has
+ *   call-site capability overrides, which a grant of the roster entry does not cover, so only
  *   `--grant <access>` or `--grant all` admits it.
  * - `divergence`: a replay that left the recorded path.
  * - `map-changed`: a settled map that changed after an item completed; `mapperOnly` when only its
@@ -49,13 +49,13 @@ export type RecoveryCause =
   | {
       /** A missing access grant. */
       readonly kind: 'grant';
-      /** The profile that needs the grant, as `--grant` names it. */
+      /** The role that needs the grant, as `--grant` names it. */
       readonly profile: string;
-      /** The access level the profile requires, such as `write`. */
+      /** The access level the role requires, such as `write`. */
       readonly access: string;
       /**
-       * Present when the call has call-site capability overrides: a grant of the profile does not
-       * admit it, only an access-class grant does.
+       * Present when the call has call-site capability overrides: a grant of the roster entry
+       * does not admit it, only an access-class grant does.
        */
       readonly classOnly?: true;
     }
@@ -120,7 +120,7 @@ export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined
   switch (cause.kind) {
     case 'grant':
       return cause.classOnly
-        ? `Grant the access class, then resume: --resume --grant ${cause.access} (or --grant all); a call with call-site capability overrides ignores profile grants. Completed steps are reused.`
+        ? `Grant the access class, then resume: --resume --grant ${cause.access} (or --grant all); a call with call-site capability overrides ignores roster entry grants. Completed steps are reused.`
         : `Grant the access, then resume: --resume --grant ${cause.profile} (or --grant ${cause.access}, or --grant all); completed steps are reused.`;
     case 'divergence': {
       const strict = input.launchable

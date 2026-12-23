@@ -37,6 +37,16 @@ function replayedError(kind: ErrorKind, message: string): HarnessError {
   return error;
 }
 
+it('names the role and the step policy that overrides its limit', () => {
+  const limited = profileLimitError(harnessError('turn-limit'), 'x', 'Reviewer', execution);
+  const idle = idleTimeoutError(harnessError('idle-timeout'), 'x', 'Reviewer', execution) as Error;
+  for (const message of [limited.message, idle.message]) {
+    expect(message).toContain('(role Reviewer');
+    expect(message).toContain('--resume --profile Reviewer.');
+    expect(message).toContain("A step policy overrides this role's limit. Also append --policy");
+  }
+});
+
 describe('recovery hints are added once', () => {
   it.each(['turn-limit', 'budget-limit'] as const)(
     'keeps a %s message that already carries the hint',

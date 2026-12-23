@@ -1398,7 +1398,7 @@ it('gives a stale or failed summary a resume next entry and prints it as Next:',
 
 it('shows the tool-use count, step warnings and idle deadline of agent calls', () => {
   const warning =
-    'no-tool-use: Profile readonly expects tool use, but the claude attempt completed without a tool call.';
+    'no-tool-use: Role Reviewer expects tool use, but the claude attempt completed without a tool call.';
   const counted = agentStep(1, { harness: 'claude', model: 'sonnet', effort: 'high' });
   const [attempt] = counted.attemptHistory ?? [];
   if (!attempt) throw new Error('fixture attempt missing');

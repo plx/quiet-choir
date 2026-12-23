@@ -624,7 +624,7 @@ describe('formatEventLine', () => {
 });
 
 const noToolUse =
-  'no-tool-use: Profile readonly expects tool use, but the claude attempt completed without a tool call.';
+  'no-tool-use: Role Reviewer expects tool use, but the claude attempt completed without a tool call.';
 
 describe('shared formatter', () => {
   // The same transitions as the runner emits them live and as a follower reads them back from the

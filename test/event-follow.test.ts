@@ -234,7 +234,7 @@ describe('recordEventLines derivation', () => {
 
   it('carries toolUses per attempt and warnings only for the latest completed attempt', () => {
     const agentCall = { request: { harness: 'claude' } as RequestSummary };
-    const warning = 'no-tool-use: Profile readonly expects tool use, but it ran none.';
+    const warning = 'no-tool-use: Role Reviewer expects tool use, but it ran none.';
     const run = record({
       steps: {
         retried: step(

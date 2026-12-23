@@ -7,6 +7,9 @@
 - Amended by #333: the compact `--events` stream and `workflow events` carry the count as `toolUses`
   on agent step terminal lines and the warnings as `msg` on `step.completed`
   ([0037](0037-compact-event-stream.md), [0038](0038-code-free-event-follower.md)).
+- Amended by #624: the warning names the call's role,
+  `no-tool-use: Role <name> expects tool use, …`, because roster entries replaced profiles (ADR
+  0063).
 
 ## Context
 

@@ -263,7 +263,7 @@ tool run or reasoning stretch: a too-small deadline fails the same way on every 
 blocks without the `StructuredOutput` carrier, Codex command/file/MCP/web-search items). When the
 entry's `expectsToolUse` is true (default: any Claude tool or a Codex sandbox beyond read-only) and
 a completed attempt used none, the step gets a warning
-`no-tool-use: Profile <name> expects tool use, ...`, shown on `agent.finished` and in `inspect`; it
+`no-tool-use: Role <name> expects tool use, ...`, shown on `agent.finished` and in `inspect`; it
 never fails the call. Custom adapters opt in by passing `idleTimeoutMs` to `runProcess` and
 reporting `toolUses`.
 

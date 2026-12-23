@@ -175,16 +175,19 @@ describe('launch overrides and the manifest', () => {
     );
     expect(() =>
       validateProfileOverrides([{ profile: 'Reviewr', maxTurns: 60 }], capabilities),
-    ).toThrow('Unknown override profile');
+    ).toThrow('Unknown override role');
     // The removed presets (#726) are unknown roles, so a saved rule naming one is refused too.
     for (const preset of ['readonly', 'edit'])
       expect(() =>
         validateProfileOverrides([{ profile: preset, maxTurns: 60 }], capabilities),
-      ).toThrow(`Unknown override profile: ${preset}.`);
+      ).toThrow(`Unknown override role: ${preset}.`);
+    expect(() => validateProfileOverrides([{ profile: 'Reviewer' }], capabilities)).toThrow(
+      'A role override must set a limit.',
+    );
     const options = { stateDir, runId, input: null };
     await expect(
       runs.run(definition, { ...options, profileOverrides: [{ profile: 'Reviewr', maxTurns: 2 }] }),
-    ).rejects.toThrow('Unknown override profile');
+    ).rejects.toThrow('Unknown override role');
     await expect(runs.run(definition, { ...options, grants: ['Reviewr'] })).rejects.toThrow(
       'Unknown grant',
     );

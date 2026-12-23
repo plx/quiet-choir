@@ -84,9 +84,7 @@ describe('denial and limit diagnostics', () => {
         harness: { invoke: () => Promise.resolve({ ...reply, permissionDenials: 2 }) },
       });
       expect(result.output).toBe(mode === 'warn' ? 'ok' : 'permission');
-      expect(result.steps['ask']?.warnings).toEqual([
-        'Profile Scout: 2 permission denials reported.',
-      ]);
+      expect(result.steps['ask']?.warnings).toEqual(['Role Scout: 2 permission denials reported.']);
       if (mode === 'fail')
         expect(result.steps['ask']?.failedAttempts?.[0]?.usage?.costUsd).toBe(0.31);
     },
@@ -182,7 +180,7 @@ describe('denial and limit diagnostics', () => {
     if (!(failed instanceof WorkflowRunError)) throw failed;
     expect(failed.cause).toBe(error);
     const saved = await readRun({ stateDir, runId });
-    expect(saved.steps['ask']?.warnings).toEqual(['Profile text: 2 permission denials reported.']);
+    expect(saved.steps['ask']?.warnings).toEqual(['Role text: 2 permission denials reported.']);
     expect(saved.steps['ask']?.failedAttempts?.[0]?.usage?.costUsd).toBe(0.31);
     expect(parseProfileOverride('text.maxBudgetUsd=1e-7')).toEqual({
       profile: 'text',

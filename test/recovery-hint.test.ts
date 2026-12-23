@@ -103,12 +103,12 @@ describe('chooseRecoveryHint', () => {
     },
   );
 
-  it('names only the access class when call-site capability overrides ignore profile grants', () => {
+  it('names only the access class when call-site capability overrides ignore entry grants', () => {
     const chosen = hint({
       cause: { kind: 'grant', profile: 'fixer', access: 'exec', classOnly: true },
     });
     expect(chosen).toBe(
-      'Grant the access class, then resume: --resume --grant exec (or --grant all); a call with call-site capability overrides ignores profile grants. Completed steps are reused.',
+      'Grant the access class, then resume: --resume --grant exec (or --grant all); a call with call-site capability overrides ignores roster entry grants. Completed steps are reused.',
     );
     expect(chosen).not.toContain('--grant fixer');
   });

@@ -97,12 +97,13 @@ function failedNext(
       // pre-body grant refusal that first opts the run in), so the resume need not repeat
       // --require-grants. `workflow resume` takes no --grant; `execute --resume` resumes the stored
       // entrypoint too.
-      // Call-site capability overrides ignore profile grants, so only the access class admits them.
+      // A call with call-site capability overrides ignores roster entry grants, so only the access
+      // class admits it.
       return [
         {
           why: cause.classOnly
-            ? `Profile ${cause.profile} needs ${cause.access} access for call-site capability overrides, which profile grants do not cover; grant the access class and resume. The grant is saved for later resumes, and completed steps are reused.`
-            : `Profile ${cause.profile} needs ${cause.access} access; grant it and resume. The grant is saved for later resumes, and completed steps are reused.`,
+            ? `Role ${cause.profile} needs ${cause.access} access for call-site capability overrides, which roster entry grants do not cover; grant the access class and resume. The grant is saved for later resumes, and completed steps are reused.`
+            : `Role ${cause.profile} needs ${cause.access} access; grant it and resume. The grant is saved for later resumes, and completed steps are reused.`,
           argv: workflowArgv(
             launcher,
             'execute',

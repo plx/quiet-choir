@@ -229,7 +229,7 @@ structured form with every question is `steps[].decision` in `inspect --json --s
   "costUsd": 0.0312,
   "toolUses": 0,
   "phase": "verify",
-  "msg": "no-tool-use: Profile readonly expects tool use, but the claude attempt completed without a tool call."
+  "msg": "no-tool-use: Role Reviewer expects tool use, but the claude attempt completed without a tool call."
 }
 ```
 

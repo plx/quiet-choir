@@ -441,7 +441,7 @@ export class RehearsalHarness extends FixtureHarness {
           .map(([key]) => key);
         if (defaults.length)
           this.warnings.add(
-            `Step ${call.stepId}: default/profile limits remain in use for ${defaults.join(', ')}.`,
+            `Step ${call.stepId}: default/role limits remain in use for ${defaults.join(', ')}.`,
           );
       }
     }
