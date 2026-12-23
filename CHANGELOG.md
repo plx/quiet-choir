@@ -121,6 +121,12 @@
   of ending `blocked`. execute-epic-ticket ticks and extends the epic checklist with `issue.edit`,
   so it reads the body again, instead of overwriting it, when someone else edited it meanwhile. An
   unfinished run of either package needs `--accept-code-change` to resume.
+- Record kind `configuration` for a configuration failure inside an attempt (#514; amends ADR 0007).
+  A missing harness adapter, a command without a process runner or a worktree base that does not
+  resolve recorded `unknown` on the attempt, on `rootCause` and in events, although a refusal before
+  an attempt already said `configuration`. Such a failure is still never retried or settled:
+  `retry.on` accepts `configuration` and matches nothing. An adapter or fixture that claims the kind
+  is still `unknown`. Saved records keep the kind they have.
 - Let `ctx.readFile` and `ctx.writeFile` settle a path that does not resolve (#756; amends ADRs 0007
   and 0021). A parent that is a regular file, a symlink loop, an unreadable directory or a dangling
   symlink rejected the run even with `onError: 'return'`, recorded no step, and suggested

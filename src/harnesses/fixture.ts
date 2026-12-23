@@ -158,7 +158,7 @@ export type FixtureDecision =
       /**
        * Failure category, so `retry.on` and branches on `error.kind` can be rehearsed; without it
        * the failure is `unknown`. `configuration` is refused: configuration failures are fatal and
-       * never settled or retried, so an attempt-recorded failure can never be one.
+       * never settled or retried, while an entry replays an ordinary failure.
        */
       readonly kind?: ErrorKind;
     };
@@ -214,8 +214,8 @@ function recordWithoutProto<T extends z.ZodType>(schema: T) {
 }
 
 const tokenCount = z.number().nonnegative().nullable().optional();
-// An attempt-recorded decision failure is never `configuration` (those are fatal, never settled or
-// retried), so an entry cannot claim it.
+// A `configuration` failure is fatal, never settled or retried, while an entry replays an ordinary
+// one, so it cannot claim that kind.
 const decisionErrorKind = errorKindSchema.exclude(['configuration']);
 const decisionEntry = z.union([
   z.strictObject({

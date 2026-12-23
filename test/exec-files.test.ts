@@ -2087,15 +2087,22 @@ describe("settled commands and files (onError: 'return')", () => {
 
   it('rejects a missing process adapter without settling, then runs the command live on resume', async () => {
     const workflow = definition(async (ctx) => {
-      const result = await ctx.exec('one', ['fake'], { onError: 'return' });
+      const result = await ctx.exec('one', ['fake'], {
+        onError: 'return',
+        // Accepted, but a configuration failure is fatal before the filter is read (#514).
+        retry: { maxAttempts: 3, delayMs: 0, on: ['configuration'] },
+      });
       return result.ok ? result.value.stdout : 'settled';
     });
     const error: unknown = await runWorkflow(workflow, setup()).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(WorkflowRunError);
     expect((error as WorkflowRunError).cause).toBeInstanceOf(ConfigurationError);
-    const step = (await readRun(setup())).steps['one'];
+    const failed = await readRun(setup());
+    const step = failed.steps['one'];
     expect(step?.status).toBe('failed');
     expect(step?.settledError).toBeUndefined();
+    expect(step?.attemptHistory?.map((attempt) => attempt.errorKind)).toEqual(['configuration']);
+    expect(failed.rootCause).toMatchObject({ stepId: 'one', errorKind: 'configuration' });
     const run = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
     const resumed = await runWorkflow(workflow, {
       ...setup(),

@@ -201,7 +201,8 @@ const decisionOutput = z.object({
  * The optional `kind` field of an exported error rule. `unknown` is what a kindless failure records
  * and a kindless rule replays as `unknown`, so it is left out and kindless exports stay unchanged.
  * `cancelled` is left out too: a replayed `cancelled` HarnessError is fatal, so it would turn an
- * absorbed failure into one that is never retried or settled.
+ * absorbed failure into one that is never retried or settled. So is `configuration`, which an
+ * absorbed missing adapter records: a replayed error that claims it is `unknown`.
  *
  * A replayed rule always rejects with a `HarnessError` of the exported kind. Failures the runtime
  * classified from other error classes, such as local output validation (`schema`, which originally
@@ -210,7 +211,11 @@ const decisionOutput = z.object({
  * `FixtureHarness` change, which is left to #147 and #309.
  */
 function exportedKind(kind: ErrorKind | null | undefined): { readonly kind?: ErrorKind } {
-  return kind === undefined || kind === null || kind === 'unknown' || kind === 'cancelled'
+  return kind === undefined ||
+    kind === null ||
+    kind === 'unknown' ||
+    kind === 'cancelled' ||
+    kind === 'configuration'
     ? {}
     : { kind };
 }
@@ -331,10 +336,11 @@ const pollCompletion = z.object({ by: z.literal('poll') });
  * order. A rule carries the raw result, so the replayed command goes through the same `okExitCodes`
  * and `exec.json` schema checks and succeeds or fails as it did. A command whose runner gave no
  * result (spawn failure, timeout) gets an error rule with the recorded kind, message and `started`,
- * which is all the record holds: a timeout's signal and partial output do not replay. Two kinds get
- * none. `cancelled` comes from the parent's own end. `unknown` can be a `ConfigurationError`, which
- * the record does not tell apart and which must stay fatal. A result with a signal, no exit code or
- * truncated output gets no rule either, because a result rule can carry none of those.
+ * which is all the record holds: a timeout's signal and partial output do not replay. Three kinds
+ * get none. `cancelled` comes from the parent's own end. `configuration` is a `ConfigurationError`,
+ * which must stay fatal. `unknown` can be one in a record from before that kind (#514). A result
+ * with a signal, no exit code or truncated output gets no rule either, because a result rule can
+ * carry none of those.
  *
  * A rule gets `call` only when another recorded command of the parent also meets its filters (the
  * same argv prefix, or any command for a `{ shell }` rule, with equal digests): it is then 1 plus
@@ -378,7 +384,9 @@ function innerExecRules(
 /** What an exec rule answers for a recorded inner command, or undefined when none can. */
 function innerOutcome({ result, error }: InnerCommand): ExecOutcome | undefined {
   if (error !== undefined)
-    return error.kind === 'cancelled' || error.kind === 'unknown' ? undefined : errorOutcome(error);
+    return ['cancelled', 'configuration', 'unknown'].includes(error.kind)
+      ? undefined
+      : errorOutcome(error);
   if (
     result?.signal !== null ||
     result.code === null ||

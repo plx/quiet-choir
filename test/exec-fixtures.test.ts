@@ -2323,7 +2323,7 @@ describe('fixture export of inner context.exec commands (#317)', () => {
         'gh big': [reply('head...tail', { truncated: true })],
         'gh killed': [reply('', { code: null, signal: 'SIGKILL' })],
         'gh lost': [new Error('connection lost')],
-        // Recorded with kind `unknown`, like the one above: exporting it would make it ordinary.
+        // Fatal: exporting it would make it ordinary.
         'gh unmatched': [new ConfigurationError('No exec fixture matches.')],
         'gh fine': [reply('ok'), reply('ok')],
       }),
@@ -2346,7 +2346,7 @@ describe('fixture export of inner context.exec commands (#317)', () => {
       undefined,
       undefined,
       'unknown',
-      'unknown',
+      'configuration',
       undefined,
     ]);
     expect(fixtures.commands).toBe('fixture');

@@ -496,37 +496,39 @@ default fork prefix reuse reads to treat source steps under a key the fork dropp
 identity is unchanged. Revision-12 records read and resume unchanged; a fork from one keeps the
 earlier, conservative behavior for removed keys. A revision-12 build reads a revision-13 record, but
 its parse strips `mapItems`, so it refuses to rewrite it. Revision 14 (#311) is nested-only:
-`rootCause.errorKind` and a step attempt's `errorKind` accept the error kind `configuration`, which
-the runtime records only on the root cause of a configuration refusal raised before the effect's
-attempt ([observability](observability.md)). Revision-13 records read and resume unchanged and keep
-the `unknown` kind they recorded for such a refusal. A revision-13 build cannot parse a record whose
-root cause holds `configuration` (its kind enum rejects it), so every read of that record is the
-`run.incompatible` upgrade refusal described below; it refuses to rewrite any other revision-14
-record. Revision 15 (#317) changes only a nested shape: a step in `steps` may carry `innerCommands`,
-`{attempt, commands, omitted?}`, the commands its latest settled callback attempt (or a wait's
-terminal poll observation) ran through `context.exec`. Each entry holds the command, its `envSha256`
-and `inputSha256` digests (never environment values or stdin), whether it was structured or `live`,
-and either the raw process result (`code`, `signal`, `stdout`, `stderr`, `truncated`) or an
-`{kind, message}` error; the list keeps at most 256 commands and 1 MiB of stdout plus stderr, with
-the rest counted in `omitted`. Only `workflow fixtures` reads it ([rehearsal](rehearsal.md)); step
-identity, replay, resume and fork reuse ignore it. Revision-14 records read and resume unchanged. A
-revision-14 build reads a revision-15 record, but its parse strips `innerCommands`, so it refuses to
-rewrite it. Revision 16 (#337) changes only a nested shape: the exec summary in `steps[].exec` (and
-a step attempt's `exec`) and in a command poll's wait request (`poll.command.exec`) may carry
-`scrubEnv`, the sorted extra names of an opted-in host agent-session scrub (empty for
-`scrubEnv: true`; [command effects](command-effects.md)). It is present only when the scrub is
-enabled, so revision-15 records read and resume unchanged with the same identities. A revision-15
-build reads a revision-16 record, but its parse strips `scrubEnv`, so it refuses to rewrite it.
-Revision 17 (#371) adds the top-level `generation`, a random UUID written once when a run is created
-(including a fork or a dry run), and never backfilled. Answer envelopes and `workflow rm` bind to
-it, so a run that reuses an ID is told apart even with the same `createdAt`
-([questions](questions.md#inbox-protocol-and-trust)). Revision-16 records read and resume unchanged
-and keep `createdAt` as their generation for life, so an answer already written for one stays valid.
-A revision-16 build reads a revision-17 record without the field, reports it hidden, and refuses to
-rewrite it, so it can never drop the token. Revision 18 (#577) adds the top-level `requireGrants`,
-written only as `true` when an invocation passed `RunOptions.requireGrants` or `--require-grants`
-and never cleared, so every resume keeps launch grants and delegation ceilings on; a fork does not
-inherit it, and the root definition's own `requireGrants` is source, not saved
+`rootCause.errorKind` and a step attempt's `errorKind` accept the error kind `configuration`. The
+runtime recorded it only on the root cause of a configuration refusal raised before the effect's
+attempt; since #514 it also records it on an attempt that failed with a configuration error, and on
+that failure's root cause ([observability](observability.md)). Revision-13 records read and resume
+unchanged and keep the `unknown` kind they recorded for such a refusal. A revision-13 build cannot
+parse a record whose root cause holds `configuration` (its kind enum rejects it), so every read of
+that record is the `run.incompatible` upgrade refusal described below; it refuses to rewrite any
+other revision-14 record. Revision 15 (#317) changes only a nested shape: a step in `steps` may
+carry `innerCommands`, `{attempt, commands, omitted?}`, the commands its latest settled callback
+attempt (or a wait's terminal poll observation) ran through `context.exec`. Each entry holds the
+command, its `envSha256` and `inputSha256` digests (never environment values or stdin), whether it
+was structured or `live`, and either the raw process result (`code`, `signal`, `stdout`, `stderr`,
+`truncated`) or an `{kind, message}` error; the list keeps at most 256 commands and 1 MiB of stdout
+plus stderr, with the rest counted in `omitted`. Only `workflow fixtures` reads it
+([rehearsal](rehearsal.md)); step identity, replay, resume and fork reuse ignore it. Revision-14
+records read and resume unchanged. A revision-14 build reads a revision-15 record, but its parse
+strips `innerCommands`, so it refuses to rewrite it. Revision 16 (#337) changes only a nested shape:
+the exec summary in `steps[].exec` (and a step attempt's `exec`) and in a command poll's wait
+request (`poll.command.exec`) may carry `scrubEnv`, the sorted extra names of an opted-in host
+agent-session scrub (empty for `scrubEnv: true`; [command effects](command-effects.md)). It is
+present only when the scrub is enabled, so revision-15 records read and resume unchanged with the
+same identities. A revision-15 build reads a revision-16 record, but its parse strips `scrubEnv`, so
+it refuses to rewrite it. Revision 17 (#371) adds the top-level `generation`, a random UUID written
+once when a run is created (including a fork or a dry run), and never backfilled. Answer envelopes
+and `workflow rm` bind to it, so a run that reuses an ID is told apart even with the same
+`createdAt` ([questions](questions.md#inbox-protocol-and-trust)). Revision-16 records read and
+resume unchanged and keep `createdAt` as their generation for life, so an answer already written for
+one stays valid. A revision-16 build reads a revision-17 record without the field, reports it
+hidden, and refuses to rewrite it, so it can never drop the token. Revision 18 (#577) adds the
+top-level `requireGrants`, written only as `true` when an invocation passed
+`RunOptions.requireGrants` or `--require-grants` and never cleared, so every resume keeps launch
+grants and delegation ceilings on; a fork does not inherit it, and the root definition's own
+`requireGrants` is source, not saved
 ([launch grants](roster.md#requiregrants-launch-grants-and-pins)). Revision-17 records read
 unchanged and resume with the layer off unless the definition opts in; their saved `grants` and
 `grantedProfiles` are kept, so a later `--require-grants` resume honours them. A revision-17 build

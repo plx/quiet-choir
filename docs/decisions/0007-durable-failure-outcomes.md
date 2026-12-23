@@ -15,7 +15,8 @@ records where its error came from, for fixture export). Amended by #760, #761, #
 settled command keeps whether and how long its process ran and the start of its output, and its
 message names the stderr reason). Amended by #755 (a settled file failure keeps its reason, path and
 found digest, and is never kind `process`) and #756 (a file path that does not resolve is the
-effect's failure).
+effect's failure). Amended by #514 (an attempt that failed with a `ConfigurationError` records kind
+`configuration`).
 
 ## Context
 
@@ -415,3 +416,24 @@ cwd and a symlink target outside cwd are still refused before any step. Choices:
   not match the recorded one. `decideReplay` refuses such a step for its path, not as changed,
   because repairing the link restores the match and a fork would repeat the work. The run fails with
   recovery cause `effect`, so the hint is a plain resume.
+
+## Amendment: configuration failures inside an attempt (#514)
+
+A `ConfigurationError` raised before an attempt gave the root cause the kind `configuration` (#311),
+but one raised inside an attempt, such as a missing harness adapter, was `unknown` on the attempt
+and on the root cause. Both are never retried or settled, so the difference said nothing about what
+to do, and an operator saw `unknown` for a failure that the runtime knew exactly.
+
+`errorKind` now returns `configuration` for every `ConfigurationError`. Choices:
+
+- **Handling does not change.** `classifyAttemptFailure` decides by the error's class, before it
+  reads the retry filter. `retry.on: ['configuration']` stays valid and matches nothing, and the
+  kind is never transient, so `retryable` stays false.
+- **The kind stays reserved.** An adapter, a decision provider or a fixture that claims it raises an
+  ordinary failure, which can be retried and settled, so it is still `unknown`.
+- **A wrapper inside an attempt keeps its own kind**, because it is an ordinary failure as well.
+- **`failureOrigin` stays.** Records from before this change hold `unknown` attempts whose origin
+  says `configuration`. Fixture export leaves the kind out of an agent's error rule, where a replay
+  could not reproduce it.
+
+The attempt schema has accepted the kind since revision 14, so no schema revision changes.

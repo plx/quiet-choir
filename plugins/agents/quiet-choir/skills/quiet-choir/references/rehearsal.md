@@ -85,30 +85,30 @@ node "$QC_CHECKOUT/bin/run.js" workflow execute edited.workflow.ts \
 
 Export skips local/sleep effects. It keeps completed agent outputs, which retain harness and usage
 but do not pin an attempt number, and agent failures as `error` rules with their original `kind`
-(except `unknown` and `cancelled`), all in execution order. That covers settled failures
-(`onError: 'return'`) and failures the workflow absorbed, such as a body `try/catch` around an agent
-call or a settled map item, which leave the step `failed` in a completed run. A replayed rule always
-rejects with a `HarnessError` of the recorded kind, so failures the runtime classified from other
-error classes, such as local output validation (`schema`, which originally threw `ZodError` or
-`SyntaxError`) or plain process or idle-timeout errors, keep their kind but not their error class.
-Workflow code that must replay faithfully should branch on `kind` rather than `instanceof`.
-Completed commands become `exec` rules in execution order, keyed by full step ID, the full argv as
-`argvPrefix` (omitted for a shell command), and the recorded `envSha256` and `inputSha256`;
-environment overlay values and stdin are never read or written, only those digests. A structured
-command exports its parsed value as `json`; a plain one exports `stdout`, plus `stderr` and `code`
-when they are not empty or zero. A command failure the run settled (`onError: 'return'`) or absorbed
-(a step left `failed` in a completed run) becomes the same kind of rule when a command result can
-reproduce it: an exit code outside `okExitCodes`, an `exec.json` accepted nonzero exit whose stdout
-is not JSON (kind `process`), or an `exec.json` stdout that did not parse or match its schema (kind
-`schema`). The rule carries the exit `code`, the recorded stderr as `stderr`, and either the
-failure's `parsed` value as `json` or the recorded stdout as `stdout` (complete pretty-printed JSON
-under 2048 characters keeps its bytes). The recorded output of a stream is its head followed by its
-tail, at most 1024 characters each. The replay sends that result through the same exit-code and
-schema checks, so the settled error or thrown `ExecError` has the same message, kind, code, signal,
-heads, tails and `parsed`. Long pretty-printed JSON replays compact (its `stdoutHead` and
-`stdoutTail` differ in whitespace), output rebuilt from `parsed` uses the checkpoint's sorted key
-order (a schema failure's message can list its issues in a different order), and a replayed
-`ExecError` reports `truncated: false` and `durationMs: 0`.
+(except `unknown`, `cancelled` and `configuration`), all in execution order. That covers settled
+failures (`onError: 'return'`) and failures the workflow absorbed, such as a body `try/catch` around
+an agent call or a settled map item, which leave the step `failed` in a completed run. A replayed
+rule always rejects with a `HarnessError` of the recorded kind, so failures the runtime classified
+from other error classes, such as local output validation (`schema`, which originally threw
+`ZodError` or `SyntaxError`) or plain process or idle-timeout errors, keep their kind but not their
+error class. Workflow code that must replay faithfully should branch on `kind` rather than
+`instanceof`. Completed commands become `exec` rules in execution order, keyed by full step ID, the
+full argv as `argvPrefix` (omitted for a shell command), and the recorded `envSha256` and
+`inputSha256`; environment overlay values and stdin are never read or written, only those digests. A
+structured command exports its parsed value as `json`; a plain one exports `stdout`, plus `stderr`
+and `code` when they are not empty or zero. A command failure the run settled (`onError: 'return'`)
+or absorbed (a step left `failed` in a completed run) becomes the same kind of rule when a command
+result can reproduce it: an exit code outside `okExitCodes`, an `exec.json` accepted nonzero exit
+whose stdout is not JSON (kind `process`), or an `exec.json` stdout that did not parse or match its
+schema (kind `schema`). The rule carries the exit `code`, the recorded stderr as `stderr`, and
+either the failure's `parsed` value as `json` or the recorded stdout as `stdout` (complete
+pretty-printed JSON under 2048 characters keeps its bytes). The recorded output of a stream is its
+head followed by its tail, at most 1024 characters each. The replay sends that result through the
+same exit-code and schema checks, so the settled error or thrown `ExecError` has the same message,
+kind, code, signal, heads, tails and `parsed`. Long pretty-printed JSON replays compact (its
+`stdoutHead` and `stdoutTail` differ in whitespace), output rebuilt from `parsed` uses the
+checkpoint's sorted key order (a schema failure's message can list its issues in a different order),
+and a replayed `ExecError` reports `truncated: false` and `durationMs: 0`.
 
 Every other command failure becomes an [exec error rule](#command-fixtures): a command that could
 not start, a timeout, a signal kill, an `output-limit` failure or a custom runner's own error. It
@@ -154,13 +154,13 @@ pins an attempt. A poll exports only its terminal check, so a replay completes o
 argv depends on `previous` can fail as unmatched and needs a hand-written rule. Waits that ended by
 deadline or signal, failed waits and asks export no inner rules. A command whose runner gave no
 result (a spawn failure or a timeout) gets an error rule with its kind, message and `started`, but
-not a timeout's signal or partial output. A cancelled one, one of kind `unknown` (which can be a
-configuration error) and a result with a signal, no exit code or truncated output get no rule.
-Recording keeps at most 256 commands and 1 MiB of stdout plus stderr per parent attempt, as a
-contiguous prefix with the rest counted as `omitted`; export emits rules for the prefix, each with
-`call` when the record is incomplete, so an omitted command matching a retained rule's filters fails
-as unmatched. A parent with any recorded inner command sets `"commands": "fixture"`. Runs recorded
-before schema revision 15 have no inner command records.
+not a timeout's signal or partial output. A cancelled one, one of kind `configuration` or `unknown`
+(a configuration error in older records) and a result with a signal, no exit code or truncated
+output get no rule. Recording keeps at most 256 commands and 1 MiB of stdout plus stderr per parent
+attempt, as a contiguous prefix with the rest counted as `omitted`; export emits rules for the
+prefix, each with `call` when the record is incomplete, so an omitted command matching a retained
+rule's filters fails as unmatched. A parent with any recorded inner command sets
+`"commands": "fixture"`. Runs recorded before schema revision 15 have no inner command records.
 
 Completed `ctx.decide` steps export as `decisions` entries keyed by full step ID, with their
 `answers`, the served `model` when one was recorded and the last attempt's known token counts as
@@ -344,7 +344,7 @@ and the attempt's usage is reported under the provider and that model, as a live
 message `Decision provider <name>: <error>`, so `retry.on`, `onError: 'return'` and a `try/catch` on
 `error.kind` behave as they do for a live failure; each failed attempt counts in usage with unknown
 tokens. The `kind` `configuration` is refused when the file is read: configuration failures are
-fatal and never settled or retried, so an attempt-recorded failure can never be one.
+fatal and never settled or retried, while an entry replays an ordinary failure.
 
 Under `--harness fixture`, a decision without an entry fails the run with a configuration error
 naming the step, provider and attempt. It is never retried or settled, even under

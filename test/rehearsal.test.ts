@@ -21,6 +21,7 @@ import {
   HarnessError,
   parseHarnessFixtures,
   synthesizeOutput,
+  ConfigurationError,
   defineWorkflow,
   readRun,
   runWorkflow,
@@ -333,6 +334,28 @@ describe('fixture routing and export', () => {
       source.steps['broken']?.settledError?.message,
     );
     expect(replay.output).toBe(source.output);
+    expect(fixturesFromRun(replay)).toEqual(fixtures);
+  });
+  it('exports an absorbed missing adapter without its kind, which no replay could have (#514)', async () => {
+    const options = await setup();
+    const definition = workflow((ctx) =>
+      ctx.claude.text('ask', { prompt: 'x' }).then(
+        (result) => result.output,
+        (error: unknown) => (error instanceof ConfigurationError ? 'fatal' : 'ordinary'),
+      ),
+    );
+    const source = await runWorkflow(definition, options);
+    expect(source.output).toBe('fatal');
+    expect(source.steps['ask']?.attemptHistory?.[0]?.errorKind).toBe('configuration');
+    const fixtures = fixturesFromRun(source);
+    expect(fixtures.calls).toEqual([
+      { step: 'ask', harness: 'claude', error: source.steps['ask']?.error },
+    ]);
+    const replay = await runWorkflow(definition, {
+      ...options,
+      runId: 'replay',
+      harness: new FixtureHarness(fixtures),
+    });
     expect(fixturesFromRun(replay)).toEqual(fixtures);
   });
   it('exports an unprefixed settled message verbatim and never an empty error', async () => {

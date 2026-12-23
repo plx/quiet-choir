@@ -240,7 +240,18 @@ const rows: Row[] = [
       origin: 'configuration',
       infrastructure: true,
       markFatal: true,
-      errorKind: 'unknown',
+      errorKind: 'configuration',
+    },
+  },
+  {
+    name: 'ConfigurationError is not retried although retry.on names configuration',
+    input: { cause: new ConfigurationError('bad config'), retryOn: ['configuration'] },
+    expected: {
+      ...fatalFailure,
+      origin: 'configuration',
+      infrastructure: true,
+      markFatal: true,
+      errorKind: 'configuration',
     },
   },
   {
@@ -254,7 +265,7 @@ const rows: Row[] = [
       origin: 'configuration',
       infrastructure: true,
       markFatal: true,
-      errorKind: 'unknown',
+      errorKind: 'configuration',
     },
   },
   {
@@ -454,12 +465,12 @@ describe('the recorded failure origin (#831)', () => {
     [
       'a missing grant',
       () => new GrantRequiredError('Fixer', 'write'),
-      { origin: 'configuration', errorKind: 'unknown' },
+      { origin: 'configuration', errorKind: 'configuration' },
     ],
     [
       'a ConfigurationError subclass with its own name',
       () => new TenantError('no tenant'),
-      { origin: 'configuration', errorKind: 'unknown' },
+      { origin: 'configuration', errorKind: 'configuration' },
     ],
     [
       "another library's error named ConfigurationError",
@@ -477,7 +488,7 @@ describe('the recorded failure origin (#831)', () => {
         executeCommand(undefined, commandRequest, invocation, [0], null).catch(
           (error: unknown) => error,
         ),
-      { origin: 'configuration', errorKind: 'unknown' },
+      { origin: 'configuration', errorKind: 'configuration' },
     ],
     [
       'a rejected exit code',

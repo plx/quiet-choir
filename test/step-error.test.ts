@@ -56,8 +56,10 @@ describe('rootCauseKind', () => {
   it.each([
     ['a ConfigurationError', new ConfigurationError('refused')],
     ['a GrantRequiredError', new GrantRequiredError('editor', 'write')],
-  ])('classifies %s raised before an attempt as configuration', (_name, error) => {
+  ])('classifies %s as configuration, before an attempt and inside one', (_name, error) => {
     expect(rootCauseKind(error, true)).toBe('configuration');
+    expect(rootCauseKind(error, false)).toBe('configuration');
+    expect(errorKind(error)).toBe('configuration');
   });
 
   it('follows the cause chain of an error raised before an attempt', () => {
@@ -65,16 +67,11 @@ describe('rootCauseKind', () => {
     const grant = new GrantRequiredError('editor', 'write');
     const wrapped = new Error(`Step edit: ${grant.message}`, { cause: grant });
     expect(rootCauseKind(wrapped, true)).toBe('configuration');
+    // Inside an attempt, a wrapper is an ordinary failure that can be retried and settled.
     expect(rootCauseKind(wrapped, false)).toBe('unknown');
     const cycle = new Error('outer');
     cycle.cause = new Error('inner', { cause: cycle });
     expect(rootCauseKind(cycle, true)).toBe('unknown');
-  });
-
-  it('keeps errorKind for a ConfigurationError an attempt recorded', () => {
-    const error = new ConfigurationError('No harness adapter configured for codex.');
-    expect(rootCauseKind(error, false)).toBe('unknown');
-    expect(rootCauseKind(error, false)).toBe(errorKind(error));
   });
 
   it.each([
@@ -86,8 +83,8 @@ describe('rootCauseKind', () => {
     expect(rootCauseKind(error, false)).toBe(kind);
   });
 
-  it('never lets an attempt error claim the configuration kind', () => {
-    // Reserved for root causes raised before an attempt, so no attempt is retried or settled on it.
+  it('never lets another error claim the configuration kind', () => {
+    // Reserved for a ConfigurationError: this failure can be retried and settled.
     expect(errorKind(harnessError('configuration'))).toBe('unknown');
   });
 });

@@ -447,7 +447,7 @@ describe('decision fixtures', () => {
       expect(step?.status).toBe('failed');
       expect(step?.attemptHistory).toHaveLength(1);
       expect(step?.attemptHistory?.[0]).toMatchObject({
-        errorKind: 'unknown',
+        errorKind: fatal.includes(name) ? 'configuration' : 'unknown',
         failureOrigin: fatal.includes(name) ? 'configuration' : 'other',
       });
     }
@@ -483,7 +483,11 @@ describe('decision fixtures', () => {
     const old = structuredClone(original);
     const steps = Object.values(old.steps);
     for (const step of steps)
-      for (const attempt of step.attemptHistory ?? []) delete attempt.failureOrigin;
+      for (const attempt of step.attemptHistory ?? []) {
+        delete attempt.failureOrigin;
+        // Those builds recorded a configuration failure as unknown (#514).
+        attempt.errorKind = 'unknown';
+      }
     const byStack = {
       tenant: { error: 'no tenant' },
       ordinary: { error: 'ConfigurationError: socket hang up' },

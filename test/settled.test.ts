@@ -874,8 +874,25 @@ it('rejects a missing harness instead of settling it as a failed outcome', async
     settled.push(first);
     return first.ok ? first.value.output : 'failed';
   });
-  await expect(runWorkflow(definition, options())).rejects.toThrow('No harness adapter configured');
-  expect((await readRun(options())).steps['x']?.status).toBe('failed');
+  const events: [string, unknown][] = [];
+  await expect(
+    runWorkflow(definition, {
+      ...options(),
+      onEvent: ({ type, errorKind: kind }) => {
+        if (kind !== undefined) events.push([type, kind]);
+      },
+    }),
+  ).rejects.toThrow('No harness adapter configured');
+  const failed = await readRun(options());
+  expect(failed.steps['x']?.status).toBe('failed');
+  expect(failed.steps['x']?.attemptHistory).toMatchObject([
+    { errorKind: 'configuration', failureOrigin: 'configuration' },
+  ]);
+  expect(failed.rootCause).toMatchObject({ stepId: 'x', errorKind: 'configuration' });
+  expect(events).toEqual([
+    ['step.failed', 'configuration'],
+    ['run.failed', 'configuration'],
+  ]);
   const harness: Harness = { invoke: () => Promise.resolve(reply) };
   const result = await runWorkflow(definition, { ...options(), harness, resume: true });
   expect(settled.at(-1)).toMatchObject({ ok: true });

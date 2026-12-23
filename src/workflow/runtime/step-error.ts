@@ -124,6 +124,7 @@ export const stepErrorSchema = z.object({
 /** Classify structured metadata, never guessed substrings of user-controlled error messages. @internal */
 export function errorKind(error: unknown): ErrorKind {
   if (error instanceof CancelledError) return 'cancelled';
+  if (error instanceof ConfigurationError) return 'configuration';
   // Another quiet-choir copy (possibly another version) may build these; trust only known kinds.
   if (error instanceof ExecError || error instanceof HarnessError || error instanceof DecisionError)
     return knownKind(error.kind);
@@ -161,11 +162,11 @@ export function failureOrigin(error: unknown): FailureOrigin {
 }
 
 /**
- * The kind a run's root cause records for its originating error. An error that no attempt of the
- * effect attributed (`beforeAttempt`, so it was raised outside an attempt) is `configuration` when
- * it is a {@link ConfigurationError}, including a missing grant, or wraps one through its cause
- * chain, as the agent request preparation does. Every other error, and any error an attempt
- * recorded, keeps {@link errorKind}, so attempt-recorded kinds are unchanged.
+ * The kind a run's root cause records for its originating error: its {@link errorKind}. An error
+ * that no attempt of the effect attributed (`beforeAttempt`, so it was raised outside an attempt) is
+ * `configuration` also when it only wraps a {@link ConfigurationError} through its cause chain, as
+ * the agent request preparation does. Inside an attempt a wrapper is an ordinary failure, which can
+ * be retried and settled, so it keeps its own kind.
  * @internal
  */
 export function rootCauseKind(error: unknown, beforeAttempt: boolean): ErrorKind {
@@ -179,8 +180,8 @@ export function rootCauseKind(error: unknown, beforeAttempt: boolean): ErrorKind
   return errorKind(error);
 }
 
-// `configuration` is reserved for a root cause raised before an attempt (rootCauseKind): an
-// attempt's own error claiming it stays `unknown`, so no attempt is retried or settled under it.
+// `configuration` is reserved for a ConfigurationError, which is never retried or settled. Another
+// error that claims it is an ordinary failure, which can be, so its kind is `unknown`.
 function knownKind(kind: unknown): ErrorKind {
   const kinds: readonly unknown[] = errorKindSchema.options;
   return kind !== 'configuration' && kinds.includes(kind) ? (kind as ErrorKind) : 'unknown';

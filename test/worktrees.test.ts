@@ -908,6 +908,8 @@ it('treats an unresolvable isolation base as a configuration failure that settle
   expect((missing as Error).cause).toBeInstanceOf(ConfigurationError);
   expect((missing as Error).message).toContain('cannot resolve base no-such-branch to a commit');
   const failed = await readRun({ stateDir, runId: 'missing-base' });
+  expect(failed.rootCause?.errorKind).toBe('configuration');
+  expect(Object.values(failed.steps)[0]?.attemptHistory?.[0]?.errorKind).toBe('configuration');
   const steps = Object.values(failed.steps);
   expect(steps).toHaveLength(1);
   expect(steps[0]?.status).toBe('failed');
