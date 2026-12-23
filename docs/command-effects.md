@@ -6,9 +6,10 @@ installed `gh` CLI. The CLI supplies `NodeProcessRunner`; embedded callers suppl
 implement `ProcessRunner.run` with in-memory results. `RunOptions.execRunner`, when set, serves
 every command instead: `ctx.exec` effects (including `guardFile`'s helpers), a callback's or
 observer's `context.exec`, and each command-poll check. Worktree Git always keeps `processRunner`.
-Custom adapters must enforce limits and register children before sending stdin. They are responsible
-for the correctness of their saved outputs; use separate run IDs/state for mocked and real
-executions. Commands do not consume an agent concurrency slot.
+Custom adapters must enforce limits and register children before sending stdin. For a process that
+never started they throw an error with `phase: 'spawn'`, or an `ExecError` with such a `cause`. They
+are responsible for the correctness of their saved outputs; use separate run IDs/state for mocked
+and real executions. Commands do not consume an agent concurrency slot.
 
 An argv tuple runs directly. `{ shell: '...' }` explicitly selects `sh -c` (`cmd.exe` on Windows),
 and inspect prints `[SHELL]`. Both forms run with the operator's privileges. Agent tool grants do
@@ -28,13 +29,26 @@ A `try/catch` around a command is not a durable decision: resume runs the comman
 the other branch. To branch on a failure, pass `onError: 'return'`, as every effect that can fail
 allows. `ctx.exec` then returns `Settled<ExecResult, ExecStepError>` and `ctx.exec.json` returns
 `Settled<T, ExecStepError>`. The final failure, after retries, is saved as `settled-failed` and
-replays on resume without running the command. `ExecStepError` adds the exit `code`, `signal`, and
-the last 1024 characters of stdout and stderr (`stdoutTail`, `stderrTail`) to `message`, `kind`, and
-`attempts`. A timeout settles with kind `timeout` and whatever partial output the runner reported.
-For `ctx.exec.json`, `parsed` holds stdout as JSON when the output was complete, valid JSON, and at
-most 16384 UTF-8 bytes; it is not checked against the success schema, so a failing tool's JSON
-report stays usable. The process fields are absent when the runner's error carried no process
-result. Cancellation and a missing process adapter still reject and leave the step unfinished.
+replays on resume without running the command. `ExecStepError` adds these process fields to
+`message`, `kind`, and `attempts`:
+
+- `code` and `signal`, how the process ended.
+- `stdoutTail` and `stderrTail`, the last 1024 characters of each stream.
+- `truncated`, whether the capture was incomplete, so that the tails may miss output.
+- `durationMs`, how long the final attempt's process ran, not how long the step took. It differs
+  between executions, so give a prompt or a later step's `input` only the fields it needs.
+- `started`, false when the command never ran: a missing executable or working directory, a
+  permission error, or an argv or environment the system refuses. It is true when the process ran
+  and then exited, was signalled, timed out or printed too much. Test `started === false` to report
+  a misconfigured command as not run instead of red. A shell starts even when it cannot find the
+  program it names, and exits 127. The field is absent when the failure does not say, as in a record
+  from before schema revision 23.
+
+A timeout settles with kind `timeout` and whatever partial output the runner reported. For
+`ctx.exec.json`, `parsed` holds stdout as JSON when the output was complete, valid JSON, and at most
+16384 UTF-8 bytes; it is not checked against the success schema, so a failing tool's JSON report
+stays usable. The process fields are absent when the runner's error carried no process result.
+Cancellation and a missing process adapter still reject and leave the step unfinished.
 `okExitCodes: 'any'` is the older alternative: it records ordinary nonzero exits as completed
 results, but signals and timeouts still fail and `ctx.exec.json` keeps only the parsed value, not
 the exit code.

@@ -921,7 +921,7 @@ it('replays durable command verdicts and gh JSON snapshots after a tail failure'
     const resumed = await runWorkflow(wrapped, { ...setup, resume: true });
     expect(resumed.output).toEqual(
       name === 'verdict'
-        ? { green: false, code: 1 }
+        ? { verdict: 'red', code: 1 }
         : {
             head: '9fd831de10de270b1f355f7f7e0c56e2c36ca864',
             ci: 'success',
@@ -971,8 +971,24 @@ it('settles a command-verdict timeout and replays it without running the command
     stdoutTail: 'partial',
   });
   const resumed = await runWorkflow(wrapped, { ...setup, resume: true });
-  expect(resumed.output).toEqual({ green: false, code: null });
+  expect(resumed.output).toEqual({ verdict: 'red', code: null });
   expect(calls).toBe(1);
+});
+
+it('reports a command-verdict command that cannot start as not run, live and on replay', async () => {
+  const verdict = (await import('../examples/patterns/command-verdict.workflow.js')).default;
+  const { NodeProcessRunner } = await import('../src/index.js');
+  const setup = {
+    ...options(),
+    runId: 'verdict-not-run',
+    input: { argv: ['qc-test-missing-binary'] as [string, ...string[]] },
+  };
+  const wrapped = tailFailure(verdict);
+  await expect(
+    runWorkflow(wrapped, { ...setup, processRunner: new NodeProcessRunner() }),
+  ).rejects.toThrow('Injected tail failure');
+  const resumed = await runWorkflow(wrapped, { ...setup, resume: true });
+  expect(resumed.output).toEqual({ verdict: 'not-run', code: null });
 });
 
 it('replays file publication and mutation-guard recipes without repeating mutations', async () => {

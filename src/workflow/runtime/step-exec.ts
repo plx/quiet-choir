@@ -1,13 +1,11 @@
 import { z } from 'zod';
 import { CheckpointError } from './checkpoint.js';
 import { ConfigurationError } from './configuration-error.js';
-import { ExecError } from './exec-error.js';
 import { executeCommand, prepareExec, processRequest } from './exec.js';
 import { execResultSchema } from './exec-schema.js';
 import { InnerCommandRecorder, type InnerCommands } from './inner-commands.js';
 import type {
   Command,
-  ExecStepError,
   ExecSummary,
   ProcessRunner,
   StepExecFunction,
@@ -15,7 +13,7 @@ import type {
 } from './exec-model.js';
 import type { HarnessInvocation } from './model.js';
 import { schemaJson } from './schema.js';
-import { errorKind, execFailureFields, stepError } from './step-error.js';
+import { errorKind, execStepError } from './step-error.js';
 
 // The defaults of the durable `ctx.exec` effect; RunOptions.policy rules never apply here.
 const defaultTimeoutMs = 300_000;
@@ -213,11 +211,7 @@ async function execute(
     return onError === 'return' ? { ok: true, value } : value;
   } catch (error) {
     if (onError !== 'return' || !settles(error, signal)) throw error;
-    const failure: ExecStepError = {
-      ...stepError(error, dependencies.attempt),
-      ...(error instanceof ExecError ? execFailureFields(error) : {}),
-    };
-    return { ok: false, error: failure };
+    return { ok: false, error: execStepError(error, dependencies.attempt) };
   }
 }
 

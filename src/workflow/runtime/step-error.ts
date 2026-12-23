@@ -1,4 +1,4 @@
-import { ExecError, commandFailureOrigin } from './exec-error.js';
+import { ExecError, commandFailureOrigin, isLaunchFailure } from './exec-error.js';
 import { z } from 'zod';
 
 import { ConfigurationError } from './configuration-error.js';
@@ -81,7 +81,7 @@ export const retryOnSchema = z.enum([...errorKindSchema.options, 'transient']);
 
 /**
  * Checkpoint representation of a terminal failure. The optional process fields are filled only for
- * a settled command ({@link execFailureFields}); the schema stays non-strict. @internal
+ * a settled command ({@link execStepError}); the schema stays non-strict. @internal
  */
 export const stepErrorSchema = z.object({
   message: z.string(),
@@ -91,6 +91,10 @@ export const stepErrorSchema = z.object({
   signal: z.string().nullable().optional(),
   stdoutTail: z.string().max(1024).optional(),
   stderrTail: z.string().max(1024).optional(),
+  // Revision 23 (#760, #761).
+  truncated: z.boolean().optional(),
+  durationMs: z.number().nonnegative().optional(),
+  started: z.boolean().optional(),
   parsed: z.json().optional(),
 });
 
@@ -104,8 +108,8 @@ export function errorKind(error: unknown): ErrorKind {
   if (error instanceof Error) {
     if (error.name === 'AbortError') return 'cancelled';
     if (error.name === 'TimeoutError') return 'timeout';
-    // runProcess marks subprocess launch failures; any errno code there is a process failure.
-    if ('phase' in error && error.phase === 'spawn') return 'process';
+    // Whatever its errno code, a launch failure is a process failure.
+    if (isLaunchFailure(error)) return 'process';
     const code = 'code' in error ? error.code : undefined;
     if (code === 'ETIMEDOUT') return 'timeout';
     if (code === 'QUIET_CHOIR_IDLE_TIMEOUT') return 'idle-timeout';
@@ -162,19 +166,26 @@ export function stepError(error: unknown, attempts: number): StepError {
 }
 
 /**
- * The process fields a settled command adds to its {@link StepError}: the exit code, signal and
- * bounded output tails of an {@link ExecError}, and `parsed` when `exec.json` captured it.
+ * The saved failure of a settled command: its {@link StepError}, and the process fields of an
+ * {@link ExecError} with `parsed` when `exec.json` captured it. A custom runner's plain launch
+ * failure has no diagnostics, but it still says that the process never started.
  * @internal
  */
-export function execFailureFields(
-  error: ExecError,
-): Omit<ExecStepError, 'message' | 'kind' | 'attempts'> {
-  const { code, signal, stdoutTail, stderrTail } = error.diagnostics;
+export function execStepError(error: unknown, attempts: number): ExecStepError {
+  const failure = stepError(error, attempts);
+  if (!(error instanceof ExecError))
+    return isLaunchFailure(error) ? { ...failure, started: false } : failure;
+  const { code, signal, stdoutTail, stderrTail, truncated, durationMs, started } =
+    error.diagnostics;
   return {
+    ...failure,
     code,
     signal,
     stdoutTail: stdoutTail.slice(-1024),
     stderrTail: stderrTail.slice(-1024),
+    truncated,
+    durationMs,
+    ...(started === undefined ? {} : { started }),
     ...(error.parsed === undefined ? {} : { parsed: error.parsed }),
   };
 }

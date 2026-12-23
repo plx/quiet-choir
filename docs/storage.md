@@ -560,7 +560,13 @@ copies a reused step's attempts as they are, and nothing backfills the field. Re
 read, replay and resume unchanged, and export infers the origin of their attempts from the recorded
 message and stack as it did before, even beside newer attempts in one resumed or forked run. A
 revision-21 build reads a revision-22 record with the field still in it, unvalidated, because steps
-are checked but not stripped, and refuses to resume, fork or rewrite it.
+are checked but not stripped, and refuses to resume, fork or rewrite it. Revision 23 is nested-only
+and adds optional fields to what a command leaves in `steps`. The diagnostics of a failed command
+(`execError`) gain `started`, false when the process never started (#760). A settled command
+(`settledError`) gains `started` and copies `truncated` and `durationMs` from its diagnostics (#760,
+#761; [command effects](command-effects.md)). Nothing backfills them. Revision-22 records read,
+replay, resume and fork unchanged without them, and a revision-22 build refuses to resume, fork or
+rewrite a revision-23 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

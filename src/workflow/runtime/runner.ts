@@ -205,7 +205,7 @@ import { NameScopes } from './names.js';
 import { bindContext, type DecideCall } from './context.js';
 import { bindAgent, bindRole, roleOf, type BindHooks } from './bound-agent.js';
 import { rosterReader } from './roster.js';
-import { execFailureFields, stepError, errorKind, rootCauseKind } from './step-error.js';
+import { execStepError, stepError, errorKind, rootCauseKind } from './step-error.js';
 import { stepEventError } from './step-event-error.js';
 import {
   ConfigurationError,
@@ -2489,11 +2489,8 @@ export async function runWorkflow<
               if (classification.markFatal) origins.markFatal(error);
               if (classification.settle) {
                 step.status = 'settled-failed';
-                // A settled command also keeps its exit code, signal, output tails and parsed JSON.
-                step.settledError =
-                  kind === 'exec' && error instanceof ExecError
-                    ? { ...outcome, ...execFailureFields(error) }
-                    : outcome;
+                // A settled command also keeps its process fields and parsed JSON.
+                step.settledError = kind === 'exec' ? execStepError(error, step.attempts) : outcome;
                 settle(step);
                 if (!(await trySave())) throw error;
                 emit('step.settled', id, step, errorDetail(step));

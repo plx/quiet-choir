@@ -78,4 +78,6 @@ export const execDiagnosticsSchema = z.object({
   stderrTail: z.string().max(1024),
   truncated: z.boolean(),
   durationMs: z.number().nonnegative(),
+  // Revision 23 (#760): absent when unknown.
+  started: z.boolean().optional(),
 });

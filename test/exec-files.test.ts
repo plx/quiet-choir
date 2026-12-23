@@ -1142,6 +1142,168 @@ it('resumes a failed guard restore without rerunning its journaled body', async 
   expect(bodies).toBe(1);
 });
 
+describe('failures that say whether and how long the process ran (#760, #761)', () => {
+  // measured: 2.1 s alone (about fifty child processes)
+  const timeout = 20_000;
+  interface Case {
+    readonly command: () => Command;
+    readonly options?: ExecOptions;
+    readonly expected: Record<string, unknown>;
+  }
+  const launch = { kind: 'process', code: null, signal: null, truncated: false, started: false };
+  const cases: Record<string, Case> = {
+    missing: { command: () => ['qc-test-missing-binary'], expected: launch },
+    directory: { command: () => node(''), options: { cwd: 'absent' }, expected: launch },
+    unreadable: { command: () => [join(cwd, 'plain.txt')], expected: launch },
+    // Node throws these two from spawn() instead of emitting an 'error' event.
+    'not-a-directory': { command: () => [join(cwd, 'plain.txt', 'tool')], expected: launch },
+    'too-big': {
+      command: () => node(''),
+      options: { env: { BIG: 'x'.repeat(3 * 1024 * 1024) } },
+      expected: launch,
+    },
+    exit: {
+      command: () => node('process.exit(3)'),
+      expected: { kind: 'process', code: 3, signal: null, truncated: false, started: true },
+    },
+    killed: {
+      command: () => node("process.kill(process.pid,'SIGKILL')"),
+      expected: { kind: 'process', code: null, signal: 'SIGKILL', truncated: false, started: true },
+    },
+    timeout: {
+      command: () => node('setInterval(()=>{},1000)'),
+      options: { timeoutMs: 300 },
+      expected: { kind: 'timeout', signal: 'SIGTERM', truncated: false, started: true },
+    },
+    truncated: {
+      command: () => node("process.stdout.write('x'.repeat(5000));process.exitCode=3"),
+      options: { maxOutputBytes: 400 },
+      expected: { truncated: true, started: true },
+    },
+  };
+
+  it(
+    'settles every kind of failure with the same fields, live and on replay',
+    { timeout },
+    async () => {
+      await writeFile(join(cwd, 'plain.txt'), 'not executable', { mode: 0o600 });
+      let tail = true;
+      const workflow = definition(async (ctx) => {
+        const failures: Record<string, unknown> = {};
+        for (const [name, { command, options }] of Object.entries(cases)) {
+          const settings = { ...options, onError: 'return' } as const;
+          const json = { ...settings, schema: z.null() };
+          const plain = await ctx.exec(`${name}/plain`, command(), settings);
+          const parsed = await ctx.exec.json(`${name}/json`, command(), json);
+          const [inner, innerJson] = await ctx.step(`${name}/inner`, {
+            input: null,
+            schema: z.tuple([z.json(), z.json()]),
+            run: async ({ exec }) =>
+              [await exec(command(), settings), await exec.json(command(), json)] as never,
+          });
+          Object.assign(failures, {
+            [`${name}/plain`]: plain,
+            [`${name}/json`]: parsed,
+            [`${name}/inner`]: inner,
+            [`${name}/inner-json`]: innerJson,
+          });
+        }
+        if (tail) throw new Error('tail');
+        return failures;
+      });
+      await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+        'tail',
+      );
+      tail = false;
+      const spawned = vi.fn<ProcessRunner['run']>();
+      const resumed = await runWorkflow(workflow, {
+        ...setup(),
+        processRunner: { run: spawned },
+        resume: true,
+      });
+      expect(spawned).not.toHaveBeenCalled();
+      const output = resumed.output as Record<
+        string,
+        { ok: boolean; error: Record<string, unknown> }
+      >;
+      for (const [name, { expected }] of Object.entries(cases))
+        for (const form of ['plain', 'json', 'inner', 'inner-json']) {
+          const { ok, error } = output[`${name}/${form}`] ?? expect.fail(`${name}/${form}`);
+          expect(ok).toBe(false);
+          expect(error, `${name}/${form}`).toMatchObject(expected);
+          expect(error['durationMs'], `${name}/${form}`).toBeGreaterThanOrEqual(
+            name === 'timeout' ? 250 : 0,
+          );
+          // An inner failure is only part of its parent's result.
+          if (form.startsWith('inner')) continue;
+          const step = resumed.steps[`${name}/${form}`];
+          expect(step?.settledError, `${name}/${form}`).toEqual(error);
+          // The process time of the final attempt, as its diagnostics hold it.
+          expect(step?.execError?.durationMs).toBe(error['durationMs']);
+          expect(step?.execError?.started).toBe(error['started']);
+        }
+      const { summary } = await inspectRun(setup());
+      const text = formatRunSummary(summary);
+      expect(text).toContain('Command did not start');
+      expect(text).toContain('Command exit: SIGKILL');
+      expect(text).not.toContain('Command exit: null');
+    },
+  );
+
+  it('reads the launch marker of a custom runner, on its error or the cause, and guesses nothing', async () => {
+    const marked = () =>
+      Object.assign(new Error('no such container'), { code: 'EFAULT', phase: 'spawn' });
+    const errors: Record<string, () => Error> = {
+      plain: marked,
+      wrapped: () => new ExecError('no container', 'process', undefined, { cause: marked() }),
+      // An empty result beside the marker does not mean that the process ran.
+      result: () =>
+        new ExecError('no container', 'process', { ...reply, code: null }, { cause: marked() }),
+      stated: () => new ExecError('no container', 'process', undefined, { started: false }),
+      unmarked: () => new Error('spawn tool ENOENT'),
+      bare: () => new ExecError('Cannot start tool.', 'process'),
+      unknown: () => new ExecError('Cannot start tool.', 'process', reply, { started: null }),
+      ran: () => new ExecError('lost', 'process', reply),
+    };
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const started: Record<string, unknown> = {};
+        for (const id of Object.keys(errors)) {
+          const settled = await ctx.exec(id, ['tool'], { onError: 'return' });
+          const inner = await ctx.step(`${id}/inner`, {
+            input: null,
+            schema: z.json(),
+            run: async ({ exec }) => (await exec(['tool'], { onError: 'return' })) as never,
+          });
+          const field = (value: unknown) => {
+            const { error } = value as { error: { started?: boolean } };
+            return Object.hasOwn(error, 'started') ? error.started : 'absent';
+          };
+          started[id] = [field(settled), field(inner)];
+        }
+        return started;
+      }),
+      {
+        ...setup(),
+        processRunner: {
+          run: (_request, { stepId }) =>
+            Promise.reject(errors[stepId.replace('/inner', '')]?.() ?? new Error('unexpected')),
+        },
+      },
+    );
+    expect(run.output).toEqual({
+      plain: [false, false],
+      wrapped: [false, false],
+      result: [false, false],
+      stated: [false, false],
+      unmarked: ['absent', 'absent'],
+      bare: ['absent', 'absent'],
+      unknown: ['absent', 'absent'],
+      ran: [true, true],
+    });
+  });
+});
+
 describe("settled commands and files (onError: 'return')", () => {
   it('replays a settled red test on resume without invoking the process runner', async () => {
     // The m21 scenario: a caught failure used to re-run live on resume and take another branch.

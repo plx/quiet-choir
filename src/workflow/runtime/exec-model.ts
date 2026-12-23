@@ -81,6 +81,20 @@ export interface ExecStepError extends StepError {
   readonly stdoutTail?: string;
   /** Last 1024 characters of stderr. */
   readonly stderrTail?: string;
+  /** Whether output capture was incomplete, so the tails may miss output. */
+  readonly truncated?: boolean;
+  /**
+   * How long the final attempt's process ran, with its cleanup: not the step's duration. Zero when
+   * it was not measured, as for a command an exec fixture answered.
+   */
+  readonly durationMs?: number;
+  /**
+   * False when the process never started: a missing executable or working directory, a permission
+   * error, or an argv the system refuses. True when it ran and then exited, was signalled, timed
+   * out or printed too much. Absent when the failure does not say, as for a record saved before
+   * this field, an exec fixture's error rule without it, or a custom runner's plain error.
+   */
+  readonly started?: boolean;
   /**
    * `exec.json` only: stdout parsed as JSON, when the output was complete, at most 16384 UTF-8
    * bytes and valid JSON. Not validated against the success schema.
@@ -228,7 +242,11 @@ export interface ProcessRunRequest {
 
 /** Replaceable process integration, independent of agent admission and permissions. */
 export interface ProcessRunner {
-  /** Enforce limits, register children before stdin, reap groups, and preserve failures as ExecError. */
+  /**
+   * Enforce limits, register children before stdin, reap groups, and preserve failures as ExecError.
+   * For a process that never started, throw an error with `phase: 'spawn'`, or an ExecError with
+   * such a `cause`, so that a settled failure reports `started: false`.
+   */
   run(request: ProcessRunRequest, invocation: HarnessInvocation): Promise<ExecResult>;
 }
 
@@ -267,6 +285,11 @@ export interface ExecDiagnostics {
   readonly stderrTail: string;
   /** Whether output capture was incomplete. */
   readonly truncated: boolean;
-  /** Process wall time, if available. */
+  /** Process wall time, or zero when it was not measured. */
   readonly durationMs: number;
+  /**
+   * Whether the process started: false for a launch failure, true when it exited, was signalled,
+   * timed out or printed too much, and absent when unknown.
+   */
+  readonly started?: boolean;
 }

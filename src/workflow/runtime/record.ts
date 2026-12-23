@@ -1397,9 +1397,12 @@ export function withProjectInstructions(
  * Revision 21 (#584) changed only a nested shape: the optional `package` of `launch`.
  * Revision 22 (#831) changed only a nested shape: the optional `failureOrigin` of attempt history
  * entries in `steps`.
+ * Revision 23 changed only nested shapes: the optional `started` of a failed command's diagnostics
+ * in `steps` (#760), and the optional `truncated`, `durationMs` and `started` of a settled failure
+ * (#760, #761), whose schema `steps`, `maps` and `children` share.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 22;
+export const SUPPORTED_SCHEMA_REVISION = 23;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

@@ -27,6 +27,15 @@ export function commandFailureOrigin(error: unknown): CommandFailureOrigin | und
   return typeof error === 'object' && error !== null ? commandFailures.get(error) : undefined;
 }
 
+/**
+ * Whether an error is a launch failure: the process never started. A process runner marks it with
+ * `phase: 'spawn'`, as `NodeProcessRunner`'s own errors do; its message and errno code say nothing.
+ * @internal
+ */
+export function isLaunchFailure(error: unknown): boolean {
+  return error instanceof Error && 'phase' in error && error.phase === 'spawn';
+}
+
 /** Structured command failure; runtime attempt history retains its bounded diagnostics. */
 export class ExecError extends Error {
   static {
@@ -48,16 +57,34 @@ export class ExecError extends Error {
    */
   public readonly parsed?: JsonValue;
 
+  /**
+   * Bound the process result to its diagnostics. `options.started` sets
+   * {@link ExecDiagnostics.started}: by default it is false when `options.cause` is a launch
+   * failure (an error with `phase: 'spawn'`), true when there is a process result, and otherwise
+   * left out. Null leaves it out in every case.
+   */
   public constructor(
     message: string,
     kind: ErrorKind,
     result?: ExecResult,
-    options?: ErrorOptions & { readonly parsed?: JsonValue | undefined },
+    options?: ErrorOptions & {
+      readonly parsed?: JsonValue | undefined;
+      readonly started?: boolean | null | undefined;
+    },
   ) {
     super(message, options);
     this.name = 'ExecError';
     this.kind = kind;
     if (options?.parsed !== undefined) this.parsed = options.parsed;
+    // A launch failure can come with an empty process result, so its marker is read first.
+    const started =
+      options?.started !== undefined
+        ? options.started
+        : isLaunchFailure(options?.cause)
+          ? false
+          : result === undefined
+            ? null
+            : true;
     this.diagnostics = {
       code: result?.code ?? null,
       signal: result?.signal ?? null,
@@ -65,6 +92,7 @@ export class ExecError extends Error {
       stderrTail: result?.stderr.slice(-EXEC_TAIL_LIMIT) ?? '',
       truncated: result?.truncated ?? false,
       durationMs: result?.durationMs ?? 0,
+      ...(started === null ? {} : { started }),
     };
   }
 }

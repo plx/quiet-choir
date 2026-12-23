@@ -87,6 +87,17 @@
   `workflow unlock` then refused with `run.orphans`. It now prints their `Process:` lines and gives
   no hint while one is alive or unverifiable. In JSON, `ownership.processes` (also returned by
   `inspectRunOwnership`) holds these records for such a lock instead of `[]`; its shape is the same.
+- Say whether, how long and how completely a settled command ran (#760, #761; ADR 0007). The
+  `ExecStepError` of `ctx.exec`, `ctx.exec.json` and `context.exec` under `onError: 'return'` gains
+  `started`, `truncated` and `durationMs`. `started` is false for a command that could not start,
+  such as a missing executable or directory, and true for one that exited, was signalled or timed
+  out. `ExecDiagnostics` has it too, and `inspect` prints `Command did not start`. A custom
+  `ProcessRunner` reports it with `phase: 'spawn'` on its error or on the error's `cause`. Launch
+  errors that Node throws at once, such as an argument list that is too long, now read
+  `Cannot start <binary>: ...`; an agent call that fails that way has kind `process` instead of
+  `unknown`, which `retry.on` can see. The command verdict recipe returns
+  `verdict: 'green' | 'red' | 'not-run'`. Record schema revision 23: older records read, replay and
+  fork unchanged, and an older build refuses to rewrite a newer record.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at

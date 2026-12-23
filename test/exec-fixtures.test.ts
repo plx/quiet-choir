@@ -53,6 +53,11 @@ afterEach(async () => {
 
 const native = new NodeProcessRunner();
 const node = (code: string): Command => [process.execPath, '-e', code];
+/** A copy with every measured duration as zero, which is what a command a rule answered reports. */
+const unmeasured = <T>(value: T): T =>
+  JSON.parse(JSON.stringify(value), (name, entry: unknown) =>
+    name === 'durationMs' ? 0 : entry,
+  ) as T;
 const definition = <T>(output: z.ZodType<T>, run: (ctx: WorkflowContext) => Promise<T>) =>
   defineWorkflow({ name: 'exec-fixtures', version: '1', input: z.null(), output, run });
 const options = (runId = 'run') => ({ cwd: root, stateDir, runId, input: null });
@@ -845,8 +850,8 @@ describe('fixture export of settled and absorbed exec failures', () => {
     ]);
 
     const { dry, fixture, report } = await replays(workflow, fixtures);
-    expect(dry.output).toEqual(source.output);
-    expect(fixture.output).toEqual(source.output);
+    expect(dry.output).toEqual(unmeasured(source.output));
+    expect(fixture.output).toEqual(unmeasured(source.output));
     expect(report.commands.map((entry) => [entry.stepId, entry.fixtureIndex])).toEqual([
       ['before', 0],
       ['check', 1],
@@ -890,7 +895,7 @@ describe('fixture export of settled and absorbed exec failures', () => {
 
     const { dry, fixture } = await replays(workflow, fixtures);
     // The long JSON tail replays from the compact form of parsed, so only its whitespace differs.
-    const { long: sourceLong, plain: sourcePlain } = source.output as Failures;
+    const { long: sourceLong, plain: sourcePlain } = unmeasured(source.output) as Failures;
     for (const replay of [dry, fixture]) {
       const { long, plain } = replay.output as Failures;
       expect(plain).toEqual(sourcePlain);
@@ -1074,8 +1079,8 @@ describe('fixture export of settled and absorbed exec failures', () => {
       exec: [{ ...key(source, 'short'), stdout: 'not json' }],
     });
     const { dry, fixture } = await replays(workflow, fixtures);
-    expect(dry.output).toEqual(source.output);
-    expect(fixture.output).toEqual(source.output);
+    expect(dry.output).toEqual(unmeasured(source.output));
+    expect(fixture.output).toEqual(unmeasured(source.output));
   });
 
   it('exports an accepted nonzero exit without JSON as a stdout and code rule and replays kind process (#349)', async () => {
@@ -1110,8 +1115,8 @@ describe('fixture export of settled and absorbed exec failures', () => {
       ],
     });
     const { dry, fixture } = await replays(workflow, fixtures);
-    expect(dry.output).toEqual(source.output);
-    expect(fixture.output).toEqual(source.output);
+    expect(dry.output).toEqual(unmeasured(source.output));
+    expect(fixture.output).toEqual(unmeasured(source.output));
   });
 
   it('exports a failure the workflow absorbed with try/catch, and the replay catch sees the same error (AC5)', async () => {

@@ -111,6 +111,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '21': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 22 (#831) changed only the nested attempt history shape (failureOrigin), so it repeats 21.
   '22': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 23 (#760) changed only nested shapes of failed commands, so it repeats 22.
+  '23': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -208,6 +210,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.5.4',
     run: 'fa3e766e6462e7e909803a11dade69afc3f72408cc7178e8cfa986244a4929f2',
     steps: '86334862b3dbc08a937feba5d656675d23c892fc0efdf7b7e0270cdf27a5398c',
+  },
+  '23': {
+    zod: '4.6.7',
+    run: '9f2e2594c9baed6699087749d588cf1648f515e7951cc0705659801cabd51d16',
+    steps: '67664b6b318b4400f3e79f0268fe512e819e84bea5be07da7ef1bb57e713c0e3',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -1876,7 +1883,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(22);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(23);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -3411,6 +3418,44 @@ describe('revision-twenty-two records (failed commands before started and heads,
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
     for (const [id, step] of Object.entries(saved.steps))
       if (!['killed', 'unmatched'].includes(id)) expect(step, id).toEqual(original.steps[id]);
+  });
+
+  it('fork with every settled command copied as saved', async () => {
+    await install();
+    const source = await readRun({ stateDir, runId });
+    const fork = await runWorkflow(failingCommands, {
+      ...options,
+      stateDir,
+      runId: 'fork',
+      input: null,
+      forkFrom: { runId, reuse: 'matching' },
+      execRunner,
+    });
+    expect(fork.output).toEqual(source.output);
+    expect(ran).toEqual(['killed', 'unmatched']);
+    for (const id of ['exit', 'cut', 'tail', 'spawn', 'timeout', 'plain']) {
+      expect(fork.steps[id]?.reusedFrom, id).toMatchObject({ runId });
+      expect(fork.steps[id]?.settledError, id).toEqual(source.steps[id]?.settledError);
+      expect(fork.steps[id]?.attemptHistory, id).toEqual(source.steps[id]?.attemptHistory);
+    }
+  });
+
+  it('validate the fields a newer record adds, and keep them through a read', async () => {
+    await install();
+    const edit = (fields: object) =>
+      editSnapshot(runId, (raw) => {
+        raw['schemaRevision'] = SUPPORTED_SCHEMA_REVISION;
+        const step = (raw['steps'] as Record<string, Record<string, object>>)['spawn'];
+        if (step === undefined) throw new Error('fixture has no spawn step');
+        Object.assign(step['settledError'] ?? {}, fields);
+      });
+    const added = { started: false, truncated: false, durationMs: 4 };
+    await edit(added);
+    expect((await readRun({ stateDir, runId })).steps['spawn']?.settledError).toMatchObject(added);
+    for (const bad of [{ started: 'no' }, { truncated: 1 }, { durationMs: -1 }]) {
+      await edit({ ...added, ...bad });
+      await expect(readRun({ stateDir, runId })).rejects.toThrow();
+    }
   });
 });
 
