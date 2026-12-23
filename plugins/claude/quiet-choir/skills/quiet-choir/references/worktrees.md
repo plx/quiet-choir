@@ -21,13 +21,14 @@ in any worktree (the current checkout included) or is a symbolic ref, and a dirt
 fail as in a real run, and a dirty source checkout records the real uncommitted-changes warning.
 Outside a Git working tree a placeholder of forty zeros stands in, with a warning that the real run
 would fail. `ctx.merge` over unchanged changes returns the real no-op result
-`{ commit, merged: [], conflicts: [] }`, where `commit` is the existing target branch or `HEAD`. A
-dry-run resume or fork that reaches `ctx.merge` with captured commits (a replayed or reused isolated
-step) or a replayed `ctx.worktree` handle previews the merge with the real integration code, so
-`merged` and `conflicts` (and an `onConflict: 'fail'` error) match a real merge. Its objects go to a
-temporary object directory, with the repository's objects as a read-only alternate, that is removed
-when the rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves
-only during the rehearsal and differs from a later real run's. A merge that already recorded its
+`{ base, commit, merged: [], conflicts: [] }`, where `base` and `commit` are the existing target
+branch or `HEAD`. `onto` and `from` refuse a moved target as in a real run. A dry-run resume or fork
+that reaches `ctx.merge` with captured commits (a replayed or reused isolated step) or a replayed
+`ctx.worktree` handle previews the merge with the real integration code, so `merged` and `conflicts`
+(and an `onConflict: 'fail'` error) match a real merge. Its objects go to a temporary object
+directory, with the repository's objects as a read-only alternate, that is removed when the
+rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves only
+during the rehearsal and differs from a later real run's. A merge that already recorded its
 preparation is previewed from the recorded base, inputs, date, identity and result, as a resume
 continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it
 fails with a configuration error. The rehearsal report marks synthesized calls with
@@ -143,6 +144,8 @@ handles are resolved to saved snapshots under their locks before integration sta
 | `target: 'checkout'`   | Explicitly fast-forward the source checkout; refuse dirty state or a changed target     |
 | `commit: { message }`  | Message of the final commit; intermediate commits keep generated messages               |
 | `commit.author`        | `'quiet-choir'` (default), `'git-config'` or `{ name, email }` for every created commit |
+| `onto`                 | Start from this commit; refuse a checkout or branch target that is not at it            |
+| `from`                 | Integrate nothing: fast-forward the target to an earlier `MergeResult`                  |
 | `onError: 'return'`    | Save a merge failure and return it as `Settled`; resume replays it without Git          |
 
 `onError: 'return'` makes a failed merge a durable branch decision: an `onConflict: 'fail'`
@@ -156,18 +159,18 @@ with `'return'` it yields `{ ok: true, value }` holding the same conflicts.
 The settled `error` is a `MergeStepError`. Beside `message`, `kind` and `attempts` it says why the
 merge was refused, so branch on `error.reason`, never on the message:
 
-| `reason`            | The merge was refused because                                              |
-| ------------------- | -------------------------------------------------------------------------- |
-| `conflict`          | an input conflicted under `onConflict: 'fail'`                             |
-| `dirty-target`      | the checkout has uncommitted or untracked changes                          |
-| `target-moved`      | the target no longer holds the commit the merge expected                   |
-| `branch-changed`    | another branch was checked out after the merge was prepared                |
-| `branch-occupied`   | the target branch is checked out in a worktree                             |
-| `invalid-target`    | the target is not a valid branch name, or it is a symbolic ref             |
-| `target-exists`     | the run-owned target ref exists, but the run did not record it             |
-| `no-base`           | `HEAD` has no commit to start from                                         |
-| `input-unavailable` | an input commit is not in the repository                                   |
-| `publish-refused`   | Git refused to move the target, as when it would overwrite an ignored file |
+| `reason`            | The merge was refused because                                                         |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `conflict`          | an input conflicted under `onConflict: 'fail'`                                        |
+| `dirty-target`      | the checkout has uncommitted or untracked changes                                     |
+| `target-moved`      | the target does not hold the commit that `onto`, `from` or the prepared merge expects |
+| `branch-changed`    | another branch was checked out after the merge was prepared                           |
+| `branch-occupied`   | the target branch is checked out in a worktree                                        |
+| `invalid-target`    | the target is not a valid branch name, or it is a symbolic ref                        |
+| `target-exists`     | the run-owned target ref exists, but the run did not record it                        |
+| `no-base`           | `HEAD` has no commit to start from                                                    |
+| `input-unavailable` | an input commit, `onto` or `from.commit` is not in the repository                     |
+| `publish-refused`   | the target could not be fast-forwarded, as when an ignored file is in the way         |
 
 `conflicts` lists every input that conflicts, in the form of `MergeResult.conflicts`; the message
 names only the first. `target` is the refused target: `HEAD` for the checkout, otherwise the full
@@ -177,7 +180,10 @@ failure that is not one of these refusals has no `reason`, such as a Git command
 start, and neither has one saved by a build without these fields. A dry run settles a refused
 preview with the same fields.
 
-The result is `{ commit, merged, conflicts: [{ commit, files }] }`. `commit` always names the last
+The result is `{ base, commit, merged, conflicts: [{ commit, files }] }`. `base` is the commit the
+integration started from: the target branch, or `HEAD` for the checkout, a run-owned ref or a branch
+that does not exist yet, as it was when the merge was prepared, unless `onto` names another. It is
+absent only from a result that a build without the field recorded. `commit` always names the last
 clean integrated tree, never a tree containing conflict markers. Conflict path lists can be empty
 for structural conflicts. Inspect source snapshots when building a repair prompt, then base the
 repair call on `result.commit`. An unchanged source is a no-op. The target's initial commit,
@@ -204,6 +210,39 @@ isolated attempts always keep the fixed `quiet-choir` identity.
 Git's [merge-tree protocol](https://git-scm.com/docs/git-merge-tree/2.38.0) computes integration
 without an index or worktree. Explicit checkout publication uses a fast-forward-only merge with
 [ignored-file overwrite disabled](https://git-scm.com/docs/git-merge/2.38.0#Documentation/git-merge.txt---no-overwrite-ignore).
+
+### Publish exactly what was verified
+
+Without `onto` or `from`, every merge starts from what its target holds when the merge is prepared.
+So when someone commits between a verified integration and its publication, often during an approval
+wait, the publication lands a tree that no check ran on. Integrate onto a run-owned ref, verify it,
+and publish that result with `from`:
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx and an isolated edit result. -->
+
+```ts
+const integrated = await ctx.merge('integrate', [edit.worktree]);
+const check = await ctx.worktree('check', { base: { commit: integrated.commit } });
+await ctx.exec('test', ['npm', 'test'], { worktree: check });
+const published = await ctx.merge('publish', [], {
+  from: integrated,
+  target: 'checkout',
+  onError: 'return',
+});
+if (!published.ok && published.error.reason === 'target-moved')
+  ctx.log(`The checkout moved to ${String(published.error.actual)}; integrate again.`);
+```
+
+`from` fast-forwards the target to `integrated.commit` itself, so an approval that names that commit
+names what lands. The target must still be at `integrated.base`, or already at `integrated.commit`;
+a missing branch is created. It takes no changes, `strategy`, `onConflict`, `commit` or `onto`: set
+them on the integration. `onto: integrated.base` with the same changes and options gives the same
+tree instead, but new commits, because their dates and generated messages differ; use it to verify
+and publish with different commit messages, or to integrate on a ref from a commit that `HEAD` has
+left. Both refuse a moved target with the reason `target-moved`, also on a resume after another
+refusal, and both enter the step identity. A merge without them keeps its identity. A result
+recorded without `base` cannot be published this way: the options are rejected before the step is
+recorded.
 
 ### Open a PR from an isolated change
 

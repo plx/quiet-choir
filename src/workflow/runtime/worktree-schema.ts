@@ -7,7 +7,8 @@ import type {
 } from './worktree-model.js';
 import { z } from 'zod';
 
-const oid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u);
+const oidPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
+const oid = z.string().regex(oidPattern);
 const text = z
   .string()
   .min(1)
@@ -170,20 +171,47 @@ export const mergeCommitSchema = z.strictObject({
     .refine((value) => !value.includes('\0'), 'commit.message must not contain NUL'),
   author: z.union([z.enum(['quiet-choir', 'git-config']), identitySchema]).optional(),
 });
-/** @internal */
-export const mergeOptionsSchema = z.strictObject({
-  strategy: z.enum(['rebase', 'merge', 'squash']).optional(),
-  onConflict: z.enum(['report', 'fail']).optional(),
-  target: z.union([z.enum(['ref', 'checkout']), z.strictObject({ branch: text })]).optional(),
-  commit: mergeCommitSchema.optional(),
-  onError: z.enum(['throw', 'return']).optional(),
-});
-/** @internal */
-export const mergeResultSchema = z.object({
+/**
+ * The merge result as step identity hashes it: frozen, so that a completed merge recorded before
+ * `base` (#768) keeps its fingerprint. Results are validated with {@link mergeResultSchema}.
+ * @internal
+ */
+export const mergeResultIdentitySchema = z.object({
   commit: oid,
   merged: z.array(oid),
   conflicts: z.array(z.object({ commit: oid, files: z.array(text) })),
 });
+/** A merge result, whose `base` is absent when it was recorded before #768. @internal */
+export const mergeResultSchema = mergeResultIdentitySchema.extend({ base: oid.exactOptional() });
+
+const unrecordedBase = 'a merge recorded before results kept their base has none';
+/** @internal */
+export const mergeOptionsSchema = z
+  .strictObject({
+    strategy: z.enum(['rebase', 'merge', 'squash']).optional(),
+    onConflict: z.enum(['report', 'fail']).optional(),
+    target: z.union([z.enum(['ref', 'checkout']), z.strictObject({ branch: text })]).optional(),
+    commit: mergeCommitSchema.optional(),
+    // Exact, so that a missing `base` passed here never runs an unpinned merge instead.
+    onto: z
+      .string(`onto must be a full commit ID; ${unrecordedBase}`)
+      .regex(oidPattern, 'onto must be a full commit ID')
+      .exactOptional(),
+    from: mergeResultIdentitySchema
+      .extend({ base: z.string(`from.base is missing; ${unrecordedBase}`).regex(oidPattern) })
+      .exactOptional(),
+    onError: z.enum(['throw', 'return']).optional(),
+  })
+  .refine(
+    ({ from, onto, strategy, onConflict, commit }) =>
+      from === undefined ||
+      [onto, strategy, onConflict, commit].every((option) => option === undefined),
+    'from publishes a result as it is, so it takes no onto, strategy, onConflict or commit',
+  )
+  .refine(
+    ({ from, target }) => from === undefined || target === 'checkout' || typeof target === 'object',
+    "from needs target: 'checkout' or a branch",
+  );
 
 /** Validation for a saved {@link MergeRefusal}. @internal */
 export const mergeRefusalSchema = z.enum([

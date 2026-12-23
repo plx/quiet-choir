@@ -142,6 +142,22 @@ export interface MergeOptions {
    */
   readonly commit?: MergeCommitOptions;
   /**
+   * Full ID of the commit the integration starts from, instead of the target's current value (HEAD
+   * for `'ref'`), such as the `base` of an earlier {@link MergeResult}. A checkout or an existing
+   * branch that is not at this commit when the merge is prepared is refused (`target-moved`), so
+   * equal inputs and options give the tree that the earlier merge gave. Supplying it changes the
+   * step identity.
+   */
+  readonly onto?: string;
+  /**
+   * Publish this earlier result as it is: fast-forward the target to exactly `from.commit`, without
+   * integrating anything. It needs an empty `changes`, a `'checkout'` or branch `target`, and a
+   * result with a `base`; only `onError` combines with it. The target must still be at `from.base`
+   * or already at `from.commit`, otherwise the merge is refused (`target-moved`); a missing branch
+   * is created. Its `base` and `commit` enter the step identity.
+   */
+  readonly from?: MergeResult;
+  /**
    * Throw failures by default, or save the final failure and return it as `Settled` with a
    * {@link MergeStepError}, such as an `onConflict: 'fail'` conflict, a dirty checkout target or a
    * target that moved. Cancellation, configuration and checkpoint failures still reject.
@@ -154,6 +170,11 @@ export interface MergeOptions {
 export interface MergeResult {
   /** Last clean integration commit, including all successfully applied inputs. */
   readonly commit: string;
+  /**
+   * The commit the integration started from: the target's value when the merge was prepared, HEAD,
+   * or `onto`. Absent only from a result recorded before this field existed.
+   */
+  readonly base?: string;
   /** Successfully applied input commits, in caller-supplied order. */
   readonly merged: readonly string[];
   /** Inputs that could not be integrated; file lists can be empty for directory-level conflicts. */
@@ -170,14 +191,15 @@ export interface MergeResult {
  *
  * - `conflict`: an input conflicted under `onConflict: 'fail'`.
  * - `dirty-target`: the checkout target has uncommitted or untracked changes.
- * - `target-moved`: the target no longer holds the commit that the merge expected.
+ * - `target-moved`: the target does not hold the commit that `onto` or `from` names, or that it
+ *   held when the merge was prepared.
  * - `branch-changed`: another branch was checked out after the merge was prepared.
  * - `branch-occupied`: the target branch is checked out in a worktree.
  * - `invalid-target`: the target is not a valid branch name, or it is a symbolic ref.
  * - `target-exists`: the run-owned target ref exists, but this run did not record it.
  * - `no-base`: there is no commit to start from, because `HEAD` has none.
- * - `input-unavailable`: an input commit is not in the repository.
- * - `publish-refused`: Git refused to move the target, for example because the fast-forward would
+ * - `input-unavailable`: an input commit, `onto` or `from.commit` is not in the repository.
+ * - `publish-refused`: the target could not be fast-forwarded, for example because Git would
  *   overwrite an ignored file.
  */
 export type MergeRefusal =

@@ -588,8 +588,9 @@ revision-24 record. Revision 25 is nested-only: a settled failure gains the opti
 `target`, `expected` and `actual` that a refused `ctx.merge` saves, and `reason` accepts the reasons
 of a merge (#796,
 [ADR 0007](decisions/0007-durable-failure-outcomes.md#amendment-reasons-for-settled-merges-796)).
-The schema is shared by `steps[].settledError`, settled map items and settled child frames, but only
-a merge step fills these fields. Revision-24 records read, replay and resume unchanged, and nothing
+`steps[].settledError`, settled map items and settled child frames share that schema, but only a
+merge step fills these fields. A merge's recorded result (`steps[].merge.result`) gains the optional
+`base` it started from (#768). Revision-24 records read, replay and resume unchanged, and nothing
 backfills the fields. A revision-24 build refuses to resume, fork or rewrite a revision-25 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown

@@ -115,7 +115,7 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '23': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 24 (#755, #515) changed only nested shapes of failures and events, so it repeats 23.
   '24': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
-  // Revision 25 (#796) changed only the nested settled failure shape, so it repeats 24.
+  // Revision 25 (#796, #768) changed only the nested settled failure and merge result, so it repeats 24.
   '25': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
@@ -232,8 +232,8 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   },
   '25': {
     zod: '4.6.7',
-    run: '0',
-    steps: '0',
+    run: 'd358e4de6e18134908770b36d5153a1b3b4854c8ca4746fa91ec6a3213ca6a55',
+    steps: '4835f00d26b405594a308bbb3b6c6486f60e27886b301a48dbedcefe73660a66',
   },
 };
 const FIRST_SHAPE_PIN = 17;

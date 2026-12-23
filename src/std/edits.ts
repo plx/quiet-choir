@@ -102,8 +102,11 @@ export interface EditPromptInput<T> {
   readonly owns: readonly string[] | null;
 }
 
-/** The merge options {@link isolatedEdits} accepts: `ctx.merge` options without `onError`. */
-export type EditMergeOptions = Omit<MergeOptions, 'onError'>;
+/**
+ * The merge options {@link isolatedEdits} accepts: `ctx.merge` options without `onError`, and
+ * without `from`, which publishes an earlier result instead of merging the changes.
+ */
+export type EditMergeOptions = Omit<MergeOptions, 'onError' | 'from'>;
 
 /** Options of {@link isolatedEdits}. */
 export interface IsolatedEditsOptions<T> {
@@ -134,7 +137,7 @@ export interface IsolatedEditsOptions<T> {
   readonly base?: WorktreeBase | undefined;
   /**
    * How to merge the changes, as for `ctx.merge`: `strategy`, `onConflict` (default `'report'`,
-   * so a conflicting change is skipped and listed), `target` and `commit`. With
+   * so a conflicting change is skipped and listed), `target`, `commit` and `onto`. With
    * `onConflict: 'fail'` a conflict throws instead.
    */
   readonly merge?: EditMergeOptions | undefined;
@@ -194,9 +197,9 @@ export const EditViolation: z.ZodType<EditViolation> = z.strictObject({
 /**
  * The outcome of `ctx.merge`, the runtime's `MergeResult`, as {@link IsolatedEditsResult} carries
  * it: the last clean integration commit, the merged input commits, and the conflicting ones with
- * their paths.
+ * their paths. The runtime's `base` is left out: this schema is released, and it is strict.
  */
-export type MergeResult = RuntimeMergeResult;
+export type MergeResult = Omit<RuntimeMergeResult, 'base'>;
 /** The schema of a {@link MergeResult}. */
 export const MergeResult: z.ZodType<MergeResult> = z.strictObject({
   commit: z.string(),
@@ -311,12 +314,16 @@ function isOwned(file: string, owns: readonly string[]): boolean {
 
 /** The merge options: the caller's, with `onConflict` defaulting to `'report'` and no `onError`. */
 function mergeOptions(merge: EditMergeOptions | undefined): EditMergeOptions {
-  return {
+  const options: EditMergeOptions = {
     onConflict: merge?.onConflict ?? 'report',
     ...(merge?.strategy === undefined ? {} : { strategy: merge.strategy }),
     ...(merge?.target === undefined ? {} : { target: merge.target }),
     ...(merge?.commit === undefined ? {} : { commit: merge.commit }),
   };
+  // An explicit undefined, such as the base of an old result, must reach ctx.merge, which refuses it.
+  return merge !== undefined && Object.hasOwn(merge, 'onto')
+    ? Object.assign(options, { onto: merge.onto })
+    : options;
 }
 
 /**
@@ -492,7 +499,7 @@ export async function isolatedEdits<T>(
     return {
       status: statusOf(failed.length + violations.length + conflicts.length),
       commit: merged.length === 0 ? null : merge.commit,
-      merge,
+      merge: { commit: merge.commit, merged: merge.merged, conflicts: merge.conflicts },
       merged,
       conflicts,
       changes,

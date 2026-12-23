@@ -305,13 +305,23 @@ describe('isolatedEdits', () => {
     const result = await runWorkflow(
       edit([jobA], {
         base: { commit: base },
-        merge: { strategy: 'squash', commit: { message: 'Integrate the edits' } },
+        merge: { strategy: 'squash', commit: { message: 'Integrate the edits' }, onto: base },
       }),
       { ...options(harness), input: null },
     );
     expect(seen).toEqual(['shared\n']);
     const commitId = outcome(result).merge?.commit ?? '';
     expect((await git('log', '-1', '--format=%s', commitId)).trim()).toBe('Integrate the edits');
+    // onto, not HEAD, is the parent, and the released result schema has no base.
+    expect((await git('rev-parse', `${commitId}^`)).trim()).toBe(base);
+    expect(outcome(result).merge).not.toHaveProperty('base');
+  }, 20_000);
+
+  it('passes on an onto without a value, which ctx.merge refuses, instead of dropping it', async () => {
+    const merge = { onto: undefined } as unknown as edits.EditMergeOptions;
+    await expect(
+      runWorkflow(edit([jobA], { merge }), { ...options(editor([jobA])), input: null }),
+    ).rejects.toThrow('onto must be a full commit ID');
   }, 20_000);
 
   it('returns no commit when every change conflicts', async () => {

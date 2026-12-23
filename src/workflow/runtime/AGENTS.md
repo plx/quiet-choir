@@ -182,6 +182,11 @@ populated submodule (an index gitlink whose `<path>/.git` exists), since `status
 the accepted-replay probe synthesizes every worktree effect, with no process runner at all. See
 [ADR 0022](../../../docs/decisions/0022-runtime-owned-worktree-isolation.md).
 
+Identity hashes the frozen `mergeResultIdentitySchema`: a new merge result field goes only into
+`mergeResultSchema`, and is optional. Every refusal of a merge marks its error with a reason
+(`refusedMerge`). `mergeStart` alone compares a target with `onto` or `from`, for the real merge and
+the preview.
+
 Resolve restricted/inherit mode before agent identity and preserve it through checkout preparation.
 Host environment values never enter semantic identity; explicit edits do. Persist only environment
 names/digests in request diagnostics and capability manifests, keeping the private resolved role for

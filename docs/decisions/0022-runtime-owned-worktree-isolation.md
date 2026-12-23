@@ -114,3 +114,27 @@ overload per case breaks the second, and inferring only the value breaks the fir
 object loses TypeScript's excess-property check, so the parameter type restores it. That check
 cannot be decided for a type parameter, so a helper takes `options: BoundCallOptions`, not
 `<O extends BoundCallOptions>(options: O)`. No record, schema or step identity changes.
+
+## Amendment: pinned starts and exact publication (#768)
+
+Preparation took the target's current value as the start, and later checks compared only against
+that value. A workflow that verified one integration and published in a second merge therefore
+published whatever the target had become, and nothing in the result said which commit a merge
+started from. A guard step before the merge still left a gap between the check and the preparation.
+
+- `MergeResult` gains `base`, the start. It is optional, because recorded results lack it. Identity
+  hashes the result schema, so a frozen copy without `base` (`mergeResultIdentitySchema`) stays the
+  hashed one and completed merges keep their fingerprints.
+- `MergeOptions.onto` names the start. Preparation refuses a checkout, or an existing branch, that
+  holds another commit. For a run-owned ref or a missing branch it replaces `HEAD`.
+- `MergeOptions.from` publishes an earlier result. It records that result in the preparation instead
+  of computing one, so the existing publication, its compare-and-swap and its recovery apply
+  unchanged. A target already at the result is accepted, as on a resumed publication.
+
+`onto` alone was not enough: equal inputs give an equal tree but new commits, since dates and
+generated messages differ, so an approved commit ID would never be the one that lands. The two
+options enter the step input only when supplied, as `commit` does; `from` enters as its `base` and
+`commit`. The pinned commit is compared once, before the preparation is saved. A refusal saves no
+preparation, so a resume compares again. One function (`mergeStart`) decides for the real merge and
+the dry-run preview. Only the real merge checks that `from.commit` descends from `from.base`, which
+matters for a result built by hand.

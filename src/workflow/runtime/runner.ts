@@ -28,7 +28,11 @@ import {
 } from './decisions.js';
 import { agentUsageSchema, normalizeUsage } from './usage.js';
 import { legacyAttemptKind } from './usage-summary.js';
-import { mergeOptionsSchema, mergeResultSchema } from './worktree-schema.js';
+import {
+  mergeOptionsSchema,
+  mergeResultIdentitySchema,
+  mergeResultSchema,
+} from './worktree-schema.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { deriveAgentSessionId } from './agent-session.js';
@@ -1963,7 +1967,7 @@ export async function runWorkflow<
             kind,
             onError: onError ?? 'throw',
             input: savedDependencies,
-            schema: schemaJson(schema),
+            schema: schemaJson(spec.identitySchema ?? schema),
             ...(local
               ? {
                   // Built-in helpers are named by an explicit version; public steps keep
@@ -3908,6 +3912,8 @@ export async function runWorkflow<
           const inputs = z
             .array(z.union([worktreeChangeSchema, worktreeHandleSchema]))
             .parse(changes);
+          if (checked.from && inputs.length)
+            throw new Error('A merge with from publishes that result as it is; pass no changes.');
           const dependencies = jsonValue({
             changes: inputs.map((change) =>
               'id' in change
@@ -3917,7 +3923,7 @@ export async function runWorkflow<
             strategy: checked.strategy ?? 'rebase',
             onConflict: checked.onConflict ?? 'report',
             target: checked.target ?? 'ref',
-            // Present only when requested, so merges without it keep their identity. The author
+            // Present only when requested, so merges without them keep their identity. The author
             // stays as requested ('git-config' is resolved when the merge is prepared).
             ...(checked.commit
               ? {
@@ -3927,12 +3933,17 @@ export async function runWorkflow<
                   },
                 }
               : {}),
+            ...(checked.onto ? { onto: checked.onto } : {}),
+            ...(checked.from
+              ? { from: { base: checked.from.base ?? null, commit: checked.from.commit } }
+              : {}),
           });
           return effect<MergeResult, TMode>({
             id,
             kind: 'merge',
             dependencies,
             schema: mergeResultSchema,
+            identitySchema: mergeResultIdentitySchema,
             ...(onError === undefined ? {} : { onError }),
             execution: resolvePolicy(id, 'step', {}, {}, [], matchedPolicy),
             // Under rehearsal every merge is synthesized: unchanged inputs integrate nothing, and

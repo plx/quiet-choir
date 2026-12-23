@@ -54,6 +54,11 @@ interface KindFields<T, TMode extends ErrorMode> {
   readonly dependencies: JsonInput;
   /** The complete identity, when effect() does not derive it from the kind and `dependencies`. */
   readonly identity: StepIdentity;
+  /**
+   * The result schema that effect() hashes into the identity it derives, when that is an older,
+   * frozen form of `schema`; omitted means `schema`.
+   */
+  readonly identitySchema: z.ZodType;
   /** Agent request diagnostics. */
   readonly request: RequestSummary;
   /** The request original format-one hashed for an agent call. */
@@ -121,6 +126,12 @@ export type EffectSpec<T, TMode extends ErrorMode> =
     >
   | EffectArm<T, TMode, 'read-file', 'identity', 'onError' | 'unresolvedPath'>
   | EffectArm<T, TMode, 'write-file', 'identity', 'onError' | 'unresolvedPath'>
-  | EffectArm<T, TMode, 'merge', 'dependencies', 'onError' | 'rehearsalSynthesized'>
+  | EffectArm<
+      T,
+      TMode,
+      'merge',
+      'dependencies',
+      'identitySchema' | 'onError' | 'rehearsalSynthesized'
+    >
   | EffectArm<T, TMode, 'worktree', 'dependencies', 'rehearsalSynthesized'>
   | EffectArm<T, TMode, 'sleep', 'dependencies' | 'wakeAt'>;

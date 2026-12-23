@@ -347,7 +347,7 @@ describe('std result schemas', () => {
     expectTypeOf<
       z.infer<typeof investigate.FalsifyConfidence>
     >().toEqualTypeOf<investigate.FalsifyConfidence>();
-    expectTypeOf<edits.MergeResult>().toEqualTypeOf<MergeResult>();
+    expectTypeOf<edits.MergeResult>().toEqualTypeOf<Omit<MergeResult, 'base'>>();
   });
 
   it('type every status as std.data.Health, the literal union a caller can spell out', () => {

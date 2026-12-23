@@ -854,8 +854,8 @@ so a result over any rubric parses. The parts have schemas too: `LensAnswer(valu
 `Assignment(item, labels?)`, `LabelCount(labels?)`, `MapReducePart(part?)`, `ChecklistEntry`,
 `ChecklistCounts`, `GateDisposition`, `GateChallenge`, `GateDimension`, `TestedHypothesis`,
 `FalsifyConfidence`, `EditChange`, `EditViolation` and `MergeResult` (the runtime's `ctx.merge`
-result), with `std.lenses.LensSchema`, `std.data.Health` and `std.data.Coverage`. The `std.flow`
-results have none.
+result without its `base`), with `std.lenses.LensSchema`, `std.data.Health` and `std.data.Coverage`.
+The `std.flow` results have none.
 
 Each result root is a strict object: every property is required and an extra one is refused, counts
 are nonnegative integers, and `status` is `std.data.Health`. No schema uses a transform, so each
@@ -1637,7 +1637,7 @@ Team `EditTeam`: `editor`, an editing entry such as `std.roles.Mechanic`, `std.r
 | `key`          | the index                    | `(item, index) => label` for the step IDs, such as a task ID                            |
 | `owns`         | every change merges          | `(item, index) => paths` the item may change; disjoint across items                     |
 | `base`         | `HEAD` when each edit starts | The ref or commit every checkout starts from; `{ commit }` pins one base across resumes |
-| `merge`        | `onConflict: 'report'`       | `EditMergeOptions`: `strategy`, `onConflict`, `target` and `commit`, as for `ctx.merge` |
+| `merge`        | `onConflict: 'report'`       | `EditMergeOptions`: `strategy`, `onConflict`, `target`, `commit`, `onto` as `ctx.merge` |
 | `prompts.edit` | default prompt               | `(request: EditPromptInput<T>) => prompt`                                               |
 
 `owns` lists the repository-relative paths an item may change: files, or directories that own

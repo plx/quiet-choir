@@ -210,6 +210,14 @@
   After a resume, the rules for steps replayed from a checkpoint are listed too.
   `workflow answer --resume` now prints the warnings of a completed run on stderr, as `execute` and
   `resume` do; before, only its JSON result had them.
+- Let `ctx.merge` publish exactly what was verified (#768; amends ADR 0022). `from: integrated`
+  fast-forwards a checkout or branch target to an earlier merge's commit, and `onto: COMMIT` pins
+  the commit an integration starts from. Both refuse a target that moved, naming both commits, in a
+  dry run too. Without them, a merge still starts from whatever its target holds, so a commit made
+  during an approval wait lands under a tree that no check ran on. A merge result now has a `base`,
+  the commit it started from. A workflow whose own strict schema parses a merge result must allow
+  it. `std.patterns.isolatedEdits` takes `merge.onto`, and its result is unchanged. Existing merges
+  keep their identity.
 - Say why a settled `ctx.merge` was refused (#796; amends ADR 0007). With `onError: 'return'` its
   error is now a `MergeStepError` with an optional `reason`, such as `conflict`, `dirty-target`,
   `target-moved` or `branch-occupied`, the `target`, and the `expected` and `actual` commits of a

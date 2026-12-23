@@ -417,8 +417,8 @@ call is planned and recorded in `calls` like any other, with `cwd` set to an abs
 directory under the worktree cache root (on a resume, the root the copied ledger pinned) that is
 never created, and returns an unchanged change `{ base, commit: null, ref: null, files: [] }`;
 `worktrees.setup` does not run. `ctx.merge` over unchanged changes returns the no-op integration a
-real run would compute, `{ commit, merged: [], conflicts: [] }`, with `commit` the existing target
-branch or `HEAD`. Step IDs and fingerprints are those of the real run.
+real run would compute, `{ base, commit, merged: [], conflicts: [] }`, with `base` and `commit` the
+existing target branch or `HEAD`. Step IDs and fingerprints are those of the real run.
 
 A dry-run resume or fork reaches `ctx.merge` with real inputs when it replays or reuses a completed
 isolated step that captured a commit, or replays a `ctx.worktree` handle (resolved from the copied

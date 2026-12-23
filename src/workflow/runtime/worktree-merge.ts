@@ -389,7 +389,57 @@ export async function computeIntegration(
     // requested message; the generated-message commit it replaces stays unreferenced.
     current = await runtime.commit(last.tree, last.parents, custom.message, date, identity);
   }
-  return { commit: current, merged, conflicts };
+  return { base, commit: current, merged, conflicts };
+}
+
+/**
+ * The commit that `onto` or `from` pins a merge's start to, or undefined for an unpinned merge.
+ * @internal
+ */
+export function pinnedBase(options: MergeOptions): string | undefined {
+  return options.from?.base ?? options.onto;
+}
+
+/**
+ * The commit a merge starts from, given what its target holds: the commit that `onto` or `from`
+ * pins, otherwise the target's own or HEAD. `target` is the ref the merge moves, `HEAD` for the
+ * checkout, or null for a run-owned ref, which holds nothing yet; `tip` is its commit, or null. A
+ * pinned target that holds another commit is refused, except that `from` accepts one that already
+ * holds the result. The real merge and the dry-run preview both decide here (#768). @internal
+ */
+export function mergeStart(
+  options: MergeOptions,
+  target: string | null,
+  tip: string | null,
+  head: string | null,
+): string {
+  const pinned = pinnedBase(options);
+  if (pinned === undefined || (target === 'HEAD' && tip === null)) {
+    const start = tip ?? head;
+    if (start === null) throw noMergeBase();
+    return start;
+  }
+  if (target !== null && tip !== null && tip !== pinned && tip !== options.from?.commit)
+    throw refusedMerge(
+      { reason: 'target-moved', target, expected: pinned, actual: tip },
+      new Error(
+        `Merge target ${target} is at ${tip}, not at ${pinned} as ${options.from ? 'from.base' : 'onto'} requires.`,
+      ),
+    );
+  return pinned;
+}
+
+/** Every commit a merge names, which must be in the repository. @internal */
+export function mergeCommits(
+  changes: readonly WorktreeChange[],
+  options: MergeOptions,
+): readonly string[] {
+  const pinned = pinnedBase(options);
+  return [
+    ...(pinned === undefined ? [] : [pinned]),
+    ...(options.from === undefined ? [] : [options.from.commit]),
+    ...changes.flatMap(({ base, commit }) => (commit === null ? [base] : [base, commit])),
+  ];
 }
 
 /**
@@ -435,6 +485,11 @@ export function unavailableMergeInput(): Error {
   );
 }
 
+/** The result of publishing an earlier one with `from`: nothing is integrated. @internal */
+export function publishedResult(from: MergeResult, base: string): MergeResult {
+  return { base, commit: from.commit, merged: [], conflicts: [] };
+}
+
 /** Compute clean trees without an index/worktree; publish only a checkpointed result. @internal */
 export async function integrate(
   runtime: MergeRuntime,
@@ -468,14 +523,30 @@ export async function integrate(
         { reason: 'target-exists', target: ref },
         new Error('Unrecorded merge target already exists.'),
       );
-    const base = expected ?? (await revision(checks, 'HEAD', invocation));
-    if (!base) throw noMergeBase();
-    for (const change of changes) {
-      if (
-        (await revision(checks, change.base, invocation)) !== change.base ||
-        (change.commit && (await revision(checks, change.commit, invocation)) !== change.commit)
-      )
-        throw unavailableMergeInput();
+    const base = mergeStart(
+      options,
+      kind === 'ref' ? null : ref,
+      expected,
+      expected ?? (await revision(checks, 'HEAD', invocation)),
+    );
+    for (const commit of mergeCommits(changes, options))
+      if ((await revision(checks, commit, invocation)) !== commit) throw unavailableMergeInput();
+    // A real result always descends from its base; one built by hand could rewind a branch.
+    if (options.from) {
+      const { commit } = options.from;
+      const descends = await git.run(
+        ledger.repo,
+        ['merge-base', '--is-ancestor', base, commit],
+        invocation,
+        { codes: [0, 1] },
+      );
+      if (descends.code !== 0)
+        throw refusedMerge(
+          { reason: 'publish-refused', target: ref },
+          new Error(
+            `Merge result ${commit} does not descend from its base ${base}, so ${ref} cannot fast-forward to it.`,
+          ),
+        );
     }
     // Only a merge that can create a commit resolves an identity, so a no-op never runs git var.
     const commit =
@@ -491,6 +562,7 @@ export async function integrate(
       checkoutBranch: kind === 'checkout' ? await checkoutBranch(checks, invocation) : null,
       date,
       ...(commit ? { commit } : {}),
+      ...(options.from ? { result: publishedResult(options.from, base) } : {}),
     };
     step.merge = prepared;
     await runtime.save();
