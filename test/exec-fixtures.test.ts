@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ConfigurationError,
   ExecError,
@@ -1244,6 +1244,26 @@ describe('fixture export of settled and absorbed exec failures', () => {
     const { dry, fixture } = await replays(workflow, fixtures);
     expect(dry.output).toEqual(unmeasured(source.output));
     expect(fixture.output).toEqual(unmeasured(source.output));
+  });
+
+  it('exports a command with passEnv without its host values, and matches it on another host (#792)', async () => {
+    const workflow = definition(z.string(), async (ctx) => {
+      const passEnv = ['PATH', 'QC_FIXTURE_HOST'];
+      const print = 'process.stdout.write(String(process.env.QC_FIXTURE_HOST.length))';
+      return (await ctx.exec('env', node(print), { inheritEnv: false, passEnv })).stdout;
+    });
+    vi.stubEnv('QC_FIXTURE_HOST', 'host-one');
+    try {
+      const { source, fixtures } = await exportSource(workflow);
+      expect(source.output).toBe('8');
+      expect(fixtures.exec).toEqual([{ ...key(source, 'env'), stdout: '8' }]);
+      expect(JSON.stringify([source, fixtures])).not.toContain('host-one');
+      vi.stubEnv('QC_FIXTURE_HOST', 'another-host');
+      const { dry, fixture } = await replays(workflow, fixtures);
+      expect([dry.output, fixture.output]).toEqual(['8', '8']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('exports a failure the workflow absorbed with try/catch, and the replay catch sees the same error (AC5)', async () => {

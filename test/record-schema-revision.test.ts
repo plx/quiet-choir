@@ -214,7 +214,7 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   '23': {
     zod: '4.6.7',
     run: '37e2d96b2429443c1fb52883310b63956284fa7694057c17997955a7329dd6b4',
-    steps: '84e9b7489cb146629f3bd5728bca30ac4bd30ecfc814d1dd67684080f4c5983e',
+    steps: '0f113295e0cb0c2f8256d6cb0ae2e6d861733012222d9b9bb5338c2e5a27d1fb',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -3489,6 +3489,23 @@ describe('revision-twenty-two records (failed commands before started and heads,
       expect(fork.steps[id]?.settledError, id).toEqual(source.steps[id]?.settledError);
       expect(fork.steps[id]?.attemptHistory, id).toEqual(source.steps[id]?.attemptHistory);
     }
+  });
+
+  it('validate a saved passEnv list and keep it through a read (#792)', async () => {
+    await install();
+    const source = await readRun({ stateDir, runId });
+    for (const id of Object.keys(source.steps))
+      expect(source.steps[id]?.exec ?? {}, id).not.toHaveProperty('passEnv');
+    await editSnapshot(runId, (raw) => {
+      const steps = raw['steps'] as Record<string, Record<string, Record<string, unknown>>>;
+      Object.assign(steps['exit']?.['exec'] ?? {}, { passEnv: ['PATH'] });
+    });
+    expect((await readRun({ stateDir, runId })).steps['exit']?.exec?.passEnv).toEqual(['PATH']);
+    await editSnapshot(runId, (raw) => {
+      const steps = raw['steps'] as Record<string, Record<string, Record<string, unknown>>>;
+      Object.assign(steps['exit']?.['exec'] ?? {}, { passEnv: ['QUIET_CHOIR_RUN_ID'] });
+    });
+    await expect(readRun({ stateDir, runId })).rejects.toThrow();
   });
 
   it('validate the fields a newer record adds, and keep them through a read', async () => {

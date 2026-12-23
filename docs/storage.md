@@ -561,14 +561,17 @@ read, replay and resume unchanged, and export infers the origin of their attempt
 message and stack as it did before, even beside newer attempts in one resumed or forked run. A
 revision-21 build reads a revision-22 record with the field still in it, unvalidated, because steps
 are checked but not stripped, and refuses to resume, fork or rewrite it. Revision 23 is nested-only
-and adds optional fields to what a command leaves in `steps`. The diagnostics of a failed command
+and adds optional fields to what a command leaves in the record. The diagnostics of a failed command
 (`execError`) gain `started`, false when the process never started (#760), and `stdoutHead` and
 `stderrHead`, at most 1024 characters from the start of a stream that its tail misses (#762). A
 settled command (`settledError`) gains the same three and copies `truncated` and `durationMs` from
 its diagnostics (#761; [command effects](command-effects.md)). The error of an inner command
-(`innerCommands`) gains `started`. Nothing backfills them. Revision-22 records read, replay, resume
-and fork unchanged without them, and a revision-22 build refuses to resume, fork or rewrite a
-revision-23 record.
+(`innerCommands`) gains `started`. The exec summary in `steps[].exec`, a step attempt's `exec` and a
+command poll's wait request (`poll.command.exec`) may carry `passEnv`, the sorted names of host
+variables passed to the command, present only when there are any and never with their values (#792);
+`innerCommands` entries do not have it, as they do not have `scrubEnv`. Nothing backfills these
+fields. Revision-22 records read, replay, resume and fork unchanged without them, and a revision-22
+build refuses to resume, fork or rewrite a revision-23 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

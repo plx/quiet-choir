@@ -1405,7 +1405,8 @@ export function withProjectInstructions(
  * Revision 23 changed only nested shapes: the optional `started`, `stdoutHead` and `stderrHead` of
  * a failed command's diagnostics in `steps` (#760, #762), those three with `truncated` and
  * `durationMs` in a settled failure (#761), whose schema `steps`, `maps` and `children` share, and
- * `started` of an inner command's error.
+ * `started` of an inner command's error. It also added the optional `passEnv` names of an exec
+ * summary (#792), in `steps` and in a command poll's wait request (`poll.command.exec`).
  * @internal
  */
 export const SUPPORTED_SCHEMA_REVISION = 23;

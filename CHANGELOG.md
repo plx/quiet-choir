@@ -87,6 +87,15 @@
   `workflow unlock` then refused with `run.orphans`. It now prints their `Process:` lines and gives
   no hint while one is alive or unverifiable. In JSON, `ownership.processes` (also returned by
   `inspectRunOwnership`) holds these records for such a lock instead of `[]`; its shape is the same.
+- Pass named host variables to a command without hashing their values (#792; ADR 0021).
+  `ctx.exec(id, argv, { inheritEnv: false, passEnv: ['PATH', 'HOME'] })` starts the command with
+  those host variables, the `env` overlay and the run metadata only. The step's identity and the
+  record hold the sorted names, never the values, so a resume from a shell with another `PATH`
+  reuses the completed step and an exported fixture rule matches on another machine. Copying the
+  values into `env` did neither. `ctx.exec.json`, `context.exec` and command polls take it too. It
+  is refused with the inherited environment, for a name that is not an identifier and for
+  `QUIET_CHOIR_` names. A custom `ProcessRunner` must honor the new `ProcessRunRequest.passEnv`.
+  Existing identities are unchanged; the field is part of record schema revision 23.
 - Export every command failure as a fixture rule (#507; ADR 0007, ADR 0016). `workflow fixtures`
   wrote nothing for a command that could not start, timed out, was killed by a signal or hit the
   output limit, so replaying the file failed at that step. It now writes an exec `error` rule with

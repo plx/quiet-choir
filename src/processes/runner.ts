@@ -10,6 +10,20 @@ import { errorKind } from '../workflow/runtime/step-error.js';
 import { childEnvironment } from '../harnesses/environment.js';
 import { runProcess, type ProcessResult } from './run.js';
 
+/** The host variables that a request without the inherited environment names, when the host has them. */
+function passedEnvironment({
+  inheritEnv,
+  passEnv = [],
+}: ProcessRunRequest): Record<string, string> {
+  if (inheritEnv) return {};
+  return Object.fromEntries(
+    passEnv.flatMap((name): [string, string][] => {
+      const value = Object.hasOwn(process.env, name) ? process.env[name] : undefined;
+      return value === undefined ? [] : [[name, value]];
+    }),
+  );
+}
+
 /** Native process integration using owned groups and bounded output capture. */
 export class NodeProcessRunner implements ProcessRunner {
   public async run(request: ProcessRunRequest, invocation: HarnessInvocation): Promise<ExecResult> {
@@ -32,6 +46,7 @@ export class NodeProcessRunner implements ProcessRunner {
         cwd: request.cwd,
         env: {
           ...scrubbed,
+          ...passedEnvironment(request),
           ...request.env,
           QUIET_CHOIR_IDEMPOTENCY_KEY: `${invocation.runId}/${invocation.stepId}`,
           QUIET_CHOIR_RUN_ID: invocation.runId,

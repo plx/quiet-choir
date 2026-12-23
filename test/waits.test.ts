@@ -3324,6 +3324,7 @@ describe('command polls', () => {
       { commandOptions: { inheritEnv: false } },
       { commandOptions: { scrubEnv: true } },
       { commandOptions: { scrubEnv: ['EXTRA_NAME'] } },
+      { commandOptions: { inheritEnv: false, passEnv: ['PATH'] } },
     ])
       expect(await request(changes)).not.toEqual(original);
     // A disabled scrub keeps the request byte-identical; true and [] are one identity.
@@ -3334,6 +3335,12 @@ describe('command polls', () => {
     expect(await request({ commandOptions: { scrubEnv: ['B_NAME', 'A_NAME'] } })).toEqual(
       await request({ commandOptions: { scrubEnv: ['A_NAME', 'B_NAME', 'A_NAME'] } }),
     );
+    // Passing no names changes nothing; the names are one sorted set.
+    const minimal = await request({ commandOptions: { inheritEnv: false } });
+    expect(await request({ commandOptions: { inheritEnv: false, passEnv: [] } })).toEqual(minimal);
+    expect(
+      await request({ commandOptions: { inheritEnv: false, passEnv: ['PATH', 'HOME', 'PATH'] } }),
+    ).toEqual(await request({ commandOptions: { inheritEnv: false, passEnv: ['HOME', 'PATH'] } }));
     expect(() => waitRequest({ timeoutMs: 600_000, poll })).toThrow(
       'Command poll identity must be prepared before its wait request.',
     );

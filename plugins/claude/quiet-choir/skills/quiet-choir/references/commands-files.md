@@ -69,13 +69,14 @@ escapes into a separate session/group is outside that ownership, as with native 
 process-tree semantics are weaker; filesystem durability uses the existing local POSIX contract.
 
 Identity covers the command, canonical cwd, hash of the explicit environment overlay, stdin digest,
-`inheritEnv`, `scrubEnv` when it is enabled, accepted exit codes, output schema/mode, and `onError`
-when it is `'return'` (omitting it and passing `'throw'` are the same identity). `timeoutMs`,
-`maxOutputBytes`, and `retry` are policy, so raising them does not invalidate completed work. Sticky
-run policy accepts `kind: 'exec'`, timeout/output caps, and retry. Unfinished effects retain the
-existing explicit redefinition/history behavior; completed identity changes require a new run or an
-appropriate fork. Repeated observations need fresh IDs or a read-only `ctx.poll`: a command poll
-runs one command per check, and an observer can run its commands through `context.exec`.
+`inheritEnv`, `scrubEnv` when it is enabled, the names in `passEnv`, accepted exit codes, output
+schema/mode, and `onError` when it is `'return'` (omitting it and passing `'throw'` are the same
+identity). `timeoutMs`, `maxOutputBytes`, and `retry` are policy, so raising them does not
+invalidate completed work. Sticky run policy accepts `kind: 'exec'`, timeout/output caps, and retry.
+Unfinished effects retain the existing explicit redefinition/history behavior; completed identity
+changes require a new run or an appropriate fork. Repeated observations need fresh IDs or a
+read-only `ctx.poll`: a command poll runs one command per check, and an observer can run its
+commands through `context.exec`.
 
 `meta` attaches JSON labels to the step record, like `StepDefinition.meta`. It is neither identity
 nor policy, so relabelling never refuses a resume. `inspect` shows a step with a string
@@ -90,6 +91,19 @@ checkpointed; output can still contain anything the command prints. The `QUIET_C
 reserved. Children receive `QUIET_CHOIR_IDEMPOTENCY_KEY` (`runId/stepId`), `QUIET_CHOIR_RUN_ID`,
 `QUIET_CHOIR_STEP_ID`, and `QUIET_CHOIR_ATTEMPT`. Scripts must implement their own reconciliation;
 the runtime cannot make external writes exactly once.
+
+A command that should see only a few host variables names them in `passEnv`, with
+`inheritEnv: false`: `{ inheritEnv: false, passEnv: ['PATH', 'HOME', 'LANG'] }`. Each is read from
+the parent environment when the command starts, and one that the host lacks is skipped. `env`
+applies on top, then the `QUIET_CHOIR_` variables. Do not copy host values into `env` for this: they
+are hashed into identity, so a resume from a shell with another `PATH` is refused, and an exported
+fixture rule does not match on another machine. With `passEnv` only the names are recorded and part
+of identity, sorted and without duplicates, so a changed value reuses the completed step and a
+changed list refuses it. An omitted and an empty list are the same identity. A name that is not an
+identifier, a `QUIET_CHOIR_` name, and any name without `inheritEnv: false` are rejected before the
+command runs. A custom `ProcessRunner` receives the names as `ProcessRunRequest.passEnv` (present
+only when there are any) and must read them from its own environment; one that ignores them starts
+the command without its `PATH`.
 
 A command that launches `claude`, `codex` or a wrapper around them can opt in to the host
 agent-session scrub that agent children always get, with `scrubEnv`. `true` removes the names
@@ -118,7 +132,8 @@ through its own context instead: `context.exec(argv, options)` and
 `context.exec.json(argv, { schema })` take the same command and options as `ctx.exec`, without an
 ID, `worktree`, `retry` or `meta`. They go through the same runner as `ctx.exec`
 (`RunOptions.execRunner`, or `processRunner`), with the same five-minute and 1 MiB defaults,
-environment overlay, opt-in `scrubEnv`, reserved `QUIET_CHOIR_` prefix, exit-code and JSON rules.
+environment overlay, opt-in `scrubEnv`, `passEnv`, reserved `QUIET_CHOIR_` prefix, exit-code and
+JSON rules.
 
 These commands are **not durable effects**. They are never replayed or reused, and they run again
 whenever the parent reruns: on a retry, on a resume of an unfinished step, and on every poll check.

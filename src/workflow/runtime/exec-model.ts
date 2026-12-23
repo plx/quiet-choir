@@ -26,8 +26,24 @@ export interface ExecOptions {
   readonly cwd?: string;
   /** Fingerprinted overlay; keep rotating credentials in the inherited environment. */
   readonly env?: Readonly<Record<string, string>>;
-  /** Inherit the parent environment by default; false keeps only the overlay and run metadata. */
+  /**
+   * Inherit the parent environment by default; false keeps only the `passEnv` variables, the
+   * overlay and run metadata.
+   */
   readonly inheritEnv?: boolean;
+  /**
+   * Names of host variables to pass with `inheritEnv: false`, such as `['PATH', 'HOME']`. Each is
+   * read from the parent environment at launch, and one that the host lacks is skipped. The `env`
+   * overlay and then the `QUIET_CHOIR_*` run metadata apply on top.
+   *
+   * Use it instead of copying host values into `env`, whose values are hashed into identity. Only
+   * the names are recorded and part of the command's identity, sorted and without duplicates, and
+   * only when there are any. A resume therefore reuses a completed command on a host with another
+   * `PATH`, and an exported fixture rule still matches there, while a changed list under the same
+   * ID refuses the resume. Names that are not identifiers, `QUIET_CHOIR_*` names, and any name with
+   * the inherited environment, which already has them all, are rejected before the command runs.
+   */
+  readonly passEnv?: readonly string[];
   /**
    * Opt in to removing host agent-session variables from the inherited environment, with the same
    * patterns `childEnvironment` applies to agent children (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`,
@@ -229,6 +245,13 @@ export interface ProcessRunRequest {
    * `NodeProcessRunner` uses `childEnvironment` for this.
    */
   readonly scrubEnv?: readonly string[];
+  /**
+   * Present only when {@link ExecOptions.passEnv} names variables (with `inheritEnv` false): their
+   * names, sorted. A custom runner must honor it like `inheritEnv`: start from these host
+   * variables, skipping those the host lacks, then apply `env` and the run metadata. One that
+   * ignores it would start the command without them, such as without `PATH`. Never record values.
+   */
+  readonly passEnv?: readonly string[];
   /** Text to send after process registration. */
   readonly input: string;
   /** Enforced wall-clock deadline. */
@@ -272,6 +295,11 @@ export interface ExecSummary {
    * and deduplicated (empty for `scrubEnv: true`). Host values and removed names are not stored.
    */
   readonly scrubEnv?: readonly string[];
+  /**
+   * Present only when host variables are passed by name: the names, sorted and deduplicated. Their
+   * values are not stored, and `envSha256` does not cover them.
+   */
+  readonly passEnv?: readonly string[];
   /** SHA-256 of stdin; input is not stored. */
   readonly inputSha256: string;
   /** Exit-code branch contract. */

@@ -180,32 +180,39 @@ it('replays red-as-data and plain/json scoped results without a process adapter'
   expect(invoke).toHaveBeenCalledTimes(2);
 });
 
-it.each(['command', 'cwd', 'env', 'input', 'inheritEnv', 'scrubEnv', 'okExitCodes'] as const)(
-  'rejects completed %s drift before executing',
-  async (field) => {
-    let command: Command = ['fake'];
-    let settings: ExecOptions = {};
-    const invoke = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
-    const workflow = definition(async (ctx) => {
-      await ctx.exec('one', command, settings);
-      throw new Error('later');
-    });
-    await expect(
-      runWorkflow(workflow, { ...setup(), processRunner: { run: invoke } }),
-    ).rejects.toThrow('later');
-    if (field === 'command') command = ['other'];
-    else if (field === 'cwd') settings = { cwd: '..' };
-    else if (field === 'env') settings = { env: { CHANGED: 'yes' } };
-    else if (field === 'input') settings = { input: 'changed' };
-    else if (field === 'inheritEnv') settings = { inheritEnv: false };
-    else if (field === 'scrubEnv') settings = { scrubEnv: true };
-    else settings = { okExitCodes: 'any' };
-    await expect(
-      runWorkflow(workflow, { ...setup(), resume: true, processRunner: { run: invoke } }),
-    ).rejects.toThrow('changed on a completed step');
-    expect(invoke).toHaveBeenCalledTimes(1);
-  },
-);
+it.each([
+  'command',
+  'cwd',
+  'env',
+  'input',
+  'inheritEnv',
+  'scrubEnv',
+  'passEnv',
+  'okExitCodes',
+] as const)('rejects completed %s drift before executing', async (field) => {
+  let command: Command = ['fake'];
+  let settings: ExecOptions = field === 'passEnv' ? { inheritEnv: false } : {};
+  const invoke = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
+  const workflow = definition(async (ctx) => {
+    await ctx.exec('one', command, settings);
+    throw new Error('later');
+  });
+  await expect(
+    runWorkflow(workflow, { ...setup(), processRunner: { run: invoke } }),
+  ).rejects.toThrow('later');
+  if (field === 'command') command = ['other'];
+  else if (field === 'cwd') settings = { cwd: '..' };
+  else if (field === 'env') settings = { env: { CHANGED: 'yes' } };
+  else if (field === 'input') settings = { input: 'changed' };
+  else if (field === 'inheritEnv') settings = { inheritEnv: false };
+  else if (field === 'scrubEnv') settings = { scrubEnv: true };
+  else if (field === 'passEnv') settings = { inheritEnv: false, passEnv: ['PATH'] };
+  else settings = { okExitCodes: 'any' };
+  await expect(
+    runWorkflow(workflow, { ...setup(), resume: true, processRunner: { run: invoke } }),
+  ).rejects.toThrow('changed on a completed step');
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
 
 it('replays a completed command under larger policy and retries unfinished schema failures selectively', async () => {
   let fail = true;
@@ -548,6 +555,107 @@ describe('host agent-session scrub (scrubEnv)', () => {
         ),
       ).rejects.toThrow(message);
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('host variables passed by name (passEnv, #792)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  const names = ['PATH', 'QC_PASSED', 'QC_OVERLAID', 'QC_MISSING', 'toString'];
+  const minimal: ExecOptions = { inheritEnv: false, passEnv: names };
+  const printEnv = node('process.stdout.write(JSON.stringify(process.env))');
+  const envSchema = z.record(z.string(), z.string());
+  const stubHost = (value: string) => {
+    vi.stubEnv('QC_PASSED', value);
+    vi.stubEnv('QC_OVERLAID', 'host');
+    vi.stubEnv('QC_UNNAMED', 'host-only');
+    vi.stubEnv('QC_MISSING', undefined);
+  };
+
+  it('delivers exactly the named host variables, the overlay on top and the run metadata', async () => {
+    stubHost('host-value');
+    const run = await runWorkflow(
+      definition((ctx) =>
+        ctx.exec.json('env', printEnv, {
+          ...minimal,
+          schema: envSchema,
+          env: { QC_OVERLAID: 'overlay', QC_ADDED: 'added' },
+        }),
+      ),
+      { ...setup(), processRunner: native },
+    );
+    const output = run.output as Record<string, string>;
+    // macOS adds this one to every child.
+    delete output['__CF_USER_TEXT_ENCODING'];
+    expect(output).toEqual({
+      PATH: process.env['PATH'],
+      QC_PASSED: 'host-value',
+      QC_OVERLAID: 'overlay',
+      QC_ADDED: 'added',
+      QUIET_CHOIR_IDEMPOTENCY_KEY: 'test/env',
+      QUIET_CHOIR_RUN_ID: 'test',
+      QUIET_CHOIR_STEP_ID: 'env',
+      QUIET_CHOIR_ATTEMPT: '1',
+    });
+  });
+
+  it('reuses a completed command after a passed value changed, refuses a changed list, and records no value', async () => {
+    stubHost('secret-host-value');
+    let settings: ExecOptions = minimal;
+    const workflow = definition(async (ctx) => {
+      await ctx.exec('one', node(''), settings);
+      if (tail) throw new Error('later');
+      return 'done';
+    });
+    let tail = true;
+    await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+      'later',
+    );
+    const saved = await readRun(setup());
+    expect(saved.steps['one']?.exec?.passEnv).toEqual([...names].sort());
+    expect(JSON.stringify(saved)).not.toContain('secret-host-value');
+    expect(JSON.stringify((await inspectRun(setup())).summary)).not.toContain('secret-host-value');
+
+    tail = false;
+    vi.stubEnv('QC_PASSED', 'another-value');
+    const spawned = vi.fn<ProcessRunner['run']>();
+    const resume = () =>
+      runWorkflow(workflow, { ...setup(), resume: true, processRunner: { run: spawned } });
+    for (const passEnv of [['PATH'], [...names, 'HOME'], []]) {
+      settings = { ...minimal, passEnv };
+      await expect(resume()).rejects.toThrow('passEnv changed on a completed step');
+    }
+    settings = { ...minimal, passEnv: [...names].reverse() };
+    expect((await resume()).output).toBe('done');
+    expect(spawned).not.toHaveBeenCalled();
+  });
+
+  it('rejects passEnv with the inherited environment, malformed names and reserved names before spawning', async () => {
+    const run = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
+    const invalid = 'Invalid or reserved environment variable name to pass';
+    for (const [index, [settings, message]] of (
+      [
+        [{ passEnv: ['PATH'] }, 'Exec passEnv requires inheritEnv: false'],
+        [{ passEnv: ['PATH'], inheritEnv: true }, 'Exec passEnv requires inheritEnv: false'],
+        [{ passEnv: ['A=B'], inheritEnv: false }, invalid],
+        [{ passEnv: ['1START'], inheritEnv: false }, invalid],
+        [{ passEnv: ['QUIET_CHOIR_RUN_ID'], inheritEnv: false }, invalid],
+      ] as const
+    ).entries())
+      await expect(
+        runWorkflow(
+          definition((ctx) => ctx.exec('invalid', ['fake'], settings)),
+          { ...setup(), runId: `invalid-${String(index)}`, processRunner: { run } },
+        ),
+      ).rejects.toThrow(message);
+    expect(run).not.toHaveBeenCalled();
+    // An empty list asks for nothing, so it is allowed anywhere and is not part of the request.
+    await runWorkflow(
+      definition((ctx) => ctx.exec('none', ['fake'], { passEnv: [] })),
+      { ...setup(), runId: 'none', processRunner: { run } },
+    );
+    expect(run.mock.calls[0]?.[0]).not.toHaveProperty('passEnv');
   });
 });
 

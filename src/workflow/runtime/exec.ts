@@ -40,6 +40,11 @@ export async function prepareExec(
     throw new Error(
       'Exec scrubEnv requires the inherited environment; it cannot be combined with inheritEnv: false.',
     );
+  const pass = settings.passEnv ?? [];
+  if (pass.length > 0 && inheritEnv)
+    throw new Error(
+      'Exec passEnv requires inheritEnv: false; the inherited environment already has every host variable.',
+    );
   const summary: ExecSummary = {
     command: parsedCommand,
     cwd: directory,
@@ -47,6 +52,8 @@ export async function prepareExec(
     inheritEnv,
     // Present only when enabled, so a command without the scrub keeps its identity byte-identical.
     ...(scrub === false ? {} : { scrubEnv: scrub === true ? [] : [...new Set(scrub)].sort() }),
+    // Present only when it names something, for the same reason.
+    ...(pass.length === 0 ? {} : { passEnv: [...new Set(pass)].sort() }),
     inputSha256: createHash('sha256').update(input).digest('hex'),
     okExitCodes: codes === 'any' ? codes : [...new Set(codes)].sort((a, b) => a - b),
     structured,
@@ -74,6 +81,7 @@ export function processRequest(
     env: prepared.env,
     inheritEnv: prepared.summary.inheritEnv,
     ...(prepared.summary.scrubEnv === undefined ? {} : { scrubEnv: prepared.summary.scrubEnv }),
+    ...(prepared.summary.passEnv === undefined ? {} : { passEnv: prepared.summary.passEnv }),
     input: prepared.input,
     timeoutMs: limits.timeoutMs,
     maxOutputBytes: limits.maxOutputBytes,

@@ -1,7 +1,7 @@
 # 0021: Keep deterministic commands and file effects in the durable core contract
 
 Status: accepted in the prototype stack. Amended by #349 (an accepted nonzero exit whose stdout is
-not JSON is kind `process`).
+not JSON is kind `process`) and by #792 (`passEnv` passes host variables by name).
 
 ## Context
 
@@ -44,3 +44,20 @@ real-unless-stubbed rule. At-least-once external actions, escaped process groups
 writers, and restoring before a hard-killed body retries remain outside the guarantee. See
 [command and file contracts](../command-effects.md). Port migrations and cost comparisons remain the
 separate #65 ticket; this decision supplies their primitives.
+
+## Amendment: host variables passed by name (#792)
+
+A command that should see only a few host variables had to copy their values into `env`. Overlay
+values are hashed into identity, so a resume from a shell with another `PATH` was refused and an
+exported fixture rule did not match on another machine. `scrubEnv` removes names from the whole
+environment, so it cannot build a small one.
+
+`passEnv` names host variables that reach a command with `inheritEnv: false`. It follows `scrubEnv`:
+the names are meaning and the values are host state, like the values of an inherited environment.
+The summary and the identity hold the sorted, deduplicated names, only when there are any, so
+existing commands keep byte-identical identities. The values are read at launch, below the `env`
+overlay and the run metadata, and are never recorded, hashed or exported. The process runner reads
+them, not the runtime, so a request never carries a host value that a runner or a log could keep.
+`envSha256` and fixture matching stay over the explicit overlay. Names with the inherited
+environment are refused, because it already has them all. The nested field is part of record schema
+revision 23 ([ADR 0052](0052-run-record-schema-revision.md)).
