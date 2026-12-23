@@ -298,12 +298,14 @@ removed or changed file that affects the global scope in its old or new version 
 with a `declare global` block, or a UMD `export as namespace`), and the
 `assumeChangesOnlyAffectDirectDependencies` option. The replay-loader, registry, registry-cli,
 typecheck, tick, durability-lint-loader, launch-policy, loader, rehearsal, github-waits, cancel,
-scriptable-errors and exec-fixtures suites do this, as does `test/github-fake.ts` for the GitHub
-suites' rehearsals; typecheck keeps schema-only inference as an uncached full-engine check. Locally
-(macOS, Node 26.10, worst of three `npm run test:coverage` runs on a shared machine) the symlink
-case fell from 31.5 s to 8.7 s, doctor from 24.2 s to 6.4 s, the slowest registry invalidation case
-from 13.1 s to 3.6 s, and the whole run from 247-270 s to 163-164 s; schema-only inference stayed at
-about 6 s. The CLI passes no cache.
+scriptable-errors, exec-fixtures, window-budget, schema-revision-cli and events suites do this, as
+does `test/github-fake.ts` for the GitHub suites' rehearsals; typecheck keeps schema-only inference
+as an uncached full-engine check. A suite needs no cache when it compiles once, as github.test.ts
+and cli.test.ts do, or when its plans never type-check a workflow: inspect, watch, events, pending,
+list, prune, rm, unlock and clean. Locally (macOS, Node 26.10, worst of three
+`npm run test:coverage` runs on a shared machine) the symlink case fell from 31.5 s to 8.7 s, doctor
+from 24.2 s to 6.4 s, the slowest registry invalidation case from 13.1 s to 3.6 s, and the whole run
+from 247-270 s to 163-164 s; schema-only inference stayed at about 6 s. The CLI passes no cache.
 
 Timeout rule: a test or suite timeout above Vitest's 5 s default needs an adjacent comment of the
 form `// measured: 1.2 s alone, 4.1 s in the full coverage run (dominated by tsImport compile)`.
