@@ -1206,6 +1206,62 @@ export default defineWorkflow({ name: 'debounce', version: '1', input: z.null(),
     expect(await readFile(f.imports, 'utf8')).toBe('import\n');
   });
 
+  // Tick reports a lost claim only as `locked`, so its launcher shows on the refusal it got.
+  it.each([
+    { name: 'the default', commandLauncher: undefined, program: ['quiet-choir'] },
+    {
+      name: 'the detected',
+      commandLauncher: ['node', '/opt/qc/bin/run.js'] as const,
+      program: ['node', '/opt/qc/bin/run.js'],
+    },
+  ])(
+    'claims a run with $name command launcher, so a lost claim names it',
+    async ({ commandLauncher, program }) => {
+      const f = await fixture();
+      const guard = join(f.stateDir, 'run.json.lock');
+      let refusal: unknown;
+      const open = vi
+        .spyOn(FileRunStore.prototype, 'open')
+        .mockImplementationOnce(async (...args) => {
+          // Another host takes the run between tick's ownership check and its claim.
+          await mkdir(guard);
+          await writeFile(
+            join(guard, 'owner.json'),
+            JSON.stringify({ pid: 1, host: 'elsewhere', token: randomUUID() }),
+          );
+          // The spy replaces one call only, so this one reaches the real claim.
+          return new FileRunStore(f.stateDir).open(...args).catch((error: unknown) => {
+            refusal = error;
+            throw error;
+          });
+        });
+      let result: TickWorkflowsResult;
+      try {
+        result = oneEntryPerRun(
+          await new TickWorkflowExecutor({ logger, typecheckCache, commandLauncher }).execute(
+            f.tickPlan,
+          ),
+        );
+      } finally {
+        open.mockRestore();
+      }
+      expect(result.skipped).toEqual([{ runId: 'run', reason: 'locked' }]);
+      expect(refusal).toMatchObject({
+        code: 'run.locked',
+        details: {
+          next: [
+            {
+              argv: [
+                ...program,
+                ...['workflow', 'unlock', 'run', '--state-dir', f.stateDir, '--force-remote'],
+              ],
+            },
+          ],
+        },
+      });
+    },
+  );
+
   it('resumes a run whose recoverer died, reclaiming its recovery marker', async () => {
     const f = await fixture();
     const lock = await deadOwnerLock(f.stateDir, 'run');
