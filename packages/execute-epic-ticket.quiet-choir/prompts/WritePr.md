@@ -18,6 +18,6 @@ API, CLI, docs), design choices and why, anything deliberately left out (with th
 it), and a "Validation" paragraph (what was run and passed). Reference issues as #N and commits by
 short SHA. No boilerplate, no praise, no headings unless it runs long. The workflow lists the filed
 follow-ups itself, so leave them out.{% if footer %} End with a blank line and then:
-{{ footer }}{% endif %}
+{{ footer }}{% endif +%}
 
 Return title (default: {{ title }}; keep it under 72 characters) and body (markdown).

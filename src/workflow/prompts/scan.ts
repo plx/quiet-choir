@@ -1,8 +1,9 @@
 // ADR 0064 sections 1 and 3: a conservative syntactic scan of a template's tags. It finds the
 // include, extends, import and from targets, which must each be one string literal, and the
-// nondeterministic built-ins, which no template may name. It looks only inside `{{ }}` and `{% %}`
-// tags, after skipping `{# #}` comments and `{% raw %}` blocks, so prose that mentions them is
-// fine; MiniJinja's own parser decides everything else.
+// nondeterministic built-ins, which no template may name. It looks for them only inside `{{ }}` and
+// `{% %}` tags, not in `{# #}` comments and `{% raw %}` blocks, so prose that mentions them is fine;
+// MiniJinja's own parser decides everything else. It also finds the tags and comments that end a
+// line of output, whose newline `trimBlocks` removes.
 
 /** A template dependency written as a single string literal. @internal */
 export interface TemplateDependency {
@@ -28,13 +29,22 @@ export interface TemplateScan {
   readonly dependencies: readonly TemplateDependency[];
   /** Refused constructs in source order. */
   readonly problems: readonly ScanProblem[];
+  /** Tags and comments that end a line of output and lose its line break, in source order. */
+  readonly joins: readonly ScanProblem[];
 }
 
+/** A tag or comment. The two tags of a raw block count; what is between them is text. */
 interface Tag {
-  readonly kind: 'variable' | 'block';
+  readonly kind: 'variable' | 'block' | 'comment';
   /** Interior without delimiters, whitespace markers or surrounding space. */
   readonly body: string;
+  /** 1-based line of the opening delimiter. */
   readonly line: number;
+  /** Offsets of the opening delimiter and just past the closing one. */
+  readonly start: number;
+  readonly end: number;
+  /** Whether a `+` or `-` before the closing delimiter says what happens to the space after it. */
+  readonly marked: boolean;
 }
 
 type Token =
@@ -53,7 +63,7 @@ function stringEnd(source: string, start: number): number {
   return source.length;
 }
 
-/** The tags of a template, skipping comments and raw blocks. */
+/** The tags and comments of a template, reading the contents of raw blocks as text. */
 function tags(source: string): Tag[] {
   const found: Tag[] = [];
   let line = 1;
@@ -61,6 +71,12 @@ function tags(source: string): Tag[] {
   const lineAt = (index: number): number => {
     for (; counted < index; counted++) if (source[counted] === '\n') line++;
     return line;
+  };
+  const add = (kind: Tag['kind'], start: number, end: number): string => {
+    const interior = source.slice(start + 2, end - 2);
+    const body = interior.replace(/^[-+]/u, '').replace(/[-+]$/u, '').trim();
+    found.push({ kind, body, line: lineAt(start), start, end, marked: /[-+]$/u.test(interior) });
+    return body;
   };
   let index = 0;
   while (index < source.length) {
@@ -71,6 +87,7 @@ function tags(source: string): Tag[] {
       const end = source.indexOf('#}', start + 2);
       if (end < 0) break;
       index = end + 2;
+      add('comment', start, index);
       continue;
     }
     if (opener !== '{' && opener !== '%') {
@@ -83,22 +100,16 @@ function tags(source: string): Tag[] {
       cursor =
         source[cursor] === '"' || source[cursor] === "'" ? stringEnd(source, cursor) : cursor + 1;
     if (cursor >= source.length) break;
-    const body = source
-      .slice(start + 2, cursor)
-      .replace(/^[-+]/u, '')
-      .replace(/[-+]$/u, '')
-      .trim();
-    const tagLine = lineAt(start);
     index = cursor + 2;
+    const body = add(opener === '{' ? 'variable' : 'block', start, index);
     if (opener === '%' && /^raw\b/u.test(body)) {
       const endraw = /\{%[-+]?\s*endraw\s*[-+]?%\}/gu;
       endraw.lastIndex = index;
       const match = endraw.exec(source);
       if (!match) break;
       index = match.index + match[0].length;
-      continue;
+      add('block', match.index, index);
     }
-    found.push({ kind: opener === '{' ? 'variable' : 'block', body, line: tagLine });
   }
   return found;
 }
@@ -243,11 +254,91 @@ const nondeterministic: readonly (readonly [RegExp, string])[] = [
   [/\blipsum\b/u, 'names lipsum'],
 ];
 
-/** Scan a template source (front matter already replaced) for its dependencies and refusals. @internal */
+/** A `set` tag that captures the block it opens, such as `{% set note %}`, not an assignment. */
+const capturingSet = /^set\s+\w+\s*(?:\||$)/u;
+
+/**
+ * The block tags and comments that end a line of output and so lose the line break after it:
+ * `trimBlocks` removes the first newline after every one that is not closed with `+` or `-`. A tag
+ * reported here has text or a `{{ }}` expression before it on its line, and one of these after it:
+ *
+ * - the next line, which joins this one, unless nothing more is printed;
+ * - one blank line and then more output, so that a paragraph break becomes a line break.
+ *
+ * With two blank lines a paragraph break is left, so the author has allowed for the trim. A next tag
+ * that opens with `-` strips the line break whatever this one does. Text captured by a macro, a
+ * block `set` or a child template's `block` is not printed where it stands, so it does not count as
+ * output on the line of the closing tag.
+ */
+function lineJoins(source: string, found: readonly Tag[]): ScanProblem[] {
+  const joins: ScanProblem[] = [];
+  // Reported only once something is printed after them.
+  let pending: ScanProblem[] = [];
+  const printed = (): void => {
+    joins.push(...pending);
+    pending = [];
+  };
+  const captures = new Map([['macro', 'endmacro']]);
+  const captured: { readonly end: string; readonly output: boolean }[] = [];
+  let loops = 0;
+  // Whether the current source line has printed anything yet.
+  let output = false;
+  let position = 0;
+  for (const tag of found) {
+    const text = source.slice(position, tag.start);
+    const line = text.lastIndexOf('\n');
+    if (/\S/u.test(text)) printed();
+    output = /\S/u.test(text.slice(line + 1)) || (output && line < 0);
+    position = tag.end;
+    if (tag.kind === 'variable') {
+      printed();
+      output = true;
+      continue;
+    }
+    if (tag.kind === 'block') {
+      const keyword = /^\w+/u.exec(tag.body)?.[0] ?? '';
+      if (keyword === 'include' || keyword === 'call') printed();
+      if (keyword === 'extends') captures.set('block', 'endblock');
+      if (keyword === 'for') loops++;
+      if (keyword === 'endfor') loops--;
+      const end = capturingSet.test(tag.body) ? 'endset' : captures.get(keyword);
+      if (end !== undefined) {
+        captured.push({ end, output });
+        output = false;
+      } else if (captured.at(-1)?.end === keyword) output = captured.pop()?.output ?? false;
+    }
+    if (!output || tag.marked) continue;
+    const newlines = /\r?\n(?:[ \t]*\r?\n)*(?!\s*\{[%{#]-)/uy;
+    newlines.lastIndex = tag.end;
+    const blank = (newlines.exec(source)?.[0].split('\n').length ?? 0) - 2;
+    if (blank < 0 || blank > 1) continue;
+    const comment = tag.kind === 'comment';
+    const [keep, join] = comment ? ['+#}', '-#}'] : ['+%}', '-%}'];
+    const shown = comment ? 'a {# #} comment' : `{% ${tag.body} %}`;
+    pending.push({
+      line: tag.line,
+      message:
+        blank === 0
+          ? `${shown} ends a line of text, and trimBlocks removes the newline after it, so the next line joins this one. End it with ${keep} to keep the line break, or with ${join} if the join is intended`
+          : `${shown} ends a line of text, and trimBlocks removes the newline after it, so the blank line that follows is lost. End it with ${keep} to keep the blank line; if only a line break is intended, delete the blank line too`,
+    });
+    // The next line of a loop's body can be its first line again.
+    if (blank === 0 && loops > 0) printed();
+  }
+  if (/\S/u.test(source.slice(position))) printed();
+  return joins;
+}
+
+/**
+ * Scan a template source (front matter already replaced) for its dependencies, refusals and joined
+ * lines. @internal
+ */
 export function scanTemplate(source: string): TemplateScan {
   const dependencies: TemplateDependency[] = [];
   const problems: ScanProblem[] = [];
-  for (const tag of tags(source)) {
+  const found = tags(source);
+  for (const tag of found) {
+    if (tag.kind === 'comment') continue;
     const shown = tag.kind === 'variable' ? `{{ ${tag.body} }}` : `{% ${tag.body} %}`;
     const code = withoutStrings(tag.body);
     for (const [pattern, what] of nondeterministic)
@@ -303,5 +394,5 @@ export function scanTemplate(source: string): TemplateScan {
       line: tag.line,
     });
   }
-  return { dependencies, problems };
+  return { dependencies, problems, joins: lineJoins(source, found) };
 }

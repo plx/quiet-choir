@@ -31,6 +31,6 @@ honestly. Plans cover code and docs only, never GitHub actions.
 {% if shortfall %}
 
 The review has {{ findings }} tagged findings and every one needs an entry in findings. Your
-previous answer covered only {{ shortfall.covered }}{% if shortfall.ids %}
+previous answer covered only {{ shortfall.covered }}{% if shortfall.ids +%}
 ({{ shortfall.ids | join(', ') }}){% endif %}.
 {% endif %}

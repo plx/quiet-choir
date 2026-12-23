@@ -24,6 +24,16 @@
   dry-run limit warning and the `sensitiveOptions` refusal of `defineHarness` changed the same way.
   The `no-tool-use:` prefix, the `--profile` flag and the `profile` record fields keep their names.
   Text already saved in a run record does not change.
+- Warn at load when a tag ends a line of template text and joins the next line to it (#765; ADR
+  0064). `trimBlocks` removes the newline after every block tag and comment, so
+  `Location: {{ file }}{% if line %}:{{ line }}{% endif %}` glued the next line on and nothing
+  reported it. `workflow validate`, `execute` and `list-defs` now name the file, line and tag, in
+  fragments too. End the tag with `+%}` to keep the line break or with `-%}` if the join is
+  intended. `docs/prompts.md` gains a Whitespace section with rendered recipes. The check found four
+  joined lines in the bundled packages, now fixed: the epic implementer's repair prompt, the epic
+  planner's prompt for a ticket already started, the prompt that writes the pull request, and
+  merge-down's retry of an incomplete Codex triage. A package run in progress needs
+  `--accept-code-change` to resume, and a fork if it completed one of those calls.
 - Give package authors one ignore pattern that keeps Prettier off every package's prompt templates,
   `**/*.quiet-choir/prompts/` (#674). A formatter that rewraps a template changes step identity.
   `docs/packages.md` says where the line goes.

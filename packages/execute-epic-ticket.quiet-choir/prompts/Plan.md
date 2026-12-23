@@ -6,7 +6,7 @@ landing review. You do not edit code.
 {% if earlier %}
 
 An earlier run already started this ticket: branch {{ situation.branch }} has {{ earlier.ahead }}
-commit(s) of its own (`git log --oneline origin/{{ situation.base }}..HEAD`){% if earlier.planFile %}
+commit(s) of its own (`git log --oneline origin/{{ situation.base }}..HEAD`){% if earlier.planFile +%}
 and its plan is {{ earlier.planFile }}{% endif %}{% if earlier.dirty %}; the worktree also has
 uncommitted changes ({{ earlier.dirty }} path(s)){% endif %}. Re-validate that work against the
 ticket and the current code, and return the plan to continue from (steps already done can say so).

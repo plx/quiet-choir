@@ -44,7 +44,7 @@ description: Review a diff against the issue it claims to close.
 ---
 # Review #{{ issue.number }}: {{ issue.title }}
 
-{% include "_fragments/rules.md" %}
+{% include "_fragments/rules.md" +%}
 
     {{ diff | indent(4) }}
 ```
@@ -68,10 +68,13 @@ description: Review a diff against the issue it claims to close.
 ## Template rules
 
 - MiniJinja with fixed settings: strict undefined (a missing variable fails), no HTML escaping,
-  `trimBlocks` and `lstripBlocks` (block-tag lines leave no blank line), one final newline dropped
-  from every template including fragments, bounded fuel (a runaway loop fails with `OutOfFuel`).
-  Built-in filters such as `tojson`, `indent`, `trim`, `join` and `default` work; there are no
-  custom filters or globals, no date-time functions and no `dict.items()`.
+  `trimBlocks` and `lstripBlocks` (a tag-only line vanishes; any block tag or comment also eats the
+  newline after it), one final newline dropped from every template including fragments, bounded fuel
+  (a runaway loop fails with `OutOfFuel`). Built-in filters such as `tojson`, `indent`, `trim`,
+  `join` and `default` work; there are no custom filters or globals, no date-time functions and no
+  `dict.items()`.
+- End a tag that closes a line of text with `+%}`. Write `{% include "x.md" +%}` for a fragment that
+  ends in text. Prefer tag-only lines to `{%-`/`-%}`, which also strip blank lines.
 - `random`, `randrange` and `lipsum` are removed, and any tag that names them fails the check.
 - `include`, `extends`, `import` and `from` take exactly one string literal, resolved relative to
   the including file and confined to the root (no `..`, absolute path, escaping symlink, or path
@@ -94,6 +97,7 @@ description: Review a diff against the issue it claims to close.
 | Entry reads a variable `params` does not declare                 | Error   |
 | Dotted path missing from a plain `z.object` (best effort)        | Error   |
 | `params` key nothing in the entry, its includes or imports reads | Warning |
+| Tag or comment that ends a line of text and joins the next line  | Warning |
 
 `workflow validate --json` lists each node's checked sets under `workflow.prompts` (`[]` without
 any): `{ root, entries: [{ name, file, description, variables, warnings }] }`. Errors fail
@@ -102,6 +106,12 @@ validation with exit 4 and name the prompt, file and line, for example
 Warnings print as `[warn]` lines on stderr and appear in the JSON; `list-defs` reports the same
 section and revalidates when a template changes. Fragments are not held to the schema (they may read
 their includer's loop variables), so a misspelling there fails at render.
+
+The joined-line warning covers the entry and its fragments, and names the fragment's file and line,
+once per prompt set. In `At {{ file }}{% if line %}:{{ line }}{% endif %}` the `{% endif %}` eats
+the newline, so the next line is glued on; a blank line after it is lost the same way. Close the tag
+with `+%}` (a comment with `+#}`) to keep the break, or with `-%}` if the join is intended. A plain
+`include` alone on its line gets no warning.
 
 Every parameter, template or engine failure throws `PromptError` (`prompt`, `file`, `kind`, `line`),
 a fatal authoring error: it fails the run even inside an `onError: 'return'` map or step, is never

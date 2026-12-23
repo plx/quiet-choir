@@ -22,7 +22,7 @@ export interface PromptEntryCheck {
   readonly description: string | null;
   /** Top-level variables the template reads, sorted. */
   readonly variables: readonly string[];
-  /** Non-fatal findings, such as an unused parameter. */
+  /** Non-fatal findings, such as an unused parameter or a tag that joins two lines. */
   readonly warnings: readonly string[];
 }
 
@@ -101,6 +101,7 @@ function checkEntry(
   name: string,
   entry: PromptSetDescriptor['entries'][string],
   errors: string[],
+  joinsReported: Set<string>,
 ): PromptEntryCheck {
   const label = promptLabel(name, entry.file);
   const warnings: string[] = [];
@@ -148,6 +149,11 @@ function checkEntry(
     }
     const scan = scanTemplate(source.text);
     for (const problem of scan.problems) error(`${at(current, problem.line)}: ${problem.message}`);
+    if (!joinsReported.has(current)) {
+      joinsReported.add(current);
+      for (const join of scan.joins)
+        warnings.push(`${label}: ${at(current, join.line)}: ${join.message}`);
+    }
     scanned.add(current);
     for (const dependency of scan.dependencies) {
       const target = joinTemplateName(dependency.target, current);
@@ -236,18 +242,21 @@ function checkEntry(
  * literal without `ignore missing` that resolves inside the root and exists; no template names
  * `random`, `randrange` or `lipsum`; the entry's undeclared variables are schema keys, and dotted
  * paths match plain object schemas (best effort). A schema key that neither the entry nor its
- * include/extends/import closure reads is a warning. Fragments are parsed but not held to the schema,
+ * include/extends/import closure reads is a warning. So is a tag or comment that ends a line of
+ * output anywhere in the closure and joins the next line to it, reported once per file of a set,
+ * under the first entry that reaches the file. Fragments are parsed but not held to the schema,
  * since they may read the loop variables of the template that includes them. @internal
  */
 export function checkPromptSets(descriptors: readonly PromptSetDescriptor[]): PromptChecks {
   const errors: string[] = [];
   const sets = descriptors.map((descriptor) => {
     const environment = createPromptEnvironment(descriptor.root);
+    const joinsReported = new Set<string>();
     try {
       return {
         root: descriptor.root,
         entries: Object.entries(descriptor.entries).map(([name, entry]) =>
-          checkEntry(environment, descriptor.root, name, entry, errors),
+          checkEntry(environment, descriptor.root, name, entry, errors, joinsReported),
         ),
       };
     } finally {

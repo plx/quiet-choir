@@ -1,14 +1,19 @@
 // Load-time prompt checks (ADR 0064 section 3, #581): checkPromptSets on temporary template roots.
+import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { definePrompts, z } from '../src/index.js';
 import { checkPromptSets, promptRootFiles } from '../src/workflow/prompts/check.js';
 import { renderString } from '../src/workflow/prompts/engine.js';
 import { promptSetDescriptor } from '../src/workflow/prompts/prompt.js';
 import { decodeStringLiteral, scanTemplate } from '../src/workflow/prompts/scan.js';
+
+// The bundled packages' prompt indexes import `quiet-choir`, which resolves to dist/; map it to src/.
+vi.mock('quiet-choir', () => import('../src/index.js'));
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -380,6 +385,140 @@ describe('checkPromptSets results', () => {
   });
 });
 
+describe('checkPromptSets line joins (#765)', () => {
+  const params = z.object({
+    a: z.string(),
+    b: z.string().optional(),
+    xs: z.array(z.string()).optional(),
+  });
+  const next = 'so the next line joins this one';
+  const lost = 'so the blank line that follows is lost';
+  const joinWarnings = async (files: Readonly<Record<string, string>>) => {
+    const { errors, entry } = await check(files, params);
+    expect(errors).toEqual([]);
+    return (entry?.warnings ?? []).filter((warning) => !warning.includes('is never read'));
+  };
+
+  it.for([
+    [
+      'text and an endif',
+      'x\nAt {{ a }}{% if b %}:{{ b }}{% endif %}\nNext',
+      2,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'an expression and an endfor',
+      '{% for x in xs %}{{ x }}{% endfor %}\nB',
+      1,
+      '{% endfor %}',
+      next,
+    ],
+    ['an opening tag', 'At {{ a }}{% if b %}\n({{ b }}){% endif %}', 1, '{% if b %}', next],
+    ['a comment', 'A{# note #}\nB', 1, 'a {# #} comment', next],
+    ['the end of a raw block', '{% raw %}{{ a }}{% endraw %}\nB', 1, '{% endraw %}', next],
+    ['a carriage return', 'A{% if b %}b{% endif %}\r\nB', 1, '{% endif %}', next],
+    ['a paragraph break', 'A{% if b %}b{% endif %}\n\nB', 1, '{% endif %}', lost],
+    [
+      'a nested block',
+      '{% if a %}\nA{% if b %}b{% endif %}\n{% endif %}\nB',
+      2,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'a loop item',
+      '{% for x in xs %}\n- {{ x }}{% if b %}!{% endif %}\n{% endfor %}',
+      2,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'an include after it',
+      'A{% if b %}b{% endif %}\n{% include "_fragments/f.md" %}',
+      1,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'a line with a captured block',
+      'A {% set s %}s{% endset %}\n{{ s }}',
+      1,
+      '{% endset %}',
+      next,
+    ],
+  ] as const)('warns once about %s', async ([, main, line, tag, effect]) => {
+    const warnings = await joinWarnings({ 'Main.md': main, '_fragments/f.md': 'f' });
+    expect(warnings).toEqual([expect.stringContaining(effect)]);
+    expect(warnings[0]).toContain(`Prompt Main (Main.md): Main.md:${String(line)}: ${tag} ends a`);
+    expect(warnings[0]).toContain(tag.startsWith('a ') ? 'End it with +#}' : 'End it with +%}');
+  });
+
+  it.for([
+    ['a + closer', 'A{% if b %}b{% endif +%}\nB{# note +#}\nC'],
+    ['a - closer', 'A{% if b %}b{% endif -%}\nB{# note -#}\nC'],
+    [
+      'a next tag that strips the line break itself',
+      'A{% if b %}b{% endif %}\n{%- if b %} c{% endif %}',
+    ],
+    [
+      'tag-only lines',
+      'A\n{% if b %}\n  {% for x in xs %}{# each #}\n- {{ x }}\n{% endfor %}\n{% endif %}\nB',
+    ],
+    ['a trailing space', 'A{% if b %}b{% endif %} \nB'],
+    ['an expression at the end of a line', '{% if b %}b{% endif %}{{ a }}\nB'],
+    ['raw and commented tags', '{% raw %}\nA{% if b %}\nB\n{% endraw %}\n{# A{% endif %}\nB #}\nC'],
+    ['the end of the file', 'A\nB{% if b %}b{% endif %}\n'],
+    ['nothing printed after it', '{% if a %}\nA{% if b %}b{% endif %}\n\n{% endif %}\n'],
+    ['two blank lines, of which one stays', 'A{% if b %}\n\n\nB{% endif %}'],
+    ['front matter', '---\ndescription: Main\n---\nA\nB'],
+    ['a one-line macro', '{% macro m(x) %}<{{ x }}>{% endmacro %}\n{{ m(a) }}'],
+    ['a one-line captured block', '{% set s %}s{% endset %}\n{{ s }}'],
+    [
+      "a child template's one-line blocks",
+      '{% extends "_fragments/base.md" %}\n{% block t %}{{ a }}{% endblock %}\n{% block u %}u{% endblock %}\n',
+    ],
+  ] as const)('does not warn about %s', async ([, main]) => {
+    const base = '{% block t %}{% endblock +%}\n{% block u %}{% endblock %}';
+    expect(await joinWarnings({ 'Main.md': main, '_fragments/base.md': base })).toEqual([]);
+  });
+
+  it('names the file of a fragment, once per set', async () => {
+    const directory = await root({
+      'A.md': '{% include "_fragments/f.md" %}',
+      'B.md': 'B{# b #}\nb\n{% include "_fragments/f.md" %}',
+      '_fragments/f.md': 'one\ntwo{# f #}\nthree',
+    });
+    const none = z.object({});
+    const descriptor = promptSetDescriptor(
+      definePrompts(directory, {
+        A: { file: 'A.md', params: none },
+        B: { file: 'B.md', params: none },
+      }),
+    );
+    if (!descriptor) throw new Error('Expected a descriptor.');
+    const { errors, sets } = checkPromptSets([descriptor]);
+    expect(errors).toEqual([]);
+    expect(sets[0]?.entries.map((entry) => entry.warnings)).toEqual([
+      [expect.stringMatching(/^Prompt A \(A\.md\): _fragments\/f\.md:2: a \{# #\} comment ends/u)],
+      [expect.stringMatching(/^Prompt B \(B\.md\): B\.md:1: /u)],
+    ]);
+  });
+
+  const packages = fileURLToPath(new URL('../packages/', import.meta.url));
+  it.for(readdirSync(packages).filter((name) => existsSync(join(packages, name, 'prompts.ts'))))(
+    'finds nothing to report in the bundled package %s',
+    async (name) => {
+      const index = (await import(join(packages, name, 'prompts.ts'))) as { prompts: object };
+      const descriptor = promptSetDescriptor(index.prompts);
+      if (!descriptor) throw new Error('Expected a descriptor.');
+      const { errors, sets } = checkPromptSets([descriptor]);
+      expect(errors).toEqual([]);
+      expect(sets.flatMap((set) => set.entries.flatMap((entry) => entry.warnings))).toEqual([]);
+    },
+  );
+});
+
 describe('scanTemplate', () => {
   it('honors whitespace markers, quoted delimiters and line numbers', () => {
     expect(
@@ -392,6 +531,7 @@ describe('scanTemplate', () => {
         { keyword: 'extends', target: 'y.md', line: 3 },
       ],
       problems: [],
+      joins: [],
     });
   });
 
