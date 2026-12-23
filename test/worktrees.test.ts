@@ -2,6 +2,7 @@ import { FileRunStore } from '../src/workflow/runtime/run-store.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { ThresholdLogger } from '../src/application/execution.js';
 import { inspectRun, runFailureKind } from '../src/workflow/loader/inspection.js';
+import { fixturesFromRun } from '../src/workflow/loader/fixtures.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
 import assert from 'node:assert/strict';
 import {
@@ -24,6 +25,7 @@ import { z } from 'zod';
 import {
   ConfigurationError,
   defineWorkflow,
+  ExecError,
   NodeProcessRunner,
   readRun,
   runWorkflow,
@@ -409,6 +411,135 @@ it('serializes shared effects, resets failed attempts, retains ignored dependenc
   expect(await readFile(join(repo, 'file.txt'), 'utf8')).toBe('base\n');
   expect((await command('worktree', 'list', '--porcelain')).match(/^worktree /gmu)).toHaveLength(1);
 });
+
+it.each([
+  // The command runs and deletes its checkout, so the Git that records the snapshot cannot start.
+  {
+    name: 'capture cannot start',
+    argv: ['sh', '-c', 'echo 1; rm -rf "$PWD"'],
+    message: /^Cannot start git\./u,
+  },
+  {
+    name: 'capture fails',
+    argv: ['echo', '1'],
+    refuse: 'add',
+    message: /^Git add failed: fatal: locked$/u,
+  },
+  {
+    name: 'reset fails',
+    argv: ['echo', '1'],
+    refuse: 'reset',
+    message: /^Git reset failed: fatal: locked$/u,
+  },
+  { name: 'setup fails', argv: ['echo', '1'], refuse: 'setup', message: /^no network$/u },
+])(
+  'says of the command, not of Git, whether it ran when a shared worktree $name (#760)',
+  async ({ argv, refuse, message }) => {
+    const ran = refuse !== 'reset' && refuse !== 'setup';
+    const steps = ['plain', 'json', 'thrown'];
+    const spawned: string[] = [];
+    const runner: ProcessRunner = {
+      run: async (request, call) => {
+        const words = request.command as readonly string[];
+        if (words[0] !== 'git') spawned.push(call.stepId);
+        else if (steps.includes(call.stepId) && refuse !== undefined && words.includes(refuse))
+          return {
+            code: 128,
+            signal: null,
+            stdout: 'from git',
+            stderr: 'fatal: locked',
+            truncated: false,
+            durationMs: 7,
+          };
+        return processRunner.run(request, call);
+      },
+    };
+    let tail = true;
+    const definition = defineWorkflow({
+      name: 'around-command',
+      version: '1',
+      input: z.null(),
+      output: z.json(),
+      async run(ctx) {
+        const worktree = await ctx.worktree('tree');
+        const command = argv as [string, ...string[]];
+        const settled = { worktree, onError: 'return' } as const;
+        const plain = await ctx.exec('plain', command, settled);
+        const json = await ctx.exec.json('json', command, {
+          ...settled,
+          schema: z.json(),
+        });
+        const thrown = await ctx.exec('thrown', command, { worktree }).then(
+          () => 'ran',
+          (error: unknown) => (error instanceof ExecError ? { ...error.diagnostics } : 'other'),
+        );
+        if (tail) throw new Error('tail');
+        return JSON.parse(JSON.stringify([plain, json, thrown])) as z.infer<
+          ReturnType<typeof z.json>
+        >;
+      },
+    });
+    const settings = {
+      ...options('around'),
+      processRunner: runner,
+      worktrees: {
+        root,
+        setup: ({ stepId }: { stepId: string }) => {
+          if (refuse === 'setup' && steps.includes(stepId)) throw new Error('no network');
+        },
+      },
+    };
+    await expect(runWorkflow(definition, { ...settings, input: null })).rejects.toThrow('tail');
+    expect(spawned).toEqual(ran ? steps : []);
+    tail = false;
+    const run = await runWorkflow(definition, { ...settings, resume: true });
+    // Only the absorbed failure runs again; the settled ones replay.
+    expect(spawned).toEqual(ran ? [...steps, 'thrown'] : []);
+
+    // Git's exit code, output and duration would read as the command's.
+    const diagnostics = {
+      code: null,
+      signal: null,
+      stdoutTail: '',
+      stderrTail: '',
+      truncated: false,
+      durationMs: 0,
+      started: ran,
+    };
+    const plainError = refuse === 'setup';
+    const failure = {
+      kind: plainError ? 'unknown' : 'process',
+      message: expect.stringMatching(message) as unknown,
+      attempts: 1,
+      ...(plainError ? { started: false } : diagnostics),
+    };
+    const [plain, json, thrown] = run.output as Record<string, unknown>[];
+    expect(plain).toEqual({ ok: false, error: failure });
+    expect(json).toEqual({ ok: false, error: failure });
+    expect(thrown).toEqual(plainError ? 'other' : diagnostics);
+    for (const id of ['plain', 'thrown']) {
+      const step = run.steps[id];
+      const recorded = plainError ? undefined : diagnostics;
+      expect(step?.execError).toEqual(recorded);
+      expect(step?.attemptHistory?.at(-1)?.execError).toEqual(recorded);
+      expect(step?.attemptHistory?.at(-1)?.failureOrigin).toBe('other');
+    }
+    expect(run.steps['plain']?.settledError).toEqual(failure);
+    if (!plainError) expect(run.steps['plain']?.errorStack).toContain('Caused by: ExecError: ');
+
+    const { exec } = fixturesFromRun(run);
+    expect(exec?.map(({ step }) => step)).toEqual(steps);
+    for (const rule of [exec?.[0], exec?.[1]]) {
+      expect(rule?.error).toMatch(message);
+      expect(rule?.diagnostics).toEqual({ started: ran });
+    }
+    expect(exec?.[2]?.diagnostics).toEqual(plainError ? undefined : { started: ran });
+    const text = formatRunSummary((await inspectRun(options('around'))).summary);
+    if (!plainError)
+      expect(text).toContain(ran ? 'Command exit: unknown' : 'Command did not start');
+    expect(text.includes('Command did not start')).toBe(!ran && !plainError);
+  },
+);
 
 it('does not advance a shared baseline when capture fails before effect completion', async () => {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- Rebound to each manager with apply below.

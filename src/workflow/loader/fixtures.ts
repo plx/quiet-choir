@@ -10,8 +10,8 @@ import {
 } from '../../harnesses/fixture.js';
 import type { ErrorKind, JsonValue } from '../runtime/model.js';
 import { SETTLED_PARSED_MAX_BYTES } from '../runtime/exec.js';
-import { EXEC_TAIL_LIMIT } from '../runtime/exec-error.js';
-import type { ExecSummary } from '../runtime/exec-model.js';
+import { EXEC_HEAD_LIMIT, EXEC_TAIL_LIMIT } from '../runtime/exec-error.js';
+import type { ExecStepError, ExecSummary } from '../runtime/exec-model.js';
 import { execResultSchema, execSummarySchema } from '../runtime/exec-schema.js';
 import { RunRefusedError } from '../runtime/run-errors.js';
 import type { FailureOrigin, InnerCommand, RunRecord, StepRecord } from '../runtime/store.js';
@@ -23,10 +23,10 @@ import { stepErrorKind, stepFailureOrigin } from './failure-kind.js';
  * settled or absorbed command failures without importing source, taking ownership, or rewriting a
  * run. Agent failure rules carry the recorded message and, when the failure had a real category,
  * its `kind`. A command failure becomes an ordinary exec rule with its exit code and recorded output
- * tails when the result path can reproduce it (an exit code outside `okExitCodes`, an `exec.json`
- * accepted nonzero exit without JSON on stdout, or an `exec.json` schema failure); spawn failures, timeouts, signal kills and output-limit failures get no rule
- * (exec error rules can describe them by hand, but export does not produce them yet), but still set
- * `commands: 'fixture'`. Commands a step callback or a poll observer ran through `context.exec`
+ * when the result path can reproduce it (an exit code outside `okExitCodes`, an `exec.json`
+ * accepted nonzero exit without JSON on stdout, or an `exec.json` schema failure), and otherwise an
+ * exec error rule with its message, kind and diagnostics: a spawn failure, timeout, signal kill or
+ * output-limit failure. Commands a step callback or a poll observer ran through `context.exec`
  * become exec rules keyed by the parent's ID, from the raw results recorded on the parent (a
  * step's latest settled attempt, a poll-completed wait's terminal observation), with `call` only
  * where the parent ran more than one command that meets the same filters or its recording omitted
@@ -96,7 +96,7 @@ export function fixturesFromRun(run: RunRecord): HarnessFixtures {
         return { step: stepId, harness: stepHarness(step), output: data.output, usage: data.usage };
       }),
     // A recorded replay must never fall through to a real command when argv or digests drift.
-    // A command failure with no rule still sets it, so its replay fails at that step unless a hand-written exec error rule covers it.
+    // A command with no rule still sets it, so its replay fails at that step.
     ...(exec.considered
       ? { ...(exec.rules.length ? { exec: exec.rules } : {}), commands: 'fixture' }
       : {}),
@@ -264,7 +264,11 @@ function execFixtures(run: RunRecord): {
   return { rules, considered: steps.length > 0 || parents.length > 0 };
 }
 
-/** The exec rule of one recorded `ctx.exec` step, or none when its failure cannot be reproduced. */
+/**
+ * The exec rule of one recorded `ctx.exec` step. An absorbed `ConfigurationError`, such as a missing
+ * process adapter or an unmatched fixture command, gets none: it is fatal, so a rule would replay as
+ * an ordinary failure that can settle or be retried, while the unmatched command is fatal again.
+ */
 function topLevelExecRules(stepId: string, step: StepRecord): FixtureExecCall[] {
   const summary = execSummarySchema.parse(step.exec);
   const key = {
@@ -277,22 +281,21 @@ function topLevelExecRules(stepId: string, step: StepRecord): FixtureExecCall[] 
   };
   const origin = stepFailureOrigin(step);
   if (step.status === 'settled-failed') {
-    const error = step.settledError;
-    const rule =
-      error &&
-      execFailureRule(key, summary, { ...error, origin, truncated: step.execError?.truncated });
-    return rule ? [rule] : [];
+    const error: ExecStepError | undefined = step.settledError;
+    if (!error) return [];
+    // A settled failure from before schema revision 23 says only in `execError` whether it was cut.
+    const truncated = error.truncated ?? step.execError?.truncated;
+    return [execFailureRule(key, summary, { ...error, origin, truncated })];
   }
   // A failure the workflow absorbed (try/catch, or a settled map item) leaves the step `failed`
   // in a completed run. The runner records its message in `error`, its kind in the last attempt
-  // and its process fields in `execError`; a thrown ExecError keeps no `parsed` there.
+  // and the process fields of an ExecError in `execError`, which has no `parsed`.
   if (step.status === 'failed') {
     const kind = stepErrorKind(step);
-    const rule =
-      step.execError && kind !== null && step.error !== null
-        ? execFailureRule(key, summary, { ...step.execError, origin, kind, message: step.error })
-        : undefined;
-    return rule ? [rule] : [];
+    if (kind === null || step.error === null || configurationFailure(step)) return [];
+    return [
+      execFailureRule(key, summary, { ...step.execError, origin, kind, message: step.error }),
+    ];
   }
   if (summary.structured) return [{ ...key, json: z.json().parse(step.output) }];
   const result = execResultSchema.parse(step.output);
@@ -327,8 +330,11 @@ const pollCompletion = z.object({ by: z.literal('poll') });
  * One exec rule per recorded inner command of `parentId` that a replay can reproduce, in recorded
  * order. A rule carries the raw result, so the replayed command goes through the same `okExitCodes`
  * and `exec.json` schema checks and succeeds or fails as it did. A command whose runner gave no
- * result (spawn failure, timeout, cancellation), or whose result had a signal, no exit code or
- * truncated output, gets no rule, because a replayed rule can carry none of those.
+ * result (spawn failure, timeout) gets an error rule with the recorded kind, message and `started`,
+ * which is all the record holds: a timeout's signal and partial output do not replay. Two kinds get
+ * none. `cancelled` comes from the parent's own end. `unknown` can be a `ConfigurationError`, which
+ * the record does not tell apart and which must stay fatal. A result with a signal, no exit code or
+ * truncated output gets no rule either, because a result rule can carry none of those.
  *
  * A rule gets `call` only when another recorded command of the parent also meets its filters (the
  * same argv prefix, or any command for a `{ shell }` rule, with equal digests): it is then 1 plus
@@ -344,15 +350,8 @@ function innerExecRules(
   incomplete: boolean,
 ): FixtureExecCall[] {
   return commands.flatMap((entry, index): FixtureExecCall[] => {
-    const { result } = entry;
-    if (
-      result?.signal !== null ||
-      result.code === null ||
-      result.truncated ||
-      result.code < 0 ||
-      result.code > 255
-    )
-      return [];
+    const outcome = innerOutcome(entry);
+    if (outcome === undefined) return [];
     const key = {
       step: parentId,
       ...(Array.isArray(entry.command)
@@ -370,62 +369,133 @@ function innerExecRules(
       {
         ...key,
         ...(shared ? { call: earlier + 1 } : {}),
-        stdout: result.stdout,
-        ...(result.stderr === '' ? {} : { stderr: result.stderr }),
-        ...(result.code === 0 ? {} : { code: result.code }),
+        ...outcome,
       },
     ];
   });
 }
 
+/** What an exec rule answers for a recorded inner command, or undefined when none can. */
+function innerOutcome({ result, error }: InnerCommand): ExecOutcome | undefined {
+  if (error !== undefined)
+    return error.kind === 'cancelled' || error.kind === 'unknown' ? undefined : errorOutcome(error);
+  if (
+    result?.signal !== null ||
+    result.code === null ||
+    result.truncated ||
+    result.code < 0 ||
+    result.code > 255
+  )
+    return undefined;
+  return {
+    stdout: result.stdout,
+    ...(result.stderr === '' ? {} : { stderr: result.stderr }),
+    ...(result.code === 0 ? {} : { code: result.code }),
+  };
+}
+
+/** The part of an exec rule that answers the command. */
+type ExecOutcome = Pick<
+  FixtureExecCall,
+  'json' | 'stdout' | 'stderr' | 'code' | 'error' | 'kind' | 'diagnostics'
+>;
+
 /** The recorded fields of a command failure that an exec rule can reproduce. */
 interface ExecFailure {
   /** Where the latest failure came from; undefined on an attempt saved before revision 22. */
-  readonly origin: FailureOrigin | undefined;
+  readonly origin?: FailureOrigin | undefined;
   readonly message: string;
   readonly kind: ErrorKind;
   readonly code?: number | null | undefined;
   readonly signal?: string | null | undefined;
+  readonly stdoutHead?: string | undefined;
   readonly stdoutTail?: string | undefined;
+  readonly stderrHead?: string | undefined;
   readonly stderrTail?: string | undefined;
   readonly parsed?: JsonValue | undefined;
-  /** Whether the runner cut the captured output; only an exit failure can record it. */
+  /** Whether the runner cut the captured output. */
   readonly truncated?: boolean | undefined;
+  /** Whether the process started; absent when the record does not say. */
+  readonly started?: boolean | undefined;
+}
+
+/** The recorded output of one stream: its head, when the tail misses it, followed by its tail. */
+function recordedOutput(head: string | undefined, tail: string | undefined): string {
+  return `${head ?? ''}${tail ?? ''}`;
 }
 
 /**
- * An exec rule that makes `executeCommand` fail the same way again, or undefined when the result
+ * The exec rule of a recorded command failure: a result rule when the result path reproduces it
+ * (`rejectedOutcome`), and otherwise an error rule (`errorOutcome`).
+ */
+function execFailureRule(
+  key: Pick<FixtureExecCall, 'step' | 'argvPrefix' | 'envSha256' | 'inputSha256'>,
+  summary: ExecSummary,
+  failure: ExecFailure,
+): FixtureExecCall {
+  return { ...key, ...(rejectedOutcome(summary, failure) ?? errorOutcome(failure)) };
+}
+
+/**
+ * An error rule's outcome: the recorded message, kind and diagnostics, with which the replayed
+ * command rejects at once. `process` is the default kind. A diagnostics field that says what a rule
+ * without it replays is left out, so export, replay and export again give the same rule. The rule
+ * has no duration, so the replay reports `durationMs: 0`, and an absorbed failure has no `parsed`,
+ * which its record lacks. The fixture schema needs a message, so an empty one is replaced.
+ */
+function errorOutcome(failure: ExecFailure): ExecOutcome {
+  const { message, kind, code, signal, truncated, started, parsed } = failure;
+  const stdout = recordedOutput(failure.stdoutHead, failure.stdoutTail);
+  const stderr = recordedOutput(failure.stderrHead, failure.stderrTail);
+  const diagnostics = {
+    ...(code === undefined || code === null ? {} : { code }),
+    ...(signal === undefined || signal === null ? {} : { signal }),
+    ...(stdout === '' ? {} : { stdout }),
+    ...(stderr === '' ? {} : { stderr }),
+    ...(truncated === true ? { truncated } : {}),
+    ...(started === undefined ? {} : { started }),
+    ...(parsed === undefined ? {} : { parsed }),
+  };
+  return {
+    error: message === '' ? `Failed ${kind} failure` : message,
+    ...(kind === 'process' ? {} : { kind }),
+    ...(Object.keys(diagnostics).length === 0 ? {} : { diagnostics }),
+  };
+}
+
+/**
+ * A result that makes `executeCommand` fail the same way again, or undefined when the result
  * path cannot reproduce the failure. Only a result `executeCommand` rejected (see `rejectedResult`)
  * qualifies: an exit code outside `okExitCodes` (kind `process`), an `exec.json` accepted nonzero
  * exit whose stdout is not JSON (kind `process`, #349) or an `exec.json` stdout that did not parse
  * or match its schema (kind `schema`), all with a real exit code and no signal. Spawn failures,
- * timeouts, signal kills, `output-limit` and a custom process runner's own errors are not exported:
- * exec error rules can describe them by hand, but they carry no signal, output tails or exit code,
- * and export does not produce them yet.
+ * timeouts, signal kills, `output-limit` and a custom process runner's own errors are not such
+ * results.
  *
- * The rule carries the code and the recorded output tails, which are all the workflow saw. When the
- * failure kept `parsed`, the rule uses `json: parsed` unless the tail is complete JSON that parses
- * to it in another layout (pretty-printed output under 1024 characters keeps its bytes), so a
- * truncated tail still reproduces `parsed`, and export, replay and export again give the same rule.
+ * The rule carries the code and the recorded output, each stream's head followed by its tail, which
+ * is all the workflow saw and which a replay cuts into the same head and tail. When the failure kept
+ * `parsed`, the rule uses `json: parsed` unless that text is complete JSON that parses to it in
+ * another layout (pretty-printed output under 2048 characters keeps its bytes), so cut output still
+ * reproduces `parsed`, and export, replay and export again give the same rule.
  *
  * A failure recorded before #349 as kind `schema` for an accepted nonzero exit with non-JSON stdout
  * still exports its `{ stdout, code }` rule, but the current runtime replays it as kind `process`
  * with the new message, so a body that branches on the kind can diverge in that rehearsal.
  *
- * An `exec.json` failure (kind `process` or `schema`) without `parsed` whose stdout tail fills the
- * tail bound (`EXEC_TAIL_LIMIT`) may have lost its start. For a `schema` failure the surviving
- * suffix can be valid JSON that matches the schema (an unparsable prefix, then more than 1024
- * whitespace characters, then good JSON), and for an exit failure it can be valid JSON that the
- * replay would record as an invented `parsed`. Either way the replay would differ from the source,
- * so no rule is exported and the replay fails at the step instead. A plain `exec` exit failure has
- * no `parsed` and is unaffected.
+ * An `exec.json` failure (kind `process` or `schema`) without `parsed` may have lost part of its
+ * stdout: its middle when the head is full (`EXEC_HEAD_LIMIT`), or its start when the tail is full
+ * (`EXEC_TAIL_LIMIT`) and there is no head, as in a record from before schema revision 23. For a
+ * `schema` failure what is left can be valid JSON that matches the schema (an unparsable middle
+ * among whitespace), and for an exit failure it can be valid JSON that the replay would record as an
+ * invented `parsed`. Either way the replay would differ from the source, so there is no result. A
+ * plain `exec` exit failure has no `parsed` and is unaffected.
  *
  * `json: parsed` is replayed as compact JSON, and the runtime keeps `parsed` only when stdout is at
  * most `SETTLED_PARSED_MAX_BYTES` bytes. When the compact form of `parsed` is larger (such as `1e20`
- * values that print longer than they were written), the replay would lose `parsed`, so no rule is
- * exported.
+ * values that print longer than they were written), the replay would lose `parsed`, so there is no
+ * result.
  *
- * An `exec.json` exit failure whose capture was truncated also gets no rule: the runtime keeps no
+ * An `exec.json` exit failure whose capture was truncated also has no result: the runtime keeps no
  * `parsed` for a truncated capture, but a short tail can still be valid JSON that the replay would
  * record as an invented `parsed`. A schema failure cannot be truncated, so it is unaffected.
  *
@@ -433,11 +503,7 @@ interface ExecFailure {
  * order, so a schema failure's message can list its issues in a different order than the original.
  * A replayed `ExecError` reports `truncated: false` and `durationMs: 0`.
  */
-function execFailureRule(
-  key: Pick<FixtureExecCall, 'step' | 'argvPrefix' | 'envSha256' | 'inputSha256'>,
-  summary: ExecSummary,
-  failure: ExecFailure,
-): FixtureExecCall | undefined {
+function rejectedOutcome(summary: ExecSummary, failure: ExecFailure): ExecOutcome | undefined {
   const { code, signal } = failure;
   if (
     signal !== null ||
@@ -449,11 +515,14 @@ function execFailureRule(
     return undefined;
   if (!rejectedResult(summary, failure, code)) return undefined;
   if (summary.structured && failure.truncated === true) return undefined;
-  const stdout = failure.stdoutTail ?? '';
-  const stderr = failure.stderrTail ?? '';
-  const { parsed } = failure;
-  if (summary.structured && parsed === undefined && stdout.length >= EXEC_TAIL_LIMIT)
-    return undefined;
+  const { parsed, stdoutHead, stdoutTail = '' } = failure;
+  const stdout = recordedOutput(stdoutHead, stdoutTail);
+  const stderr = recordedOutput(failure.stderrHead, failure.stderrTail);
+  const cut =
+    stdoutHead === undefined
+      ? stdoutTail.length >= EXEC_TAIL_LIMIT
+      : stdoutHead.length >= EXEC_HEAD_LIMIT;
+  if (summary.structured && parsed === undefined && cut) return undefined;
   let output: { json: JsonValue } | { stdout: string } = { stdout };
   if (parsed !== undefined && (stdout === JSON.stringify(parsed) || !parsesTo(stdout, parsed))) {
     if (Buffer.byteLength(JSON.stringify(parsed), 'utf8') > SETTLED_PARSED_MAX_BYTES)
@@ -461,7 +530,6 @@ function execFailureRule(
     output = { json: parsed };
   }
   return {
-    ...key,
     ...output,
     ...(stderr === '' ? {} : { stderr }),
     ...(code === 0 ? {} : { code }),

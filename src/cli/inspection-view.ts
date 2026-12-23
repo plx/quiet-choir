@@ -304,7 +304,9 @@ export function formatRunSummary(
     }
     if (step.execError)
       lines.push(
-        `Command exit: ${step.execError.signal ?? String(step.execError.code)}; stderr tail: ${JSON.stringify(step.execError.stderrTail)}`,
+        step.execError.started === false
+          ? 'Command did not start'
+          : `Command exit: ${step.execError.signal ?? String(step.execError.code ?? 'unknown')}${step.execError.stderrHead === undefined ? '' : `; stderr head: ${JSON.stringify(step.execError.stderrHead)}`}; stderr tail: ${JSON.stringify(step.execError.stderrTail)}`,
       );
     const limits = request
       ? [

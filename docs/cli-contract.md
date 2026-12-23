@@ -533,15 +533,15 @@ outputs, settled agent failures and agent failures the workflow absorbed (a body
 settled map item) as `error` rules with their recorded `kind` when it is not `unknown`, and its
 completed command results as `exec` rules with environment and stdin digests only. Settled and
 absorbed command failures that a command result reproduces (an exit code outside `okExitCodes` or an
-`exec.json` schema failure) become `exec` rules with their exit `code` and recorded output tails;
-other command failures get no exported rule yet (an `exec` rule with `error` can describe one by
-hand). Commands that step callbacks and poll observers ran through `context.exec` become `exec`
-rules keyed by the parent's ID, from a step's latest attempt or a poll's terminal check, with `call`
-only when the parent ran more than one matching command. `ctx.decide` steps become `decisions`
-entries: completed ones with their answers, settled and absorbed failures as `error` entries, except
-a configuration failure, which gets none. `"commands": "fixture"` is set when the run has at least
-one completed or failed command, or any recorded inner command. See
-[workflow rehearsal](rehearsal.md).
+`exec.json` schema failure) become `exec` rules with their exit `code` and recorded output; other
+command failures become `exec` rules with `error`, their `kind` unless it is `process`, and their
+exit code, signal, output and `started` in `diagnostics`. Commands that step callbacks and poll
+observers ran through `context.exec` become `exec` rules keyed by the parent's ID, from a step's
+latest attempt or a poll's terminal check, with `call` only when the parent ran more than one
+matching command. `ctx.decide` steps become `decisions` entries: completed ones with their answers,
+settled and absorbed failures as `error` entries, except a configuration failure, which gets none.
+`"commands": "fixture"` is set when the run has at least one completed or failed command, or any
+recorded inner command. See [workflow rehearsal](rehearsal.md).
 
 Failures have these fields:
 

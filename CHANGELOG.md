@@ -87,6 +87,59 @@
   `workflow unlock` then refused with `run.orphans`. It now prints their `Process:` lines and gives
   no hint while one is alive or unverifiable. In JSON, `ownership.processes` (also returned by
   `inspectRunOwnership`) holds these records for such a lock instead of `[]`; its shape is the same.
+- Let a run recover from a Git read that was too long (#790; ADR 0021). `std.exec.git` and the
+  helpers on top of it (`head`, `status`, `assertClean`, `diff`, `diffStat`, `changedFiles`,
+  `commits`, `log`) threw `Incomplete Git output` after the truncated output was already saved, so
+  resuming with a larger `maxOutputBytes` failed the same way. The step now fails with kind
+  `output-limit` and stays unfinished, and the resume reads again. Any plain command can ask for
+  this with the new `ctx.exec` option `overflow: 'fail'`; the default still completes with the first
+  and last half. The option is policy, so existing steps replay unchanged. A step already saved with
+  truncated output still refuses, and its message now says how to continue. With `onError: 'return'`
+  the failure settles, so it replays whatever the cap is.
+- Pass named host variables to a command without hashing their values (#792; ADR 0021).
+  `ctx.exec(id, argv, { inheritEnv: false, passEnv: ['PATH', 'HOME'] })` starts the command with
+  those host variables, the `env` overlay and the run metadata only. The step's identity and the
+  record hold the sorted names, never the values, so a resume from a shell with another `PATH`
+  reuses the completed step and an exported fixture rule matches on another machine. Copying the
+  values into `env` did neither. `ctx.exec.json`, `context.exec` and command polls take it too. It
+  is refused with the inherited environment, for a name that is not an identifier and for
+  `QUIET_CHOIR_` names. A custom `ProcessRunner` must honor the new `ProcessRunRequest.passEnv`.
+  Existing identities are unchanged; the field is part of record schema revision 23.
+- Export every command failure as a fixture rule (#507; ADR 0007, ADR 0016). `workflow fixtures`
+  wrote nothing for a command that could not start, timed out, was killed by a signal or hit the
+  output limit, so replaying the file failed at that step. It now writes an exec `error` rule with
+  the recorded message and `kind`, and a new optional `diagnostics` object: `code`, `signal`,
+  `stdout`, `stderr`, `truncated`, `started` and `parsed`. Hand-written error rules can use it too,
+  for example to give a simulated timeout its signal and partial output. Inner `context.exec`
+  failures export their kind, message and `started`. Rules for rejected exits and schema failures
+  are unchanged, and an absorbed configuration error still exports none.
+- Name the stderr reason in a failed command's message (#763; ADR 0007). A rejected exit or signal,
+  and an `exec.json` accepted nonzero exit without JSON, now end with what the command printed:
+  `Command exited with 128. stderr: fatal: Needed a single revision` instead of
+  `Command exited with 128.`. This covers `std.exec.git` and every `ctx.exec` and `context.exec`
+  call; the kind, the diagnostics and what `workflow fixtures` exports are unchanged. The text also
+  reaches run errors, events and notifications, so do not print secrets on stderr.
+- Keep the start of a failed command's output as well as its end (#762; ADR 0007). A tool that
+  prints its error first and a stack trace or a long report after it lost the useful line, because
+  only the last 1024 characters of each stream were kept. `ExecDiagnostics` and `ExecStepError` gain
+  `stdoutHead` and `stderrHead`: at most 1024 characters, present only when the tail misses the
+  start. This covers timeouts and signals too. `inspect` prints the stderr head, and
+  `workflow fixtures` writes the head followed by the tail. An `exec.json` failure without JSON on
+  stdout now exports a rule for output up to 2047 characters, not 1023. Part of record schema
+  revision 23.
+- Say whether, how long and how completely a settled command ran (#760, #761; ADR 0007). The
+  `ExecStepError` of `ctx.exec`, `ctx.exec.json` and `context.exec` under `onError: 'return'` gains
+  `started`, `truncated` and `durationMs`. `started` is false for a command that could not start,
+  such as a missing executable or directory, and true for one that exited, was signalled or timed
+  out. `ExecDiagnostics` has it too, and `inspect` prints `Command did not start`. A custom
+  `ProcessRunner` reports it with `phase: 'spawn'` on its error or on the error's `cause`. Launch
+  errors that Node throws at once, such as an argument list that is too long, now read
+  `Cannot start <binary>: ...`; an agent call that fails that way has kind `process` instead of
+  `unknown`, which `retry.on` can see. When the runtime's own Git or `setup` fails around a command
+  with a `worktree`, `started` says whether the command had run, and Git's exit code and output no
+  longer appear as the command's; the message gives the reason. The command verdict recipe returns
+  `verdict: 'green' | 'red' | 'not-run'`. Record schema revision 23: older records read, replay and
+  fork unchanged, and an older build refuses to rewrite a newer record.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at

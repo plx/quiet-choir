@@ -17,11 +17,11 @@ export const StageResult = z.object({
   gate: z.enum(['pass', 'concerns', 'blocked']),
   details: z.array(z.string()),
 });
-// A settled failure has no truncation flag, so its kind, exit code and signal stand in for it.
+// A settled failure also says whether the command started at all, and whether its output was cut.
 const commandDetails = (result: Settled<ExecResult, ExecStepError>) =>
   result.ok
     ? `exit=${result.value.code}; truncated=${result.value.truncated}`
-    : `failure=${result.error.kind}; exit=${result.error.code ?? null}; signal=${result.error.signal ?? null}`;
+    : `failure=${result.error.kind}; started=${result.error.started ?? null}; exit=${result.error.code ?? null}; signal=${result.error.signal ?? null}; truncated=${result.error.truncated ?? null}`;
 const context = {
   goal: z.string().min(1).describe('Lifecycle goal'),
   artifacts: z.record(z.string(), z.string()),

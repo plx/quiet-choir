@@ -1,5 +1,5 @@
 import { OutputCapture } from './capture.js';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { addAbortListener } from 'node:events';
 import { groupMembersExited, groupState, processIdentity, signalProcess } from './identity.js';
 import { outputLimitError } from './output-limit.js';
@@ -76,19 +76,40 @@ export interface ProcessResult {
   readonly durationMs: number;
 }
 
+/** The failure of a process that never started; `phase` marks it, whatever its errno code. */
+function launchError(binary: string, cause: unknown): Error {
+  const code = cause instanceof Error && 'code' in cause ? cause.code : undefined;
+  return Object.assign(
+    new Error(
+      code === 'ENOENT'
+        ? `Cannot start ${binary}. Check the executable, PATH, and the working directory.`
+        : `Cannot start ${binary}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    ),
+    { code, phase: 'spawn' },
+  );
+}
+
 /** Settle independently of inherited pipes, reaping the owned group on every exit path. */
 export function runProcess(request: ProcessRequest): Promise<ProcessResult> {
   request.signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const started = performance.now();
     const startedAt = new Date().toISOString();
-    const child = spawn(request.binary, [...request.args], {
-      cwd: request.cwd,
-      env: { ...(request.inheritEnv === false ? {} : process.env), ...request.env },
-      detached: process.platform !== 'win32',
-      shell: false,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(request.binary, [...request.args], {
+        cwd: request.cwd,
+        env: { ...(request.inheritEnv === false ? {} : process.env), ...request.env },
+        detached: process.platform !== 'win32',
+        shell: false,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      // Node throws some launch errors, such as E2BIG and ENOTDIR, instead of emitting 'error'.
+      reject(launchError(request.binary, error));
+      return;
+    }
     const stdout = new OutputCapture(request.stream ? 0 : request.maxOutputBytes);
     const stderr = new OutputCapture(
       request.stream ? 65_536 : request.maxOutputBytes,
@@ -387,18 +408,9 @@ export function runProcess(request: ProcessRequest): Promise<ProcessResult> {
       )
         stop(error);
     });
-    child.once('error', (error: NodeJS.ErrnoException) => {
+    child.once('error', (error) => {
       if (settled) return;
-      // `phase` marks every launch failure as a process failure, whatever its errno code.
-      failure = Object.assign(
-        new Error(
-          error.code === 'ENOENT'
-            ? `Cannot start ${request.binary}. Check the executable, PATH, and the working directory.`
-            : `Cannot start ${request.binary}: ${error.message}`,
-          { cause: error },
-        ),
-        { code: error.code, phase: 'spawn' },
-      );
+      failure = launchError(request.binary, error);
       if (!descriptor) finish();
       else beginCleanup();
     });

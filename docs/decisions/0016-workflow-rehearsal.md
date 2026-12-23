@@ -3,7 +3,8 @@
 ## Status
 
 Accepted. Amended by #147 (command fixtures and typed fixture failures) and #148 (synthesized
-worktree isolation; since #217 the accepted-replay probe synthesizes every worktree effect).
+worktree isolation; since #217 the accepted-replay probe synthesizes every worktree effect). Amended
+by #507 (exported command failures).
 
 ## Context
 
@@ -101,10 +102,10 @@ the 1024 characters gets no rule either, as a tail that lost its start can be va
 as success or with an invented `parsed`; so does an `exec.json` exit failure recorded as
 `truncated`, and a `parsed` whose compact form exceeds the 16 KiB bound the runtime keeps, since the
 replay would drop it. Spawn failures, timeouts, signal kills, `output-limit` and custom runner kinds
-cannot come from a command result; exec error rules (#307, below) can describe them by hand, but
-export does not produce them yet. Such a failure gets no rule, but it still makes the export set
-`commands: "fixture"`, so its replay fails at that step instead of running the command or
-synthesizing a success.
+cannot come from a command result; exec error rules (#307, below) can describe them by hand. Since
+#507 (below) every failure without such a rule exports as an error rule. A failure that has no rule
+at all still makes the export set `commands: "fixture"`, so its replay fails at that step instead of
+running the command or synthesizing a success.
 
 A fixture `error` rule may carry `kind` (an `ErrorKind`). The call then rejects with a
 `HarnessError` of that kind whose message is the unchanged `Step <id>: <error>` text, so `retry.on`,
@@ -321,8 +322,8 @@ counting are shared with result rules. Choices:
   carries a signal and partial output, so the rule is lossy for a workflow that inspects them.
 - Nothing waits: a simulated timeout rejects at once. `cancelled` is accepted for parity with agent
   rules and fails the step as cancelled.
-- Export is unchanged and still writes no rule for a spawn failure or timeout. Producing error
-  rules, possibly with optional diagnostics fields, is future work.
+- Export was unchanged and wrote no rule for a spawn failure or timeout. #507 (below) added those
+  rules, with optional diagnostics fields.
 
 In the rehearsal `commands` list a matched error rule has output source `fixture`, its index, and
 its message in `error`.
@@ -473,3 +474,24 @@ helper's probability-sum refinement stays unmarked because a synthesized value f
 The remaining refinement warnings are one line listing the step IDs in first-seen order, capped at
 ten followed by a count, so a refined schema in a fan-out cannot produce an unbounded line. The line
 is built when the report is produced, so the report's warnings order places it after the others.
+
+## Amendment: exported command failures (#507)
+
+Export wrote no rule for a command that could not start, timed out, was killed or printed too much,
+so a replay of such a run failed at that step. It now writes an exec error rule whenever a result
+rule cannot reproduce the failure. Choices:
+
+- An error rule takes an optional `diagnostics` object: `code`, `signal`, `stdout`, `stderr`,
+  `truncated`, `started` and `parsed`. It gives output as text, not as heads and tails, and the
+  `ExecError` bounds it like real output. A rule therefore cannot hold a head and a tail that no
+  command could produce. `durationMs` is left out, because it differs between runs.
+- A field that says what a rule without it replays is left out, so export, replay and export again
+  give the same file. A missing `started` replays as unknown, never as a guess.
+- A failure that had a result rule keeps exactly that rule. The `exec.json` failures that had none,
+  because their output may have been cut or their `parsed` is too large, get an error rule.
+- An absorbed `ConfigurationError` gets no rule. A rule would replay it as an ordinary failure,
+  which can settle or be retried; the unmatched command is fatal, as the original was.
+- An inner command's error exports its kind, message and `started`, which is all its record holds.
+  Kind `unknown` gets no rule, since the record cannot tell a `ConfigurationError` from an ordinary
+  error, and neither does `cancelled`. An inner result with a signal or truncated output still gets
+  none.

@@ -102,14 +102,26 @@ export class FixtureExecRules {
   }
 
   /**
-   * Answer a command with a matched rule: resolve the rule's result, or reject with the
-   * `ExecError` an error rule simulates (kind `process` unless the rule sets one), immediately and
-   * without a process result, so retries, settlement and try/catch see what a spawn failure gives.
+   * Answer a command with a matched rule: resolve the rule's result, or reject at once with the
+   * `ExecError` an error rule simulates (kind `process` unless the rule sets one), so retries,
+   * settlement and try/catch see what a real failure gives. Without `diagnostics` it is what a
+   * failure with no process result gives, and `started` stays unknown unless the rule says it.
    */
   public answer(rule: FixtureExecCall): Promise<ExecResult> {
-    if (rule.error !== undefined)
-      return Promise.reject(new ExecError(rule.error, rule.kind ?? 'process'));
-    return Promise.resolve(this.result(rule));
+    if (rule.error === undefined) return Promise.resolve(this.result(rule));
+    const {
+      code = null,
+      signal = null,
+      stdout = '',
+      stderr = '',
+      truncated = false,
+      started = null,
+      parsed,
+    } = rule.diagnostics ?? {};
+    const result = { code, signal, stdout, stderr, truncated, durationMs: 0 };
+    return Promise.reject(
+      new ExecError(rule.error, rule.kind ?? 'process', result, { started, parsed }),
+    );
   }
 
   /** The fatal error for a command no rule matches under `commands: 'fixture'`. */

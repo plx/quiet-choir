@@ -109,15 +109,15 @@ export default defineWorkflow({
         worktree: tree,
         onError: 'return',
       });
-      // A settled failure carries no truncation flag, so `truncated: null` means unknown;
-      // `failure` names its kind.
+      // `failure` names the kind of a settled failure. Its `truncated` is null only when the
+      // failure does not say, as in a run recorded before the flag.
       verification.push(
         result.ok
           ? { argv, code: result.value.code, truncated: result.value.truncated, failure: null }
           : {
               argv,
               code: result.error.code ?? null,
-              truncated: null,
+              truncated: result.error.truncated ?? null,
               failure: result.error.kind,
             },
       );

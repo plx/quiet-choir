@@ -658,13 +658,17 @@ describe('step callbacks', () => {
       settled: {
         ok: false,
         error: {
-          message: 'Command exited with 4.',
+          message: `Command exited with 4. stderr: ${'x'.repeat(512)} … ${'x'.repeat(512)}`,
           kind: 'process',
           attempts: 1,
           code: 4,
           signal: null,
           stdoutTail: '{"partial":true}',
+          stderrHead: 'x'.repeat(976),
           stderrTail: 'x'.repeat(1024),
+          truncated: false,
+          durationMs: 1,
+          started: true,
           parsed: { partial: true },
         },
       },
@@ -1330,5 +1334,117 @@ describe('host agent-session scrub (scrubEnv, #337)', () => {
     expect(seen[0]?.request).toMatchObject({ scrubEnv: [], nested: true });
     const wait = (await readRun({ stateDir, runId: 'test' })).steps['ci']?.wait;
     expect(wait?.request.poll?.command?.exec.scrubEnv).toEqual([]);
+  });
+});
+
+it('takes overflow in context.exec but not in a command poll, whose JSON never truncates (#790)', async () => {
+  expectTypeOf<{ overflow: 'fail' }>().toExtend<StepExecOptions>();
+  expectTypeOf<PollExecOptions>().toHaveProperty('overflow');
+  expectTypeOf<PollCommandExecOptions>().not.toHaveProperty('overflow');
+  const { seen, runner } = recorder();
+  await expect(
+    runWorkflow(
+      definition((ctx) =>
+        ctx.poll('ci', {
+          input: null,
+          schema: z.null(),
+          every: 1,
+          timeoutMs: 60_000,
+          command: ['gh'],
+          output: z.null(),
+          commandOptions: { overflow: 'fail' } as PollCommandExecOptions,
+          done: () => ({ done: true, value: null }),
+        }),
+      ),
+      { ...setup(), processRunner: runner },
+    ),
+  ).rejects.toThrow('Poll commandOptions are invalid');
+  expect(seen).toEqual([]);
+});
+
+describe('host variables passed by name (passEnv, #792)', () => {
+  it('accepts passEnv on every exec option type', () => {
+    expectTypeOf<{ passEnv: readonly ['PATH'] }>().toExtend<ExecOptions>();
+    expectTypeOf<{ passEnv: string[] }>().toExtend<StepExecOptions>();
+    expectTypeOf<{ passEnv: string[] }>().toExtend<PollExecOptions>();
+    expectTypeOf<{ passEnv: string[] }>().toExtend<PollCommandExecOptions>();
+    expectTypeOf<{ passEnv: 'PATH' }>().not.toExtend<ExecOptions>();
+  });
+
+  it('passes the names to the runner for context.exec and a command poll, and records them in the wait', async () => {
+    const { seen, runner } = recorder(() => reply('{"state":"success"}'));
+    const minimal = { inheritEnv: false, passEnv: ['PATH', 'HOME', 'PATH'] };
+    await runWorkflow(
+      definition(async (ctx) => {
+        await ctx.step('parent', {
+          input: null,
+          schema: z.null(),
+          run: async (context) => {
+            await context.exec(['gh', 'auth'], minimal);
+            await context.exec(['gh', 'auth'], { inheritEnv: false });
+            return null;
+          },
+        });
+        return ctx.poll('ci', {
+          input: null,
+          schema: z.literal('success'),
+          every: 1,
+          timeoutMs: 60_000,
+          command: ['gh', 'pr', 'checks'],
+          output: z.object({ state: z.string() }),
+          commandOptions: minimal,
+          done: () => ({ done: true, value: 'success' as const }),
+        });
+      }),
+      { ...setup(), processRunner: runner },
+    );
+    const names = ['HOME', 'PATH'];
+    expect(seen[0]?.request).toMatchObject({ inheritEnv: false, env: {}, passEnv: names });
+    expect(seen[1]?.request).not.toHaveProperty('passEnv');
+    expect(seen[2]?.request).toMatchObject({ passEnv: names, nested: true });
+    const { steps } = await readRun({ stateDir, runId: 'test' });
+    expect(steps['ci']?.wait?.request.poll?.command?.exec.passEnv).toEqual(names);
+    // An inner command's record holds only what a fixture rule matches on.
+    const inner = steps['parent']?.innerCommands?.commands ?? [];
+    expect(inner).toHaveLength(2);
+    expect(inner[0]).toEqual(inner[1]);
+  });
+
+  it('rejects an invalid passEnv in context.exec and commandOptions before spawning', async () => {
+    const { seen, runner } = recorder();
+    for (const [index, options] of [
+      { passEnv: ['PATH'] },
+      { passEnv: ['QUIET_CHOIR_STEP_ID'], inheritEnv: false },
+    ].entries()) {
+      const message = /passEnv requires inheritEnv: false|variable name to pass/u;
+      const inner = await runWorkflow(
+        definition((ctx) =>
+          ctx.step('parent', {
+            input: null,
+            schema: z.unknown(),
+            run: (context) => context.exec(['gh'], options),
+          }),
+        ),
+        { ...setup(`bad-pass-${String(index)}`), processRunner: runner },
+      ).catch((error: unknown) => error);
+      expect(String(inner)).toMatch(message);
+      const poll = await runWorkflow(
+        definition((ctx) =>
+          ctx.poll('ci', {
+            input: null,
+            schema: z.null(),
+            every: 1,
+            timeoutMs: 60_000,
+            command: ['gh'],
+            output: z.null(),
+            commandOptions: options,
+            done: () => ({ done: true, value: null }),
+          }),
+        ),
+        { ...setup(`bad-poll-${String(index)}`), processRunner: runner },
+      ).catch((error: unknown) => error);
+      expect(String(poll)).toMatch(message);
+    }
+    expect(seen).toEqual([]);
   });
 });

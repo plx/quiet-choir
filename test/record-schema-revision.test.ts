@@ -24,8 +24,10 @@ import {
   summarizeUsage,
   writeAnswer,
   z,
+  type ExecResult,
   type Harness,
   type HarnessFixtures,
+  type JsonValue,
   type OwnedRunStore,
   type ProcessRunner,
   type RunRecord,
@@ -35,6 +37,7 @@ import {
 import { formatRunSummary } from '../src/cli/inspection-view.js';
 import { FixtureProcessRunner } from '../src/harnesses/fixture-exec.js';
 import { defineDecisionProvider, noul } from '../src/integrations/decision.js';
+import { git } from '../src/std/exec.js';
 import { rootCauseErrorKind } from '../src/workflow/loader/failure-kind.js';
 import { fixturesFromRun } from '../src/workflow/loader/fixtures.js';
 import { recordEventLines } from '../src/workflow/loader/event-follow.js';
@@ -108,6 +111,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '21': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 22 (#831) changed only the nested attempt history shape (failureOrigin), so it repeats 21.
   '22': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 23 (#760) changed only nested shapes of failed commands, so it repeats 22.
+  '23': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -164,6 +169,12 @@ const revisionTwentyOneReadDigest =
 // digest(fixturesFromRun(readRun(...))) of the same fixture, computed on the same unmodified main.
 const revisionTwentyOneExportDigest =
   '7b6131c5503cec62ec0f150b471bcc5441ad760d8f89f87ea914e7e6b14336ef';
+// digest(readRun(...)) of the installed revision-twenty-two fixture, computed on unmodified main 8858350.
+const revisionTwentyTwoReadDigest =
+  '8cbe14d6655ac370b4a7de1b506d12b0d05e8c5aa4a74dba35f530772f7dadbf';
+// digest(fixturesFromRun(readRun(...))) of the same fixture, computed on the same unmodified main.
+const revisionTwentyTwoExportDigest =
+  '9153326f98b72ee482d83397973b5aed4fbb821d33fc55c05403f131bbbfaa17';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -199,6 +210,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.5.4',
     run: 'fa3e766e6462e7e909803a11dade69afc3f72408cc7178e8cfa986244a4929f2',
     steps: '86334862b3dbc08a937feba5d656675d23c892fc0efdf7b7e0270cdf27a5398c',
+  },
+  '23': {
+    zod: '4.6.7',
+    run: '37e2d96b2429443c1fb52883310b63956284fa7694057c17997955a7329dd6b4',
+    steps: '0f113295e0cb0c2f8256d6cb0ae2e6d861733012222d9b9bb5338c2e5a27d1fb',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -1867,7 +1883,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(22);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(23);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -2847,6 +2863,12 @@ describe('revision-twenty records (a launch before launch.package, #584)', () =>
   });
 });
 
+/** The export as it was before command failures got error rules (#507). */
+const withoutErrorRules = (fixtures: HarnessFixtures): HarnessFixtures => ({
+  ...fixtures,
+  exec: fixtures.exec?.filter((rule) => rule.error === undefined) ?? [],
+});
+
 describe('revision-twenty-one records (failed attempts before failureOrigin, #831)', () => {
   const runId = 'revision-twenty-one';
   async function install(): Promise<void> {
@@ -2982,7 +3004,8 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
       }
   }
   const exportedSteps = (fixtures: HarnessFixtures) => ({
-    exec: fixtures.exec?.map((rule) => rule.step),
+    exec: withoutErrorRules(fixtures).exec?.map((rule) => rule.step),
+    errors: fixtures.exec?.filter((rule) => rule.error !== undefined).map((rule) => rule.step),
     decisions: Object.keys(fixtures.decisions ?? {}),
   });
 
@@ -2998,13 +3021,14 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
         expect(attempt).not.toHaveProperty('failureOrigin');
   });
 
-  it('export exactly as on main, by message and stack heading, lookalikes included', async () => {
+  it('export exactly as on main, by message and stack heading, plus an error rule (#507)', async () => {
     await install();
     const exported = fixturesFromRun(await readRun({ stateDir, runId }));
-    expect(digest(exported)).toBe(revisionTwentyOneExportDigest);
+    expect(digest(withoutErrorRules(exported))).toBe(revisionTwentyOneExportDigest);
     expect(exportedSteps(exported)).toEqual({
       // `lookalike` is taken for an exit failure.
       exec: ['rejected', 'absorbed', 'no-json', 'malformed', 'mismatch', 'lookalike'],
+      errors: ['spawn'],
       // `sdk` is taken for a configuration failure like `refused`, and so left out.
       decisions: ['plain'],
     });
@@ -3012,15 +3036,7 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
 
   it('replay from that export takes the branches of the old run', async () => {
     await install();
-    const exported = fixturesFromRun(await readRun({ stateDir, runId }));
-    // Export describes no spawn failure (#507), so its rule is written by hand.
-    const fixtures: HarnessFixtures = {
-      ...exported,
-      exec: [
-        ...(exported.exec ?? []),
-        { step: 'spawn', error: 'spawn fixture-tool ENOENT', kind: 'process' },
-      ],
-    };
+    const fixtures = fixturesFromRun(await readRun({ stateDir, runId }));
     const harness = new FixtureHarness(fixtures);
     const replay = await runWorkflow(failingSteps, {
       ...options,
@@ -3053,7 +3069,7 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
     expect(saved.schemaRevision).toBe(SUPPORTED_SCHEMA_REVISION);
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect(saved.steps).toEqual(original.steps);
-    expect(digest(fixturesFromRun(saved))).toBe(revisionTwentyOneExportDigest);
+    expect(digest(withoutErrorRules(fixturesFromRun(saved)))).toBe(revisionTwentyOneExportDigest);
   });
 
   it('resume with the old attempts kept as saved, and export each step by its latest one', async () => {
@@ -3096,6 +3112,7 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
     // Replayed steps still export by their text; the lookalikes that ran again no longer mislead.
     expect(exportedSteps(fixturesFromRun(saved))).toEqual({
       exec: ['rejected', 'absorbed', 'no-json', 'malformed', 'mismatch'],
+      errors: ['spawn', 'lookalike'],
       decisions: ['plain', 'sdk'],
     });
   });
@@ -3126,6 +3143,7 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
     for (const id of reused) expect(attemptsOf(fork, id)).toEqual(attemptsOf(source, id));
     expect(exportedSteps(fixturesFromRun(fork))).toEqual({
       exec: ['rejected', 'absorbed', 'no-json', 'malformed', 'mismatch'],
+      errors: ['spawn', 'lookalike'],
       decisions: ['plain', 'sdk'],
     });
     // A fork of the fork copies the recorded origins of settled failures as well.
@@ -3257,6 +3275,271 @@ describe('revision-twenty-one records (failed attempts before failureOrigin, #83
     }
     expect(ran).toEqual([]);
     expect(await bytes(runId)).toEqual(before);
+  });
+});
+
+describe('revision-twenty-two records (failed commands before started and heads, #760)', () => {
+  const runId = 'revision-twenty-two';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/revision-twenty-two-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  const result = (fields: Partial<ExecResult>): ExecResult => ({
+    code: 0,
+    signal: null,
+    stdout: '',
+    stderr: '',
+    truncated: false,
+    durationMs: 0,
+    ...fields,
+  });
+  const long = `FIRST FAILURE\n${'at frame\n'.repeat(300)}SUMMARY`;
+  /** The answers of the generating run's `execRunner`, by the command's second argument. */
+  const results: Record<string, () => ExecResult | Error> = {
+    exit: () => result({ code: 4, stdout: 'out', stderr: long, durationMs: 12 }),
+    cut: () => result({ code: 3, stdout: 'kept', truncated: true }),
+    tail: () => result({ code: 1, stdout: long }),
+    spawn: () => {
+      const cause = Object.assign(new Error('Cannot start fixture-tool. Check the executable.'), {
+        code: 'ENOENT',
+        phase: 'spawn',
+      });
+      return new ExecError(cause.message, 'process', result({ code: null }), { cause });
+    },
+    timeout: () =>
+      new ExecError(
+        'fixture-tool exceeded its 300ms deadline.',
+        'timeout',
+        result({
+          code: null,
+          signal: 'SIGTERM',
+          stdout: long,
+          stderr: 'waiting',
+          durationMs: 327,
+        }),
+      ),
+    killed: () => result({ code: null, signal: 'SIGKILL', stderr: 'partial' }),
+    plain: () => new Error('pipe closed'),
+    unmatched: () => new ConfigurationError('No exec fixture matches.'),
+    log: () => result({ stdout: 'commit 1\ncommit 9', truncated: true }),
+  };
+  const ran: string[] = [];
+  const execRunner: ProcessRunner = {
+    run: ({ command }) => {
+      const name = Array.isArray(command) ? String(command[1]) : '';
+      ran.push(name);
+      const value = results[name]?.();
+      if (value === undefined) throw new Error(`unknown fixture command ${name}`);
+      return value instanceof Error ? Promise.reject(value) : Promise.resolve(value);
+    },
+  };
+  beforeEach(() => {
+    ran.length = 0;
+  });
+  // The generating run's definition: every identity is versioned or callback-free, so a test
+  // transformer cannot change it.
+  const failingCommands = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.record(z.string(), z.json()),
+    async run(ctx) {
+      await ctx.now('prepare');
+      const settled = async (call: Promise<{ ok: boolean; error?: unknown }>) =>
+        ((await call).error ?? null) as JsonValue;
+      const absorbed = (call: Promise<unknown>) =>
+        call.then(
+          () => 'ok',
+          (error: unknown) => (error instanceof Error ? error.message : String(error)),
+        );
+      const tool = (name: string) => ['fixture-tool', name] as const;
+      const back = { onError: 'return' } as const;
+      return {
+        exit: await settled(ctx.exec('exit', tool('exit'), back)),
+        cut: await settled(ctx.exec('cut', tool('cut'), back)),
+        tail: await settled(ctx.exec.json('tail', tool('tail'), { ...back, schema: z.null() })),
+        spawn: await settled(ctx.exec('spawn', tool('spawn'), back)),
+        timeout: await settled(ctx.exec('timeout', tool('timeout'), back)),
+        plain: await settled(ctx.exec('plain', tool('plain'), back)),
+        killed: await absorbed(ctx.exec('killed', tool('killed'))),
+        unmatched: await absorbed(ctx.exec('unmatched', tool('unmatched'))),
+        log: await absorbed(git(ctx, 'log', ['log'])),
+        inner: await ctx.step('inner', {
+          identity: 'version',
+          version: '1',
+          input: null,
+          schema: z.json(),
+          run: async ({ exec }) => {
+            const failed = await exec(tool('spawn'), back);
+            await exec(tool('unmatched')).catch(() => undefined);
+            return failed as unknown as JsonValue;
+          },
+        }),
+      };
+    },
+  });
+
+  /** What the body sees in other words than on main. */
+  const reworded = {
+    // The absorbed failure runs again, and its new message quotes stderr (#763).
+    killed: 'Command exited with SIGKILL. stderr: partial',
+    // The saved step replays its truncated output, so the helper still refuses it (#790).
+    log: expect.stringMatching(/^Incomplete Git output: log\. .* new step ID, or fork/u) as unknown,
+  };
+
+  it('read exactly as on main', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(22);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(revisionTwentyTwoReadDigest);
+  });
+
+  it('export exactly as on main, plus an error rule for each other command failure (#507)', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    const exported = fixturesFromRun(record);
+    expect(digest(withoutErrorRules(exported))).toBe(revisionTwentyTwoExportDigest);
+    const tail = long.slice(-1024);
+    const errors = exported.exec?.filter((rule) => rule.error !== undefined) ?? [];
+    expect(
+      Object.fromEntries(
+        errors.map(({ step, argvPrefix, error, kind, diagnostics }) => [
+          `${step} ${argvPrefix?.[1] ?? ''}`,
+          { error, kind, diagnostics },
+        ]),
+      ),
+    ).toEqual({
+      // A tail of the full 1024 characters may have been cut, and nothing says whether it started.
+      'tail tail': { error: 'Command exited with 1.', diagnostics: { code: 1, stdout: tail } },
+      'spawn spawn': { error: 'Cannot start fixture-tool. Check the executable.' },
+      'timeout timeout': {
+        error: 'fixture-tool exceeded its 300ms deadline.',
+        kind: 'timeout',
+        diagnostics: { signal: 'SIGTERM', stdout: tail, stderr: 'waiting' },
+      },
+      'plain plain': { error: 'pipe closed', kind: 'unknown' },
+      'killed killed': {
+        error: 'Command exited with SIGKILL.',
+        diagnostics: { signal: 'SIGKILL', stderr: 'partial' },
+      },
+      'inner spawn': { error: 'Cannot start fixture-tool. Check the executable.' },
+    });
+
+    // The replay settles each error as recorded: it does not invent `started`.
+    const harness = new FixtureHarness(exported);
+    const replay = await runWorkflow(failingCommands, {
+      ...options,
+      stateDir,
+      runId: 'replay',
+      input: null,
+      harness,
+      execRunner: new FixtureProcessRunner(exported, execRunner),
+    });
+    expect(ran).toEqual([]);
+    for (const id of ['tail', 'spawn', 'timeout', 'plain'])
+      expect(replay.steps[id]?.settledError, id).not.toHaveProperty('started');
+    expect(replay.steps['timeout']?.settledError).toMatchObject(
+      record.steps['timeout']?.settledError ?? {},
+    );
+    expect(fixturesFromRun(replay).exec?.filter((rule) => rule.error !== undefined)).toEqual(
+      errors,
+    );
+  });
+
+  it('resume with every settled command replayed as saved', async () => {
+    await install();
+    // The same run, had its body thrown after the last step.
+    await editSnapshot(runId, (raw) => {
+      raw['status'] = 'failed';
+      raw['error'] = 'fixture tail';
+    });
+    const original = await readRun({ stateDir, runId });
+    const resumed = await runWorkflow(failingCommands, {
+      ...options,
+      stateDir,
+      runId,
+      resume: true,
+      execRunner,
+    });
+    // Absorbed failures run again; settled and completed steps do not.
+    expect(ran).toEqual(['killed', 'unmatched']);
+    expect(resumed.output).toEqual({ ...(original.output as object), ...reworded });
+    const saved = await readRun({ stateDir, runId });
+    expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
+    for (const [id, step] of Object.entries(saved.steps))
+      if (!['killed', 'unmatched'].includes(id)) expect(step, id).toEqual(original.steps[id]);
+  });
+
+  it('fork with every settled command copied as saved', async () => {
+    await install();
+    const source = await readRun({ stateDir, runId });
+    const fork = await runWorkflow(failingCommands, {
+      ...options,
+      stateDir,
+      runId: 'fork',
+      input: null,
+      forkFrom: { runId, reuse: 'matching' },
+      execRunner,
+    });
+    expect(ran).toEqual(['killed', 'unmatched']);
+    expect(fork.output).toEqual({ ...(source.output as object), ...reworded });
+    for (const id of ['exit', 'cut', 'tail', 'spawn', 'timeout', 'plain']) {
+      expect(fork.steps[id]?.reusedFrom, id).toMatchObject({ runId });
+      expect(fork.steps[id]?.settledError, id).toEqual(source.steps[id]?.settledError);
+      expect(fork.steps[id]?.attemptHistory, id).toEqual(source.steps[id]?.attemptHistory);
+    }
+  });
+
+  it('validate a saved passEnv list and keep it through a read (#792)', async () => {
+    await install();
+    const source = await readRun({ stateDir, runId });
+    for (const id of Object.keys(source.steps))
+      expect(source.steps[id]?.exec ?? {}, id).not.toHaveProperty('passEnv');
+    await editSnapshot(runId, (raw) => {
+      const steps = raw['steps'] as Record<string, Record<string, Record<string, unknown>>>;
+      Object.assign(steps['exit']?.['exec'] ?? {}, { passEnv: ['PATH'] });
+    });
+    expect((await readRun({ stateDir, runId })).steps['exit']?.exec?.passEnv).toEqual(['PATH']);
+    await editSnapshot(runId, (raw) => {
+      const steps = raw['steps'] as Record<string, Record<string, Record<string, unknown>>>;
+      Object.assign(steps['exit']?.['exec'] ?? {}, { passEnv: ['QUIET_CHOIR_RUN_ID'] });
+    });
+    await expect(readRun({ stateDir, runId })).rejects.toThrow();
+  });
+
+  it('validate the fields a newer record adds, and keep them through a read', async () => {
+    await install();
+    const edit = (fields: object) =>
+      editSnapshot(runId, (raw) => {
+        raw['schemaRevision'] = SUPPORTED_SCHEMA_REVISION;
+        const step = (raw['steps'] as Record<string, Record<string, object>>)['spawn'];
+        if (step === undefined) throw new Error('fixture has no spawn step');
+        Object.assign(step['settledError'] ?? {}, fields);
+      });
+    const added = {
+      started: false,
+      truncated: false,
+      durationMs: 4,
+      stdoutHead: 'a',
+      stderrHead: 'b',
+    };
+    await edit(added);
+    expect((await readRun({ stateDir, runId })).steps['spawn']?.settledError).toMatchObject(added);
+    for (const bad of [
+      { started: 'no' },
+      { truncated: 1 },
+      { durationMs: -1 },
+      { stdoutHead: 'x'.repeat(1025) },
+    ]) {
+      await edit({ ...added, ...bad });
+      await expect(readRun({ stateDir, runId })).rejects.toThrow();
+    }
   });
 });
 

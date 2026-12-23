@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defineWorkflow,
   readRun,
@@ -505,6 +505,62 @@ describe('exec and file effect identity', () => {
       }
     },
   );
+});
+
+describe('exec passEnv identity (#792)', () => {
+  // Naming no variable leaves the identity byte-identical; names add one component, the digest of
+  // the sorted list. Their values never enter it.
+  it('adds a passEnv component only when names are passed, whatever their values', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'choir-pass-identity-')));
+    try {
+      const processRunner: ProcessRunner = {
+        run: () =>
+          Promise.resolve({
+            code: 0,
+            signal: null,
+            stdout: '',
+            stderr: '',
+            truncated: false,
+            durationMs: 1,
+          }),
+      };
+      const effects = workflow(async (ctx) => {
+        const minimal = { inheritEnv: false } as const;
+        await ctx.exec('plain', ['golden', 'arg'], minimal);
+        await ctx.exec('none', ['golden', 'arg'], { ...minimal, passEnv: [] });
+        await ctx.exec('names', ['golden', 'arg'], {
+          ...minimal,
+          passEnv: ['PATH', 'HOME', 'PATH'],
+        });
+        vi.stubEnv('PATH', '/elsewhere');
+        await ctx.exec('moved', ['golden', 'arg'], { ...minimal, passEnv: ['HOME', 'PATH'] });
+      });
+      await runWorkflow(effects, options({ cwd: dir, processRunner }));
+      const steps = await recorded();
+      const plain = {
+        cwd: digest(dir),
+        envSha256: 'ba4b4c01512909e214270a4f23ef856ea7857d763cbab32fe7381b0dc204523d',
+        inheritEnv: 'fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa',
+        inputSha256: 'b4b16dad390bac4c7ce42014c594fa668910b49ec1b7771a17891c187d71e0ab',
+        kind: '37c9a5bba64484ff1971b80862a96916501e4624e59e717e16e7686f6f41be73',
+        okExitCodes: 'd0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97',
+        command: '2b653fe7df7f2e8cff409dea7f2a72520752b094d249ba67f458e328eba208fa',
+        schema: 'ff62d310ae73387abafa02c2437810c9303d006a5af94c037f5f9c0754828d1a',
+        structured: 'fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa',
+      };
+      pinned('ctx.exec inheritEnv: false', steps['plain']?.identity, plain);
+      pinned('ctx.exec passEnv: []', steps['none']?.identity, plain);
+      const passed = {
+        ...plain,
+        passEnv: 'c722e93949e144d3d3f717c276ade642b857575c8358fbcd964a050f8848e159',
+      };
+      pinned('ctx.exec passEnv', steps['names']?.identity, passed);
+      pinned('ctx.exec passEnv, another value', steps['moved']?.identity, passed);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('exec scrubEnv identity (#337)', () => {

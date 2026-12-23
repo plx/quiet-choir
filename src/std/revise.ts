@@ -437,7 +437,7 @@ export interface FixUntilGreenOptions {
    */
   readonly worktree?: WorktreeHandle | undefined;
   /** Options for every check command, such as `cwd`, `env`, `timeoutMs` or `okExitCodes`. */
-  readonly exec?: Omit<ExecOptions, 'onError' | 'worktree'> | undefined;
+  readonly exec?: Omit<ExecOptions, 'onError' | 'overflow' | 'worktree'> | undefined;
   /** Replacement prompts. */
   readonly prompts?:
     | {
@@ -579,7 +579,7 @@ export async function fixUntilGreen(
   if (task?.trim() === '')
     throw new TypeError('fixUntilGreen needs a nonblank task when one is given.');
   const promptFor = options.prompts?.fix ?? fixPrompt;
-  const execOptions: Omit<ExecOptions, 'onError'> =
+  const execOptions: Omit<ExecOptions, 'onError' | 'overflow'> =
     worktree === undefined ? { ...options.exec } : { ...options.exec, worktree };
   const placement = worktree === undefined ? {} : { worktree };
   return ctx.scope(options.id, async () => {

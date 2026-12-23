@@ -6,9 +6,10 @@ installed `gh` CLI. The CLI supplies `NodeProcessRunner`; embedded callers suppl
 implement `ProcessRunner.run` with in-memory results. `RunOptions.execRunner`, when set, serves
 every command instead: `ctx.exec` effects (including `guardFile`'s helpers), a callback's or
 observer's `context.exec`, and each command-poll check. Worktree Git always keeps `processRunner`.
-Custom adapters must enforce limits and register children before sending stdin. They are responsible
-for the correctness of their saved outputs; use separate run IDs/state for mocked and real
-executions. Commands do not consume an agent concurrency slot.
+Custom adapters must enforce limits and register children before sending stdin. For a process that
+never started they throw an error with `phase: 'spawn'`, or an `ExecError` with such a `cause`. They
+are responsible for the correctness of their saved outputs; use separate run IDs/state for mocked
+and real executions. Commands do not consume an agent concurrency slot.
 
 An argv tuple runs directly. `{ shell: '...' }` explicitly selects `sh -c` (`cmd.exe` on Windows),
 and inspect prints `[SHELL]`. Both forms run with the operator's privileges. Agent tool grants do
@@ -17,43 +18,78 @@ argv protects argument boundaries, not the meaning of the selected program. Do n
 arguments or shell source: command descriptions are recorded and visible in inspection.
 
 `ExecResult` contains `code`, `signal`, `stdout`, `stderr`, `truncated`, and `durationMs`. By
-default, only exit 0 succeeds. Non-ok exits throw `ExecError`; attempt history preserves the exit
-code, signal, classification, and the last 1024 characters of each output stream. `ctx.exec.json`
-parses stdout with its required Zod schema and checkpoints that value instead of raw output.
-Truncated output fails with kind `output-limit`. Stdout that is not JSON after an accepted nonzero
-exit (in `okExitCodes`, or `'any'`) fails with kind `process`, because the command failed without a
-body; any other invalid JSON or schema mismatch fails with kind `schema`.
+default, only exit 0 succeeds. Non-ok exits throw an `ExecError` whose message ends with what the
+command printed on stderr, as in `Command exited with 128. stderr: fatal: Needed a single revision`:
+white space is collapsed, and more than 1024 characters keep their first and last 512. That text is
+saved with the step and shown in run errors, events and notifications, so a command must not print
+secrets on stderr. Attempt history preserves the exit code, signal, classification, and at most 1024
+characters of the start and of the end of each output stream, which `inspect` prints for stderr.
+`ctx.exec.json` parses stdout with its required Zod schema and checkpoints that value instead of raw
+output. Output past `maxOutputBytes` fails with kind `output-limit`. Stdout that is not JSON after
+an accepted nonzero exit (in `okExitCodes`, or `'any'`) fails with kind `process`, because the
+command failed without a body; any other invalid JSON or schema mismatch fails with kind `schema`.
 
 A `try/catch` around a command is not a durable decision: resume runs the command again and can take
 the other branch. To branch on a failure, pass `onError: 'return'`, as every effect that can fail
 allows. `ctx.exec` then returns `Settled<ExecResult, ExecStepError>` and `ctx.exec.json` returns
 `Settled<T, ExecStepError>`. The final failure, after retries, is saved as `settled-failed` and
-replays on resume without running the command. `ExecStepError` adds the exit `code`, `signal`, and
-the last 1024 characters of stdout and stderr (`stdoutTail`, `stderrTail`) to `message`, `kind`, and
-`attempts`. A timeout settles with kind `timeout` and whatever partial output the runner reported.
-For `ctx.exec.json`, `parsed` holds stdout as JSON when the output was complete, valid JSON, and at
-most 16384 UTF-8 bytes; it is not checked against the success schema, so a failing tool's JSON
-report stays usable. The process fields are absent when the runner's error carried no process
-result. Cancellation and a missing process adapter still reject and leave the step unfinished.
+replays on resume without running the command. `ExecStepError` adds these process fields to
+`message`, `kind`, and `attempts`:
+
+- `code` and `signal`, how the process ended.
+- `stdoutTail` and `stderrTail`, the last 1024 characters of each stream.
+- `stdoutHead` and `stderrHead`, the start of a stream that its tail misses, at most 1024
+  characters. A stream that fits in its tail has no head, and the two never overlap. Text between
+  them is lost when the stream was longer than 2048 characters. A tool that prints its error first
+  and a stack trace after it keeps both.
+- `truncated`, whether the capture was incomplete, so that the heads and tails may miss output.
+- `durationMs`, how long the final attempt's process ran, not how long the step took. It differs
+  between executions, so give a prompt or a later step's `input` only the fields it needs.
+- `started`, false when the command never ran: a missing executable or working directory, a
+  permission error, or an argv or environment the system refuses. It is true when the process ran
+  and then exited, was signalled, timed out or printed too much. Test `started === false` to report
+  a misconfigured command as not run instead of red. A shell starts even when it cannot find the
+  program it names, and exits 127. The field is absent when the failure does not say, as in a record
+  from before schema revision 23.
+
+With a `worktree`, the runtime runs Git and the `setup` hook before the command, and Git again after
+it to record the snapshot. When one of those fails, the step fails too, but these fields still
+describe the command: `started` is false before it and true after it, `message` says what failed,
+and the other fields are empty, because Git's exit code and output are not the command's.
+
+A timeout settles with kind `timeout` and whatever partial output the runner reported. For
+`ctx.exec.json`, `parsed` holds stdout as JSON when the output was complete, valid JSON, and at most
+16384 UTF-8 bytes; it is not checked against the success schema, so a failing tool's JSON report
+stays usable. The process fields are absent when the runner's error carried no process result.
+Cancellation and a missing process adapter still reject and leave the step unfinished.
 `okExitCodes: 'any'` is the older alternative: it records ordinary nonzero exits as completed
 results, but signals and timeouts still fail and `ctx.exec.json` keeps only the parsed value, not
 the exit code.
 
 Commands default to a five-minute deadline and 1 MiB **per stream**. Plain commands continue after
 output overflow, retaining the first and last half of each stream's byte cap. No separator is
-inserted; inspect `truncated`. JSON commands terminate on overflow. POSIX adapters own the process
-group, reap same-group descendants after exit, and bound inherited-pipe draining. A child that
-escapes into a separate session/group is outside that ownership, as with native agents. Windows
+inserted; inspect `truncated`. The step completes with that result, so a resume replays it even
+under a larger `maxOutputBytes`. When partial output would mislead, as in a listing, pass
+`overflow: 'fail'`: the command is stopped and the attempt fails with kind `output-limit`, so the
+step stays unfinished and a resume with a larger `maxOutputBytes` runs it again. The `std.exec` Git
+helpers do this. With `onError: 'return'` that failure settles and replays like any other, so a
+larger cap then needs a new step ID, or a fork that invalidates the step. JSON commands always fail
+on overflow and refuse `overflow: 'truncate'`. A capture is also incomplete when a process that left
+the command's group kept its pipes open; a larger cap does not help there. POSIX adapters own the
+process group, reap same-group descendants after exit, and bound inherited-pipe draining. A child
+that escapes into a separate session/group is outside that ownership, as with native agents. Windows
 process-tree semantics are weaker; filesystem durability uses the existing local POSIX contract.
 
 Identity covers the command, canonical cwd, hash of the explicit environment overlay, stdin digest,
-`inheritEnv`, `scrubEnv` when it is enabled, accepted exit codes, output schema/mode, and `onError`
-when it is `'return'` (omitting it and passing `'throw'` are the same identity). `timeoutMs`,
-`maxOutputBytes`, and `retry` are policy, so raising them does not invalidate completed work. Sticky
-run policy accepts `kind: 'exec'`, timeout/output caps, and retry. Unfinished effects retain the
-existing explicit redefinition/history behavior; completed identity changes require a new run or an
-appropriate fork. Repeated observations need fresh IDs or a read-only `ctx.poll`: a command poll
-runs one command per check, and an observer can run its commands through `context.exec`.
+`inheritEnv`, `scrubEnv` when it is enabled, the names in `passEnv`, accepted exit codes, output
+schema/mode, and `onError` when it is `'return'` (omitting it and passing `'throw'` are the same
+identity). `timeoutMs`, `maxOutputBytes`, `overflow`, and `retry` are policy, so changing them does
+not invalidate completed work; a result that completed truncated still replays truncated under
+`overflow: 'fail'`. Sticky run policy accepts `kind: 'exec'`, timeout/output caps, and retry.
+Unfinished effects retain the existing explicit redefinition/history behavior; completed identity
+changes require a new run or an appropriate fork. Repeated observations need fresh IDs or a
+read-only `ctx.poll`: a command poll runs one command per check, and an observer can run its
+commands through `context.exec`.
 
 `meta` attaches JSON labels to the step record, like `StepDefinition.meta`. It is neither identity
 nor policy, so relabelling never refuses a resume. `inspect` shows a step with a string
@@ -61,17 +97,31 @@ nor policy, so relabelling never refuses a resume. `inspect` shows a step with a
 [`quiet-choir/github`](github.md) record `{ integration, op }`. A non-JSON value is rejected before
 the command runs.
 
-The default environment inherits the parent plus `env`. `inheritEnv: false` supplies only that
-overlay and engine metadata (the selected executable or shell may itself add variables). Rotating
-authentication belongs in the parent environment. Explicit overlay values and stdin are hashed, not
-checkpointed; output can still contain anything the command prints. The `QUIET_CHOIR_` prefix is
-reserved. Children receive `QUIET_CHOIR_IDEMPOTENCY_KEY` (`runId/stepId`), `QUIET_CHOIR_RUN_ID`,
-`QUIET_CHOIR_STEP_ID`, and `QUIET_CHOIR_ATTEMPT`. Scripts must implement their own reconciliation;
-the runtime cannot make external writes exactly once. For GitHub,
-[`quiet-choir/github`'s writes](github.md#writes) package it: each comment, thread reply, issue
-create, close or reopen, alert dismissal, pull request create or edit, merge and failed-run rerun is
-one `ctx.step` that finds its own earlier write by a marker or by the state it left, or acts only
-when a preceding read says it still needs to; the merge is also pinned to a head SHA by GitHub.
+The default environment inherits the parent plus `env`. `inheritEnv: false` supplies only the
+variables that `passEnv` names, that overlay and engine metadata (the selected executable or shell
+may itself add variables). Rotating authentication belongs in the parent environment. Explicit
+overlay values and stdin are hashed, not checkpointed; output can still contain anything the command
+prints. The `QUIET_CHOIR_` prefix is reserved. Children receive `QUIET_CHOIR_IDEMPOTENCY_KEY`
+(`runId/stepId`), `QUIET_CHOIR_RUN_ID`, `QUIET_CHOIR_STEP_ID`, and `QUIET_CHOIR_ATTEMPT`. Scripts
+must implement their own reconciliation; the runtime cannot make external writes exactly once. For
+GitHub, [`quiet-choir/github`'s writes](github.md#writes) package it: each comment, thread reply,
+issue create, close or reopen, alert dismissal, pull request create or edit, merge and failed-run
+rerun is one `ctx.step` that finds its own earlier write by a marker or by the state it left, or
+acts only when a preceding read says it still needs to; the merge is also pinned to a head SHA by
+GitHub.
+
+A command that should see only a few host variables names them in `passEnv`, with
+`inheritEnv: false`: `{ inheritEnv: false, passEnv: ['PATH', 'HOME', 'LANG'] }`. Each is read from
+the parent environment when the command starts, and one that the host lacks is skipped. `env`
+applies on top, then the `QUIET_CHOIR_` variables. Do not copy host values into `env` for this: they
+are hashed into identity, so a resume from a shell with another `PATH` is refused, and an exported
+fixture rule does not match on another machine. With `passEnv` only the names are recorded and part
+of identity, sorted and without duplicates, so a changed value reuses the completed step and a
+changed list refuses it. An omitted and an empty list are the same identity. A name that is not an
+identifier, a `QUIET_CHOIR_` name, and any name without `inheritEnv: false` are rejected before the
+command runs. A custom `ProcessRunner` receives the names as `ProcessRunRequest.passEnv` (present
+only when there are any) and must read them from its own environment; one that ignores them starts
+the command without its `PATH`.
 
 A command that launches `claude`, `codex` or a wrapper around them can opt in to the host
 agent-session scrub that agent children always get, with `scrubEnv`. `true` removes the names
@@ -100,7 +150,8 @@ through its own context instead: `context.exec(argv, options)` and
 `context.exec.json(argv, { schema })` take the same command and options as `ctx.exec`, without an
 ID, `worktree`, `retry` or `meta`. They go through the same runner as `ctx.exec`
 (`RunOptions.execRunner`, or `processRunner`), with the same five-minute and 1 MiB defaults,
-environment overlay, opt-in `scrubEnv`, reserved `QUIET_CHOIR_` prefix, exit-code and JSON rules.
+environment overlay, opt-in `scrubEnv`, `passEnv`, reserved `QUIET_CHOIR_` prefix, exit-code and
+JSON rules.
 
 These commands are **not durable effects**. They are never replayed or reused, and they run again
 whenever the parent reruns: on a retry, on a resume of an unfinished step, and on every poll check.
@@ -124,12 +175,12 @@ stdout and stderr), at most 256 commands and 1 MiB of output per attempt.
 > and [rehearsal](rehearsal.md).
 
 A failure throws an `ExecError` into the parent attempt; left uncaught, it fails the step and the
-attempt history keeps its exit code and 1024-character output tails. `onError: 'return'` resolves to
-`{ ok: false, error }` with the same `ExecStepError` fields as a settled `ctx.exec`, but the failure
-is not a reusable result: a rerun of the parent runs the command again. Cancellation and a missing
-process adapter still reject. Sticky run policy rules (`RunOptions.policy`) do not apply to these
-commands; set `timeoutMs` and `maxOutputBytes` in the call. Nothing about them enters identity: a
-step is still identified by its callback source, and a wait by its observer.
+attempt history keeps its exit code and bounded output heads and tails. `onError: 'return'` resolves
+to `{ ok: false, error }` with the same `ExecStepError` fields as a settled `ctx.exec`, but the
+failure is not a reusable result: a rerun of the parent runs the command again. Cancellation and a
+missing process adapter still reject. Sticky run policy rules (`RunOptions.policy`) do not apply to
+these commands; set `timeoutMs` and `maxOutputBytes` in the call. Nothing about them enters
+identity: a step is still identified by its callback source, and a wait by its observer.
 
 When a poll's check is one command, use the [command form of `ctx.poll`](waits.md#command-polls)
 (`{ command, output, done }`) instead of an observer. Each check runs the command through this same
@@ -199,14 +250,14 @@ from reality. `--harness fixture` answers agents from `calls` and commands from 
 spawning; unmatched commands run for real there, and worktree Git always does. A file with
 `"commands": "fixture"` fails an unmatched command at its step in both modes. `workflow fixtures`
 exports completed command results as exec rules keyed by argv and environment/stdin digests, and
-settled or absorbed command failures as rules with their exit `code` and recorded output tails when
-a command result reproduces them (an exit code outside `okExitCodes`, an `exec.json` accepted
-nonzero exit without JSON, or an `exec.json` schema failure). A spawn failure, timeout, signal or
-output-limit failure gets no exported rule yet; the export still sets `"commands": "fixture"`, so a
-replay of that run fails at that step. An `exec` rule with `error` (and optionally `kind`) can
-describe such a failure by hand: the command rejects with an `ExecError` of kind `process` by
-default, with no exit code or output. File effects, local callbacks, and top-level workflow code
-still run for real unless selected by `--stub-steps`.
+settled or absorbed command failures as rules with their exit `code` and recorded output when a
+command result reproduces them (an exit code outside `okExitCodes`, an `exec.json` accepted nonzero
+exit without JSON, or an `exec.json` schema failure). Any other failure, such as a command that
+could not start, a timeout, a signal or an output-limit failure, becomes an `exec` rule with
+`error`: the command rejects with an `ExecError` of that message, of `kind` (default `process`),
+with the exit code, signal, output and `started` in `diagnostics`. Such a rule can be written by
+hand too. File effects, local callbacks, and top-level workflow code still run for real unless
+selected by `--stub-steps`.
 
 Commands a callback or observer runs through `context.exec` are rehearsed the same way: synthesized
 or answered by an `exec` rule, and listed in `commands` with `parentStepId` set to the step or wait

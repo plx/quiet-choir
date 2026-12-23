@@ -386,6 +386,17 @@ describe('headless CLI adapter', () => {
     const error: unknown = await launch.catch((caught: unknown) => caught);
     expect(error).toMatchObject({ code: 'EACCES', phase: 'spawn' });
     expect(errorKind(error)).toBe('process');
+    // Node throws ENOTDIR from spawn() instead of emitting it.
+    const path = join(binary, 'codex');
+    const thrown: unknown = await new CliHarness({ codexBinary: path })
+      .invoke(request('codex'), testInvocation(signal))
+      .catch((caught: unknown) => caught);
+    expect(thrown).toMatchObject({
+      message: `Cannot start ${path}: spawn ENOTDIR`,
+      code: 'ENOTDIR',
+      phase: 'spawn',
+    });
+    expect(errorKind(thrown)).toBe('process');
   });
 
   it.each([

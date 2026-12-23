@@ -54,6 +54,8 @@ export interface InnerCommandError {
   readonly kind: ErrorKind;
   /** The runner's error message, at most 4096 characters. */
   readonly message: string;
+  /** Whether the process started; absent when the runner's error does not say. */
+  readonly started?: boolean;
 }
 
 /**
@@ -104,7 +106,7 @@ export class InnerCommandRecorder {
     live: boolean,
   ): {
     readonly resolved: (result: ExecResult) => void;
-    readonly rejected: (kind: ErrorKind, message: string) => void;
+    readonly rejected: (kind: ErrorKind, message: string, started?: boolean) => void;
   } {
     const index = this.#total++;
     if (index >= this.#cut) return { resolved: () => undefined, rejected: () => undefined };
@@ -135,9 +137,15 @@ export class InnerCommandRecorder {
           Buffer.byteLength(result.stdout, 'utf8') + Buffer.byteLength(result.stderr, 'utf8');
         this.#trim();
       },
-      rejected: (kind, message) => {
+      rejected: (kind, message, started) => {
         if (index >= this.#cut) return;
-        slot.outcome = { error: { kind, message: message.slice(0, MAX_INNER_COMMAND_MESSAGE) } };
+        slot.outcome = {
+          error: {
+            kind,
+            message: message.slice(0, MAX_INNER_COMMAND_MESSAGE),
+            ...(started === undefined ? {} : { started }),
+          },
+        };
       },
     };
   }

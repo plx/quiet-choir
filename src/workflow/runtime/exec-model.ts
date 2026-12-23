@@ -26,8 +26,24 @@ export interface ExecOptions {
   readonly cwd?: string;
   /** Fingerprinted overlay; keep rotating credentials in the inherited environment. */
   readonly env?: Readonly<Record<string, string>>;
-  /** Inherit the parent environment by default; false keeps only the overlay and run metadata. */
+  /**
+   * Inherit the parent environment by default; false keeps only the `passEnv` variables, the
+   * overlay and run metadata.
+   */
   readonly inheritEnv?: boolean;
+  /**
+   * Names of host variables to pass with `inheritEnv: false`, such as `['PATH', 'HOME']`. Each is
+   * read from the parent environment at launch, and one that the host lacks is skipped. The `env`
+   * overlay and then the `QUIET_CHOIR_*` run metadata apply on top.
+   *
+   * Use it instead of copying host values into `env`, whose values are hashed into identity. Only
+   * the names are recorded and part of the command's identity, sorted and without duplicates, and
+   * only when there are any. A resume therefore reuses a completed command on a host with another
+   * `PATH`, and an exported fixture rule still matches there, while a changed list under the same
+   * ID refuses the resume. Names that are not identifiers, `QUIET_CHOIR_*` names, and any name with
+   * the inherited environment, which already has them all, are rejected before the command runs.
+   */
+  readonly passEnv?: readonly string[];
   /**
    * Opt in to removing host agent-session variables from the inherited environment, with the same
    * patterns `childEnvironment` applies to agent children (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`,
@@ -50,8 +66,22 @@ export interface ExecOptions {
   readonly okExitCodes?: readonly number[] | 'any';
   /** Deadline in milliseconds, default 300000. Policy, not replay identity. */
   readonly timeoutMs?: number;
-  /** Per-stream retained bytes, default 1048576. Plain exec keeps head/tail; json rejects overflow. */
+  /** Per-stream retained bytes, default 1048576; `overflow` decides what happens past them. */
   readonly maxOutputBytes?: number;
+  /**
+   * What happens to output past `maxOutputBytes`. `truncate`, the default of plain exec, keeps the
+   * first and last half and completes with `truncated: true`. `fail` stops the command and fails
+   * the attempt with kind `output-limit`, as `exec.json` always does; it refuses `truncate`.
+   *
+   * Use `fail` when partial output would mislead: the step stays unfinished, so a resume with a
+   * larger `maxOutputBytes` runs the command again, while a truncated result completes the step and
+   * replays as it is. With `onError: 'return'` the failure settles and replays too, so a larger cap
+   * then needs a new step ID, or a fork that invalidates the step.
+   *
+   * Policy, not replay identity, like the cap: changing it never refuses a resume, and a result
+   * that completed truncated still replays truncated under `fail`.
+   */
+  readonly overflow?: 'truncate' | 'fail';
   /** Explicit retries for commands safe to repeat. */
   readonly retry?: RetryPolicy;
   /**
@@ -71,16 +101,42 @@ export interface ExecOptions {
  * Saved failure of a settled command. The process fields come from the command's
  * {@link ExecDiagnostics} and are absent when the failure carried none (for example a custom
  * `ProcessRunner`'s plain error, or a record saved before these fields existed).
+ *
+ * With a `worktree`, the runtime's Git and `setup` run before the command, and Git again after it.
+ * When one of those fails, `started` is false before the command and true after it, `message` has
+ * the reason, and the other process fields are empty: Git's exit code and output are not the
+ * command's.
  */
 export interface ExecStepError extends StepError {
   /** Observed exit code, or null when the process did not exit normally. */
   readonly code?: number | null;
   /** Termination signal, or null on ordinary exit. */
   readonly signal?: string | null;
+  /**
+   * Start of the captured stdout, at most 1024 characters, present only when `stdoutTail` misses
+   * it. The two never overlap; text between them is missing when the capture was longer.
+   */
+  readonly stdoutHead?: string;
   /** Last 1024 characters of stdout. */
   readonly stdoutTail?: string;
+  /** Start of the captured stderr that `stderrTail` misses, like `stdoutHead`. */
+  readonly stderrHead?: string;
   /** Last 1024 characters of stderr. */
   readonly stderrTail?: string;
+  /** Whether output capture was incomplete, so the heads and tails may miss output. */
+  readonly truncated?: boolean;
+  /**
+   * How long the final attempt's process ran, with its cleanup: not the step's duration. Zero when
+   * it was not measured, as for a command an exec fixture answered.
+   */
+  readonly durationMs?: number;
+  /**
+   * False when the process never started: a missing executable or working directory, a permission
+   * error, or an argv the system refuses. True when it ran and then exited, was signalled, timed
+   * out or printed too much. Absent when the failure does not say, as for a record saved before
+   * this field, an exec fixture's error rule without it, or a custom runner's plain error.
+   */
+  readonly started?: boolean;
   /**
    * `exec.json` only: stdout parsed as JSON, when the output was complete, at most 16384 UTF-8
    * bytes and valid JSON. Not validated against the success schema.
@@ -208,13 +264,23 @@ export interface ProcessRunRequest {
    * `NodeProcessRunner` uses `childEnvironment` for this.
    */
   readonly scrubEnv?: readonly string[];
+  /**
+   * Present only when {@link ExecOptions.passEnv} names variables (with `inheritEnv` false): their
+   * names, sorted. A custom runner must honor it like `inheritEnv`: start from these host
+   * variables, skipping those the host lacks, then apply `env` and the run metadata. One that
+   * ignores it would start the command without them, such as without `PATH`. Never record values.
+   */
+  readonly passEnv?: readonly string[];
   /** Text to send after process registration. */
   readonly input: string;
   /** Enforced wall-clock deadline. */
   readonly timeoutMs: number;
   /** Per-stream byte cap. */
   readonly maxOutputBytes: number;
-  /** Plain output truncates; structured output rejects overflow. */
+  /**
+   * `truncate` retains the head and tail of overflowing output; `error` stops the command and
+   * fails with kind `output-limit`, for structured output and `overflow: 'fail'`.
+   */
   readonly capture: 'truncate' | 'error';
   /** Output schema for deterministic/rehearsal adapters; null for plain exec. */
   readonly schema: JsonValue | null;
@@ -228,7 +294,11 @@ export interface ProcessRunRequest {
 
 /** Replaceable process integration, independent of agent admission and permissions. */
 export interface ProcessRunner {
-  /** Enforce limits, register children before stdin, reap groups, and preserve failures as ExecError. */
+  /**
+   * Enforce limits, register children before stdin, reap groups, and preserve failures as ExecError.
+   * For a process that never started, throw an error with `phase: 'spawn'`, or an ExecError with
+   * such a `cause`, so that a settled failure reports `started: false`.
+   */
   run(request: ProcessRunRequest, invocation: HarnessInvocation): Promise<ExecResult>;
 }
 
@@ -247,6 +317,11 @@ export interface ExecSummary {
    * and deduplicated (empty for `scrubEnv: true`). Host values and removed names are not stored.
    */
   readonly scrubEnv?: readonly string[];
+  /**
+   * Present only when host variables are passed by name: the names, sorted and deduplicated. Their
+   * values are not stored, and `envSha256` does not cover them.
+   */
+  readonly passEnv?: readonly string[];
   /** SHA-256 of stdin; input is not stored. */
   readonly inputSha256: string;
   /** Exit-code branch contract. */
@@ -261,12 +336,24 @@ export interface ExecDiagnostics {
   readonly code: number | null;
   /** Observed signal, if available. */
   readonly signal: string | null;
+  /**
+   * Start of the captured stdout, at most 1024 characters, present only when `stdoutTail` misses
+   * it. The two never overlap; text between them is missing when the capture was longer.
+   */
+  readonly stdoutHead?: string;
   /** Last 1024 characters of stdout. */
   readonly stdoutTail: string;
+  /** Start of the captured stderr that `stderrTail` misses, like `stdoutHead`. */
+  readonly stderrHead?: string;
   /** Last 1024 characters of stderr. */
   readonly stderrTail: string;
   /** Whether output capture was incomplete. */
   readonly truncated: boolean;
-  /** Process wall time, if available. */
+  /** Process wall time, or zero when it was not measured. */
   readonly durationMs: number;
+  /**
+   * Whether the process started: false for a launch failure, true when it exited, was signalled,
+   * timed out or printed too much, and absent when unknown.
+   */
+  readonly started?: boolean;
 }

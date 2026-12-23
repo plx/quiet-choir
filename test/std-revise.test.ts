@@ -690,6 +690,8 @@ describe('fixUntilGreen', () => {
   });
 
   it('runs the check with the exec options and the fixers with the call defaults', async () => {
+    // `check` always keeps partial output, so the option would do nothing here (#790).
+    expectTypeOf<NonNullable<revise.FixUntilGreenOptions['exec']>>().not.toHaveProperty('overflow');
     const pkg = join(root, 'pkg');
     await mkdir(pkg);
     await writeFile(join(pkg, 'check.mjs'), CHECK_SCRIPT);

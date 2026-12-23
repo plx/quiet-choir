@@ -12,7 +12,9 @@
  *
  * Each command helper records one `ctx.exec` step under the `id` it is given, so a resume replays
  * the saved result instead of running the command again. The Git helpers take the same options as
- * `ctx.exec` (without `onError`), such as `worktree` or `cwd`, and throw on truncated output.
+ * `ctx.exec` (without `onError` and `overflow`), such as `worktree` or `cwd`, and never return
+ * partial output: a read past `maxOutputBytes` fails its step, and a resume with a larger cap reads
+ * again.
  *
  * Every helper that takes a revision range ({@link diff}, {@link diffStat}, {@link changedFiles},
  * {@link commits} and {@link log}) follows one rule: a range that is empty, starts with `-` or
@@ -72,26 +74,37 @@ export function json(value: unknown): string {
 
 /**
  * Run `git` with `args` as the durable command `id` and return its complete stdout. A silently
- * truncated listing cannot prove coverage, so output past `maxOutputBytes` throws instead of
- * returning the retained head and tail.
+ * truncated listing cannot prove coverage, so output past `maxOutputBytes` (default 1 MiB) stops
+ * Git and fails the step with kind `output-limit` instead of returning the retained head and tail.
+ * The step stays unfinished: resume with a larger `maxOutputBytes`, in the call or as run policy
+ * for `exec` steps, to read again.
  *
  * @param ctx - The workflow context.
  * @param id - The command's step ID, scoped like any `ctx.exec` call.
  * @param args - The Git arguments, without `git`.
- * @param options - `ctx.exec` options; failures always throw, so `onError` is not accepted and a forwarded value is overridden.
+ * @param options - `ctx.exec` options; failures and overflow always throw, so `onError` and
+ * `overflow` are not accepted and forwarded values are overridden.
  * @returns The command's stdout.
- * @throws Error - `Incomplete Git output: <id>` when stdout or stderr was truncated, and the
- * `ExecError` of a failed command.
+ * @throws ExecError - When the command fails, with a message that ends with what Git printed on
+ * stderr, or when its output passes the cap.
+ * @throws Error - `Incomplete Git output: <id>` for a step that an earlier version, or a plain
+ * `ctx.exec` under the same ID, completed with truncated output. A resume replays that output, so
+ * use a new step ID, or fork the run and invalidate the step.
  */
 export async function git(
   ctx: WorkflowContext,
   id: string,
   args: readonly [string, ...string[]],
-  options?: Omit<ExecOptions, 'onError'>,
+  options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<string> {
-  // A caller can still widen `options` to `ExecOptions`, so force the throwing overload at runtime.
-  const result = await ctx.exec(id, ['git', ...args], { ...options, onError: 'throw' });
-  if (result.truncated) throw new Error(`Incomplete Git output: ${id}`);
+  // A caller can still widen `options` to `ExecOptions`, so force both fields at runtime.
+  const forced = { ...options, onError: 'throw', overflow: 'fail' } as const;
+  const result = await ctx.exec(id, ['git', ...args], forced);
+  // A command that overflows now fails, so only a step saved truncated before gets here.
+  if (result.truncated)
+    throw new Error(
+      `Incomplete Git output: ${id}. The step is saved with truncated output, which a resume replays. Use a new step ID, or fork the run and invalidate the step.`,
+    );
   return result.stdout;
 }
 
@@ -135,7 +148,8 @@ function joinStreams(stdout: string, stderr: string): string {
  * @param ctx - The workflow context.
  * @param id - The command's step ID, scoped like any `ctx.exec` call.
  * @param command - The argv to run, or an explicit `{ shell }` program.
- * @param options - `ctx.exec` options; `onError` is not accepted, and a forwarded value is ignored.
+ * @param options - `ctx.exec` options; `onError` and `overflow` are not accepted, and forwarded
+ * values are ignored.
  * @returns Whether the command passed, its exit code, and the end of its output.
  * @throws ExecError - When the command cannot start, times out or is ended by a signal.
  */
@@ -143,12 +157,13 @@ export async function check(
   ctx: WorkflowContext,
   id: string,
   command: Command,
-  options?: Omit<ExecOptions, 'onError'>,
+  options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<CheckOutcome> {
   const { okExitCodes = [0], ...rest }: ExecOptions = options ?? {};
   // Every exit is data; `'any'` still rejects a signal, a timeout or a command that cannot start.
-  // A caller can still widen `options` to `ExecOptions`, so force the throwing overload at runtime.
-  const result = await ctx.exec(id, command, { ...rest, okExitCodes: 'any', onError: 'throw' });
+  // A caller can still widen `options` to `ExecOptions`, so force both fields at runtime.
+  const forced = { okExitCodes: 'any', onError: 'throw', overflow: 'truncate' } as const;
+  const result = await ctx.exec(id, command, { ...rest, ...forced });
   const { code, stdout, stderr, truncated } = result;
   if (code === null) throw new Error(`Command ${id} reported no exit code.`);
   const combined = joinStreams(stdout, stderr);
@@ -194,7 +209,7 @@ function checkSha(id: string, value: string): string {
 export async function head(
   ctx: WorkflowContext,
   id: string,
-  options?: Omit<ExecOptions, 'onError'>,
+  options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<string> {
   return checkSha(id, (await git(ctx, id, ['rev-parse', 'HEAD'], options)).trim());
 }
@@ -217,7 +232,7 @@ export async function head(
 export async function status(
   ctx: WorkflowContext,
   id: string,
-  options?: Omit<ExecOptions, 'onError'>,
+  options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<string[]> {
   const output = await git(
     ctx,
@@ -245,7 +260,7 @@ export async function status(
 export async function assertClean(
   ctx: WorkflowContext,
   id: string,
-  options?: Omit<ExecOptions, 'onError'>,
+  options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<void> {
   const lines = await status(ctx, id, options);
   if (lines.length === 0) return;
@@ -262,8 +277,8 @@ export async function assertClean(
  * command `id`, with paths relative to the repository root. Without `range` it is the unstaged
  * changes (the working tree against the index); pass `HEAD` for every uncommitted change to
  * tracked files, or a range such as `main...HEAD` for committed work. Untracked files are never
- * included. Output past `maxOutputBytes` (default 1 MiB) throws rather than returning a partial
- * diff.
+ * included. Output past `maxOutputBytes` (default 1 MiB) fails the step rather than returning a
+ * partial diff.
  *
  * @param ctx - The workflow context.
  * @param id - The command's step ID.
@@ -279,7 +294,7 @@ export async function diff(
   ctx: WorkflowContext,
   id: string,
   range?: string,
-  options?: Omit<ExecOptions, 'onError'>,
+  options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<string> {
   return git(
     ctx,
@@ -325,7 +340,7 @@ export async function diffStat(
   ctx: WorkflowContext,
   id: string,
   range?: string,
-  options?: Omit<ExecOptions, 'onError'>,
+  options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<string> {
   const args = ['diff', ...STAT_ARGS, '--no-color', '--no-ext-diff', '--no-relative'];
   return git(
@@ -355,7 +370,7 @@ export async function changedFiles(
   ctx: WorkflowContext,
   id: string,
   range?: string,
-  options?: Omit<ExecOptions, 'onError'>,
+  options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<string[]> {
   const output = await git(
     ctx,
@@ -383,7 +398,7 @@ export async function commits(
   ctx: WorkflowContext,
   id: string,
   range: string,
-  options?: Omit<ExecOptions, 'onError'>,
+  options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<string[]> {
   const output = await git(ctx, id, ['rev-list', '--reverse', ...rangeArgs(range), '--'], options);
   return output
@@ -425,7 +440,7 @@ export async function log(
   ctx: WorkflowContext,
   id: string,
   range: string,
-  options?: Omit<ExecOptions, 'onError'>,
+  options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<Commit[]> {
   const args = ['-z', '--reverse', '--no-color', '--no-show-signature', '--encoding=UTF-8'];
   // `core.abbrev` may be 4 to 6, shorter than a Commit's shortSha allows; `auto` is Git's default.

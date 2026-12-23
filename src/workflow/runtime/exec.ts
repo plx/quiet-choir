@@ -9,6 +9,7 @@ import { ExecError, commandFailure, type CommandFailureOrigin } from './exec-err
 import type {
   Command,
   ExecOptions,
+  ExecResult,
   ExecSummary,
   ProcessRunRequest,
   ProcessRunner,
@@ -39,6 +40,13 @@ export async function prepareExec(
     throw new Error(
       'Exec scrubEnv requires the inherited environment; it cannot be combined with inheritEnv: false.',
     );
+  if (structured && settings.overflow === 'truncate')
+    throw new Error("Exec overflow: 'truncate' is for plain commands; exec.json never truncates.");
+  const pass = settings.passEnv ?? [];
+  if (pass.length > 0 && inheritEnv)
+    throw new Error(
+      'Exec passEnv requires inheritEnv: false; the inherited environment already has every host variable.',
+    );
   const summary: ExecSummary = {
     command: parsedCommand,
     cwd: directory,
@@ -46,6 +54,8 @@ export async function prepareExec(
     inheritEnv,
     // Present only when enabled, so a command without the scrub keeps its identity byte-identical.
     ...(scrub === false ? {} : { scrubEnv: scrub === true ? [] : [...new Set(scrub)].sort() }),
+    // Present only when it names something, for the same reason.
+    ...(pass.length === 0 ? {} : { passEnv: [...new Set(pass)].sort() }),
     inputSha256: createHash('sha256').update(input).digest('hex'),
     okExitCodes: codes === 'any' ? codes : [...new Set(codes)].sort((a, b) => a - b),
     structured,
@@ -73,13 +83,33 @@ export function processRequest(
     env: prepared.env,
     inheritEnv: prepared.summary.inheritEnv,
     ...(prepared.summary.scrubEnv === undefined ? {} : { scrubEnv: prepared.summary.scrubEnv }),
+    ...(prepared.summary.passEnv === undefined ? {} : { passEnv: prepared.summary.passEnv }),
     input: prepared.input,
     timeoutMs: limits.timeoutMs,
     maxOutputBytes: limits.maxOutputBytes,
-    capture: schema === null ? 'truncate' : 'error',
+    capture: schema !== null || prepared.settings.overflow === 'fail' ? 'error' : 'truncate',
     schema,
     ...(nested ? { nested: true } : {}),
   };
+}
+
+/** Most characters of stderr a rejection's message quotes, before white space is collapsed. */
+const STDERR_REASON_LIMIT = 1024;
+
+/**
+ * What a rejected command printed on stderr, to end its message with after `separator`, or nothing
+ * when it printed nothing. White space is collapsed, and long output keeps its start and its end,
+ * because some tools print the error first and others last. It reads only characters that the
+ * error's diagnostics keep, so replaying an exported fixture rule gives the same message.
+ */
+function stderrReason(separator: string, stderr: string): string {
+  const half = STDERR_REASON_LIMIT / 2;
+  const kept =
+    stderr.length <= STDERR_REASON_LIMIT
+      ? stderr
+      : `${stderr.slice(0, half)} … ${stderr.slice(-half)}`;
+  const reason = kept.replace(/\s+/gu, ' ').trim();
+  return reason === '' ? '' : `${separator}stderr: ${reason}`;
 }
 
 /**
@@ -88,8 +118,8 @@ export function processRequest(
  * `failureOrigin` tells the rejections apart. Fixture export keeps its own copy of the text that
  * records from before that field hold.
  */
-function execExitFailureMessage(exit: string): string {
-  return `Command exited with ${exit}.`;
+function execExitFailureMessage({ code, signal, stderr }: ExecResult): string {
+  return `Command exited with ${signal ?? String(code)}.${stderrReason(' ', stderr)}`;
 }
 
 /**
@@ -108,15 +138,17 @@ function execSchemaFailureMessage(detail: string): string {
  * succeeded, never message text (ADR 0007, ADR 0021 as amended by #349). `detail` is the parse
  * error message.
  */
-function execNoJsonFailureMessage(code: number, detail: string): string {
-  return `Command exited with ${String(code)} without JSON on stdout: ${detail}`;
+function execNoJsonFailureMessage({ code, stderr }: ExecResult, detail: string): string {
+  return `Command exited with ${String(code)} without JSON on stdout: ${detail}${stderrReason('; ', stderr)}`;
 }
 
 /**
  * Execute and validate inside the runtime's single tracked effect. A rejected exit or signal is kind
- * `process`; for `exec.json`, a truncated capture is `output-limit`, stdout that is not JSON after an
- * accepted nonzero exit is `process` ({@link execNoJsonFailureMessage}), and any other stdout that
- * does not parse or match the schema is `schema`. Each rejection the same result would repeat is
+ * `process`. A truncated capture is `output-limit` for `exec.json` and under `overflow: 'fail'`; the
+ * process runner normally stops the command first, but a capture is also incomplete when inherited
+ * pipes outlive it. For `exec.json`, stdout that is not JSON after an accepted nonzero exit is
+ * `process` ({@link execNoJsonFailureMessage}), and any other stdout that does not parse or match the
+ * schema is `schema`. Each rejection the same result would repeat is
  * marked with its `CommandFailureOrigin`; the runner's own rejections pass through unmarked.
  * @internal
  */
@@ -142,16 +174,15 @@ export async function executeCommand<T>(
   )
     throw commandFailure(
       'command-exit',
-      new ExecError(
-        execExitFailureMessage(result.signal ?? String(result.code)),
-        'process',
-        result,
-        failure(),
-      ),
+      new ExecError(execExitFailureMessage(result), 'process', result, failure()),
+    );
+  if (result.truncated && (schema !== null || request.capture === 'error'))
+    throw new ExecError(
+      schema ? 'Structured command output was truncated.' : 'Command output is incomplete.',
+      'output-limit',
+      result,
     );
   if (!schema) return result;
-  if (result.truncated)
-    throw new ExecError('Structured command output was truncated.', 'output-limit', result);
   const reject = (cause: unknown, origin: CommandFailureOrigin, message: string): never => {
     const kind = origin === 'command-schema' ? 'schema' : 'process';
     throw commandFailure(origin, new ExecError(message, kind, result, { cause, ...failure() }));
@@ -165,7 +196,7 @@ export async function executeCommand<T>(
     // the caller accepted that code only to read a body. Exit 0 with no JSON stays `schema`.
     return result.code === 0
       ? reject(cause, 'command-schema', execSchemaFailureMessage(detail(cause)))
-      : reject(cause, 'command-no-json', execNoJsonFailureMessage(result.code, detail(cause)));
+      : reject(cause, 'command-no-json', execNoJsonFailureMessage(result, detail(cause)));
   }
   try {
     return schema.parse(json);

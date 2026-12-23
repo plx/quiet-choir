@@ -14,7 +14,7 @@
     "preserved": "Detect, plan, human approval, per-concern setup and verification retain their order and purpose.",
     "changes": [
       "Primitives #55/#58/#59/#45: canonical plan hashing survives checkpoint key ordering; setters receive the complete approved plan.",
-      "Each setter has explicit file ownership and a fresh worktree. Only setters receive Write/Edit. Code runs the approved argv commands with onError: 'return', so a nonzero exit, timeout or signal is saved as a settled failure, replays on resume, and appears in the verification row as its exit code and failure kind.",
+      "Each setter has explicit file ownership and a fresh worktree. Only setters receive Write/Edit. Code runs the approved argv commands with onError: 'return', so a nonzero exit, timeout or signal is saved as a settled failure, replays on resume, and appears in the verification row as its exit code, truncation flag and failure kind.",
       "Successful verification publishes integrated snapshots to the checkout; failed verification retains the isolated candidate and returns verification-failed. No automatic repair edits bypass approval.",
       "The crash matrix exposed an empty Git commondir left during a sibling setter’s worktree creation. The runtime now repairs only that planned registration on resume after checking both ownership links; mismatched owners are refused and the interrupted writer still receives a fresh attempt directory."
     ],

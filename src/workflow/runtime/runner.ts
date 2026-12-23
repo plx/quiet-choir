@@ -82,7 +82,7 @@ import { executeCommand, prepareExec, processRequest } from './exec.js';
 import { execIdentityKey, type InternalExecIdentity } from './exec-identity.js';
 import { execResultSchema, pollExecOptionsSchema, stepExecOptionsSchema } from './exec-schema.js';
 import { createStepExec, type StepExecDependencies, type StepExecHandle } from './step-exec.js';
-import { ExecError } from './exec-error.js';
+import { ExecError, failureAroundCommand } from './exec-error.js';
 import type {
   Command,
   ExecOptions,
@@ -205,7 +205,7 @@ import { NameScopes } from './names.js';
 import { bindContext, type DecideCall } from './context.js';
 import { bindAgent, bindRole, roleOf, type BindHooks } from './bound-agent.js';
 import { rosterReader } from './roster.js';
-import { execFailureFields, stepError, errorKind, rootCauseKind } from './step-error.js';
+import { execStepError, stepError, errorKind, rootCauseKind } from './step-error.js';
 import { stepEventError } from './step-event-error.js';
 import {
   ConfigurationError,
@@ -2247,6 +2247,9 @@ export async function runWorkflow<
           (step.attemptHistory ??= []).push(attemptRecord);
           await save(undefined, kind === 'sleep' || agent);
           let lease: WorktreeLease | undefined;
+          // Whether the command ran, for a failure around it: worktree Git and setup fail a
+          // command's attempt too. Undefined while it runs, when its own error says so.
+          const around: { ran: boolean | undefined } = { ran: kind === 'exec' ? false : undefined };
           let transcript: AgentTranscriptWriter | undefined;
           // Close once: a stalled close already waited its full deadline on the success path.
           let transcriptClosed = false;
@@ -2354,7 +2357,8 @@ export async function runWorkflow<
                   active: () => !closed,
                 });
                 try {
-                  return await action(
+                  around.ran = undefined;
+                  const value = await action(
                     { ...context, cwd: actionCwd, exec: innerExec.exec },
                     step,
                     attemptRecord,
@@ -2364,6 +2368,8 @@ export async function runWorkflow<
                     transcript,
                     admitted?.permit,
                   );
+                  if (kind === 'exec') around.ran = true;
+                  return value;
                 } finally {
                   reporting = false;
                   await innerExec.close(
@@ -2398,7 +2404,8 @@ export async function runWorkflow<
                   );
               }
             } catch (caught) {
-              let cause: unknown = caught;
+              let cause: unknown =
+                around.ran === undefined ? caught : failureAroundCommand(caught, around.ran);
               if (transcript) {
                 if (!transcriptClosed)
                   try {
@@ -2489,11 +2496,9 @@ export async function runWorkflow<
               if (classification.markFatal) origins.markFatal(error);
               if (classification.settle) {
                 step.status = 'settled-failed';
-                // A settled command also keeps its exit code, signal, output tails and parsed JSON.
+                // A settled command also keeps its process fields and parsed JSON.
                 step.settledError =
-                  kind === 'exec' && error instanceof ExecError
-                    ? { ...outcome, ...execFailureFields(error) }
-                    : outcome;
+                  kind === 'exec' ? execStepError(error, step.attempts, around.ran) : outcome;
                 settle(step);
                 if (!(await trySave())) throw error;
                 emit('step.settled', id, step, errorDetail(step));

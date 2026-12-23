@@ -26,6 +26,7 @@ import {
   type WorkflowContext,
   type ProcessRunner,
   type ExecOptions,
+  type ExecResult,
   type Command,
 } from '../src/index.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
@@ -179,32 +180,39 @@ it('replays red-as-data and plain/json scoped results without a process adapter'
   expect(invoke).toHaveBeenCalledTimes(2);
 });
 
-it.each(['command', 'cwd', 'env', 'input', 'inheritEnv', 'scrubEnv', 'okExitCodes'] as const)(
-  'rejects completed %s drift before executing',
-  async (field) => {
-    let command: Command = ['fake'];
-    let settings: ExecOptions = {};
-    const invoke = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
-    const workflow = definition(async (ctx) => {
-      await ctx.exec('one', command, settings);
-      throw new Error('later');
-    });
-    await expect(
-      runWorkflow(workflow, { ...setup(), processRunner: { run: invoke } }),
-    ).rejects.toThrow('later');
-    if (field === 'command') command = ['other'];
-    else if (field === 'cwd') settings = { cwd: '..' };
-    else if (field === 'env') settings = { env: { CHANGED: 'yes' } };
-    else if (field === 'input') settings = { input: 'changed' };
-    else if (field === 'inheritEnv') settings = { inheritEnv: false };
-    else if (field === 'scrubEnv') settings = { scrubEnv: true };
-    else settings = { okExitCodes: 'any' };
-    await expect(
-      runWorkflow(workflow, { ...setup(), resume: true, processRunner: { run: invoke } }),
-    ).rejects.toThrow('changed on a completed step');
-    expect(invoke).toHaveBeenCalledTimes(1);
-  },
-);
+it.each([
+  'command',
+  'cwd',
+  'env',
+  'input',
+  'inheritEnv',
+  'scrubEnv',
+  'passEnv',
+  'okExitCodes',
+] as const)('rejects completed %s drift before executing', async (field) => {
+  let command: Command = ['fake'];
+  let settings: ExecOptions = field === 'passEnv' ? { inheritEnv: false } : {};
+  const invoke = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
+  const workflow = definition(async (ctx) => {
+    await ctx.exec('one', command, settings);
+    throw new Error('later');
+  });
+  await expect(
+    runWorkflow(workflow, { ...setup(), processRunner: { run: invoke } }),
+  ).rejects.toThrow('later');
+  if (field === 'command') command = ['other'];
+  else if (field === 'cwd') settings = { cwd: '..' };
+  else if (field === 'env') settings = { env: { CHANGED: 'yes' } };
+  else if (field === 'input') settings = { input: 'changed' };
+  else if (field === 'inheritEnv') settings = { inheritEnv: false };
+  else if (field === 'scrubEnv') settings = { scrubEnv: true };
+  else if (field === 'passEnv') settings = { inheritEnv: false, passEnv: ['PATH'] };
+  else settings = { okExitCodes: 'any' };
+  await expect(
+    runWorkflow(workflow, { ...setup(), resume: true, processRunner: { run: invoke } }),
+  ).rejects.toThrow('changed on a completed step');
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
 
 it('replays a completed command under larger policy and retries unfinished schema failures selectively', async () => {
   let fail = true;
@@ -257,6 +265,92 @@ it('retains each stream head and tail without killing the command on overflow', 
     stderr: 'headtail',
     truncated: true,
   });
+});
+
+it("fails a plain command past its cap under overflow: 'fail', and a larger cap reruns it (#790)", async () => {
+  const listing = node("process.stdout.write('S'+'x'.repeat(5000))");
+  const chunk = { overflow: 'fail', maxOutputBytes: 400 } as const;
+  let settings: Omit<ExecOptions, 'onError'> = chunk;
+  const workflow = definition(async (ctx) => {
+    const settled = await ctx.exec('settled', listing, { ...chunk, onError: 'return' });
+    const inner = await ctx.step('inner', {
+      input: null,
+      schema: z.json(),
+      run: async ({ exec }) => (await exec(listing, { ...chunk, onError: 'return' })) as never,
+    });
+    const listed = await ctx.exec('listed', listing, settings);
+    return { settled, inner, listed: listed.stdout.length };
+  });
+  const limited = `${process.execPath} exceeded its 400-byte output limit.`;
+  await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+    `Step listed (exec) failed: ${limited}`,
+  );
+  expect((await readRun(setup())).steps['listed']).toMatchObject({
+    status: 'failed',
+    output: null,
+    execError: { truncated: true, started: true },
+  });
+  // The cap and the mode are policy: neither is recorded, and neither refuses a resume.
+  settings = { overflow: 'fail', maxOutputBytes: 8192 };
+  const resumed = await runWorkflow(workflow, {
+    ...setup(),
+    resume: true,
+    processRunner: native,
+  });
+  const failure = { ok: false, error: { kind: 'output-limit', message: limited, truncated: true } };
+  expect(resumed.output).toMatchObject({ settled: failure, inner: failure, listed: 5001 });
+  expect(resumed.steps['listed']?.exec).not.toHaveProperty('overflow');
+  expect(resumed.steps['listed']?.identity).not.toHaveProperty('overflow');
+});
+
+it('keeps truncating by default, retries an overflow, and replays a truncated result under fail (#790)', async () => {
+  const captures: string[] = [];
+  let complete = false;
+  // A custom runner can also return an incomplete capture instead of failing.
+  const processRunner: ProcessRunner = {
+    run: (request) => {
+      captures.push(request.capture);
+      return Promise.resolve({ ...reply, truncated: !complete });
+    },
+  };
+  let mode: Pick<ExecOptions, 'overflow'> = {};
+  let tail = true;
+  const workflow = definition(async (ctx) => {
+    const { truncated } = await ctx.exec('plain', ['fake'], mode);
+    if (tail) throw new Error('tail');
+    return truncated;
+  });
+  await expect(runWorkflow(workflow, { ...setup(), processRunner })).rejects.toThrow('tail');
+  tail = false;
+  mode = { overflow: 'fail' };
+  const resumed = await runWorkflow(workflow, { ...setup(), processRunner, resume: true });
+  expect(resumed.output).toBe(true);
+  expect(captures).toEqual(['truncate']);
+
+  const failing = definition((ctx) =>
+    ctx.exec('retried', ['fake'], {
+      overflow: 'fail',
+      retry: { maxAttempts: 2, delayMs: 0, on: ['output-limit'] },
+    }),
+  );
+  const run = { ...setup(), runId: 'retried', processRunner };
+  await expect(runWorkflow(failing, run)).rejects.toThrow('Command output is incomplete.');
+  expect(captures).toEqual(['truncate', 'error', 'error']);
+  const step = (await readRun(run)).steps['retried'];
+  expect(step?.attemptHistory).toMatchObject([
+    { errorKind: 'output-limit', failureOrigin: 'other' },
+    { errorKind: 'output-limit', failureOrigin: 'other' },
+  ]);
+  complete = true;
+  expect((await runWorkflow(failing, { ...run, resume: true })).status).toBe('completed');
+
+  const json = definition((ctx) =>
+    ctx.exec.json('json', ['fake'], { schema: z.string(), overflow: 'truncate' }),
+  );
+  await expect(runWorkflow(json, { ...run, runId: 'json' })).rejects.toThrow(
+    'exec.json never truncates',
+  );
+  expect(captures).toHaveLength(4);
 });
 
 it('rejects json output overflow and truncated fixture output with output-limit diagnostics', async () => {
@@ -547,6 +641,107 @@ describe('host agent-session scrub (scrubEnv)', () => {
         ),
       ).rejects.toThrow(message);
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('host variables passed by name (passEnv, #792)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  const names = ['PATH', 'QC_PASSED', 'QC_OVERLAID', 'QC_MISSING', 'toString'];
+  const minimal: ExecOptions = { inheritEnv: false, passEnv: names };
+  const printEnv = node('process.stdout.write(JSON.stringify(process.env))');
+  const envSchema = z.record(z.string(), z.string());
+  const stubHost = (value: string) => {
+    vi.stubEnv('QC_PASSED', value);
+    vi.stubEnv('QC_OVERLAID', 'host');
+    vi.stubEnv('QC_UNNAMED', 'host-only');
+    vi.stubEnv('QC_MISSING', undefined);
+  };
+
+  it('delivers exactly the named host variables, the overlay on top and the run metadata', async () => {
+    stubHost('host-value');
+    const run = await runWorkflow(
+      definition((ctx) =>
+        ctx.exec.json('env', printEnv, {
+          ...minimal,
+          schema: envSchema,
+          env: { QC_OVERLAID: 'overlay', QC_ADDED: 'added' },
+        }),
+      ),
+      { ...setup(), processRunner: native },
+    );
+    const output = run.output as Record<string, string>;
+    // macOS adds this one to every child.
+    delete output['__CF_USER_TEXT_ENCODING'];
+    expect(output).toEqual({
+      PATH: process.env['PATH'],
+      QC_PASSED: 'host-value',
+      QC_OVERLAID: 'overlay',
+      QC_ADDED: 'added',
+      QUIET_CHOIR_IDEMPOTENCY_KEY: 'test/env',
+      QUIET_CHOIR_RUN_ID: 'test',
+      QUIET_CHOIR_STEP_ID: 'env',
+      QUIET_CHOIR_ATTEMPT: '1',
+    });
+  });
+
+  it('reuses a completed command after a passed value changed, refuses a changed list, and records no value', async () => {
+    stubHost('secret-host-value');
+    let settings: ExecOptions = minimal;
+    const workflow = definition(async (ctx) => {
+      await ctx.exec('one', node(''), settings);
+      if (tail) throw new Error('later');
+      return 'done';
+    });
+    let tail = true;
+    await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+      'later',
+    );
+    const saved = await readRun(setup());
+    expect(saved.steps['one']?.exec?.passEnv).toEqual([...names].sort());
+    expect(JSON.stringify(saved)).not.toContain('secret-host-value');
+    expect(JSON.stringify((await inspectRun(setup())).summary)).not.toContain('secret-host-value');
+
+    tail = false;
+    vi.stubEnv('QC_PASSED', 'another-value');
+    const spawned = vi.fn<ProcessRunner['run']>();
+    const resume = () =>
+      runWorkflow(workflow, { ...setup(), resume: true, processRunner: { run: spawned } });
+    for (const passEnv of [['PATH'], [...names, 'HOME'], []]) {
+      settings = { ...minimal, passEnv };
+      await expect(resume()).rejects.toThrow('passEnv changed on a completed step');
+    }
+    settings = { ...minimal, passEnv: [...names].reverse() };
+    expect((await resume()).output).toBe('done');
+    expect(spawned).not.toHaveBeenCalled();
+  });
+
+  it('rejects passEnv with the inherited environment, malformed names and reserved names before spawning', async () => {
+    const run = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
+    const invalid = 'Invalid or reserved environment variable name to pass';
+    for (const [index, [settings, message]] of (
+      [
+        [{ passEnv: ['PATH'] }, 'Exec passEnv requires inheritEnv: false'],
+        [{ passEnv: ['PATH'], inheritEnv: true }, 'Exec passEnv requires inheritEnv: false'],
+        [{ passEnv: ['A=B'], inheritEnv: false }, invalid],
+        [{ passEnv: ['1START'], inheritEnv: false }, invalid],
+        [{ passEnv: ['QUIET_CHOIR_RUN_ID'], inheritEnv: false }, invalid],
+      ] as const
+    ).entries())
+      await expect(
+        runWorkflow(
+          definition((ctx) => ctx.exec('invalid', ['fake'], settings)),
+          { ...setup(), runId: `invalid-${String(index)}`, processRunner: { run } },
+        ),
+      ).rejects.toThrow(message);
+    expect(run).not.toHaveBeenCalled();
+    // An empty list asks for nothing, so it is allowed anywhere and is not part of the request.
+    await runWorkflow(
+      definition((ctx) => ctx.exec('none', ['fake'], { passEnv: [] })),
+      { ...setup(), runId: 'none', processRunner: { run } },
+    );
+    expect(run.mock.calls[0]?.[0]).not.toHaveProperty('passEnv');
   });
 });
 
@@ -940,9 +1135,26 @@ describe('head/tail byte capture', () => {
   });
 });
 
-it('classifies ExecError while preserving only bounded diagnostic tails', () => {
-  const error = new ExecError('failure', 'process', { ...reply, stderr: 'x'.repeat(2000) });
-  expect(error.diagnostics.stderrTail).toHaveLength(1024);
+it('classifies ExecError while preserving only a bounded head and tail of each stream', () => {
+  const text = (length: number) =>
+    Array.from({ length }, (_, index) => String.fromCharCode(97 + (index % 26))).join('');
+  for (const [length, head] of [
+    [0, undefined],
+    [1000, undefined],
+    [1024, undefined],
+    [1025, 1],
+    [1500, 476],
+    [2048, 1024],
+    [5000, 1024],
+  ] as const) {
+    const stream = text(length);
+    const { diagnostics } = new ExecError('failure', 'process', { ...reply, stderr: stream });
+    expect(diagnostics.stderrTail).toBe(stream.slice(-1024));
+    // Never an overlap, and no key at all when the tail holds everything.
+    expect(diagnostics.stderrHead).toBe(head === undefined ? undefined : stream.slice(0, head));
+    expect(Object.hasOwn(diagnostics, 'stderrHead')).toBe(head !== undefined);
+    expect(diagnostics).not.toHaveProperty('stdoutHead');
+  }
 });
 
 it.each(['timeout', 'cancel'] as const)(
@@ -1142,6 +1354,191 @@ it('resumes a failed guard restore without rerunning its journaled body', async 
   expect(bodies).toBe(1);
 });
 
+describe('failures that say whether and how long the process ran (#760, #761)', () => {
+  interface Case {
+    readonly command: () => Command;
+    readonly options?: ExecOptions;
+    readonly expected: Record<string, unknown>;
+  }
+  const launch = { kind: 'process', code: null, signal: null, truncated: false, started: false };
+  const cases: Record<string, Case> = {
+    missing: { command: () => ['qc-test-missing-binary'], expected: launch },
+    directory: { command: () => node(''), options: { cwd: 'absent' }, expected: launch },
+    unreadable: { command: () => [join(cwd, 'plain.txt')], expected: launch },
+    // Node throws these two from spawn() instead of emitting an 'error' event.
+    'not-a-directory': { command: () => [join(cwd, 'plain.txt', 'tool')], expected: launch },
+    'too-big': {
+      command: () => node(''),
+      options: { env: { BIG: 'x'.repeat(3 * 1024 * 1024) } },
+      expected: launch,
+    },
+    exit: {
+      command: () => node('process.exit(3)'),
+      expected: { kind: 'process', code: 3, signal: null, truncated: false, started: true },
+    },
+    killed: {
+      command: () => node("process.kill(process.pid,'SIGKILL')"),
+      expected: { kind: 'process', code: null, signal: 'SIGKILL', truncated: false, started: true },
+    },
+    timeout: {
+      command: () => node('setInterval(()=>{},1000)'),
+      options: { timeoutMs: 300 },
+      expected: { kind: 'timeout', signal: 'SIGTERM', truncated: false, started: true },
+    },
+    truncated: {
+      command: () => node("process.stdout.write('x'.repeat(5000));process.exitCode=3"),
+      options: { maxOutputBytes: 400 },
+      expected: { truncated: true, started: true },
+    },
+  };
+
+  it.each(Object.entries(cases))(
+    'settles a failure (%s) with the same fields in every form, live and on replay',
+    async (name, { command, options, expected }) => {
+      await writeFile(join(cwd, 'plain.txt'), 'not executable', { mode: 0o600 });
+      const settings = { ...options, onError: 'return' } as const;
+      const json = { ...settings, schema: z.null() };
+      let tail = true;
+      const workflow = definition(async (ctx) => {
+        const [plain, parsed, [inner, innerJson]] = await Promise.all([
+          ctx.exec('plain', command(), settings),
+          ctx.exec.json('json', command(), json),
+          ctx.step('inner', {
+            input: null,
+            schema: z.tuple([z.json(), z.json()]),
+            run: async ({ exec }) =>
+              (await Promise.all([exec(command(), settings), exec.json(command(), json)])) as never,
+          }),
+        ]);
+        if (tail) throw new Error('tail');
+        return { plain, json: parsed, inner, 'inner-json': innerJson };
+      });
+      await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+        'tail',
+      );
+      tail = false;
+      const spawned = vi.fn<ProcessRunner['run']>();
+      const resumed = await runWorkflow(workflow, {
+        ...setup(),
+        processRunner: { run: spawned },
+        resume: true,
+      });
+      expect(spawned).not.toHaveBeenCalled();
+      const output = resumed.output as Record<
+        string,
+        { ok: boolean; error: Record<string, unknown> }
+      >;
+      for (const form of ['plain', 'json', 'inner', 'inner-json']) {
+        const { ok, error } = output[form] ?? expect.fail(form);
+        expect(ok).toBe(false);
+        expect(error, form).toMatchObject(expected);
+        expect(error['durationMs'], form).toBeGreaterThanOrEqual(name === 'timeout' ? 250 : 0);
+        // An inner failure is only part of its parent's result.
+        if (form.startsWith('inner')) continue;
+        const step = resumed.steps[form];
+        expect(step?.settledError, form).toEqual(error);
+        // The process time of the final attempt, as its diagnostics hold it.
+        expect(step?.execError?.durationMs).toBe(error['durationMs']);
+        expect(step?.execError?.started).toBe(error['started']);
+      }
+      const text = formatRunSummary((await inspectRun(setup())).summary);
+      const { started, signal, code } = output['plain']?.error ?? {};
+      expect(text).toContain(
+        started === false ? 'Command did not start' : `Command exit: ${String(signal ?? code)}`,
+      );
+    },
+  );
+
+  it('keeps the first line of a long stderr after an exit and a timeout, live, on replay and in inspect (#762)', async () => {
+    const print =
+      "printf 'Error: Cannot find module dep\\n' >&2; head -c 5000 /dev/zero | tr '\\0' x >&2; printf SUMMARY >&2";
+    const shell = (end: string): Command => ['sh', '-c', `${print}; ${end}`];
+    let tail = true;
+    const workflow = definition(async (ctx) => {
+      const exit = await ctx.exec('exit', shell('exit 1'), { onError: 'return' });
+      const hung = await ctx.exec('hung', shell('exec sleep 30'), {
+        timeoutMs: 700,
+        onError: 'return',
+      });
+      if (tail) throw new Error('tail');
+      return [exit, hung];
+    });
+    await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+      'tail',
+    );
+    tail = false;
+    const resumed = await runWorkflow(workflow, { ...setup(), resume: true });
+    const [exit, hung] = resumed.output as { error: Record<string, string> }[];
+    expect(exit?.error).toMatchObject({ kind: 'process', code: 1 });
+    expect(hung?.error).toMatchObject({ kind: 'timeout', signal: 'SIGTERM' });
+    for (const failure of [exit, hung]) {
+      expect(failure?.error['stderrHead']).toHaveLength(1024);
+      expect(failure?.error['stderrHead']).toMatch(/^Error: Cannot find module dep\n/u);
+      expect(failure?.error['stderrTail']).toMatch(/SUMMARY$/u);
+      expect(failure?.error).not.toHaveProperty('stdoutHead');
+    }
+    expect(resumed.steps['exit']?.attemptHistory?.[0]?.execError?.stderrHead).toBe(
+      exit?.error['stderrHead'],
+    );
+    const text = formatRunSummary((await inspectRun(setup())).summary);
+    expect(text).toContain('Command exit: 1; stderr head: "Error: Cannot find module dep');
+    expect(text).toContain('Command exit: SIGTERM; stderr head: "Error: Cannot find module dep');
+  });
+
+  it('reads the launch marker of a custom runner, on its error or the cause, and guesses nothing', async () => {
+    const marked = () =>
+      Object.assign(new Error('no such container'), { code: 'EFAULT', phase: 'spawn' });
+    const errors: Record<string, () => Error> = {
+      plain: marked,
+      wrapped: () => new ExecError('no container', 'process', undefined, { cause: marked() }),
+      // An empty result beside the marker does not mean that the process ran.
+      result: () =>
+        new ExecError('no container', 'process', { ...reply, code: null }, { cause: marked() }),
+      stated: () => new ExecError('no container', 'process', undefined, { started: false }),
+      unmarked: () => new Error('spawn tool ENOENT'),
+      bare: () => new ExecError('Cannot start tool.', 'process'),
+      unknown: () => new ExecError('Cannot start tool.', 'process', reply, { started: null }),
+      ran: () => new ExecError('lost', 'process', reply),
+    };
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const started: Record<string, unknown> = {};
+        for (const id of Object.keys(errors)) {
+          const settled = await ctx.exec(id, ['tool'], { onError: 'return' });
+          const inner = await ctx.step(`${id}/inner`, {
+            input: null,
+            schema: z.json(),
+            run: async ({ exec }) => (await exec(['tool'], { onError: 'return' })) as never,
+          });
+          const field = (value: unknown) => {
+            const { error } = value as { error: { started?: boolean } };
+            return Object.hasOwn(error, 'started') ? error.started : 'absent';
+          };
+          started[id] = [field(settled), field(inner)];
+        }
+        return started;
+      }),
+      {
+        ...setup(),
+        processRunner: {
+          run: (_request, { stepId }) =>
+            Promise.reject(errors[stepId.replace('/inner', '')]?.() ?? new Error('unexpected')),
+        },
+      },
+    );
+    expect(run.output).toEqual({
+      plain: [false, false],
+      wrapped: [false, false],
+      result: [false, false],
+      stated: [false, false],
+      unmarked: ['absent', 'absent'],
+      bare: ['absent', 'absent'],
+      unknown: ['absent', 'absent'],
+      ran: [true, true],
+    });
+  });
+});
+
 describe("settled commands and files (onError: 'return')", () => {
   it('replays a settled red test on resume without invoking the process runner', async () => {
     // The m21 scenario: a caught failure used to re-run live on resume and take another branch.
@@ -1284,6 +1681,77 @@ describe("settled commands and files (onError: 'return')", () => {
     expect(settled('clean')).toMatchObject({ kind: 'schema', code: 0 });
     expect(settled('clean')['message']).toMatch(/^Command stdout did not match its JSON schema: /u);
     expect(settled('clean')).not.toHaveProperty('parsed');
+  });
+
+  it('ends the message of a rejected command with what it printed on stderr (#763)', async () => {
+    const reports: Record<string, Partial<ExecResult> & { json?: true; message: string }> = {
+      silent: { code: 2, message: 'Command exited with 2.' },
+      blank: { code: 2, stderr: ' \n\n', message: 'Command exited with 2.' },
+      lines: {
+        code: 128,
+        stderr: "fatal: ambiguous argument 'nope'\nUse '--':\n\t'git <command>'\n",
+        message:
+          "Command exited with 128. stderr: fatal: ambiguous argument 'nope' Use '--': 'git <command>'",
+      },
+      killed: {
+        code: null,
+        signal: 'SIGKILL',
+        stderr: 'out of memory',
+        message: 'Command exited with SIGKILL. stderr: out of memory',
+      },
+      full: {
+        code: 1,
+        stderr: 'y'.repeat(1024),
+        message: `Command exited with 1. stderr: ${'y'.repeat(1024)}`,
+      },
+      // The reason comes first and a stack trace after it, or the other way round.
+      long: {
+        code: 1,
+        stderr: `Error: no module dep\n${'z'.repeat(5000)}\nSUMMARY`,
+        message: `Command exited with 1. stderr: Error: no module dep ${'z'.repeat(491)} … ${'z'.repeat(504)} SUMMARY`,
+      },
+      'no-json': {
+        json: true,
+        code: 1,
+        stderr: 'gh: HTTP 502\n',
+        message:
+          'Command exited with 1 without JSON on stdout: Unexpected end of JSON input; stderr: gh: HTTP 502',
+      },
+    };
+    const processRunner: ProcessRunner = {
+      run: (_request, { stepId }) => {
+        const { code, signal, stderr } = reports[stepId] ?? expect.fail(stepId);
+        return Promise.resolve({
+          ...reply,
+          stdout: '',
+          code: code ?? null,
+          signal: signal ?? null,
+          stderr: stderr ?? '',
+        });
+      },
+    };
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const messages: Record<string, unknown> = {};
+        for (const [id, { json }] of Object.entries(reports)) {
+          const result = json
+            ? await ctx.exec.json(id, ['tool'], {
+                schema: z.null(),
+                okExitCodes: 'any',
+                onError: 'return',
+              })
+            : await ctx.exec(id, ['tool'], { onError: 'return' });
+          messages[id] = result.ok ? 'ok' : [result.error.kind, result.error.message];
+        }
+        return messages;
+      }),
+      { ...setup(), processRunner },
+    );
+    expect(run.output).toEqual(
+      Object.fromEntries(
+        Object.entries(reports).map(([id, { message }]) => [id, ['process', message]]),
+      ),
+    );
   });
 
   it('throws the no-JSON process failure with its SyntaxError cause and retries it on process', async () => {
