@@ -621,7 +621,9 @@ export interface RunOptions extends WorkflowCodeOptions {
             /**
              * A merge: unchanged changes get the no-op integration; captured commits and worktree
              * handles are previewed with the real integration in a temporary object store that
-             * is removed when the run ends, so `commit` resolves only during the rehearsal.
+             * is removed when the run ends, so `commit` resolves only during the rehearsal. A merge
+             * that recorded its preparation before it failed or was interrupted is previewed from
+             * that record, as a real resume continues it; a recorded result's commit is real.
              */
             readonly kind: 'merge';
             /** Fully qualified step ID. */
@@ -637,8 +639,11 @@ export interface RunOptions extends WorkflowCodeOptions {
             readonly inputs: number;
             /** The merge target kind. */
             readonly target: 'ref' | 'checkout' | 'branch';
-            /** `resolved` by a read-only `git rev-parse`, or a `placeholder`. */
-            readonly baseSource: 'resolved' | 'placeholder';
+            /**
+             * `resolved` by a read-only `git rev-parse`, `recorded` by the merge's own earlier
+             * preparation, or a `placeholder` outside a Git working tree.
+             */
+            readonly baseSource: 'resolved' | 'recorded' | 'placeholder';
             /** Input commits the preview integrated, in input order, as `MergeResult.merged`. */
             readonly merged: readonly string[];
             /** Inputs that conflicted and the conflicting paths, as `MergeResult.conflicts`. */
@@ -3914,7 +3919,7 @@ export async function runWorkflow<
                   rehearsalSynthesized: true,
                   action: async (
                     context: StepContext,
-                    _step: StepRecord,
+                    step: StepRecord,
                     attempt: AttemptRecord,
                   ) => {
                     const synthesized = await rehearsalWorktrees.merge(
@@ -3922,6 +3927,7 @@ export async function runWorkflow<
                       inputs,
                       checked,
                       context,
+                      step,
                       attempt.startedAt,
                     );
                     notifyWorktree(synthesized.event);

@@ -2372,6 +2372,211 @@ it('does not chain previews into ref targets, which move no ref', async () => {
   expect(JSON.parse(real.output ?? 'null')).toEqual(preview);
 });
 
+/** The real runner, except that the first Git command `subcommand` fails instead of running. */
+function interruptedBefore(subcommand: string): ProcessRunner {
+  let interrupted = false;
+  return {
+    run: (request, context) => {
+      if (
+        !interrupted &&
+        Array.isArray(request.command) &&
+        (request.command as string[]).includes(subcommand)
+      ) {
+        interrupted = true;
+        return Promise.reject(new Error(`interrupted before ${subcommand}`));
+      }
+      return processRunner.run(request, context);
+    },
+  };
+}
+/** Run `workflow` until its merge is prepared and fails, then return that saved preparation. */
+async function preparedMerge(
+  runId: string,
+  workflow: ReturnType<typeof capturedMerge>,
+  runner: ProcessRunner,
+  failure: string,
+) {
+  await expect(
+    runWorkflow(workflow, {
+      ...options(runId),
+      harness: editingHarness(),
+      input: null,
+      processRunner: runner,
+    }),
+  ).rejects.toThrow(failure);
+  const saved = (await readRun({ stateDir, runId })).steps['integrate']?.merge;
+  assert(saved);
+  return saved;
+}
+/** Commit a change to file.txt that conflicts with every edit. */
+async function advanceHead(): Promise<void> {
+  await writeFile(join(repo, 'file.txt'), 'advanced\n');
+  await commit('advance HEAD');
+}
+
+it('previews a failed merge from its recorded preparation, with the error of the real resume (#512)', async () => {
+  const gate: PreviewGate = { stop: false, options: { onConflict: 'fail' } };
+  const workflow = capturedMerge('prepared-conflict', ['one', 'two'], gate);
+  const prepared = await preparedMerge('prepared', workflow, processRunner, 'conflicts');
+  const [, two] = prepared.changes;
+  assert(two?.commit);
+  await advanceHead();
+  const copy = await copyRun('prepared');
+  const before = await repositoryState();
+  // Onto the advanced HEAD the first input would conflict; the recorded base still accepts it.
+  const message = `Merge input ${two.commit} conflicts: file.txt`;
+  await expect(
+    runWorkflow(workflow, { ...dryRun('prepared', copy, [], processRunner), resume: true }),
+  ).rejects.toThrow(message);
+  expect(await repositoryState()).toEqual(before);
+  await expect(
+    runWorkflow(workflow, { ...options('prepared'), harness: editingHarness(), resume: true }),
+  ).rejects.toThrow(message);
+}, 20_000);
+
+it('previews a prepared merge without a result on its recorded base, date and identity (#512)', async () => {
+  await command('config', 'user.name', 'First');
+  await command('config', 'user.email', 'first@localhost');
+  const gate: PreviewGate = {
+    stop: false,
+    options: { commit: { message: 'Recorded', author: 'git-config' } },
+  };
+  const workflow = capturedMerge('prepared', ['edit'], gate);
+  const runner = interruptedBefore('merge-tree');
+  const prepared = await preparedMerge('prepared', workflow, runner, 'interrupted before');
+  expect(prepared.result).toBeUndefined();
+  await advanceHead();
+  await command('config', 'user.name', 'Second');
+  const copy = await copyRun('prepared');
+  const before = await repositoryState();
+  const quarantines = await temporaryParent();
+  const spy = objectSpy();
+  const events: WorktreeEvent[] = [];
+  const dry = await runWorkflow(workflow, {
+    ...dryRun('prepared', copy, events, spy.runner),
+    resume: true,
+  });
+  const preview = JSON.parse(dry.output ?? 'null') as MergeResult;
+  expect(preview).toMatchObject({ merged: [prepared.changes[0]?.commit], conflicts: [] });
+  expect(events).toEqual([
+    expect.objectContaining({ kind: 'merge', commit: preview.commit, baseSource: 'recorded' }),
+  ]);
+  expect(spy.commands.map(({ args }) => args[0])).not.toContain('var');
+  expect(await repositoryState()).toEqual(before);
+  expect(await quarantines()).toEqual([]);
+  // The copy keeps the preparation as it was: no result, no new pins.
+  expect((await readRun({ stateDir: copy, runId: 'prepared' })).steps['integrate']?.merge).toEqual(
+    prepared,
+  );
+  // The recorded date and identity make the real commit the same one, at a later attempt.
+  const real = await runWorkflow(workflow, {
+    ...options('prepared'),
+    harness: editingHarness(),
+    resume: true,
+  });
+  expect(JSON.parse(real.output ?? 'null')).toEqual(preview);
+  expect(await command('show', `${preview.commit}:file.txt`)).toBe('base\nedit');
+  expect(await command('log', '-1', '--format=%an', preview.commit)).toBe('First');
+}, 20_000);
+
+it('previews a merge with a recorded result without computing it again (#512)', async () => {
+  const gate: PreviewGate = { stop: false, options: { target: { branch: 'release' } } };
+  const workflow = capturedMerge('prepared-result', ['edit'], gate);
+  // Interrupt the branch check that follows the computation and precedes the publication.
+  let computed = false;
+  const runner: ProcessRunner = {
+    run: (request, context) => {
+      const argv = Array.isArray(request.command) ? (request.command as string[]) : [];
+      computed ||= argv.includes('merge-tree');
+      return computed && argv.includes('symbolic-ref')
+        ? Promise.reject(new Error('interrupted before publication'))
+        : processRunner.run(request, context);
+    },
+  };
+  const prepared = await preparedMerge('prepared', workflow, runner, 'interrupted before');
+  assert(prepared.result);
+  await advanceHead();
+  const copy = await copyRun('prepared');
+  const before = await repositoryState();
+  const quarantines = await temporaryParent();
+  const spy = objectSpy();
+  const events: WorktreeEvent[] = [];
+  const dry = await runWorkflow(workflow, {
+    ...dryRun('prepared', copy, events, spy.runner),
+    resume: true,
+  });
+  expect(JSON.parse(dry.output ?? 'null')).toEqual(prepared.result);
+  expect(events).toEqual([
+    expect.objectContaining({ commit: prepared.result.commit, baseSource: 'recorded' }),
+  ]);
+  // Only the checks before publication ran.
+  const commands = new Set(spy.commands.map(({ args }) => args[0]));
+  for (const computing of ['merge-tree', 'commit-tree', 'config', 'check-ref-format'])
+    expect(commands).not.toContain(computing);
+  expect(commands).toContain('worktree');
+  expect(await repositoryState()).toEqual(before);
+  expect(await quarantines()).toEqual([]);
+  const real = await runWorkflow(workflow, {
+    ...options('prepared'),
+    harness: editingHarness(),
+    resume: true,
+  });
+  expect(JSON.parse(real.output ?? 'null')).toEqual(prepared.result);
+  expect(await command('rev-parse', 'refs/heads/release')).toBe(prepared.result.commit);
+}, 20_000);
+
+it.each([
+  {
+    name: 'a branch that someone else created',
+    target: { branch: 'release' },
+    move: () => command('branch', 'release'),
+    message: 'Merge target changed since integration was prepared.',
+  },
+  {
+    name: 'a branch that is now checked out elsewhere',
+    target: { branch: 'release' },
+    move: () => command('worktree', 'add', '-q', '-b', 'release', join(directory, 'other')),
+    message: 'is checked out',
+  },
+  {
+    name: 'a checkout whose HEAD advanced',
+    target: 'checkout',
+    move: advanceHead,
+    message: 'Merge target changed since integration was prepared.',
+  },
+  {
+    name: 'a checkout on another branch',
+    target: 'checkout',
+    move: () => command('switch', '-q', '-c', 'elsewhere'),
+    message: 'Merge checkout branch changed since integration was prepared.',
+  },
+  {
+    name: 'a dirty checkout',
+    target: 'checkout',
+    move: () => writeFile(join(repo, 'file.txt'), 'uncommitted\n'),
+    message: 'Merge target checkout is dirty',
+  },
+] as const)(
+  'refuses a prepared merge into $name in the preview as in the real resume (#512)',
+  async ({ target, move, message }) => {
+    const gate: PreviewGate = { stop: false, options: { target } };
+    const workflow = capturedMerge('prepared-target', ['edit'], gate);
+    const runner = interruptedBefore('merge-tree');
+    await preparedMerge('prepared', workflow, runner, 'interrupted before');
+    await move();
+    const copy = await copyRun('prepared');
+    const before = await repositoryState();
+    await expect(
+      runWorkflow(workflow, { ...dryRun('prepared', copy, [], processRunner), resume: true }),
+    ).rejects.toThrow(message);
+    expect(await repositoryState()).toEqual(before);
+    await expect(
+      runWorkflow(workflow, { ...options('prepared'), harness: editingHarness(), resume: true }),
+    ).rejects.toThrow(message);
+  },
+  20_000,
+);
+
 /**
  * Two isolated edits `one` and `two` (both append to file.txt, so they conflict once either is on a
  * target), then, once `gate.stop` is cleared, `body` with their captured changes.

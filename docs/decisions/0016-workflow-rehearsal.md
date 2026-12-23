@@ -4,7 +4,8 @@
 
 Accepted. Amended by #147 (command fixtures and typed fixture failures) and #148 (synthesized
 worktree isolation; since #217 the accepted-replay probe synthesizes every worktree effect). Amended
-by #507 (exported command failures).
+by #507 (exported command failures) and #512 (a merge that recorded its preparation is previewed
+from it).
 
 ## Context
 
@@ -245,9 +246,10 @@ computation, in a quarantined object store:
   later fresh isolation based on `HEAD` (the default) or on a name for a previewed branch starts
   from the previewed tip, as it would after the real merge; a `{ commit }` base is unaffected. A
   `ref` target moves no ref and records no tip. No ref is written.
-- Nothing else of a real merge happens: no `step.merge` preparation, no pinned or published ref, no
-  checkout update and no integration or handle locks, since the repository does not change. The
-  target checks and the Git version check are rehearsed since #312 (below).
+- Nothing else of a real merge happens: no `step.merge` preparation is written (one already recorded
+  is read since #512, below), no pinned or published ref, no checkout update and no integration or
+  handle locks, since the repository does not change. The target checks and the Git version check
+  are rehearsed since #312 (below).
 
 The merge event and the report's `merges` entries gain `merged` and `conflicts`. The pure replay
 decision is unchanged: its `kind === 'merge'` clause still refuses a merge that a caller does not
@@ -303,6 +305,24 @@ the real code and messages:
   example) on a file whose stat data changed, and such a filter can write (to `.git/lfs`, say). The
   rehearsal runs the identical command rather than refuse, since refusing would make `checkout`
   dry-runs unusable in LFS repositories.
+
+## Amendment: previewed recorded preparations (#512)
+
+A merge saves its preparation (`step.merge`: base, inputs, target, date, resolved commit identity,
+and the result once it is computed) before it creates a commit. A resume after a failure or an
+interruption continues from it. The preview ignored it and started again from the current `HEAD` or
+target, so after `HEAD` moved it could report other `merged` commits, other conflicts or another
+error than the real resume.
+
+The preview now reads the copied step's preparation and never writes it. The real merge and the
+preview share two functions: `preparedResult` returns the recorded result or computes it from the
+recorded values, and `checkPublication` makes the checks that follow (a clean checkout on the same
+branch, a free branch, and a target that is still where it was prepared, or already at the result).
+The order is the real one, so a conflict is reported before a moved target. The target's current
+commit counts earlier previews of the same rehearsal. `checkMergeTarget` belongs to preparing a
+merge, so it does not run again. A computed preview uses the quarantine as before; a recorded result
+needs none, because its commit is already in the repository. The event and the report mark such a
+merge with `baseSource: 'recorded'`, as an isolation with a recorded base already is.
 
 ## Amendment: exec error rules and stale agent rules (#307)
 

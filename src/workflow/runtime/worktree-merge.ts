@@ -148,12 +148,12 @@ export interface MergeRuntime {
 }
 
 async function revision(
-  runtime: MergeRuntime,
+  runtime: Pick<TargetCheckRuntime, 'git' | 'repo'>,
   ref: string,
   invocation: HarnessInvocation,
 ): Promise<string | null> {
   const result = await runtime.git.run(
-    runtime.ledger.repo,
+    runtime.repo,
     ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`],
     invocation,
     { codes: [0, 1] },
@@ -225,16 +225,39 @@ export async function checkMergeTarget(
   if (kind === 'checkout') await cleanCheckout(runtime, invocation);
 }
 async function checkoutBranch(
-  runtime: MergeRuntime,
+  runtime: TargetCheckRuntime,
   invocation: HarnessInvocation,
 ): Promise<string | null> {
-  const branch = await runtime.git.run(
-    runtime.ledger.repo,
-    ['symbolic-ref', '-q', 'HEAD'],
-    invocation,
-    { codes: [0, 1] },
-  );
+  const branch = await runtime.git.run(runtime.repo, ['symbolic-ref', '-q', 'HEAD'], invocation, {
+    codes: [0, 1],
+  });
   return branch.code === 0 ? branch.stdout.trim() : null;
+}
+
+/**
+ * The checks a merge makes on its target again before it publishes the result of a recorded
+ * preparation: the checkout is still clean and on the same branch, a branch target is still free,
+ * and the target still has the value it had when the merge was prepared, unless it already is at
+ * the result. `tip` reads the target's current commit. Returns whether the target is already at the
+ * result. Read-only: the real merge and the dry-run preview both run it (#512). @internal
+ */
+export async function checkPublication(
+  checks: TargetCheckRuntime,
+  prepared: MergePreparation,
+  result: MergeResult,
+  tip: () => Promise<string | null>,
+  invocation: HarnessInvocation,
+): Promise<boolean> {
+  if (prepared.target === 'checkout') {
+    await cleanCheckout(checks, invocation);
+    if ((await checkoutBranch(checks, invocation)) !== prepared.checkoutBranch)
+      throw new Error('Merge checkout branch changed since integration was prepared.');
+  } else if (prepared.target === 'branch') await branchFree(checks, prepared.ref, invocation);
+  const current = await tip();
+  if (current === result.commit) return true;
+  if (current !== prepared.expected)
+    throw new Error('Merge target changed since integration was prepared.');
+  return false;
 }
 
 /**
@@ -322,6 +345,33 @@ export async function computeIntegration(
   return { commit: current, merged, conflicts };
 }
 
+/**
+ * The result of a recorded preparation: the recorded one, or the integration of the recorded inputs
+ * onto the recorded base with the recorded date and commit identity, whatever HEAD, the target or
+ * the configuration say now. The real merge and the dry-run preview share it (#512). @internal
+ */
+export async function preparedResult(
+  runtime: IntegrationRuntime,
+  id: string,
+  prepared: MergePreparation,
+  options: MergeOptions,
+  invocation: HarnessInvocation,
+): Promise<MergeResult> {
+  return (
+    prepared.result ??
+    computeIntegration(
+      runtime,
+      id,
+      prepared.base,
+      prepared.changes,
+      options,
+      prepared.date,
+      prepared.commit,
+      invocation,
+    )
+  );
+}
+
 /** Compute clean trees without an index/worktree; publish only a checkpointed result. @internal */
 export async function integrate(
   runtime: MergeRuntime,
@@ -349,15 +399,15 @@ export async function integrate(
           ? 'HEAD'
           : runtime.ref(`merge:${id}:${step.fingerprint}`);
     await checkMergeTarget(checks, kind, ref, invocation);
-    const expected = await revision(runtime, ref, invocation);
+    const expected = await revision(checks, ref, invocation);
     if (kind === 'ref' && expected !== null)
       throw new Error('Unrecorded merge target already exists.');
-    const base = expected ?? (await revision(runtime, 'HEAD', invocation));
+    const base = expected ?? (await revision(checks, 'HEAD', invocation));
     if (!base) throw new Error('Merge requires a committed HEAD or existing target branch.');
     for (const change of changes) {
       if (
-        (await revision(runtime, change.base, invocation)) !== change.base ||
-        (change.commit && (await revision(runtime, change.commit, invocation)) !== change.commit)
+        (await revision(checks, change.base, invocation)) !== change.base ||
+        (change.commit && (await revision(checks, change.commit, invocation)) !== change.commit)
       )
         throw new Error('Merge input commit is unavailable in this repository.');
     }
@@ -372,7 +422,7 @@ export async function integrate(
       target: kind,
       expected,
       changes: structuredClone(changes),
-      checkoutBranch: kind === 'checkout' ? await checkoutBranch(runtime, invocation) : null,
+      checkoutBranch: kind === 'checkout' ? await checkoutBranch(checks, invocation) : null,
       date,
       ...(commit ? { commit } : {}),
     };
@@ -381,31 +431,27 @@ export async function integrate(
     await runtime.pin(runtime.ref(`merge-base:${id}:${step.fingerprint}`), base);
   }
   if (!prepared.result) {
-    prepared.result = await computeIntegration(
+    prepared.result = await preparedResult(
       { git, repo: ledger.repo, commit: runtime.commit.bind(runtime) },
       id,
-      prepared.base,
-      prepared.changes,
+      prepared,
       options,
-      prepared.date,
-      prepared.commit,
       invocation,
     );
     // Pin before publishing a user-selected ref/checkout, so the commit remains available
     // even if publication fails. Persisted result makes a crash after CAS reconcilable.
     await runtime.save();
   }
-  const result = prepared.result;
+  const { ref, result } = prepared;
   await runtime.pin(runtime.ref(`integration:${id}:${step.fingerprint}`), result.commit);
-  if (prepared.target === 'checkout') {
-    await cleanCheckout(checks, invocation);
-    if ((await checkoutBranch(runtime, invocation)) !== prepared.checkoutBranch)
-      throw new Error('Merge checkout branch changed since integration was prepared.');
-  } else if (prepared.target === 'branch') await branchFree(checks, prepared.ref, invocation);
-  const current = await revision(runtime, prepared.ref, invocation);
-  if (current !== result.commit) {
-    if (current !== prepared.expected)
-      throw new Error('Merge target changed since integration was prepared.');
+  const published = await checkPublication(
+    checks,
+    prepared,
+    result,
+    () => revision(checks, ref, invocation),
+    invocation,
+  );
+  if (!published) {
     if (prepared.target === 'checkout') {
       await git.run(
         ledger.repo,

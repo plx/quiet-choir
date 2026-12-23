@@ -529,12 +529,13 @@ commands (each with `stepId`, `parentStepId` (the step or wait whose callback is
 `context.exec`, or null for `ctx.exec`), `outputSource` (`synthesized`, `fixture`, or `live` for an
 observer's `live: true` command), the matched exec `fixtureIndex` or null, and `error`, which also
 carries a matched exec error rule's message), `merges` (synthesized `ctx.merge` effects with
-`stepId`, `synthesized`, `commit`, `inputs`, `target` and `baseSource`), replays, provider counts,
-nominal Claude ceiling, `staleExecFixtures`, `staleCallFixtures` (agent rules that matched no call,
-as `{ harness, index }` with per-file indices), warnings, and its in-memory run record. Failures
-retain the usual error document and exits, adding `rehearsal` and `error.stack`; the rehearsal
-warnings and `Rehearsal: ...` stderr summary are printed on both paths. Temporary state has already
-been removed on normal exit; dry-run never overwrites the requested/default state directory.
+`stepId`, `synthesized`, `commit`, `inputs`, `target`, `baseSource` (`resolved`, `recorded` or
+`placeholder`), `merged` and `conflicts`), replays, provider counts, nominal Claude ceiling,
+`staleExecFixtures`, `staleCallFixtures` (agent rules that matched no call, as `{ harness, index }`
+with per-file indices), warnings, and its in-memory run record. Failures retain the usual error
+document and exits, adding `rehearsal` and `error.stack`; the rehearsal warnings and
+`Rehearsal: ...` stderr summary are printed on both paths. Temporary state has already been removed
+on normal exit; dry-run never overwrites the requested/default state directory.
 `workflow fixtures ID --json` returns version-1 fixture JSON from a completed run: its agent
 outputs, settled agent failures and agent failures the workflow absorbed (a body `try/catch` or a
 settled map item) as `error` rules with their recorded `kind` when it is not `unknown`, and its

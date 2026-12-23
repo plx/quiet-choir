@@ -31,7 +31,11 @@
  * partial clone on Git older than 2.44, which ignores `GIT_NO_LAZY_FETCH` and could fetch missing
  * objects from the promisor remote into the repository. Previews into
  * a `branch` or `checkout` target leave an in-memory tip that later previews and fresh isolation
- * bases start from, as they would after the real merge moved the target. Everything else that
+ * bases start from, as they would after the real merge moved the target. A merge whose step already
+ * recorded its preparation (`step.merge`, kept by a merge that failed or was interrupted) is
+ * previewed from that record as a real resume continues it: the recorded result, or the recorded
+ * inputs on the recorded base with the recorded date and identity, then the real checks before
+ * publication (#512). Everything else that
  * touches Git (`ctx.worktree`, isolation on a handle) stays refused by the replay decision.
  *
  * The accepted-replay preflight's probe (#217) constructs this class with `synthesizeAll` and no
@@ -55,9 +59,13 @@ import { digest } from './json.js';
 import type { HarnessInvocation, StepContext } from './model.js';
 import {
   checkMergeTarget,
+  checkPublication,
   commitTree,
   computeIntegration,
+  preparedResult,
   resolveCommit,
+  type IntegrationRuntime,
+  type TargetCheckRuntime,
 } from './worktree-merge.js';
 import type { AttemptRecord, RunRecord, StepRecord } from './record.js';
 import type { RunOptions } from './runner.js';
@@ -69,7 +77,7 @@ import type {
   WorktreeHandle,
   WorktreePolicy,
 } from './worktree-model.js';
-import type { ResolvedWorktree, WorktreeStep } from './worktree-schema.js';
+import type { MergePreparation, ResolvedWorktree, WorktreeStep } from './worktree-schema.js';
 import { resolveWorktree } from './worktree-schema.js';
 import {
   defaultWorktreeRoot,
@@ -338,25 +346,33 @@ export class WorktreeRehearsal {
     target: NonNullable<MergeOptions['target']>,
     invocation: HarnessInvocation,
   ): Promise<void> {
-    const git = this.readOnly;
-    if (!git) return;
-    // The memoized common directory is shared by every merge, so it runs on the run's signal; the
-    // checks themselves follow the merge's scope signal, as the real merge's do.
-    const shared = { ...invocation, signal: this.runSignal ?? invocation.signal };
+    const checks = this.targetChecks(repo, invocation);
+    if (!checks) return;
     const kind = typeof target === 'object' ? 'branch' : target;
     const ref = typeof target === 'object' ? `refs/heads/${target.branch}` : 'HEAD';
     if (kind === 'checkout') await this.refuseLazyFetch(repo, invocation, 'status');
-    await checkMergeTarget(
-      {
-        git,
-        repo,
-        administer: async (work) =>
-          queueAdministration(await this.commonGitDir(repo, shared), invocation.signal, work),
-      },
-      kind,
-      ref,
-      invocation,
-    );
+    await checkMergeTarget(checks, kind, ref, invocation);
+  }
+
+  /**
+   * What the real merge's target checks need, on the read-only driver, which the quarantined one
+   * never replaces; undefined without a process runner.
+   */
+  private targetChecks(
+    repo: string,
+    invocation: HarnessInvocation,
+  ): TargetCheckRuntime | undefined {
+    const git = this.readOnly;
+    if (!git) return undefined;
+    // The memoized common directory is shared by every merge, so it runs on the run's signal; the
+    // checks themselves follow the merge's scope signal, as the real merge's do.
+    const shared = { ...invocation, signal: this.runSignal ?? invocation.signal };
+    return {
+      git,
+      repo,
+      administer: async (work) =>
+        queueAdministration(await this.commonGitDir(repo, shared), invocation.signal, work),
+    };
   }
 
   /** The commit `revision` names, or null when it does not resolve. Memoized per revision. */
@@ -817,6 +833,8 @@ export class WorktreeRehearsal {
    * handles (resolved from the copied ledger as a real merge does) are previewed with the real
    * integration in the run's quarantine, dated `date` (the attempt's start, as in a real run), so
    * `merged` and `conflicts` match a real merge while the commit is discarded after the rehearsal.
+   * A `step` that recorded its preparation is previewed from it instead (see
+   * {@link previewPrepared}).
    * Nothing is pinned, recorded in `step.merge` or published, and no repository lock is taken: the
    * target check's worktree listing waits only for this process's administration queue.
    * Under `synthesizeAll`, any inputs merge cleanly onto the placeholder commit: every captured
@@ -828,13 +846,14 @@ export class WorktreeRehearsal {
     inputs: readonly (WorktreeChange | WorktreeHandle)[],
     options: MergeOptions,
     context: Omit<StepContext, 'exec'>,
+    step: StepRecord,
     date: string,
   ): Promise<{ result: MergeResult; event: RehearsalWorktreeEvent }> {
     const target = options.target ?? 'ref';
     const kind = typeof target === 'object' ? 'branch' : target;
     const event = (
       result: MergeResult,
-      baseSource: 'resolved' | 'placeholder',
+      baseSource: 'resolved' | 'recorded' | 'placeholder',
     ): { result: MergeResult; event: RehearsalWorktreeEvent } => ({
       result,
       event: {
@@ -865,7 +884,7 @@ export class WorktreeRehearsal {
     });
     try {
       await previous;
-      return event(...(await this.preview(id, inputs, options, context, date, target)));
+      return event(...(await this.preview(id, inputs, options, context, step, date, target)));
     } finally {
       done();
     }
@@ -877,14 +896,18 @@ export class WorktreeRehearsal {
     inputs: readonly (WorktreeChange | WorktreeHandle)[],
     options: MergeOptions,
     context: Omit<StepContext, 'exec'>,
+    step: StepRecord,
     date: string,
     target: NonNullable<MergeOptions['target']>,
-  ): Promise<[MergeResult, 'resolved' | 'placeholder']> {
+  ): Promise<[MergeResult, 'resolved' | 'recorded' | 'placeholder']> {
+    const prepared = step.merge;
     // The same ownership check and mapping as a real merge; a dry-run never creates a handle, so
     // the copied ledger holds exactly what a real resume would merge.
-    const changes = inputs.map((input) =>
-      'id' in input ? handleChange(ownedHandle(input, this.record.worktrees)) : input,
-    );
+    const changes =
+      prepared?.changes ??
+      inputs.map((input) =>
+        'id' in input ? handleChange(ownedHandle(input, this.record.worktrees)) : input,
+      );
     const invocation = this.invocation(id, context);
     const repo = await this.repo(invocation);
     if (repo === null) {
@@ -894,6 +917,8 @@ export class WorktreeRehearsal {
     }
     // The real merge's ledger and target checks come first, in its order, whatever the inputs.
     await this.initialize(repo, invocation);
+    if (prepared)
+      return [await this.previewPrepared(id, repo, prepared, options, invocation), 'recorded'];
     await this.checkTarget(repo, target, invocation);
     // Before the preview resolves anything: older Git could lazy-fetch a captured commit.
     if (changes.some((change) => change.commit !== null))
@@ -929,12 +954,7 @@ export class WorktreeRehearsal {
       ? await resolveCommit(git, repo, options.commit, invocation)
       : undefined;
     const result = await computeIntegration(
-      {
-        git,
-        repo,
-        commit: (tree, parents, message, commitDate, identity) =>
-          commitTree(git, repo, tree, parents, message, commitDate, invocation, identity),
-      },
+      this.integrationRuntime(git, repo, invocation),
       id,
       head,
       changes,
@@ -945,5 +965,63 @@ export class WorktreeRehearsal {
     );
     if (moved !== null) this.tips.set(moved, result.commit);
     return [result, 'resolved'];
+  }
+
+  /** Where a preview computes: `git` is the quarantined driver whenever a commit is created. */
+  private integrationRuntime(
+    git: WorktreeGit,
+    repo: string,
+    invocation: HarnessInvocation,
+  ): IntegrationRuntime {
+    return {
+      git,
+      repo,
+      commit: (tree, parents, message, date, identity) =>
+        commitTree(git, repo, tree, parents, message, date, invocation, identity),
+    };
+  }
+
+  /**
+   * The merge a real resume of a recorded preparation would finish (#512), in its order: the
+   * recorded or computed result first, so a conflict fails before a moved target does, then the
+   * checks before publication. Nothing is looked up again: neither the target's or HEAD's commit
+   * at preparation, nor the inputs, date or commit identity. A recorded result needs no quarantine,
+   * since the real run already created and pinned its commit.
+   */
+  private async previewPrepared(
+    id: string,
+    repo: string,
+    prepared: MergePreparation,
+    options: MergeOptions,
+    invocation: HarnessInvocation,
+  ): Promise<MergeResult> {
+    const checks = this.targetChecks(repo, invocation);
+    if (!checks) throw new ConfigurationError(previewNeedsRepositoryMessage);
+    let { git } = checks;
+    if (!prepared.result && prepared.changes.some((change) => change.commit !== null)) {
+      await this.refuseLazyFetch(repo, invocation, 'preview');
+      git = await this.quarantined(repo, invocation);
+    }
+    const result = await preparedResult(
+      this.integrationRuntime(git, repo, invocation),
+      id,
+      prepared,
+      options,
+      invocation,
+    );
+    if (prepared.target === 'checkout') await this.refuseLazyFetch(repo, invocation, 'status');
+    // As in an unprepared preview: a checkout target on a branch moves the branch's ref, and a
+    // `ref` target only its own private ref, which no other step names.
+    const target =
+      prepared.target === 'checkout' ? await this.checkoutRef(repo, invocation) : prepared.ref;
+    await checkPublication(
+      checks,
+      prepared,
+      result,
+      () => this.tip(repo, target, invocation),
+      invocation,
+    );
+    if (prepared.target !== 'ref') this.tips.set(target, result.commit);
+    return result;
   }
 }

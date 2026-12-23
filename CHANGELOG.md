@@ -46,6 +46,11 @@
   adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
   `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
   on to `defineWorkflow` must take `AnyRoster` instead.
+- Preview a merge that already recorded its preparation as the real resume finishes it (#512; amends
+  ADR 0016). After a merge failed or was interrupted and `HEAD` or the target moved, a dry-run
+  resume merged onto the new commit and could report other conflicts. It now uses the recorded base,
+  inputs, date, identity and result, writes nothing, and reports `baseSource: "recorded"`. A target
+  that changed since fails the preview with the real run's error.
 - Refuse an accepted resume that strict replay would stop before the run changes (#422; amends ADR
   0006). `--strict-replay --accept-code-change` recorded the acceptance and then failed when a live
   step came before unvisited recorded work, or after a healed step. It now returns

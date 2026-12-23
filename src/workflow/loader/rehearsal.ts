@@ -54,21 +54,23 @@ export interface RehearsalCall {
 }
 /**
  * One synthesized `ctx.merge`: the no-op integration of unchanged changes, or a preview over
- * captured commits computed in a temporary object store that is removed after the rehearsal.
- * @internal
+ * captured commits computed in a temporary object store that is removed after the rehearsal. A
+ * merge that already recorded its preparation is previewed from that record. @internal
  */
 export interface RehearsalMerge {
   readonly stepId: string;
   readonly synthesized: true;
   /**
-   * The previewed integration commit (it exists only during the rehearsal), the target's current
-   * commit when nothing was merged, or forty zeros outside a Git working tree.
+   * The previewed integration commit (it exists only during the rehearsal, unless an earlier
+   * execution recorded it), the target's current commit when nothing was merged, or forty zeros
+   * outside a Git working tree.
    */
   readonly commit: string;
   /** Number of merged inputs. */
   readonly inputs: number;
   readonly target: 'ref' | 'checkout' | 'branch';
-  readonly baseSource: 'resolved' | 'placeholder';
+  /** `recorded` when the merge continues its own recorded preparation. */
+  readonly baseSource: 'resolved' | 'recorded' | 'placeholder';
   /** Input commits the preview integrated, as a real merge's `merged`. */
   readonly merged: readonly string[];
   /** Conflicting inputs and paths, as a real merge's `conflicts`. */
@@ -377,7 +379,7 @@ export class RehearsalHarness extends FixtureHarness {
     },
     onWorktree: (event) => {
       this.warnings.add(
-        'Worktree effects are synthesized: isolated calls are planned in a placeholder directory that is never created, report unchanged trees and run no worktrees.setup, and merges of unchanged changes integrate nothing. Merges of captured commits are computed in a temporary object store that is discarded after the rehearsal, so their commit exists only during the preview. A branch on a captured change can differ from a real run.',
+        'Worktree effects are synthesized: isolated calls are planned in a placeholder directory that is never created, report unchanged trees and run no worktrees.setup, and merges of unchanged changes integrate nothing. Merges of captured commits are computed in a temporary object store that is discarded after the rehearsal, so their commit exists only during the preview. A merge that already recorded its preparation is previewed from that record. A branch on a captured change can differ from a real run.',
       );
       if (event.baseSource === 'placeholder')
         this.warnings.add(

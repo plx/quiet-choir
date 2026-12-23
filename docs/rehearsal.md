@@ -473,15 +473,23 @@ time in call order, as real merges do; and a later fresh isolation based on `HEA
 branch starts from its previewed tip. The directory is removed when the rehearsal ends (a killed
 process can leave it behind), so the preview `commit` no longer exists afterwards; it is dated at
 the rehearsal attempt's start, so it also differs from a later real run's commit. A preview records
-no merge preparation and pins, publishes or locks nothing. Without a resolvable repository, a
-preview fails with a configuration error. So does a preview while any custom merge driver
-(`merge.<name>.driver`) is configured, or while `merge.renormalize` is set and any clean, smudge or
-process filter (`filter.<name>.clean`, `.smudge` or `.process`) is configured: `merge-tree` would
-run that command, and it could write outside the quarantine, so the first preview reads this
-configuration with read-only `git config` before any merge and refuses instead of merging
-differently from the real run. Rehearsal Git runs with `GIT_NO_LAZY_FETCH`, so it never fetches a
-missing object from a partial clone's promisor remote, but only Git 2.44 or later honors it: merge
-previews of captured commits in a partial clone (`extensions.partialClone` or a
+no merge preparation and pins, publishes or locks nothing.
+
+A merge that already failed or was interrupted may have recorded its preparation: the base, the
+inputs, the date, the commit identity and perhaps the result. A resume continues from that record,
+wherever `HEAD` or the target is now, and so does its preview (`baseSource: 'recorded'`). It returns
+the recorded result, or computes it from the recorded values, so its `commit` is the one the real
+resume creates or already created. It then makes the real checks before publication: a target that
+moved since, a checkout on another branch and a dirty checkout fail with the real run's error.
+
+Without a resolvable repository, a preview fails with a configuration error. So does a preview while
+any custom merge driver (`merge.<name>.driver`) is configured, or while `merge.renormalize` is set
+and any clean, smudge or process filter (`filter.<name>.clean`, `.smudge` or `.process`) is
+configured: `merge-tree` would run that command, and it could write outside the quarantine, so the
+first preview reads this configuration with read-only `git config` before any merge and refuses
+instead of merging differently from the real run. Rehearsal Git runs with `GIT_NO_LAZY_FETCH`, so it
+never fetches a missing object from a partial clone's promisor remote, but only Git 2.44 or later
+honors it: merge previews of captured commits in a partial clone (`extensions.partialClone` or a
 `remote.<name>.promisor` is configured) need Git 2.44 or later. So does any `git status` read (the
 dirty-source check or a `checkout` target's check), and since `git status` recurses into submodules,
 any of which can be a partial clone, so does that read whenever a submodule is populated (the index
@@ -513,13 +521,13 @@ symlinks are resolved, as a real run resolves them) fail with the real configura
 source checkout with uncommitted or untracked changes records the real warning in
 `worktreeWarnings`. A dry-run resume of a run that already has a ledger skips them and keeps the
 cache root the ledger pinned, whatever `worktrees.root` now says, as the real resume does. Every
-merge, a no-op included, first makes the real merge's target checks: a `branch` target with an
-invalid name, one checked out in any worktree (the current checkout included; use
-`target: 'checkout'` for it) or a symbolic ref, and a `checkout` target with uncommitted or
-untracked changes fail with the real run's error. The worktree listing waits only for other runs in
-the same process, not for the repository's lock file, so a `git worktree add` in another process can
-rarely make it fail. Like the real check, `git status` may run a configured clean filter, such as
-git-lfs, on a file whose timestamps changed.
+merge without a recorded preparation, a no-op included, first makes the real merge's target checks:
+a `branch` target with an invalid name, one checked out in any worktree (the current checkout
+included; use `target: 'checkout'` for it) or a symbolic ref, and a `checkout` target with
+uncommitted or untracked changes fail with the real run's error. The worktree listing waits only for
+other runs in the same process, not for the repository's lock file, so a `git worktree add` in
+another process can rarely make it fail. Like the real check, `git status` may run a configured
+clean filter, such as git-lfs, on a file whose timestamps changed.
 
 `ctx.worktree`, `ctx.exec` or `ctx.step` on a worktree handle, and an agent call isolated on a
 handle still fail before Git or agent invocation with a configuration error. Rehearse those with a
@@ -557,9 +565,10 @@ report contains:
   `{ synthesized: true, base, baseSource }` for a synthesized isolated call (`baseSource` is
   `resolved`, `recorded` or `placeholder`) and null otherwise.
 - `merges`: synthesized `ctx.merge` effects with step ID, `synthesized: true`, `commit` (a previewed
-  commit exists only during the rehearsal), the number of `inputs`, the `target` kind (`ref`,
-  `checkout` or `branch`), `baseSource`, and the `merged` commits and `conflicts`
-  (`{ commit, files }`) a real merge would report.
+  commit exists only during the rehearsal, unless its result was recorded), the number of `inputs`,
+  the `target` kind (`ref`, `checkout` or `branch`), `baseSource` (`resolved`, `recorded` when the
+  merge continues its own recorded preparation, or `placeholder`), and the `merged` commits and
+  `conflicts` (`{ commit, files }`) a real merge would report.
 - `plan`: binary, argv, stdin, cwd, process limits, and private-file placeholders. File contents are
   omitted from the report. The same pure `CliHarness.plan()` validates real invocations, including
   Codex strict-schema checks, before materializing private files.
