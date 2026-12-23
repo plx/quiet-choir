@@ -32,6 +32,8 @@ import { brandError, isBranded } from '../workflow/runtime/error-brand.js';
 // The helper-refinements key is the same kind of contract: a rehearsal skips the marked schemas.
 import { helperRefinements } from '../workflow/runtime/helper-refinements.js';
 import { pollIdentityKey, type InternalPollIdentity } from '../workflow/runtime/poll-identity.js';
+// And the poll-clock key: a rehearsed check tells the waits its virtual time (ADR 0045).
+import { pollClockKey, type InternalPollClock } from '../workflow/runtime/poll-clock.js';
 import {
   codeScanningRead,
   commitSha,
@@ -1113,6 +1115,14 @@ function waitBase(
   };
 }
 
+/**
+ * The time of a check: the wall clock, not the run clock, which observers do not have (ADR 0045).
+ * Under rehearsal it is ahead by the virtual time of the check, so the waits' windows can pass.
+ */
+function checkTime(context: PollContext & InternalPollClock): number {
+  return Date.now() + (context[pollClockKey] ?? 0);
+}
+
 /** The connection a schema failure names, as in `read`, rethrown as IncompleteCollectionError. */
 async function observeRead<R, T>(
   context: PollContext,
@@ -1220,8 +1230,7 @@ function githubWaits(
         ...policy,
         [pollIdentityKey]: { helper: 'github.waitChecks', version: WAIT_VERSION.waitChecks },
         observe: async (context) => {
-          // Wall clock, not the run clock: observers have none (ADR 0045).
-          const now = Date.now();
+          const now = checkTime(context);
           const previous = parseNote(checksNoteSchema, context.previous.note);
           const startedAt = previous?.startedAt ?? now;
           const view = await observeRead(context, id, prHeadRead(repo, pr), maxOutputBytes);
@@ -1323,7 +1332,7 @@ function githubWaits(
         ...policy,
         [pollIdentityKey]: { helper: 'github.waitReview', version: WAIT_VERSION.waitReview },
         observe: async (context) => {
-          const now = Date.now();
+          const now = checkTime(context);
           const previous = parseNote(reviewNoteSchema, context.previous.note);
           const startedAt = previous?.startedAt ?? now;
           const bots: Record<string, BotNote> = { ...previous?.bots };

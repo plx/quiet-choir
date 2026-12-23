@@ -4,8 +4,8 @@
 
 Accepted. Amended by #147 (command fixtures and typed fixture failures) and #148 (synthesized
 worktree isolation; since #217 the accepted-replay probe synthesizes every worktree effect). Amended
-by #507 (exported command failures) and #512 (a merge that recorded its preparation is previewed
-from it).
+by #507 (exported command failures), #512 (a merge that recorded its preparation is previewed from
+it) and #673 (virtual time for the GitHub waits).
 
 ## Context
 
@@ -517,3 +517,19 @@ rule cannot reproduce the failure. Choices:
   Kind `unknown` gets no rule, since the record cannot tell a `ConfigurationError` from an ordinary
   error, and neither does `cancelled`. An inner result with a signal or truncated output still gets
   none.
+
+## Amendment: virtual time for the GitHub waits (#673)
+
+The checks of a rehearsed poll run back to back on a virtual clock, but the observers of
+`quiet-choir/github` measured their windows with `Date.now()`. A rehearsed CodeQL settle or
+`graceMs` therefore never passed, and the wait suspended. The runtime now puts the offset of the
+check's virtual clock on the observer's context under the internal registry key
+`Symbol.for('quiet-choir.poll-clock')` (`workflow/runtime/poll-clock.ts`), and the waits add it to
+the wall clock. Choices:
+
+- The key is internal, like the poll-identity key. A public `PollContext.now` would be a new clock
+  for every observer, which ADR 0045 declined.
+- It holds an offset, not a time. An embedder's `RunOptions.clock` may be far from the wall clock
+  that the waits store in their notes.
+- It is set only when the offset is not zero, so no live check carries it.
+- An author's own observer still sees real time from `Date.now()`.

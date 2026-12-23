@@ -492,6 +492,7 @@ wait, which makes its waits in flight refuse to resume with "wait changed"; star
 
 Observers have no run clock, so the grace, the stale grace and the CodeQL settle are measured with
 the wall clock from the wait's first check, kept in its note; `RunOptions.clock` does not move them.
+In a dry run they are measured on the virtual time of the rehearsed checks instead.
 
 ### Waits under rehearsal
 
@@ -504,6 +505,12 @@ response (`{ data: { repository: { pullRequest } } }` with `number`, `state`, `h
 `sha` and `commits`), a JSON array for the REST comments, reviews and reactions, and
 `{ data: { repository: { pullRequest } } }` with `state`, `headRefOid` and `mergeCommit` for
 `waitPr`.
+
+A rehearsed wait gets [five checks](rehearsal.md#repeated-poll-checks), back to back, and its
+windows pass on their virtual time. With the default spacing, `codeqlReviewer` settles on the third
+check, after 60 seconds, and the wait ends on the fourth; `waitChecks` reports `no-checks` on the
+fifth, after 330 seconds. A longer window or a shorter `every` can leave the wait open after five
+checks, so the rehearsal suspends.
 
 ## Writes
 

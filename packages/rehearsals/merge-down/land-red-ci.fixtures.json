@@ -659,6 +659,17 @@
                                   "databaseId": 555
                                 }
                               }
+                            },
+                            {
+                              "__typename": "CheckRun",
+                              "name": "CodeQL",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS",
+                              "startedAt": "2026-10-20T10:04:00Z",
+                              "detailsUrl": "https://github.com/acme/widgets/runs/556",
+                              "checkSuite": {
+                                "workflowRun": null
+                              }
                             }
                           ]
                         }
@@ -744,12 +755,7 @@
         "--paginate",
         "repos/acme/widgets/code-scanning/alerts?ref=refs%2Fpull%2F42%2Fmerge&state=open&per_page=100"
       ],
-      "code": 1,
-      "json": {
-        "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
-        "documentation_url": "https://docs.github.com/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository",
-        "status": "403"
-      }
+      "json": []
     },
     {
       "step": "gate/1/refresh/ci",
@@ -865,6 +871,17 @@
                                   "databaseId": 555
                                 }
                               }
+                            },
+                            {
+                              "__typename": "CheckRun",
+                              "name": "CodeQL",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS",
+                              "startedAt": "2026-10-20T10:04:00Z",
+                              "detailsUrl": "https://github.com/acme/widgets/runs/556",
+                              "checkSuite": {
+                                "workflowRun": null
+                              }
                             }
                           ]
                         }
@@ -950,12 +967,7 @@
         "--paginate",
         "repos/acme/widgets/code-scanning/alerts?ref=refs%2Fpull%2F42%2Fmerge&state=open&per_page=100"
       ],
-      "code": 1,
-      "json": {
-        "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
-        "documentation_url": "https://docs.github.com/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository",
-        "status": "403"
-      }
+      "json": []
     },
     {
       "step": "land/ci/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",

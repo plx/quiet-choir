@@ -14,6 +14,11 @@
   push replaced. Inside `staleGraceMs` it is a stale view without a compare, since the new head does
   not descend from it. It enters the input only when given, like `requiredChecks`, so no version
   changes.
+- Amended by #673: under rehearsal the observers add the check's virtual offset to `Date.now()`, so
+  the grace, the stale grace and the CodeQL settle pass across the rehearsed checks. The runtime
+  hands the offset over under the internal key `Symbol.for('quiet-choir.poll-clock')`
+  (`poll-clock.ts`), an offset rather than a time so that a custom run clock still never mixes with
+  the wall clock. A live check carries no such key, and the public observer context has no clock.
 
 ## Context
 

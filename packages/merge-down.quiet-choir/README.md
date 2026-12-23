@@ -273,29 +273,7 @@ any multi-line literal in `workflows/`, and rehearses the cases in
 [`packages/rehearsals/merge-down/`](../rehearsals/merge-down) (kept outside the package root, which
 is fingerprinted) with `execute --dry-run --harness fixture:<case>.fixtures.json`: `clean-land` (a
 stacked PR retargeted to `main` with nothing to push, noted, merged in round 1), `fix-round` (a
-stacked PR retargeted before the push, a Codex thread fixed with a commit and replied to, a review
-finding filed under a new follow-up epic and listed in its checklist, a new thread that only the
-gate's refresh read after CI sees triaged, merged in round 2), `stop-at-fix` (`until: fix`, with the
-planned `Addressed in` reply), `dependabot-close` (a Dependabot PR that stays open after its closing
-comment and is closed by the workflow), `dirty-fix` (the fixer leaves uncommitted edits, so its
-check fails as `dirty worktree` and the surgeon's repair is checked instead), `blocked-gate` (red
-CI, a rerun that fails again, `maxCiRepairs: 0`), `rerun-reconciled` (red CI whose failed jobs were
-already re-run: the gate still waits, records the flake and calls no fixer), `land-red-ci` (the gate
-sees green CI but the land-time wait sees red: blocked at `land`, no merge), `land-required-check`
-(a required check that the gate and the land-time wait see green is missing from the land guards'
-rollup: blocked at `land`, no merge), `fork-head` (a PR whose head is in a fork: blocked at
-`prepare` before any git command or push), `land-retry` (the first merge attempt passes its guards
-but its PUT fails; the retry rereads them, finds a new unanswered thread and blocks at `land`
-without a second PUT), `multi-issue` (a PR that closes three issues of its repository and one of
-another: reviewed against its own three, of which land confirms two and leaves the one whose closing
-reference is gone by the merge), `multi-issue-keep-open` (the review finds one of them unfinished:
-blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed:
-no CI wait or rollup read, merged with the note that CI was not consulted), and `toolchain`
-(`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its shell rules and
-guidance and no npm ones). Every agent call and command is answered by its fixtures
-(`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case
-lists in `failures`, and a case's `order` lists steps that must start in that order (the retarget
-before the push). It runs in `npm run check` and in the Package rehearsals CI job.
+stacked PR retargeted before the push, a Codex thread fixed with a commit and replied to, a review finding filed under a new follow-up epic and listed in its checklist, a new thread that only the gate's refresh read after CI sees triaged, merged in round 2), `stop-at-fix` (`until: fix`, with the planned `Addressed in` reply), `dependabot-close` (a Dependabot PR that stays open after its closing comment and is closed by the workflow), `dirty-fix` (the fixer leaves uncommitted edits, so its check fails as `dirty worktree` and the surgeon's repair is checked instead), `blocked-gate` (red CI, a rerun that fails again, `maxCiRepairs: 0`), `rerun-reconciled` (red CI whose failed jobs were already re-run: the gate still waits, records the flake and calls no fixer), `land-red-ci` (a CodeQL check that settles without alerts and green CI at the gate, but the land-time wait sees red: blocked at `land`, no merge), `land-required-check` (a required check that the gate and the land-time wait see green is missing from the land guards' rollup: blocked at `land`, no merge), `fork-head` (a PR whose head is in a fork: blocked at `prepare` before any git command or push), `land-retry` (the first merge attempt passes its guards but its PUT fails; the retry rereads them, finds a new unanswered thread and blocks at `land` without a second PUT), `multi-issue` (a PR that closes three issues of its repository and one of another: reviewed against its own three, of which land confirms two and leaves the one whose closing reference is gone by the merge), `multi-issue-keep-open` (the review finds one of them unfinished: blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed: no CI wait or rollup read, merged with the note that CI was not consulted), and `toolchain` (`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its shell rules and guidance and no npm ones). Every agent call and command is answered by its fixtures (`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case lists in `failures`, and a case's `order` lists steps that must start in that order (the retarget before the push). It runs in `npm run check` and in the Package rehearsals CI job.
 
 ## Measurements
 
@@ -339,5 +317,4 @@ follow-up epic #594:
 | The Codex harness has no review mode, so `codex review` is a command effect               | 0063      | #670  |
 | `std` has no shell-capable roster fragment and no limits sized for long fix rounds        | 0063      | #671  |
 | `identity: 'version'` is internal, but package mechanics need source-independent identity | 0063/0065 | #672  |
-| Wall-clock settle windows in waits cannot be rehearsed (CodeQL settle, `graceMs`)         | 0045      | #673  |
 | Fixtures for multi-read waits must spell full GraphQL argv                                | 0065      | #675  |

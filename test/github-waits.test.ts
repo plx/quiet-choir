@@ -2184,6 +2184,106 @@ describe('waitReview', () => {
   });
 });
 
+// A rehearsal checks a wait back to back, so its windows pass only on the rehearsal's virtual time.
+describe('rehearsed windows', () => {
+  /** Rehearse `wait` against `scenario` and report its result, reads and real duration. */
+  async function rehearse(scenario: Scenario, wait: (gh: GithubClient) => Promise<unknown>) {
+    const { runner, log } = inProcess(scenario);
+    const limits: unknown[] = [];
+    const started = Date.now();
+    const result = await runWorkflow(
+      definition((ctx) => wait(github(ctx, { repo: REPO }))),
+      {
+        ...setup(),
+        execRunner: runner,
+        harness: { kind: 'dry-run', invoke: () => Promise.reject(new Error('no agents')) },
+        rehearsal: { onPollLimit: (event) => limits.push(event) },
+      },
+    );
+    return { result, log, limits, elapsed: Date.now() - started };
+  }
+
+  it.each([
+    ['findings', [7], { status: 'findings', detail: { alerts: [7] } }],
+    ['clean', [], { status: 'clean', detail: null }],
+  ] as const)('lets a CodeQL settle of a minute end %s', async (status, alerts, verdict) => {
+    const { result, log, limits, elapsed } = await rehearse(
+      {
+        ...finalReads,
+        'pr.head': [{ json: prHead() }],
+        'codeScanning.alerts': [{ json: openAlerts(...alerts) }],
+      },
+      (gh) =>
+        gh.waitReview('review', {
+          pr: 338,
+          sha: SHA,
+          since: SINCE,
+          reviewers: [codeqlReviewer()],
+          timeoutMs: 3_600_000,
+        }),
+    );
+    expect(result.output).toMatchObject({ status, by: [{ name: 'codeql', ...verdict }] });
+    // Checks at 0, 30 and 60 s, then the one that ends the wait.
+    expect(log.filter((read) => read === 'pr.head')).toHaveLength(4);
+    expect(limits).toEqual([]);
+    expect(elapsed).toBeLessThan(30_000);
+  });
+
+  it('lets the default graceMs end in no-checks', async () => {
+    const { result, log, limits } = await rehearse(
+      { 'pr.head': [{ json: prHead({ checks: [] }) }] },
+      (gh) => gh.waitChecks('ci', { pr: 338, sha: SHA, timeoutMs: 3_600_000 }),
+    );
+    expect(result.output).toMatchObject({ status: 'no-checks' });
+    // 0, 30, 90, 210 and 330 s: the last of the five checks is past the grace of 300 s.
+    expect(log).toHaveLength(5);
+    expect(limits).toEqual([]);
+  });
+
+  it('lets staleGraceMs expire', async () => {
+    const { result, log } = await rehearse(
+      { 'pr.head': [{ json: prHead({ head: OTHER }) }] },
+      (gh) =>
+        gh.waitChecks('ci', {
+          pr: 338,
+          sha: SHA,
+          previousHead: OTHER,
+          staleGraceMs: 90_000,
+          timeoutMs: 3_600_000,
+        }),
+    );
+    expect(result.output).toMatchObject({ status: 'head-moved', headRefOid: OTHER });
+    expect(log).toHaveLength(3);
+  });
+
+  it('gives a custom reviewer the virtual time as now', async () => {
+    const seen: number[] = [];
+    await rehearse({ ...finalReads, 'pr.head': [{ json: prHead() }] }, (gh) =>
+      gh.waitReview('review', {
+        pr: 338,
+        sha: SHA,
+        since: SINCE,
+        reviewers: [
+          {
+            name: 'clocked',
+            login: 'clocked[bot]',
+            reads: [],
+            identity: { clocked: 1 },
+            observe: (_activity, context) => {
+              seen.push(context.now);
+              return { status: seen.length < 3 ? 'pending' : 'clean' };
+            },
+          },
+        ],
+        timeoutMs: 3_600_000,
+      }),
+    );
+    const [start = 0, second = 0, third = 0] = seen;
+    expect(second - start).toBeGreaterThanOrEqual(30_000);
+    expect(third - start).toBeGreaterThanOrEqual(60_000);
+  });
+});
+
 describe('one wait record per wait', () => {
   it.each(['checks', 'pr', 'review'] as const)(
     'records one %s wait step over three checks and no exec steps',

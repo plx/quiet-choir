@@ -155,6 +155,11 @@
   `retry.on: ['process']` no longer retries it. The same holds for any other `ENOENT` or `EPIPE`
   error that did not come from starting a process, such as one from `node:fs` in a step callback.
   Record schema revision 24; failures saved before replay as they were.
+- Let the windows of the GitHub waits pass in a dry run (#673; amends ADRs 0016 and 0045). The
+  checks of a rehearsed wait run back to back, so `graceMs`, `staleGraceMs` and the settle of
+  `codeqlReviewer` never expired and the rehearsal suspended. They now follow the virtual time of
+  the rehearsed checks, as does the `now` a custom `ReviewerBot` gets. Live runs still use the wall
+  clock.
 - Let `waitChecks` and `waitReview` accept the head that a force-push replaced as a stale view
   (#666; amends ADR 0045). Pass its full SHA as `previousHead`, with a positive `staleGraceMs`:
   while GitHub still reports it inside that window the wait keeps waiting, and after the window it

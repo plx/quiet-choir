@@ -97,7 +97,10 @@ export interface ReviewerContext {
   readonly sha: string;
   /** The wait's `since`, Unix epoch milliseconds: activity older than this is stale. */
   readonly since: number;
-  /** Wall-clock time of this check, Unix epoch milliseconds, read by the wait's observer. */
+  /**
+   * Wall-clock time of this check, Unix epoch milliseconds, read by the wait's observer. In a dry
+   * run it advances with the rehearsed checks, although no real time passes between them.
+   */
   readonly now: number;
   /** The reviewer's own progress from earlier checks. */
   readonly previous: {
