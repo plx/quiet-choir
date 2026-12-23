@@ -150,7 +150,8 @@ npm run cli -- workflow execute \
 Cost gates use available reported usage, including failures; unknown costs remain unknown and
 already admitted work may overshoot. Resume a budget-stopped run with a higher cap. A suspended
 approval/stage gate exits 75: inspect `workflow pending`, answer its exact step with
-`workflow answer ... --by human:<name>`, then resume the **same run ID**. Bootstrap reuses the saved
+`workflow answer ... --by human:<NAME>` (replace `<NAME>` with the name of the person who answered;
+the literal placeholder is refused), then resume the **same run ID**. Bootstrap reuses the saved
 plan; SDLC passes a redo answer only to the requesting stage and its new round.
 
 Batch 01 makes raw calls: it preserves its optional `$claude` input (`model`, `tools`,

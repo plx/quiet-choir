@@ -148,11 +148,12 @@ other refusal (malformed or non-JSON envelope, stale fingerprint, earlier run ge
 delivery, a refinement that throws) records only `error`, and `issues` is absent. Submit a corrected
 answer after rejection. Accepted files remain beside the checkpoint for audit.
 
-`by` is self-asserted. A human question requires `human:<name>` as a guardrail; it is not proof that
-a human answered. Filesystem access is the trust boundary. Calling agents must ask the human and
-carry back their answer, never invent a human attribution. Delivery can race with withdrawal: a
-success means queued delivery, while authoritative acceptance belongs to the owner. The ledger is
-still at least once; no inbox write makes later filesystem or external mutations transactional.
+`by` is self-asserted. A human question requires `human:<NAME>`, with the placeholder replaced, as a
+guardrail; it is not proof that a human answered. Filesystem access is the trust boundary. Calling
+agents must ask the human and carry back their answer, never invent a human attribution. Delivery
+can race with withdrawal: a success means queued delivery, while authoritative acceptance belongs to
+the owner. The ledger is still at least once; no inbox write makes later filesystem or external
+mutations transactional.
 
 ## Embedding
 

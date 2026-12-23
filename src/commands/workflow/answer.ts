@@ -39,7 +39,10 @@ export default class WorkflowAnswer extends WorkflowCommand {
       description: 'Answer as JSON; --json VALUE also requests JSON output',
       required: true,
     }),
-    by: Flags.string({ description: 'Self-asserted author; human questions require human:<name>' }),
+    by: Flags.string({
+      description:
+        "Self-asserted author; human questions require human:<NAME>, with <NAME> replaced by the human's real name (the literal placeholder is refused)",
+    }),
     resume: Flags.boolean({ description: 'After delivery, resume using the stored entrypoint' }),
     full: Flags.boolean({
       description:
