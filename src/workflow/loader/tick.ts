@@ -112,9 +112,10 @@ export interface TickResumedEntry {
  * the maximum number of consecutive times without completing a new step. `deadline`: the run was
  * due or stale when read but less than the claim margin of this tick's timeout remained (a run first
  * seen inside the margin also gets no lock, orphan, crash-loop or source check), or the timeout
- * passed before the run was read. `cancelled`: tick retired the lock of an owner that a `workflow
- * cancel` had targeted and that exited (force-killed) before saving, and saved the run as cancelled
- * instead of resuming it (ADR 0058); it is final, like any run saved cancelled. @internal
+ * passed before the run was read. `cancelled`: a `workflow cancel` had targeted an owner that exited
+ * (force-killed) before saving, and tick saved the run as cancelled instead of resuming it, either
+ * because it retired that owner's lock or because an earlier tick had accepted the request but could
+ * not save (ADR 0058); it is final, like any run saved cancelled. @internal
  */
 export type TickSkipReason =
   | 'not due'
@@ -640,8 +641,9 @@ export class TickWorkflowExecutor implements Executor<
             const latest = await owned.read();
             if (!latest) throw new Error(`Run ${id} disappeared after acquiring ownership.`);
             run = latest;
-            // A forced cancel bound to the owner whose lock this tick just retired: save the run
-            // cancelled instead of resuming it. Uses no --max-runs attempt and counts no recovery.
+            // A forced cancel bound to the owner whose lock this tick just retired, or accepted by an
+            // earlier tick: save the run cancelled instead of resuming it. Uses no --max-runs attempt
+            // and counts no recovery.
             const cancelled = await honourForcedCancel(plan.stateDir, owned, latest);
             if (cancelled !== undefined) {
               skip(id, 'cancelled', { message: cancelled });

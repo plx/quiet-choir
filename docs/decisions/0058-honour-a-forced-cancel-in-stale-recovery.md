@@ -14,9 +14,10 @@
   hint and for its decision under the lock. An explicit resume still wins, because it adds an
   execution. `workflow unlock` alone no longer undoes a request that a tick accepted, since the
   cancellation was already decided under the lock. Two cases remain accepted risks, and the next
-  tick then resumes the run as before: tick dies between retiring the dead lock and writing the
-  mark, or both the mark and the save fail, as on a full disk. `cancel.json` keeps `version: 1`, and
-  older builds ignore the field.
+  tick then resumes the run as before: tick dies or fails between retiring the dead lock and writing
+  the mark, for example because it cannot publish its own lock or read the record under it; or both
+  the mark and the save fail, as on a full disk. `cancel.json` keeps `version: 1`, and older builds
+  ignore the field.
 - Amended by #491: a repeated `workflow cancel` no longer names `workflow unlock` while a request
   still applies to the ownerless lock it finds, because the unlock would make that request inert.
   The `run.locked` refusal says that the next tick ends the run, and has `details.requestKept: true`
