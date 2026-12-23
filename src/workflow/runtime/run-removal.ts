@@ -60,8 +60,8 @@ export interface RemoveRunOptions {
    * @internal `workflow prune` only: the `updatedAt` of the record it selected. A removal refuses
    * with `run.exists` when the record carries another value, on the first read (a dry run too, so a
    * preview never lists a run a real prune would refuse) or, for a real removal, again under the
-   * lock, so prune never deletes a run that changed after it was selected. `workflow rm` never
-   * sets it.
+   * lock, so prune never deletes a run that changed after it was selected. For a leftover launch
+   * directory it is the `newest` prune scanned. `workflow rm` never sets it.
    */
   readonly expectedUpdatedAt?: string;
   /**
@@ -831,7 +831,8 @@ export async function planLeftoverRemoval(
  * `<runId>/` to a tombstone (the commit point), flushes the container and deletes the tombstone.
  * The signal is honoured up to the rename: an abort until then leaves the directory in place.
  * It never removes a run, so prune calls it directly for the leftovers it scanned (ADR 0070), as it
- * calls {@link finishInterruptedRemoval}. @internal
+ * calls {@link finishInterruptedRemoval}. Prune passes the scanned `newest` as `expectedUpdatedAt`,
+ * and a directory whose newest file has changed since is refused with `run.exists`. @internal
  */
 export async function removeLaunchLeftover(
   stateDir: string,
@@ -862,6 +863,18 @@ export async function removeLaunchLeftover(
       throw await missingRunError({ runId, stateDir });
     }
     if (!current.removable) throw inFlightRefusal(runId, current.launches);
+    // Another start may have reused the ID since prune's scan and failed too, leaving newer logs.
+    if (options.expectedUpdatedAt !== undefined && current.newest !== options.expectedUpdatedAt)
+      throw new RunRefusedError(
+        'run.exists',
+        runId,
+        `The leftover launch directory of ${runId} changed after prune selected it (newest file ${options.expectedUpdatedAt}, now ${current.newest}); nothing was removed. Re-run prune to judge it again.`,
+        jsonValue({
+          stateDir,
+          expectedUpdatedAt: options.expectedUpdatedAt,
+          updatedAt: current.newest,
+        }),
+      );
     // The last point where an abort leaves the directory in place.
     signal?.throwIfAborted();
     const tombstone = join(stateDir, tombstoneName(runId));

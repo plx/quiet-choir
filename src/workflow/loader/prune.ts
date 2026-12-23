@@ -464,8 +464,8 @@ async function sweepInterruptedRemovals(
  * Remove (or, in a dry run, plan) every leftover launch directory in the scanned containers that is
  * older than `olderThanMs`, oldest first, each through `removeLaunchLeftover` (ADR 0070). That judges
  * the launches and the locks as `workflow rm ID` does and re-checks under the legacy guard, and it
- * never removes a run, so an ID that a run took after the scan is refused. A refusal or a failure
- * becomes a skipped entry. A signal stops it between leftovers, or inside one, with `error` set.
+ * never removes a run, so an ID that a run took after the scan is refused, as is a leftover whose
+ * newest file changed. A refusal or a failure becomes a skipped entry. A signal stops it between leftovers, or inside one, with `error` set.
  */
 async function pruneLeftovers(
   stateDirs: readonly string[],
@@ -498,7 +498,8 @@ async function pruneLeftovers(
         ? await planLeftoverRemoval(stateDir, { runId, stateDir }, leftover, live.commandLauncher)
         : await removeLaunchLeftover(
             stateDir,
-            { runId, stateDir },
+            // A later start may reuse the ID and fail; its logs are not what --older-than judged.
+            { runId, stateDir, expectedUpdatedAt: leftover.newest },
             leftover,
             {
               signal,

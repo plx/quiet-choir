@@ -442,8 +442,8 @@ and `--missing-cwd` do not narrow leftovers. `leftoverLaunches` is `{removed, sk
 without the flag): `removed[]` entries are `{runId, stateDir, path, bytes, launches, newest, log}`
 as in `workflow list`, and `skipped[]` entries add `{reason, code, message, details}`, where
 `reason` is `active` (the start may still be running, `run.active`), `locked` (a held guard),
-`changed` (a run now holds the ID, which is never removed), `gone` or `storage`. `bytes` at the top
-level counts only runs.
+`changed` (a run now holds the ID, which is never removed, or another failed start wrote to the
+directory after the scan), `gone` or `storage`. `bytes` at the top level counts only runs.
 
 `roots` is empty unless both `--missing-cwd` and `--all` are given; then, after the run removals,
 prune judges every stale XDG project root

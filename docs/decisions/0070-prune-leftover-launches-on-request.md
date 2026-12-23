@@ -38,8 +38,8 @@ containers. Without the flag prune behaves as before.
 - **What stays is reported.** A leftover whose start may still be running is listed as skipped with
   the reason `active` (`run.active`). `workflow list` omits such a leftover, but an operator who
   asks prune to remove leftovers should see why one remains. A held guard is `locked`, an ID that
-  became a run is `changed`, one that is gone is `gone`, and another failure is `storage`. The batch
-  goes on.
+  became a run, or whose directory another failed start wrote to after the scan, is `changed`, one
+  that is gone is `gone`, and another failure is `storage`. The batch goes on.
 - **The result keeps runs and leftovers apart.** `leftoverLaunches` is `{removed, skipped}`, with
   the entries that `workflow list` prints and, for a skipped one, `reason`, `code`, `message` and
   `details`. `bytes` stays the sum of the removed runs. An interruption reports the leftovers

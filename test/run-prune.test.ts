@@ -1280,6 +1280,24 @@ describe('workflow prune --leftover-launches', () => {
     expect((await readRun({ stateDir, runId: 'taken' })).status).toBe('completed');
   });
 
+  it('keeps the logs of a start that reused a selected ID and failed after the scan', async () => {
+    const reused = await leftover('reused', { ageMs: 3 * day });
+    const fresh = join(reused, 'launch', '2.log');
+    const outcome = await pruneRuns(plan({ ...alone, olderThanMs: day }), processRunner, {
+      beforeLock: async () => {
+        await writeFile(fresh, 'second failure\n');
+        const runner = { pid: DEAD, host: hostname(), osStartTime: null };
+        await writeFile(join(reused, 'launch', '2.runner.json'), JSON.stringify(runner));
+      },
+    });
+    assert(outcome.kind === 'done');
+    expect(outcome.result.leftoverLaunches).toMatchObject({
+      removed: [],
+      skipped: [{ runId: 'reused', reason: 'changed', code: 'run.exists' }],
+    });
+    expect(await readFile(fresh, 'utf8')).toBe('second failure\n');
+  });
+
   it('stops between leftovers on a signal and reports those removed so far', async () => {
     const first = await leftover('first', { ageMs: 2 * hour });
     const second = await leftover('second');
