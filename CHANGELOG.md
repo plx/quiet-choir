@@ -183,6 +183,11 @@
   implement work in repositories that are not npm projects. execute-epic-ticket passes it to its
   merge-down child. Without it, the roster calls, their fingerprints and the rendered prompts are
   unchanged.
+- Keep the types of `done` in a `ctx.wait` command poll source built by spreading, such as
+  `poll: { ...source, ...command, done: … }` (#525). `workflow validate` could reject one that has a
+  `noteSchema` (TS7006, TS2322) when an observer poll with the same note type came earlier in the
+  workflow, and TypeScript 7.0 rejected every one. The inline form always worked. Only the order of
+  the members of `CommandPollSource` changes.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at
