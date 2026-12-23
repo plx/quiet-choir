@@ -72,12 +72,13 @@ inserted; inspect `truncated`. The step completes with that result, so a resume 
 under a larger `maxOutputBytes`. When partial output would mislead, as in a listing, pass
 `overflow: 'fail'`: the command is stopped and the attempt fails with kind `output-limit`, so the
 step stays unfinished and a resume with a larger `maxOutputBytes` runs it again. The `std.exec` Git
-helpers do this. JSON commands always fail on overflow and refuse `overflow: 'truncate'`. A capture
-is also incomplete when a process that left the command's group kept its pipes open; a larger cap
-does not help there. POSIX adapters own the process group, reap same-group descendants after exit,
-and bound inherited-pipe draining. A child that escapes into a separate session/group is outside
-that ownership, as with native agents. Windows process-tree semantics are weaker; filesystem
-durability uses the existing local POSIX contract.
+helpers do this. With `onError: 'return'` that failure settles and replays like any other, so a
+larger cap then needs a new step ID, or a fork that invalidates the step. JSON commands always fail
+on overflow and refuse `overflow: 'truncate'`. A capture is also incomplete when a process that left
+the command's group kept its pipes open; a larger cap does not help there. POSIX adapters own the
+process group, reap same-group descendants after exit, and bound inherited-pipe draining. A child
+that escapes into a separate session/group is outside that ownership, as with native agents. Windows
+process-tree semantics are weaker; filesystem durability uses the existing local POSIX contract.
 
 Identity covers the command, canonical cwd, hash of the explicit environment overlay, stdin digest,
 `inheritEnv`, `scrubEnv` when it is enabled, the names in `passEnv`, accepted exit codes, output

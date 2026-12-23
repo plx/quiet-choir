@@ -80,5 +80,7 @@ helpers of `std.exec` always use it. Choices:
 - **A completed truncated result stays what it is.** It replays under `fail` too, because replay
   does not judge a saved result by policy. `std.exec.git` still refuses such a step, and says to use
   a new ID or to fork and invalidate it.
+- **A settled failure stays settled.** With `onError: 'return'` the workflow asked for the failure
+  as a saved value, so a resume replays it whatever the cap is, as it does for `exec.json`.
 - **Not for JSON.** `exec.json` refuses `truncate`, and a command poll, whose output is JSON, does
   not take the option.

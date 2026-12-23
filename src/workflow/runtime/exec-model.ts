@@ -75,8 +75,11 @@ export interface ExecOptions {
    *
    * Use `fail` when partial output would mislead: the step stays unfinished, so a resume with a
    * larger `maxOutputBytes` runs the command again, while a truncated result completes the step and
-   * replays as it is. Policy, not replay identity, like the cap: changing it never refuses a
-   * resume, and a result that completed truncated still replays truncated under `fail`.
+   * replays as it is. With `onError: 'return'` the failure settles and replays too, so a larger cap
+   * then needs a new step ID, or a fork that invalidates the step.
+   *
+   * Policy, not replay identity, like the cap: changing it never refuses a resume, and a result
+   * that completed truncated still replays truncated under `fail`.
    */
   readonly overflow?: 'truncate' | 'fail';
   /** Explicit retries for commands safe to repeat. */

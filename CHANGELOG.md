@@ -94,7 +94,8 @@
   `output-limit` and stays unfinished, and the resume reads again. Any plain command can ask for
   this with the new `ctx.exec` option `overflow: 'fail'`; the default still completes with the first
   and last half. The option is policy, so existing steps replay unchanged. A step already saved with
-  truncated output still refuses, and its message now says how to continue.
+  truncated output still refuses, and its message now says how to continue. With `onError: 'return'`
+  the failure settles, so it replays whatever the cap is.
 - Pass named host variables to a command without hashing their values (#792; ADR 0021).
   `ctx.exec(id, argv, { inheritEnv: false, passEnv: ['PATH', 'HOME'] })` starts the command with
   those host variables, the `env` overlay and the run metadata only. The step's identity and the
