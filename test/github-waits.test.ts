@@ -1073,6 +1073,10 @@ describe('aggregation, threads, heads and classification', () => {
     expect(headDecision(ANCESTOR, SHA, { ...options, stale: [ANCESTOR] })).toBe('stale');
     expect(headDecision(ANCESTOR, SHA, { ...options, now: 5_000 })).toBe('moved');
     expect(headDecision(ANCESTOR, SHA, { ...options, staleGraceMs: 0 })).toBe('moved');
+    const replaced = { ...options, previousHead: OTHER };
+    expect(headDecision(OTHER, SHA, replaced)).toBe('stale');
+    expect(headDecision(ANCESTOR, SHA, replaced)).toBe('compare');
+    expect(headDecision(OTHER, SHA, { ...replaced, now: 5_000 })).toBe('moved');
     // A synthesized dry-run head cannot be compared.
     expect(headDecision('string', SHA, options)).toBe('moved');
   });
@@ -1570,6 +1574,86 @@ describe('waitChecks', () => {
     }
   });
 
+  describe('with previousHead', () => {
+    // OTHER is the head a rebase push replaced: SHA does not descend from it.
+    const waitOf = {
+      waitChecks: (gh: GithubClient, options: { staleGraceMs: number; previousHead?: string }) =>
+        gh.waitChecks('wait', { pr: 338, sha: SHA, every: 5, timeoutMs: 60_000, ...options }),
+      waitReview: (gh: GithubClient, options: { staleGraceMs: number; previousHead?: string }) =>
+        gh.waitReview('wait', {
+          pr: 338,
+          sha: SHA,
+          since: SINCE,
+          reviewers: [
+            {
+              name: 'done',
+              login: 'done-bot[bot]',
+              reads: ['comments'],
+              identity: { done: 1 },
+              observe: () => ({ status: 'clean' }),
+            },
+          ],
+          every: 5,
+          timeoutMs: 60_000,
+          ...options,
+        }),
+    };
+    const kinds = ['waitChecks', 'waitReview'] as const;
+    const reads = { 'issue.comments': [{ json: [] }], ...finalReads };
+
+    it.each(kinds)('%s waits through the replaced head without a compare', async (kind) => {
+      const { runner, log } = inProcess({
+        'pr.head': [
+          { json: prHead({ head: OTHER }) },
+          { json: prHead({ head: OTHER }) },
+          { json: prHead() },
+        ],
+        ...reads,
+      });
+      const result = await run(
+        (gh) => waitOf[kind](gh, { staleGraceMs: 30_000, previousHead: OTHER }),
+        runner,
+      );
+      expect(result.output).toMatchObject({
+        status: kind === 'waitChecks' ? 'success' : 'clean',
+        headRefOid: SHA,
+      });
+      expect(log.slice(0, 3)).toEqual(['pr.head', 'pr.head', 'pr.head']);
+      expect(log).not.toContain('repo.compare');
+    });
+
+    it.each(kinds)('%s reports the replaced head as moved after staleGraceMs', async (kind) => {
+      const { runner, log } = inProcess({
+        'pr.head': [{ json: prHead({ head: OTHER }) }],
+        ...reads,
+      });
+      const started = Date.now();
+      const result = await run(
+        (gh) => waitOf[kind](gh, { staleGraceMs: 100, previousHead: OTHER }),
+        runner,
+      );
+      expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+      expect(result.output).toMatchObject({ status: 'head-moved', headRefOid: OTHER });
+      expect(log.length).toBeGreaterThanOrEqual(2);
+      expect(log).not.toContain('repo.compare');
+    });
+
+    it.each(kinds)('%s still ends at once on any other unrelated head', async (kind) => {
+      const third = 'cccccccccccccccccccccccccccccccccccccccc';
+      const { runner, log } = inProcess({
+        'pr.head': [{ json: prHead({ head: third }) }],
+        'repo.compare': [{ json: { status: 'diverged' } }],
+        ...reads,
+      });
+      const result = await run(
+        (gh) => waitOf[kind](gh, { staleGraceMs: 30_000, previousHead: OTHER }),
+        runner,
+      );
+      expect(result.output).toMatchObject({ status: 'head-moved', headRefOid: third });
+      expect(log).toEqual(['pr.head', 'repo.compare']);
+    });
+  });
+
   it('fails on bad credentials from the compare instead of calling the head moved', async () => {
     const { runner } = inProcess({
       'pr.head': [{ json: prHead({ head: ANCESTOR }) }],
@@ -1709,6 +1793,31 @@ describe('arguments', () => {
       'requiredChecks number',
       (gh) => gh.waitChecks('ci', { pr: 1, sha: SHA, requiredChecks: [1 as never], timeoutMs: 1 }),
       'waitChecks requiredChecks must be an array of nonempty strings',
+    ],
+    [
+      'abbreviated previousHead',
+      (gh) =>
+        gh.waitChecks('ci', {
+          pr: 1,
+          sha: SHA,
+          previousHead: OTHER.slice(0, 7),
+          staleGraceMs: 1,
+          timeoutMs: 1,
+        }),
+      'waitChecks previousHead must be the full 40-character commit SHA',
+    ],
+    [
+      'previousHead without a grace',
+      (gh) =>
+        gh.waitReview('review', {
+          pr: 1,
+          sha: SHA,
+          since: 0,
+          reviewers: [codexReviewer()],
+          previousHead: OTHER,
+          timeoutMs: 1,
+        }),
+      'waitReview previousHead needs a positive staleGraceMs',
     ],
     [
       'bad until',

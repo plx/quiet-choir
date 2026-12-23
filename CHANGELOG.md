@@ -155,6 +155,13 @@
   `retry.on: ['process']` no longer retries it. The same holds for any other `ENOENT` or `EPIPE`
   error that did not come from starting a process, such as one from `node:fs` in a step callback.
   Record schema revision 24; failures saved before replay as they were.
+- Let `waitChecks` and `waitReview` accept the head that a force-push replaced as a stale view
+  (#666; amends ADR 0045). Pass its full SHA as `previousHead`, with a positive `staleGraceMs`:
+  while GitHub still reports it inside that window the wait keeps waiting, and after the window it
+  ends with `head-moved`. Before, a wait that started too soon after a rebase push ended at once. It
+  is part of the wait's identity only when given, so existing waits are unaffected. The merge-down
+  package passes the head its push replaced; it keeps its poll for the new head, because `pr.edit`
+  needs it too.
 - Return the author of a pull request from `pr.view` (#667; amends ADR 0044): `author` is the login,
   or `ghost` for a deleted account, and `authorIsBot` says whether it is a bot. The merge-down
   package now takes a pull request as a dependency update when the Dependabot bot opened it, not

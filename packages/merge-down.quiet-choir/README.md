@@ -241,8 +241,10 @@ invalid input fails before the run starts.
   retarget is not repeated. A missing link is a note, and land closes the issue explicitly.
 - **A retarget with nothing to push** leaves CI as it ran against the old base, since only the push
   restarts it; the ledger notes this, which explains a required check that never registers.
-- **Stale heads.** Before the waits, a poll confirms GitHub reports the pushed head, because the
-  waits accept only an ancestor as a stale view, not the head a rebase push leased against.
+- **Stale heads.** After a push, a poll confirms that GitHub reports the new head before the closing
+  keyword is edited and Codex is asked for a review: `pr.edit` refuses to write while it reads
+  another head. The waits that follow get the head the push replaced as `previousHead`, so a late
+  view of it does not end them.
 - **Codex in `github` mode** counts as having reviewed when a Codex thread exists; the summary-row
   and reaction history the native helper read is the `codexReviewer` wait's business now.
 - **Thread replies and alert dismissals** that fail fail the run (resumable; the writes are
@@ -333,7 +335,6 @@ follow-up epic #594:
 
 | Gap                                                                                       | ADR       | Issue |
 | ----------------------------------------------------------------------------------------- | --------- | ----- |
-| Waits accept only an ancestor as a stale head, not the head a rebase push leased against  | 0045      | #666  |
 | No timeline read, and `issue.view` cannot tell an issue from a pull request number        | 0044      | #669  |
 | The Codex harness has no review mode, so `codex review` is a command effect               | 0063      | #670  |
 | `std` has no shell-capable roster fragment and no limits sized for long fix rounds        | 0063      | #671  |

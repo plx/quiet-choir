@@ -501,6 +501,22 @@ a head that `sha` descends from is a stale view: the wait asks GitHub's compare 
 (`gh api repos/O/R/compare/HEAD...SHA`) and keeps waiting when it says `ahead`. Any other head, or
 any different head after the window, is `head-moved`. A stale view never yields a result.
 
+After a rebase, `sha` does not descend from the head its push replaced, so that head would end the
+wait at once. Pass it as `previousHead` (a full SHA, with a positive `staleGraceMs`) and it is a
+stale view inside the window too, without a compare:
+
+```ts
+const ci = await gh.waitChecks(ctx.id('ci', sha), {
+  pr,
+  sha,
+  timeoutMs: 3_600_000,
+  staleGraceMs: 90_000,
+  previousHead: leasedHead, // the SHA of --force-with-lease=BRANCH:SHA
+});
+```
+
+A `previousHead` equal to `sha`, as when the push changed nothing, is the same as none.
+
 ### Tolerance
 
 Each wait tolerates `tolerate` (default 5) consecutive transient errors, so one 502 does not end it.
@@ -573,17 +589,17 @@ Keep `observe` a pure decision: no I/O, clock or context operations. `context` c
 
 ### Identity and the clock
 
-A wait's identity is its input (repository, `pr`, `sha`, `graceMs`, `staleGraceMs`, `requiredChecks`
-when given, sorted and without duplicates, `until`, `since`, and each reviewer's name, login, reads
-and `identity`), its result schema, its spacing and an internal versioned identity such as
-`{ helper: 'github.waitChecks', version: 2 }` in place of the observer's source text, so the
-helper's code formatting or loader cannot strand a waiting run. Each kind of wait has its own
-version: `waitChecks` and `waitReview` are at 2 since they judge the latest run of each check, and
-`waitPr` is at 1. A reviewer without `identity` contributes the SHA-256 of its `observe` source
-instead. Policy stays out: `tolerate`, `observeTimeoutMs`, `maxOutputBytes` and the time bound's
-policy fields may change on resume. A later quiet-choir version that changes a wait's meaning bumps
-its version, which makes waits of that kind in flight refuse to resume with "wait changed"; start a
-new wait ID.
+A wait's identity is its input (repository, `pr`, `sha`, `graceMs`, `staleGraceMs`, `previousHead`
+when given, `requiredChecks` when given, sorted and without duplicates, `until`, `since`, and each
+reviewer's name, login, reads and `identity`), its result schema, its spacing and an internal
+versioned identity such as `{ helper: 'github.waitChecks', version: 2 }` in place of the observer's
+source text, so the helper's code formatting or loader cannot strand a waiting run. Each kind of
+wait has its own version: `waitChecks` and `waitReview` are at 2 since they judge the latest run of
+each check, and `waitPr` is at 1. A reviewer without `identity` contributes the SHA-256 of its
+`observe` source instead. Policy stays out: `tolerate`, `observeTimeoutMs`, `maxOutputBytes` and the
+time bound's policy fields may change on resume. A later quiet-choir version that changes a wait's
+meaning bumps its version, which makes waits of that kind in flight refuse to resume with "wait
+changed"; start a new wait ID.
 
 Observers have no run clock, so the grace, the stale grace and the CodeQL settle are measured with
 the wall clock from the wait's first check, kept in its note; `RunOptions.clock` does not move them.

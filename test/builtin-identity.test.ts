@@ -837,6 +837,15 @@ describe('quiet-choir/github wait identity', () => {
         timeoutMs: 3_600_000,
         requiredChecks: ['Tests', 'Quality'],
       }),
+    // Captured on #666: like requiredChecks, previousHead enters the input only when given.
+    'waitChecks previousHead': (gh) =>
+      gh.waitChecks('wait', {
+        pr: 7,
+        sha,
+        timeoutMs: 3_600_000,
+        staleGraceMs: 90_000,
+        previousHead: 'b'.repeat(40),
+      }),
     waitPr: (gh) => gh.waitPr('wait', { pr: 7, sha, until: 'merged', timeoutMs: 3_600_000 }),
     waitReview: (gh) =>
       gh.waitReview('wait', {
@@ -845,6 +854,16 @@ describe('quiet-choir/github wait identity', () => {
         since: 1_800_000_000_000,
         reviewers: [codexReviewer(), codeqlReviewer()],
         timeoutMs: 3_600_000,
+      }),
+    'waitReview previousHead': (gh) =>
+      gh.waitReview('wait', {
+        pr: 7,
+        sha,
+        since: 1_800_000_000_000,
+        reviewers: [codexReviewer(), codeqlReviewer()],
+        timeoutMs: 3_600_000,
+        staleGraceMs: 90_000,
+        previousHead: 'b'.repeat(40),
       }),
   };
   // #665 (judge the latest run of each check) moved the two waits that read the check rollup.
@@ -855,6 +874,8 @@ describe('quiet-choir/github wait identity', () => {
   const golden: Readonly<Record<string, string>> = {
     waitChecks: 'ea070d58bfd3aa0af78d19c44643b12a2158a5f7bd927ad868ccc56330b07eae',
     'waitChecks requiredChecks': '72d2e0a9e34fe1c8391765a88cc969cb4bb3f27b79408682ee02d9cf4d04015d',
+    'waitChecks previousHead': '503c7c9e327dd10789da81441ee1172cb09915eb5a50da7f15e54c9b853cbf05',
+    'waitReview previousHead': '59df5a2a15e26fae0c3c4a7786ae55a28056cd2764aaa2bfa957478b29578665',
     waitPr: '47a4d9226695eb1181357d0474c22bc92b3f3f63cec4a9b93a394600b0965676',
     waitReview: 'ea091bbbd0de864ed916a59276c047d34fd588d4f818e7527dd4ff863e2449f3',
   };
@@ -892,6 +913,24 @@ describe('quiet-choir/github wait identity', () => {
       golden['waitChecks'],
     );
     expect(golden['waitChecks requiredChecks']).not.toBe(golden['waitChecks']);
+  });
+
+  it('keys a previousHead equal to sha as none', async () => {
+    const fingerprint = async (runId: string, previousHead: { previousHead?: string }) =>
+      (
+        await recordedWait(runId, (gh) =>
+          gh.waitChecks('wait', {
+            pr: 7,
+            sha,
+            timeoutMs: 3_600_000,
+            staleGraceMs: 90_000,
+            ...previousHead,
+          }),
+        )
+      )?.fingerprint;
+    const without = await fingerprint('no-previous-head', {});
+    expect(await fingerprint('same-head', { previousHead: sha })).toBe(without);
+    expect(without).not.toBe(golden['waitChecks previousHead']);
   });
 
   async function recordedWait(runId: string, wait: (gh: GithubClient) => Promise<unknown>) {

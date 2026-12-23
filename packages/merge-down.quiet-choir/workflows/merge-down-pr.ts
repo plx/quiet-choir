@@ -927,7 +927,9 @@ export default defineWorkflow({
       );
 
     // Retarget, push, confirm GitHub sees the head, fix the closing keyword, reply to threads.
-    const publishRound = async (r: number): Promise<{ since: number } | { error: string }> => {
+    const publishRound = async (
+      r: number,
+    ): Promise<{ since: number; previousHead: string | null } | { error: string }> => {
       if (checkedHead === null) return { error: 'no head passed the local checks' };
       // A stacked PR moves to the default branch before the push, so the checks the push starts run
       // against the base it will merge into.
@@ -958,7 +960,8 @@ export default defineWorkflow({
         );
       head = pushed.value.head;
       const sha = head;
-      // GitHub can report the old head for a while after a push; the waits pin the new one.
+      // GitHub can report the old head for a while after a push. The edits below refuse on it, so
+      // wait for the new one; the waits accept the old one as a stale view for a while.
       const visible = await ctx.poll(ctx.id('gate', r, 'visible'), {
         input: { pr: A.pr, sha: head },
         schema: z.boolean(),
@@ -1058,7 +1061,7 @@ export default defineWorkflow({
         );
       if (wantCodex) codexRequests++;
       record.codexReviewsRequested = codexRequests;
-      return { since };
+      return { since, previousHead: pushed.value.previousHead };
     };
     const blockedIf = (
       statuses: readonly { status: string; headRefOid: string | null }[],
@@ -1082,7 +1085,13 @@ export default defineWorkflow({
       const published = await publishRound(r);
       if ('error' in published) return blocked('publish', published.error);
       const githubCodex = wantCodex && !LOCAL;
-      const bound = { pr: A.pr, sha: head, timeoutMs: 2 * HOUR, staleGraceMs: 90_000 };
+      const bound = {
+        pr: A.pr,
+        sha: head,
+        timeoutMs: 2 * HOUR,
+        staleGraceMs: 90_000,
+        ...(published.previousHead === null ? {} : { previousHead: published.previousHead }),
+      };
       const required = A.requiredChecks.length ? { requiredChecks: A.requiredChecks } : {};
       const waitAll = (tag: string, reviewers: Parameters<typeof gh.waitReview>[1]['reviewers']) =>
         Promise.all([

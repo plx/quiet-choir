@@ -10,6 +10,10 @@
   what `waitChecks` and `waitReview` mean, so each wait kind now has its own number in
   `WAIT_VERSION`: those two are at 2, and `waitPr`, which reads no checks, stays at 1. The text
   below describes the original version that all three shared.
+- Amended by #666: `waitChecks` and `waitReview` take `previousHead`, the full SHA that a rebase
+  push replaced. Inside `staleGraceMs` it is a stale view without a compare, since the new head does
+  not descend from it. It enters the input only when given, like `requiredChecks`, so no version
+  changes.
 
 ## Context
 

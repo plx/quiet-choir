@@ -579,9 +579,9 @@ export function bounded<T>(items: readonly T[]): T[] {
 // Head pinning
 
 /**
- * How an observed head relates to the pinned `sha`: `same`; `stale` (a known ancestor, inside
- * the stale grace); `compare` (inside the grace: ask GitHub whether `sha` descends from it); or
- * `moved`. Outside the grace any other head is `moved`.
+ * How an observed head relates to the pinned `sha`: `same`; `stale` (a known ancestor or the head
+ * the push replaced, inside the stale grace); `compare` (inside the grace: ask GitHub whether `sha`
+ * descends from it); or `moved`. Outside the grace any other head is `moved`.
  * @internal
  */
 export function headDecision(
@@ -592,13 +592,16 @@ export function headDecision(
     readonly startedAt: number;
     readonly staleGraceMs: number;
     readonly stale: readonly string[];
+    readonly previousHead?: string | undefined;
   },
 ): 'same' | 'stale' | 'compare' | 'moved' {
   if (observed === pinned) return 'same';
   // A head that is not a SHA (such as a synthesized dry-run value) cannot be compared.
   if (!/^[0-9a-f]{7,40}$/u.test(observed)) return 'moved';
   if (options.now - options.startedAt >= options.staleGraceMs) return 'moved';
-  return options.stale.includes(observed) ? 'stale' : 'compare';
+  return observed === options.previousHead || options.stale.includes(observed)
+    ? 'stale'
+    : 'compare';
 }
 
 /** A compare status: `ahead` (the pinned SHA descends from the observed head) is a stale view. @internal */
