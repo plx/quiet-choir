@@ -483,6 +483,13 @@ export interface GithubPullRequestWrites {
    * `not-mergeable` (HTTP 405, with GitHub's message) or throws for anything else. After a merge
    * it reads until GitHub reports it merged, up to 20 reads 3 seconds apart. Other readiness
    * (review threads, alerts) is the caller's to check.
+   *
+   * GitHub refuses that `PUT` with HTTP 403 for a pull request in a native stack. The lowest open
+   * one, which targets the base of the stack, then merges with `PUT .../merge-async`, the same
+   * `sha` and method, polled for up to ten minutes. Any other returns `not-mergeable`, because
+   * GitHub would also merge the open ones below it, and so does GitHub's `failed` or `enqueued`
+   * result, with its message. A stack GitHub does not report, an HTTP error or a merge still
+   * pending after the polls throws.
    */
   merge(
     id: string,

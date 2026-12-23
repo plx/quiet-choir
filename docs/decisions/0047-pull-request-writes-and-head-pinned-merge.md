@@ -1,6 +1,6 @@
 # 0047: Pull request writes and a head-pinned merge
 
-- Status: accepted
+- Status: accepted; amended by #747 (stacked pull requests, see the amendment below)
 - Issue: #162 (slice C2 of #21)
 - Builds on: [0044](0044-gh-backed-github-reads.md) (GitHub reads),
   [0045](0045-head-pinned-github-waits.md) (head pinning, versioned helper identity) and
@@ -108,3 +108,26 @@ input, `meta` `{ integration: 'github', op }`, and every gh command through `Ste
   The schemas keep only the fields used, so a response with more fields still validates.
 - Closing-keyword rewriting, lease pushes, cross-fork pull requests, custom merge commit messages,
   auto-merge and merge queues stay out of scope.
+
+## Amendment: stacked pull requests (#747)
+
+GitHub refuses the synchronous merge of a pull request in a native stack with 403 and names the
+asynchronous endpoint, `PUT .../pulls/N/merge-async` (REST API version 2026-03-10). On exactly that
+answer `pr.merge` falls back to it, with the same method and `sha` and `merge_action=direct_merge`,
+never a merge queue. It polls the request's result for up to ten minutes and confirms the merge as
+above. The synchronous endpoint stays the default.
+
+- **Only the lowest open pull request.** GitHub merges every open pull request below a stacked one
+  with it, and `sha` pins only the one named. So the step first reads the pull request with its
+  `stack` and requires its base to be the base of the stack, whether or not the caller passed
+  `base`. Otherwise it returns `not-mergeable` with a message that says to merge the ones below it
+  first, and requests nothing. The stack `position` is not used: a landed pull request keeps its
+  position, and GitHub retargets the next one to the base of the stack.
+- **What settles.** `merged` is success. `failed` and `enqueued` are GitHub's verdicts and become
+  `not-mergeable`. An HTTP error, an unknown status, a missing `stack` or a request still pending
+  throws, so a retry asks again and finds the merge or the pending request, which a 409 names.
+- **No version bump.** `github.pr.merge/2` stays: every path that changed used to throw, so no
+  completed step's result means anything new.
+
+`merge-down`'s land step has the same fallback in its own versioned step. It needs no stack read:
+its base guard already requires the default branch.

@@ -11,6 +11,8 @@ import {
   type GithubWritePolicy,
 } from '../src/integrations/github.js';
 import {
+  ASYNC_MERGE_DELAY_MS,
+  ASYNC_MERGE_POLLS,
   confirm,
   CONFIRM_ATTEMPTS,
   CONFIRM_DELAY_MS,
@@ -68,6 +70,8 @@ interface FakePull {
   readonly merge_commit_sha: string | null;
   readonly mergeable?: boolean;
   readonly merge_method?: string;
+  readonly stacked?: boolean;
+  readonly stackBase?: string | null;
 }
 interface FakeRun {
   readonly id: number;
@@ -85,6 +89,9 @@ interface FakeState {
   readonly pushBeforeMerge?: string | null;
   readonly mergeError?: { readonly message: string; readonly status?: string } | null;
   readonly mergeLag?: number;
+  readonly asyncMergeError?: { readonly message: string; readonly status: string } | null;
+  readonly asyncResult?: { readonly status: string; readonly details: object };
+  readonly pushAfterAsync?: string;
   readonly runsTotalCount?: number;
   readonly runsPages?: readonly (readonly number[])[];
   readonly branches?: Record<string, string>;
@@ -526,6 +533,164 @@ describe('pr.merge', { timeout: 30_000 }, () => {
       expect(putCalls(after.calls), runId).toHaveLength(1);
       expect(after.pulls['9']?.merged, runId).toBe(false);
     }
+  });
+
+  it('merges a pull request in a native stack through the asynchronous endpoint (#747)', async () => {
+    const { runner, state } = await fake({ pulls: pull(9, { stacked: true }) });
+    const result = await outcome(runner, 'stacked', (ctx) =>
+      client(ctx).pr.merge('merge', { number: 9, sha: HEAD, method: 'merge' }),
+    );
+    expect(result.output).toEqual({
+      merged: true,
+      number: 9,
+      mergeCommit: MERGE_COMMIT_9,
+      head: HEAD,
+      acted: true,
+    });
+    const after = await state();
+    expect(after.pulls['9']?.merge_method).toBe('merge');
+    const argvs = after.calls.map((call) => call.argv.join(' '));
+    expect(argvs.filter((argv) => argv.includes('merge-async'))).toEqual([
+      expect.stringMatching(
+        /-X PUT .*pulls\/9\/merge-async -f merge_method=merge -f merge_action=direct_merge -f sha=0123/,
+      ),
+      expect.stringMatching(/pulls\/9\/merge-async\/async-9$/),
+    ]);
+  });
+
+  it('refuses a stacked pull request above open ones, with or without its own base (#747)', async () => {
+    const above = { stacked: true, base: 'feature-below' };
+    for (const base of [undefined, 'feature-below']) {
+      const { runner, state } = await fake({ pulls: pull(9, above) });
+      const result = await outcome(runner, `stacked-${String(base)}`, (ctx) =>
+        client(ctx).pr.merge('merge', {
+          number: 9,
+          sha: HEAD,
+          ...(base === undefined ? {} : { base }),
+        }),
+      );
+      expect(result.output).toEqual({
+        merged: false,
+        number: 9,
+        reason: 'not-mergeable',
+        head: HEAD,
+        message:
+          '#9 targets feature-below, not main, the base of its stack: merging it would also merge the open pull requests below it. Merge those first.',
+      });
+      const after = await state();
+      expect(after.pulls['9']?.merged).toBe(false);
+      expect(writes(after)).toEqual(['PUT pulls/9/merge']);
+    }
+    const { runner, state } = await fake({ pulls: pull(9, above) });
+    const result = await outcome(runner, 'stacked-main', (ctx) =>
+      client(ctx).pr.merge('merge', { number: 9, sha: HEAD, base: 'main' }),
+    );
+    expect(result.output).toMatchObject({ merged: false, reason: 'base-changed' });
+    expect(writes(await state())).toEqual([]);
+  });
+
+  it('throws, without an asynchronous merge, when GitHub reports no stack after its 403 (#747)', async () => {
+    const { runner, state } = await fake({ pulls: pull(9, { stacked: true, stackBase: null }) });
+    const result = await outcome(runner, 'stack-unknown', (ctx) =>
+      client(ctx).pr.merge('merge', { number: 9, sha: HEAD }),
+    );
+    expect(String(result.error)).toContain('reports no stack');
+    expect(writes(await state())).toEqual(['PUT pulls/9/merge']);
+  });
+
+  it('throws on an HTTP error from the asynchronous request, and a retry merges (#747)', async () => {
+    const { runner, state } = await fake({
+      pulls: pull(9, { stacked: true }),
+      asyncMergeError: { message: 'Server Error', status: '502' },
+    });
+    const result = await outcome(runner, 'stacked-502', (ctx) =>
+      client(ctx).pr.merge(
+        'merge',
+        { number: 9, sha: HEAD, method: 'merge' },
+        { retry: { maxAttempts: 2 } },
+      ),
+    );
+    expect(result.output).toMatchObject({ merged: true, mergeCommit: MERGE_COMMIT_9, acted: true });
+    const asyncPuts = (await state()).calls.filter(
+      (call) =>
+        call.argv.join(' ').includes('-X PUT') && call.argv.join(' ').includes('merge-async'),
+    );
+    expect(asyncPuts).toHaveLength(2);
+  });
+
+  it.each(['failed', 'enqueued'])(
+    'returns not-mergeable with GitHub message when the asynchronous merge ends %s (#747)',
+    async (status) => {
+      const { runner, state } = await fake({
+        pulls: pull(9, { stacked: true }),
+        asyncResult: { status, details: { message: 'Required status check "test" is expected.' } },
+      });
+      const result = await outcome(runner, `stacked-${status}`, (ctx) =>
+        client(ctx).pr.merge('merge', { number: 9, sha: HEAD }, { retry: { maxAttempts: 2 } }),
+      );
+      expect(result.output).toEqual({
+        merged: false,
+        number: 9,
+        reason: 'not-mergeable',
+        head: HEAD,
+        message: `GitHub's asynchronous merge ended ${status}: Required status check "test" is expected.`,
+      });
+      const after = await state();
+      expect(after.pulls['9']?.merged).toBe(false);
+      // A verdict settles the step, so its retry sends no second request.
+      expect(writes(after)).toEqual(['PUT pulls/9/merge', 'PUT pulls/9/merge-async']);
+    },
+  );
+
+  it('returns head-moved when the asynchronous merge fails on a moved head (#747)', async () => {
+    const { runner, state } = await fake({
+      pulls: pull(9, { stacked: true }),
+      pushAfterAsync: OTHER,
+    });
+    const result = await outcome(runner, 'stacked-moved', (ctx) =>
+      client(ctx).pr.merge('merge', { number: 9, sha: HEAD }),
+    );
+    expect(result.output).toEqual({
+      merged: false,
+      number: 9,
+      reason: 'head-moved',
+      head: OTHER,
+      message: null,
+    });
+    expect((await state()).pulls['9']?.merged).toBe(false);
+  });
+
+  it('throws when the asynchronous merge is still pending after the last poll (#747)', async () => {
+    const sleep = vi.fn<(ms: number, signal: AbortSignal) => Promise<void>>(() =>
+      Promise.resolve(),
+    );
+    const { runner, state } = await fake({
+      pulls: pull(9, { stacked: true }),
+      asyncResult: { status: 'pending', details: { uuid: 'async-9' } },
+    });
+    // The fake answers the first poll; the others repeat its answer without a process each.
+    let polls = 0;
+    let first: ReturnType<typeof runner.run> | undefined;
+    const polled: typeof runner = {
+      run: (request, invocation) => {
+        if (!JSON.stringify(request.command).includes('/merge-async/async-9'))
+          return runner.run(request, invocation);
+        polls += 1;
+        first ??= runner.run(request, invocation);
+        return first;
+      },
+    };
+    const result = await outcome(polled, 'stacked-pending', (ctx) =>
+      fastWrites(ctx, sleep).pr.merge('merge', { number: 9, sha: HEAD }),
+    );
+    expect(String(result.error)).toContain(
+      "GitHub's asynchronous merge of #9 (async-9) is still pending; a retry finds the merge.",
+    );
+    expect(polls).toBe(ASYNC_MERGE_POLLS);
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual(
+      Array.from({ length: ASYNC_MERGE_POLLS - 1 }, () => ASYNC_MERGE_DELAY_MS),
+    );
+    expect((await state()).pulls['9']?.merged).toBe(false);
   });
 
   it('merges with the method given and confirms it with one read', async () => {
@@ -1500,7 +1665,8 @@ export default defineWorkflow({
       ['land', 'restart', [`${stepId('merge', HEAD)} GET pulls/7`]],
       ['fix-ci', 'blocked', [`${stepId('rerun', HEAD, 1)} GET actions/runs`]],
     ] as const) {
-      const result = await rehearse(file, { repo: REPO, pr: 7, sha: HEAD, gate, round: 1 }, gate);
+      const input = { repo: REPO, pr: 7, sha: HEAD, base: 'main', gate, round: 1 };
+      const result = await rehearse(file, input, gate);
       expect(result.run.output, gate).toBe(expected);
       expect(rehearsed(result.commands), gate).toEqual(commands);
     }

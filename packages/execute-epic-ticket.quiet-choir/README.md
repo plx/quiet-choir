@@ -100,27 +100,30 @@ node bin/run.js workflow execute packages/execute-epic-ticket.quiet-choir \
   --input '{"epic":576,"ticket":590,"repo":"plx/quiet-choir","followupEpic":<FOLLOW-UP EPIC>,"standingNotes":[...]}'
 ```
 
-The child frame's identity includes `merge-down-pr`'s version and input, and the package fingerprint
-includes merge-down's sources, so editing either package while a run is unfinished makes the resume
-refuse until `--accept-code-change`.
+The package fingerprint includes merge-down's sources, so after an edit to either package an
+unfinished run resumes only with `--accept-code-change`. Even with the flag the resume is refused
+when the edit changes `merge-down-pr`'s version, input or schemas and the run has completed a step
+under `land/`, or when it changes the prompt of an agent call the run has completed. Finish such a
+run before the edit, or start a new one.
 
 The worktree and state live under `<main checkout>-epic-burndown-package/` by default (`root`
 overrides it): `worktree/` and `state/epic-E/issue-N/` (`issue.md`, `epic.md`, `plan.json`, the
 check logs and the diff snapshot), plus `state/epic-E/ledger.jsonl`. They differ from the native
-script's `-epic-burndown/`, but the branches do not: a ticket's branch is `epic-E/N-<slug>` with the
-native slug, and the survey links PRs by that prefix, so a branch or PR either tool made is the same
-ticket. The landing child uses `<root>/merge-down` when `root` is given, else its own default root.
+script's `-epic-burndown/`, but the branches do not: a ticket's branch is `epic-E/N-<slug>` (or
+`<branchPrefix>N-<slug>`) with the native slug, and the survey links PRs by that prefix, so a branch
+or PR either tool made is the same ticket. The landing child uses `<root>/merge-down` when `root` is
+given, else its own default root.
 
 ## How it works
 
-| Stage     | Who (model / effort)                                                   | What                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| --------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Survey    | no agent                                                               | `gh.epic.snapshot` with the `epic-E/` head prefix, the states of outside dependencies (an unreadable one counts as open, so only the tickets naming it wait), and `nextTicket` with the native hold labels. In-flight work first, then a finished split, then the first ready ticket; `ticket` pins one. Sub-issue epics only: a task-list epic blocks at survey. An in-flight PR from another repository blocks too. |
-| Plan      | `Planner` opus / high (+ `Skeptic` opus / medium)                      | The `start` step prepares the ticket branch in the worktree; the planner decides ready, obsolete, needs-decision, blocked or split. An obsolete verdict closes only if the skeptic agrees, else the ticket is planned again once. A ready plan is saved as `plan.json`.                                                                                                                                               |
-| Implement | `ImplementTeam.mechanic` sonnet / high or `.surgeon` opus / high       | The slot by the plan's complexity and size (or `implementer`). The workflow then verifies the report (criteria, commits on the branch, commits of its own, a clean tree) and runs the full suite at that head; a failure gets one follow-up round (the mechanic escalates, the surgeon finishes) with the check log.                                                                                                  |
-| Publish   | `Scribe` sonnet / medium ∥ `Scribe` sonnet / medium                    | The PR text from the plan, the report and the diff snapshot, beside the follow-up write-ups, which the workflow files (or matches to an open issue) under the follow-up epic. Push with lease at the checked head, then `pr.create`. In GitHub Codex mode, wait for Codex's first review.                                                                                                                             |
-| Land      | [`merge-down-pr`](../merge-down.quiet-choir/README.md), with its tiers | `ctx.workflow('land', mergeDownPr, input)`: review against the ticket, thread triage and fixes, the CI and review gate, the squash-merge and the issue summary, in the `land/` frame.                                                                                                                                                                                                                                 |
-| Report    | no agent                                                               | Tick the ticket's checklist line, append the ledger line, and survey again for `remaining` and `next`.                                                                                                                                                                                                                                                                                                                |
+| Stage     | Who (model / effort)                                                   | What                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Survey    | no agent                                                               | `gh.epic.snapshot` with the `epic-E/` head prefix, the states of outside dependencies (an unreadable one counts as open, so only the tickets naming it wait), and `nextTicket` with the hold labels. In-flight work first, then a finished split, then the first ready ticket; `ticket` pins one. Sub-issue epics only: a task-list epic blocks at survey. An in-flight PR from another repository blocks too. |
+| Plan      | `Planner` opus / high (+ `Skeptic` opus / medium)                      | The `start` step prepares the ticket branch in the worktree; the planner decides ready, obsolete, needs-decision, blocked or split. An obsolete verdict closes only if the skeptic agrees, else the ticket is planned again once. A ready plan is saved as `plan.json`.                                                                                                                                        |
+| Implement | `ImplementTeam.mechanic` sonnet / high or `.surgeon` opus / high       | The slot by the plan's complexity and size (or `implementer`). The workflow then verifies the report (criteria, commits on the branch, commits of its own, a clean tree) and runs the full suite at that head; a failure gets one follow-up round (the mechanic escalates, the surgeon finishes) with the check log.                                                                                           |
+| Publish   | `Scribe` sonnet / medium ∥ `Scribe` sonnet / medium                    | The PR text from the plan, the report and the diff snapshot, beside the follow-up write-ups, which the workflow files (or matches to an open issue) under the follow-up epic. Push with lease at the checked head, then `pr.create`. In GitHub Codex mode, wait for Codex's first review.                                                                                                                      |
+| Land      | [`merge-down-pr`](../merge-down.quiet-choir/README.md), with its tiers | `ctx.workflow('land', mergeDownPr, input)`: review against the ticket, thread triage and fixes, the CI and review gate, the merge (`mergeDown.mergeMethod`, squash by default) and the issue summary, in the `land/` frame.                                                                                                                                                                                    |
+| Report    | no agent                                                               | Tick the ticket's checklist line, append the ledger line, and survey again for `remaining` and `next`.                                                                                                                                                                                                                                                                                                         |
 
 Every mechanical step is a durable effect that costs no model call. There is no Clerk, Copyist or
 Recopyist and no verified relay. GitHub reads, waits and writes go through `quiet-choir/github`,
@@ -141,23 +144,26 @@ agreement.
 
 ## Input
 
-| Field               | Default                                 | Meaning                                                                                                                                                             |
-| ------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `epic`              | required                                | The epic whose checklist and sub-issues are the tickets.                                                                                                            |
-| `ticket`            | none                                    | Work on this ticket instead of the survey's choice.                                                                                                                 |
-| `decision`          | none                                    | The maintainer's answer to a `needs-decision` question on `ticket`; posted on the issue (removing the label) before planning.                                       |
-| `until`             | `land`                                  | `survey`, `plan`, `implement`, `pr` or `land`. `survey` and `plan` change nothing; `implement` commits only to the local branch.                                    |
-| `followupEpic`      | none                                    | Epic for follow-ups; found by title or created on first need, and carried in the result.                                                                            |
-| `followupEpicTitle` | `Epic: enhancements, wave 3`            | Title of that epic.                                                                                                                                                 |
-| `standingNotes`     | `[]`                                    | Decisions every planner, implementer and landing reviewer applies without re-litigating; also passed to the child.                                                  |
-| `maxCandidates`     | 3                                       | Tickets to try when earlier ones turn out blocked by an undeclared dependency.                                                                                      |
-| `implementer`       | `auto`                                  | `auto` (by the plan), `mechanic` or `surgeon`.                                                                                                                      |
-| `mergeDown`         | `{}`                                    | Overrides for the merge-down child: `root`, `until`, `codex`, `codexMode`, `codexModel`, `codexEffort`, Codex rounds, CI repairs, `checkCommand`, `requiredChecks`. |
-| `commitTrailer`     | `''`                                    | Lines every implementation commit message ends with.                                                                                                                |
-| `prFooter`          | the Claude Code line                    | Text the PR description ends with.                                                                                                                                  |
-| `root`              | `<main checkout>-epic-burndown-package` | Directory for `worktree/` and `state/`.                                                                                                                             |
-| `repo`              | the checkout's GitHub repository        | `OWNER/REPO`.                                                                                                                                                       |
-| `checkCommand`      | `npm run check`                         | The full check suite, for this run and (unless `mergeDown.checkCommand` says otherwise) for the child.                                                              |
+| Field               | Default                                 | Meaning                                                                                                                                                                                     |
+| ------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `epic`              | required                                | The epic whose checklist and sub-issues are the tickets.                                                                                                                                    |
+| `ticket`            | none                                    | Work on this ticket instead of the survey's choice.                                                                                                                                         |
+| `decision`          | none                                    | The maintainer's answer to a `needs-decision` question on `ticket`; posted on the issue (removing the label) before planning.                                                               |
+| `until`             | `land`                                  | `survey`, `plan`, `implement`, `pr` or `land`. `survey` and `plan` change nothing; `implement` commits only to the local branch.                                                            |
+| `followupEpic`      | none                                    | Epic for follow-ups; found by title or created on first need, and carried in the result.                                                                                                    |
+| `followupEpicTitle` | `Epic: enhancements, wave 3`            | Title of that epic.                                                                                                                                                                         |
+| `standingNotes`     | `[]`                                    | Decisions every planner, implementer and landing reviewer applies without re-litigating; also passed to the child.                                                                          |
+| `maxCandidates`     | 3                                       | Tickets to try when earlier ones turn out blocked by an undeclared dependency.                                                                                                              |
+| `implementer`       | `auto`                                  | `auto` (by the plan), `mechanic` or `surgeon`.                                                                                                                                              |
+| `mergeDown`         | `{}`                                    | Overrides for the merge-down child: `root`, `until`, `codex`, `codexMode`, `codexModel`, `codexEffort`, Codex rounds, CI repairs, `checkCommand`, `requiredChecks`, `mergeMethod`, `ci`.    |
+| `commitTrailer`     | `''`                                    | Lines every implementation commit message ends with.                                                                                                                                        |
+| `prFooter`          | the Claude Code line                    | Text the PR description ends with.                                                                                                                                                          |
+| `root`              | `<main checkout>-epic-burndown-package` | Directory for `worktree/` and `state/`.                                                                                                                                                     |
+| `repo`              | the checkout's GitHub repository        | `OWNER/REPO`.                                                                                                                                                                               |
+| `checkCommand`      | `npm run check`                         | The full check suite, for this run and (unless `mergeDown.checkCommand` says otherwise) for the child.                                                                                      |
+| `toolchain`         | none (npm)                              | The agents' toolchain, passed to the landing child too; see merge-down's [Toolchain](../merge-down.quiet-choir/README.md#toolchain).                                                        |
+| `branchPrefix`      | `epic-<E>/`                             | The head-branch prefix before the ticket number: the survey links open PRs named `<prefix><N>-…` as in flight, and new ticket branches are `<prefix><N>-<slug>` (for example `plx/issue-`). |
+| `holdLabels`        | `blocked`, `on-hold`                    | Labels that hold a ticket (for example `discussion-needed`). `needs-decision`, which the workflow sets with a question and `decision` removes, always holds.                                |
 
 The native `tools`, `mergeDownTools` and `mergeDownScript` are gone: the child is imported
 statically, and its source is fingerprinted with this package.
@@ -242,9 +248,10 @@ without a `ticket` or an unknown `until` fails before the run starts.
   is recognised (the branch's reflog held the old tip, or each remote commit has a patch-equivalent
   local one), and that tip stays the lease the push forces over. A ticket branch deleted on `origin`
   is pruned from the scoped fetch, so it is pushed afresh with no lease.
-- Claude Code runs headless with the roster's `allowedTools` shell patterns; a command a prompt does
-  not anticipate is denied. The Situation fragment lists exactly what the roster allows. The roster
-  limits can be raised on resume with `--profile Surgeon.maxTurns=…`.
+- Claude Code runs headless with the roster's `allowedTools` shell patterns (or a `toolchain`'s); a
+  command a prompt does not anticipate is denied. The Situation fragment lists exactly what the
+  roster allows. The roster limits can be raised on resume with `--profile Surgeon.maxTurns=…`, or
+  with `'*.maxTurns=…'` when the run has a `toolchain`.
 - The landing child keeps merge-down's own limitations (its README lists them, for example #665's
   cancelled duplicate CI runs).
 
@@ -265,12 +272,16 @@ verify-on-pr criterion and a follow-up, publish, then the merge-down child landi
 clean-land rules under `land/`, and the report), `obsolete-closed` (the skeptic agrees; close and
 tick), `needs-decision` (comment, ensure and add the label), `split` (two slices filed, the second
 depending on the first, the checklist insert and the split marker), `epic-done`, `stalled`,
-`task-list` (a task-list epic blocks at survey) and `unreadable-outside` (a dependency that 404s
-counts as open, and an unrelated ready ticket is still picked). Every agent call and command is
-answered by the fixtures (`"commands": "fixture"`) and no rule may go unused. For `ready-landed` the
-script also requires the run record's `land` frame of `merge-down-pr` to be completed, and the
-summary that `workflow inspect` prints (`summarizeRun` and `formatRunSummary` from `dist/`) to show
-`land: merge-down-pr@1 completed`. It runs in `npm run check` and in the Package rehearsals CI job.
+`task-list` (a task-list epic blocks at survey), `unreadable-outside` (a dependency that 404s counts
+as open, and an unrelated ready ticket is still picked), `conventions` (with `branchPrefix` and
+`holdLabels`, a PR named by the prefix puts its ticket in flight, and the given label and
+`needs-decision` hold theirs) and `toolchain` (`ready-landed`'s fixtures with a `toolchain` input:
+the planner, the implementer and the landing child's reviewer get its shell rules and guidance and
+no npm ones). Every agent call and command is answered by the fixtures (`"commands": "fixture"`) and
+no rule may go unused. For `ready-landed` and `toolchain` the script also requires the run record's
+`land` frame of `merge-down-pr` to be completed, and the summary that `workflow inspect` prints
+(`summarizeRun` and `formatRunSummary` from `dist/`) to show `land: merge-down-pr@1 completed`. It
+runs in `npm run check` and in the Package rehearsals CI job.
 
 ## Measurements
 

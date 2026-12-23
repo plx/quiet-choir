@@ -1,0 +1,47 @@
+{
+  "input": {
+    "epic": 7,
+    "repo": "acme/widgets",
+    "followupEpic": 50,
+    "checkCommand": "just check",
+    "toolchain": {
+      "read": ["Bash(swift package describe:*)"],
+      "edit": ["Bash(swift test:*)"],
+      "guidance": "Run focused tests with `swift test --filter <Suite>`."
+    }
+  },
+  "fixtures": "ready-landed",
+  "expect": {
+    "status": "landed",
+    "landing": {
+      "status": "merged",
+      "blocked": null
+    },
+    "blocked": null
+  },
+  "agents": [
+    {
+      "step": "ticket/9/plan/first",
+      "includes": ["Bash(swift package describe:*)", "swift test --filter <Suite>"],
+      "excludes": ["Bash(npx", "Bash(npm", "Bash(swift test:*)"]
+    },
+    {
+      "step": "ticket/9/impl/1",
+      "includes": [
+        "Bash(swift package describe:*)",
+        "Bash(swift test:*)",
+        "swift test --filter <Suite>"
+      ],
+      "excludes": ["npx", "npm"]
+    },
+    {
+      "step": "land/review",
+      "includes": ["Bash(swift package describe:*)", "swift test --filter <Suite>"],
+      "excludes": ["Bash(npx", "Bash(npm", "Bash(swift test:*)"]
+    }
+  ],
+  "child": {
+    "label": "land",
+    "workflow": "merge-down-pr"
+  }
+}

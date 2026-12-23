@@ -764,14 +764,16 @@ export type GithubPrMergeResult =
       /** Pull request number. */
       readonly number: number;
       /**
-       * `head-moved`: the head is not `sha`. `not-mergeable`: GitHub refused (HTTP 405), for
-       * example for conflicts, required checks or reviews, a draft or a merge queue. `closed`:
-       * closed without merging. `base-changed`: open at `sha` but into a base other than `base`.
+       * `head-moved`: the head is not `sha`. `not-mergeable`: GitHub refused (HTTP 405, or a
+       * failed or queued asynchronous merge of a stacked pull request), for example for conflicts,
+       * required checks or reviews, a draft or a merge queue; or the merge of a stacked pull
+       * request would also merge open ones below it. `closed`: closed without merging.
+       * `base-changed`: open at `sha` but into a base other than `base`.
        */
       readonly reason: GithubPrMergeRefusal;
       /** The head SHA the step observed. */
       readonly head: string;
-      /** GitHub's message when it refused the merge `PUT`; null when the first read refused. */
+      /** Why the merge was refused, in GitHub's words when it refused; null when a read did. */
       readonly message: string | null;
     };
 
@@ -921,6 +923,97 @@ export function mergeArgv(
   );
 }
 
+/**
+ * GitHub's answer to the synchronous merge of a pull request in a native stack (#747): stacks merge
+ * only through the asynchronous endpoint. @internal
+ */
+export const STACKED_MERGE_REFUSAL = /asynchronous merge endpoint/iu;
+
+/** The REST API version that documents the asynchronous merge endpoint. @internal */
+export const ASYNC_MERGE_API_VERSION = '2026-03-10';
+
+/** Whether a refused synchronous merge must go through the asynchronous endpoint. @internal */
+export function stackedRefusal(error: {
+  readonly message: string;
+  readonly status?: string | number | undefined;
+}): boolean {
+  return String(error.status ?? '') === '403' && STACKED_MERGE_REFUSAL.test(error.message);
+}
+
+/**
+ * Request an asynchronous direct merge pinned to `sha` (`PUT pulls/N/merge-async`), the only merge
+ * GitHub accepts for a pull request in a native stack. The request is GitHub's to run; its result
+ * is polled with {@link mergeAsyncResultArgv}. @internal
+ */
+export function mergeAsyncArgv(
+  repo: GithubRepo,
+  number: number,
+  method: GithubPrMergeMethod,
+  sha: string,
+): [string, ...string[]] {
+  return apiArgv(
+    repo,
+    '-H',
+    `X-GitHub-Api-Version: ${ASYNC_MERGE_API_VERSION}`,
+    '-X',
+    'PUT',
+    `repos/${repo.owner}/${repo.name}/pulls/${String(number)}/merge-async`,
+    '-f',
+    `merge_method=${method}`,
+    '-f',
+    'merge_action=direct_merge',
+    '-f',
+    `sha=${sha}`,
+  );
+}
+
+/**
+ * `GET repos/O/R/pulls/N` at the API version that reports the pull request's native `stack`.
+ * @internal
+ */
+export function stackedPullReadArgv(repo: GithubRepo, number: number): [string, ...string[]] {
+  return apiArgv(
+    repo,
+    '-H',
+    `X-GitHub-Api-Version: ${ASYNC_MERGE_API_VERSION}`,
+    `repos/${repo.owner}/${repo.name}/pulls/${String(number)}`,
+  );
+}
+
+/** The result of the asynchronous merge request `uuid`. @internal */
+export function mergeAsyncResultArgv(
+  repo: GithubRepo,
+  number: number,
+  uuid: string,
+): [string, ...string[]] {
+  return apiArgv(
+    repo,
+    '-H',
+    `X-GitHub-Api-Version: ${ASYNC_MERGE_API_VERSION}`,
+    `repos/${repo.owner}/${repo.name}/pulls/${String(number)}/merge-async/${encodeURIComponent(uuid)}`,
+  );
+}
+
+/**
+ * An asynchronous merge request or its result (`pending`, `merged`, `enqueued` or `failed`, with
+ * the request's `uuid` while pending), or GitHub's error body when gh exits 1. @internal
+ */
+export const asyncMergeResponseSchema = z.looseObject({
+  status: z.union([z.string(), z.int()]).optional(),
+  message: z.string().optional(),
+  details: z
+    .looseObject({
+      uuid: z.string().optional(),
+      message: z.string().optional(),
+      sha: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
+});
+
+/** A validated asynchronous merge response. @internal */
+export type AsyncMergeResponse = z.infer<typeof asyncMergeResponseSchema>;
+
 /** Every workflow run of a commit, one slurped array of pages. @internal */
 export function runsListArgv(repo: GithubRepo, sha: string): [string, ...string[]] {
   return apiArgv(
@@ -965,6 +1058,11 @@ export const pullResponseSchema = z.object({
 
 /** A validated pull request read. @internal */
 export type PullResponse = z.infer<typeof pullResponseSchema>;
+
+/** `GET repos/O/R/pulls/N` with the native stack it belongs to, null outside one (#747). @internal */
+export const stackedPullResponseSchema = pullResponseSchema.extend({
+  stack: z.object({ base: z.object({ ref: z.string() }) }).nullish(),
+});
 
 /**
  * The pull request list for a head, across bases. `closed` comes first, so the synthesized row is a

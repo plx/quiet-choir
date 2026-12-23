@@ -12,6 +12,15 @@ export const HOLD_LABELS = ['blocked', 'needs-decision', 'on-hold'] as const;
 /** The label a needs-decision question gets, and a decision removes. */
 export const DECISION_LABEL = 'needs-decision';
 
+/**
+ * The labels that hold a ticket: input `holdLabels` (#739), else the defaults. The decision label
+ * always holds, because the workflow itself sets it when it asks a question: a list without it would
+ * let the next run plan the ticket, and ask, again.
+ */
+export function holdLabels(configured?: readonly string[]): string[] {
+  return [...new Set([...(configured ?? HOLD_LABELS), DECISION_LABEL])];
+}
+
 /** An item of an epic snapshot, as these rules read it. */
 export interface EpicItem {
   readonly number: number;
@@ -274,9 +283,19 @@ export function branchPrefix(epic: number): string {
   return `epic-${String(epic)}`;
 }
 
-/** The branch a new ticket gets: `epic-E/N-<slug of its title>`, as the native helper names it. */
-export function branchName(epic: number, number: number, title: string): string {
-  return `${branchPrefix(epic)}/${String(number)}-${slugify(title)}`;
+/**
+ * The head-branch prefix the ticket number follows: input `branchPrefix` (#739), else `epic-E/`.
+ */
+export function ticketPrefix(epic: number, configured?: string): string {
+  return configured ?? `${branchPrefix(epic)}/`;
+}
+
+/**
+ * The branch a new ticket gets: `epic-E/N-<slug of its title>`, as the native helper names it, or
+ * `<prefix>N-<slug>` with a configured prefix (#739).
+ */
+export function branchName(epic: number, number: number, title: string, prefix?: string): string {
+  return `${ticketPrefix(epic, prefix)}${String(number)}-${slugify(title)}`;
 }
 
 /** Which implementer slot a plan gets: the override, else the surgeon for subtle or large work. */
@@ -364,9 +383,9 @@ function closesOwn(m: readonly (string | undefined)[], repo: string, issue: numb
 /**
  * Make a PR body close exactly `issue` of `repo`, as the native `normalizePrBody` did: a closing
  * keyword aimed at anything else (another `#N`, `owner/repo#N` or an issue URL, here or elsewhere)
- * becomes `Refs` with the rest of the reference kept (GitHub would close it on merge, and
- * merge-down refuses a PR that closes several issues), `Closes #issue.` is appended unless one of
- * the three forms already closes it, and `Part of #epic.` when the epic is not mentioned.
+ * becomes `Refs` with the rest of the reference kept (GitHub would close it on merge),
+ * `Closes #issue.` is appended unless one of the three forms already closes it, and
+ * `Part of #epic.` when the epic is not mentioned.
  */
 export function prBody(body: string, issue: number, epic: number, repo: string): string {
   const rewritten = body.replace(closingRe(), (...m: (string | undefined)[]) => {

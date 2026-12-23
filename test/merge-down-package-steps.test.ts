@@ -58,6 +58,8 @@ const { landMerge } = await lib<{
       base: string;
       viewer: string;
       requiredChecks: readonly string[];
+      method?: 'merge' | 'rebase';
+      ignoreCi?: true;
     },
   ) => Promise<unknown>;
 }>('land');
@@ -294,6 +296,166 @@ describe('ownedAgent', () => {
   });
 });
 
+describe('landMerge on a GitHub stack (#747)', () => {
+  const head = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567';
+  const input = {
+    repo: 'acme/widgets',
+    pr: 42,
+    head,
+    base: 'main',
+    viewer: 'merge-bot',
+    requiredChecks: [] as readonly string[],
+    method: 'merge' as const,
+    ignoreCi: true as const,
+  };
+
+  /**
+   * A fake `gh` for a stacked PR into `base`: the synchronous PUT answers GitHub's 403, and the
+   * asynchronous request is pending until its first poll, which answers `status` (the PR is merged
+   * only when that is `merged`). The first `failures` requests answer 502 instead. Every call is
+   * logged to `<real>/calls`.
+   */
+  async function fakeStackGh(
+    asyncAnswer = '{"status":"pending","details":{"uuid":"u1"}}',
+    { failures = 0, base = 'main', status = 'merged' } = {},
+  ): Promise<string> {
+    const bin = join(real, 'bin');
+    await mkdir(bin);
+    const flag = join(real, 'merged');
+    const calls = join(real, 'calls');
+    const pull = (merged: boolean) =>
+      JSON.stringify({
+        state: merged ? 'closed' : 'open',
+        merged,
+        merge_commit_sha: merged ? 'mmm' : null,
+        head: { sha: head },
+        base: { ref: base },
+      });
+    const threads = JSON.stringify([
+      {
+        data: {
+          repository: {
+            pullRequest: {
+              reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+            },
+          },
+        },
+      },
+    ]);
+    const polled = JSON.stringify({
+      status,
+      details: status === 'merged' ? { sha: 'mmm' } : { message: 'A required check is missing.' },
+    });
+    const refused = JSON.stringify({
+      message:
+        'Merging stacked PRs via this endpoint is not supported. Use the asynchronous merge endpoint instead.',
+      status: '403',
+    });
+    await writeFile(
+      join(bin, 'gh'),
+      [
+        '#!/bin/sh',
+        `echo "$*" >> '${calls}'`,
+        `case "$*" in *"-X PUT"*merge-async*)`,
+        `  if [ "$(grep -c 'PUT.*merge-async' '${calls}')" -le ${String(failures)} ]; then`,
+        `    echo '{"message":"Server Error","status":"502"}'; exit 1`,
+        `  fi;;`,
+        `esac`,
+        `case "$*" in`,
+        `  *"merge-async/u1"*) ${status === 'merged' ? `touch '${flag}'; ` : ''}echo '${polled}';;`,
+        `  *"-X PUT"*merge-async*) echo '${asyncAnswer}';;`,
+        `  *"-X PUT"*) echo '${refused}'; exit 1;;`,
+        `  *reviewThreads*) echo '${threads}';;`,
+        `  *code-scanning*) echo '[]';;`,
+        `  *) if [ -f '${flag}' ]; then echo '${pull(true)}'; else echo '${pull(false)}'; fi;;`,
+        'esac',
+        '',
+      ].join('\n'),
+    );
+    await chmod(join(bin, 'gh'), 0o755);
+    vi.stubEnv('PATH', `${bin}${delimiter}${process.env['PATH'] ?? ''}`);
+    return calls;
+  }
+
+  const requests = async (calls: string): Promise<string[]> =>
+    (await readFile(calls, 'utf8')).split('\n').filter((line) => line.includes('-X PUT'));
+
+  it('throws on an HTTP error from the asynchronous request instead of settling a refusal', async () => {
+    await fakeStackGh(undefined, { failures: 3 });
+    await expect(
+      runWorkflow(
+        definition((ctx) => landMerge(ctx, 'land', input)),
+        setup(),
+      ),
+    ).rejects.toThrow('did not accept the asynchronous merge');
+  });
+
+  it('retries the asynchronous request after an HTTP error', async () => {
+    const calls = await fakeStackGh(undefined, { failures: 1 });
+    const landed = await runWorkflow(
+      definition((ctx) => landMerge(ctx, 'land', input)),
+      setup(),
+    );
+    expect(landed.output).toEqual({ merged: true, mergeCommit: 'mmm', acted: true });
+    expect((await requests(calls)).filter((line) => line.includes('merge-async'))).toHaveLength(2);
+  });
+
+  it('refuses a stacked PR above the lowest open one, without a merge of either kind', async () => {
+    const calls = await fakeStackGh(undefined, { base: 'feature-below' });
+    const landed = await runWorkflow(
+      definition((ctx) => landMerge(ctx, 'land', input)),
+      setup(),
+    );
+    expect(landed.output).toEqual({
+      merged: false,
+      reason: 'base is feature-below, expected main',
+    });
+    expect(await requests(calls)).toEqual([]);
+  });
+
+  it.each(['failed', 'enqueued'])(
+    'refuses, without a retry, when the asynchronous merge ends %s',
+    async (status) => {
+      const calls = await fakeStackGh(undefined, { status });
+      const landed = await runWorkflow(
+        definition((ctx) => landMerge(ctx, 'land', input)),
+        setup(),
+      );
+      expect(landed.output).toEqual({
+        merged: false,
+        reason: `GitHub's asynchronous merge ended ${status}: A required check is missing.`,
+      });
+      expect((await requests(calls)).filter((line) => line.includes('merge-async'))).toHaveLength(
+        1,
+      );
+    },
+  );
+
+  it('polls the pending request a 409 names', async () => {
+    const calls = await fakeStackGh('{"status":"409","message":"pending","details":{"uuid":"u1"}}');
+    const landed = await runWorkflow(
+      definition((ctx) => landMerge(ctx, 'land', input)),
+      setup(),
+    );
+    expect(landed.output).toEqual({ merged: true, mergeCommit: 'mmm', acted: true });
+    expect(await readFile(calls, 'utf8')).toContain('merge-async/u1');
+  });
+
+  it('merges a stacked PR asynchronously at the gated head with the merge method', async () => {
+    const calls = await fakeStackGh();
+    const landed = await runWorkflow(
+      definition((ctx) => landMerge(ctx, 'land', input)),
+      setup(),
+    );
+    expect(landed.output).toEqual({ merged: true, mergeCommit: 'mmm', acted: true });
+    const log = await readFile(calls, 'utf8');
+    expect(log).toContain('merge_method=merge');
+    expect(log).toContain('merge_action=direct_merge');
+    expect(log).toContain(`sha=${head}`);
+    expect(log).toContain('merge-async/u1');
+  });
+});
+
 describe('landMerge', () => {
   const head = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567';
   const input = {
@@ -306,7 +468,11 @@ describe('landMerge', () => {
   };
 
   /** A fake `gh` that answers the landing reads and counts merge PUTs in `<real>/puts`. */
-  async function fakeGh(rollup: { oid: string; checks: readonly string[] }): Promise<string> {
+  async function fakeGh(rollup: {
+    oid: string;
+    checks: readonly string[];
+    failed?: readonly string[];
+  }): Promise<string> {
     const bin = join(real, 'bin');
     await mkdir(bin);
     const pull = (merged: boolean) =>
@@ -317,11 +483,11 @@ describe('landMerge', () => {
         head: { sha: head },
         base: { ref: 'main' },
       });
-    const run = (name: string) => ({
+    const run = (name: string, conclusion = 'SUCCESS') => ({
       __typename: 'CheckRun',
       name,
       status: 'COMPLETED',
-      conclusion: 'SUCCESS',
+      conclusion,
       detailsUrl: null,
       checkSuite: null,
     });
@@ -341,7 +507,10 @@ describe('landMerge', () => {
                       state: 'SUCCESS',
                       contexts: {
                         pageInfo: { hasNextPage: false },
-                        nodes: rollup.checks.map(run),
+                        nodes: [
+                          ...rollup.checks.map((name) => run(name)),
+                          ...(rollup.failed ?? []).map((name) => run(name, 'FAILURE')),
+                        ],
                       },
                     },
                   },
@@ -372,7 +541,7 @@ describe('landMerge', () => {
       [
         '#!/bin/sh',
         `case "$*" in`,
-        `  *"-X PUT"*) echo put >> '${puts}'; echo '{"merged":true,"sha":"mmm"}';;`,
+        `  *"-X PUT"*) echo put >> '${puts}'; echo "$*" >> '${puts}.args'; echo '{"merged":true,"sha":"mmm"}';;`,
         `  *"commits(last: 1)"*) echo '${rollupBody}';;`,
         `  *reviewThreads*) echo '${threads}';;`,
         `  *code-scanning*) echo '[]';;`,
@@ -397,6 +566,32 @@ describe('landMerge', () => {
   it('merges when the gated head’s rollup carries every required check', async () => {
     const file = await fakeGh({ oid: head, checks: ['Quality', 'test (22)'] });
     expect(await land(['test (22)'])).toMatchObject({ merged: true, mergeCommit: 'mmm' });
+    expect(await puts(file)).toBe('put\n');
+  });
+
+  it('squash-merges by default and merges with the requested method (#737)', async () => {
+    const file = await fakeGh({ oid: head, checks: [] });
+    expect(await land([])).toMatchObject({ merged: true });
+    expect(await puts(`${file}.args`)).toContain('merge_method=squash');
+    await rm(file);
+    await rm(`${file}.args`);
+    const merged = await runWorkflow(
+      definition((ctx) => landMerge(ctx, 'land-merge', { ...input, method: 'merge' })),
+      { ...setup(), runId: 'test-merge' },
+    );
+    expect(merged.output).toMatchObject({ merged: true, mergeCommit: 'mmm' });
+    expect(await puts(`${file}.args`)).toContain('merge_method=merge');
+  });
+
+  it('refuses red CI at landing unless CI is ignored (#738)', async () => {
+    const file = await fakeGh({ oid: head, checks: [], failed: ['macos'] });
+    expect(await land([])).toEqual({ merged: false, reason: 'CI is failure at landing: macos' });
+    expect(await puts(file)).toBe('');
+    const ignored = await runWorkflow(
+      definition((ctx) => landMerge(ctx, 'land-ignore', { ...input, ignoreCi: true })),
+      { ...setup(), runId: 'test-ignore' },
+    );
+    expect(ignored.output).toMatchObject({ merged: true, mergeCommit: 'mmm' });
     expect(await puts(file)).toBe('put\n');
   });
 
@@ -550,5 +745,20 @@ describe('localCodexReview', () => {
     expect(resumed.status).toBe('completed');
     expect(resumed.output).toMatchObject({ sha, deps: 'none', findings: 0, error: null });
     expect(await readFile(calls, 'utf8')).toBe('run\n');
+  });
+});
+
+describe('the ci: ignore gate reviewer (#738)', () => {
+  it('is clean at once and reads nothing of its own, so no analysis check is awaited', async () => {
+    const { CI_IGNORED_REVIEWER } = await lib<{
+      CI_IGNORED_REVIEWER: {
+        name: string;
+        reads: readonly string[];
+        observe: (activity: unknown, context: unknown) => { status: string };
+      };
+    }>('prepare');
+    expect(CI_IGNORED_REVIEWER.reads).toEqual([]);
+    expect(CI_IGNORED_REVIEWER.observe({}, {})).toEqual({ status: 'clean' });
+    expect(CI_IGNORED_REVIEWER.name).not.toBe('codeql');
   });
 });

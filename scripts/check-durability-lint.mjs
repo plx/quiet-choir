@@ -32,13 +32,15 @@ const groups = [
   })),
   // A package's workflow modules are plain `<name>.ts` files under workflows/, so they are listed
   // explicitly rather than by the *.workflow.ts suffix; the lint follows their imports into lib/.
-  ...['merge-down.quiet-choir', 'execute-epic-ticket.quiet-choir'].map((pkg) => ({
-    config: `packages/${pkg}/tsconfig.json`,
-    files: readdirSync(join(repository, 'packages', pkg, 'workflows'))
-      .filter((name) => name.endsWith('.ts'))
-      .sort()
-      .map((name) => join(repository, 'packages', pkg, 'workflows', name)),
-  })),
+  ...['merge-down.quiet-choir', 'execute-epic-ticket.quiet-choir', 'epic-burndown.quiet-choir'].map(
+    (pkg) => ({
+      config: `packages/${pkg}/tsconfig.json`,
+      files: readdirSync(join(repository, 'packages', pkg, 'workflows'))
+        .filter((name) => name.endsWith('.ts'))
+        .sort()
+        .map((name) => join(repository, 'packages', pkg, 'workflows', name)),
+    }),
+  ),
 ];
 
 const problems = [];

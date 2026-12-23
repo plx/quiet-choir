@@ -140,6 +140,49 @@
   longer appear as the command's; the message gives the reason. The command verdict recipe returns
   `verdict: 'green' | 'red' | 'not-run'`. Record schema revision 23: older records read, replay and
   fork unchanged, and an older build refuses to rewrite a newer record.
+- An unfinished run of the merge-down package cannot resume after this update, even with
+  `--accept-code-change`: the new `ci` and `mergeMethod` inputs have defaults, so its saved input
+  parses to another value (#737, #738). The same holds for an execute-epic-ticket run that has
+  completed an implementer's call, whose prompt changed (#751), or a step under `land/`, whose
+  child's input and schemas changed. Finish such runs before updating, or start new ones.
+- execute-epic-ticket's implementer reports a criterion that only the full check suite can show
+  (such as "the check suite passes") as done once its focused checks pass, with the evidence
+  "verified by the workflow's check suite", instead of `partial`, which sent a finished
+  implementation to a follow-up round (#751).
+- `quiet-choir/github`'s `pr.merge` merges a pull request in a GitHub-native stack (#747): when the
+  synchronous merge answers GitHub's "use the asynchronous merge endpoint" 403, it requests an
+  asynchronous direct merge with the same method and pinned SHA, polls it, and confirms the merge,
+  returning the same result shape. GitHub merges the open pull requests below a stacked one with it,
+  so the step merges only the lowest open one and returns `not-mergeable` for any other.
+- merge-down lands the bottom PR of a GitHub-native stack (#747): on the same 403 the land step
+  requests an asynchronous direct merge pinned to the gated head and polls it, retrying when GitHub
+  answers with an error. A PR higher in the stack does not target the default branch, so the land
+  step refuses it.
+- A new `epic-burndown.quiet-choir` package runs execute-epic-ticket once per ticket, as a typed
+  inline child, until the epic is done or a run returns a status a person must act on, passing the
+  follow-up epic along.
+- execute-epic-ticket takes `branchPrefix` and `holdLabels` (#739): an epic whose PRs are named
+  `<prefix><N>-…` (say `plx/issue-5-slug`) is surveyed with them in flight, new ticket branches
+  follow the prefix, and a repository's own hold labels replace `blocked` and `on-hold`.
+  `needs-decision` always holds, because the workflow sets it when it asks a question. The defaults
+  keep every step's identity.
+- merge-down lands a pull request that closes several issues instead of blocking it at prepare
+  (#736): every other issue of the repository is reviewed with the primary one (issue.md holds them
+  all), land confirms or performs each close, and the ledger lists them in `alsoClosed`. It blocks
+  at `review` when the review finds one of them unfinished, because the merge would close it.
+- merge-down takes `ci: 'ignore'` (#738), also as an execute-epic-ticket `mergeDown` override, for a
+  repository whose GitHub CI cannot run: the gate and land skip the CI waits and the land guard's
+  rollup check, and the ledger notes it; the local check suite and the reviewers still gate. The
+  default `require` keeps every step's identity.
+- merge-down takes `mergeMethod` (`squash` by default, `merge` or `rebase`; #737), also as an
+  execute-epic-ticket `mergeDown` override, so a repository that keeps a PR's commits can land it
+  with a merge commit. A squash run's land step keeps its identity.
+- The merge-down and execute-epic-ticket packages take an optional `toolchain` input (#735): `read`
+  and `edit` shell rules that replace the npm rules of their agents, and `guidance` that replaces
+  the npm formatting, focused-check and lockfile instructions in their prompts, so they can land and
+  implement work in repositories that are not npm projects. execute-epic-ticket passes it to its
+  merge-down child. Without it, the roster calls, their fingerprints and the rendered prompts are
+  unchanged.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at

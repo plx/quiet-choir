@@ -7,6 +7,7 @@ import {
   closeReason,
   counts,
   firstSentence,
+  holdLabels,
   homeItems,
   implementerSlot,
   insertAfter,
@@ -110,6 +111,15 @@ const selection: Selection = {
   ],
   done: false,
 };
+
+describe('holdLabels', () => {
+  it('replaces the defaults (#739) but keeps the label the workflow sets with a question', () => {
+    expect(holdLabels()).toEqual(['blocked', 'needs-decision', 'on-hold']);
+    expect(holdLabels(['discussion-needed'])).toEqual(['discussion-needed', 'needs-decision']);
+    expect(holdLabels(['needs-decision', 'parked'])).toEqual(['needs-decision', 'parked']);
+    expect(holdLabels([])).toEqual(['needs-decision']);
+  });
+});
 
 describe('pickFor', () => {
   it("takes the selector's pick without a preferred ticket", () => {
@@ -297,6 +307,12 @@ describe('slugify and branchName', () => {
         'Port execute-epic-ticket from a native Workflow script to a quiet-choir package',
       ),
     ).toBe('epic-576/590-port-execute-epic-ticket-from-a-native');
+  });
+
+  it('names it <prefix>N-slug with a configured branch prefix (#739)', () => {
+    expect(branchName(4, 5, 'Fix the runtime lease', 'plx/issue-')).toBe(
+      'plx/issue-5-fix-the-runtime-lease',
+    );
   });
 });
 

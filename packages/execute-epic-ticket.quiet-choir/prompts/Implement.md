@@ -49,11 +49,15 @@ Rules:
   each ending with a blank line and then:
 {{ commitTrailer }}
 {% else %}.{% endif %} No new branches, no amending or rewriting existing commits.
-- Before checking, format and lint what you touched:
+{% if situation.toolchain %}- Before checking, format and lint what you touched, as the toolchain notes above say.
+- Then run the focused checks for what you changed, as the toolchain notes above say. Do not run the
+  full check suite
+{% else %}- Before checking, format and lint what you touched:
   `npx eslint --fix <files> && npx prettier --write <files>` (prettier last: eslint --fix can leave
   formatting that format:check rejects).
 - Then run the focused checks for what you changed, such as `npx vitest run <test files>`,
   `npx tsc --noEmit -p tsconfig.json` and `npm run lint`. Do not run the full check suite
+{% endif %}
   (`{{ checkCommand }}`): it takes longer than your shell allows, and the workflow runs it at your
   final head and sends any failure back with its log. Never weaken, skip, or delete tests to get
   green; if a failure is unrelated to your change and pre-existing on origin/{{ situation.base }},
@@ -70,5 +74,8 @@ evidence exactly what to check on the PR and what result counts as met. Use devi
 criterion is met in substance but its literal wording cannot be met within this ticket's scope (e.g.
 a size or count estimate that turns out to depend on another ticket's work): put the measured
 result, why the literal target is out of scope, and the follow-up (also listed in followups) in
-evidence. The landing review judges every deviation. Also return deviations from the plan,
+evidence. The landing review judges every deviation. A criterion that only the full check suite
+can show (such as "`{{ checkCommand }}` passes") is done once your focused checks pass: report it
+done with the evidence "verified by the workflow's check suite", since the workflow runs the suite
+before anything is published and sends a failure back to you. Also return deviations from the plan,
 followups, and notes. Plain text, no HTML entities.

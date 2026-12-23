@@ -314,6 +314,9 @@ ports the native `execute-epic-ticket` script (#590) the same way, and lands eac
 request by running merge-down's workflow as a typed inline child (`ctx.workflow`, declared in
 `children`), which `workflow inspect` shows in its workflow tree. It imports merge-down's generic
 helpers rather than copying them; they are compiler dependencies, so they join its fingerprint.
+[`packages/epic-burndown.quiet-choir`](../packages/epic-burndown.quiet-choir/README.md) is the loop
+around it: it runs execute-epic-ticket once per ticket, each as an inline child, until the epic is
+done or a run returns a status a person must act on.
 
 `npm run packages:rehearse` (after `npm run build`) validates every package in the table of
 `scripts/rehearse-packages.mjs` and rehearses each one's cases in `packages/rehearsals/<name>/`,

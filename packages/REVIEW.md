@@ -1,11 +1,12 @@
 # Review instructions: workflow packages
 
-`merge-down.quiet-choir` lands pull requests on a real repository, and
-`execute-epic-ticket.quiet-choir` implements tickets, files follow-ups and lands them through
-merge-down. Both act on GitHub with the operator's credentials. Review them like deployment code: a
-bug publishes, merges or files something on GitHub that cannot be taken back.
+`merge-down.quiet-choir` lands pull requests on a real repository, `execute-epic-ticket.quiet-choir`
+implements tickets, files follow-ups and lands them through merge-down, and
+`epic-burndown.quiet-choir` runs execute-epic-ticket once per ticket. They act on GitHub with the
+operator's credentials. Review them like deployment code: a bug publishes, merges or files something
+on GitHub that cannot be taken back.
 
-This file lives outside both package roots on purpose. Every regular file under a `*.quiet-choir`
+This file lives outside the package roots on purpose. Every regular file under a `*.quiet-choir`
 root is part of that package's source fingerprint (ADR 0065), so a file added there (including a
 `REVIEW.md` or notes) changes the fingerprint and makes strict resume refuse the package's in-flight
 runs. Flag any non-runtime file added under a package root.
@@ -20,8 +21,10 @@ runs. Flag any non-runtime file added under a package root.
   read-only `gh` subcommands. GitHub writes go through `quiet-choir/github` or the package's
   versioned steps, never through an agent.
 - A merge that is not the single `land/merge` step: guards reread on every attempt, then the REST
-  `PUT pulls/N/merge` with `sha` set to the gated head. Never auto-merge or a merge queue, and never
-  a merge decided on guards read in an earlier step.
+  `PUT pulls/N/merge` with `sha` set to the gated head, or, only when GitHub answers that with its
+  403 for a stacked pull request, `PUT pulls/N/merge-async` with the same `sha` and
+  `merge_action=direct_merge`. Never auto-merge or a merge queue, and never a merge decided on
+  guards read in an earlier step.
 - A head published without a passing check suite at that exact head from a clean tree, or a push
   that is not `--force-with-lease` against the recorded tip.
 - A versioned `ctx.step` (`identity: 'version'`) whose recorded behavior changes without a version
@@ -38,8 +41,9 @@ runs. Flag any non-runtime file added under a package root.
 ## Also check
 
 - A change to a workflow's path adds a rehearsal case under `packages/rehearsals/<package>/`
-  (`<case>.json` plus `<case>.fixtures.json`). A change to a package's entry, roster or prompt names
-  updates the `PACKAGES` table in `scripts/rehearse-packages.mjs`.
+  (`<case>.json` plus `<case>.fixtures.json`, or the name of another case in its `fixtures` when
+  only the input differs). A change to a package's entry, roster or prompt names updates the
+  `PACKAGES` table in `scripts/rehearse-packages.mjs`.
 - `execute-epic-ticket` imports merge-down's helpers, includes merge-down in its fingerprint, and
   has a rehearsal case built on merge-down's fixtures, so a merge-down change must keep the
   execute-epic-ticket cases and README true as well.

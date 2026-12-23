@@ -24,10 +24,10 @@ incident-investigation, sdlc-orchestrator and bug-hunt; see
 runs the durability lint that `workflow validate` runs
 ([ADR 0041](docs/decisions/0041-static-durability-lint.md)) over every `examples/` and ported
 Workflow Lab workflow, and fails on any finding, type error or `// quiet-choir-ignore` comment
-without a reason. It also lints the workflow modules of `packages/merge-down.quiet-choir` and
-`packages/execute-epic-ticket.quiet-choir`, which `npm run typecheck` type-checks with their own
-tsconfigs. `packages:rehearse`, also after the build, validates both packages and rehearses their
-fixture cases in `packages/rehearsals/merge-down/` and `packages/rehearsals/execute-epic-ticket/`
+without a reason. It also lints the workflow modules of `packages/merge-down.quiet-choir`,
+`packages/execute-epic-ticket.quiet-choir` and `packages/epic-burndown.quiet-choir`, which
+`npm run typecheck` type-checks with their own tsconfigs. `packages:rehearse`, also after the build,
+validates the packages and rehearses their fixture cases in `packages/rehearsals/<package>/`
 (`node scripts/rehearse-packages.mjs [case | package/case ...]` runs a subset); add a case there,
 with its `.fixtures.json`, when a change alters a workflow's path, and a package to the script's
 table when you add one.

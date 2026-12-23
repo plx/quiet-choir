@@ -14,8 +14,8 @@ documents the behavior this port keeps. The native script was removed in
 
 It rebases the PR onto the default branch in a dedicated worktree, reviews it against its issue
 (with a local `codex review`), triages its review threads, fixes what is in scope, files follow-ups
-for what is not, gates on CI and the reviewers, squash-merges at the gated head, and records what
-happened on the issue.
+for what is not, gates on CI and the reviewers, merges at the gated head (a squash unless
+`mergeMethod` says otherwise), and records what happened on the issue.
 
 ```
 merge-down.quiet-choir/
@@ -62,6 +62,20 @@ node bin/run.js workflow execute packages/merge-down.quiet-choir \
 - A zero-publish rehearsal of a real PR: the same command with `"until":"review"` in the input and a
   different run ID. It reads GitHub and runs the reviewer and the local check suite and Codex
   review, but pushes, comments, files and merges nothing.
+- A PR that closes several issues lands (#736): the first closing reference is the primary issue
+  (its disposition, summary and closing keyword work as for a one-issue PR), every other issue of
+  this repository is written into `issue.md` for the review, and land confirms each one closed,
+  closing it with the merge note when GitHub did not. The ledger lists them in `alsoClosed`. An
+  issue whose closing reference was dropped from the PR during the run is left as it is. The review
+  gives one disposition for all of them, so `keep-open` blocks such a PR at `review`: drop the
+  closing references of the issues that should stay open and start a new run. An issue in another
+  repository is named in the ledger's notes but not reviewed, and only GitHub closes it.
+- A PR in a GitHub-native stack (#747) lands through GitHub's asynchronous merge endpoint, which is
+  the only one that merges stacks: when the synchronous `PUT` answers its 403, the land step
+  requests a direct merge pinned to the gated head with `mergeMethod`, polls it for up to ten
+  minutes and confirms the merge as usual. Such a merge takes the open PRs below it along, so only
+  the lowest open PR of a stack lands: it is the only one that targets the default branch, which the
+  land step's base guard requires. Land a stack bottom-up.
 - Only same-repository PRs land: the gate pushes to `origin`, so a PR whose head is in a fork (or a
   deleted one) is `blocked` at `prepare` before the sync touches the worktree, and a sync that finds
   `origin/<head branch>` at another head than Prepare read blocks at `rebase`.
@@ -89,15 +103,15 @@ a failed step attempt (`<agent step>-owner`) in the run record. Restart a blocke
 
 ## How it works
 
-| Stage   | Who (model / effort)                                                                  | What                                                                                                                                                                                                                                                                |
-| ------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Prepare | no agent                                                                              | GitHub reads (PR, issue, parent, children, stack, threads, alerts) into `state/pr-N/`; the `sync` step checks out the PR and rebases it, recording fork points first.                                                                                               |
-| Rebase  | `Surgeon` opus / high (`Mechanic` sonnet / high for Dependabot)                       | Only on conflicts, through the `ResolveTeam.resolver` slot; the `snapshot` step then verifies that no rebase is in progress and that the PR's commits survived.                                                                                                     |
-| Review  | `Reviewer` opus / medium → `Judge` opus / xhigh                                       | In parallel: the `check-0` suite, the change review (or the dependency review, by `Reviewer` for a major bump, else `Mechanic`) and the first local Codex review, triaged by `Reviewer`. Escalation on the native reasons.                                          |
-| Fix     | `FixTeam.mechanic` sonnet / high or `.surgeon` opus / high ∥ `Scribe` sonnet / medium | The slot by complexity; the workflow verifies the reported commits and runs the suite at the new head, with one surgeon repair on failure. The scribe drafts follow-ups and the workflow files them.                                                                |
-| Gate    | no agent (`Reviewer` triages new threads)                                             | Retarget stacked PRs, push with lease, confirm GitHub sees the head, fix the closing keyword, reply to and resolve threads, dismiss settled alerts; then CI ∥ reviewers ∥ a local Codex review of the head; loop on findings or red CI.                             |
-| Land    | no agent                                                                              | CI re-read at landing (a fresh wait on the gated head); the `land/merge` step rereads the guards (open, head, base, CI, unanswered threads, open alerts) and squash-merges at the gated SHA; the issue closed or reopened, children read, the local branch deleted. |
-| Report  | `Scribe` sonnet / medium                                                              | Drafts the issue summary and headline; the workflow posts the comment.                                                                                                                                                                                              |
+| Stage   | Who (model / effort)                                                                  | What                                                                                                                                                                                                                                                                            |
+| ------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Prepare | no agent                                                                              | GitHub reads (PR, issue, parent, children, stack, threads, alerts) into `state/pr-N/`; the `sync` step checks out the PR and rebases it, recording fork points first.                                                                                                           |
+| Rebase  | `Surgeon` opus / high (`Mechanic` sonnet / high for Dependabot)                       | Only on conflicts, through the `ResolveTeam.resolver` slot; the `snapshot` step then verifies that no rebase is in progress and that the PR's commits survived.                                                                                                                 |
+| Review  | `Reviewer` opus / medium → `Judge` opus / xhigh                                       | In parallel: the `check-0` suite, the change review (or the dependency review, by `Reviewer` for a major bump, else `Mechanic`) and the first local Codex review, triaged by `Reviewer`. Escalation on the native reasons.                                                      |
+| Fix     | `FixTeam.mechanic` sonnet / high or `.surgeon` opus / high ∥ `Scribe` sonnet / medium | The slot by complexity; the workflow verifies the reported commits and runs the suite at the new head, with one surgeon repair on failure. The scribe drafts follow-ups and the workflow files them.                                                                            |
+| Gate    | no agent (`Reviewer` triages new threads)                                             | Retarget stacked PRs, push with lease, confirm GitHub sees the head, fix the closing keyword, reply to and resolve threads, dismiss settled alerts; then CI ∥ reviewers ∥ a local Codex review of the head; loop on findings or red CI.                                         |
+| Land    | no agent                                                                              | CI re-read at landing (a fresh wait on the gated head); the `land/merge` step rereads the guards (open, head, base, CI, unanswered threads, open alerts) and merges at the gated SHA with `mergeMethod`; the issue closed or reopened, children read, the local branch deleted. |
+| Report  | `Scribe` sonnet / medium                                                              | Drafts the issue summary and headline; the workflow posts the comment.                                                                                                                                                                                                          |
 
 Every mechanical step is a durable effect that costs no model call. There is no Clerk or Copyist and
 no verified relay: no nonces, FNV hashes or saved `last/` outputs. GitHub reads, waits and writes go
@@ -114,7 +128,8 @@ failed after them would otherwise be retried on stale guards. Every attempt of t
 base, its CI rollup (which must be the gated head's; pending or failed checks, or a missing required
 check, block), the unresolved threads whose last comment is not the viewer's and the open
 code-scanning alerts, and only then issues the REST merge (`PUT pulls/N/merge` with `sha` set to the
-gated head; never auto-merge or a merge queue). A guard that fails, or a merge GitHub refuses, is
+gated head, or `PUT pulls/N/merge-async` with the same `sha` when GitHub refuses the first for a
+stacked PR; never auto-merge or a merge queue). A guard that fails, or a merge GitHub refuses, is
 `blocked` at `land`.
 
 The check suite runs inside the workflow (input `checkCommand`, default `npm run check`, with
@@ -137,25 +152,51 @@ Tags are counted in pure code.
 
 ## Input
 
-| Field                | Default                              | Meaning                                                                                              |
-| -------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `pr`                 | required                             | The PR to land.                                                                                      |
-| `repo`               | the checkout's GitHub repository     | `OWNER/REPO`.                                                                                        |
-| `root`               | `<main checkout>-merge-down-package` | Directory for `worktree/` and `state/`.                                                              |
-| `until`              | `merge`                              | `prepare`, `review`, `fix` or `merge`. Anything before `merge` publishes nothing.                    |
-| `codex`              | `auto`                               | `auto`, `always` or `never`, as natively.                                                            |
-| `codexMode`          | `local`                              | `local` (`codex review`) or `github` (comment `@codex review` and wait for the Codex app).           |
-| `codexModel`         | `gpt-6-astra`                        | Model of the local review (`model` and `review_model`).                                              |
-| `codexEffort`        | Codex's configuration                | Reasoning effort of the local review.                                                                |
-| `maxCodexRounds`     | 3                                    | Base number of Codex re-reviews; past it only while the latest round found a valid major or blocker. |
-| `codexRoundsHardCap` | 5                                    | Upper bound on Codex re-reviews; the gate also stops after `codexRoundsHardCap + 3` rounds.          |
-| `maxCiRepairs`       | 2                                    | CI repair attempts.                                                                                  |
-| `followupEpic`       | none                                 | Epic that follow-ups attach to; created on first use.                                                |
-| `followupEpicTitle`  | `Epic: initial enhancements, wave 2` | Title of a new follow-up epic.                                                                       |
-| `parentEpic`         | none                                 | Epic the landed issues belong to.                                                                    |
-| `standingNotes`      | `[]`                                 | Decisions every reviewer, resolver and fixer applies without re-litigating.                          |
-| `checkCommand`       | `npm run check`                      | The local check suite.                                                                               |
-| `requiredChecks`     | `[]`                                 | CI check names that must register before a green rollup counts; one that never does blocks the gate. |
+| Field                | Default                              | Meaning                                                                                                                                                                                                             |
+| -------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pr`                 | required                             | The PR to land.                                                                                                                                                                                                     |
+| `repo`               | the checkout's GitHub repository     | `OWNER/REPO`.                                                                                                                                                                                                       |
+| `root`               | `<main checkout>-merge-down-package` | Directory for `worktree/` and `state/`.                                                                                                                                                                             |
+| `until`              | `merge`                              | `prepare`, `review`, `fix` or `merge`. Anything before `merge` publishes nothing.                                                                                                                                   |
+| `codex`              | `auto`                               | `auto`, `always` or `never`, as natively.                                                                                                                                                                           |
+| `codexMode`          | `local`                              | `local` (`codex review`) or `github` (comment `@codex review` and wait for the Codex app).                                                                                                                          |
+| `codexModel`         | `gpt-6-astra`                        | Model of the local review (`model` and `review_model`).                                                                                                                                                             |
+| `codexEffort`        | Codex's configuration                | Reasoning effort of the local review.                                                                                                                                                                               |
+| `maxCodexRounds`     | 3                                    | Base number of Codex re-reviews; past it only while the latest round found a valid major or blocker.                                                                                                                |
+| `codexRoundsHardCap` | 5                                    | Upper bound on Codex re-reviews; the gate also stops after `codexRoundsHardCap + 3` rounds.                                                                                                                         |
+| `maxCiRepairs`       | 2                                    | CI repair attempts.                                                                                                                                                                                                 |
+| `followupEpic`       | none                                 | Epic that follow-ups attach to; created on first use.                                                                                                                                                               |
+| `followupEpicTitle`  | `Epic: initial enhancements, wave 2` | Title of a new follow-up epic.                                                                                                                                                                                      |
+| `parentEpic`         | none                                 | Epic the landed issues belong to.                                                                                                                                                                                   |
+| `standingNotes`      | `[]`                                 | Decisions every reviewer, resolver and fixer applies without re-litigating.                                                                                                                                         |
+| `checkCommand`       | `npm run check`                      | The local check suite.                                                                                                                                                                                              |
+| `requiredChecks`     | `[]`                                 | CI check names that must register before a green rollup counts; one that never does blocks the gate.                                                                                                                |
+| `mergeMethod`        | `squash`                             | `squash`, `merge` (a merge commit, keeping the PR's commits) or `rebase`.                                                                                                                                           |
+| `ci`                 | `require`                            | `ignore` never reads GitHub CI: the gate and land skip the CI waits and the land guard's rollup check, and the ledger notes it. For a repository whose CI cannot run; the local suite and the reviewers still gate. |
+| `toolchain`          | none (npm)                           | The agents' toolchain: `read` and `edit` shell rules and `guidance`; see [Toolchain](#toolchain).                                                                                                                   |
+
+## Toolchain
+
+The roster and prompts are written for this repository's npm toolchain: agents may run `npx tsc`,
+`npx eslint`, `npx prettier`, `npx vitest`, `node --test` and `npm ci`/`npm install`, and are told
+to format and check with them. For another repository pass `toolchain` (#735):
+
+```json
+{
+  "read": ["Bash(swift package describe:*)"],
+  "edit": ["Bash(swift build:*)", "Bash(swift test:*)", "Bash(just reformat:*)"],
+  "guidance": "Format touched files with `just reformat`; run focused tests with `swift test --filter <Suite>`."
+}
+```
+
+`read` rules go to every role and `edit` rules to the editing ones (`Mechanic`, `Surgeon`), in place
+of the npm rules; the git, `gh`, `ls` and `wc` rules and the no-push rule stay. `guidance` replaces
+the npm formatting, focused-check and lockfile instructions, and the prompts list the commands
+actually allowed. Only `Bash(<command>)` rules are listed: a bare `Bash` rule allows every command,
+so say so in `guidance`. The roles keep their entries' models, efforts and limits, but they are
+bound from the entries rather than called as roster entries (a roster call cannot widen its entry's
+`allowedTools`), so `--profile` limit overrides reach them only as `*`. Without `toolchain` the
+roster entries are called as before, with the same fingerprints and prompts.
 
 ## Result
 
@@ -168,7 +209,7 @@ when they apply. `agents.clerkRuns` is gone with the relay.
 
 | Status     | When                                                                                                               |
 | ---------- | ------------------------------------------------------------------------------------------------------------------ |
-| `merged`   | Squash-merged at the gated head.                                                                                   |
+| `merged`   | Merged at the gated head with `mergeMethod`.                                                                       |
 | `closed`   | A Dependabot PR closed with an `@dependabot ignore` comment.                                                       |
 | `deferred` | A Dependabot PR that needs a real migration.                                                                       |
 | `blocked`  | `blocked: { stage, reason }`; the PR is left open.                                                                 |
@@ -212,9 +253,10 @@ invalid input fails before the run starts.
   group cancelled for a newer duplicate, as the native script did before #645. This repository's CI
   uses `cancel-in-progress`, so a live gate can read a cancelled duplicate as a failure and spend a
   repair round or block. Filed as #665; not reimplemented here.
-- Claude Code runs headless with the roster's `allowedTools` shell patterns; a command a prompt does
-  not anticipate is denied rather than prompted. The roster limits (for example `Surgeon` at 200
-  turns, USD 25 and two hours) can be raised on resume with `--profile Surgeon.maxTurns=…`.
+- Claude Code runs headless with the roster's `allowedTools` shell patterns (or a `toolchain`'s); a
+  command a prompt does not anticipate is denied rather than prompted. The roster limits (for
+  example `Surgeon` at 200 turns, USD 25 and two hours) can be raised on resume with
+  `--profile Surgeon.maxTurns=…`, or with `'*.maxTurns=…'` when the run has a `toolchain`.
 - `HOST/OWNER/REPO` (GitHub Enterprise) is not supported by the few raw `gh api` reads in
   `lib/prepare.ts` and the polls.
 
@@ -239,9 +281,15 @@ whose failed jobs were already re-run: the gate still waits, records the flake a
 `land-red-ci` (the gate sees green CI but the land-time wait sees red: blocked at `land`, no merge),
 `land-required-check` (a required check that the gate and the land-time wait see green is missing
 from the land guards' rollup: blocked at `land`, no merge), `fork-head` (a PR whose head is in a
-fork: blocked at `prepare` before any git command or push) and `land-retry` (the first merge attempt
+fork: blocked at `prepare` before any git command or push), `land-retry` (the first merge attempt
 passes its guards but its PUT fails; the retry rereads them, finds a new unanswered thread and
-blocks at `land` without a second PUT). Every agent call and command is answered by its fixtures
+blocks at `land` without a second PUT), `multi-issue` (a PR that closes three issues of its
+repository and one of another: reviewed against its own three, of which land confirms two and leaves
+the one whose closing reference is gone by the merge), `multi-issue-keep-open` (the review finds one
+of them unfinished: blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose
+checks all failed: no CI wait or rollup read, merged with the note that CI was not consulted), and
+`toolchain` (`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its
+shell rules and guidance and no npm ones). Every agent call and command is answered by its fixtures
 (`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case
 lists in `failures`, and a case's `order` lists steps that must start in that order (the retarget
 before the push). It runs in `npm run check` and in the Package rehearsals CI job.

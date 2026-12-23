@@ -8,15 +8,21 @@ merges, duplicate writes or a wait that never ends, so check the failure paths f
 ### Writes (ADR 0046, ADR 0047)
 
 - A write that records a refusal or success from a response it does not recognize. Only the
-  documented outcomes settle (`not-mergeable` only for HTTP 405, `head-moved` only when the head is
-  not the pinned SHA); any other answer, such as another HTTP error, an unknown status or a 5xx,
-  throws after the reconciling read so the step's retry asks again.
+  documented outcomes settle (`not-mergeable` only for HTTP 405, a `failed` or `enqueued`
+  asynchronous merge of a stacked pull request, or a stacked pull request whose base is not the base
+  of its stack; `head-moved` only when the head is not the pinned SHA); any other answer, such as
+  another HTTP error, an unknown status or a 5xx, throws after the reconciling read so the step's
+  retry asks again.
 - A write whose retry is not idempotent: a creating write that does not search for its marker first,
   or a reconciling read that cannot find the marked object (for example, searching only after
   filtering by a base branch that a retarget changed).
 - Each op is exactly one `ctx.step` with `identity: 'version'` and its own version constant. A
   behavior change without a version bump is Important.
-- A merge `PUT` without `sha`, or a rerun not pinned to the head it was decided for.
+- A merge `PUT` (`merge` or `merge-async`) without `sha`, or a rerun not pinned to the head it was
+  decided for.
+- A `merge-async` request that is not the fallback for GitHub's 403 on a stacked pull request, that
+  asks for anything but `direct_merge`, or that is sent without a fresh read showing the pull
+  request to be the lowest open one of its stack. It merges every open pull request below it.
 - Request bodies in argv (only the merge's validated `-f` fields are allowed), `gh pr` or `gh run`
   subcommands instead of `gh api`, or a raw spawn instead of the step context's `exec`.
 

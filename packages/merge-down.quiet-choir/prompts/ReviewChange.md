@@ -46,7 +46,8 @@ large fixtures and lockfiles). Open files in the worktree for context as needed.
    complete or correct what the issue asked for; anything else is a follow-up.
 3. issueDisposition: close when merging completes the issue; keep-open when the PR or issue
    explicitly leaves work for after the merge (list what remains); none when there is no linked
-   issue.
+   issue.{% if situation.alsoCloses %} The PR closes several issues and this one answer covers them all: say
+   keep-open when any of them is left unfinished, and name it in what remains.{% endif +%}
 4. escalate: true only if you suspect a blocker you could not confirm, or the PR substantially
    misses the issue. A deeper reviewer then re-examines; say exactly what to look at in
    escalateReason.
