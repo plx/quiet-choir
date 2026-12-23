@@ -109,8 +109,10 @@ jobs:
   packages:
     name: Package rehearsals
     runs-on: ubuntu-latest
-    # measured: validating both packages plus their 16 rehearsals (10 merge-down, 6
-    # execute-epic-ticket) took 24 s locally (macOS, Node 26.10); install and build dominate the job.
+    # measured: on f062f20 (Node 26) the job took 1m35s: install 4 s, build 2 s, and 83 s to
+    # validate both packages and rehearse their 18 cases (10 merge-down, 8 execute-epic-ticket), at
+    # most four at a time since #832. Over three Node 26 runs on main the job took up to 2m52s
+    # (rehearse 83-107 s, install 4-56 s).
     timeout-minutes: 10
 
     steps:

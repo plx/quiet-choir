@@ -309,7 +309,3 @@ require an inline child frame to complete and show in the inspect summary. Each 
 Both skill copies carry a condensed authoring reference, `references/packages.md`, and the Claude
 plugin's `/quiet-choir:run WORKFLOW [--workflow NAME] [--fixtures FILE]` command accepts a package
 directory ([installing the plugins](plugins.md)).
-
-## What comes next
-
-- #696 removes the profile API.
