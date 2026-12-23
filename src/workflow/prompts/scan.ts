@@ -377,6 +377,10 @@ const capturingSet = /^set\s+\w+\s*(?:\||$)/u;
  * - the next line, which joins this one, unless nothing more is printed;
  * - one blank line and then more output, so that a paragraph break becomes a line break.
  *
+ * Only one branch of an `if` or `for` renders, so text in an `else` branch does not follow a tag of
+ * the branch before it, and text of that branch does not come before the `else` tag. Text after the
+ * `endif` or `endfor` follows every branch.
+ *
  * With two blank lines a paragraph break is left, so the author has allowed for the trim. A next tag
  * that opens with `-` strips the line break whatever this one does. Text captured by a macro, a
  * block `set` or a child template's `block` is not printed where it stands, so it does not count as
@@ -386,13 +390,21 @@ function lineJoins(source: string, found: readonly Tag[]): ScanProblem[] {
   const joins: ScanProblem[] = [];
   // Reported only once something is printed after them.
   let pending: ScanProblem[] = [];
+  // The open `if` and `for` tags. `output` and `before` are the output and pending joins at the
+  // opening tag, `held` the pending joins of the branches already closed, and `repeats` whether the
+  // open branch is the body of a loop.
+  const chains: {
+    readonly output: boolean;
+    readonly before: ReadonlySet<ScanProblem>;
+    readonly held: ScanProblem[];
+    repeats: boolean;
+  }[] = [];
   const printed = (): void => {
     joins.push(...pending);
     pending = [];
   };
   const captures = new Map([['macro', 'endmacro']]);
   const captured: { readonly end: string; readonly output: boolean }[] = [];
-  let loops = 0;
   // Whether the current source line has printed anything yet.
   let output = false;
   let position = 0;
@@ -411,8 +423,16 @@ function lineJoins(source: string, found: readonly Tag[]): ScanProblem[] {
       const keyword = /^\w+/u.exec(tag.body)?.[0] ?? '';
       if (keyword === 'include' || keyword === 'call') printed();
       if (keyword === 'extends') captures.set('block', 'endblock');
-      if (keyword === 'for') loops++;
-      if (keyword === 'endfor') loops--;
+      const chain = chains.at(-1);
+      if (keyword === 'if' || keyword === 'for')
+        chains.push({ output, before: new Set(pending), held: [], repeats: keyword === 'for' });
+      else if ((keyword === 'elif' || keyword === 'else') && chain !== undefined) {
+        chain.held.push(...pending.filter((join) => !chain.before.has(join)));
+        pending = pending.filter((join) => chain.before.has(join));
+        chain.repeats = false;
+        if (!chain.output) continue;
+      } else if (keyword === 'endif' || keyword === 'endfor')
+        pending.push(...(chains.pop()?.held ?? []));
       const end = capturingSet.test(tag.body) ? 'endset' : captures.get(keyword);
       if (end !== undefined) {
         captured.push({ end, output });
@@ -435,10 +455,10 @@ function lineJoins(source: string, found: readonly Tag[]): ScanProblem[] {
           : `${shown} ends a line of text, and trimBlocks removes the newline after it, so the blank line that follows is lost. End it with ${keep} to keep the blank line; if only a line break is intended, delete the blank line too`,
     });
     // The next line of a loop's body can be its first line again.
-    if (blank === 0 && loops > 0) printed();
+    if (blank === 0 && chains.some(({ repeats }) => repeats)) printed();
   }
   if (/\S/u.test(source.slice(position))) printed();
-  return joins;
+  return joins.sort((left, right) => left.line - right.line);
 }
 
 /**

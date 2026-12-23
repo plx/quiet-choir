@@ -447,6 +447,34 @@ describe('checkPromptSets line joins (#765)', () => {
       '{% endset %}',
       next,
     ],
+    [
+      'a branch before text that follows the chain',
+      '{% if a %}\nA{% if b %}b{% endif %}\n{% else %}\nB\n{% endif %}\nC',
+      2,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'a line that every branch joins',
+      'A{% if b %}b{% endif %}\n{% if a %}\n{% else %}\nB\n{% endif %}',
+      1,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'an else after text that comes before the chain',
+      'At {% if a %}{{ a }}{% else %}\nB{% endif %}',
+      1,
+      '{% else %}',
+      next,
+    ],
+    [
+      'a loop item in one branch',
+      '{% for x in xs %}\n{% if a %}\nA{% if b %}b{% endif %}\n{% else %}\nB\n{% endif %}\n{% endfor %}',
+      3,
+      '{% endif %}',
+      next,
+    ],
   ] as const)('warns once about %s', async ([, main, line, tag, effect]) => {
     const warnings = await joinWarnings({ 'Main.md': main, '_fragments/f.md': 'f' });
     expect(warnings).toEqual([expect.stringContaining(effect)]);
@@ -470,6 +498,15 @@ describe('checkPromptSets line joins (#765)', () => {
     ['raw and commented tags', '{% raw %}\nA{% if b %}\nB\n{% endraw %}\n{# A{% endif %}\nB #}\nC'],
     ['the end of the file', 'A\nB{% if b %}b{% endif %}\n'],
     ['nothing printed after it', '{% if a %}\nA{% if b %}b{% endif %}\n\n{% endif %}\n'],
+    [
+      'text in the other branches only',
+      '{% if a %}\nA{% if b %}b{% endif %}\n{% elif b %}\nB{% if b %}b{% endif %}\n\n{% else %}\nC\n{% endif %}\n',
+    ],
+    [
+      "text in a loop's else branch only",
+      '{% for x in xs %}{{ x }}{% else %}\nA{% if b %}b{% endif %}\n{% endfor %}\n',
+    ],
+    ['an else after text of its own chain', '{% if a %}\nA{% elif b %}\nB{% else %}\nC{% endif %}'],
     ['two blank lines, of which one stays', 'A{% if b %}\n\n\nB{% endif %}'],
     ['front matter', '---\ndescription: Main\n---\nA\nB'],
     ['a one-line macro', '{% macro m(x) %}<{{ x }}>{% endmacro %}\n{{ m(a) }}'],
@@ -481,6 +518,14 @@ describe('checkPromptSets line joins (#765)', () => {
   ] as const)('does not warn about %s', async ([, main]) => {
     const base = '{% block t %}{% endblock +%}\n{% block u %}{% endblock %}';
     expect(await joinWarnings({ 'Main.md': main, '_fragments/base.md': base })).toEqual([]);
+  });
+
+  it('lists the warnings of a chain in source order', async () => {
+    const tail = '{% if b %}b{% endif %}';
+    const warnings = await joinWarnings({
+      'Main.md': `{% if a %}\nA${tail}\n{% else %}\nB${tail}\nC\n{% endif %}\nD`,
+    });
+    expect(warnings.map((warning) => /Main\.md:(\d+):/u.exec(warning)?.[1])).toEqual(['2', '4']);
   });
 
   it('names the file of a fragment, once per set', async () => {
