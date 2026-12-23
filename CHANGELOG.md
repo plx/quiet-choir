@@ -46,6 +46,11 @@
   adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
   `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
   on to `defineWorkflow` must take `AnyRoster` instead.
+- Say why worktree isolation could not find the repository (#534). Every failure of the lookup was
+  reported as `Worktree isolation requires a Git working tree with a committed HEAD.`, also when Git
+  itself failed. That message now ends with Git's own reason, and a spawn or I/O error, a timeout or
+  a signal gets `could not resolve the Git working tree because Git failed: …` instead. The message
+  for a missing or unusable Git ends with the cause too. Both stay configuration errors.
 - Warn in a dry-run resume when `worktrees.root` differs from the cache root the run pinned (#517;
   amends ADR 0016). The preview already kept the pinned root but did not say that it ignored the
   other one. It now records the real resume's warning.

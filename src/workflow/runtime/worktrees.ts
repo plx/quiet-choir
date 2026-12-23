@@ -14,6 +14,7 @@ import { defaultStateDir } from './paths.js';
 import { digest } from './json.js';
 import { CheckpointError } from './checkpoint.js';
 import { ConfigurationError } from './configuration-error.js';
+import { ExecError } from './exec-error.js';
 import { filePath } from './files.js';
 import { repairWorktreeRegistrations } from './worktree-recovery.js';
 import { acquireWorktreeAdminLock, worktreeAdminLockPath } from './worktree-admin-lock.js';
@@ -84,6 +85,21 @@ export async function pinnedRootWarning(
   return requested === pinned
     ? null
     : `worktrees.root ${requested} differs from the cache root ${pinned} this run pinned on first use; the run keeps using ${pinned}.`;
+}
+
+/**
+ * Whether Git ran and refused the command with a nonzero exit, as outside a repository. A spawn or
+ * I/O error, a timeout, a signal or oversized output is a failure of Git itself.
+ */
+function gitRefused(cause: unknown): boolean {
+  if (!(cause instanceof ExecError) || cause.kind !== 'process') return false;
+  const { code, signal } = cause.diagnostics;
+  return code !== null && code !== 0 && signal === null;
+}
+
+/** The cause's message for one line of a configuration error; Git's stderr ends in a newline. */
+function causeText(cause: unknown): string {
+  return (cause instanceof Error ? cause.message : String(cause)).trim();
 }
 
 /** The default cache container for a repository, outside the checkout. @internal */
@@ -340,27 +356,40 @@ export class RunWorktrees {
     this.initialization ??= (async () => {
       const git = this.driver();
       const sharedInvocation = { ...invocation, signal: this.runSignal ?? invocation.signal };
+      // Checkpoint failures and aborts keep their kind; anything else is a configuration error.
+      const keepsKind = (cause: unknown): boolean =>
+        cause instanceof CheckpointError || sharedInvocation.signal.aborted;
       let version: string;
       try {
         version = await git.text(this.record.cwd, ['--version'], sharedInvocation);
       } catch (cause) {
-        if (cause instanceof CheckpointError || sharedInvocation.signal.aborted) throw cause;
+        if (keepsKind(cause)) throw cause;
         throw new ConfigurationError(
-          'Worktree isolation requires an executable Git 2.38 or newer.',
+          `Worktree isolation requires an executable Git 2.38 or newer: ${causeText(cause)}`,
           { cause },
         );
       }
       const refusal = gitVersionRefusal(version);
       if (refusal !== null) throw new ConfigurationError(refusal);
+      let top: string;
+      try {
+        top = await git.text(this.record.cwd, ['rev-parse', '--show-toplevel'], sharedInvocation);
+      } catch (cause) {
+        if (keepsKind(cause)) throw cause;
+        throw new ConfigurationError(
+          gitRefused(cause)
+            ? `Worktree isolation requires a Git working tree with a committed HEAD: ${causeText(cause)}`
+            : `Worktree isolation could not resolve the Git working tree because Git failed: ${causeText(cause)}`,
+          { cause },
+        );
+      }
       let repo: string;
       try {
-        repo = await realpath(
-          await git.text(this.record.cwd, ['rev-parse', '--show-toplevel'], sharedInvocation),
-        );
+        repo = await realpath(top);
       } catch (cause) {
-        if (cause instanceof CheckpointError || sharedInvocation.signal.aborted) throw cause;
+        if (keepsKind(cause)) throw cause;
         throw new ConfigurationError(
-          'Worktree isolation requires a Git working tree with a committed HEAD.',
+          `Worktree isolation could not resolve the Git working tree: ${causeText(cause)}`,
           { cause },
         );
       }

@@ -23,6 +23,7 @@ import { join, dirname, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
+  CheckpointError,
   ConfigurationError,
   defineWorkflow,
   ExecError,
@@ -735,6 +736,90 @@ it('fails isolation outside a repository before invoking a harness', async () =>
     runWorkflow(definition, { ...options('outside'), cwd: dirname(repo), input: null, harness }),
   ).rejects.toThrow('requires a Git working tree');
   expect(invoke).not.toHaveBeenCalled();
+});
+
+/** Run one isolated call whose repository lookup `lookup` answers, and return what it rejected with. */
+async function failedLookup(
+  runId: string,
+  lookup: ProcessRunner['run'],
+  signal?: AbortSignal,
+): Promise<Error> {
+  const definition = defineWorkflow({
+    version: '1',
+    name: 'lookup',
+    input: z.null(),
+    output: z.string(),
+    async run(ctx) {
+      return (await ctx.claude.text('edit', { prompt: 'edit', worktree: true })).output;
+    },
+  });
+  const failure: unknown = await runWorkflow(definition, {
+    ...options(runId),
+    input: null,
+    harness: { invoke: () => Promise.reject(new Error('the harness was invoked')) },
+    processRunner: {
+      run: (request, context) =>
+        Array.isArray(request.command) && request.command.includes('--show-toplevel')
+          ? lookup(request, context)
+          : processRunner.run(request, context),
+    },
+    ...(signal === undefined ? {} : { signal }),
+  }).catch((error: unknown) => error);
+  assert(failure instanceof Error);
+  return failure;
+}
+const answered = { signal: null, stderr: '', truncated: false, durationMs: 0 };
+
+it('says that Git failed, with its error, when the repository lookup itself fails (#534)', async () => {
+  const failed = await failedLookup('spawn', () => Promise.reject(new Error('write ENOTCONN\n')));
+  expect(failed.cause).toBeInstanceOf(ConfigurationError);
+  expect((failed.cause as Error).message).toBe(
+    'Worktree isolation could not resolve the Git working tree because Git failed: write ENOTCONN',
+  );
+  const killed = await failedLookup('killed', () =>
+    Promise.resolve({ ...answered, code: null, signal: 'SIGKILL', stdout: '' }),
+  );
+  expect((killed.cause as Error).message).toBe(
+    'Worktree isolation could not resolve the Git working tree because Git failed: Git rev-parse failed: SIGKILL',
+  );
+  // Git answered, but its answer does not exist: not a failure of Git.
+  const missing = await failedLookup('missing', () =>
+    Promise.resolve({ ...answered, code: 0, stdout: `${join(directory, 'gone')}\n` }),
+  );
+  expect((missing.cause as Error).message).toMatch(
+    /^Worktree isolation could not resolve the Git working tree: ENOENT/u,
+  );
+});
+
+it('keeps the working-tree requirement when Git refuses the lookup, and adds its reason (#534)', async () => {
+  const refused = await failedLookup('refused', () =>
+    Promise.resolve({
+      ...answered,
+      code: 128,
+      stdout: '',
+      stderr: 'fatal: not a git repository (or any of the parent directories): .git\n',
+    }),
+  );
+  expect(refused.cause).toBeInstanceOf(ConfigurationError);
+  expect((refused.cause as Error).message).toBe(
+    'Worktree isolation requires a Git working tree with a committed HEAD: Git rev-parse failed: fatal: not a git repository (or any of the parent directories): .git',
+  );
+});
+
+it('rethrows a checkpoint failure or an abort during the repository lookup unchanged (#534)', async () => {
+  const unsaved = new CheckpointError('save', 'disk full', undefined);
+  const stored = await failedLookup('stored', () => Promise.reject(unsaved));
+  expect(stored.cause).toBe(unsaved);
+  const controller = new AbortController();
+  const aborted = await failedLookup(
+    'aborted',
+    () => {
+      controller.abort(new Error('stop'));
+      return Promise.reject(new Error('Git was stopped'));
+    },
+    controller.signal,
+  );
+  expect(aborted.message).not.toContain('Worktree isolation');
 });
 
 it('keeps a missing repository a configuration failure that settled maps cannot journal or retry', async () => {
@@ -3948,7 +4033,7 @@ it('treats a failed Git version probe as a configuration error that settled maps
       processRunner: runner,
       harness: { invoke },
     }),
-  ).rejects.toThrow('executable Git 2.38 or newer');
+  ).rejects.toThrow('executable Git 2.38 or newer: spawn git ENOENT');
   const failed = await readRun({ stateDir, runId: 'missing-git' });
   const steps = Object.values(failed.steps);
   expect(steps).toHaveLength(1);
