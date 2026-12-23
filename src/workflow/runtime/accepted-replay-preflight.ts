@@ -18,9 +18,11 @@
  * ({@link StepIdentityChangedError}) or a skipped completed step, settled map or child frame
  * ({@link ReplaySkippedError}) or a non-mapper settled-map change ({@link SettledMapChangedError};
  * a mapper-only change is accepted) counts as a finding: one that escapes the copy's body, or,
- * failing that, the first one its throw site recorded under the probe
+ * failing that, the first one its throw site recorded for the preflight
  * ({@link recordAcceptedReplayDivergence}), so a body that catches the refusal, or a settled
- * boundary that absorbs it, cannot fail the preflight open (#502).
+ * boundary that absorbs it, cannot fail the preflight open (#502). A CLI `--dry-run --resume
+ * --accept-code-change` registers a recorder for its own rehearsal hooks
+ * ({@link observeAcceptedReplay}) and chooses with the same rule, so it previews that refusal (#604).
  *
  * Completion, suspension, another refusal, a synthesis gap, a rehearsal limitation or any other
  * failure with nothing recorded finds nothing, so the real run proceeds and reproduces any genuine
@@ -40,6 +42,7 @@ import type { Harness, HarnessResponse } from './model.js';
 import { runDirectory } from './paths.js';
 import type { RunRecord } from './record.js';
 import {
+  findAcceptedReplayDivergence,
   isMapperOnlyChange,
   ReplaySkippedError,
   SettledMapChangedError,
@@ -149,36 +152,68 @@ export type AcceptedReplayDivergence =
 type RehearsalHooks = NonNullable<RunOptions['rehearsal']>;
 
 /**
- * Each live preflight's hooks and the first divergence recorded under them. Keyed by the hooks
- * object, so two preflights in one process never see each other's records, and an entry goes away
- * with its hooks. The outer run, its nested probe run, `map.ts` and `children.ts` share this module
- * instance, unlike a CLI workflow's own import of the error classes.
+ * The first divergence recorded under each observed set of rehearsal hooks: a preflight's own, or
+ * those of a CLI accepted-resume preview. Keyed by the hooks object, so two of them in one process
+ * never see each other's records, and an entry goes away with its hooks. The outer run, its nested
+ * probe run, `map.ts` and `children.ts` share this module instance, unlike a CLI workflow's own
+ * import of the error classes.
  */
-const probes = new WeakMap<RehearsalHooks, { first?: AcceptedReplayDivergence }>();
+const recorders = new WeakMap<RehearsalHooks, { first?: AcceptedReplayDivergence }>();
+
+/** The hooks that belong to a preflight, a subset of the observed ones. */
+const probes = new WeakSet<RehearsalHooks>();
 
 /**
  * Whether `hooks` are a preflight's own rehearsal hooks, so the runner may synthesize every Git
- * worktree effect (#217) and record divergences out of band (#502). Detected by identity: no
- * public option can ask for it. @internal
+ * worktree effect (#217). Detected by identity: no public option can ask for it. @internal
  */
 export function isPreflightProbe(hooks: RunOptions['rehearsal']): boolean {
   return hooks !== undefined && probes.has(hooks);
 }
 
 /**
- * Record `error` for the preflight that owns `hooks`, at the site that throws it, so the preflight
- * still finds it when the body catches it or a settled boundary absorbs it (#502). A no-op unless
- * `hooks` are a preflight's own; a mapper-only settled-map change, which the accepted resume
- * admits, is ignored, and only the first divergence is kept. @internal
+ * Record the first divergence thrown while a run uses `hooks`, and return a reader for it. It
+ * changes nothing else about the run: a preview's worktree effects stay as `--dry-run` rehearses
+ * them. @internal
+ */
+export function observeAcceptedReplay(
+  hooks: RehearsalHooks,
+): () => AcceptedReplayDivergence | undefined {
+  const state: { first?: AcceptedReplayDivergence } = {};
+  recorders.set(hooks, state);
+  return () => state.first;
+}
+
+/**
+ * Record `error` for the preflight or preview that observes `hooks`, at the site that throws it, so
+ * it is still found when the body catches it or a settled boundary absorbs it (#502, #604). A no-op
+ * for a run nobody observes; a mapper-only settled-map change, which the accepted resume admits, is
+ * ignored, and only the first divergence is kept. @internal
  */
 export function recordAcceptedReplayDivergence(
   hooks: RunOptions['rehearsal'],
   error: AcceptedReplayDivergence,
 ): void {
-  const state = hooks === undefined ? undefined : probes.get(hooks);
+  const state = hooks === undefined ? undefined : recorders.get(hooks);
   if (!state || state.first) return;
   if (error instanceof SettledMapChangedError && isMapperOnlyChange(error)) return;
   state.first = error;
+}
+
+/**
+ * The divergence an accepted replay is refused for: the one that `escaped` the body, so an uncaught
+ * case reports what it always did, or else the first `recorded` one, which the body caught or a
+ * settled boundary absorbed, whether the replay then completed, suspended or failed for another
+ * reason. A skip is raised only after the body returned, so a divergence recorded before it was
+ * caught on the way, and is the one the uncaught body would report, such as a refused settled map
+ * whose unclaimed leaves the skip then names. @internal
+ */
+export function acceptedReplayDivergence(
+  escaped: unknown,
+  recorded: AcceptedReplayDivergence | undefined,
+): AcceptedReplayDivergence | undefined {
+  const found = findAcceptedReplayDivergence(escaped);
+  return found instanceof ReplaySkippedError ? (recorded ?? found) : (found ?? recorded);
 }
 
 /**
@@ -209,8 +244,7 @@ export function preflightProbe(stateDir: string): {
     localStep: (stepId, schema) => ({ output: synthesizeOutput(schema, stepId) }),
     onWorktree: () => undefined,
   };
-  const state: { first?: AcceptedReplayDivergence } = {};
-  probes.set(hooks, state);
+  probes.add(hooks);
   return {
     options: {
       stateDir,
@@ -225,7 +259,7 @@ export function preflightProbe(stateDir: string): {
       resume: true,
       acceptCodeChange: true,
     },
-    divergence: () => state.first,
+    divergence: observeAcceptedReplay(hooks),
   };
 }
 

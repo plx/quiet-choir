@@ -26,8 +26,10 @@ import {
   writeAnswer,
 } from '../src/index.js';
 import {
+  acceptedReplayDivergence,
   disposableRunCopy,
   isPreflightProbe,
+  observeAcceptedReplay,
   preflightProbe,
   recordAcceptedReplayDivergence,
 } from '../src/workflow/runtime/accepted-replay-preflight.js';
@@ -1400,7 +1402,7 @@ it.each([
   },
 );
 
-it('records accepted-replay divergences only under a preflight probe, first one wins, apart per probe (#502)', () => {
+it('records accepted-replay divergences only for observed hooks, first one wins, apart per probe (#502)', () => {
   const identity = new StepIdentityChangedError('step', {
     stepId: 'local',
     components: ['callback'],
@@ -1420,7 +1422,7 @@ it('records accepted-replay divergences only under a preflight probe, first one 
   const user: NonNullable<RunOptions['rehearsal']> = { localStep: () => undefined };
   expect(isPreflightProbe(undefined)).toBe(false);
   expect(isPreflightProbe(user)).toBe(false);
-  // Recording under anything but a probe's own hooks is a no-op.
+  // Recording is a no-op for hooks nobody observes.
   recordAcceptedReplayDivergence(undefined, identity);
   recordAcceptedReplayDivergence(user, identity);
   const first = preflightProbe(stateDir);
@@ -1453,6 +1455,20 @@ it('records accepted-replay divergences only under a preflight probe, first one 
   expect(second.divergence()).toBe(skipped);
   // Two probes never share a record.
   expect(first.divergence()).toBeUndefined();
+  // A CLI preview observes its own hooks, which does not make them a probe (#604).
+  const observed = observeAcceptedReplay(user);
+  expect(isPreflightProbe(user)).toBe(false);
+  expect(observed()).toBeUndefined();
+  recordAcceptedReplayDivergence(user, mapperOnly);
+  recordAcceptedReplayDivergence(user, identity);
+  recordAcceptedReplayDivergence(user, skipped);
+  expect(observed()).toBe(identity);
+  // The escaped divergence wins, except a skip, which is raised only after the body returned.
+  expect(acceptedReplayDivergence(undefined, undefined)).toBeUndefined();
+  expect(acceptedReplayDivergence(new Error('gap'), changed)).toBe(changed);
+  expect(acceptedReplayDivergence(new Error('gap', { cause: identity }), changed)).toBe(identity);
+  expect(acceptedReplayDivergence(skipped, changed)).toBe(changed);
+  expect(acceptedReplayDivergence(skipped, undefined)).toBe(skipped);
 });
 
 it.each([

@@ -69,8 +69,9 @@ interface MapDependencies {
   /** Whether an error is this run's own checkpoint failure, not a domain error reusing the class. */
   readonly isCheckpointFailure: (error: unknown) => boolean;
   /**
-   * Record a settled-map refusal where it is thrown, so the accepted-replay preflight finds it even
-   * when the body catches it (#502); a no-op outside the preflight's probe.
+   * Record a settled-map refusal where it is thrown, so the accepted-replay preflight (#502) or a
+   * CLI preview of an accepted resume (#604) finds it even when the body catches it; a no-op in any
+   * other run.
    */
   readonly divergence: (error: SettledMapChangedError) => void;
   readonly replayed: (id: string, step: StepRecord) => void;

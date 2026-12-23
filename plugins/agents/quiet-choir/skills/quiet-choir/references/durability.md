@@ -286,8 +286,7 @@ The CLI and embedded accepted-resume refusals hold even when the body catches th
 back, or a settled boundary (an `onError: 'return'` child or map item) absorbs it: the preflight's
 copy records each of these divergences where it is thrown, so a fallback cannot hide it. A skip is
 always raised after the body returns, so a body cannot catch one. The
-`--dry-run --resume --accept-code-change` preview still reports only a divergence that escapes the
-body, so it can admit a resume whose caught refusal the real accepted resume refuses.
+`--dry-run --resume --accept-code-change` preview reports the same caught divergences.
 
 ## Settled map replay
 

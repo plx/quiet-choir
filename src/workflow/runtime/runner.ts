@@ -117,6 +117,7 @@ import type { AskOptions, WorkflowLaunchOptions } from './question-model.js';
 import { RunObservations, errorStack, requestSummary } from './observability.js';
 import type { PhaseOptions, RequestSummary, RunEvent } from './observability-model.js';
 import {
+  acceptedReplayDivergence,
   acceptedReplayRefusal,
   disposableRunCopy,
   isPreflightProbe,
@@ -126,7 +127,6 @@ import {
   type AcceptedReplayDivergence,
 } from './accepted-replay-preflight.js';
 import {
-  findAcceptedReplayDivergence,
   isValidRunId,
   ReplayDivergenceError,
   ReplaySkippedError,
@@ -1182,18 +1182,7 @@ export async function runWorkflow<
         // A temporary directory left behind must not fail the real run.
         await copy?.dispose().catch(() => undefined);
       }
-      // An escaped divergence first, so an uncaught case reports what it always did; then the
-      // first one a throw site recorded, which the body caught or a settled boundary absorbed
-      // (#502), whether the copy completed, suspended or failed for another reason. A skip is
-      // raised only after the body returned, so a divergence recorded before it was caught on
-      // the way, and is the one the uncaught body would report, such as a refused settled map
-      // whose unclaimed leaves the skip then names.
-      const escapedChange = findAcceptedReplayDivergence(escaped);
-      const recorded = preflight?.divergence();
-      const change =
-        escapedChange instanceof ReplaySkippedError
-          ? (recorded ?? escapedChange)
-          : (escapedChange ?? recorded);
+      const change = acceptedReplayDivergence(escaped, preflight?.divergence());
       if (options.signal?.aborted) {
         // The copy may hold an interrupted or cancelled record; the abort belongs to the real run.
         // It ends this execution as the body's catch would (suspended for a marked interruption,
@@ -1675,11 +1664,12 @@ export async function runWorkflow<
       },
       () => children.frame,
     );
-    // The accepted-replay probe synthesizes every Git effect, and its throw sites record each
-    // divergence out of band, so its preflight finds one the body catches (#502).
+    // The accepted-replay probe synthesizes every Git effect.
     const probe = isPreflightProbe(options.rehearsal);
+    // Every throw site records its divergence out of band, so the probe's preflight (#502) or a
+    // CLI preview (#604) finds one the body catches. Any other run has no recorder.
     const divergence = <E extends AcceptedReplayDivergence>(error: E): E => {
-      if (probe) recordAcceptedReplayDivergence(options.rehearsal, error);
+      recordAcceptedReplayDivergence(options.rehearsal, error);
       return error;
     };
     const children: RunChildren = new RunChildren({

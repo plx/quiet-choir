@@ -510,6 +510,97 @@ try {
     expect(kept.codeChanges).toEqual(saved.codeChanges);
   });
 
+  /**
+   * A workflow that catches the refusal of its edited step `effect`, which runs in the body or in a
+   * child. The child asks a question after the step, so its frame is unfinished after the first run.
+   */
+  const catching = (callback: string, tail: string, child = false): string => {
+    const step = `ctx.step('effect', { input: null, schema: z.string(), run: ${callback} })`;
+    return `import { defineWorkflow, z } from ${JSON.stringify(join(repository, 'src/index.js'))};
+const kid = defineWorkflow({ name: 'kid', version: '1', input: z.null(), output: z.string(), async run(ctx) {
+const value = await ${step};
+await ctx.ask('hold', { prompt: 'Text?', schema: z.string() });
+return value;
+} });
+export default defineWorkflow({ name: 'loader-replay', version: '1', input: z.null(), output: z.string(), ${child ? 'children: [kid], ' : ''}async run(ctx) {
+let value: string | null = null;
+try { value = await ${child ? "ctx.workflow('kid', kid, null)" : step}; } catch { value = null; }
+${tail}
+}});`;
+  };
+
+  it.for([
+    { name: 'completes with a fallback', tail: "return value ?? 'fallback';" },
+    {
+      name: 'suspends on a question',
+      tail: "return ctx.ask('q', { prompt: 'Text?', schema: z.string() });",
+    },
+    // A dry run refuses ctx.worktree before any Git; the real preflight synthesizes it.
+    { name: 'fails at a worktree', tail: "await ctx.worktree('w');\nreturn 'fallback';" },
+    {
+      name: 'completes, the step being in a child',
+      tail: "return value ?? 'fallback';",
+      child: true,
+    },
+  ] as const)(
+    'previews the refusal of an accepted resume whose body catches the divergence and $name (#604)',
+    async ({ tail, ...rest }) => {
+      const child = 'child' in rest;
+      await writeFile(file, catching('() => "one"', "return value ?? 'none';", child));
+      expect(await execute('source')).toMatchObject({
+        ok: true,
+        run: child ? { status: 'suspended' } : { status: 'completed', output: 'one' },
+      });
+      await writeFile(file, catching('() => "two"', tail, child));
+      const bytes = await runFiles('source');
+      const accepted = { resume: true, acceptCodeChange: true };
+      const refused = await execute('source', accepted);
+      const preview = await execute('source', { ...accepted, dryRun: true });
+      if (refused.ok || preview.ok) throw new Error(JSON.stringify([refused, preview]));
+      expect(refused.code).toBe('run.incompatible');
+      expect(refused.details).toMatchObject({ divergent: [{ components: ['callback'] }] });
+      expect(preview).toMatchObject({
+        code: refused.code,
+        message: refused.message,
+        details: refused.details,
+        rehearsal: { kind: 'workflow.rehearsal' },
+      });
+      expect(await runFiles('source')).toEqual(bytes);
+    },
+  );
+
+  it('reports an interrupt, not the refusal, when a preview is aborted after its body caught the divergence (#604)', async () => {
+    await writeFile(file, catching('() => "one"', "return value ?? 'none';"));
+    expect(await execute('source')).toMatchObject({ ok: true, run: { output: 'one' } });
+    await writeFile(
+      file,
+      catching(
+        '() => "two"',
+        "ctx.log('caught');\nreturn ctx.ask('q', { prompt: 'Text?', schema: z.string() });",
+      ),
+    );
+    const interrupt = new AbortController();
+    const interrupted = await new WorkflowExecutor({
+      logger: new ThresholdLogger('info', (line) => {
+        if (line.includes('caught')) interrupt.abort(new Error('SIGTERM'));
+      }),
+      typecheckCache,
+      signal: interrupt.signal,
+    }).execute({
+      kind: 'workflow.execute',
+      typecheck: plan(),
+      runId: 'source',
+      stateDir,
+      cwd: root,
+      input: null,
+      resume: true,
+      acceptCodeChange: true,
+      dryRun: true,
+    });
+    expect(interrupted).toMatchObject({ ok: false, code: 'workflow.interrupted' });
+    expect(interrupted).not.toHaveProperty('next');
+  });
+
   /** A workflow whose settled map `reviews` is completed; each option is one component the edit can move. */
   const settledSource = ({
     items = "[{ id: 'a', n: 1 }, { id: 'b', n: 2 }]",

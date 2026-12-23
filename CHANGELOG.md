@@ -46,6 +46,10 @@
   adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
   `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
   on to `defineWorkflow` must take `AnyRoster` instead.
+- Refuse in the `--dry-run --resume --accept-code-change` preview what the real accepted resume
+  refuses, also when the workflow body catches the refusal and falls back (#604; amends ADR 0006).
+  The preview reported such a resume as admitted. It now returns the same `run.incompatible`
+  document, with its rehearsal report.
 - Rehearse a resume past an answer that is already delivered (#425). `execute --dry-run --resume`
   copied only the run record, so a question answered with `workflow answer` but not yet consumed
   still ended the preview as suspended, while the real resume continued. The preview now consumes a
@@ -925,8 +929,6 @@
   uncaught case. That holds when the copy later fails for an unrelated reason, such as a synthesis
   gap, and a caught settled-map refusal now names the map instead of the skip of its unclaimed leaf
   steps. A mapper-only map change is still accepted. Fork with `details.next` to adopt such an edit.
-  The `--dry-run --resume --accept-code-change` preview still reports only a refusal that escapes
-  the body.
 - The doctor's Codex exact-argv probe now passes `features.plugins=false`, so codex-cli 0.160.0
   passes the argv check (#494). `codex exec` starts a background curated-plugin git sync
   (`ls-remote`/`fetch` of github.com/openai/plugins) and exits without waiting; the git processes

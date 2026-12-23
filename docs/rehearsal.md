@@ -623,14 +623,14 @@ only in its disposable copy; it never grants future native execution.
 a completed or settled-failed step whose identity changed, meets a settled map whose items, keys,
 version or cwd changed (a `SettledMapChangedError`), or ends with a `ReplaySkippedError` because it
 skipped a completed step, settled map or child frame, it returns the same `run.incompatible` refusal
-as the real command, with `error.details.divergent` and `error.details.next` spelled for the real
-state directory (see [ADR 0006](decisions/0006-code-change-recovery.md)). The real command, like any
-`runWorkflow` accepted resume, runs the same replay on its own before it changes anything, with
-every unfinished agent call, local step, file effect, poll observer and command synthesized and no
-fixtures. That inner replay also synthesizes every worktree effect without Git, including the
-`ctx.worktree` and handle isolation a preview refuses, and gives every merge a placeholder result
-instead of a quarantined preview. A preview skips that inner replay, since it is already a
-disposable copy.
+as the real command, also when the body catches the error and falls back, with
+`error.details.divergent` and `error.details.next` spelled for the real state directory (see
+[ADR 0006](decisions/0006-code-change-recovery.md)). The real command, like any `runWorkflow`
+accepted resume, runs the same replay on its own before it changes anything, with every unfinished
+agent call, local step, file effect, poll observer and command synthesized and no fixtures. That
+inner replay also synthesizes every worktree effect without Git, including the `ctx.worktree` and
+handle isolation a preview refuses, and gives every merge a placeholder result instead of a
+quarantined preview. A preview skips that inner replay, since it is already a disposable copy.
 
 New records save `harness.kind`: `cli`, `fixture`, `dry-run`, `custom` for an unnamed embedded
 adapter, or `none` without an adapter. A different kind on resume or fork requires

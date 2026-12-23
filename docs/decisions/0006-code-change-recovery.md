@@ -24,7 +24,8 @@ refuses an accepted resume that would meet a settled map changed beyond its mapp
 when the current input schema parses that value back unchanged, and is otherwise refused without
 creating a run ([ADR 0017](0017-schema-first-values.md)). Amended by #479: `workflow resume` takes
 `--grant`, so the grant entry and hint name `resume`. Amended by #480: a grant failure on a run that
-recorded nothing gets both.
+recorded nothing gets both. Amended by #604: the CLI's `--dry-run` preview of an accepted resume
+also refuses a divergence its body caught.
 
 ## Context
 
@@ -473,18 +474,19 @@ were lost. (A caught settled-map refusal was usually still refused, but as the s
 unclaimed leaf steps, naming a leaf instead of the map.)
 
 Each preflight now builds its own rehearsal hooks and a recorder for them, registered in a
-module-local `WeakMap` keyed by the hooks object. `isPreflightProbe` is membership in that map, so
-it still works by identity, no public option can ask for it, and two preflights in one process never
-see each other's records. A module-local map is safe here, unlike the #303 refusal tracking: the
-outer `runWorkflow`, the nested run it calls and the runner's map and child-frame modules share one
-module instance. Under the probe, every site that throws one of the three findings also records it:
-the runner's terminal-redefined `StepIdentityChangedError`, the end-of-body `ReplaySkippedError` for
-skipped settled maps and steps, the skipped-child-frame check, and the settled map's
-`SettledMapChangedError`. Each is recorded just before it is thrown, in the same synchronous scope,
-so a refusal in one fan-out sibling is recorded even when another fails first. The recorder ignores
-any other hooks, keeps only the first divergence and ignores a mapper-only settled-map change, which
-the accepted resume admits (#146) and so is never a finding. The rehearsal-Git `ConfigurationError`,
-other replay refusals and strict replay's healed-divergence stop are not recorded.
+module-local `WeakMap` keyed by the hooks object. `isPreflightProbe` is membership in a set of those
+hooks, so it still works by identity, no public option can ask for it, and two preflights in one
+process never see each other's records. A module-local map is safe here, unlike the #303 refusal
+tracking: the outer `runWorkflow`, the nested run it calls and the runner's map and child-frame
+modules share one module instance. Under the probe, every site that throws one of the three findings
+also records it: the runner's terminal-redefined `StepIdentityChangedError`, the end-of-body
+`ReplaySkippedError` for skipped settled maps and steps, the skipped-child-frame check, and the
+settled map's `SettledMapChangedError`. Each is recorded just before it is thrown, in the same
+synchronous scope, so a refusal in one fan-out sibling is recorded even when another fails first.
+The recorder ignores any other hooks, keeps only the first divergence and ignores a mapper-only
+settled-map change, which the accepted resume admits (#146) and so is never a finding. The
+rehearsal-Git `ConfigurationError`, other replay refusals and strict replay's healed-divergence stop
+are not recorded.
 
 After the nested run settles, whether it completed, suspended or failed, the preflight takes the
 escaped divergence first, found as before (first-found in the error chain, so every uncaught case,
@@ -503,11 +505,13 @@ synthesized values steered it onto another branch is now refused even when the b
 
 A skip cannot actually be caught by the body, because all three skip checks run after the body has
 returned; it is recorded for uniformity. The `--dry-run --resume --accept-code-change` preview is
-not the probe: it runs under the caller's rehearsal hooks and still finds only a divergence that
-escapes the body, so a caught refusal previews as an admitted resume although the real accepted
-resume refuses it. The other fail-open causes are unchanged: a synthesized value that fails
-validation before the first divergence, a question with no delivery, an unresolved external wait, a
-failure to copy the run, the frame-boundary refusal and duplicate map IDs.
+not the probe: it runs under its own rehearsal hooks and keeps its Git refusals. Since #604 the
+executor registers a recorder for those hooks too and chooses between the escaped and the recorded
+divergence with the same function, so the preview refuses a caught divergence as the real accepted
+resume does, with its rehearsal report. That recorder is internal: no option or export offers it.
+The other fail-open causes are unchanged: a synthesized value that fails validation before the first
+divergence, a question with no delivery, an unresolved external wait, a failure to copy the run, the
+frame-boundary refusal and duplicate map IDs.
 
 ## Amendment: run-budget recovery cause (#283)
 
