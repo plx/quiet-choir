@@ -51,9 +51,10 @@ the workflow calls it.
 **Rule:** declare the agents a workflow calls once, in a data-only `roster.ts` module, and call them
 as `ctx.roster.Name`. An entry is one concrete configuration pinned to one harness
 (`harness: 'claude'` or `'codex'`), so a role that serves both harnesses becomes two entries, and a
-misspelled name fails typecheck. The recipes below import this module, which spells the read-only
-and edit configurations with explicit values, one small roster per recipe; copy it next to your
-workflow and change the values. Give each workflow only the entries it calls: under
+misspelled name fails typecheck. The recipes below import this module, one small roster per recipe.
+It takes its entries from [`quiet-choir/std`](std.md) instead of retyping their options. Copy it
+next to your workflow, pick other entries from `std.roles`, or spread a fragment and set the fields
+that differ, as `reviewRoster` does. Give each workflow only the entries it calls: under
 `--require-grants`, every write-capable entry in a workflow's roster needs a grant by its name
 (`--grant Editor`), used or not, and a child delegates only entries its parent also declares. When
 one call site needs a configuration no entry names, `ctx.claude.bind(options)` returns an `Agent`
@@ -65,63 +66,25 @@ fingerprint like a raw call that spells the same options. See [agent calls](agen
 
 ```ts
 import { defineRoster } from '../../src/index.js';
+import * as std from '../../src/std/index.js';
 
 // Data only: the agents these recipes call. Each recipe takes the roster it needs, so
 // `--require-grants` asks for no grant on an entry the recipe never calls.
-export const readerRoster = defineRoster({
-  Reader: {
-    harness: 'claude',
-    description: 'Reads files and answers; never edits.',
-    tools: ['Read', 'Grep', 'Glob'],
-    maxTurns: 25,
-    maxBudgetUsd: 2,
-    timeoutMs: 900_000,
-  },
-});
-
-export const editorRoster = defineRoster({
-  Editor: {
-    harness: 'claude',
-    description: 'Edits files in the working tree.',
-    tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write'],
-    maxTurns: 40,
-    maxBudgetUsd: 5,
-    timeoutMs: 1_800_000,
-  },
-});
-
-export const codexReaderRoster = defineRoster({
-  CodexReader: {
-    harness: 'codex',
-    description: 'Reads through a read-only sandbox.',
-    sandbox: 'read-only',
-    timeoutMs: 900_000,
-  },
-});
-
-export const codexEditorRoster = defineRoster({
-  CodexEditor: {
-    harness: 'codex',
-    description: 'Edits files in a workspace-write sandbox.',
-    sandbox: 'workspace-write',
-    timeoutMs: 1_800_000,
-  },
-});
+export const readerRoster = defineRoster({ Reader: std.roles.Reader });
+export const editorRoster = defineRoster({ Editor: std.roles.Editor });
+export const codexReaderRoster = defineRoster({ CodexReader: std.roles.CodexReader });
+export const codexEditorRoster = defineRoster({ CodexEditor: std.roles.CodexEditor });
 
 export const reviewRoster = defineRoster({
   Writer: {
-    harness: 'claude',
+    ...std.claude.Text,
     description: 'Rewrites the text it is given; uses no tools.',
-    tools: [],
-    maxTurns: 10,
     maxBudgetUsd: 1,
     timeoutMs: 600_000,
   },
   Reviewer: {
-    harness: 'codex',
+    ...std.codex.ReadOnly,
     description: 'Reviews a draft through a read-only sandbox.',
-    sandbox: 'read-only',
-    timeoutMs: 900_000,
   },
 });
 ```
