@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -19,7 +19,7 @@ import { ThresholdLogger } from '../src/application/execution.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
-import { FileRunStore, readRun, type RunStore } from '../src/index.js';
+import { FileRunStore, readRun, writeAnswer, type RunStore } from '../src/index.js';
 import { lockRun, writeRun } from '../src/workflow/runtime/store.js';
 import { workflowErrorDocument, workflowExitCodes } from '../src/cli/workflow-errors.js';
 import { harnessConfigDigest } from '../src/workflow/loader/harness-selection.js';
@@ -382,6 +382,29 @@ describe('source-aware loader recovery', { timeout: 60_000 }, () => {
     expect(preview.ok ? null : preview.details).toEqual(refused.details);
     expect(preview).not.toHaveProperty('next');
     expect(await runFiles('source')).toEqual(bytes);
+  });
+
+  it('previews an accepted resume past a delivered but unconsumed answer, as the real resume continues (#425)', async () => {
+    const asking = (tail: string) =>
+      source(
+        undefined,
+        undefined,
+        `const answer = await ctx.ask('q', { prompt: 'Text?', schema: z.string() });\n${tail}`,
+      );
+    await writeFile(file, asking('return value + answer;'));
+    expect(await execute('source')).toMatchObject({ ok: true, run: { status: 'suspended' } });
+    const delivery = await writeAnswer({ stateDir, runId: 'source', stepId: 'q', value: 'yes' });
+    await writeFile(file, asking('return value + answer + "!";'));
+    const bytes = await runFiles('source');
+    expect(
+      await execute('source', { resume: true, acceptCodeChange: true, dryRun: true }),
+    ).toMatchObject({ ok: true, run: { status: 'completed', output: 'oneyes!' } });
+    expect(await runFiles('source')).toEqual(bytes);
+    expect(bytes).toHaveProperty([relative(join(stateDir, 'source'), delivery.path)]);
+    expect(await execute('source', { resume: true, acceptCodeChange: true })).toMatchObject({
+      ok: true,
+      run: { status: 'completed', output: 'oneyes!' },
+    });
   });
 
   it('offers the saved suspension instead of the fork when an interrupt outranks the refusal', async () => {

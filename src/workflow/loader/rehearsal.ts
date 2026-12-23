@@ -1,6 +1,6 @@
 import type { ClaudeOptions } from '../runtime/model.js';
 import type { Command, ProcessRunRequest, ProcessRunner } from '../runtime/exec-model.js';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { z } from 'zod';
@@ -19,8 +19,9 @@ import { matchesStepGlob, policyOverrideSchema, type ExecutionPolicy } from '../
 import type { RunOptions, WorkflowEvent } from '../runtime/runner.js';
 import type { DecisionFixtureRequest, DecisionFixtureResponse } from '../runtime/decisions.js';
 import { readRequiredRun } from '../runtime/read-required-run.js';
-import { refuseRecordSchemaDrift, writeRun, type RunRecord } from '../runtime/store.js';
-import { runDirectory } from '../runtime/paths.js';
+import { refuseRecordSchemaDrift, type RunRecord } from '../runtime/store.js';
+import { disposableRunCopy } from '../runtime/accepted-replay-preflight.js';
+import { resolveStateDir } from '../runtime/paths.js';
 import type { HarnessSelection } from './harness-selection.js';
 
 /** One attempted live call in rehearsal order, including planner/fixture failures. @internal */
@@ -557,27 +558,24 @@ function hasRefinement(schema: z.ZodType): boolean {
   return visit(schema);
 }
 
-/** Copy only checkpoint data, never source locks or child process registries. @internal */
+/**
+ * The temporary state directory a dry run writes to. A resume starts from a copy of the source
+ * run's record and of the pending answer deliveries of its waiting questions
+ * ({@link disposableRunCopy}), never of source locks, rejected deliveries, cancel requests or child
+ * process registries. Without `resume` the directory is empty. @internal
+ */
 export async function rehearsalState(
   runId: string,
   sourceStateDir: string,
   resume: boolean,
-): Promise<{ stateDir: string; dispose: () => Promise<void> }> {
-  const stateDir = await mkdtemp(join(tmpdir(), 'quiet-choir-rehearsal-'));
-  const dispose = async (): Promise<void> => {
-    await rm(stateDir, { recursive: true, force: true });
-  };
-  try {
-    if (resume) {
-      await mkdir(runDirectory(stateDir, runId), { recursive: true, mode: 0o700 });
-      const source = await readRequiredRun({ runId, stateDir: sourceStateDir });
-      // The copy would drop what this build does not know and rehearse a different run.
-      refuseRecordSchemaDrift(source);
-      await writeRun(stateDir, source);
-    }
-    return { stateDir, dispose };
-  } catch (error) {
-    await dispose();
-    throw error;
+): Promise<{ readonly stateDir: string; readonly dispose: () => Promise<void> }> {
+  const prefix = 'quiet-choir-rehearsal-';
+  if (resume) {
+    const source = await readRequiredRun({ runId, stateDir: sourceStateDir });
+    // The copy would drop what this build does not know and rehearse a different run.
+    refuseRecordSchemaDrift(source);
+    return disposableRunCopy(source, resolveStateDir({ stateDir: sourceStateDir }), prefix);
   }
+  const stateDir = await mkdtemp(join(tmpdir(), prefix));
+  return { stateDir, dispose: () => rm(stateDir, { recursive: true, force: true }) };
 }

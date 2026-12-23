@@ -401,7 +401,8 @@ The disposable copy also holds the pending answer deliveries of the run's waitin
 each waiting question the copy gets the first existing answer candidate, in the order the question
 reads them, across both inbox layouts and names, copied (never linked or renamed) to the same
 relative path. The copy consumes or rejects only its own file, and the real run later consumes the
-source delivery. Rejected deliveries and cancel requests are not copied. A copy failure other than a
+source delivery. Rejected deliveries and cancel requests are not copied. A `--dry-run --resume`
+starts from the same copy, so it consumes the same answers (#425). A copy failure other than a
 delivery withdrawn mid-copy is treated as no finding.
 
 The preflight stays fail-open, and still reports nothing about why it stopped. (A refusal the body

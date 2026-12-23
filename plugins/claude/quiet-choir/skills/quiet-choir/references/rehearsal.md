@@ -548,12 +548,14 @@ node "$QC_CHECKOUT/bin/run.js" workflow execute workflow.ts \
   --dry-run --resume --run-id real-run --json
 ```
 
-The executor copies the source record into temporary storage, then runs ordinary compatibility,
-input, step-identity, and replay checks. Completed effects return their real saved outputs;
-unfinished effects use fixtures or synthesis. Source locks/process registries are neither copied nor
-recovered. Fork sources remain read-only. `--accept-code-change` and `--strict-replay` retain their
-normal meanings. A preview deliberately allows the harness change only in its disposable copy; it
-never grants future native execution.
+The executor copies the source record, and any answer already delivered to a waiting question, into
+temporary storage, then runs ordinary compatibility, input, step-identity, and replay checks.
+Completed effects return their real saved outputs; a delivered answer is consumed from the copy, so
+the preview continues past its question and the real resume still finds the delivery; unfinished
+effects use fixtures or synthesis. Source locks, process registries, rejected deliveries and cancel
+requests are neither copied nor recovered. Fork sources remain read-only. `--accept-code-change` and
+`--strict-replay` retain their normal meanings. A preview deliberately allows the harness change
+only in its disposable copy; it never grants future native execution.
 
 `--dry-run --resume --accept-code-change` previews an accepted code change. When the replay reaches
 a completed or settled-failed step whose identity changed, or skips a completed step, settled map or

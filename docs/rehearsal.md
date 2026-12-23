@@ -610,12 +610,14 @@ node bin/run.js workflow execute workflow.ts \
   --dry-run --resume --run-id real-run --json
 ```
 
-The executor copies the source record into temporary storage, then runs ordinary compatibility,
-input, step-identity, and replay checks. Completed effects return their real saved outputs;
-unfinished effects use fixtures or synthesis. Source locks/process registries are neither copied nor
-recovered. Fork sources remain read-only. `--accept-code-change` and `--strict-replay` retain their
-normal meanings. A preview deliberately allows the harness change only in its disposable copy; it
-never grants future native execution.
+The executor copies the source record, and any answer already delivered to a waiting question, into
+temporary storage, then runs ordinary compatibility, input, step-identity, and replay checks.
+Completed effects return their real saved outputs; a delivered answer is consumed from the copy, so
+the preview continues past its question and the real resume still finds the delivery; unfinished
+effects use fixtures or synthesis. Source locks, process registries, rejected deliveries and cancel
+requests are neither copied nor recovered. Fork sources remain read-only. `--accept-code-change` and
+`--strict-replay` retain their normal meanings. A preview deliberately allows the harness change
+only in its disposable copy; it never grants future native execution.
 
 `--dry-run --resume --accept-code-change` previews an accepted code change. When the replay reaches
 a completed or settled-failed step whose identity changed, meets a settled map whose items, keys,
@@ -626,9 +628,9 @@ state directory (see [ADR 0006](decisions/0006-code-change-recovery.md)). The re
 `runWorkflow` accepted resume, runs the same replay on its own before it changes anything, with
 every unfinished agent call, local step, file effect, poll observer and command synthesized and no
 fixtures. That inner replay also synthesizes every worktree effect without Git, including the
-`ctx.worktree` and handle isolation a preview refuses, gives every merge a placeholder result
-instead of a quarantined preview, and consumes copies of the run's delivered but unconsumed answers.
-A preview skips that inner replay, since it is already a disposable copy.
+`ctx.worktree` and handle isolation a preview refuses, and gives every merge a placeholder result
+instead of a quarantined preview. A preview skips that inner replay, since it is already a
+disposable copy.
 
 New records save `harness.kind`: `cli`, `fixture`, `dry-run`, `custom` for an unnamed embedded
 adapter, or `none` without an adapter. A different kind on resume or fork requires

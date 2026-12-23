@@ -12,8 +12,9 @@
  * from its schema. The runtime recognizes each preflight's own hooks ({@link isPreflightProbe}) and
  * synthesizes every Git worktree effect with placeholders and no Git command (#217): `ctx.worktree`,
  * isolation on a fresh checkout or a handle, and any merge, which a `--dry-run` partly refuses.
- * The copy also holds the pending answer deliveries of the run's waiting questions, so it consumes
- * a delivered but unconsumed answer as the real run would. Only a completed-step identity change
+ * The copy ({@link disposableRunCopy}, which a `--dry-run --resume` also uses) holds the pending
+ * answer deliveries of the run's waiting questions too, so it consumes a delivered but unconsumed
+ * answer as the real run would. Only a completed-step identity change
  * ({@link StepIdentityChangedError}) or a skipped completed step, settled map or child frame
  * ({@link ReplaySkippedError}) or a non-mapper settled-map change ({@link SettledMapChangedError};
  * a mapper-only change is accepted) counts as a finding: one that escapes the copy's body, or,
@@ -260,13 +261,15 @@ async function copyPendingDeliveries(
  * Write `record` (the one the real run read under its lock, so a custom store works too) into a
  * fresh temporary state directory, with the pending answer deliveries of its waiting questions
  * from `sourceStateDir` (the real run's resolved state directory, which its questions read).
- * `dispose` removes the directory. @internal
+ * The preflight and a `--dry-run --resume` rehearsal both replay in such a copy; `prefix` names the
+ * temporary directory after its user. `dispose` removes the directory. @internal
  */
 export async function disposableRunCopy(
   record: RunRecord,
   sourceStateDir: string,
+  prefix = 'quiet-choir-preflight-',
 ): Promise<{ readonly stateDir: string; readonly dispose: () => Promise<void> }> {
-  const stateDir = await mkdtemp(join(tmpdir(), 'quiet-choir-preflight-'));
+  const stateDir = await mkdtemp(join(tmpdir(), prefix));
   const dispose = async (): Promise<void> => {
     await rm(stateDir, { recursive: true, force: true });
   };

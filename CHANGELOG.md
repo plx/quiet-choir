@@ -46,6 +46,10 @@
   adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
   `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
   on to `defineWorkflow` must take `AnyRoster` instead.
+- Rehearse a resume past an answer that is already delivered (#425). `execute --dry-run --resume`
+  copied only the run record, so a question answered with `workflow answer` but not yet consumed
+  still ended the preview as suspended, while the real resume continued. The preview now consumes a
+  copy of the delivery, and the real resume still finds the original.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.
