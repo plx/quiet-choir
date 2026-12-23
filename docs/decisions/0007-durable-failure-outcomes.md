@@ -16,7 +16,9 @@ settled command keeps whether and how long its process ran and the start of its 
 message names the stderr reason). Amended by #755 (a settled file failure keeps its reason, path and
 found digest, and is never kind `process`) and #756 (a file path that does not resolve is the
 effect's failure). Amended by #514 (an attempt that failed with a `ConfigurationError` records kind
-`configuration`).
+`configuration`). Amended by #599 (a settled map item or child frame keeps the attempt's kind behind
+a wrapped error; see
+[ADR 0008](0008-scoped-fan-out.md#amendment-the-kind-behind-a-wrapped-error-599)).
 
 ## Context
 

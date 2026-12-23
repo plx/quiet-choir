@@ -6,7 +6,8 @@ Accepted. Extends [0004](0004-operation-ownership.md) and [0007](0007-durable-fa
 Checkpoint format 5 supersedes format 4 for execution. Amended by #146: map journals also save
 per-component digests, a refusal names the changed component, and explicit code acceptance accepts a
 mapper-only change. Amended by #339: `'settle'` is spelled `'return'`, `'drain'`/`'abort'` become
-the default and `cancelSiblings: true`, and a `'return'` map can cancel its own siblings.
+the default and `cancelSiblings: true`, and a `'return'` map can cancel its own siblings. Amended by
+#599: a settled failure keeps the kind of the attempt behind a wrapped error.
 
 ## Context
 
@@ -140,3 +141,24 @@ journal, not `cancelSiblings`.
 - Parent, run and interrupt cancellation, checkpoint failures and authoring errors still reject and
   are not journaled; the map completes with the full `Settled[]` only while its parent scope is
   live, and replay returns identical results.
+
+## Amendment: the kind behind a wrapped error (#599)
+
+A mapper may catch an effect's error and throw its own error with the first one as `cause`. In a
+settled map the saved failure is then the effect's own: message, kind, step and attempts. When that
+mapper ran in a nested map that throws, the saved failure of the outer settled item or child frame
+had the effect's step and attempts, but the kind of the wrapper, `unknown`, while the attempt and
+the `rootCause` of an unsettled run said, for example, `timeout`.
+
+The saved kind is now the attempt's there too. ADR 0007 attributes the failure to the originating
+effect, and a caller branches on the kind to decide whether to try again later. The message stays
+the wrapper's, as in `rootCause`, because the mapper chose it. The direct case keeps the effect's
+message.
+
+This does not infer how a failure is handled from a cause chain, which this record forbids: whether
+an item or frame settles is decided before, by the same predicate, and the chain only attributes the
+result. One kind is excepted. A step callback's own `AbortError` behind a wrapper keeps the
+wrapper's kind, because `cancelled` in a `cancelSiblings` map means that the map itself stopped the
+item, and a resume would then not see that the item failed.
+
+The saved shape does not change, and an outcome that is already saved replays with the kind it has.

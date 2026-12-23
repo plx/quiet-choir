@@ -239,14 +239,15 @@ const votes = results.flatMap((result) => (result.ok ? [result.value] : []));
 ```
 
 A settled map runs all items and journals the ordered `Settled<U, MapStepError>[]`. Errors contain
-`message`, `kind`, `attempts`, and `stepId` (null for a mapper-body failure). Add
-`cancelSiblings: true` to stop after the first failure instead: the rest return `kind: 'cancelled'`
-entries (`attempts: 0` and a null `stepId` for items that never started). Run cancellation,
-checkpoint errors, configuration errors, and authoring guards still reject. The full map ID names
-the journal; items prefix explicit leaves with the map ID and key/index. Resume skips committed
-mappers and returns their exact saved outcomes, including ordinary thrown body errors and caught
-fallback results. Incomplete items execute again. Do not use this to hide ignored operation
-failures: every launched child must still be awaited.
+`message`, `kind`, `attempts`, and `stepId` (null for a mapper-body failure). `kind` is the failing
+effect's, also when the mapper of a nested map wrapped its error. Add `cancelSiblings: true` to stop
+after the first failure instead: the rest return `kind: 'cancelled'` entries (`attempts: 0` and a
+null `stepId` for items that never started). Run cancellation, checkpoint errors, configuration
+errors, and authoring guards still reject. The full map ID names the journal; items prefix explicit
+leaves with the map ID and key/index. Resume skips committed mappers and returns their exact saved
+outcomes, including ordinary thrown body errors and caught fallback results. Incomplete items
+execute again. Do not use this to hide ignored operation failures: every launched child must still
+be awaited.
 
 Map inputs/results must be lossless JSON. Every map schedules the items present when it is called;
 settled mappers receive JSON copies of that snapshot. Identity hashes item inputs, resolved keys,

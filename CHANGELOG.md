@@ -121,6 +121,11 @@
   of ending `blocked`. execute-epic-ticket ticks and extends the epic checklist with `issue.edit`,
   so it reads the body again, instead of overwriting it, when someone else edited it meanwhile. An
   unfinished run of either package needs `--accept-code-change` to resume.
+- Settle a wrapped failure with the kind of its attempt (#599; amends ADRs 0007 and 0008). When a
+  mapper inside a nested map wrapped an effect's error, the outer `onError: 'return'` map item or
+  child frame saved kind `unknown`, although the attempt and `rootCause` said, for example,
+  `timeout`. It now saves the attempt's kind; the message is still the wrapper's. Outcomes that are
+  already saved replay as they are.
 - Keep the error kind of a refused execution in `workflow events` after a resume (#515; amends ADR
   0038). A run refused before any attempt, such as for a missing grant, wrote `errorKind` and
   `retryable` on its live `run.failed` line, but the line replayed from the record lost both once a

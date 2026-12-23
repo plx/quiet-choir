@@ -53,19 +53,29 @@ export function cancelledOrigin(origin: {
 
 /**
  * A settled failure attributed to its originating effect, with that effect's started attempts (one
- * for a body error without an effect). @internal
+ * for a body error without an effect) and its kind, as `rootCause` reports it. When a nested map's
+ * mapper wrapped the effect's error, only the message is the wrapper's. @internal
  */
 export function settledFailure(
-  origin: { readonly error: unknown; readonly stepId: string | null },
+  origin: {
+    readonly error: unknown;
+    readonly remembered?: unknown;
+    readonly stepId: string | null;
+  },
   record: RunRecord,
 ): { ok: false; error: MapStepError } {
+  const failure = stepError(
+    origin.error,
+    origin.stepId === null ? 1 : (record.steps[origin.stepId]?.attempts ?? 1),
+  );
+  const kind = errorKind(rememberedError(origin));
   return {
     ok: false,
     error: {
-      ...stepError(
-        origin.error,
-        origin.stepId === null ? 1 : (record.steps[origin.stepId]?.attempts ?? 1),
-      ),
+      ...failure,
+      // A wrapped AbortError keeps the wrapper's kind: `cancelled` in a `cancelSiblings` map means
+      // that the map stopped the item, so a resume would not see that this item failed.
+      kind: kind === 'cancelled' ? failure.kind : kind,
       stepId: origin.stepId,
     },
   };

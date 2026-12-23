@@ -119,6 +119,53 @@ it('settles a child failure, branches on it, and replays it on resume without th
   expect(resumed.steps['child/work']?.status).toBe('failed');
 });
 
+it('settles a child frame with the kind of the attempt behind a wrapped error (#599)', async () => {
+  const child = defineWorkflow({
+    name: 'worker',
+    version: '1',
+    input: z.null(),
+    output: z.null(),
+    async run(ctx) {
+      await ctx.map('items', [0], { concurrency: 1 }, async () => {
+        try {
+          await ctx.step('slow', {
+            input: null,
+            schema: z.null(),
+            run() {
+              throw Object.assign(new Error('slow'), { code: 'ETIMEDOUT' });
+            },
+          });
+        } catch (error) {
+          throw new Error('wrapper', { cause: error });
+        }
+      });
+      return null;
+    },
+  });
+  const root = (onError: 'return' | 'throw') =>
+    defineWorkflow({
+      name: 'root',
+      version: '1',
+      input: z.null(),
+      output: z.unknown(),
+      run: (ctx) => ctx.workflow('child', child, null, { onError }),
+    });
+  const settled = await runWorkflow(root('return'), { stateDir, runId: 'settled', input: null });
+  const stepId = 'child/items/0/slow';
+  expect(settled.output).toEqual({
+    ok: false,
+    error: { message: 'wrapper', kind: 'timeout', attempts: 1, stepId },
+  });
+  // The same failure, when it escapes the run.
+  const thrown = { stateDir, runId: 'thrown', input: null };
+  await expect(runWorkflow(root('throw'), thrown)).rejects.toThrow('wrapper');
+  expect((await readRun(thrown)).rootCause).toMatchObject({
+    error: 'wrapper',
+    errorKind: 'timeout',
+    stepId,
+  });
+});
+
 it.each(['typed', 'named'] as const)(
   'replays a settled %s success without the body and claims its owned steps',
   async (call) => {

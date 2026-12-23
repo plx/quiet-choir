@@ -405,12 +405,15 @@ failure inside an attempt, builds before #514. `effect` is the root step's call-
 (the harness name for an agent call, otherwise the step kind such as `step`, `exec` or `read-file`),
 recorded even when the failure came before the step had a record; it is null for a body failure or
 interruption and absent in older records. It uses error identity and cause chains, not message
-matching. It attributes diagnostics; it never decides durable error handling. Explicitly cancelled
-siblings keep `status: 'cancelled'`, while valid late callback results still commit as completed.
-Run interrupts have no root effect; a marked interruption saves no `rootCause` or `error` at all,
-only `interruptedBy`. `WorkflowRunError` exposes `runId`, `stepId`, saved `run`, and original
-`cause`, with a message such as `Step word/1 (claude) failed: …`; the kind comes from the step
-record, then `rootCause.effect`. `-v` on execute or inspect prints the stored stack/cause chain.
+matching. It attributes diagnostics; it never decides durable error handling. A failure that a
+settled map item or child frame saved instead has the `kind` and `stepId` that `rootCause` would
+have, except that a step's own `AbortError` behind a mapper's error keeps the kind of the mapper's
+error. Explicitly cancelled siblings keep `status: 'cancelled'`, while valid late callback results
+still commit as completed. Run interrupts have no root effect; a marked interruption saves no
+`rootCause` or `error` at all, only `interruptedBy`. `WorkflowRunError` exposes `runId`, `stepId`,
+saved `run`, and original `cause`, with a message such as `Step word/1 (claude) failed: …`; the kind
+comes from the step record, then `rootCause.effect`. `-v` on execute or inspect prints the stored
+stack/cause chain.
 
 Usage totals come from exported `summarizeUsage(run)`: one entry per local agent attempt, including
 failed and interrupted work, with replay counted once and fork reuse excluded. Text includes
