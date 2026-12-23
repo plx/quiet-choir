@@ -92,6 +92,24 @@ roots join the source fingerprint
 template edit is refused on resume like a code edit. A workflow that renders a set can still list it
 in its own `prompts`; a set listed in both places is hashed once and its warnings are logged once.
 
+### Keep formatters off templates
+
+Rendered text is step identity, so a formatter that rewraps a template changes the identity of every
+step that renders it. If the repository that holds your packages runs Prettier over Markdown, add
+this line to its `.prettierignore`:
+
+```text
+**/*.quiet-choir/prompts/
+```
+
+One line covers the templates and fragments of every package in the repository, at any depth,
+including packages added later. A package's own `README.md` is still formatted. Keep the leading
+`**/`: without it the pattern matches only a package at the repository root. Put the line in the
+ignore file of the directory Prettier runs from. By default Prettier reads ignore files only there,
+so a `.prettierignore` inside the package has no effect, and it would join the package's
+fingerprint. For another formatter, exclude the same directories in its own configuration.
+quiet-choir does not check for this rule.
+
 ## Running a package
 
 Every command that takes a workflow FILE also takes a package directory:
@@ -302,7 +320,7 @@ helpers rather than copying them; they are compiler dependencies, so they join i
 kept outside the package roots because every file under a root is fingerprinted; a case can also
 require an inline child frame to complete and show in the inspect summary. Each package's
 `tsconfig.json` maps `quiet-choir` and its subpaths to `src/`, and the repository's
-`.prettierignore` keeps formatters off `packages/*/prompts/`, whose rendered text is step identity.
+`.prettierignore` keeps Prettier off their [prompt templates](#keep-formatters-off-templates).
 
 ## For agents
 

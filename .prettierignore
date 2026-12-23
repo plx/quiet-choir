@@ -14,4 +14,5 @@ comparisons/batches/*/originals/
 test/fixtures/prompts/
 
 # Package prompt templates: rendered text is step identity, so a formatter must never rewrite them.
-packages/*/prompts/
+# docs/packages.md gives this pattern to other repositories.
+**/*.quiet-choir/prompts/

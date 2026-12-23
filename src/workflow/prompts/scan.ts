@@ -1,8 +1,9 @@
 // ADR 0064 sections 1 and 3: a conservative syntactic scan of a template's tags. It finds the
 // include, extends, import and from targets, which must each be one string literal, and the
-// nondeterministic built-ins, which no template may name. It looks only inside `{{ }}` and `{% %}`
-// tags, after skipping `{# #}` comments and `{% raw %}` blocks, so prose that mentions them is
-// fine; MiniJinja's own parser decides everything else.
+// nondeterministic built-ins, which no template may name. It looks for them only inside `{{ }}` and
+// `{% %}` tags, not in `{# #}` comments and `{% raw %}` blocks, so prose that mentions them is fine;
+// MiniJinja's own parser decides everything else. It also finds the tags and comments that end a
+// line of output, whose newline `trimBlocks` removes.
 
 /** A template dependency written as a single string literal. @internal */
 export interface TemplateDependency {
@@ -22,24 +23,55 @@ export interface ScanProblem {
   readonly message: string;
 }
 
+/** A comparison of a dotted name with a string literal, by `==`, `!=`, `in` or `not in`. @internal */
+export interface TemplateComparison {
+  /** The dotted name, such as `issue.kind`. */
+  readonly path: string;
+  /** The literal as written, with its quotes. */
+  readonly raw: string;
+  /** The literal's value, its escapes decoded as MiniJinja decodes them. */
+  readonly value: string;
+  /** 1-based line of the tag. */
+  readonly line: number;
+}
+
 /** The scan of one template source. @internal */
 export interface TemplateScan {
   /** Literal dependency targets in source order. */
   readonly dependencies: readonly TemplateDependency[];
   /** Refused constructs in source order. */
   readonly problems: readonly ScanProblem[];
+  /** Tags and comments that end a line of output and lose its line break, in source order. */
+  readonly joins: readonly ScanProblem[];
+  /** Comparisons of a name with a string literal, in source order. */
+  readonly comparisons: readonly TemplateComparison[];
+  /** Names the template binds itself, so that they may not be the render's parameters. */
+  readonly bound: ReadonlySet<string>;
 }
 
+/** A tag or comment. The two tags of a raw block count; what is between them is text. */
 interface Tag {
-  readonly kind: 'variable' | 'block';
+  readonly kind: 'variable' | 'block' | 'comment';
   /** Interior without delimiters, whitespace markers or surrounding space. */
   readonly body: string;
+  /** 1-based line of the opening delimiter. */
   readonly line: number;
+  /** Offsets of the opening delimiter and just past the closing one. */
+  readonly start: number;
+  readonly end: number;
+  /** Whether a `+` or `-` before the closing delimiter says what happens to the space after it. */
+  readonly marked: boolean;
+}
+
+/** `value` is the literal's body as written, between its quotes; `raw` includes the quotes. */
+interface StringToken {
+  readonly kind: 'string';
+  readonly value: string;
+  readonly raw: string;
 }
 
 type Token =
-  /** `value` is the literal's body as written, between its quotes; `raw` includes the quotes. */
-  | { readonly kind: 'string'; readonly value: string; readonly raw: string }
+  | StringToken
   | { readonly kind: 'name'; readonly value: string }
   | { readonly kind: 'other'; readonly value: string };
 
@@ -53,7 +85,7 @@ function stringEnd(source: string, start: number): number {
   return source.length;
 }
 
-/** The tags of a template, skipping comments and raw blocks. */
+/** The tags and comments of a template, reading the contents of raw blocks as text. */
 function tags(source: string): Tag[] {
   const found: Tag[] = [];
   let line = 1;
@@ -61,6 +93,12 @@ function tags(source: string): Tag[] {
   const lineAt = (index: number): number => {
     for (; counted < index; counted++) if (source[counted] === '\n') line++;
     return line;
+  };
+  const add = (kind: Tag['kind'], start: number, end: number): string => {
+    const interior = source.slice(start + 2, end - 2);
+    const body = interior.replace(/^[-+]/u, '').replace(/[-+]$/u, '').trim();
+    found.push({ kind, body, line: lineAt(start), start, end, marked: /[-+]$/u.test(interior) });
+    return body;
   };
   let index = 0;
   while (index < source.length) {
@@ -71,6 +109,7 @@ function tags(source: string): Tag[] {
       const end = source.indexOf('#}', start + 2);
       if (end < 0) break;
       index = end + 2;
+      add('comment', start, index);
       continue;
     }
     if (opener !== '{' && opener !== '%') {
@@ -83,22 +122,16 @@ function tags(source: string): Tag[] {
       cursor =
         source[cursor] === '"' || source[cursor] === "'" ? stringEnd(source, cursor) : cursor + 1;
     if (cursor >= source.length) break;
-    const body = source
-      .slice(start + 2, cursor)
-      .replace(/^[-+]/u, '')
-      .replace(/[-+]$/u, '')
-      .trim();
-    const tagLine = lineAt(start);
     index = cursor + 2;
+    const body = add(opener === '{' ? 'variable' : 'block', start, index);
     if (opener === '%' && /^raw\b/u.test(body)) {
       const endraw = /\{%[-+]?\s*endraw\s*[-+]?%\}/gu;
       endraw.lastIndex = index;
       const match = endraw.exec(source);
       if (!match) break;
       index = match.index + match[0].length;
-      continue;
+      add('block', match.index, index);
     }
-    found.push({ kind: opener === '{' ? 'variable' : 'block', body, line: tagLine });
   }
   return found;
 }
@@ -206,6 +239,101 @@ function isName(token: Token | undefined, value: string): boolean {
   return token?.kind === 'name' && token.value === value;
 }
 
+/** Whether a token is the keyword, operator or punctuation `value`. */
+function isMark(token: Token | undefined, value: string): boolean {
+  return token !== undefined && token.kind !== 'string' && token.value === value;
+}
+
+/**
+ * Tokens that may stand before and after a comparison that is a whole expression of its own. So may
+ * the `=` of an assignment or a keyword argument before it.
+ */
+const opens = ['(', '[', ',', 'and', 'or', 'not', 'if', 'elif', 'else'];
+const closes = [')', ']', ',', 'and', 'or', 'if', 'else'];
+
+/**
+ * The comparisons in a tag's tokens: `path == 'x'` and `path != 'x'` in either order, and
+ * `path in ['x', ...]` or `path not in [...]` with only string literals in the list. Anything next
+ * to one that could change an operand, such as a filter, `~` or arithmetic, rules it out.
+ */
+function comparisonsIn(
+  parts: readonly Token[],
+): { readonly path: string; readonly literals: readonly StringToken[] }[] {
+  const found: { path: string; literals: readonly StringToken[] }[] = [];
+  // `path` and `whole` are the first and last token of the name and of the comparison.
+  type Span = readonly [first: number, last: number];
+  const add = (path: Span, literals: readonly StringToken[], whole: Span): void => {
+    const before = parts[whole[0] - 1];
+    const after = parts[whole[1] + 1];
+    // The `=` of `==`, `!=` and the like follows another mark, not a name.
+    const assigned = isMark(before, '=') && parts[whole[0] - 2]?.kind === 'name';
+    if (before !== undefined && !assigned && !opens.some((mark) => isMark(before, mark))) return;
+    if (after !== undefined && !closes.some((mark) => isMark(after, mark))) return;
+    const name = parts.slice(path[0], path[1] + 1).map((token) => token.value);
+    found.push({ path: name.join(''), literals });
+  };
+  const joinsNames = (dot: number): boolean =>
+    isMark(parts[dot], '.') && parts[dot - 1]?.kind === 'name' && parts[dot + 1]?.kind === 'name';
+  const pathStart = (end: number): number => (joinsNames(end - 1) ? pathStart(end - 2) : end);
+  const pathEnd = (start: number): number => (joinsNames(start + 1) ? pathEnd(start + 2) : start);
+  for (let index = 1; index < parts.length; index++) {
+    if ((isMark(parts[index], '=') || isMark(parts[index], '!')) && isMark(parts[index + 1], '=')) {
+      const [left, right] = [parts[index - 1], parts[index + 2]];
+      if (left?.kind === 'name' && right?.kind === 'string') {
+        const from = pathStart(index - 1);
+        add([from, index - 1], [right], [from, index + 2]);
+      } else if (left?.kind === 'string' && right?.kind === 'name') {
+        const to = pathEnd(index + 2);
+        add([index + 2, to], [left], [index - 1, to]);
+      }
+    } else if (isName(parts[index], 'in') && isMark(parts[index + 1], '[')) {
+      const to = isName(parts[index - 1], 'not') ? index - 2 : index - 1;
+      if (parts[to]?.kind !== 'name') continue;
+      const literals: StringToken[] = [];
+      let end = index + 2;
+      for (let item = parts[end]; item?.kind === 'string'; item = parts[end]) {
+        literals.push(item);
+        if (!isMark(parts[++end], ',')) break;
+        end++;
+      }
+      const from = pathStart(to);
+      if (isMark(parts[end], ']')) add([from, to], literals, [from, end]);
+    }
+  }
+  return found;
+}
+
+/**
+ * The names a block tag may bind for the template: a `for` target and its `loop`, a `set` target,
+ * the parameters of a macro or call block, and import names. Where telling a target from a value
+ * would take a parser (`with`, defaults), every name in the tag counts, since a name wrongly taken
+ * as bound only leaves its comparisons unchecked.
+ */
+function boundIn(parts: readonly Token[]): string[] {
+  const rest = parts.slice(1);
+  const names = (tokens: readonly Token[]): string[] =>
+    tokens.flatMap((token) => (token.kind === 'name' ? [token.value] : []));
+  const until = (mark: string): string[] => {
+    const at = rest.findIndex((token) => isMark(token, mark));
+    return names(at < 0 ? rest : rest.slice(0, at));
+  };
+  switch (parts[0]?.value) {
+    case 'for':
+      return ['loop', ...until('in')];
+    case 'set':
+      return until('=');
+    case 'call':
+      return isMark(rest[0], '(') ? names(rest) : [];
+    case 'with':
+    case 'macro':
+    case 'import':
+    case 'from':
+      return names(rest);
+    default:
+      return [];
+  }
+}
+
 /** Whether `rest` is empty or exactly `with context` or `without context`. */
 function contextClause(rest: readonly Token[]): boolean {
   return (
@@ -243,11 +371,113 @@ const nondeterministic: readonly (readonly [RegExp, string])[] = [
   [/\blipsum\b/u, 'names lipsum'],
 ];
 
-/** Scan a template source (front matter already replaced) for its dependencies and refusals. @internal */
+/** A `set` tag that captures the block it opens, such as `{% set note %}`, not an assignment. */
+const capturingSet = /^set\s+\w+\s*(?:\||$)/u;
+
+/**
+ * The block tags and comments that end a line of output and so lose the line break after it:
+ * `trimBlocks` removes the first newline after every one that is not closed with `+` or `-`. A tag
+ * reported here has text or a `{{ }}` expression before it on its line, and one of these after it:
+ *
+ * - the next line, which joins this one, unless nothing more is printed;
+ * - one blank line and then more output, so that a paragraph break becomes a line break.
+ *
+ * Only one branch of an `if` or `for` renders, so text in an `else` branch does not follow a tag of
+ * the branch before it, and text of that branch does not come before the `else` tag. Text after the
+ * `endif` or `endfor` follows every branch.
+ *
+ * With two blank lines a paragraph break is left, so the author has allowed for the trim. A next tag
+ * that opens with `-` strips the line break whatever this one does. Text captured by a macro, a
+ * block `set` or a child template's `block` is not printed where it stands, so it does not count as
+ * output on the line of the closing tag.
+ */
+function lineJoins(source: string, found: readonly Tag[]): ScanProblem[] {
+  const joins: ScanProblem[] = [];
+  // Reported only once something is printed after them.
+  let pending: ScanProblem[] = [];
+  // The open `if` and `for` tags. `output` and `before` are the output and pending joins at the
+  // opening tag, `held` the pending joins of the branches already closed, and `repeats` whether the
+  // open branch is the body of a loop.
+  const chains: {
+    readonly output: boolean;
+    readonly before: ReadonlySet<ScanProblem>;
+    readonly held: ScanProblem[];
+    repeats: boolean;
+  }[] = [];
+  const printed = (): void => {
+    joins.push(...pending);
+    pending = [];
+  };
+  const captures = new Map([['macro', 'endmacro']]);
+  const captured: { readonly end: string; readonly output: boolean }[] = [];
+  // Whether the current source line has printed anything yet.
+  let output = false;
+  let position = 0;
+  for (const tag of found) {
+    const text = source.slice(position, tag.start);
+    const line = text.lastIndexOf('\n');
+    if (/\S/u.test(text)) printed();
+    output = /\S/u.test(text.slice(line + 1)) || (output && line < 0);
+    position = tag.end;
+    if (tag.kind === 'variable') {
+      printed();
+      output = true;
+      continue;
+    }
+    if (tag.kind === 'block') {
+      const keyword = /^\w+/u.exec(tag.body)?.[0] ?? '';
+      if (keyword === 'include' || keyword === 'call') printed();
+      if (keyword === 'extends') captures.set('block', 'endblock');
+      const chain = chains.at(-1);
+      if (keyword === 'if' || keyword === 'for')
+        chains.push({ output, before: new Set(pending), held: [], repeats: keyword === 'for' });
+      else if ((keyword === 'elif' || keyword === 'else') && chain !== undefined) {
+        chain.held.push(...pending.filter((join) => !chain.before.has(join)));
+        pending = pending.filter((join) => chain.before.has(join));
+        chain.repeats = false;
+        if (!chain.output) continue;
+      } else if (keyword === 'endif' || keyword === 'endfor')
+        pending.push(...(chains.pop()?.held ?? []));
+      const end = capturingSet.test(tag.body) ? 'endset' : captures.get(keyword);
+      if (end !== undefined) {
+        captured.push({ end, output });
+        output = false;
+      } else if (captured.at(-1)?.end === keyword) output = captured.pop()?.output ?? false;
+    }
+    if (!output || tag.marked) continue;
+    const newlines = /\r?\n(?:[ \t]*\r?\n)*(?!\s*\{[%{#]-)/uy;
+    newlines.lastIndex = tag.end;
+    const blank = (newlines.exec(source)?.[0].split('\n').length ?? 0) - 2;
+    if (blank < 0 || blank > 1) continue;
+    const comment = tag.kind === 'comment';
+    const [keep, join] = comment ? ['+#}', '-#}'] : ['+%}', '-%}'];
+    const shown = comment ? 'a {# #} comment' : `{% ${tag.body} %}`;
+    pending.push({
+      line: tag.line,
+      message:
+        blank === 0
+          ? `${shown} ends a line of text, and trimBlocks removes the newline after it, so the next line joins this one. End it with ${keep} to keep the line break, or with ${join} if the join is intended`
+          : `${shown} ends a line of text, and trimBlocks removes the newline after it, so the blank line that follows is lost. End it with ${keep} to keep the blank line; if only a line break is intended, delete the blank line too`,
+    });
+    // The next line of a loop's body can be its first line again.
+    if (blank === 0 && chains.some(({ repeats }) => repeats)) printed();
+  }
+  if (/\S/u.test(source.slice(position))) printed();
+  return joins.sort((left, right) => left.line - right.line);
+}
+
+/**
+ * Scan a template source (front matter already replaced) for its dependencies, refusals, joined
+ * lines, and comparisons with string literals. @internal
+ */
 export function scanTemplate(source: string): TemplateScan {
   const dependencies: TemplateDependency[] = [];
   const problems: ScanProblem[] = [];
-  for (const tag of tags(source)) {
+  const comparisons: TemplateComparison[] = [];
+  const bound = new Set<string>();
+  const found = tags(source);
+  for (const tag of found) {
+    if (tag.kind === 'comment') continue;
     const shown = tag.kind === 'variable' ? `{{ ${tag.body} }}` : `{% ${tag.body} %}`;
     const code = withoutStrings(tag.body);
     for (const [pattern, what] of nondeterministic)
@@ -256,8 +486,14 @@ export function scanTemplate(source: string): TemplateScan {
           line: tag.line,
           message: `${shown} ${what}, a nondeterministic built-in that templates cannot use`,
         });
-    if (tag.kind !== 'block') continue;
     const parts = tokens(tag.body);
+    for (const { path, literals } of comparisonsIn(parts))
+      for (const literal of literals) {
+        const value = decodeStringLiteral(literal.value);
+        if (value !== null) comparisons.push({ path, raw: literal.raw, value, line: tag.line });
+      }
+    if (tag.kind !== 'block') continue;
+    for (const name of boundIn(parts)) bound.add(name);
     const keyword = parts[0]?.kind === 'name' ? parts[0].value : '';
     if (!dependencyKeywords.has(keyword)) continue;
     const target = parts[1];
@@ -303,5 +539,5 @@ export function scanTemplate(source: string): TemplateScan {
       line: tag.line,
     });
   }
-  return { dependencies, problems };
+  return { dependencies, problems, joins: lineJoins(source, found), comparisons, bound };
 }

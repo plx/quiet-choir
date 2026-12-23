@@ -1,14 +1,19 @@
 // Load-time prompt checks (ADR 0064 section 3, #581): checkPromptSets on temporary template roots.
+import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { definePrompts, z } from '../src/index.js';
 import { checkPromptSets, promptRootFiles } from '../src/workflow/prompts/check.js';
 import { renderString } from '../src/workflow/prompts/engine.js';
 import { promptSetDescriptor } from '../src/workflow/prompts/prompt.js';
 import { decodeStringLiteral, scanTemplate } from '../src/workflow/prompts/scan.js';
+
+// The bundled packages' prompt indexes import `quiet-choir`, which resolves to dist/; map it to src/.
+vi.mock('quiet-choir', () => import('../src/index.js'));
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -380,6 +385,370 @@ describe('checkPromptSets results', () => {
   });
 });
 
+describe('checkPromptSets line joins (#765)', () => {
+  const params = z.object({
+    a: z.string(),
+    b: z.string().optional(),
+    xs: z.array(z.string()).optional(),
+  });
+  const next = 'so the next line joins this one';
+  const lost = 'so the blank line that follows is lost';
+  const joinWarnings = async (files: Readonly<Record<string, string>>) => {
+    const { errors, entry } = await check(files, params);
+    expect(errors).toEqual([]);
+    return (entry?.warnings ?? []).filter((warning) => !warning.includes('is never read'));
+  };
+
+  it.for([
+    [
+      'text and an endif',
+      'x\nAt {{ a }}{% if b %}:{{ b }}{% endif %}\nNext',
+      2,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'an expression and an endfor',
+      '{% for x in xs %}{{ x }}{% endfor %}\nB',
+      1,
+      '{% endfor %}',
+      next,
+    ],
+    ['an opening tag', 'At {{ a }}{% if b %}\n({{ b }}){% endif %}', 1, '{% if b %}', next],
+    ['a comment', 'A{# note #}\nB', 1, 'a {# #} comment', next],
+    ['the end of a raw block', '{% raw %}{{ a }}{% endraw %}\nB', 1, '{% endraw %}', next],
+    ['a carriage return', 'A{% if b %}b{% endif %}\r\nB', 1, '{% endif %}', next],
+    ['a paragraph break', 'A{% if b %}b{% endif %}\n\nB', 1, '{% endif %}', lost],
+    [
+      'a nested block',
+      '{% if a %}\nA{% if b %}b{% endif %}\n{% endif %}\nB',
+      2,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'a loop item',
+      '{% for x in xs %}\n- {{ x }}{% if b %}!{% endif %}\n{% endfor %}',
+      2,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'an include after it',
+      'A{% if b %}b{% endif %}\n{% include "_fragments/f.md" %}',
+      1,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'a line with a captured block',
+      'A {% set s %}s{% endset %}\n{{ s }}',
+      1,
+      '{% endset %}',
+      next,
+    ],
+    [
+      'a branch before text that follows the chain',
+      '{% if a %}\nA{% if b %}b{% endif %}\n{% else %}\nB\n{% endif %}\nC',
+      2,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'a line that every branch joins',
+      'A{% if b %}b{% endif %}\n{% if a %}\n{% else %}\nB\n{% endif %}',
+      1,
+      '{% endif %}',
+      next,
+    ],
+    [
+      'an else after text that comes before the chain',
+      'At {% if a %}{{ a }}{% else %}\nB{% endif %}',
+      1,
+      '{% else %}',
+      next,
+    ],
+    [
+      'a loop item in one branch',
+      '{% for x in xs %}\n{% if a %}\nA{% if b %}b{% endif %}\n{% else %}\nB\n{% endif %}\n{% endfor %}',
+      3,
+      '{% endif %}',
+      next,
+    ],
+  ] as const)('warns once about %s', async ([, main, line, tag, effect]) => {
+    const warnings = await joinWarnings({ 'Main.md': main, '_fragments/f.md': 'f' });
+    expect(warnings).toEqual([expect.stringContaining(effect)]);
+    expect(warnings[0]).toContain(`Prompt Main (Main.md): Main.md:${String(line)}: ${tag} ends a`);
+    expect(warnings[0]).toContain(tag.startsWith('a ') ? 'End it with +#}' : 'End it with +%}');
+  });
+
+  it.for([
+    ['a + closer', 'A{% if b %}b{% endif +%}\nB{# note +#}\nC'],
+    ['a - closer', 'A{% if b %}b{% endif -%}\nB{# note -#}\nC'],
+    [
+      'a next tag that strips the line break itself',
+      'A{% if b %}b{% endif %}\n{%- if b %} c{% endif %}',
+    ],
+    [
+      'tag-only lines',
+      'A\n{% if b %}\n  {% for x in xs %}{# each #}\n- {{ x }}\n{% endfor %}\n{% endif %}\nB',
+    ],
+    ['a trailing space', 'A{% if b %}b{% endif %} \nB'],
+    ['an expression at the end of a line', '{% if b %}b{% endif %}{{ a }}\nB'],
+    ['raw and commented tags', '{% raw %}\nA{% if b %}\nB\n{% endraw %}\n{# A{% endif %}\nB #}\nC'],
+    ['the end of the file', 'A\nB{% if b %}b{% endif %}\n'],
+    ['nothing printed after it', '{% if a %}\nA{% if b %}b{% endif %}\n\n{% endif %}\n'],
+    [
+      'text in the other branches only',
+      '{% if a %}\nA{% if b %}b{% endif %}\n{% elif b %}\nB{% if b %}b{% endif %}\n\n{% else %}\nC\n{% endif %}\n',
+    ],
+    [
+      "text in a loop's else branch only",
+      '{% for x in xs %}{{ x }}{% else %}\nA{% if b %}b{% endif %}\n{% endfor %}\n',
+    ],
+    ['an else after text of its own chain', '{% if a %}\nA{% elif b %}\nB{% else %}\nC{% endif %}'],
+    ['two blank lines, of which one stays', 'A{% if b %}\n\n\nB{% endif %}'],
+    ['front matter', '---\ndescription: Main\n---\nA\nB'],
+    ['a one-line macro', '{% macro m(x) %}<{{ x }}>{% endmacro %}\n{{ m(a) }}'],
+    ['a one-line captured block', '{% set s %}s{% endset %}\n{{ s }}'],
+    [
+      "a child template's one-line blocks",
+      '{% extends "_fragments/base.md" %}\n{% block t %}{{ a }}{% endblock %}\n{% block u %}u{% endblock %}\n',
+    ],
+  ] as const)('does not warn about %s', async ([, main]) => {
+    const base = '{% block t %}{% endblock +%}\n{% block u %}{% endblock %}';
+    expect(await joinWarnings({ 'Main.md': main, '_fragments/base.md': base })).toEqual([]);
+  });
+
+  it('lists the warnings of a chain in source order', async () => {
+    const tail = '{% if b %}b{% endif %}';
+    const warnings = await joinWarnings({
+      'Main.md': `{% if a %}\nA${tail}\n{% else %}\nB${tail}\nC\n{% endif %}\nD`,
+    });
+    expect(warnings.map((warning) => /Main\.md:(\d+):/u.exec(warning)?.[1])).toEqual(['2', '4']);
+  });
+
+  it('names the file of a fragment, once per set', async () => {
+    const directory = await root({
+      'A.md': '{% include "_fragments/f.md" %}',
+      'B.md': 'B{# b #}\nb\n{% include "_fragments/f.md" %}',
+      '_fragments/f.md': 'one\ntwo{# f #}\nthree',
+    });
+    const none = z.object({});
+    const descriptor = promptSetDescriptor(
+      definePrompts(directory, {
+        A: { file: 'A.md', params: none },
+        B: { file: 'B.md', params: none },
+      }),
+    );
+    if (!descriptor) throw new Error('Expected a descriptor.');
+    const { errors, sets } = checkPromptSets([descriptor]);
+    expect(errors).toEqual([]);
+    expect(sets[0]?.entries.map((entry) => entry.warnings)).toEqual([
+      [expect.stringMatching(/^Prompt A \(A\.md\): _fragments\/f\.md:2: a \{# #\} comment ends/u)],
+      [expect.stringMatching(/^Prompt B \(B\.md\): B\.md:1: /u)],
+    ]);
+  });
+
+  const packages = fileURLToPath(new URL('../packages/', import.meta.url));
+  it.for(readdirSync(packages).filter((name) => existsSync(join(packages, name, 'prompts.ts'))))(
+    'finds nothing to report in the bundled package %s',
+    async (name) => {
+      const index = (await import(join(packages, name, 'prompts.ts'))) as { prompts: object };
+      const descriptor = promptSetDescriptor(index.prompts);
+      if (!descriptor) throw new Error('Expected a descriptor.');
+      const { errors, sets } = checkPromptSets([descriptor]);
+      expect(errors).toEqual([]);
+      expect(sets.flatMap((set) => set.entries.flatMap((entry) => entry.warnings))).toEqual([]);
+    },
+  );
+});
+
+describe('checkPromptSets comparisons (#797)', () => {
+  const Kind = z.enum(['bug', 'chore', "won't fix"]);
+  const params = z.object({
+    kind: Kind,
+    maybe: Kind.nullable().optional(),
+    set: Kind.default('bug').readonly(),
+    yes: z.literal('yes'),
+    on: z.literal([true, 1, 'auto']),
+    issue: z.object({ kind: Kind, labels: z.array(z.object({ kind: Kind })) }).optional(),
+    either: z.union([Kind, z.string()]),
+    choice: z.discriminatedUnion('type', [z.object({ type: z.literal('a'), kind: Kind })]),
+    byName: z.record(z.string(), Kind),
+    piped: Kind.transform((kind) => `${kind}!`),
+    text: z.string(),
+    xs: z.array(z.string()),
+  });
+  const options = "bug, chore, won't fix";
+
+  it.for([
+    ['==', "a\n{% if kind == 'bgu' %}b{% endif %}", 'kind', "'bgu'", options],
+    ['!=', '\n{% if kind != "bgu" %}b{% endif %}', 'kind', '"bgu"', options],
+    [
+      'swapped operands',
+      "\n{% if 'bgu' == issue.kind %}b{% endif %}",
+      'issue.kind',
+      "'bgu'",
+      options,
+    ],
+    ['in', "\n{% if kind in ['bug', 'bgu'] %}b{% endif %}", 'kind', "'bgu'", options],
+    ['not in', "\n{% if kind not in ['bgu',] %}b{% endif %}", 'kind', "'bgu'", options],
+    ['a dotted path', "\n{% if issue.kind == 'bgu' %}b{% endif %}", 'issue.kind', "'bgu'", options],
+    ['a literal', "\n{% if yes == 'no' %}b{% endif %}", 'yes', "'no'", 'yes'],
+    [
+      'an optional and nullable enum',
+      "\n{% if maybe == 'bgu' %}b{% endif %}",
+      'maybe',
+      "'bgu'",
+      options,
+    ],
+    [
+      'a defaulted and readonly enum',
+      "\n{% if set == 'bgu' %}b{% endif %}",
+      'set',
+      "'bgu'",
+      options,
+    ],
+    ['elif', "{% if text %}\n{% elif kind == 'bgu' %}b{% endif %}", 'kind', "'bgu'", options],
+    [
+      'part of a condition',
+      "\n{% if text and not (kind == 'bgu' or xs) %}b{% endif %}",
+      'kind',
+      "'bgu'",
+      options,
+    ],
+    ['an inline if', "\n{{ 'a' if kind == 'bgu' else 'b' }}", 'kind', "'bgu'", options],
+    ['a set value', "\n{% set isBug = kind == 'bgu' %}{{ isBug }}", 'kind', "'bgu'", options],
+    ['a keyword argument', "\n{{ dict(isBug=kind == 'bgu') }}", 'kind', "'bgu'", options],
+    [
+      'options that are not strings',
+      "\n{% if on == 'true' %}b{% endif %}",
+      'on',
+      "'true'",
+      'true (not a string), 1 (not a string), auto',
+    ],
+    [
+      'an escaped literal',
+      "\n{% if kind == 'won\\'t fxi' %}b{% endif %}",
+      'kind',
+      "'won\\'t fxi'",
+      options,
+    ],
+  ] as const)('refuses an unknown option: %s', async ([, main, path, literal, allowed]) => {
+    const { errors } = await check({ 'Main.md': main }, params);
+    expect(errors).toEqual([
+      `Prompt Main (Main.md): Main.md:2: compares ${path} with ${literal}, which is not one of its options: ${allowed}`,
+    ]);
+  });
+
+  it.for([
+    [
+      'options',
+      "{% if kind == 'bug' or kind in ['chore', 'won\\'t fix'] or yes != 'yes' %}b{% endif %}",
+    ],
+    ['a loop variable', "{% for kind in xs %}{% if kind == 'x' %}b{% endif %}{% endfor %}"],
+    [
+      'a second loop variable',
+      "{% for text, kind in byName | items %}{{ kind == 'x' }}{% endfor %}",
+    ],
+    ['a name set in the template', "{% set kind = text %}{{ kind == 'x' }}"],
+    ['a captured block', "{% set kind %}x{% endset %}{{ kind == 'x' }}"],
+    ['a with block', "{% with kind = text %}{{ kind == 'x' }}{% endwith %}"],
+    ['a macro parameter', "{% macro m(kind) %}{{ kind == 'x' }}{% endmacro %}{{ m('x') }}"],
+    [
+      'a call block parameter',
+      "{% macro m() %}{{ caller('x') }}{% endmacro %}{% call(kind) m() %}{{ kind == 'x' }}{% endcall %}",
+    ],
+    ['an import', "{% import '_fragments/set.md' as kind %}{{ kind == 'x' }}"],
+    ['a name set in an included file', "{% include '_fragments/set.md' %}{{ kind == 'x' }}"],
+    [
+      'a filtered or joined operand',
+      "{{ kind | upper == 'BUG' }}{{ 'a' ~ kind == 'abug' }}{{ kind == 'b' ~ 'ug' }}",
+    ],
+    ['a filtered result', "{{ kind == 'x' | default('bug') }}{{ kind == 'x' is defined }}"],
+    ['an adjacent literal', "{{ kind == 'b' 'ug' }}{{ kind in ['b' 'ug'] }}"],
+    [
+      'a union, record, array, pipe or string',
+      "{{ either == 'x' }}{{ choice.type == 'x' }}{{ byName.a == 'x' }}{{ issue.labels[0].kind == 'x' }}{{ piped == 'x' }}{{ text == 'x' }}",
+    ],
+    ['a chained comparison', "{{ text == kind == 'x' }}{{ text != kind == 'x' }}"],
+    ['a list with a computed item', "{{ kind in ['x', text] }}"],
+    [
+      'prose, comments, raw blocks and strings',
+      "kind == 'x' {# {{ kind == 'x' }} #}{% raw %}{{ kind == 'x' }}{% endraw %}{{ \"kind == 'x'\" }}",
+    ],
+    ['a fragment', "{% include '_fragments/compare.md' %}"],
+  ] as const)('accepts %s', async ([, main]) => {
+    const { errors } = await check(
+      {
+        'Main.md': main,
+        '_fragments/set.md': '{% set kind = text %}',
+        '_fragments/compare.md': "{{ kind == 'x' }}",
+      },
+      params,
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it('refuses a comparison in a shared file only when it can match for none of its prompts', async () => {
+    const mode = (value: z.ZodType) => ({ file: 'Review.md', params: z.object({ mode: value }) });
+    const errors = async (literal: string, schemas: Readonly<Record<string, z.ZodType>>) => {
+      const directory = await root({
+        'Review.md': `{% if mode == '${literal}' %}Be quick.{% else %}Be deep.{% endif %}`,
+        // Another file of the set does not count.
+        'Other.md': '{{ mode }}',
+      });
+      const set = definePrompts(directory, {
+        ...Object.fromEntries(Object.entries(schemas).map(([name, value]) => [name, mode(value)])),
+        Other: { file: 'Other.md', params: z.object({ mode: z.string() }) },
+      });
+      const descriptor = promptSetDescriptor(set);
+      if (!descriptor) throw new Error('Expected a descriptor.');
+      return checkPromptSets([descriptor]).errors;
+    };
+    const [Quick, Deep] = [z.literal('quick'), z.literal('deep')];
+    expect(await errors('quick', { Quick, Deep })).toEqual([]);
+    expect(await errors('quik', { Any: z.string(), Deep })).toEqual([]);
+    expect(await errors('quik', { Quick, Deep })).toEqual([
+      "Prompt Quick (Review.md): Review.md:1: compares mode with 'quik', which is not one of its options: quick",
+      "Prompt Deep (Review.md): Review.md:1: compares mode with 'quik', which is not one of its options: deep",
+    ]);
+  });
+
+  it('skips a name that the template it extends binds around its block', async () => {
+    const files = {
+      'Main.md': "{% extends '_fragments/base.md' %}{% block b %}{{ kind == 'x' }}{% endblock %}",
+      '_fragments/base.md': "{% for kind in ['x'] %}{% block b %}{% endblock %}{% endfor %}",
+    };
+    const schema = z.object({ kind: Kind });
+    const { directory, errors } = await check(files, schema);
+    expect(errors).toEqual([]);
+    const set = definePrompts(directory, { Main: { file: 'Main.md', params: schema } });
+    expect(set.Main({ kind: 'bug' }).text).toBe('True');
+  });
+
+  it('treats a params key named like an engine global as the key it shadows', async () => {
+    const { errors, entry } = await check(
+      {
+        'Main.md': '{{ range == \'c\' }} {{ dict.a }} {{ dict.b }}{% include "_fragments/n.md" %}',
+        '_fragments/n.md': '{{ namespace }}',
+      },
+      z.object({
+        range: z.enum(['a', 'b']),
+        dict: z.object({ a: z.string() }),
+        namespace: z.string(),
+      }),
+    );
+    expect(errors).toEqual([
+      'Prompt Main (Main.md): reads dict.b, which its params schema does not declare (parsing drops unknown keys, so the render would fail)',
+      "Prompt Main (Main.md): Main.md:1: compares range with 'c', which is not one of its options: a, b",
+    ]);
+    expect(entry?.variables).toEqual(['dict', 'range']);
+    expect(entry?.warnings).toEqual([]);
+  });
+});
+
 describe('scanTemplate', () => {
   it('honors whitespace markers, quoted delimiters and line numbers', () => {
     expect(
@@ -392,6 +761,9 @@ describe('scanTemplate', () => {
         { keyword: 'extends', target: 'y.md', line: 3 },
       ],
       problems: [],
+      joins: [],
+      comparisons: [],
+      bound: new Set(['s']),
     });
   });
 

@@ -43,8 +43,8 @@ runs. Flag any non-runtime file added under a package root.
 - `execute-epic-ticket` imports merge-down's helpers, includes merge-down in its fingerprint, and
   has a rehearsal case built on merge-down's fixtures, so a merge-down change must keep the
   execute-epic-ticket cases and README true as well.
-- Prompt templates under `packages/*/prompts/` are step identity and excluded from Prettier. Any
-  byte change to a released template changes identity.
+- Prompt templates under `**/*.quiet-choir/prompts/` are step identity and excluded from Prettier.
+  Any byte change to a released template changes identity.
 - Setup failures still clean up their worktrees, and dependency caches are invalidated when
   `package.json` or the lockfile changes.
 - A package README's input table, case list and behavior description still match the code.

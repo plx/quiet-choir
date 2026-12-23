@@ -293,5 +293,4 @@ follow-up epic #594:
 | `std` has no shell-capable roster fragment and no limits sized for long fix rounds        | 0063      | #671  |
 | `identity: 'version'` is internal, but package mechanics need source-independent identity | 0063/0065 | #672  |
 | Wall-clock settle windows in waits cannot be rehearsed (CodeQL settle, `graceMs`)         | 0045      | #673  |
-| Nothing keeps formatters off a package's prompt templates                                 | 0064/0065 | #674  |
 | Fixtures for multi-read waits must spell full GraphQL argv                                | 0065      | #675  |

@@ -117,9 +117,9 @@ at a named commit. The only allowed edits are scrubbing stack paths to `/fixture
 formatting. A fixture regenerated with the PR's own runtime proves nothing about old records:
 Important.
 
-Prompt templates under `packages/*/prompts/` and `test/fixtures/prompts/` are excluded from Prettier
-because their rendered text is step identity. Treat any byte change in them, including whitespace,
-as an identity change.
+Prompt templates under `**/*.quiet-choir/prompts/` and `test/fixtures/prompts/` are excluded from
+Prettier because their rendered text is step identity. Treat any byte change in them, including
+whitespace, as an identity change.
 
 ### Recurring bug classes
 

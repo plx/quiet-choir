@@ -24,5 +24,5 @@ recorded step that used it.
 
 - The render goldens in `test/prompts.test.ts` are a gate. A moved golden needs an explicit identity
   decision, never a refresh; a `minijinja-js` bump must leave them unchanged.
-- A new template directory is added to `.prettierignore`, because a formatter must never rewrite
-  rendered text.
+- A new template directory outside a `*.quiet-choir` package is added to `.prettierignore`, because
+  a formatter must never rewrite rendered text. One pattern there already covers every package.

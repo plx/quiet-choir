@@ -231,8 +231,10 @@ export const prompts = definePrompts(import.meta.dirname + '/prompts', {
   prompt root join the source fingerprint, so a template edit is refused on resume like a code edit
   ([templates as execution dependencies](prompts.md#templates-are-execution-dependencies)).
 - **Keep formatters off templates.** A formatter that rewraps a template changes the rendered text
-  and so the step identity. This repository's `.prettierignore` lists `packages/*/prompts/`; add the
-  equivalent rule for your package's `prompts/` directory in your own project.
+  and so the step identity. If the repository runs Prettier, add the line
+  `**/*.quiet-choir/prompts/` to the `.prettierignore` of the directory Prettier runs from; it
+  covers every package in the repository. Keep the leading `**/`. An ignore file inside the package
+  has no effect.
 - **No multi-line literals in workflows.** A prompt of more than a line in `workflows/` belongs in a
   template; `merge-down`'s rehearsal script rejects them there.
 

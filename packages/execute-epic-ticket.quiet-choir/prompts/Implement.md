@@ -20,7 +20,7 @@ the rest, and report every acceptance id.
 A previous attempt{% if followup.escalated %}, by a mid-tier implementer,{% endif %} left the ticket
 unfinished: {{ followup.problems }}.{% if followup.checkLog %} The workflow ran the full check suite
 at its head; the log is {{ followup.checkLog }}{% if followup.excerpt %} (failure excerpt:
-{{ followup.excerpt }}){% endif %}.{% endif %}
+{{ followup.excerpt }}){% endif %}.{% endif +%}
 {% if followup.previous %}
 It reported:
 {{ followup.previous }}
