@@ -122,7 +122,7 @@ a step retried after a crash finds the state the last attempt left (a push that 
 skipped, fork points are never overwritten, leftovers of a crashed rebase are reset, a PR already
 merged at the gated head is reported merged). Agents never write to GitHub.
 
-The land guards and the merge are one step, `land/merge` (`merge-down.land/2`), rather than
+The land guards and the merge are one step, `land/merge` (`merge-down.land/3`), rather than
 checkpointed reads followed by `pr.merge`: a resume reuses completed reads, so a merge attempt that
 failed after them would otherwise be retried on stale guards. Every attempt of the step, a retry's
 (up to three on a process failure or timeout) or a resumed run's, reads the PR's state, head and
@@ -252,10 +252,6 @@ invalid input fails before the run starts.
 
 ## Known limitations
 
-- `summarizeChecks` counts every run of a check in the rollup, including a run that a concurrency
-  group cancelled for a newer duplicate, as the native script did before #645. This repository's CI
-  uses `cancel-in-progress`, so a live gate can read a cancelled duplicate as a failure and spend a
-  repair round or block. Filed as #665; not reimplemented here.
 - Claude Code runs headless with the roster's `allowedTools` shell patterns (or a `toolchain`'s); a
   command a prompt does not anticipate is denied rather than prompted. The roster limits (for
   example `Surgeon` at 200 turns, USD 25 and two hours) can be raised on resume with
@@ -337,7 +333,6 @@ follow-up epic #594:
 
 | Gap                                                                                       | ADR       | Issue |
 | ----------------------------------------------------------------------------------------- | --------- | ----- |
-| `summarizeChecks` counts cancelled duplicate runs and superseded attempts of a check      | 0045      | #665  |
 | Waits accept only an ancestor as a stale head, not the head a rebase push leased against  | 0045      | #666  |
 | `pr.view` returns no author, so a Dependabot PR is recognized by its branch               | 0044      | #667  |
 | No timeline read, and `issue.view` cannot tell an issue from a pull request number        | 0044      | #669  |

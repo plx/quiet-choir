@@ -49,7 +49,8 @@ merges, duplicate writes or a wait that never ends, so check the failure paths f
 
 - A wait that is not exactly one `ctx.poll`, or a success, clean or merged verdict without checking
   that the head (and the check rollup's commit) equals the pinned SHA.
-- A change in what a wait means without bumping `WAIT_VERSION`.
+- A change in what a wait means (the rules of `summarizeChecks` included) without bumping that
+  kind's number in `WAIT_VERSION`.
 - A wait or reviewer that decides from one row where every row matters (`.find()` over check runs or
   threads), debounces on a boolean instead of the observed row set, treats "no analysis found" as
   clean rather than pending, or enriches before persisting the verdict it read.

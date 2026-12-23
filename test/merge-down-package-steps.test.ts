@@ -22,6 +22,7 @@ import {
   z,
   type WorkflowContext,
 } from '../src/index.js';
+import { parseGithubRepo, prHeadRead } from '../src/integrations/github-model.js';
 
 // The package imports `quiet-choir`, which resolves to dist/, and npm run check typechecks and
 // tests before it builds. So the import maps to src/ here, and the modules load by a computed
@@ -472,6 +473,7 @@ describe('landMerge', () => {
     oid: string;
     checks: readonly string[];
     failed?: readonly string[];
+    runs?: readonly unknown[];
   }): Promise<string> {
     const bin = join(real, 'bin');
     await mkdir(bin);
@@ -510,6 +512,7 @@ describe('landMerge', () => {
                         nodes: [
                           ...rollup.checks.map((name) => run(name)),
                           ...(rollup.failed ?? []).map((name) => run(name, 'FAILURE')),
+                          ...(rollup.runs ?? []),
                         ],
                       },
                     },
@@ -542,7 +545,7 @@ describe('landMerge', () => {
         '#!/bin/sh',
         `case "$*" in`,
         `  *"-X PUT"*) echo put >> '${puts}'; echo "$*" >> '${puts}.args'; echo '{"merged":true,"sha":"mmm"}';;`,
-        `  *"commits(last: 1)"*) echo '${rollupBody}';;`,
+        `  *"commits(last: 1)"*) echo "$*" > '${puts}.head'; echo '${rollupBody}';;`,
         `  *reviewThreads*) echo '${threads}';;`,
         `  *code-scanning*) echo '[]';;`,
         `  *) if [ -f '${puts}' ]; then echo '${pull(true)}'; else echo '${pull(false)}'; fi;;`,
@@ -593,6 +596,29 @@ describe('landMerge', () => {
     );
     expect(ignored.output).toMatchObject({ merged: true, mergeCommit: 'mmm' });
     expect(await puts(file)).toBe('put\n');
+  });
+
+  it('merges past a cancelled duplicate run and a failed attempt (#665)', async () => {
+    const ran = (conclusion: string, second: number) => ({
+      __typename: 'CheckRun',
+      name: 'test (26)',
+      status: 'COMPLETED',
+      conclusion,
+      startedAt: `2026-10-20T10:00:0${String(second)}Z`,
+      detailsUrl: null,
+      checkSuite: {
+        workflowRun: { databaseId: second, event: 'pull_request', workflow: { name: 'CI' } },
+      },
+    });
+    const file = await fakeGh({
+      oid: head,
+      checks: [],
+      runs: [ran('CANCELLED', 1), ran('FAILURE', 2), ran('SUCCESS', 3)],
+    });
+    expect(await land(['test (26)'])).toMatchObject({ merged: true, mergeCommit: 'mmm' });
+    // The step's own copy of the head query stays the one the waits send.
+    const [, , ...argv] = prHeadRead(parseGithubRepo(input.repo), input.pr).argv;
+    expect(await puts(`${file}.head`)).toBe(`api ${argv.join(' ')}\n`);
   });
 
   it('refuses a required check that is absent at landing, without merging', async () => {

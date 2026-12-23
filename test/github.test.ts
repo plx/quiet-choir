@@ -807,6 +807,125 @@ describe('pure mappers', () => {
     expect(summarizeChecks(contexts as readonly RawCheckContext[])).toMatchObject(expected);
   });
 
+  describe('latest run of each check', () => {
+    /** A run of the Actions check `workflow` / `name`, started at second `at` (null: queued). */
+    const job = (
+      conclusion: string | null,
+      at: number | null,
+      { name = 'test (26)', workflow = 'CI', event = 'pull_request', id = 7 } = {},
+    ): RawCheckContext =>
+      run(name, {
+        status: conclusion === null ? 'IN_PROGRESS' : 'COMPLETED',
+        conclusion,
+        startedAt: at === null ? null : `2026-10-20T10:00:${String(at).padStart(2, '0')}Z`,
+        checkSuite: { workflowRun: { databaseId: id, event, workflow: { name: workflow } } },
+      });
+    const push = { event: 'push' };
+
+    it.each<[string, RawCheckContext[], Partial<ReturnType<typeof summarizeChecks>>]>([
+      [
+        'ignores a cancelled duplicate beside a passing run',
+        [job('CANCELLED', 1, { id: 1 }), job('SUCCESS', 2, { id: 2 })],
+        { state: 'success', passed: 1, failed: [] },
+      ],
+      [
+        'ignores a cancelled run that started after the one that ran',
+        [job('SUCCESS', 1, { id: 1 }), job('CANCELLED', 2, { id: 2 })],
+        { state: 'success', passed: 1, failed: [] },
+      ],
+      [
+        'ignores a cancelled push run beside a passing pull request run',
+        [job('CANCELLED', 2, push), job('SUCCESS', 1)],
+        { state: 'success', passed: 1, failed: [] },
+      ],
+      [
+        'keeps the failure beside a cancelled rerun',
+        [job('FAILURE', 1), job('CANCELLED', 2)],
+        { state: 'failure', failed: ['test (26)'] },
+      ],
+      [
+        'fails a check whose every run was cancelled',
+        [job('CANCELLED', 1), job('CANCELLED', 2)],
+        { state: 'failure', passed: 0, failed: ['test (26)'] },
+      ],
+      [
+        'replaces a failed attempt by its passing rerun, in any order',
+        [job('SUCCESS', 9), job('FAILURE', 1)],
+        { state: 'success', passed: 1, failed: [] },
+      ],
+      [
+        'replaces a passing attempt by its failed rerun',
+        [job('SUCCESS', 1), job('FAILURE', 9)],
+        { state: 'failure', passed: 0, failed: ['test (26)'] },
+      ],
+      [
+        'waits for a queued rerun, which has no start time',
+        [job('FAILURE', 1), job(null, null)],
+        { state: 'pending', failed: [], pending: ['test (26)'] },
+      ],
+      [
+        'does not hide a failing push run behind a newer pull request run',
+        [job('FAILURE', 1, push), job('SUCCESS', 9)],
+        { state: 'failure', passed: 1, failed: ['test (26)'] },
+      ],
+      [
+        'keeps the same job name of two workflows apart',
+        [job('FAILURE', 1), job('SUCCESS', 9, { workflow: 'Nightly' })],
+        { state: 'failure', passed: 1, failed: ['test (26)'] },
+      ],
+      [
+        'keeps names apart that hold a delimiter',
+        [
+          job('FAILURE', 1, { workflow: 'CI","a', name: 'b' }),
+          job('SUCCESS', 9, { workflow: 'CI', name: 'a","b' }),
+        ],
+        { state: 'failure', passed: 1, failed: ['b'] },
+      ],
+      [
+        'counts both runs that started at the same time',
+        [job('SUCCESS', 1, { id: 1 }), job('FAILURE', 1, { id: 2 })],
+        { state: 'failure', passed: 1, failed: ['test (26)'] },
+      ],
+      [
+        'counts every run of a check without a workflow, such as two apps with one check name',
+        [
+          run('lint', { conclusion: 'FAILURE', checkSuite: { workflowRun: null } }),
+          run('lint', { conclusion: 'CANCELLED', checkSuite: null }),
+          run('lint', { startedAt: '2026-10-20T10:00:09Z', checkSuite: null }),
+        ],
+        { state: 'failure', passed: 1, failed: ['lint', 'lint'] },
+      ],
+      [
+        'counts every run whose response names no workflow',
+        [run('a', { conclusion: 'CANCELLED' }), run('a', {})],
+        { state: 'failure', passed: 1, failed: ['a'] },
+      ],
+      [
+        'takes the newest commit status of a context, apart from a check of the same name',
+        [
+          { ...status('deploy', 'PENDING'), createdAt: '2026-10-20T10:00:01Z' } as RawCheckContext,
+          { ...status('deploy', 'SUCCESS'), createdAt: '2026-10-20T10:00:02Z' } as RawCheckContext,
+          job('SUCCESS', 1, { name: 'deploy' }),
+        ],
+        { state: 'success', passed: 2, pending: [] },
+      ],
+    ])('%s', (_name, contexts, expected) => {
+      expect(summarizeChecks(contexts)).toMatchObject(expected);
+    });
+
+    it('lists only the counted runs, in GitHub order', () => {
+      const summary = summarizeChecks([
+        job('FAILURE', 1, { id: 1 }),
+        job('SUCCESS', 3, { name: 'quality', id: 2 }),
+        job('SUCCESS', 9, { id: 3 }),
+      ]);
+      expect(summary.items.map((item) => [item.name, item.workflowRunId])).toEqual([
+        ['quality', 2],
+        ['test (26)', 3],
+      ]);
+    });
+  });
+
   it('keeps check states as strings and the workflow run ID only for Actions checks', () => {
     const [actions, other, commit] = summarizeChecks([
       run('a', { status: 'WAITING', conclusion: null }),

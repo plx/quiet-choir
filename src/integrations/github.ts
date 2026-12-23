@@ -1012,12 +1012,13 @@ export function github(
 // Waits (ADR 0045)
 
 /**
- * A wait's identity value; bump the version whenever the wait's observable meaning changes. An
- * option that enters the input only when given (such as `waitChecks`' `requiredChecks`) needs no
- * bump: no recorded wait carries it, so none changes meaning, and the version is shared by every
- * wait kind.
+ * Each wait kind's identity version; bump a kind's own version whenever its observable meaning
+ * changes, so waits of the other kinds keep resuming. An option that enters the input only when
+ * given (such as `waitChecks`' `requiredChecks`) needs no bump: no recorded wait carries it, so
+ * none changes meaning. The rules of `summarizeChecks` are part of what `waitChecks` and
+ * `waitReview` mean.
  */
-const WAIT_VERSION = 1;
+const WAIT_VERSION = { waitChecks: 2, waitPr: 1, waitReview: 2 } as const;
 const DEFAULT_TOLERATE = 5;
 const CHECKS_EVERY: PollInterval = { initialMs: 30_000, maxMs: 120_000 };
 const REVIEW_EVERY: PollInterval = 30_000;
@@ -1192,7 +1193,7 @@ function githubWaits(
         every: options.every ?? CHECKS_EVERY,
         ...bound,
         ...policy,
-        [pollIdentityKey]: { helper: 'github.waitChecks', version: WAIT_VERSION },
+        [pollIdentityKey]: { helper: 'github.waitChecks', version: WAIT_VERSION.waitChecks },
         observe: async (context) => {
           // Wall clock, not the run clock: observers have none (ADR 0045).
           const now = Date.now();
@@ -1251,7 +1252,7 @@ function githubWaits(
         every: options.every ?? CHECKS_EVERY,
         ...bound,
         ...policy,
-        [pollIdentityKey]: { helper: 'github.waitPr', version: WAIT_VERSION },
+        [pollIdentityKey]: { helper: 'github.waitPr', version: WAIT_VERSION.waitPr },
         command: spec.argv,
         output: spec.schema,
         done: (raw) => {
@@ -1292,7 +1293,7 @@ function githubWaits(
         ...bound,
         observeTimeoutMs: REVIEW_OBSERVE_TIMEOUT_MS,
         ...policy,
-        [pollIdentityKey]: { helper: 'github.waitReview', version: WAIT_VERSION },
+        [pollIdentityKey]: { helper: 'github.waitReview', version: WAIT_VERSION.waitReview },
         observe: async (context) => {
           const now = Date.now();
           const previous = parseNote(reviewNoteSchema, context.previous.note);

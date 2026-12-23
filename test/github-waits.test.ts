@@ -116,6 +116,15 @@ const checkRun = (
   checkSuite: { workflowRun: { databaseId: runId } },
 });
 const green = [checkRun('Quality and package'), checkRun('CodeQL')];
+/** One run of an Actions check, as the head read selects it, started at second `at`. */
+const ciRun = (name: string, conclusion: string | null, at: number, runId: number) =>
+  ({
+    ...checkRun(name, conclusion, runId),
+    startedAt: `2026-10-20T10:00:0${String(at)}Z`,
+    checkSuite: {
+      workflowRun: { databaseId: runId, event: 'pull_request', workflow: { name: 'CI' } },
+    },
+  }) as RawCheckContext;
 
 /**
  * The recorded `pr.view` response projected to the fields `pr.head` selects, with another head,
@@ -1348,6 +1357,49 @@ describe('waitChecks', () => {
       expect(query).not.toMatch(/closingIssuesReferences|\bbody\b|\btitle\b/u);
   });
 
+  it('succeeds past a cancelled duplicate and a failed attempt that a rerun replaced', async () => {
+    const { runner } = inProcess({
+      'pr.head': [
+        {
+          json: prHead({
+            checks: [
+              ciRun('test (26)', 'CANCELLED', 1, 1),
+              ciRun('test (26)', 'SUCCESS', 2, 2),
+              ciRun('Quality', 'FAILURE', 2, 2),
+              ciRun('Quality', 'SUCCESS', 5, 2),
+            ],
+          }),
+        },
+      ],
+    });
+    const result = await run(
+      (gh) => gh.waitChecks('ci', { pr: 338, sha: SHA, every: 5, timeoutMs: 60_000 }),
+      runner,
+    );
+    expect(result.output).toEqual({
+      status: 'success',
+      headRefOid: SHA,
+      failed: [],
+      pending: [],
+    });
+  });
+
+  it('keeps waiting while a rerun of a failed job runs, then reports its failure once', async () => {
+    const failed = ciRun('test (26)', 'FAILURE', 1, 1);
+    const { runner, log } = inProcess({
+      'pr.head': [
+        { json: prHead({ checks: [failed, ciRun('test (26)', null, 5, 1)] }) },
+        { json: prHead({ checks: [failed, ciRun('test (26)', 'FAILURE', 5, 1)] }) },
+      ],
+    });
+    const result = await run(
+      (gh) => gh.waitChecks('ci', { pr: 338, sha: SHA, every: 5, timeoutMs: 60_000 }),
+      runner,
+    );
+    expect(result.output).toMatchObject({ status: 'failure', failed: [{ name: 'test (26)' }] });
+    expect(log).toEqual(['pr.head', 'pr.head']);
+  });
+
   it('reports no-checks only after graceMs', async () => {
     const { runner, log } = inProcess({ 'pr.head': [{ json: prHead({ checks: [] }) }] });
     const started = Date.now();
@@ -1813,6 +1865,43 @@ describe('waitReview', () => {
     });
     // Pending, Completed once, clean (committed), then the final reads.
     expect(log.filter((read) => read === 'pr.head')).toHaveLength(4);
+  });
+
+  it('lets a reviewer see only the latest run of a check', async () => {
+    const { runner } = inProcess({
+      'pr.head': [
+        {
+          json: prHead({
+            checks: [ciRun('CodeQL', 'CANCELLED', 1, 1), ciRun('CodeQL', 'SUCCESS', 2, 2)],
+          }),
+        },
+      ],
+      ...finalReads,
+    });
+    let seen: unknown;
+    const watcher: ReviewerBot = {
+      name: 'watcher',
+      login: 'watcher[bot]',
+      reads: ['alerts'],
+      identity: { watcher: 1 },
+      observe: ({ pr }) => {
+        seen = pr.checks?.items.map((item) => [item.state, item.workflowRunId]);
+        return { status: 'clean' };
+      },
+    };
+    await run(
+      (gh) =>
+        gh.waitReview('review', {
+          pr: 338,
+          sha: SHA,
+          since: SINCE,
+          reviewers: [watcher],
+          every: 5,
+          timeoutMs: 60_000,
+        }),
+      runner,
+    );
+    expect(seen).toEqual([['SUCCESS', 2]]);
   });
 
   it('reports untriaged threads by viewer and open alerts once every reviewer is final', async () => {

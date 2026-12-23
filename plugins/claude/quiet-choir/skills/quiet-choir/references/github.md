@@ -67,11 +67,17 @@ output hides nested page information, so the reads never use it.
 `checks` follows one set of rules, exported as `summarizeChecks`: a commit status passes when
 `SUCCESS`, is pending when `PENDING` or `EXPECTED`, and fails otherwise; a check run is pending
 until `COMPLETED`, then passes when its conclusion is `SUCCESS`, `NEUTRAL` or `SKIPPED`, and fails
-otherwise. `checks.state` is `none`, `pending` (any pending), `failure` (any failed) or `success`,
-and each item keeps GitHub's state string and, for an Actions check, the workflow run ID for
-`gh run`. A deleted account is reported as `ghost`. A pull request number passed to `issue.view`
-makes gh exit 1, so the read rejects. The response schemas (`pullRequestViewResponseSchema`,
-`reviewThreadsResponseSchema` and so on) and their `Raw*` types are exported for fixtures.
+otherwise. Only the latest run of each check counts, and `checks.items` holds only those runs: a
+rerun replaces the attempt before it, and a run that a concurrency group cancelled for a newer
+duplicate is ignored. A cancelled run counts only when every run of the check was cancelled; of the
+others, the newest run for each event counts, and an unfinished one is newer than any finished one.
+Runs of one check share a workflow name and a check name, so give the jobs of a workflow distinct
+names; a check without a workflow, from another GitHub App, always counts. `checks.state` is `none`,
+`pending` (any pending), `failure` (any failed) or `success`, and each item keeps GitHub's state
+string and, for an Actions check, the workflow run ID for `gh run`. A deleted account is reported as
+`ghost`. A pull request number passed to `issue.view` makes gh exit 1, so the read rejects. The
+response schemas (`pullRequestViewResponseSchema`, `reviewThreadsResponseSchema` and so on) and
+their `Raw*` types are exported for fixtures.
 
 ## Occurrence IDs
 
@@ -472,7 +478,7 @@ Keep `observe` a pure decision: no I/O, clock or context operations. `context` c
 A wait's identity is its input (repository, `pr`, `sha`, `graceMs`, `staleGraceMs`, `requiredChecks`
 when given, sorted and without duplicates, `until`, `since`, and each reviewer's name, login, reads
 and `identity`), its result schema, its spacing and an internal versioned identity such as
-`{ helper: 'github.waitChecks', version: 1 }` in place of the observer's source text, so the
+`{ helper: 'github.waitChecks', version: 2 }` in place of the observer's source text, so the
 helper's code formatting or loader cannot strand a waiting run. A reviewer without `identity`
 contributes the SHA-256 of its `observe` source instead. Policy stays out: `tolerate`,
 `observeTimeoutMs`, `maxOutputBytes` and the time bound's policy fields may change on resume. A

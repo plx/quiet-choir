@@ -155,6 +155,14 @@
   `retry.on: ['process']` no longer retries it. The same holds for any other `ENOENT` or `EPIPE`
   error that did not come from starting a process, such as one from `node:fs` in a step callback.
   Record schema revision 24; failures saved before replay as they were.
+- Judge CI on the latest run of each check (#665; amends ADRs 0044 and 0045). A run that a
+  concurrency group cancelled for a newer duplicate, and an attempt that a rerun replaced, no longer
+  fail a passing commit in `pr.view`, `waitChecks`, `waitReview` and the exported `summarizeChecks`,
+  nor in the merge-down package. `checks.items` holds only the runs that count. A failing `push` run
+  still fails beside a passing `pull_request` run, and a check that has only cancelled runs still
+  fails. The identities of `pr.view`, `waitChecks` and `waitReview` changed, so a run that completed
+  a `pr.view`, or has one of those waits open, refuses to resume: start a new run. `waitPr` is
+  unaffected.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

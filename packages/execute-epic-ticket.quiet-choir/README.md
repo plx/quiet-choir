@@ -246,8 +246,7 @@ without a `ticket` or an unknown `until` fails before the run starts.
   command a prompt does not anticipate is denied. The Situation fragment lists exactly what the
   roster allows. The roster limits can be raised on resume with `--profile Surgeon.maxTurns=…`, or
   with `'*.maxTurns=…'` when the run has a `toolchain`.
-- The landing child keeps merge-down's own limitations (its README lists them, for example #665's
-  cancelled duplicate CI runs).
+- The landing child keeps merge-down's own limitations; its README lists them.
 
 ## Rehearsal
 

@@ -6,6 +6,9 @@
 - Amends: [0027](0027-typed-harness-registry-and-integration-helpers.md) (`ExecOptions.meta`)
 - Amended by #349: still no default retry, and a gh failure without JSON on stdout is kind `process`
   through the `exec.json` rule of [0021](0021-durable-commands-and-files.md)
+- Amended by #665: `pr.view` also reads each check run's start time, event and workflow name, and
+  each commit status's creation time, so `summarizeChecks` can drop the runs that a newer run of the
+  same check replaced. The query and schema changed, and with them the identity of `pr.view`.
 
 ## Context
 

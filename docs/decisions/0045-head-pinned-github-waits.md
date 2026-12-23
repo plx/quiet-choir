@@ -4,6 +4,12 @@
 - Issue: #160 (slice B of #21)
 - Builds on: [0020](0020-durable-waits-and-tick.md) (durable waits),
   [0044](0044-gh-backed-github-reads.md) (GitHub reads)
+- Amended by #665: the check rollup counts only the latest run of each check. A cancelled run counts
+  only when every run of the check was cancelled; of the others, the newest run for each event
+  counts, as `gh pr checks` does, and an unfinished one is newer than any finished one. That changes
+  what `waitChecks` and `waitReview` mean, so each wait kind now has its own number in
+  `WAIT_VERSION`: those two are at 2, and `waitPr`, which reads no checks, stays at 1. The text
+  below describes the original version that all three shared.
 
 ## Context
 

@@ -688,9 +688,10 @@ describe('quiet-choir/github read identity', () => {
       command: 'f089e5f7152ff90d96e442c823363e3e2ddccce9ae9b9c113dfec19075ed82ae',
       schema: '18ca13faafb7ec255bab4395f149706f85c69ec97f9473af7833193f54ab88a6',
     },
+    // Recaptured on #665 (each check's start time, event and workflow).
     'pr.view': {
-      command: '661ba1f230681bd5877b557f4f139e3cf1842a7a18d80f44a1878b0dd37cf200',
-      schema: '6d3c7ddfca3d2c56525f528d937d722878e45130b59f34d7141c697ffc861032',
+      command: '4e020b0ffd98b493c0ab5412407d68deffa2847aeae0d23963f1dec7198c602d',
+      schema: '852bfbe00ff70fd1ad4a1f5c9e2e9f398f212bb973d8c1b24c7225f44fc7e07b',
     },
     'pr.list': {
       command: 'efa8d91dfbf2b5273171758c0ad3de1f107a852459f57c26ffc696a33b4346a1',
@@ -828,7 +829,7 @@ describe('quiet-choir/github wait identity', () => {
   const sha = 'c5c2233fa0c0b9e89b688f2c40ca9364275efd87';
   const waits: Readonly<Record<string, (gh: GithubClient) => Promise<unknown>>> = {
     waitChecks: (gh) => gh.waitChecks('wait', { pr: 7, sha, timeoutMs: 3_600_000 }),
-    // Captured with #351: requiredChecks enters the input, the helper identity stays version 1.
+    // Captured with #351: requiredChecks enters the input, without a version of its own.
     'waitChecks requiredChecks': (gh) =>
       gh.waitChecks('wait', {
         pr: 7,
@@ -846,14 +847,16 @@ describe('quiet-choir/github wait identity', () => {
         timeoutMs: 3_600_000,
       }),
   };
+  // #665 (judge the latest run of each check) moved the two waits that read the check rollup.
+  const versions: Readonly<Record<string, number>> = { waitChecks: 2, waitPr: 1, waitReview: 2 };
   // Captured on this change. The input, result schema, spacing and the helper's versioned identity
-  // ({ helper: 'github.waitChecks', version: 1 } and so on) are pinned; the observer's source text
-  // is not part of it. A deliberate change bumps the helper's version and moves these values.
+  // ({ helper: 'github.waitPr', version: 1 } and so on) are pinned; the observer's source text is
+  // not part of it. A deliberate change bumps that helper's version and moves its values.
   const golden: Readonly<Record<string, string>> = {
-    waitChecks: 'f9f2cf35c8bc2cedb690af8828560cd522a15b85a3b85f1c8e82cb980f674f1e',
-    'waitChecks requiredChecks': 'cd05548b36ef977494a68f91c563baae5371048cc486357f10fd870936d49cb4',
+    waitChecks: 'ea070d58bfd3aa0af78d19c44643b12a2158a5f7bd927ad868ccc56330b07eae',
+    'waitChecks requiredChecks': '72d2e0a9e34fe1c8391765a88cc969cb4bb3f27b79408682ee02d9cf4d04015d',
     waitPr: '47a4d9226695eb1181357d0474c22bc92b3f3f63cec4a9b93a394600b0965676',
-    waitReview: '1db7a3d0436d20e00257e6d2fb5da681a2c90f265f4cd06a6c16810cd4cdc00d',
+    waitReview: 'ea091bbbd0de864ed916a59276c047d34fd588d4f818e7527dd4ff863e2449f3',
   };
 
   it.each(Object.keys(waits))(
@@ -864,7 +867,8 @@ describe('quiet-choir/github wait identity', () => {
       const step = await recordedWait(name, wait);
       expect(step?.kind).toBe('wait');
       // The case key names the wait method first, then any option it adds.
-      const helper = { helper: `github.${name.split(' ')[0] ?? name}`, version: 1 };
+      const method = name.split(' ')[0] ?? name;
+      const helper = { helper: `github.${method}`, version: versions[method] };
       expect(step?.wait?.request.poll?.observe).toBe(digest({ helper }));
       pinned(`quiet-choir/github ${name}`, step?.fingerprint, golden[name]);
     },

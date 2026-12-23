@@ -141,9 +141,10 @@ const lastCommitRollup = `
                 nodes {
                   __typename
                   ... on CheckRun {
-                    name status conclusion detailsUrl checkSuite { workflowRun { databaseId } }
+                    name status conclusion startedAt detailsUrl
+                    checkSuite { workflowRun { databaseId event workflow { name } } }
                   }
-                  ... on StatusContext { context state targetUrl }
+                  ... on StatusContext { context state targetUrl createdAt }
                 }
               }
             }
@@ -310,6 +311,8 @@ export interface RawCheckRun {
   readonly status: string;
   /** Conclusion once completed, such as `SUCCESS` or `FAILURE`. */
   readonly conclusion: string | null;
+  /** ISO 8601 start time; null for a queued run. */
+  readonly startedAt?: string | null | undefined;
   /** Details URL. */
   readonly detailsUrl: string | null;
   /** The check suite. */
@@ -318,6 +321,16 @@ export interface RawCheckRun {
     readonly workflowRun: {
       /** REST ID of the workflow run, as `gh run` uses it. */
       readonly databaseId: number;
+      /** The event that started the run, such as `pull_request` or `push`. */
+      readonly event?: string | null | undefined;
+      /** The workflow. */
+      readonly workflow?:
+        | {
+            /** Workflow name, such as `CI`. */
+            readonly name: string;
+          }
+        | null
+        | undefined;
     } | null;
   } | null;
 }
@@ -332,6 +345,8 @@ export interface RawStatusContext {
   readonly state: string;
   /** Target URL. */
   readonly targetUrl: string | null;
+  /** ISO 8601 creation time. */
+  readonly createdAt?: string | null | undefined;
 }
 
 /** One entry of a status check rollup. */
@@ -639,14 +654,26 @@ const checkContext = z.discriminatedUnion('__typename', [
     name: z.string(),
     status: z.string(),
     conclusion: z.string().nullable(),
+    startedAt: z.string().nullish(),
     detailsUrl: z.string().nullable(),
-    checkSuite: z.object({ workflowRun: z.object({ databaseId: count }).nullable() }).nullable(),
+    checkSuite: z
+      .object({
+        workflowRun: z
+          .object({
+            databaseId: count,
+            event: z.string().nullish(),
+            workflow: z.object({ name: z.string() }).nullish(),
+          })
+          .nullable(),
+      })
+      .nullable(),
   }),
   z.object({
     __typename: z.literal('StatusContext'),
     context: z.string(),
     state: z.string(),
     targetUrl: z.string().nullable(),
+    createdAt: z.string().nullish(),
   }),
 ]);
 
@@ -946,32 +973,94 @@ export interface GithubChecks {
   readonly failed: readonly string[];
   /** Names of pending checks. */
   readonly pending: readonly string[];
-  /** Every check, in GitHub's order. */
+  /** The checks that count, in GitHub's order, without the runs a newer one replaced. */
   readonly items: readonly GithubCheck[];
 }
 
+/** Whether a check run or commit status has not finished. */
+function unfinished(context: RawCheckContext): boolean {
+  return context.__typename === 'StatusContext'
+    ? context.state === 'PENDING' || context.state === 'EXPECTED'
+    : context.status !== 'COMPLETED';
+}
+
+/** The items with the same key together, each group in the given order. */
+function grouped<T>(items: readonly T[], keyOf: (item: T, index: number) => string): T[][] {
+  const groups = new Map<string, T[]>();
+  items.forEach((item, index) => {
+    const key = keyOf(item, index);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  });
+  return [...groups.values()];
+}
+
 /**
- * Classify checks. A commit status passes when `SUCCESS`, is pending when `PENDING` or
- * `EXPECTED`, and fails otherwise. A check run is pending until `COMPLETED`, then passes when
- * its conclusion is `SUCCESS`, `NEUTRAL` or `SKIPPED`, and fails otherwise.
+ * What makes two rollup entries runs of one check, as a JSON tuple because a name may hold any
+ * delimiter: a commit status's context, or an Actions check's workflow and name. A check without a
+ * workflow name is always its own: two GitHub Apps can publish the same check name.
+ */
+function checkKey(context: RawCheckContext, index: number): string {
+  if (context.__typename === 'StatusContext') return JSON.stringify(['status', context.context]);
+  const workflow = context.checkSuite?.workflowRun?.workflow?.name;
+  return JSON.stringify(
+    workflow === undefined ? ['other', index] : ['check', workflow, context.name],
+  );
+}
+
+/** The runs of one check that count, by the rules of {@link summarizeChecks}. */
+function currentRuns(runs: readonly RawCheckContext[]): RawCheckContext[] {
+  const ran = runs.filter(
+    (run) => run.__typename === 'StatusContext' || run.conclusion !== 'CANCELLED',
+  );
+  const eventOf = (run: RawCheckContext): string =>
+    run.__typename === 'StatusContext' ? '' : (run.checkSuite?.workflowRun?.event ?? '');
+  // GitHub writes every time in UTC and in one format, so the times sort as text.
+  const startOf = (run: RawCheckContext): string =>
+    (run.__typename === 'StatusContext' ? run.createdAt : run.startedAt) ?? '';
+  return grouped(ran.length ? ran : runs, eventOf).flatMap((same) => {
+    // A queued run has no start time yet, so an unfinished run is never an older one.
+    const waiting = same.filter((run) => run.__typename === 'CheckRun' && unfinished(run));
+    if (waiting.length) return waiting;
+    const newest = same.map(startOf).reduce((left, right) => (right > left ? right : left));
+    return same.filter((run) => startOf(run) === newest);
+  });
+}
+
+/** The checks that count, in the given order, by the rules of {@link summarizeChecks}. */
+function latestChecks(contexts: readonly RawCheckContext[]): RawCheckContext[] {
+  const current = new Set(grouped(contexts, checkKey).flatMap(currentRuns));
+  return contexts.filter((context) => current.has(context));
+}
+
+/**
+ * Classify the latest run of each check. A commit's rollup keeps every run: the attempts before a
+ * rerun, and a run that a concurrency group cancelled when its duplicate started. Runs of one
+ * Actions check share a workflow name and a check name. A cancelled run counts only when every run
+ * of the check was cancelled. Of the others, the newest run for each event counts, so a pull
+ * request's passing run never hides a failing push run; an unfinished run is newer than any
+ * finished one, and runs that started at the same time all count. The newest commit status of each
+ * context counts. A check without a workflow (from another GitHub App) always counts. Two jobs of
+ * one workflow with the same name cannot be told from two runs of one job: the newest counts.
+ *
+ * A commit status passes when `SUCCESS`, is pending when `PENDING` or `EXPECTED`, and fails
+ * otherwise. A check run is pending until `COMPLETED`, then passes when its conclusion is
+ * `SUCCESS`, `NEUTRAL` or `SKIPPED`, and fails otherwise.
  */
 export function summarizeChecks(contexts: readonly RawCheckContext[]): GithubChecks {
-  const items = contexts.map((context): GithubCheck => {
+  const items = latestChecks(contexts).map((context): GithubCheck => {
     if (context.__typename === 'StatusContext')
       return {
         name: context.context,
         kind: 'status',
         outcome:
-          context.state === 'SUCCESS'
-            ? 'passed'
-            : context.state === 'PENDING' || context.state === 'EXPECTED'
-              ? 'pending'
-              : 'failed',
+          context.state === 'SUCCESS' ? 'passed' : unfinished(context) ? 'pending' : 'failed',
         state: context.state,
         url: context.targetUrl,
         workflowRunId: null,
       };
-    const completed = context.status === 'COMPLETED';
+    const completed = !unfinished(context);
     return {
       name: context.name,
       kind: 'check-run',

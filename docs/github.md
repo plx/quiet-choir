@@ -75,10 +75,23 @@ output for `pr view` or `pr list` hides nested page information, so the reads ne
 `checks` follows one set of rules, exported as `summarizeChecks`: a commit status passes when
 `SUCCESS`, is pending when `PENDING` or `EXPECTED`, and fails otherwise; a check run is pending
 until `COMPLETED`, then passes when its conclusion is `SUCCESS`, `NEUTRAL` or `SKIPPED`, and fails
-otherwise. `checks.state` is `none`, `pending` (any pending), `failure` (any failed) or `success`,
-and each item keeps GitHub's state string and, for an Actions check, the workflow run ID for
-`gh run`. A deleted account is reported as `ghost`. A pull request number passed to `issue.view`
-makes gh exit 1, so the read rejects.
+otherwise. Only the latest run of each check counts, and `checks.items` holds only those runs: a
+rerun replaces the attempt before it, and a run that a concurrency group cancelled for a newer
+duplicate is ignored. The rules, for the runs that share a workflow name and a check name:
+
+- A cancelled run counts only when every run of the check was cancelled.
+- Of the others, the newest run for each event counts, so a passing `pull_request` run never hides a
+  failing `push` run.
+- An unfinished run is newer than any finished one, so a queued rerun makes the check pending.
+
+The newest commit status of each context counts. A check without a workflow, from another GitHub
+App, always counts, because two apps can use one check name. Two jobs of one workflow with the same
+name look like two runs of one job, so only the newest counts: give jobs distinct names.
+
+`checks.state` is `none`, `pending` (any pending), `failure` (any failed) or `success`, and each
+item keeps GitHub's state string and, for an Actions check, the workflow run ID for `gh run`. A
+deleted account is reported as `ghost`. A pull request number passed to `issue.view` makes gh exit
+1, so the read rejects.
 
 The response schemas (`pullRequestViewResponseSchema`, `reviewThreadsResponseSchema` and so on) and
 their `Raw*` types are exported too, for fixtures and for code that wants the raw shape.
@@ -563,12 +576,14 @@ Keep `observe` a pure decision: no I/O, clock or context operations. `context` c
 A wait's identity is its input (repository, `pr`, `sha`, `graceMs`, `staleGraceMs`, `requiredChecks`
 when given, sorted and without duplicates, `until`, `since`, and each reviewer's name, login, reads
 and `identity`), its result schema, its spacing and an internal versioned identity such as
-`{ helper: 'github.waitChecks', version: 1 }` in place of the observer's source text, so the
-helper's code formatting or loader cannot strand a waiting run. A reviewer without `identity`
-contributes the SHA-256 of its `observe` source instead. Policy stays out: `tolerate`,
-`observeTimeoutMs`, `maxOutputBytes` and the time bound's policy fields may change on resume. A
-later quiet-choir version that changes a wait's meaning bumps its version, which makes waits in
-flight refuse to resume with "wait changed"; start a new wait ID.
+`{ helper: 'github.waitChecks', version: 2 }` in place of the observer's source text, so the
+helper's code formatting or loader cannot strand a waiting run. Each kind of wait has its own
+version: `waitChecks` and `waitReview` are at 2 since they judge the latest run of each check, and
+`waitPr` is at 1. A reviewer without `identity` contributes the SHA-256 of its `observe` source
+instead. Policy stays out: `tolerate`, `observeTimeoutMs`, `maxOutputBytes` and the time bound's
+policy fields may change on resume. A later quiet-choir version that changes a wait's meaning bumps
+its version, which makes waits of that kind in flight refuse to resume with "wait changed"; start a
+new wait ID.
 
 Observers have no run clock, so the grace, the stale grace and the CodeQL settle are measured with
 the wall clock from the wait's first check, kept in its note; `RunOptions.clock` does not move them.
