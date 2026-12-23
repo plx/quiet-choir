@@ -23,6 +23,7 @@ import { refuseRecordSchemaDrift, type RunRecord } from '../runtime/store.js';
 import { disposableRunCopy } from '../runtime/accepted-replay-preflight.js';
 import { resolveStateDir } from '../runtime/paths.js';
 import type { HarnessSelection } from './harness-selection.js';
+import { summarizeRun, type RunSummary } from './inspection.js';
 
 /** One attempted live call in rehearsal order, including planner/fixture failures. @internal */
 export interface RehearsalCall {
@@ -122,6 +123,12 @@ export interface RehearsalDecision {
 /** Plain-data report; its checkpoint has already been removed from temporary storage. @internal */
 export interface RehearsalReport {
   readonly kind: 'workflow.rehearsal';
+  /**
+   * The rehearsed run as `workflow inspect --summary` describes a run, without `stateDir` and
+   * `next`, since the temporary state is gone. Null when nothing was rehearsed: no record, or a
+   * resume refused before the body ran.
+   */
+  readonly summary: RunSummary | null;
   readonly calls: readonly RehearsalCall[];
   readonly commands: readonly RehearsalCommand[];
   /** Decision attempts, in attempt order. */
@@ -501,6 +508,11 @@ export class RehearsalHarness extends FixtureHarness {
           }));
     return structuredClone({
       kind: 'workflow.rehearsal',
+      summary:
+        record === null || (outcome === 'failed' && !this.bodyStarted)
+          ? null
+          : // The rehearsal owned its temporary run and has released it.
+            summarizeRun(record, { locked: false, owner: null, processes: [], locks: [] }),
       calls: this.calls,
       commands: this.commands,
       decisions: this.decisions,

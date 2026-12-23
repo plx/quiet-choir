@@ -324,7 +324,7 @@ done or a run returns a status a person must act on.
 `npm run packages:rehearse` (after `npm run build`) validates every package in the table of
 `scripts/rehearse-packages.mjs` and rehearses each one's cases in `packages/rehearsals/<name>/`,
 kept outside the package roots because every file under a root is fingerprinted; a case can also
-require an inline child frame to complete and show in the inspect summary. Each package's
+require an inline child frame to be completed in the report's `summary`. Each package's
 `tsconfig.json` maps `quiet-choir` and its subpaths to `src/`, and the repository's
 `.prettierignore` keeps Prettier off their [prompt templates](#keep-formatters-off-templates).
 

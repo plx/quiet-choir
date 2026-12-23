@@ -1385,6 +1385,60 @@ describe('rehearsal execution and isolation', () => {
     expect(refused.report(run, 'failed').replays).toEqual([]);
   });
 
+  it('summarizes a rehearsal as inspect does, or not at all when nothing was rehearsed (#686)', async () => {
+    const options = await setup();
+    const kid = defineWorkflow({
+      name: 'kid',
+      version: '3',
+      input: z.null(),
+      output: z.string(),
+      run: (ctx) => ctx.step('inner', local('inner')),
+    });
+    const definition = defineWorkflow({
+      name: 'rehearsal',
+      version: '1',
+      input: z.null(),
+      output: z.string(),
+      children: [kid],
+      run: (ctx) => ctx.workflow('kid', kid, null),
+    });
+    const { run, report } = await observed((hooks) =>
+      runWorkflow(definition, { ...options, ...hooks }),
+    );
+    expect(report.summary).toMatchObject({
+      id: run.id,
+      status: 'completed',
+      recordedStatus: 'completed',
+      output: 'inner',
+      counts: { total: 1, completed: 1 },
+      children: [{ label: 'kid', workflow: { name: 'kid', version: '3' }, status: 'completed' }],
+      ownership: { locked: false, owner: null },
+    });
+    // The temporary state is gone, so nothing points to it.
+    expect(report.summary).not.toHaveProperty('stateDir');
+    expect(report.summary).not.toHaveProperty('next');
+    const failing = workflow((ctx) => ctx.step('broken', local('broken', 'fails')));
+    const harness = new RehearsalHarness({ kind: 'cli', config: {} });
+    const error: unknown = await runWorkflow(failing, {
+      ...options,
+      runId: 'failing',
+      harness,
+      rehearsal: harness.hooks,
+      onEvent: (event) => {
+        harness.observe(event);
+      },
+    }).catch((cause: unknown) => cause);
+    if (!(error instanceof WorkflowRunError)) throw error;
+    expect(harness.report(error.run, 'failed').summary).toMatchObject({
+      status: 'failed',
+      steps: [{ id: 'broken', status: 'failed' }],
+    });
+    const refused = new RehearsalHarness({ kind: 'cli', config: {} });
+    expect(refused.report(null).summary).toBeNull();
+    // The record of a refused resume is the source run's, which another owner may still hold.
+    expect(refused.report(run, 'failed').summary).toBeNull();
+  });
+
   it('lists each replayed effect once for a completed run with a child, whose body runs again (#656)', async () => {
     const options = await setup();
     const kid = defineWorkflow({

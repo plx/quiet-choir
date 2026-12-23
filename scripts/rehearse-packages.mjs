@@ -7,11 +7,12 @@
 // fixture rule unused, fail no command except the `{ step, error }` simulations a case lists in
 // `failures` (each of which must happen), and start the steps a case lists in `order` in that
 // order (by their first command). A case with `child: { label, workflow }` must also end with that
-// inline child frame completed, and the run summary `workflow inspect` prints must show it. A case
-// with `agents: [{ step, includes, excludes }]` must send those agent calls a prompt and launch
-// arguments that hold every `includes` text and no `excludes` text, and a case with `logs` must log
-// each of those lines. A case that differs from another one only in its input names that case in
-// `fixtures` instead of copying its fixture file. Run after `npm run build`; the CLI runs from dist.
+// inline child frame completed in the report's run summary, which has the shape of
+// `workflow inspect --json --summary`. A case with `agents: [{ step, includes, excludes }]` must
+// send those agent calls a prompt and launch arguments that hold every `includes` text and no
+// `excludes` text, and a case with `logs` must log each of those lines. A case that differs from
+// another one only in its input names that case in `fixtures` instead of copying its fixture file.
+// Run after `npm run build`; the CLI runs from dist.
 //
 //   node scripts/rehearse-packages.mjs [case | package/case ...]
 import { execFile } from 'node:child_process';
@@ -308,7 +309,7 @@ async function rehearse(pkg, name) {
       else if (index > 0 && first[index] < first[index - 1])
         fail(`${where}: step ${step} ran before ${order[index - 1]}`);
     });
-    if (child) await checkChild(where, report.run, child);
+    if (child) checkChild(where, report.summary, child);
     console.log(
       `Rehearsed ${pkg.cases}/${name}: ${report.run.output.status}, ${String(report.calls?.length ?? 0)} agent call(s), ${String(report.commands?.length ?? 0)} command(s).`,
     );
@@ -317,27 +318,13 @@ async function rehearse(pkg, name) {
   }
 }
 
-/**
- * The inline child frame `child` names must have completed in the run record, and the run summary
- * `workflow inspect` prints must show it in the workflow tree: the record goes through the CLI's
- * own summarizeRun and formatRunSummary, with the ownership of a finished, unlocked run.
- */
-async function checkChild(where, record, child) {
-  const frame = Object.values(record.children ?? {}).find((c) => c.label === child.label);
-  if (frame?.workflow?.name !== child.workflow || frame?.status !== 'completed') {
+/** The inline child frame `child` names must have completed, as the report's run summary shows it. */
+function checkChild(where, summary, child) {
+  const frame = summary?.children?.find((c) => c.label === child.label);
+  if (frame?.workflow?.name !== child.workflow || frame?.status !== 'completed')
     fail(
-      `${where}: expected a completed child frame ${child.label} of ${child.workflow}, got ${JSON.stringify(record.children ?? {})}`,
+      `${where}: expected a completed child frame ${child.label} of ${child.workflow}, got ${JSON.stringify(summary?.children ?? [])}`,
     );
-    return;
-  }
-  const { summarizeRun } = await import(
-    join(repository, 'dist', 'workflow', 'loader', 'inspection.js')
-  );
-  const { formatRunSummary } = await import(join(repository, 'dist', 'cli', 'inspection-view.js'));
-  const ownership = { locked: false, owner: null, processes: [], locks: [] };
-  const line = `${child.label}: ${child.workflow}@${frame.workflow.version} completed`;
-  if (!formatRunSummary(summarizeRun(record, ownership)).includes(line))
-    fail(`${where}: the inspect summary does not show "${line}"`);
 }
 
 const wanted = process.argv.slice(2);

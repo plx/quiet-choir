@@ -131,6 +131,9 @@ export default defineWorkflow({name:'rehearsal-cli',version:'1',input:z.object({
   const local = run([...execute('local', 'local'), '--dry-run'], null);
   assert.equal(local.status, 0, local.stderr);
   assert.deepEqual(local.value.replays, []);
+  // The summary has the shape of `inspect --json --summary` (#686).
+  assert.equal(local.value.summary.status, 'completed');
+  assert.equal(local.value.summary.counts.completed, 2);
   assert.match(local.stderr, /; 0 replayed effects/u);
   for (const [mode, id, pattern] of [
     ['date', 'late', /Date cannot/u],
@@ -148,6 +151,7 @@ export default defineWorkflow({name:'rehearsal-cli',version:'1',input:z.object({
     assert.match(failed.value.error.stack, /\n\s+at /u);
     assert.match(failed.value.run.errorStack, /\n\s+at /u);
     assert.equal(failed.value.rehearsal.calls.length, 5);
+    assert.equal(failed.value.rehearsal.summary.status, 'failed');
     assert(!existsSync(failed.value.stateDir), 'failed rehearsal did not remove temporary state');
   }
   assert(!existsSync(join(root, '.quiet-choir')));
@@ -213,6 +217,7 @@ export default defineWorkflow({name:'rehearsal-cli',version:'1',input:z.object({
   assert.equal(refusedPreview.status, 3, refusedPreview.stderr);
   assert.equal(refusedPreview.value.error.code, 'run.input_changed');
   assert.deepEqual(refusedPreview.value.rehearsal.replays, []);
+  assert.equal(refusedPreview.value.rehearsal.summary, null);
   assert.match(refusedPreview.stderr, /; 0 replayed effects/u);
   assert.equal(readFileSync(join(state, 'fixture', 'run.json'), 'utf8'), bytes);
 

@@ -501,6 +501,9 @@ still fail at their call site.
 Successful `--dry-run --json` output is `{kind:"workflow.rehearsal", ok:true, ...report, run}`. The
 report contains:
 
+- `summary`: the rehearsed run in the shape of `inspect --json --summary`, without `stateDir` and
+  `next`, since the temporary state is gone; its `children` list the child frames. It is null when a
+  resume was refused before the body ran. `run` is the raw record.
 - `calls`: attempted live calls in invocation order, with full step ID, cumulative attempt, harness,
   cwd, prompt, original schema, output source (`fixture` or `synthesized`), fixture index, process
   plan, resolved limits, and planning/fixture error when present. `worktree` is

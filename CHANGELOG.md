@@ -46,6 +46,10 @@
   adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
   `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
   on to `defineWorkflow` must take `AnyRoster` instead.
+- Put the run summary in the dry-run report (#686). `execute --dry-run --json` has a `summary` in
+  the shape of `inspect --json --summary`, also under `rehearsal` in a failure document, so a script
+  can read child frames and counts without importing from `dist/`. It is null when a resume was
+  refused before the body ran.
 - List only replayed effects under `replays` in a dry-run report (#656). A first rehearsal of a
   workflow with nothing but local effects listed all of them, although they had just run, and so did
   a refused preview of a completed run.

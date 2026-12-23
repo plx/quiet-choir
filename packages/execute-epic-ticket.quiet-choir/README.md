@@ -338,5 +338,4 @@ issues:
 | `issue.create` reconciles only by a run-scoped marker, so a fresh run refiles without a title lookup    | 0046      | #683           |
 | `nextTicket` has no preferred-ticket option (the native `--prefer`)                                     | 0048      | #684           |
 | Package mechanics (command wrappers, the check-suite runner) are imported across packages, not in `std` | 0063/0065 | #685; see #671 |
-| The dry-run rehearsal report has no `RunSummary`, so the rehearsal renders it from `dist/`              | 0065      | #686           |
 | Epic body edits (checklist tick and insert-after) need an `issue.edit` with a conditional body update   | 0046/0047 | #668           |
