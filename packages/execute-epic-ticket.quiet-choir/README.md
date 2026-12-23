@@ -278,10 +278,10 @@ as open, and an unrelated ready ticket is still picked), `conventions` (with `br
 `needs-decision` hold theirs) and `toolchain` (`ready-landed`'s fixtures with a `toolchain` input:
 the planner, the implementer and the landing child's reviewer get its shell rules and guidance and
 no npm ones). Every agent call and command is answered by the fixtures (`"commands": "fixture"`) and
-no rule may go unused. For `ready-landed` and `toolchain` the script also requires the run record's
-`land` frame of `merge-down-pr` to be completed, and the summary that `workflow inspect` prints
-(`summarizeRun` and `formatRunSummary` from `dist/`) to show `land: merge-down-pr@1 completed`. It
-runs in `npm run check` and in the Package rehearsals CI job.
+no rule may go unused. For `ready-landed` and `toolchain` the script also requires the `land` frame
+of `merge-down-pr` to be completed in the dry-run report's `summary`, which has the shape of
+`workflow inspect --json --summary`. It runs in `npm run check` and in the Package rehearsals CI
+job.
 
 ## Measurements
 
