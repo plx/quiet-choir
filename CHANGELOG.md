@@ -187,6 +187,12 @@
   identities of `pr.view`, `waitChecks` and `waitReview` changed, so a run that has a completed
   `pr.view`, or a `waitChecks` or `waitReview` in any state, open or completed, refuses to resume:
   start a new run. `waitPr` is unaffected.
+- Let an exec fixture rule find a command by its `op` label (#675; amends ADR 0016 and ADR 0044).
+  `{ "step": "review", "op": "pr.head", "json": … }` answers that read of a GitHub wait, where a
+  rule had to repeat the whole GraphQL query. Every read of `quiet-choir/github` and of its waits
+  has an op; `docs/github.md` lists those of the waits. `context.exec` and a command poll's
+  `commandOptions` now accept `meta`, which only labels the command, and a custom process runner
+  sees it as `ProcessRunRequest.meta`. Identity does not change, so waiting runs resume.
 - Warn about unused fixture rules after a real run (#508; amends ADR 0016). A run under
   `--harness fixture` or `--harness NAME=fixture:FILE` that completes now names the agent rules,
   exec rules and decision entries that matched nothing, in the result's `warnings` and on stderr.

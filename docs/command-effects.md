@@ -94,8 +94,9 @@ commands through `context.exec`.
 `meta` attaches JSON labels to the step record, like `StepDefinition.meta`. It is neither identity
 nor policy, so relabelling never refuses a resume. `inspect` shows a step with a string
 `integration` label as `integration.op`; integration helpers such as
-[`quiet-choir/github`](github.md) record `{ integration, op }`. A non-JSON value is rejected before
-the command runs.
+[`quiet-choir/github`](github.md) record `{ integration, op }`. An
+[exec fixture rule](rehearsal.md#command-fixtures) can match a command by its `op`. A non-JSON value
+is rejected before the command runs.
 
 The default environment inherits the parent plus `env`. `inheritEnv: false` supplies only the
 variables that `passEnv` names, that overlay and engine metadata (the selected executable or shell
@@ -148,10 +149,10 @@ completed replay does not read the environment. A custom `ProcessRunner` receive
 A `ctx.step` callback or `ctx.poll` observer cannot call durable `ctx.exec`. It runs commands
 through its own context instead: `context.exec(argv, options)` and
 `context.exec.json(argv, { schema })` take the same command and options as `ctx.exec`, without an
-ID, `worktree`, `retry` or `meta`. They go through the same runner as `ctx.exec`
-(`RunOptions.execRunner`, or `processRunner`), with the same five-minute and 1 MiB defaults,
-environment overlay, opt-in `scrubEnv`, `passEnv`, reserved `QUIET_CHOIR_` prefix, exit-code and
-JSON rules.
+ID, `worktree` or `retry`; `meta` is not recorded and only labels the command for exec fixture
+rules. They go through the same runner as `ctx.exec` (`RunOptions.execRunner`, or `processRunner`),
+with the same five-minute and 1 MiB defaults, environment overlay, opt-in `scrubEnv`, `passEnv`,
+reserved `QUIET_CHOIR_` prefix, exit-code and JSON rules.
 
 These commands are **not durable effects**. They are never replayed or reused, and they run again
 whenever the parent reruns: on a retry, on a resume of an unfinished step, and on every poll check.

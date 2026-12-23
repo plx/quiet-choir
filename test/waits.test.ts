@@ -3338,13 +3338,13 @@ describe('command polls', () => {
         },
       },
     });
-    // Policy stays out of identity.
+    // Policy and labels stay out of identity.
     expect(
       await request({
         live: true,
         observeTimeoutMs: 5_000,
         onError: { tolerate: 2 },
-        commandOptions: { maxOutputBytes: 64 },
+        commandOptions: { maxOutputBytes: 64, meta: { integration: 'github', op: 'pr.checks' } },
       }),
     ).toEqual(original);
     // Semantic command inputs enter it.

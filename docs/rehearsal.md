@@ -244,31 +244,41 @@ takes:
 Exec rules are first match, separate from agent `calls` and numbered in their own index space. A
 rule matches a command when every filter it has holds: `step` (the same glob as agent rules),
 `argvPrefix` (leading argv elements, compared exactly; a rule with a prefix never matches a
-`{ shell }` command), `envSha256` and `inputSha256` (the digests the step's exec summary records),
-`attempt` (cumulative, so a retry can see a different answer), `occurrence`, and `call`. A rule's
-occurrence is the one-based position of the step among the distinct step IDs that met its step, argv
-and digest filters so far; every rule counts every command, so it does not depend on earlier rules,
-and retries keep their occurrence. Above, `gate-1` gets `failure` and `gate-2` `success`.
-Occurrences count only commands that reach the process runner in this process: steps replayed from a
-checkpoint never do, and concurrent commands count in launch order, so prefer full step IDs for a
-run you will resume. A command from a callback's or observer's `context.exec` matches by its parent
-step or wait ID. All of one parent's commands share its occurrence, so tell them apart with `call`.
+`{ shell }` command), `op` (the command's label), `envSha256` and `inputSha256` (the digests the
+step's exec summary records), `attempt` (cumulative, so a retry can see a different answer),
+`occurrence`, and `call`. A rule's occurrence is the one-based position of the step among the
+distinct step IDs that met its step, argv, op and digest filters so far; every rule counts every
+command, so it does not depend on earlier rules, and retries keep their occurrence. Above, `gate-1`
+gets `failure` and `gate-2` `success`. Occurrences count only commands that reach the process runner
+in this process: steps replayed from a checkpoint never do, and concurrent commands count in launch
+order, so prefer full step IDs for a run you will resume. A command from a callback's or observer's
+`context.exec` matches by its parent step or wait ID. All of one parent's commands share its
+occurrence, so tell them apart with `call`.
+
+`op` matches the command's `op` label exactly: the `op` in the `meta` option of `ctx.exec`, of
+`context.exec` or of a command poll's `commandOptions`. A command without the label never matches.
+The reads of [`quiet-choir/github`](github.md) carry one, and so do the reads of its waits, so a
+rule can name a read instead of spelling its GraphQL query, which a later version may change:
+`{ "step": "review", "op": "codeScanning.alerts", "json": [] }`.
+[Rehearsing GitHub waits](github.md#rehearsal) lists the op of each read. `workflow fixtures` writes
+`argvPrefix`, never `op`.
 
 `call` (a positive integer) selects the nth command of one parent. For a command issued through
-`context.exec` it is the one-based position among the commands that met the rule's step, argv and
-digest filters for the same parent ID and attempt, in this process. Like occurrence it is counted
-per rule, so it does not depend on earlier rules, and with `argvPrefix` it counts only the matching
-commands (the second `gh pr checks`, even with other commands in between). It is per attempt: a
-retry reruns the callback, so its first command is call 1 again; combine `call` with `attempt` to
-give a retry its own answers. A poll observation always runs as attempt 1, so a wait's count keeps
-growing across its checks, and each check of a command poll is one call. A `ctx.exec` effect runs
-exactly one command per attempt, so its call is always 1: `call: 1` matches it, `call: 2` never does
-(and is reported stale). `occurrence` still chooses the parent and combines with `call`. Like
-occurrences, calls count only in this process: concurrent commands count in the order they reach the
-process runner, a `live: true` command kept real under `--dry-run` is not counted, and a poll that
-suspends and is checked again in a new process (`tick`, `resume`) starts again at call 1. A dry run
-checks a poll several times in one process (see [repeated poll checks](#repeated-poll-checks)), so
-such rules answer its successive checks under plain `--dry-run`:
+`context.exec` it is the one-based position among the commands that met the rule's step, argv, op
+and digest filters for the same parent ID and attempt, in this process. Like occurrence it is
+counted per rule, so it does not depend on earlier rules, and with `argvPrefix` or `op` it counts
+only the matching commands (the second `gh pr checks`, even with other commands in between). It is
+per attempt: a retry reruns the callback, so its first command is call 1 again; combine `call` with
+`attempt` to give a retry its own answers. A poll observation always runs as attempt 1, so a wait's
+count keeps growing across its checks, and each check of a command poll is one call. A `ctx.exec`
+effect runs exactly one command per attempt, so its call is always 1: `call: 1` matches it,
+`call: 2` never does (and is reported stale). `occurrence` still chooses the parent and combines
+with `call`. Like occurrences, calls count only in this process: concurrent commands count in the
+order they reach the process runner, a `live: true` command kept real under `--dry-run` is not
+counted, and a poll that suspends and is checked again in a new process (`tick`, `resume`) starts
+again at call 1. A dry run checks a poll several times in one process (see
+[repeated poll checks](#repeated-poll-checks)), so such rules answer its successive checks under
+plain `--dry-run`:
 
 ```json
 {
@@ -320,18 +330,19 @@ it. The command rejects, immediately and without waiting, with an `ExecError` of
 }
 ```
 
-An error rule is matched like any other (`step`, `argvPrefix`, digests, `attempt`, `occurrence`,
-`call`, first match wins, and it counts toward occurrences and calls), so `retry`, `retry.on`
-(`transient` covers `timeout`), `onError: 'return'` and `try/catch` behave as they do with the real
-runner: above, a `gate-*` step with `retry: { on: ['transient'] }` fails its first attempt with a
-timeout and succeeds on the second. Differences from an agent error rule are deliberate. The default
-`kind` is `process`, not `unknown`, because the real runner reports every failure it cannot classify
-as `process` and never produces `unknown`. The message carries no `Step <id>: ` prefix, because real
-command failure messages have none. Without `diagnostics` the `ExecError` has a null `code` and
-`signal`, no output and `truncated: false`, and it does not say whether the command started. A
-workflow that reads any of these needs `diagnostics`, whose optional fields are `code`, `signal`,
-`stdout`, `stderr`, `truncated`, `started` and, for `ctx.exec.json`, `parsed`. The error keeps the
-start and end of `stdout` and `stderr` as it does for real output, and its duration is always 0:
+An error rule is matched like any other (`step`, `argvPrefix`, `op`, digests, `attempt`,
+`occurrence`, `call`, first match wins, and it counts toward occurrences and calls), so `retry`,
+`retry.on` (`transient` covers `timeout`), `onError: 'return'` and `try/catch` behave as they do
+with the real runner: above, a `gate-*` step with `retry: { on: ['transient'] }` fails its first
+attempt with a timeout and succeeds on the second. Differences from an agent error rule are
+deliberate. The default `kind` is `process`, not `unknown`, because the real runner reports every
+failure it cannot classify as `process` and never produces `unknown`. The message carries no
+`Step <id>: ` prefix, because real command failure messages have none. Without `diagnostics` the
+`ExecError` has a null `code` and `signal`, no output and `truncated: false`, and it does not say
+whether the command started. A workflow that reads any of these needs `diagnostics`, whose optional
+fields are `code`, `signal`, `stdout`, `stderr`, `truncated`, `started` and, for `ctx.exec.json`,
+`parsed`. The error keeps the start and end of `stdout` and `stderr` as it does for real output, and
+its duration is always 0:
 
 ```json
 {
@@ -346,9 +357,9 @@ A `kind` of `cancelled` fails the step as cancelled, which is never retried or s
 
 A command no rule matches is synthesized under `--dry-run` and runs for real under
 `--harness fixture`. With `"commands": "fixture"` it instead fails at its step as a configuration
-error, naming the step, the JSON argv and the attempt; it is never retried or settled. Unlike
-`unmatched`, which `--dry-run` overrides, `commands: "fixture"` is honored under `--dry-run`,
-because its purpose is to forbid synthesis.
+error, naming the step, the JSON argv, the `op` when there is one and the attempt; it is never
+retried or settled. Unlike `unmatched`, which `--dry-run` overrides, `commands: "fixture"` is
+honored under `--dry-run`, because its purpose is to forbid synthesis.
 
 Under `--harness fixture` without `--dry-run`, matched commands are answered without spawning
 through `RunOptions.execRunner`; worktree Git operations always use the real process runner, so

@@ -55,7 +55,9 @@ import {
   prStateRead,
   summarizeChecks,
 } from '../src/integrations/github-model.js';
+import { parseHarnessFixtures } from '../src/harnesses/fixture.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
+import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
 import { ThresholdLogger } from '../src/application/execution.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
@@ -267,6 +269,8 @@ function inProcess(scenario: Scenario): { runner: ProcessRunner; log: string[] }
     run: (request) => {
       const read = readOf(request.command as readonly string[]);
       log.push(read);
+      // Every read of every wait carries its op, which exec fixture rules match (#675).
+      expect(request.meta).toEqual({ integration: 'github', op: read });
       const replies = scenario[read];
       if (!replies?.length)
         return Promise.reject(
@@ -2011,6 +2015,62 @@ describe('waitReview', () => {
       runner,
     );
     expect(seen).toEqual([['SUCCESS', 2]]);
+  });
+
+  it('rehearses the reads of every wait from rules that name only their op (#675)', async () => {
+    const reviewer: ReviewerBot = {
+      name: 'bot',
+      login: 'bot[bot]',
+      reads: ['comments', 'reviews', 'reactions', 'alerts'],
+      identity: 1,
+      observe: () => ({ status: 'clean' }),
+    };
+    const harness = new RehearsalHarness({
+      kind: 'fixture',
+      config: {},
+      fixtures: parseHarnessFixtures({
+        version: 1,
+        calls: [],
+        exec: [
+          { step: '*', op: 'pr.head', json: prHead() },
+          { step: 'review', op: 'issue.comments', json: [] },
+          { step: 'review', op: 'pr.reviews', json: [] },
+          { step: 'review', op: 'issue.reactions', json: [] },
+          // The first check asks for the reviewer, the second one for the final result.
+          { step: 'review', op: 'codeScanning.alerts', call: 1, json: [] },
+          { step: 'review', op: 'codeScanning.alerts', call: 2, json: openAlerts(12) },
+          { step: 'review', op: 'pr.reviewThreads', json: threads() },
+          { step: '*', op: 'repo.info', stdout: fixture('repo-info.json') },
+          { step: 'merged', op: 'pr.state', json: prState('MERGED', SHA, OTHER) },
+        ],
+        commands: 'fixture',
+      }),
+    });
+    const common = { pr: 338, sha: SHA, timeoutMs: 60_000 } as const;
+    const result = await runWorkflow(
+      definition(async (ctx) => {
+        const gh = github(ctx, { repo: REPO });
+        return {
+          viewer: (await gh.repo.info('info')).viewer,
+          checks: (await gh.waitChecks('checks', common)).status,
+          review: await gh.waitReview('review', { ...common, since: 0, reviewers: [reviewer] }),
+          merged: (await gh.waitPr('merged', { ...common, until: 'merged' })).status,
+        };
+      }),
+      {
+        ...setup(),
+        harness,
+        rehearsal: harness.hooks,
+        processRunner: harness.processRunner,
+      },
+    );
+    expect(result.output).toMatchObject({
+      viewer: 'viewer-login',
+      checks: 'success',
+      review: { status: 'clean', openAlerts: [12] },
+      merged: 'merged',
+    });
+    expect(harness.report(result).staleExecFixtures).toEqual([]);
   });
 
   it('reports untriaged threads by viewer and open alerts once every reviewer is final', async () => {

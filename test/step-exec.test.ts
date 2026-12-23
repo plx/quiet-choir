@@ -116,8 +116,7 @@ describe('types', () => {
           void context.exec(['gh'], { worktree: handle });
           // @ts-expect-error inner commands are never retried by the runtime.
           void context.exec(['gh'], { retry: { maxAttempts: 2 } });
-          // @ts-expect-error inner commands write no step record to label.
-          void context.exec.json(['gh'], { schema, meta: { integration: 'github' } });
+          void context.exec.json(['gh'], { schema, meta: { op: 'pr.view' } });
           return null;
         },
       });
@@ -136,8 +135,7 @@ describe('types', () => {
         >();
         // @ts-expect-error inner commands cannot select a worktree.
         void context.exec(['gh'], { worktree: handle });
-        // @ts-expect-error inner commands write no step record to label.
-        void context.exec(['gh'], { meta: { integration: 'github' } });
+        void context.exec(['gh'], { meta: { op: 'pr.view' } });
         // A poll context is still usable where a step context is expected.
         expectTypeOf(context).toExtend<StepContext>();
         return { done: true, value: await context.exec.json(['gh'], { schema }) };
@@ -387,13 +385,13 @@ describe('command poll types', () => {
 });
 
 describe('step callbacks', () => {
-  it('rejects live, worktree, retry and meta at runtime before reaching the runner', async () => {
+  it('rejects live, worktree, retry and a non-JSON label at runtime before reaching the runner', async () => {
     const { seen, runner } = recorder();
     for (const [index, options] of [
       { live: true },
       { worktree: true },
       { retry: { maxAttempts: 2 } },
-      { meta: { integration: 'github' } },
+      { meta: { op: () => undefined } },
     ].entries()) {
       const failure = await runWorkflow(
         definition((ctx) =>
@@ -410,6 +408,31 @@ describe('step callbacks', () => {
       expect(String(failure)).toContain(Object.keys(options)[0]);
     }
     expect(seen).toEqual([]);
+  });
+
+  it('passes meta to the runner as a label and records it nowhere (#675)', async () => {
+    const { seen, runner } = recorder();
+    const parent = (ctx: WorkflowContext, meta: Record<string, JsonValue> | undefined) =>
+      ctx.step('parent', {
+        input: null,
+        schema: z.unknown(),
+        run: (context) => context.exec.json(['gh'], { schema: z.unknown(), ...(meta && { meta }) }),
+      });
+    const labelled = await runWorkflow(
+      definition((ctx) => parent(ctx, { integration: 'github', op: 'pr.head' })),
+      { ...setup('labelled'), processRunner: runner },
+    );
+    const plain = await runWorkflow(
+      definition((ctx) => parent(ctx, undefined)),
+      { ...setup('plain'), processRunner: runner },
+    );
+    expect(seen.map(({ request }) => request.meta)).toEqual([
+      { integration: 'github', op: 'pr.head' },
+      undefined,
+    ]);
+    expect(seen[1]?.request).not.toHaveProperty('meta');
+    expect(labelled.steps['parent']).not.toHaveProperty('meta');
+    expect(labelled.steps['parent']?.innerCommands).toEqual(plain.steps['parent']?.innerCommands);
   });
 
   it('runs under the parent step and attempt with exec defaults, overrides and env overlay', async () => {
@@ -763,23 +786,31 @@ describe('poll observers', () => {
     expect(Object.keys(run.steps)).toEqual(['pr-merged']);
   });
 
-  it('rejects meta at runtime before reaching the runner', async () => {
+  it('passes the meta of an observer and of a command poll to the runner (#675)', async () => {
     const { seen, runner } = recorder();
-    const failure = await runWorkflow(
-      definition((ctx) =>
-        poll(ctx, 'observed', z.unknown(), async (context) => ({
+    await runWorkflow(
+      definition(async (ctx) => {
+        await poll(ctx, 'observed', z.unknown(), async (context) => ({
           done: true,
-          // A JavaScript author can pass anything; the strict schema refuses it.
-          value: await context.exec(['gh'], {
-            meta: { integration: 'github' },
-          } as unknown as Record<string, never>),
-        })),
-      ),
+          value: await context.exec.json(['gh'], { schema: z.unknown(), meta: { op: 'pr.head' } }),
+        }));
+        return ctx.poll('command', {
+          input: null,
+          schema: z.null(),
+          every: 1,
+          timeoutMs: 60_000,
+          command: ['gh'],
+          commandOptions: { meta: { op: 'pr.state' } },
+          output: z.unknown(),
+          done: () => ({ done: true, value: null }),
+        });
+      }),
       { ...setup(), processRunner: runner, waitMode: 'block' },
-    ).catch((error: unknown) => error);
-    expect(String(failure)).toMatch(/Wait observed: invalid context\.exec options/u);
-    expect(String(failure)).toContain('meta');
-    expect(seen).toEqual([]);
+    );
+    expect(seen.map(({ request }) => request.meta)).toEqual([
+      { op: 'pr.head' },
+      { op: 'pr.state' },
+    ]);
   });
 
   it('stops an inner command when observeTimeoutMs aborts the observation', async () => {

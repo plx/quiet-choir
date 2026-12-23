@@ -9,7 +9,7 @@ export function staleExecWarning(rules: readonly string[]): string[] {
   return rules.length === 0
     ? []
     : [
-        `Exec fixture rules ${rules.join(', ')} matched no command; check their step, argvPrefix, digests, occurrence and call. Rules for steps replayed from a checkpoint are always stale.`,
+        `Exec fixture rules ${rules.join(', ')} matched no command; check their step, argvPrefix, op, digests, occurrence and call. Rules for steps replayed from a checkpoint are always stale.`,
       ];
 }
 

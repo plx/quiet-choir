@@ -549,3 +549,20 @@ they use, a dry run reads the same counts, and a real run returns them as warnin
   unused, and the warning says so.
 - There is one warning per kind of rule, naming at most ten rules, because a compact result shows a
   limited number of warnings.
+
+## Amendment: an op filter for exec rules (#675)
+
+One check of a GitHub wait runs several reads at once, so `call` cannot tell them apart and a rule
+had to repeat each read's whole GraphQL query. The bundled packages' fixtures held 78 such queries,
+and a changed query broke every rule that spelled it. Exec rules gain an optional `op`. Choices:
+
+- It matches the `op` in the command's `meta`, which the GitHub reads already recorded, exactly and
+  without a glob. `ProcessRunRequest` carries `meta`, and `context.exec` and a command poll's
+  `commandOptions` accept it. It stays out of identity, so a wait that gains a label resumes.
+- It is a filter like `argvPrefix`, so `occurrence` and `call` count only the commands that meet it.
+- Exported fixture builders were the alternative. They would make each query part of the public API
+  and would not help a fixture file, which is plain JSON.
+- `innerCommands` does not record the label, and export still writes the full argv. A record needs
+  no new field, and an exported rule still notices a changed command.
+- The commands of a GitHub write have no `op`. One step runs them in order, so `argvPrefix` and
+  `call` are enough.

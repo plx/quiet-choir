@@ -2746,7 +2746,8 @@ export async function runWorkflow<
             : jsonValue(helperIdentity, `Step "${id}" exec identity`);
         const prepared = await prepareExec(command, publicSettings, cwd, schema !== null);
         // The error mode is neither policy nor part of the summary; it enters identity only as 'return'.
-        // Labels are neither: they are recorded on the step for inspection only.
+        // Labels are neither: they are recorded on the step for inspection, and the process request
+        // carries them for exec fixture rules.
         const { onError: checkedOnError, meta, ...policySettings } = prepared.settings;
         const onError = checkedOnError as TMode | undefined;
         const execution = resolvePolicy(

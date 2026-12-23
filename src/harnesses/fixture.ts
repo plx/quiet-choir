@@ -73,6 +73,13 @@ export interface FixtureExecCall {
   readonly step: string;
   /** Leading argv elements, compared exactly; a rule with a prefix never matches a shell command. */
   readonly argvPrefix?: readonly [string, ...string[]];
+  /**
+   * The command's `op` label, compared exactly: `meta.op` in the options of `ctx.exec`, of
+   * `context.exec` or of a command poll's command. `quiet-choir/github` labels its reads and the
+   * reads of its waits, so `op: 'pr.head'` finds that read without spelling its GraphQL query. A
+   * command without the label never matches.
+   */
+  readonly op?: string;
   /** SHA-256 of the explicit environment overlay, as recorded in the step's exec summary. */
   readonly envSha256?: string;
   /** SHA-256 of stdin, as recorded in the step's exec summary. */
@@ -80,8 +87,8 @@ export interface FixtureExecCall {
   /** Restrict this rule to a cumulative one-based attempt. */
   readonly attempt?: number;
   /**
-   * Restrict this rule to the nth distinct step ID (one-based) that meets its step, argv and digest
-   * filters in this process. Retries of one step keep their occurrence. A step ID is the parent's
+   * Restrict this rule to the nth distinct step ID (one-based) that meets its step, argv, op and
+   * digest filters in this process. Retries of one step keep their occurrence. A step ID is the parent's
    * for a command a callback or observer issues through `context.exec`, so all of one parent's
    * commands share an occurrence: use {@link FixtureExecCall.call} to choose among them.
    */
@@ -89,9 +96,9 @@ export interface FixtureExecCall {
   /**
    * Restrict this rule to the nth command (one-based) of one parent. For a command a callback or
    * observer issues through `context.exec`, it is the command's position among those that meet
-   * this rule's step, argv and digest filters for the same parent ID and attempt, in this process.
-   * The count is per rule, so it never depends on the rules before it, and `argvPrefix` makes it
-   * count only the matching commands. A retry reruns the callback, so its first command is call 1
+   * this rule's step, argv, op and digest filters for the same parent ID and attempt, in this
+   * process. The count is per rule, so it never depends on the rules before it, and `argvPrefix` or
+   * `op` makes it count only the matching commands. A retry reruns the callback, so its first command is call 1
    * again; poll observations always run as attempt 1, so a wait's count keeps growing across its
    * checks in one process. A `ctx.exec` effect runs exactly one command per attempt, so its call is
    * always 1: `call: 1` matches it and `call: 2` never does. Steps replayed from a checkpoint are
@@ -280,6 +287,7 @@ const execRule = z
   .object({
     step: stepGlob,
     argvPrefix: z.tuple([z.string()], z.string()).optional(),
+    op: z.string().min(1).optional(),
     envSha256: sha256.optional(),
     inputSha256: sha256.optional(),
     attempt: z.number().int().positive().optional(),

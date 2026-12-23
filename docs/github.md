@@ -185,9 +185,9 @@ To rehearse a specific path, answer a read with an exec fixture rule whose `json
 response: one object for `repo.info`, `pr.view`, `issue.view` and `epic.snapshot`, an array of pages
 for the paginated GraphQL reads, one array for `issue.timeline`, one alert array (or a GitHub error
 body) for code scanning, and the issue (or a 404 body with `code: 1`) for `issue.kind`. Match by
-step ID, or by `argvPrefix` such as `["gh", "api", "graphql"]`. `workflow fixtures export` writes
-such rules from a completed run, since the checkpoint holds the validated raw response. See
-[command fixtures](rehearsal.md#command-fixtures).
+step ID, by the read's `op` (such as `"op": "pr.view"`), or by `argvPrefix`.
+`workflow fixtures export` writes such rules from a completed run, since the checkpoint holds the
+validated raw response. See [command fixtures](rehearsal.md#command-fixtures).
 
 ## Epics
 
@@ -622,12 +622,21 @@ Under `--dry-run` the reads are synthesized, and a synthesized head never equals
 rehearsed `waitChecks`, `waitReview` or `waitPr` with `until: 'merged'` reports `head-moved` (and
 `until: 'closed'` suspends at its first check); quiet-choir does not special-case rehearsals. To
 rehearse another path, answer the wait's reads with
-[exec fixture rules](rehearsal.md#command-fixtures) matching the wait's ID and each read's argv (for
-example the GraphQL `query=` argument or the REST path), with raw `gh` responses: the `pr.head`
-response (`{ data: { repository: { pullRequest } } }` with `number`, `state`, `headRefOid` set to
-`sha` and `commits`), a JSON array for the REST comments, reviews and reactions, and
-`{ data: { repository: { pullRequest } } }` with `state`, `headRefOid` and `mergeCommit` for
-`waitPr`.
+[exec fixture rules](rehearsal.md#command-fixtures) that match the wait's ID and each read's `op`,
+with the raw `gh` response as `json`:
+
+| `op`                                              | Read by                                                           | Response                                                                                                    |
+| ------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `pr.head`                                         | every check of `waitChecks` and `waitReview`                      | `{ data: { repository: { pullRequest } } }` with `number`, `state`, `headRefOid` set to `sha` and `commits` |
+| `repo.compare`                                    | both, for another head within `staleGraceMs`                      | `{ status }`                                                                                                |
+| `issue.comments`, `pr.reviews`, `issue.reactions` | `waitReview`, when a reviewer reads them                          | a JSON array                                                                                                |
+| `codeScanning.alerts`                             | `waitReview`, when a reviewer reads alerts, and in its last check | an alert array, or a GitHub error body with `code: 1`                                                       |
+| `pr.reviewThreads`, `repo.info`                   | the last check of `waitReview`                                    | an array of pages; one object                                                                               |
+| `pr.state`                                        | every check of `waitPr`                                           | `{ data: { repository: { pullRequest } } }` with `state`, `headRefOid` and `mergeCommit`                    |
+
+For example, `{ "step": "review", "op": "codeScanning.alerts", "json": [] }`. `waitReview` makes its
+last check after every reviewer is final. When a rule must answer the checks differently, add
+`call`, which then counts only the reads of that `op`.
 
 A rehearsed wait gets [five checks](rehearsal.md#repeated-poll-checks), back to back, and its
 windows pass on their virtual time. With the default spacing, `codeqlReviewer` settles on the third
@@ -979,7 +988,8 @@ request list holds one closed pull request without the marker, so a rehearsed `p
 `POST`; a synthesized pull request is open, so a rehearsed `pr.close` lists its `PATCH`; a
 synthesized head is never a real SHA, so a rehearsed `pr.edit` or `pr.merge` lists only its read and
 returns `head-moved`; and a synthesized workflow run is not a completed failure, so a rehearsed
-`checks.rerunFailed` lists only its list read and reruns nothing. Answer the reads with
+`checks.rerunFailed` lists only its list read and reruns nothing. A write's commands carry no `op`,
+so tell them apart by `argvPrefix` and `call`. Answer the reads with
 [exec fixture rules](rehearsal.md#command-fixtures) to rehearse another path, such as the merge
 `PUT`. Under `--harness fixture` a command that no rule matches runs for real, writes included,
 unless the fixture file sets `"commands": "fixture"`.

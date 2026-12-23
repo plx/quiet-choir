@@ -92,7 +92,8 @@ export interface ExecOptions {
   /**
    * JSON labels recorded on the step, like `StepDefinition.meta`: `inspect` shows a step with a
    * string `integration` label as `integration.op`. Never part of identity or policy, so changing
-   * a label never refuses a resume. Integration helpers use `{ integration, op }`.
+   * a label never refuses a resume. Integration helpers use `{ integration, op }`. An exec fixture
+   * rule can match a command by its `op`.
    */
   readonly meta?: Readonly<Record<string, JsonValue>>;
 }
@@ -190,12 +191,13 @@ export interface ExecFunction {
 
 /**
  * Options for a command a local step callback issues through `context.exec`: the options of
- * {@link ExecOptions} without `worktree`, `retry` and `meta`. The command is not a durable effect:
+ * {@link ExecOptions} without `worktree` and `retry`. The command is not a durable effect:
  * it is never replayed or reused, so `onError: 'return'` resolves to a failure value that a rerun
  * of the parent produces again. The runtime does keep the command and its raw result on the
- * parent's step record for fixture export; see {@link StepExecFunction}.
+ * parent's step record for fixture export; see {@link StepExecFunction}. `meta` is not recorded: it
+ * only labels the command for exec fixture rules, which can match its `op`.
  */
-export type StepExecOptions = Omit<ExecOptions, 'worktree' | 'retry' | 'meta'>;
+export type StepExecOptions = Omit<ExecOptions, 'worktree' | 'retry'>;
 
 /** Options for a command a poll observer issues through `context.exec`. */
 export interface PollExecOptions extends StepExecOptions {
@@ -290,6 +292,11 @@ export interface ProcessRunRequest {
    * `ctx.exec` effect.
    */
   readonly nested?: boolean;
+  /**
+   * The command's {@link ExecOptions.meta} labels, omitted without any. They say what the command is
+   * for, so that exec fixture rules can match its `op`; a runner needs none of them to run it.
+   */
+  readonly meta?: Readonly<Record<string, JsonValue>>;
 }
 
 /** Replaceable process integration, independent of agent admission and permissions. */

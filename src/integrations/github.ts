@@ -1177,6 +1177,7 @@ async function observeRead<R, T>(
   try {
     raw = await context.exec.json(spec.argv, {
       schema: helperRefinements(spec.schema),
+      meta: { integration: 'github', op: spec.op },
       ...(spec.okExitCodes === undefined ? {} : { okExitCodes: spec.okExitCodes }),
       ...(maxOutputBytes === undefined ? {} : { maxOutputBytes }),
     });
@@ -1332,6 +1333,7 @@ function githubWaits(
         ...policy,
         [pollIdentityKey]: { helper: 'github.waitPr', version: WAIT_VERSION.waitPr },
         command: spec.argv,
+        commandOptions: { meta: { integration: 'github', op: spec.op } },
         output: spec.schema,
         done: (raw) => {
           const decision = decidePr(spec.map(raw), { sha, until });

@@ -300,6 +300,40 @@ describe('exec fixture rules', () => {
     expect(entries.match(command, at('p-a', 2))?.index).toBe(1);
   });
 
+  it('matches a command by its op label, beside the other filters (#675)', () => {
+    const labelled = (op: JsonValue, command: Command = ['gh', 'api']): ProcessRunRequest => ({
+      ...nestedRequest(command),
+      meta: { integration: 'github', op },
+    });
+    const entries = rules([
+      { step: 'review', op: 'pr.head', call: 2, stdout: 'second head' },
+      { step: 'review', op: 'pr.head', stdout: 'head' },
+      { step: 'review', op: 'repo.info', argvPrefix: ['other'], stdout: 'never' },
+    ]);
+    expect(entries.match(labelled('pr.head'), at('review'))?.index).toBe(1);
+    // Neither another op, nor a label that is not text, nor a command without one counts as a call.
+    expect(entries.match(labelled('repo.info'), at('review'))).toBeUndefined();
+    expect(entries.match(labelled(['pr.head']), at('review'))).toBeUndefined();
+    expect(entries.match(nestedRequest(['gh', 'api']), at('review'))).toBeUndefined();
+    expect(entries.match(labelled('pr.head'), at('review'))?.index).toBe(0);
+    expect(entries.match(labelled('pr.head'), at('other'))).toBeUndefined();
+    expect(entries.stale()).toEqual([2]);
+    // A top-level command matches by the meta of its options.
+    expect(
+      rules([{ step: 'x', op: 'pr.view', stdout: '' }]).match(
+        { ...request(['gh']), meta: { op: 'pr.view' } },
+        at('x'),
+      )?.index,
+    ).toBe(0);
+    // The label tells the author which op to write.
+    expect(entries.unmatched(labelled('repo.info'), at('review')).message).toBe(
+      'No exec fixture matches step review: ["gh","api"] (op repo.info, attempt 1).',
+    );
+    const parse = (op: unknown) =>
+      parseHarnessFixtures({ version: 1, calls: [], exec: [{ step: 'x', op, stdout: '' }] });
+    for (const op of ['', 1, null]) expect(() => parse(op)).toThrow();
+  });
+
   it('gives a ctx.exec effect call 1 always, so call 2 never matches it and is stale', () => {
     const entries = rules([
       { step: 'x', call: 2, stdout: 'second' },
@@ -523,7 +557,7 @@ describe('dry-run command fixtures', () => {
       expect.stringContaining('Exec fixture rules 1 matched no command'),
     );
     expect(report.warnings).toContainEqual(
-      expect.stringContaining('check their step, argvPrefix, digests, occurrence and call.'),
+      expect.stringContaining('check their step, argvPrefix, op, digests, occurrence and call.'),
     );
   });
 
@@ -2738,7 +2772,7 @@ export default defineWorkflow({
     );
     expect(run).toMatchObject({ status: 'completed', output: '123' });
     expect(run.warnings).toEqual([
-      'Exec fixture rules 1 matched no command; check their step, argvPrefix, digests, occurrence and call. Rules for steps replayed from a checkpoint are always stale.',
+      'Exec fixture rules 1 matched no command; check their step, argvPrefix, op, digests, occurrence and call. Rules for steps replayed from a checkpoint are always stale.',
       'Decision fixture entries typo/route answered no decision; check their step IDs, which must be exact and fully qualified. Entries for steps replayed from a checkpoint are always stale.',
       'Agent fixture rules codex:1 (step tow), 0 (step one, harness codex, attempt 2) matched no call; check their step, harness and attempt. Rules for steps replayed from a checkpoint are always stale.',
     ]);
