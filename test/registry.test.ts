@@ -18,6 +18,7 @@ import { compactWorkflowMetadata } from '../src/cli/workflow-metadata-view.js';
 import { analyzePackagePath } from '../src/workflow/package/plan.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import type { TypecheckPlan } from '../src/workflow/typecheck/model.js';
+import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
 import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
 import {
   definitionFiles,
@@ -686,6 +687,37 @@ describe('package discovery in the registry (#585)', { timeout: 120_000 }, () =>
         'Workflow name other is ambiguous: demo/other, more/other',
       ) as unknown,
     });
+  });
+
+  it('refuses a registry name whose loose workflow now has another name', async () => {
+    const root = await project();
+    const file = join(root, 'main.workflow.ts');
+    await writeFile(file, source('new'));
+    const analyzed = analyzeTypecheckEntrypoint(file, root);
+    if (!analyzed.ok) throw new Error(analyzed.error.message);
+    const stateDir = await mkdtemp(join(tmpdir(), 'choir-registry-state-'));
+    roots.push(stateDir);
+    const run = (registryName: string, runId: string) =>
+      executor().execute({
+        kind: 'workflow.execute',
+        registryName,
+        typecheck: analyzed.plan,
+        runId,
+        stateDir,
+        cwd: root,
+        resume: false,
+        input: null,
+      });
+    // list-defs saw old; the file has since renamed its workflow.
+    expect(await run('old', 'stale')).toMatchObject({
+      ok: false,
+      code: 'load.definition',
+      message: expect.stringContaining(
+        'Registry name old now resolves to workflow new; refresh workflow list-defs before executing by name.',
+      ) as unknown,
+    });
+    await expect(readRun({ stateDir, runId: 'stale' })).rejects.toThrow();
+    expect(await run('new', 'current')).toMatchObject({ ok: true });
   });
 
   it('refuses a registry name whose package manifest now has another name', async () => {

@@ -39,11 +39,11 @@ attribution refusal also records `issues` (`{code, path, message}`, at most 20, 
 `answer.invalid`). Accepted files remain as audit data. A successful write is queued delivery, not
 guaranteed consumption after a concurrent withdrawal. Answer envelopes are at most 1 MiB.
 
-Audience defaults to `any`; `human` requires self-asserted `human:<name>` attribution and must be
-routed to the human. Filesystem permissions are the trust boundary. Answers remain untrusted data.
-For a question with a deadline, use the signal source on `ctx.wait`; no blocking answerer callback
-or automatic default is provided. See the
-[task-shaped operating loop](operating-runs.md#answer-a-suspended-run).
+Audience defaults to `any`; `human` requires self-asserted `human:<NAME>` attribution, with the
+human's real name in place of the refused `<NAME>` placeholder, and must be routed to the human.
+Filesystem permissions are the trust boundary. Answers remain untrusted data. For a question with a
+deadline, use the signal source on `ctx.wait`; no blocking answerer callback or automatic default is
+provided. See the [task-shaped operating loop](operating-runs.md#answer-a-suspended-run).
 
 ## What survives
 

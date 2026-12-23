@@ -621,3 +621,77 @@ test('a drifted bundled GitHub example is caught by the fence comparison', async
     fenceAfter(docs, 'docs/github.md', '## Gate example').code,
   );
 });
+
+/** A source constant written as a number or a product of numbers, such as `8 * 1024 * 1024`. */
+function numericConstant(source, file, name) {
+  const match = new RegExp(`^const ${name} = ([\\d_ *]+);$`, 'mu').exec(source);
+  assert.ok(match, `${file}: no numeric constant ${name}; update the GitHub reference facts`);
+  return match[1]
+    .split('*')
+    .reduce((product, factor) => product * Number(factor.replaceAll('_', '')), 1);
+}
+const writeVersions = (text) => [...new Set(text.match(/github\.[a-zA-Z.]+\/\d+/gu) ?? [])].sort();
+/** The defaults, caps and write versions the GitHub guide states, read from the source as text. */
+async function githubFacts() {
+  const read = (file) => readFile(join(repository, file), 'utf8');
+  const waits = 'src/integrations/github.ts';
+  const epics = 'src/integrations/github-epic-model.ts';
+  const writes = 'src/integrations/github-writes.ts';
+  const waitSource = await read(waits);
+  const epicBytes = numericConstant(await read(epics), epics, 'EPIC_SNAPSHOT_MAX_OUTPUT_BYTES');
+  const table = /^const VERSIONS = \{\n([\s\S]*?)^\} as const;$/mu.exec(await read(writes));
+  const versions = writeVersions(table?.[1] ?? '');
+  assert.ok(versions.length, `${writes}: no write versions; update the GitHub reference facts`);
+  return {
+    sentences: [
+      `\`graceMs\` (default ${String(numericConstant(waitSource, waits, 'DEFAULT_GRACE_MS'))})`,
+      `\`tolerate\` (default ${String(numericConstant(waitSource, waits, 'DEFAULT_TOLERATE'))})`,
+      `\`maxOutputBytes\` defaults to ${String(epicBytes / (1024 * 1024))} MiB for this read`,
+      `${String(epicBytes / (1024 * 1024))} MiB for \`epic.snapshot\``,
+    ],
+    versions,
+  };
+}
+/** The facts a text lacks, and the write versions it gets wrong. Prose may wrap anywhere. */
+function factProblems(text, facts) {
+  const flat = text.replace(/\s+/gu, ' ');
+  const stated = writeVersions(flat);
+  return [
+    ...facts.sentences.filter((sentence) => !flat.includes(sentence)),
+    ...facts.versions.filter((version) => !stated.includes(version)),
+    ...stated.filter((version) => !facts.versions.includes(version)).map((v) => `unknown ${v}`),
+  ];
+}
+const githubTexts = [
+  'docs/github.md',
+  ...packages.map((pkg) => join(pkg, 'skills/quiet-choir/references/github.md')),
+];
+test('the GitHub guide and both bundled references state the defaults, caps and write versions of the source', async () => {
+  const facts = await githubFacts();
+  for (const file of githubTexts)
+    assert.deepEqual(
+      factProblems(await readFile(join(repository, file), 'utf8'), facts),
+      [],
+      `${file} differs from src/integrations`,
+    );
+});
+test('a drifted GitHub default, cap or write version is caught by the fact comparison', async () => {
+  const facts = await githubFacts();
+  for (const file of githubTexts) {
+    const text = (await readFile(join(repository, file), 'utf8')).replace(/\s+/gu, ' ');
+    for (const sentence of facts.sentences)
+      assert.deepEqual(
+        factProblems(text.replaceAll(sentence, sentence.replace(/\d+/u, '1')), facts),
+        [sentence],
+        file,
+      );
+    for (const version of facts.versions) {
+      const drifted = version.replace(/\d+$/u, '99');
+      assert.deepEqual(
+        factProblems(text.replaceAll(version, drifted), facts),
+        [version, `unknown ${drifted}`],
+        file,
+      );
+    }
+  }
+});

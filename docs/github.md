@@ -20,8 +20,11 @@ picks the next ticket, saying why every other open one was skipped
 
 The skills bundle a condensed copy of this guide as `references/github.md` in
 [each plugin](../plugins/agents/quiet-choir/skills/quiet-choir/references/github.md), because an
-installed plugin cannot open this repository. Update both copies with this page: `skills:check`
-keeps only the write, gate and land examples equal to the ones here.
+installed plugin must stand alone, and a link to `main` can describe another version. Update both
+copies with this page. `skills:check` compares only part of them: the write, gate and land examples
+must equal the ones here, and `test/skills-check.test.mjs` checks this page and both copies against
+the source for the `graceMs` and `tolerate` defaults, the epic snapshot's output cap and the write
+versions. Add a default or limit that a workflow relies on to that test.
 
 ## Install and authenticate
 

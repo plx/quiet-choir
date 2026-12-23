@@ -80,10 +80,14 @@ evidence is a finding.
 
 ## Delegation
 
-A child frame or delegated role may narrow its parent's authority but never widen it. Every guard
-the parent set (permissions, `onPermissionDenied`, limits, harness pins) is inherited or clamped. A
-child that ends up with authority its parent lacked, or without a guard its parent set, is
-Important.
+Under `requireGrants`, a child frame or delegated role may narrow its parent's authority but never
+widen it. Every guard the parent set (permissions, `onPermissionDenied`, limits, harness pins) is
+inherited or clamped. A child that ends up with authority its parent lacked, or without a guard its
+parent set, is Important.
+
+By default (ADR 0063 section 5) a child's roles are its own and are not compared with its parent's,
+so a wider child role is not a finding there. Only the parent's limit override rules pass through,
+by role name.
 
 ## Identity versus policy
 

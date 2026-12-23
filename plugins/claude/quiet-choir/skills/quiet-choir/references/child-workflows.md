@@ -94,11 +94,18 @@ the root's (or the run's `--require-grants`) counts.
 
 Under `requireGrants`, child roles map to parent roles of the same name by default, and
 `options.profiles` maps a child's role to a differently named parent role (an unknown child role in
-it is an error). Child roster entries are checked before child effects. Tools, permissions, sandbox
-and native escape controls cannot exceed the delegated role; opaque controls require matching
-configuration. A child call's directories must be listed by the parent role (directory membership is
-literal). Missing or insufficient roles fail explicitly. Raw call-site capabilities are checked too,
-even with `strictProfiles: false`.
+it is an error). Every entry the child lists is checked before child effects, even one this input
+never reaches. Tools, permissions, sandbox and native escape controls cannot exceed the delegated
+role; opaque controls require matching configuration. A child call's directories must be listed by
+the parent role (directory membership is literal). Missing or insufficient roles fail explicitly.
+Raw call-site capabilities are checked too, even with `strictProfiles: false`.
+
+To compose work without a ceiling for an entry you do not need, compose a narrower child: a workflow
+whose roster lists only the entries it calls ([packages](packages.md#roster) shows the split). A
+read-only Codex entry can instead map to the built-in `text` role, whose Codex sandbox is also
+read-only: `profiles: { CodexJudge: 'text' }`. The mapping delegates the entry, within the text
+baseline's limits; it does not withhold it, and a call through it runs. No mapping withholds an
+entry.
 
 Under `requireGrants`, child models/effort inherit the mapped parent's values when omitted. Parent
 `--profile` limit overrides pass through role mappings, and child call limits are bounded by the

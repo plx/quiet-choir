@@ -651,6 +651,39 @@ class grant), and its named grant pins its capabilities. `--grant write` authori
 check happen before **any** workflow effects, and `--grant` hints and `next` commands name the
 missing grant.
 
+The check covers every entry the workflow lists because it runs before the body, which alone knows
+what this input reaches. An input that skips a stage therefore does not shorten the grant list.
+Every entry of the [execute-epic-ticket](../packages/execute-epic-ticket.quiet-choir/README.md)
+package has a shell, so a run with `until: 'plan'` needs a grant for all five, including `Mechanic`,
+`Surgeon` and `Scribe`, which only later stages call. When part of the work should run on fewer
+grants, split it by authority. Ship one workflow per authority level in the same
+[package](packages.md), and let each list only the entries it calls:
+
+```ts
+// roster.ts, shared by the package
+export const roster = defineRoster({
+  Reader: { harness: 'claude', tools: ['Read', 'Grep'] },
+  Fixer: { harness: 'claude', tools: ['Read', 'Edit'] },
+});
+
+// workflows/report.ts: runs under --require-grants without a grant
+export default defineWorkflow({
+  name: 'report',
+  roster: defineRoster({ Reader: roster.Reader }),
+  // version, input, output and run
+});
+
+// workflows/fix.ts: needs --grant Fixer
+export default defineWorkflow({
+  name: 'fix',
+  roster,
+  // version, input, output and run
+});
+```
+
+The caller then picks `--workflow report` or `--workflow fix` instead of passing a flag such as
+`fix: false`.
+
 Grants persist on resume. Named grants are pinned to exact tools, allowed rules, sandbox, the other
 declared capability controls and an entry's pinned harness; after those change (including repinning
 an entry to another harness), supply the grant again, even with `--accept-code-change`. Class/all

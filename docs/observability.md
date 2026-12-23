@@ -259,7 +259,7 @@ with `--dry-run`, for rehearsing a filter. See [ADR 0037](decisions/0037-compact
 started without `--events`. It reads the run record with the code-free reader `inspect` uses, never
 imports the workflow, and derives each line from what the record keeps:
 
-- **Run events.** Every entry of the record's event list (run lifecycle, `phase` and `log`) becomes
+- **Run events.** Every run lifecycle, `phase` and `log` entry of the record's event list becomes
   one line. `run.failed` carries its root step and error message, and, for a root step, the pair:
   the latest execution reads `rootCause`; an earlier execution, whose `rootCause` a later resume may
   have replaced, takes the kind of the root step's last failed attempt recorded in that execution,
@@ -378,19 +378,20 @@ are local private files under the existing storage permissions.
 
 `executions` records each actual workflow-body invocation, its PID, start/end, outcome, error and
 stack. Reading a completed run through the resume fast path adds no execution. Historical `running`
-entries are not rewritten as guessed crashes. `events` records run lifecycle, phase, and log
-entries; step transitions remain live notifications backed by step/attempt state. All
-`WorkflowEvent`s carry `at`, `execution`, and `runId`. Run/phase/log notifications use attempt 0 and
-a null `stepId`, except `run.failed` can name the root effect. `step.failed` also carries
-`errorKind` (the failed attempt's recorded kind, or null), and `run.failed` carries `errorKind`
-(`rootCause.errorKind`) when it names a root effect; no other event has the field, and the event
-line derives `retryable` from it. `step.failed` and `step.settled` also carry `error`, the step's
-error text bounded to one line of at most 500 characters (`STEP_EVENT_ERROR_MAX_CHARS`, ending in
-`…` when cut) with no stack, and absent when the message is empty; `message` keeps its other
-meanings. `agent.finished` carries `promptTemplate`, the attempt's request summary field, on both
-completed and failed attempts of a templated call; the compact event line does not write it. Debug
-lines include timestamp, run ID, and event type. Notification data is copied; observer mutation or
-failure cannot invalidate committed work, and observer promises are not awaited.
+entries are not rewritten as guessed crashes. `events` records run lifecycle, phase, log and
+tolerated poll error (`wait.tolerated`) entries; step transitions remain live notifications backed
+by step/attempt state. All `WorkflowEvent`s carry `at`, `execution`, and `runId`. Run/phase/log
+notifications use attempt 0 and a null `stepId`, except `run.failed` can name the root effect.
+`step.failed` also carries `errorKind` (the failed attempt's recorded kind, or null), and
+`run.failed` carries `errorKind` (`rootCause.errorKind`) when it names a root effect; no other event
+has the field, and the event line derives `retryable` from it. `step.failed` and `step.settled` also
+carry `error`, the step's error text bounded to one line of at most 500 characters
+(`STEP_EVENT_ERROR_MAX_CHARS`, ending in `…` when cut) with no stack, and absent when the message is
+empty; `message` keeps its other meanings. `agent.finished` carries `promptTemplate`, the attempt's
+request summary field, on both completed and failed attempts of a templated call; the compact event
+line does not write it. Debug lines include timestamp, run ID, and event type. Notification data is
+copied; observer mutation or failure cannot invalidate committed work, and observer promises are not
+awaited.
 
 `rootCause` is `{ stepId, error, errorKind, effect }`: `errorKind` is the classified kind of the
 root effect's failure, null for a body failure, and absent in records from before the field. A

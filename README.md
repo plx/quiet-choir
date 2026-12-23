@@ -77,8 +77,8 @@ rehearsed path is covered; minimal arrays can understate fan-out.
 
 Use `--harness fixture:./fixtures.json` for named fixture responses (agent `calls` and command
 `exec` rules), or combine it with `--dry-run` for temporary execution and synthesis of missing
-calls. `workflow fixtures RUN_ID --json` exports completed agent outputs, settled and absorbed agent
-failures, command results and settled or absorbed command failures from a completed run.
+calls. `workflow fixtures RUN_ID --json` exports the agent, command and decision results of a
+completed run, and the settled or absorbed failures a fixture can replay.
 `--dry-run --resume --run-id RUN_ID` previews the remaining work on a copy of real state. Changing a
 recorded harness kind for actual resume/fork requires `--allow-harness-change`. Configure CLI
 paths/limits with `--harness-config` JSON or @file; a run records its digest, so resume and tick
@@ -130,7 +130,7 @@ npm run cli -- workflow execute examples/duet.workflow.ts \
 Install and sign in to `claude` and `codex` separately. The adapters invoke the installed CLIs and
 retain native authentication; restricted configuration loading is the default. No separate provider
 API key is required. See [harness isolation](docs/harness-isolation.md). The source examples import
-`../src/index.js` so they work directly in this private repository. An installed consumer imports
+`../src/index.js` so they work directly in this checkout. An installed consumer imports
 `quiet-choir` as above.
 
 Several related workflows can share contracts, a roster and prompts as one package: a
@@ -138,6 +138,10 @@ Several related workflows can share contracts, a roster and prompts as one packa
 `definePackage({ root, name, version, workflows, entry })`. `workflow execute <dir>.quiet-choir`
 runs its entry, `--workflow <name>` another declared workflow, and `validate`, `--dry-run`,
 `check-resume` and resume by run ID take the same forms. See [workflow packages](docs/packages.md).
+
+Long prompts can live in Markdown template files. `definePrompts(root, entries)` returns one typed
+function per template, and `workflow validate` and `workflow execute` check the templates a workflow
+lists before any effect. See [prompt templates](docs/prompts.md).
 
 ## Operations
 
@@ -702,8 +706,8 @@ Use `ctx.phase('verify', { total: 27 })` and `ctx.log('Checked inputs', { count:
 persisted observations. `await ctx.phase('verify', async () => { /* work */ }, { total: 27 })`
 isolates a concurrent phase. These calls have no effect IDs or fingerprints; repeated entries echo
 with `(replay)` on resume. Steps retain phase, timing, resolved request summaries, stacks, and
-per-attempt usage. Records also retain body executions and the most recent 500 lifecycle/phase/log
-entries.
+per-attempt usage. Records also retain body executions and the most recent 500 run events
+(lifecycle, phase, log and `wait.tolerated` entries).
 
 `workflow inspect ID` shows progress, first-use-ordered active/failed steps, root cause, usage, and
 owner liveness. Add `--json --summary` for the same compact data, `-v` for saved stacks, or

@@ -1,5 +1,5 @@
 import { defineWorkflow, z } from '../../src/index.js';
-import { deskRoster, jev, resolved, route } from './deciders.js';
+import { deskRoster, grounded, jev, resolved, route } from './deciders.js';
 
 const minConfidence = 0.7; // a threshold is ordinary code; a low-confidence answer is a result
 
@@ -20,8 +20,9 @@ export default defineWorkflow({
     // The same step as ctx.decide('grade', { provider: 'jev', ... }), plus meta.roster 'Grader'.
     const grade = await ctx.roster.Grader.decide('grade', {
       state: { ticket: input.ticket, reply },
-      questions: { resolved },
+      questions: { grounded, resolved }, // one request and one durable step
     });
-    return { outcome: grade.resolved.noul >= 0.9 ? 'sent' : 'needs-review', reply };
+    const passed = grade.grounded.noul >= 0.9 && grade.resolved.noul >= 0.9;
+    return { outcome: passed ? 'sent' : 'needs-review', reply };
   },
 });

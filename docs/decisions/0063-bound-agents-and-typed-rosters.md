@@ -1,11 +1,13 @@
 # 0063: Bind agents as values and make the roster the one inventory
 
-- Status: proposed
-- Issue: to be filed (the packaged-workflows epic)
+- Status: accepted
+- Issue: #576 (the packaged-workflows epic)
 - Amends: [0010](0010-agent-profiles-and-grants.md) (profiles become an internal representation;
   strict call sites, grants, access classes and delegation ceilings move behind `requireGrants`) and
   [0026](0026-inline-children-and-definition-registry.md) (same-name child role delegation is no
   longer the default path)
+- Amended by #784: the up-front grant check stays, and a workflow is split by authority instead (see
+  the last section)
 - Builds on: [0011](0011-harness-controls-and-contracts.md) (typed harness controls),
   [0027](0027-typed-harness-registry-and-integration-helpers.md) (registered harnesses) and
   [0062](0062-type-call-site-adddirs-by-profile-roots.md) (literal inference in `defineWorkflow`)
@@ -201,3 +203,24 @@ export default defineWorkflow({
   harnesses declares two entries and spreads their shared limits.
 - ADR 0066 adds a second entry kind, `decider`; the `harness` discriminant stays reserved for
   agents. ADR 0067 defines teams over `Agent`.
+
+## Amendment: the up-front grant check stays (#784)
+
+Section 5 keeps ADR 0010's rule: every elevated entry a workflow declares needs its grant before the
+body, and every entry a child declares needs its ceiling before the child's effects, even when the
+input never reaches that entry. The issue asked for a way around it. The rule stays, because it
+makes the list of grants a property of the definition. An operator can know it without running the
+body, and no roster entry is refused for a missing grant halfway through a run.
+
+The supported pattern is to split by authority: one workflow per authority level in a package, each
+listing only the entries it calls. An entry that is not in the roster has no agent to call, so
+nothing has to refuse it. A parent composes the narrower workflow.
+
+Considered and not added:
+
+- **Withholding a child entry** with `options.profiles: { Name: null }`. It covers composition only,
+  and a wrong assumption shows up as a refused call in the middle of a run. A package that needs it
+  can reopen the question.
+- **An entry set computed from the input** (`requiredEntries(input)`). It adds public API, a saved
+  set, and resume and fork rules for when the function or its result changes. Rosters that depend on
+  the input are discussed in #745.

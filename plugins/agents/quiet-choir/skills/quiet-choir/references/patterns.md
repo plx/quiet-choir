@@ -672,9 +672,11 @@ for the complete loop.
 **Rule:** put a branch that is a judgment about state behind a decision provider, and keep the
 threshold in code. A [decider roster entry](decisions.md#roster-deciders) routes the ticket before
 any agent runs. Below the confidence threshold, the workflow takes the conservative branch and calls
-no agent. Otherwise a tool-less agent drafts the reply, and a second decider grades it. Each
-decision is one durable `decision/2` step with `meta.roster` naming its entry, and replay never
-calls the provider again. The support module holds the provider, the roster and the questions:
+no agent. Otherwise a tool-less agent drafts the reply, and a second decider grades it on two
+questions in one call: does the draft promise only what the ticket supports, and does it resolve the
+ticket? It is sent only when both pass. Each decision is one durable `decision/2` step with
+`meta.roster` naming its entry, and replay never calls the provider again. The support module holds
+the provider, the roster and the questions:
 
 <!-- skills-check: example pattern-deciders -->
 
@@ -710,13 +712,16 @@ export const route = choice({
   options: { answer: null, escalate: 'Needs account access, a refund or a judgment call.' },
 });
 export const resolved = noul({ instructions: 'Does the reply resolve the ticket?' });
+export const grounded = noul({
+  instructions: 'Does the reply promise only what the ticket supports?',
+});
 ```
 
 <!-- skills-check: example pattern-decide-then-act -->
 
 ```ts
 import { defineWorkflow, z } from '../../src/index.js';
-import { deskRoster, jev, resolved, route } from './deciders.js';
+import { deskRoster, grounded, jev, resolved, route } from './deciders.js';
 
 const minConfidence = 0.7; // a threshold is ordinary code; a low-confidence answer is a result
 
@@ -737,9 +742,10 @@ export default defineWorkflow({
     // The same step as ctx.decide('grade', { provider: 'jev', ... }), plus meta.roster 'Grader'.
     const grade = await ctx.roster.Grader.decide('grade', {
       state: { ticket: input.ticket, reply },
-      questions: { resolved },
+      questions: { grounded, resolved }, // one request and one durable step
     });
-    return { outcome: grade.resolved.noul >= 0.9 ? 'sent' : 'needs-review', reply };
+    const passed = grade.grounded.noul >= 0.9 && grade.resolved.noul >= 0.9;
+    return { outcome: passed ? 'sent' : 'needs-review', reply };
   },
 });
 ```
@@ -766,9 +772,9 @@ under `calls` and both decisions under `decisions`, so the rehearsal needs no ho
       "usage": { "inputTokens": 140, "outputTokens": 9 }
     },
     "grade": {
-      "answers": { "resolved": { "noul": 0.95 } },
+      "answers": { "grounded": { "noul": 0.97 }, "resolved": { "noul": 0.95 } },
       "model": "jev-1.13",
-      "usage": { "inputTokens": 180, "outputTokens": 4 }
+      "usage": { "inputTokens": 195, "outputTokens": 8 }
     }
   }
 }

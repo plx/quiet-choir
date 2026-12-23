@@ -41,8 +41,8 @@ export default defineWorkflow({
 - **Questions.** `noul({ instructions, criteria? })` answers `{ noul }`, the probability of yes.
   `choice({ instructions, options })` answers `{ choice, probabilities, confidence }`, and the
   option names type `choice`. `score({ instructions, levels })` answers
-  `{ score, probabilities, legend, confidence }` on 2 to 10 levels, lowest first. Only `choice` and
-  `score` carry `confidence`.
+  `{ score, probabilities, legend, confidence }` on 2 to 10 levels, lowest first (a single level is
+  refused, because its answer would be fixed). Only `choice` and `score` carry `confidence`.
 - **The call.**
   `ctx.decide(id, { provider?, model?, state, questions, onError?, retry?, timeoutMs? })`.
   `provider` may be omitted only when the workflow declares one provider. `retry` and `timeoutMs`
@@ -55,7 +55,8 @@ export default defineWorkflow({
   token never enters records or logs. Never put it in `state`.
 - **Other hosts.**
   `defineDecisionProvider({ name, revision, capabilities, defaultModel?, transport })` declares a
-  provider with your own transport. Bump `revision` when its answers change meaning.
+  provider with your own transport, as the example under [Roster deciders](#roster-deciders) does.
+  Bump `revision` when its answers change meaning.
 
 ## Identity
 
@@ -75,14 +76,60 @@ body kept as evidence. HTTP 429 is `rate-limit`, 5xx is `overloaded`, 401 `authe
 A roster entry can name a provider instead of a harness. The call then takes only `state`,
 `questions` and policy, and records the same step as `ctx.decide` plus `meta.roster`:
 
-<!-- skills-check: fragment; reason: A roster module and one call in a body; the workflow declares decisions: [jev] and roster, and has ctx, input and route in scope. -->
-
 ```ts
-const roster = defineRoster({
-  Triage: { decider: 'jev', description: 'Routes support tickets.' },
+import { defineRoster, defineWorkflow, z } from 'quiet-choir';
+import { DecisionError, choice, defineDecisionProvider, jevCompatible } from 'quiet-choir/decision';
+
+const jev = jevCompatible({
+  name: 'jev',
+  apiKeyEnv: 'TYPESAFE_API_KEY',
+  defaultModel: 'jev-latest',
 });
-// In the body of a workflow with decisions: [jev] and roster:
-const triage = await ctx.roster.Triage.decide('triage', { state: input, questions: { route } });
+// Your own transport posts the ready-made body and returns the parsed response.
+const local = defineDecisionProvider({
+  name: 'local',
+  revision: 1,
+  capabilities: { kinds: ['choice'], maxOptions: 16, levels: [2, 10], idempotencyKey: false },
+  defaultModel: 'local-1',
+  transport:
+    ({ baseUrl = 'http://127.0.0.1:8080' }) =>
+    async (request, { signal }) => {
+      const response = await fetch(`${baseUrl}/decide`, {
+        method: 'POST',
+        body: JSON.stringify(request.body),
+        signal,
+      });
+      if (!response.ok)
+        throw new DecisionError({
+          provider: 'local',
+          kind: 'unknown',
+          status: response.status,
+          message: `HTTP ${String(response.status)}`,
+        });
+      return { body: await response.json() };
+    },
+});
+const roster = defineRoster({
+  Screener: { decider: 'local', description: 'Routes the clear tickets.' },
+  Triage: { decider: 'jev', description: 'Routes the rest.' },
+});
+const route = choice({ instructions: 'Which team?', options: { billing: null, support: null } });
+
+export default defineWorkflow({
+  name: 'triage',
+  version: '1',
+  decisions: [local, jev],
+  roster,
+  input: z.object({ ticket: z.string() }),
+  output: z.enum(['billing', 'support']),
+  async run(ctx, input) {
+    const request = { state: input, questions: { route } };
+    const screened = await ctx.roster.Screener.decide('screen', request);
+    if (screened.route.confidence >= 0.8) return screened.route.choice;
+    const triaged = await ctx.roster.Triage.decide('triage', request);
+    return triaged.route.choice;
+  },
+});
 ```
 
 A decider entry needs no grant and cannot fill a team slot. The

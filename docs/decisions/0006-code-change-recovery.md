@@ -405,12 +405,13 @@ delivery withdrawn mid-copy is treated as no finding.
 The preflight stays fail-open, and still reports nothing about why it stopped. (A refusal the body
 catches no longer fails it open; see the #502 amendment below.) What can still stop it before a
 changed step is a synthesized value that fails validation (such as a refinement), a question with no
-delivery, an unresolved external wait, a non-mapper settled-map refusal (#303), or a failure to copy
-the run. The path-parity caveat now covers synthesized worktree values too: a placeholder handle or
-a conflict-free merge result can steer the copy onto a branch the real run would not take, which can
-miss a divergence or, when that branch skips completed work, refuse an edit the real run would
-accept. That needs completed work ordered after an unfinished Git effect whose result decides the
-branch; the fork in `details.next` is the escape.
+delivery, an unresolved external wait, a failure to copy the run, a frame-boundary refusal or a
+duplicate map ID. (This list used to name a non-mapper settled-map refusal; since #303 that is a
+finding, as the next amendment says.) The path-parity caveat now covers synthesized worktree values
+too: a placeholder handle or a conflict-free merge result can steer the copy onto a branch the real
+run would not take, which can miss a divergence or, when that branch skips completed work, refuse an
+edit the real run would accept. That needs completed work ordered after an unfinished Git effect
+whose result decides the branch; the fork in `details.next` is the escape.
 
 ## Amendment: refuse non-mapper settled-map changes (#303)
 

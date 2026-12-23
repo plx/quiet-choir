@@ -183,6 +183,12 @@ export default defineWorkflow({
 });
 ```
 
+Under `--require-grants` the grant check covers every entry a workflow lists, before the body and
+whatever the input. A flag such as `fix: false` or a stage limit does not shorten the grant list.
+Ship one workflow per authority level instead: `report` with
+`roster: defineRoster({ Reader: roster.Reader })` needs no grant, and `fix` with the whole roster
+needs `--grant Fixer`. A parent that only reports composes `report`.
+
 Build entries from the `quiet-choir/std` fragments instead of retyping options: `std.claude.Text`,
 `ReadOnly` and `Edit` (and `std.codex`) carry the runtime's text, read-only and edit configurations,
 and `std.tiers` fixes a Claude model and effort (`Clerk`, `Copyist`, `Scribe`, `Mechanic`,

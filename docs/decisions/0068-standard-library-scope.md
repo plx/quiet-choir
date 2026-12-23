@@ -1,7 +1,7 @@
 # 0068: Scope the standard library as typed inventories and team-typed patterns
 
-- Status: proposed
-- Issue: to be filed (the standard-library epic)
+- Status: accepted
+- Issue: #588 (the first modules; #802 built the rest)
 - Builds on: [0063](0063-bound-agents-and-typed-rosters.md) §3 (entries to spread),
   [0065](0065-workflow-packages.md) (packages) and [0067](0067-teams-as-typed-slots.md) §3 (patterns
   take teams)

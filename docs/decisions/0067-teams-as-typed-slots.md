@@ -1,7 +1,7 @@
 # 0067: Declare team structures as typed slots filled from the roster
 
-- Status: proposed
-- Issue: to be filed (the packaged-workflows epic)
+- Status: accepted
+- Issue: #576 (the packaged-workflows epic)
 - Builds on: [0063](0063-bound-agents-and-typed-rosters.md) (`Agent` and the roster)
 
 ## Context

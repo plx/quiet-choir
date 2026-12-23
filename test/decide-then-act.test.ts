@@ -116,8 +116,11 @@ describe('the decide-then-act recipe', { timeout: 45_000 }, () => {
       provider: 'jev',
       requestedModel: 'jev-latest',
       servedModel: 'jev-1.13',
-      questions: [{ name: 'resolved', kind: 'noul', answer: 0.95 }],
-      usage: { attempts: 1, inputTokens: 180, outputTokens: 4 },
+      questions: [
+        { name: 'grounded', kind: 'noul', answer: 0.97 },
+        { name: 'resolved', kind: 'noul', answer: 0.95 },
+      ],
+      usage: { attempts: 1, inputTokens: 195, outputTokens: 8 },
     });
   });
 
@@ -173,6 +176,33 @@ describe('the decide-then-act recipe', { timeout: 45_000 }, () => {
     if (executed.kind !== 'workflow.run.result') throw new Error('expected a run');
     expect(Object.keys(executed.run.steps)).toEqual(['triage']);
   });
+
+  it.for([
+    { grounded: 0.4, resolved: 0.95 },
+    { grounded: 0.97, resolved: 0.4 },
+  ])(
+    'holds a draft for review when one question fails: %o',
+    async (answers, { stateDir, runs }) => {
+      const fixtures = await recipeFixtures();
+      const failing = {
+        ...fixtures,
+        decisions: {
+          ...fixtures.decisions,
+          grade: {
+            answers: {
+              grounded: { noul: answers.grounded },
+              resolved: { noul: answers.resolved },
+            },
+          },
+        },
+      };
+      const executed = await execute(stateDir, runs, 'failing', { fixtures: failing });
+      expect(executed).toMatchObject({
+        ok: true,
+        run: { status: 'completed', output: { outcome: 'needs-review' } },
+      });
+    },
+  );
 
   it('reaches the needs-review branch under a bare --dry-run', async ({ stateDir, runs }) => {
     // Synthesis picks the first option with confidence 1 and answers noul 0.

@@ -518,8 +518,10 @@ absorbed command failures that a command result reproduces (an exit code outside
 other command failures get no exported rule yet (an `exec` rule with `error` can describe one by
 hand). Commands that step callbacks and poll observers ran through `context.exec` become `exec`
 rules keyed by the parent's ID, from a step's latest attempt or a poll's terminal check, with `call`
-only when the parent ran more than one matching command. `"commands": "fixture"` is set when the run
-has at least one completed or failed command, or any recorded inner command. See
+only when the parent ran more than one matching command. `ctx.decide` steps become `decisions`
+entries: completed ones with their answers, settled and absorbed failures as `error` entries, except
+a configuration failure, which gets none. `"commands": "fixture"` is set when the run has at least
+one completed or failed command, or any recorded inner command. See
 [workflow rehearsal](rehearsal.md).
 
 Failures have these fields:
