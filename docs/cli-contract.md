@@ -386,39 +386,40 @@ discovery keys on a record, which such a removal already deleted, so without `--
 (with the legacy-directory warning) when the project's default container holds no record,
 interrupted removal or leftover launch directory of the ID.
 
-`workflow prune [--older-than DURATION] [--status S[,S]] [--missing-cwd] [--all] [--refs] [--dry-run] --json`
+`workflow prune [--older-than DURATION] [--status S[,S]] [--missing-cwd] [--leftover-launches] [--all] [--refs] [--dry-run] --json`
 removes finished runs in bulk without importing workflow code
 ([ADR 0050](decisions/0050-select-runs-for-prune-conservatively.md)). It needs at least one of
-`--older-than`, `--status` or `--missing-cwd`; a bare prune fails with `usage.flag` (exit 2) before
-reading anything, because prune has no delete-everything mode. `--status` is comma-separated or
-repeated and takes only `completed`, `failed` and `cancelled` (the default is all three); any other
-value, and an `--older-than` that is not a duration (`ms`, `s`, `m`, `h` or `d`, such as `7d`), fail
-with `usage.flag`. `--all` scans every registered XDG project as `workflow list --all` does and
-cannot be combined with `--state-dir`; without it prune scans the resolved runs container plus, when
-neither `--state-dir` nor `QUIET_CHOIR_STATE_DIR` is set, the current project's legacy
-`.quiet-choir/runs`. A run is selected when its observed status is one of the statuses, its
-`updatedAt` is strictly older than `--older-than` (an unparseable `updatedAt` never matches), and,
-with `--missing-cwd`, its recorded cwd is missing (a stat that fails with `ENOENT` or `ENOTDIR`; any
-other error means unknown, which never matches, with a warning). A matching run is still kept, and
-listed in `skipped` with its `reason`, when it is `active` (observed running, stale or suspended),
-`locked` (any lock owner or recoverer alive, unverifiable or remote, or unreadable lock metadata),
-`orphans` (a dead owner's live or unverifiable child), `waiting` (a step is waiting) or
-`queued-answer` (a file in `<runId>/inbox/` or `<runId>.inbox/` that a resume could still consume:
-every entry counts, even an unknown leftover, except the answer file of a question the record shows
-resolved through the inbox and a `.rejected.<uuid>.json` file beside one of the run's answer paths,
-which owners leave behind; an unreadable inbox or record counts too). Each selected run, oldest
-`updatedAt` first, then goes through `workflow rm`'s removal without `--force`, one at a time and
-each under its own guard, so rm re-checks its refusals under the lock; `--refs` is passed through.
-Prune also pins the record it selected: when the run's `updatedAt` changed before or under the lock,
-that removal refuses and the run is skipped with reason `changed` (code `run.exists`). A refusal or
-failure of one removal never stops the batch: it becomes a `skipped` entry with reason `locked`,
-`orphans`, `active`, `changed`, `gone` (another removal won, `run.not_found`), `refused` (another
-`run.*` code) or `storage` (a cache Git could not remove, or another error of that one removal,
-`workflow.storage`). Before removing anything prune sweeps abandoned rm tombstones in every scanned
-container, then finishes every interrupted removal (above) it finds there, whatever the filters,
-through the same refusals and under-lock re-checks as rm; one that is held or changed is skipped
-silently, and any other failure is a warning. Success (exit 0, also with skipped runs) returns
-`{kind:"workflow.prune.result", ok:true, dryRun, stateDirs, filters:{olderThanMs, statuses, missingCwd, all, refs}, removed, skipped, bytes, tombstones, unfinishedRemovals, roots, warnings}`:
+`--older-than`, `--status`, `--missing-cwd` or `--leftover-launches`; a bare prune fails with
+`usage.flag` (exit 2) before reading anything, because prune has no delete-everything mode.
+`--status` is comma-separated or repeated and takes only `completed`, `failed` and `cancelled` (the
+default is all three); any other value, and an `--older-than` that is not a duration (`ms`, `s`,
+`m`, `h` or `d`, such as `7d`), fail with `usage.flag`. `--all` scans every registered XDG project
+as `workflow list --all` does and cannot be combined with `--state-dir`; without it prune scans the
+resolved runs container plus, when neither `--state-dir` nor `QUIET_CHOIR_STATE_DIR` is set, the
+current project's legacy `.quiet-choir/runs`. A run is selected when its observed status is one of
+the statuses, its `updatedAt` is strictly older than `--older-than` (an unparseable `updatedAt`
+never matches), and, with `--missing-cwd`, its recorded cwd is missing (a stat that fails with
+`ENOENT` or `ENOTDIR`; any other error means unknown, which never matches, with a warning). A
+matching run is still kept, and listed in `skipped` with its `reason`, when it is `active` (observed
+running, stale or suspended), `locked` (any lock owner or recoverer alive, unverifiable or remote,
+or unreadable lock metadata), `orphans` (a dead owner's live or unverifiable child), `waiting` (a
+step is waiting) or `queued-answer` (a file in `<runId>/inbox/` or `<runId>.inbox/` that a resume
+could still consume: every entry counts, even an unknown leftover, except the answer file of a
+question the record shows resolved through the inbox and a `.rejected.<uuid>.json` file beside one
+of the run's answer paths, which owners leave behind; an unreadable inbox or record counts too).
+Each selected run, oldest `updatedAt` first, then goes through `workflow rm`'s removal without
+`--force`, one at a time and each under its own guard, so rm re-checks its refusals under the lock;
+`--refs` is passed through. Prune also pins the record it selected: when the run's `updatedAt`
+changed before or under the lock, that removal refuses and the run is skipped with reason `changed`
+(code `run.exists`). A refusal or failure of one removal never stops the batch: it becomes a
+`skipped` entry with reason `locked`, `orphans`, `active`, `changed`, `gone` (another removal won,
+`run.not_found`), `refused` (another `run.*` code) or `storage` (a cache Git could not remove, or
+another error of that one removal, `workflow.storage`). Before removing anything prune sweeps
+abandoned rm tombstones in every scanned container, then finishes every interrupted removal (above)
+it finds there, whatever the filters, through the same refusals and under-lock re-checks as rm; one
+that is held or changed is skipped silently, and any other failure is a warning. Success (exit 0,
+also with skipped runs) returns
+`{kind:"workflow.prune.result", ok:true, dryRun, stateDirs, filters:{olderThanMs, statuses, missingCwd, leftoverLaunches, all, refs}, removed, skipped, bytes, leftoverLaunches, tombstones, unfinishedRemovals, roots, warnings}`:
 `removed[]` entries are
 `{runId, stateDir, status, updatedAt, cwd, bytes, paths, caches, refsRemoved, keptRefs, warnings}`
 as rm reported them, `skipped[]` entries are
@@ -427,8 +428,23 @@ the CLI code rm refused (or would refuse) with, `workflow.storage`, or null for 
 `bytes` is the sum of `removed[].bytes`, `tombstones` are absolute paths, `unfinishedRemovals` are
 the absolute `<stateDir>/<runId>` paths of the interrupted removals finished, and `warnings` carry
 unreadable runs (which are never removed), unreadable inboxes and unknown cwds. Runs that do not
-match are not listed. `roots` is empty unless both `--missing-cwd` and `--all` are given; then,
-after the run removals, prune judges every stale XDG project root
+match are not listed.
+
+With `--leftover-launches` prune also removes the
+[leftover launch directories](storage.md#removing-runs) in every scanned container
+([ADR 0069](decisions/0069-prune-leftover-launches-on-request.md)), after the interrupted removals
+and before the runs, oldest first and each as `workflow rm ID` removes it. Alone the flag selects no
+run, and `filters.statuses` is `[]`; runs are selected only when `--older-than`, `--status` or
+`--missing-cwd` is given too. `--older-than` also applies to a leftover's newest file; `--status`
+and `--missing-cwd` do not narrow leftovers. `leftoverLaunches` is `{removed, skipped}` (both empty
+without the flag): `removed[]` entries are `{runId, stateDir, path, bytes, launches, newest, log}`
+as in `workflow list`, and `skipped[]` entries add `{reason, code, message, details}`, where
+`reason` is `active` (the start may still be running, `run.active`), `locked` (a held guard),
+`changed` (a run now holds the ID, which is never removed), `gone` or `storage`. `bytes` at the top
+level counts only runs.
+
+`roots` is empty unless both `--missing-cwd` and `--all` are given; then, after the run removals,
+prune judges every stale XDG project root
 ([ADR 0051](decisions/0051-remove-stale-project-roots-by-rmdir.md),
 [storage](storage.md#removing-runs)): registered roots whose recorded cwd is missing and roots
 without a readable, valid `project.json`; never the current project's root or a root whose cwd
@@ -448,13 +464,14 @@ unknown cwd of a root adds a warning instead of an entry. `--dry-run` runs each 
 an rm `--dry-run`: it takes no lock, sweeps nothing and changes nothing, `removed[]` lists the runs
 a prune would remove now with their bytes, a dry-run refusal moves the run to `skipped`,
 `unfinishedRemovals` lists the interrupted removals that no live owner holds, and `roots[]` shows
-the roots a prune would remove now (`removed: true`), judged without the paths of the runs and
-interrupted removals it would remove. A runs container that cannot be read fails the command with
-`workflow.storage` (exit 74). A signal stops prune between removals (a removal past its commit point
-still finishes) or between project roots with `workflow.interrupted` (exit 130),
+the roots a prune would remove now (`removed: true`), judged without the paths of the runs, leftover
+launches and interrupted removals it would remove. A runs container that cannot be read fails the
+command with `workflow.storage` (exit 74). A signal stops prune between removals (a removal past its
+commit point still finishes) or between project roots with `workflow.interrupted` (exit 130),
 `error.details.removed` naming the runs, `error.details.roots` the project roots and
-`error.details.unfinishedRemovals` the interrupted removals already finished; run prune again to
-continue. See [storage](storage.md#removing-runs).
+`error.details.unfinishedRemovals` the interrupted removals already finished, and
+`error.details.leftoverLaunches` the leftovers already removed, as `{runId, stateDir}`; run prune
+again to continue. See [storage](storage.md#removing-runs).
 
 `workflow cancel ID [--force] [--timeout 30s] --json` ends an unfinished run as `cancelled` without
 importing workflow code

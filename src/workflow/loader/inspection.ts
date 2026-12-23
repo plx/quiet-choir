@@ -2,7 +2,11 @@ import type { WorkflowLaunchPackage } from '../runtime/question-model.js';
 import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { runBytes } from '../runtime/run-size.js';
-import { scanLaunchLeftovers, type LaunchSettleOptions } from '../runtime/launch-leftovers.js';
+import {
+  scanLaunchLeftovers,
+  type LaunchLeftover,
+  type LaunchSettleOptions,
+} from '../runtime/launch-leftovers.js';
 import type { WorktreeStep } from '../runtime/worktree-schema.js';
 import type { ExecSummary, ExecDiagnostics } from '../runtime/exec-model.js';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -687,6 +691,19 @@ export interface LeftoverLaunchSummary {
   readonly log: string | null;
 }
 
+/** The summary of an inspected leftover, as `workflow list` and `workflow prune` report it. @internal */
+export function launchLeftoverSummary(leftover: LaunchLeftover): LeftoverLaunchSummary {
+  return {
+    runId: leftover.runId,
+    stateDir: leftover.stateDir,
+    path: leftover.path,
+    bytes: leftover.bytes,
+    launches: leftover.launches.map((launch) => launch.n),
+    newest: leftover.newest,
+    log: leftover.log,
+  };
+}
+
 /**
  * Enumerate only checkpoint filenames, skip unreadable runs, and retain diagnostics. Without a
  * status filter it also scans every container for removable leftover launch directories; a
@@ -724,16 +741,7 @@ export async function listRuns(options: {
       const scanned = await scanLaunchLeftovers(directory, options.launchSettle);
       warnings.push(...scanned.warnings);
       for (const leftover of scanned.leftovers)
-        if (leftover.removable)
-          leftoverLaunches.push({
-            runId: leftover.runId,
-            stateDir: leftover.stateDir,
-            path: leftover.path,
-            bytes: leftover.bytes,
-            launches: leftover.launches.map((launch) => launch.n),
-            newest: leftover.newest,
-            log: leftover.log,
-          });
+        if (leftover.removable) leftoverLaunches.push(launchLeftoverSummary(leftover));
     }
     const runIds = await listRunIds(directory);
     // One listing per container finds every run's backups without reading it once per run.

@@ -46,6 +46,13 @@
 - Give package authors one ignore pattern that keeps Prettier off every package's prompt templates,
   `**/*.quiet-choir/prompts/` (#674). A formatter that rewraps a template changes step identity.
   `docs/packages.md` says where the line goes.
+- Add `workflow prune --leftover-launches`, which removes the launch directories of starts that
+  failed before their record, logs included (#462; ADR 0069, amends ADRs 0050 and 0055). They had to
+  be removed one `workflow rm ID` at a time. The flag counts as a filter and alone removes no run;
+  `--older-than` also applies to leftovers, `--status` and `--missing-cwd` do not. A leftover whose
+  start may still be running, or whose guard is held, is skipped with its reason. The JSON result
+  gains `leftoverLaunches: {removed, skipped}` and `filters.leftoverLaunches`. Prune without the
+  flag is unchanged.
 - Say in `run.not_found` when the ID names only the launch directory of a start that failed before
   its record (#463). The message names the directory and its log. Once the leftover can be removed
   it also names `workflow list` and `workflow rm ID`, and `next` has that `rm` command; while the

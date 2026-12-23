@@ -380,7 +380,11 @@ export async function removeRun(
   const { signal } = live;
   const tombstones = await sweepTombstones(stateDir);
   const leftover = await leftoverOf();
-  if (leftover) return removeLaunchLeftover(stateDir, options, leftover, live, tombstones);
+  if (leftover)
+    return {
+      kind: 'removed',
+      result: await removeLaunchLeftover(stateDir, options, leftover, live, tombstones),
+    };
   const interrupted = await interruptedOf();
   if (interrupted)
     return finishInterruptedRemoval(interrupted, live, {
@@ -732,8 +736,8 @@ function inFlightRefusal(
   );
 }
 
-/** The dry run of a leftover launch directory: what {@link removeLaunchLeftover} would do now. */
-async function planLeftoverRemoval(
+/** The dry run of a leftover launch directory: what {@link removeLaunchLeftover} would do now. @internal */
+export async function planLeftoverRemoval(
   stateDir: string,
   options: RemoveRunOptions,
   leftover: LaunchLeftover,
@@ -777,14 +781,16 @@ async function planLeftoverRemoval(
  * no record exists (`run.exists`) and that the directory is still a settled leftover, renames
  * `<runId>/` to a tombstone (the commit point), flushes the container and deletes the tombstone.
  * The signal is honoured up to the rename: an abort until then leaves the directory in place.
+ * It never removes a run, so prune calls it directly for the leftovers it scanned (ADR 0069), as it
+ * calls {@link finishInterruptedRemoval}. @internal
  */
-async function removeLaunchLeftover(
+export async function removeLaunchLeftover(
   stateDir: string,
   options: RemoveRunOptions,
   leftover: LaunchLeftover,
   live: RemoveRunLive,
   tombstones: readonly string[],
-): Promise<RunRemovalOutcome> {
+): Promise<RunRemovalResult> {
   const { runId } = options;
   const { signal } = live;
   if (!leftover.removable) throw inFlightRefusal(runId, leftover.launches);
@@ -847,26 +853,23 @@ async function removeLaunchLeftover(
   }
   await sweepStrays(guard);
   return {
-    kind: 'removed',
-    result: {
-      runId,
-      stateDir,
-      dryRun: false,
-      force: options.force ?? false,
-      refs: options.refs ?? false,
-      verdict: 'remove',
-      removed: true,
-      launchOnly: true,
-      unreadable: false,
-      interrupted: false,
-      paths: [leftover.path],
-      caches: [],
-      refsRemoved: [],
-      keptRefs: [],
-      bytes: leftover.bytes,
-      tombstones,
-      warnings,
-    },
+    runId,
+    stateDir,
+    dryRun: false,
+    force: options.force ?? false,
+    refs: options.refs ?? false,
+    verdict: 'remove',
+    removed: true,
+    launchOnly: true,
+    unreadable: false,
+    interrupted: false,
+    paths: [leftover.path],
+    caches: [],
+    refsRemoved: [],
+    keptRefs: [],
+    bytes: leftover.bytes,
+    tombstones,
+    warnings,
   };
 }
 

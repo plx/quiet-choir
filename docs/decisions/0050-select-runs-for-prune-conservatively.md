@@ -4,6 +4,9 @@
 - Issue: #365 (split from #166, retention)
 - Builds on: [0049](0049-guard-held-run-removal.md) (guarded `workflow rm`) and
   [0030](0030-rename-published-run-locks.md) (run lock model)
+- Amended by #462 ([0069](0069-prune-leftover-launches-on-request.md)): `--leftover-launches` also
+  counts as a filter, and also removes settled leftover launch directories, which have no record.
+  Alone it selects no run. Everything below describes the selection of runs, which is unchanged.
 
 ## Context
 

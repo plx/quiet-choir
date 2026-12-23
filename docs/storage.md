@@ -280,8 +280,8 @@ allocation and the runner's lock take the same guard first. Under it rm re-check
 exists (`run.exists` when a run now holds the ID) and that the directory is still a settled leftover
 (a new launch allocated meanwhile refuses with `run.active`). It then renames `<runId>/` to a
 tombstone, flushes the container (the commit point), deletes the tombstone and releases the guard. A
-held guard refuses with `run.locked`. `workflow prune` never selects a leftover; remove each with
-rm.
+held guard refuses with `run.locked`. `workflow prune` removes leftovers only with
+`--leftover-launches`.
 
 A run whose record file (`<runId>/run.json` or `<runId>.json`) is present but whose content is
 damaged cannot be judged from its record, so rm refuses it with `run.unreadable` and names
@@ -316,6 +316,13 @@ runs container it scans, then finishes every interrupted flat-run removal it fin
 ID's run lock and with the same refusals and re-checks as rm (a held one is skipped silently), and
 lists them in `unfinishedRemovals`; rm by ID does not scan its container. Its `--dry-run` takes no
 lock and changes nothing. Flags, reasons and result are in the [CLI contract](cli-contract.md).
+
+`workflow prune --leftover-launches` also removes the leftover launch directories in every scanned
+container ([ADR 0069](decisions/0069-prune-leftover-launches-on-request.md)), oldest first and each
+through the rm removal above, so one whose start may still be running, or whose guard is held, is
+skipped and listed with its reason. It deletes the logs of those failed starts. Alone it removes no
+run. With `--older-than` it takes only leftovers whose newest file is that old, and prune then
+removes finished runs of that age too; `--status` and `--missing-cwd` narrow only the runs.
 
 `workflow prune --missing-cwd --all` then removes stale project roots
 ([ADR 0051](decisions/0051-remove-stale-project-roots-by-rmdir.md)); without both flags it never

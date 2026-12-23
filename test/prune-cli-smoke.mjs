@@ -9,8 +9,10 @@ import { defaultStateDir } from '../dist/workflow/runtime/paths.js';
 
 // workflow prune refuses a bare call, previews by status and by missing cwd without changing
 // anything, removes the selected runs through workflow rm, keeps a locked run in skipped and never
-// lists a suspended one; it finishes what a crashed flat-run removal left. With --missing-cwd --all it previews, then removes, stale project roots in
-// the smoke's own XDG_STATE_HOME. Local sleeps only: no harness calls.
+// lists a suspended one; it finishes what a crashed flat-run removal left. --leftover-launches
+// alone removes a settled leftover launch directory and no run. With --missing-cwd --all it
+// previews, then removes, stale project roots in the smoke's own XDG_STATE_HOME. Local sleeps
+// only: no harness calls.
 const repository = fileURLToPath(new URL('..', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'choir-prune-cli-'));
 const stateDir = join(root, 'state');
@@ -109,6 +111,19 @@ try {
   assert.deepEqual(ids(removed.removed), ['lost']);
   assert.deepEqual(removed.unfinishedRemovals, [join(stateDir, 'ghost')]);
   assert.equal(removed.bytes, lost.bytes);
+
+  // What a start that failed before its record left, once its runner is gone.
+  const launch = join(stateDir, 'broken', 'launch');
+  mkdirSync(launch, { recursive: true });
+  writeFileSync(join(launch, '1.log'), 'compiler output\n');
+  writeFileSync(
+    join(launch, '1.runner.json'),
+    JSON.stringify({ pid: 2_000_000_000, host: hostname(), osStartTime: null }),
+  );
+  const launches = document(0, ['prune', '--leftover-launches']);
+  assert.deepEqual(ids(launches.removed), []);
+  assert.deepEqual(ids(launches.leftoverLaunches.removed), ['broken']);
+  assert.deepEqual(readdirSync(stateDir).sort(), ['.gitignore', 'asleep', 'done', 'held']);
 
   const text = command(['prune', '--older-than', '0s', '--status', 'completed']);
   assert.equal(text.status, 0, text.stderr);
