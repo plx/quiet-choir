@@ -1222,15 +1222,24 @@ describe('package sections and registry names through the CLI', { timeout: 120_0
     cli,
     stateDir,
   }) => {
-    const fixture = await project();
+    // `main` has no description of its own, `other` has one.
+    const fixture = await project({ other: rosterOther() });
+    const main = `demo/main@1\t${join(fixture.dir, 'workflows', 'main.ts')}`;
+    const other = `demo/other@1\t${join(fixture.dir, 'workflows', 'other.ts')}\tReview the change.`;
     const listed = await cli.run(WorkflowListDefinitions, [fixture.root]);
     expect(listed.error, listed.stderr).toBeUndefined();
-    expect(listed.stdout).toContain(
-      `demo/main@1\t${join(fixture.dir, 'workflows', 'main.ts')}\tpackage demo@1: A demo package.`,
+    expect(listed.stdout.trim().split('\n')).toEqual([
+      `${main}\t\tpackage demo@1: A demo package.`,
+      `${other}\tpackage demo@1: A demo package.`,
+    ]);
+    const manifest = join(fixture.dir, 'package.ts');
+    await writeFile(
+      manifest,
+      (await readFile(manifest, 'utf8')).replace("  description: 'A demo package.',\n", ''),
     );
-    expect(listed.stdout).toContain(
-      `demo/other@1\t${join(fixture.dir, 'workflows', 'other.ts')}\t`,
-    );
+    const undescribed = await cli.run(WorkflowListDefinitions, [fixture.root]);
+    expect(undescribed.error, undescribed.stderr).toBeUndefined();
+    expect(undescribed.stdout.trim().split('\n')).toEqual([main, other]);
     const cwd = vi.spyOn(process, 'cwd').mockReturnValue(fixture.root);
     try {
       const ran = await cli.run(WorkflowExecute, [

@@ -237,7 +237,9 @@ Entries are sorted by file path or package root. Listing names must be unique: t
 same name, or a loose workflow literally named like a package entry, are duplicates, while two
 packages that both declare `review` list as `demo/review` and `other/review`. Human rows read
 `demo/main@1<TAB><module><TAB><workflow description>`, followed by
-`<TAB>package demo@1: <package description>` when the package has a description.
+`<TAB>package demo@1: <package description>` when the package has a description. The workflow
+description column is then empty when the workflow has none, so the package is always the fourth
+column.
 
 By-name dispatch (`workflow execute NAME`) takes either spelling. An exact listing name wins, so a
 loose `main` stays runnable beside `demo/main`; otherwise a bare name selects the one package

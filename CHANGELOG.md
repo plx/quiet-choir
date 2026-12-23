@@ -215,6 +215,9 @@
   `noteSchema` (TS7006, TS2322) when an observer poll with the same note type came earlier in the
   workflow, and TypeScript 7.0 rejected every one. The inline form always worked. Only the order of
   the members of `CommandPollSource` changes.
+- Keep the package text of a human `workflow list-defs` row in the fourth column (#646). A package
+  workflow without its own description now has an empty description column; before, the package text
+  moved into it.
 - Read a JSON file again when a CommonJS module requires it from outside the workflow's or package's
   directory (#641). After an edit, a second load in the same process, such as a later run of one
   `tick`, used the old contents while the source fingerprint had the new ones. The tsx update below

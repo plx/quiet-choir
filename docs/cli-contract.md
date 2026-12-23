@@ -162,9 +162,10 @@ Entries are ordered by file path or package root, then by declaration order. Lis
 workflow names, must be unique: two packages that both declare `review` list fine, while two
 packages with one name, or a loose workflow named `demo/main` beside package `demo`, are duplicates.
 Human rows read `demo/main@1<TAB><module><TAB><description>` followed by
-`<TAB>package demo@1: <package description>` when the package has one. `execute NAME` resolves an
-exact listing name first, then a bare workflow name that exactly one package declares; a bare name
-several packages declare fails `load.definition` with
+`<TAB>package demo@1: <package description>` when the package has one; the description column is
+then empty when the workflow has none. `execute NAME` resolves an exact listing name first, then a
+bare workflow name that exactly one package declares; a bare name several packages declare fails
+`load.definition` with
 `Workflow name review is ambiguous: demo/review, other/review; use <package>/<workflow>`, and an
 unknown name fails `load.definition` with `Unknown workflow name`. Without `--registry-dir`, a FILE
 argument that names no existing path and matches `<package>/<workflow>` (a package name, one `/`, no
