@@ -241,7 +241,8 @@ before the request reports nothing. See [usage and budgets](usage-and-budgets.md
 The cookbook recipe
 [`decide-then-act.workflow.ts`](../examples/patterns/decide-then-act.workflow.ts) routes a support
 ticket with a decider, drafts a reply with a tool-less agent, then grades the reply with a second
-decider. Its support module [`deciders.ts`](../examples/patterns/deciders.ts) holds the data:
+decider that answers two questions in one call. Its support module
+[`deciders.ts`](../examples/patterns/deciders.ts) holds the data:
 
 ```ts
 export const jev = jevCompatible({
@@ -258,6 +259,9 @@ export const deskRoster = defineRoster({
 
 export const route = choice({ instructions: '…', options: { answer: null, escalate: '…' } });
 export const resolved = noul({ instructions: 'Does the reply resolve the ticket?' });
+export const grounded = noul({
+  instructions: 'Does the reply promise only what the ticket supports?',
+});
 ```
 
 `jevCompatible` names no `baseUrl`, so the operator supplies the host with
@@ -271,9 +275,11 @@ export const resolved = noul({ instructions: 'Does the reply resolve the ticket?
 3. Otherwise drafts the reply with `ctx.roster.Responder.value('reply', …)`. The entry has no tools,
    so `--require-grants` asks for no grant.
 4. Grades it with
-   `ctx.roster.Grader.decide('grade', { state: { ticket, reply }, questions: { resolved } })`. This
-   is the step `ctx.decide('grade', { provider: 'jev', … })` records, plus `meta.roster: 'Grader'`.
-5. Returns `sent` when `resolved.noul >= 0.9` and `needs-review` otherwise.
+   `ctx.roster.Grader.decide('grade', { state: { ticket, reply }, questions: { grounded, resolved } })`:
+   one request and one durable step for both questions. This is the step
+   `ctx.decide('grade', { provider: 'jev', … })` records, plus `meta.roster: 'Grader'`.
+5. Returns `sent` when `grounded.noul` and `resolved.noul` are both at least 0.9, and `needs-review`
+   otherwise.
 
 Rehearse it with no host and no token:
 
@@ -287,8 +293,8 @@ npm run --silent cli -- workflow inspect desk
 The fixture file answers the agent call `reply` under `calls` and both decisions under `decisions`.
 `inspect` then lists `triage` and `grade` with their provider, requested and served models, each
 question's headline answer and confidence, and tokens. `test/decide-then-act.test.ts` runs the
-recipe under `--harness fixture`, under `--dry-run` with and without the file, and with a
-low-confidence triage answer that escalates.
+recipe under `--harness fixture`, under `--dry-run` with and without the file, with a low-confidence
+triage answer that escalates, and with a draft that fails one of the two questions.
 
 ## Fixtures and dry runs
 

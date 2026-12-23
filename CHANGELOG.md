@@ -2,6 +2,10 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Grade the draft of the
+  [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
+  in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.
+  A fixture file copied from the recipe needs an answer for the new `grounded` question.
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at

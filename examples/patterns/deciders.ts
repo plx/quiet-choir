@@ -29,3 +29,6 @@ export const route = choice({
   options: { answer: null, escalate: 'Needs account access, a refund or a judgment call.' },
 });
 export const resolved = noul({ instructions: 'Does the reply resolve the ticket?' });
+export const grounded = noul({
+  instructions: 'Does the reply promise only what the ticket supports?',
+});

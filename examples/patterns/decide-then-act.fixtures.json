@@ -14,9 +14,9 @@
       "usage": { "inputTokens": 140, "outputTokens": 9 }
     },
     "grade": {
-      "answers": { "resolved": { "noul": 0.95 } },
+      "answers": { "grounded": { "noul": 0.97 }, "resolved": { "noul": 0.95 } },
       "model": "jev-1.13",
-      "usage": { "inputTokens": 180, "outputTokens": 4 }
+      "usage": { "inputTokens": 195, "outputTokens": 8 }
     }
   }
 }
