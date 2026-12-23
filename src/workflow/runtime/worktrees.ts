@@ -762,10 +762,15 @@ export class RunWorktrees {
             },
           );
           const tree = commitId(await git.text(path, ['write-tree'], capture));
-          const original = commitId(
-            await git.text(ledger.repo, ['rev-parse', `${base}^{tree}`], capture),
-          );
-          if (tree !== original) {
+          const treeOf = async (commit: string): Promise<string> =>
+            commitId(await git.text(ledger.repo, ['rev-parse', `${commit}^{tree}`], capture));
+          if (tree === (await treeOf(base))) return state;
+          if (saved && tree === (await treeOf(start))) {
+            // This effect changed nothing on a changed handle, so the snapshot it started from
+            // stays the handle's latest: an unchanged `commit` in its receipt says so.
+            state.commit = start;
+            state.ref = saved.ref;
+          } else {
             const commit = await this.commit(
               ledger,
               tree,
@@ -779,16 +784,16 @@ export class RunWorktrees {
             await this.warnEscapingSymlinks(id, ledger, path, start, commit, capture);
             state.commit = commit;
             state.ref = ref;
-            state.files = changedFiles(
-              (
-                await git.run(
-                  ledger.repo,
-                  ['diff', '--name-status', '-z', '--find-renames', base, commit, '--'],
-                  capture,
-                )
-              ).stdout,
-            );
           }
+          state.files = changedFiles(
+            (
+              await git.run(
+                ledger.repo,
+                ['diff', '--name-status', '-z', '--find-renames', base, state.commit, '--'],
+                capture,
+              )
+            ).stdout,
+          );
           return state;
         },
       };

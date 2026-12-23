@@ -121,6 +121,38 @@ commit. A failed write cannot become the next effect's baseline. Local `StepCont
 mapped execution directory; the handle's `path` is the repository root. Write through managed
 effects, not body code using `handle.path`: body code reruns and bypasses serialization.
 
+An agent call's receipt on a handle is cumulative: `files` lists everything that differs from
+`handle.base`, whichever effect changed it. To see whether one effect changed anything, compare
+`commit` with the previous receipt. The same `commit` means that it changed nothing, and null means
+that the tree is back at `handle.base`. Commands and local steps return no receipt. Inside the
+handle, `HEAD` is always its latest snapshot, so the [std Git helpers](std.md) list what any single
+effect changed:
+
+```ts
+const before = await std.exec.head(ctx, 'before', { worktree: tree });
+await ctx.exec('install', ['npm', 'install', 'zod'], { worktree: tree });
+const installed = await std.exec.head(ctx, 'installed', { worktree: tree });
+const files = await std.exec.changedFiles(ctx, 'files', `${before}..${installed}`);
+```
+
+A command that only reads leaves the snapshot as it is. One that writes is captured too, so a test
+run can add its coverage report to the handle. To integrate without such by-products, merge what was
+there before them instead of the handle: an agent's receipt, or a commit recorded with
+`std.exec.head` after a command.
+
+```ts
+await ctx.exec('test', ['npm', 'test'], { worktree: tree });
+const change = {
+  base: tree.base,
+  commit: installed === tree.base ? null : installed,
+  ref: null,
+  files: [],
+};
+const merged = await ctx.merge('integrate', [change]);
+```
+
+`worktrees.captureExclude` keeps known by-products out of every snapshot instead.
+
 Handles belong to one run. Forks create new handles; immutable `WorktreeChange` results can be
 reused from the source run. Cleaning a fork never removes source-owned caches or pins.
 

@@ -138,3 +138,15 @@ options enter the step input only when supplied, as `commit` does; `from` enters
 preparation, so a resume compares again. One function (`mergeStart`) decides for the real merge and
 the dry-run preview. Only the real merge checks that `from.commit` descends from `from.base`, which
 matters for a result built by hand.
+
+## Amendment: effects that change nothing on a handle (#774)
+
+Capture compared the tree only with the handle's base, so an effect that changed nothing on a
+changed handle still made a new snapshot commit and pin, and its receipt looked like a change. It
+now compares with the snapshot the effect started from as well, after the base, and keeps that
+snapshot and its pin when they are equal. A repeated `commit` in a handle's receipts therefore means
+that the effect changed nothing. Receipts stay cumulative, and saved ones replay as saved.
+
+The files of one effect need no new field or option: `HEAD` in a handle's checkout is its latest
+snapshot, which is now a documented guarantee, so `std.exec.head` and `std.exec.changedFiles` answer
+it for agents, commands and steps alike.

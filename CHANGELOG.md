@@ -210,6 +210,11 @@
   After a resume, the rules for steps replayed from a checkpoint are listed too.
   `workflow answer --resume` now prints the warnings of a completed run on stderr, as `execute` and
   `resume` do; before, only its JSON result had them.
+- Keep a handle's snapshot when an effect on it changes nothing (#774; amends ADR 0022). Before, a
+  command that only read, or an agent that edited nothing, still added a snapshot commit and a pin
+  to a handle that earlier effects had changed. Its receipt now repeats the previous `commit`, so a
+  workflow can tell the two apart. The guide shows how to list what one agent, command or step
+  changed, and how to merge a handle without a later check's by-products.
 - Let `ctx.merge` publish exactly what was verified (#768; amends ADR 0022). `from: integrated`
   fast-forwards a checkout or branch target to an earlier merge's commit, and `onto: COMMIT` pins
   the commit an integration starts from. Both refuse a target that moved, naming both commits, in a

@@ -18,11 +18,15 @@ export interface WorktreeHandle {
   readonly base: string;
 }
 
-/** A captured change remains usable after its cache directory has been removed. */
+/**
+ * A captured change remains usable after its cache directory has been removed. On a shared handle it
+ * is cumulative: everything that differs from the handle's base after the effect, whichever effect
+ * changed it. An effect that changed nothing repeats the previous receipt's `commit`.
+ */
 export interface WorktreeChange {
   /** Commit from which this change was captured. */
   readonly base: string;
-  /** Snapshot commit, or null when the tree is unchanged. */
+  /** Snapshot commit, or null when the tree equals the base. */
   readonly commit: string | null;
   /** Run-owned ref keeping the snapshot reachable, or null for an unchanged tree. */
   readonly ref: string | null;
