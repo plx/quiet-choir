@@ -101,7 +101,7 @@ export class DoctorExecutor implements Executor<
           `Workflow type check failed: ${checked.diagnostics.map((item) => item.message).join('; ')}`,
         );
       this.signal?.throwIfAborted();
-      const imported = await importWorkflow(analyzed.plan);
+      const imported = await importWorkflow(analyzed.plan, checked.sourceFiles);
       try {
         const description = describeWorkflow(imported.definition, analyzed.plan.entrypoint);
         const definitions = harnessDefinitions(imported.definition);

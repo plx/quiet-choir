@@ -34,7 +34,6 @@ const typecheckCache = new TypecheckProgramCache();
 const roots: string[] = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
-  Reflect.deleteProperty(globalThis, 'choirEngine');
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
@@ -47,7 +46,10 @@ interface ProjectOptions {
   readonly commonjs?: boolean;
   /** Body of `workflows/other.ts`, replacing the default. */
   readonly other?: string;
-  /** Put `other` in `workflows/other.cts`, which the manifest imports by default interop. */
+  /**
+   * Put `other` in `workflows/other.cts`, which the manifest imports by default interop, and its
+   * output prefix in `workflows/helper.cts`, which it imports as `./helper.cjs`.
+   */
   readonly otherCts?: boolean;
   /** A package-level prompt set over `prompts/Review.md` with this template. */
   readonly template?: string;
@@ -151,18 +153,13 @@ async function project(options: ProjectOptions = {}) {
   await mkdir(join(dir, 'lib'));
   await writeFile(join(dir, 'lib', 'unused.ts'), 'export const unused = 1;\n');
   const otherFile = options.otherCts === true ? 'other.cts' : 'other.ts';
-  // A .cts module that an ESM manifest imports is required without tsx's .js to .ts mapping, so
-  // it takes the engine from the test process instead of importing it.
   if (options.otherCts === true)
-    Object.assign(globalThis, { choirEngine: await import('../src/index.js') });
+    await writeFile(join(dir, 'workflows', 'helper.cts'), "export const prefix = 'other';\n");
   await writeFile(
     join(dir, 'workflows', otherFile),
     options.other ??
       (options.otherCts === true
-        ? otherSource.replace(
-            `import { defineWorkflow, z } from ${engine};`,
-            `const { defineWorkflow, z } = (globalThis as unknown as { choirEngine: typeof import(${engine}, { with: { 'resolution-mode': 'import' } }) }).choirEngine;`,
-          )
+        ? `import { prefix } from './helper.cjs';\n${otherSource.replace('`other:$', '`${prefix}:$')}`
         : otherSource),
   );
   const prompts = options.template !== undefined;
@@ -648,19 +645,56 @@ export default defineWorkflow({
     expect(after).toMatchObject({ ok: true, run: { output: 'edited:reviewed' } });
   });
 
-  it('re-evaluates a .cts workflow edited between runs under an ESM manifest in one process', async ({
+  it('refuses an accepted resume after a CommonJS package workflow changes version in one process', async ({
+    stateDir,
+  }) => {
+    const fixture = await project({ commonjs: true });
+    const failed = await execute(fixture, stateDir, 'cjs-version', null);
+    expect(failed).toMatchObject({ ok: false, run: { status: 'failed' } });
+    await writeFile(fixture.marker, '');
+    await writeFile(
+      join(fixture.dir, 'workflows', 'main.ts'),
+      mainSource.replace("version: '1'", "version: '2'"),
+    );
+    const resumed = await execute(fixture, stateDir, 'cjs-version', null, {
+      resume: true,
+      acceptCodeChange: true,
+    });
+    expect(resumed).toMatchObject({ ok: false, code: 'run.incompatible' });
+    expect(resumed.ok ? '' : resumed.message).toContain('version');
+  });
+
+  it('re-evaluates JSON outside a CommonJS package edited between runs in one process', async ({
+    stateDir,
+  }) => {
+    const fixture = await project({
+      commonjs: true,
+      other: `import shared from '../../shared/data.json';\n${otherSource.replace('`other:$', '`${shared.prefix}:$')}`,
+    });
+    const shared = join(fixture.root, 'shared');
+    await mkdir(shared);
+    await writeFile(join(shared, 'data.json'), '{ "prefix": "one" }\n');
+    const before = await execute(fixture, stateDir, 'cjs-shared-before', 'other');
+    expect(before).toMatchObject({ ok: true, run: { output: 'one:reviewed' } });
+    await writeFile(join(shared, 'data.json'), '{ "prefix": "two" }\n');
+    const after = await execute(fixture, stateDir, 'cjs-shared-after', 'other');
+    expect(after).toMatchObject({ ok: true, run: { output: 'two:reviewed' } });
+  });
+
+  it('re-evaluates a .cts workflow and its helper edited between runs under an ESM manifest in one process', async ({
     stateDir,
   }) => {
     const fixture = await project({ otherCts: true });
     const before = await execute(fixture, stateDir, 'esm-cts-before', 'other');
     expect(before).toMatchObject({ ok: true, run: { output: 'other:reviewed' } });
+    const helper = join(fixture.dir, 'workflows', 'helper.cts');
+    await writeFile(helper, "export const prefix = 'helped';\n");
+    const helped = await execute(fixture, stateDir, 'esm-cts-helper', 'other');
+    expect(helped).toMatchObject({ ok: true, run: { output: 'helped:reviewed' } });
     const otherFile = join(fixture.dir, 'workflows', 'other.cts');
     await writeFile(
       otherFile,
-      (await readFile(otherFile, 'utf8')).replace(
-        '`other:${reply.output}`',
-        '`edited:${reply.output}`',
-      ),
+      (await readFile(otherFile, 'utf8')).replace('`${prefix}:$', '`edited:$'),
     );
     const after = await execute(fixture, stateDir, 'esm-cts-after', 'other');
     expect(after).toMatchObject({ ok: true, run: { output: 'edited:reviewed' } });

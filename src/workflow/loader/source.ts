@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import type { WorkflowLaunch } from '../runtime/question-model.js';
@@ -24,6 +25,16 @@ async function projectRoot(entrypoint: string, config: string | undefined): Prom
   }
 }
 
+/**
+ * Whether the real path `file` is quiet-choir's own src/dist implementation or lies under a
+ * `node_modules` directory, so it is not part of the workflow's own code. @internal
+ */
+export function isEngineOrInstalledSource(file: string): boolean {
+  const engineRoot = realpathSync(fileURLToPath(new URL('../../../', import.meta.url)));
+  const top = relative(engineRoot, file).split(sep)[0];
+  return top === 'src' || top === 'dist' || file.split(sep).includes('node_modules');
+}
+
 /** Hash canonical project-relative source files, excluding quiet-choir's own src/dist implementation. @internal */
 export async function fingerprintSources(
   plan: TypecheckPlan,
@@ -32,7 +43,6 @@ export async function fingerprintSources(
   const entrypoint = await realpath(plan.entrypoint);
   const config = plan.configuration.kind === 'tsconfig' ? plan.configuration.path : undefined;
   const root = await projectRoot(entrypoint, config);
-  const engineRoot = await realpath(fileURLToPath(new URL('../../../', import.meta.url)));
   const paths = [
     ...new Set(
       await Promise.all(
@@ -44,9 +54,7 @@ export async function fingerprintSources(
   ].sort();
   const files: Record<string, string> = {};
   for (const file of paths) {
-    const enginePath = relative(engineRoot, file).split(sep);
-    if (file !== entrypoint && (enginePath[0] === 'src' || enginePath[0] === 'dist')) continue;
-    if (file.split(sep).includes('node_modules') && file !== entrypoint) continue;
+    if (file !== entrypoint && isEngineOrInstalledSource(file)) continue;
     const key = relative(root, file).split(sep).join('/');
     Object.defineProperty(files, key, {
       value: createHash('sha256')

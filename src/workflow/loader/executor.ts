@@ -981,7 +981,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
             },
           );
       } else {
-        const imported = await importWorkflow(plan.typecheck);
+        const imported = await importWorkflow(plan.typecheck, checked.sourceFiles);
         unregister = imported.dispose;
         definition = imported.definition;
       }

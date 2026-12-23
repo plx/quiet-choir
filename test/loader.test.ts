@@ -381,6 +381,97 @@ export default defineWorkflow({
   });
 });
 
+/** Write a workflow at `file` whose body returns `expression`, after `head`. */
+async function returning(file: string, head: string, expression: string): Promise<void> {
+  await writeFile(
+    file,
+    `${imports}
+${head}
+export default defineWorkflow({
+  name: 'reload', version: '1', input: z.null(), output: z.string(),
+  async run() { return ${expression}; },
+});
+`,
+  );
+}
+
+/** Run `file` in this process and return its output. */
+async function outputOf(file: string, root: string, runId: string): Promise<unknown> {
+  const result = await executor().execute({
+    ...plan(file),
+    kind: 'workflow.execute',
+    runId,
+    stateDir: join(root, 'state'),
+    cwd: root,
+    resume: false,
+    input: null,
+  });
+  if (result.kind !== 'workflow.run.result') throw new Error(JSON.stringify(result));
+  return result.run.output;
+}
+
+describe('CommonJS modules across loads in one process', { timeout: 60_000 }, () => {
+  it('re-evaluates an edited single-module CommonJS workflow', async () => {
+    const { file, root } = await fixture('', 'cts');
+    await returning(file, '', "'one'");
+    expect(await outputOf(file, root, 'before')).toBe('one');
+    await returning(file, '', "'two'");
+    expect(await outputOf(file, root, 'after')).toBe('two');
+  });
+
+  it('re-evaluates edited code and JSON outside the directory of a CommonJS workflow', async () => {
+    const { root } = await fixture('');
+    await writeFile(join(root, 'package.json'), '{"type":"commonjs"}');
+    await mkdir(join(root, 'flows'));
+    await mkdir(join(root, 'lib'));
+    const file = join(root, 'flows', 'main.workflow.ts');
+    await returning(
+      file,
+      "import { code } from '../lib/code.js';\nimport data from '../lib/data.json';",
+      '`${code}, ${data.value}`',
+    );
+    const write = async (value: string): Promise<void> => {
+      await writeFile(join(root, 'lib', 'code.ts'), `export const code = '${value}';`);
+      await writeFile(join(root, 'lib', 'data.json'), JSON.stringify({ value }));
+    };
+    await write('one');
+    expect(await outputOf(file, root, 'before')).toBe('one, one');
+    await write('two');
+    expect(await outputOf(file, root, 'after')).toBe('two, two');
+  });
+
+  it('resolves .cjs specifiers to .cts inside a module an ESM workflow imports', async () => {
+    const { root } = await fixture('');
+    await mkdir(join(root, 'flows'));
+    await mkdir(join(root, 'lib'));
+    const file = join(root, 'flows', 'main.workflow.ts');
+    await returning(
+      file,
+      "import { early, late } from '../lib/module.cjs';",
+      '`${early}, ${late()}`',
+    );
+    await writeFile(
+      join(root, 'lib', 'module.cts'),
+      `import { early } from './early.cjs';
+export { early };
+export const late = () => (require('./late.cjs') as { readonly late: string }).late;
+`,
+    );
+    await writeFile(
+      join(root, 'lib', 'early.cts'),
+      "import data from './data.json';\nexport const early = data.value;",
+    );
+    const write = async (value: string): Promise<void> => {
+      await writeFile(join(root, 'lib', 'data.json'), JSON.stringify({ value }));
+      await writeFile(join(root, 'lib', 'late.cts'), `export const late = '${value}';`);
+    };
+    await write('one');
+    expect(await outputOf(file, root, 'before')).toBe('one, one');
+    await write('two');
+    expect(await outputOf(file, root, 'after')).toBe('two, two');
+  });
+});
+
 // Decision fixtures through the executor (#652): --dry-run and --harness fixture answer ctx.decide
 // without building a provider transport, and `workflow fixtures` exports decision steps.
 // measured: like the loader suite above, dominated by the tsImport compile of each module.

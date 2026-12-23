@@ -32,7 +32,8 @@ Only `package.ts` and the workflow modules are required. The directory name shou
 Every module is TypeScript (`.ts`, `.mts` or `.cts`). The loader refuses a `package.js`,
 `package.mjs`, `package.cjs`, `package.mts` or `package.cts` manifest, and each workflow must be the
 default export of a TypeScript module in the package. JavaScript dependencies under `node_modules`
-are unaffected.
+are unaffected. A package may mix ES modules and `.cts` modules. As TypeScript requires, import
+`helper.cts` as `./helper.cjs`.
 
 ## The manifest
 

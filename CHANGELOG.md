@@ -215,6 +215,11 @@
   `noteSchema` (TS7006, TS2322) when an observer poll with the same note type came earlier in the
   workflow, and TypeScript 7.0 rejected every one. The inline form always worked. Only the order of
   the members of `CommandPollSource` changes.
+- Read a JSON file again when a CommonJS module requires it from outside the workflow's or package's
+  directory (#641). After an edit, a second load in the same process, such as a later run of one
+  `tick`, used the old contents while the source fingerprint had the new ones. The tsx update below
+  fixes the same problem for code. It also lets a `.cts` module that an ESM workflow or package
+  imports require `helper.cts` as `./helper.cjs`, which failed with `Cannot find module` (#644).
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at

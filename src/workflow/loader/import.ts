@@ -11,6 +11,7 @@ import type { WorkflowDefinition } from '../runtime/model.js';
 import type { WorkflowDeclaration } from '../runtime/child-model.js';
 import { packageOf } from '../package/index.js';
 import type { WorkflowPackage } from '../package/model.js';
+import { isEngineOrInstalledSource } from './source.js';
 import {
   TYPESCRIPT_DECLARATION_EXTENSIONS,
   TYPESCRIPT_SOURCE_EXTENSIONS,
@@ -48,18 +49,19 @@ export class PackageSelectionError extends Error {
 
 /**
  * One tsx loader in a fresh namespace for the entrypoint's module format: `require` for CommonJS,
- * `import` (with a CommonJS registration in the same namespace, as `tsImport` does) otherwise. ESM
- * loads through it share one module cache, so a module the entrypoint already evaluated is
- * returned, not run again. CommonJS modules a required entrypoint reaches are cached by file
- * outside the namespace, so a later `require` in it may evaluate a module again; `exporters`
- * instead finds the cached modules whose default export is a given value. Every load, ESM or
- * CommonJS, first drops the cached CommonJS modules under the entrypoint's directory (outside
- * `node_modules`), so it re-evaluates the package's or workflow's own modules rather than reusing
- * ones an earlier load in this process evaluated before an edit; an ESM manifest can import
- * `.cts` workflows that live in that cache. `dispose` unregisters the CommonJS loader; the ESM hooks
- * stay registered, as with `tsImport`, because trusted code may still import lazily.
+ * `import` (with a CommonJS registration in the same namespace, as `tsImport` does) otherwise.
+ * Modules a load reaches are cached under the namespace, so one the entrypoint already evaluated
+ * is returned, not run again, and a new loader evaluates the current source. The exception is JSON
+ * that a CommonJS module requires, which is cached by file for the whole process, so creating a
+ * loader first evicts the workflow's own files from `require`'s cache. `exporters` finds the cached
+ * CommonJS modules whose default export is a given value. `dispose` unregisters the CommonJS
+ * loader; the ESM hooks stay registered, as with `tsImport`, because trusted code may still import
+ * lazily.
  */
-function namespacedLoader(plan: TypecheckPlan): {
+function namespacedLoader(
+  plan: TypecheckPlan,
+  sourceFiles: readonly string[],
+): {
   readonly load: (path: string) => Promise<unknown>;
   readonly exporters?: (value: unknown) => string[];
   readonly dispose?: () => void;
@@ -68,14 +70,12 @@ function namespacedLoader(plan: TypecheckPlan): {
     module: ts.ModuleKind.NodeNext,
     moduleResolution: ts.ModuleResolutionKind.NodeNext,
   });
+  evictWorkflowFiles(plan.entrypoint, sourceFiles);
   const namespace = randomUUID();
   if (format === ts.ModuleKind.CommonJS) {
     const registered = registerCommonJs({ namespace });
     return {
-      load: (path) => {
-        evictCommonJsModules(dirname(realpathSync(plan.entrypoint)));
-        return Promise.resolve(registered.require(path, import.meta.url) as unknown);
-      },
+      load: (path) => Promise.resolve(registered.require(path, import.meta.url) as unknown),
       exporters: (value) =>
         Object.values(createRequire(import.meta.url).cache).flatMap((module) =>
           module === undefined || defaultExport(module.exports) !== value
@@ -90,12 +90,7 @@ function namespacedLoader(plan: TypecheckPlan): {
     namespace,
     ...(plan.configuration.kind === 'tsconfig' ? { tsconfig: plan.configuration.path } : {}),
   });
-  return {
-    load: (path) => {
-      evictCommonJsModules(dirname(realpathSync(plan.entrypoint)));
-      return registered.import(path, import.meta.url) as Promise<unknown>;
-    },
-  };
+  return { load: (path) => registered.import(path, import.meta.url) as Promise<unknown> };
 }
 
 /** A CommonJS cache key without the `?namespace=<id>` query tsx adds to a namespaced module. */
@@ -105,22 +100,32 @@ function withoutNamespace(filename: string): string {
 }
 
 /**
- * Drop from `require`'s cache every module whose real path lies under `directory` and outside a
- * `node_modules` directory there, so the next `require` evaluates the current source. It runs
- * synchronously, right before the synchronous `require` that loads the entrypoint.
+ * Drop the workflow's own files from `require`'s cache: those of the compiler's `sourceFiles` that
+ * the source fingerprint covers, wherever they live, and everything under the entrypoint's
+ * directory outside `node_modules`.
  */
-function evictCommonJsModules(directory: string): void {
+function evictWorkflowFiles(entrypoint: string, sourceFiles: readonly string[]): void {
+  const directory = dirname(realPathOf(entrypoint));
+  const sources = new Set(
+    sourceFiles.map(realPathOf).filter((file) => !isEngineOrInstalledSource(file)),
+  );
   const cache = createRequire(import.meta.url).cache;
   for (const key of Object.keys(cache)) {
-    const file = withoutNamespace(key);
-    let real: string;
-    try {
-      real = realpathSync(file);
-    } catch {
-      real = file;
-    }
-    if (isInside(directory, real) && !relative(directory, real).split(sep).includes('node_modules'))
+    const file = realPathOf(withoutNamespace(key));
+    if (
+      sources.has(file) ||
+      (isInside(directory, file) && !relative(directory, file).split(sep).includes('node_modules'))
+    )
       Reflect.deleteProperty(cache, key);
+  }
+}
+
+/** The real path of `file`, or `file` itself when it does not exist. */
+function realPathOf(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch {
+    return file;
   }
 }
 
@@ -140,11 +145,15 @@ function exportsWorkflow(module: unknown, selected: unknown): boolean {
   );
 }
 
-/** Import already type-checked, trusted workflow code, preserving the CommonJS loader until disposed. @internal */
+/**
+ * Import already type-checked, trusted workflow code, preserving the CommonJS loader until
+ * disposed. `sourceFiles` are the type check's, as for {@link importPackage}. @internal
+ */
 export async function importWorkflow(
   plan: TypecheckPlan,
+  sourceFiles: readonly string[],
 ): Promise<{ definition: WorkflowDefinition<unknown, unknown>; dispose?: () => void }> {
-  const loader = namespacedLoader(plan);
+  const loader = namespacedLoader(plan, sourceFiles);
   try {
     const definition = defaultExport(await loader.load(plan.entrypoint));
     try {
@@ -231,7 +240,7 @@ export async function importPackage(
   sourceFiles: readonly string[],
   options: PackageImportOptions,
 ): Promise<ImportedPackage> {
-  const loader = namespacedLoader(plan);
+  const loader = namespacedLoader(plan, sourceFiles);
   try {
     const value = defaultExport(await loader.load(plan.entrypoint));
     const manifestDirectory = await realpath(dirname(plan.entrypoint));
