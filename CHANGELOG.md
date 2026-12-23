@@ -28,7 +28,8 @@
   hold (#797; ADR 0064). `{% if lens == 'user_needs' %}` with an option named `user-needs` always
   took the `else` branch, and nothing said so. The check now fails with the file, the line, the
   literal and the options, for `==`, `!=`, `in [...]` and `not in [...]`, also through dotted paths.
-  A workflow with such a comparison is refused by `validate`, `execute` and `runWorkflow`, also on
+  When several prompts share a file, the literal must be an option of at least one of them. A
+  workflow with such a comparison is refused by `validate`, `execute` and `runWorkflow`, also on
   resume: correct the literal, then resume with `--accept-code-change`, or fork if that changes the
   prompt of a completed call. The same check no longer calls a parameter named like a template
   global (`range`, `dict`, `namespace`) unused, and it now reports a misspelled path under one.

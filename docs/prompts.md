@@ -346,10 +346,16 @@ known, the file and line of the problem. Checks fail when:
   never matches, so the prompt would silently take the `else` branch.
 
 The comparison check reads `==` and `!=` with the string on either side, `in ['a', 'b']` and
-`not in [...]`. It follows dotted paths and wrappers as the path check does, and it is best effort
-too. It skips an operand changed by a filter, `~` or arithmetic, a name that the entry or its
-closure also binds (a loop variable, `set`, `with`, a macro parameter or an import), and comparisons
-inside fragments.
+`not in [...]`, in any tag, such as `{% set quick = mode == 'quick' %}`. It follows dotted paths and
+wrappers as the path check does, and it is best effort too. It skips:
+
+- an operand changed by a filter, `~` or arithmetic;
+- a name that the entry or its closure also binds: a loop variable, a `set` target or an import.
+  Every name in a `with`, `macro` or `call(...)` tag counts as bound;
+- comparisons inside fragments.
+
+Several prompts of a set may share one file, each with its own `z.literal`. A comparison there fails
+only when the string is an option of none of them.
 
 A `params` key that neither the entry nor anything it includes, extends or imports reads is a
 warning, not an error. A `params` key named like an engine global (`range`, `dict`, `namespace`)

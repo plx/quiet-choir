@@ -571,6 +571,7 @@ describe('checkPromptSets comparisons (#797)', () => {
     maybe: Kind.nullable().optional(),
     set: Kind.default('bug').readonly(),
     yes: z.literal('yes'),
+    on: z.literal([true, 1, 'auto']),
     issue: z.object({ kind: Kind, labels: z.array(z.object({ kind: Kind })) }).optional(),
     either: z.union([Kind, z.string()]),
     choice: z.discriminatedUnion('type', [z.object({ type: z.literal('a'), kind: Kind })]),
@@ -618,6 +619,15 @@ describe('checkPromptSets comparisons (#797)', () => {
       options,
     ],
     ['an inline if', "\n{{ 'a' if kind == 'bgu' else 'b' }}", 'kind', "'bgu'", options],
+    ['a set value', "\n{% set isBug = kind == 'bgu' %}{{ isBug }}", 'kind', "'bgu'", options],
+    ['a keyword argument', "\n{{ dict(isBug=kind == 'bgu') }}", 'kind', "'bgu'", options],
+    [
+      'options that are not strings',
+      "\n{% if on == 'true' %}b{% endif %}",
+      'on',
+      "'true'",
+      'true (not a string), 1 (not a string), auto',
+    ],
     [
       'an escaped literal',
       "\n{% if kind == 'won\\'t fxi' %}b{% endif %}",
@@ -662,6 +672,7 @@ describe('checkPromptSets comparisons (#797)', () => {
       'a union, record, array, pipe or string',
       "{{ either == 'x' }}{{ choice.type == 'x' }}{{ byName.a == 'x' }}{{ issue.labels[0].kind == 'x' }}{{ piped == 'x' }}{{ text == 'x' }}",
     ],
+    ['a chained comparison', "{{ text == kind == 'x' }}{{ text != kind == 'x' }}"],
     ['a list with a computed item', "{{ kind in ['x', text] }}"],
     [
       'prose, comments, raw blocks and strings',
@@ -678,6 +689,31 @@ describe('checkPromptSets comparisons (#797)', () => {
       params,
     );
     expect(errors).toEqual([]);
+  });
+
+  it('refuses a comparison in a shared file only when it can match for none of its prompts', async () => {
+    const mode = (value: z.ZodType) => ({ file: 'Review.md', params: z.object({ mode: value }) });
+    const errors = async (literal: string, schemas: Readonly<Record<string, z.ZodType>>) => {
+      const directory = await root({
+        'Review.md': `{% if mode == '${literal}' %}Be quick.{% else %}Be deep.{% endif %}`,
+        // Another file of the set does not count.
+        'Other.md': '{{ mode }}',
+      });
+      const set = definePrompts(directory, {
+        ...Object.fromEntries(Object.entries(schemas).map(([name, value]) => [name, mode(value)])),
+        Other: { file: 'Other.md', params: z.object({ mode: z.string() }) },
+      });
+      const descriptor = promptSetDescriptor(set);
+      if (!descriptor) throw new Error('Expected a descriptor.');
+      return checkPromptSets([descriptor]).errors;
+    };
+    const [Quick, Deep] = [z.literal('quick'), z.literal('deep')];
+    expect(await errors('quick', { Quick, Deep })).toEqual([]);
+    expect(await errors('quik', { Any: z.string(), Deep })).toEqual([]);
+    expect(await errors('quik', { Quick, Deep })).toEqual([
+      "Prompt Quick (Review.md): Review.md:1: compares mode with 'quik', which is not one of its options: quick",
+      "Prompt Deep (Review.md): Review.md:1: compares mode with 'quik', which is not one of its options: deep",
+    ]);
   });
 
   it('skips a name that the template it extends binds around its block', async () => {

@@ -112,7 +112,8 @@ The comparison check covers `==`, `!=`, `in [...]` and `not in [...]` against st
 `z.enum` or `z.literal` parameter or a dotted path to one: `{% if lens == 'user_needs' %}` fails
 when the option is `user-needs`, and the error lists the options. It skips fragments, filtered
 operands, unions, arrays and records, and any name the template or its includes also bind (`for`,
-`set`, `with`, a macro parameter, an import).
+`set`, an import, and every name in a `with`, `macro` or `call(...)` tag). When several prompts of a
+set share a file, a comparison fails only when the string is an option of none of them.
 
 The joined-line warning covers the entry and its fragments, and names the fragment's file and line,
 once per prompt set. In `At {{ file }}{% if line %}:{{ line }}{% endif %}` the `{% endif %}` eats

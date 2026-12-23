@@ -244,7 +244,10 @@ function isMark(token: Token | undefined, value: string): boolean {
   return token !== undefined && token.kind !== 'string' && token.value === value;
 }
 
-/** Tokens that may stand before and after a comparison that is a whole expression of its own. */
+/**
+ * Tokens that may stand before and after a comparison that is a whole expression of its own. So may
+ * the `=` of an assignment or a keyword argument before it.
+ */
 const opens = ['(', '[', ',', 'and', 'or', 'not', 'if', 'elif', 'else'];
 const closes = [')', ']', ',', 'and', 'or', 'if', 'else'];
 
@@ -262,7 +265,9 @@ function comparisonsIn(
   const add = (path: Span, literals: readonly StringToken[], whole: Span): void => {
     const before = parts[whole[0] - 1];
     const after = parts[whole[1] + 1];
-    if (before !== undefined && !opens.some((mark) => isMark(before, mark))) return;
+    // The `=` of `==`, `!=` and the like follows another mark, not a name.
+    const assigned = isMark(before, '=') && parts[whole[0] - 2]?.kind === 'name';
+    if (before !== undefined && !assigned && !opens.some((mark) => isMark(before, mark))) return;
     if (after !== undefined && !closes.some((mark) => isMark(after, mark))) return;
     const name = parts.slice(path[0], path[1] + 1).map((token) => token.value);
     found.push({ path: name.join(''), literals });

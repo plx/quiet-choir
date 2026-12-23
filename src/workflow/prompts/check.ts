@@ -94,6 +94,11 @@ function options(schema: unknown): ReadonlySet<unknown> | undefined {
   return values instanceof Set ? values : undefined;
 }
 
+/** An option as an error lists it. No string equals an option that is not one, so those say so. */
+function shownOption(value: unknown): string {
+  return typeof value === 'string' ? value : `${String(value)} (not a string)`;
+}
+
 /**
  * Follow a dotted path (`issue.author.login`) through the parameter shape, best effort: null when
  * the walk stops at anything that is not a plain object schema, else the schema the path ends at or
@@ -117,9 +122,18 @@ function walkPath(
   return { schema };
 }
 
+/** The {@link options} of the parameter a dotted path ends at, or undefined when unknown. */
+function optionsAt(
+  shape: Readonly<Record<string, unknown>>,
+  path: string,
+): ReadonlySet<unknown> | undefined {
+  const end = walkPath(shape, path);
+  return end !== null && 'schema' in end ? options(end.schema) : undefined;
+}
+
 function checkEntry(
   environment: PromptEnvironment,
-  root: string,
+  { root, entries }: PromptSetDescriptor,
   name: string,
   entry: PromptSetDescriptor['entries'][string],
   errors: string[],
@@ -254,14 +268,17 @@ function checkEntry(
         `reads ${end.missing}, which its params schema does not declare (parsing drops unknown keys, so the render would fail)`,
       );
   }
+  // Prompts that share a file may each narrow a parameter to the option they pass, so a comparison
+  // is refused only when it can match for none of them.
+  const sharing = Object.values(entries).filter((other) => other.file === entry.file);
   for (const { path, raw, value, line } of comparisons) {
     if (bound.has(path.split('.')[0] ?? path)) continue;
-    const end = walkPath(shape, path);
-    const allowed = end !== null && 'schema' in end ? options(end.schema) : undefined;
-    if (allowed !== undefined && !allowed.has(value))
-      error(
-        `${at(entry.file, line)}: compares ${path} with ${raw}, which is not one of its options: ${[...allowed].map(String).join(', ')}`,
-      );
+    const allowed = optionsAt(shape, path);
+    if (allowed === undefined) continue;
+    if (sharing.some((other) => optionsAt(other.params.shape, path)?.has(value) ?? true)) continue;
+    error(
+      `${at(entry.file, line)}: compares ${path} with ${raw}, which is not one of its options: ${[...allowed].map(shownOption).join(', ')}`,
+    );
   }
   // An entry that failed to read or parse reads nothing, so it gets no unused-key warnings.
   for (const key of failed.has(entry.file) ? [] : keys)
@@ -282,11 +299,12 @@ function checkEntry(
  * literal without `ignore missing` that resolves inside the root and exists; no template names
  * `random`, `randrange` or `lipsum`; the entry's undeclared variables are schema keys, and dotted
  * paths match plain object schemas (best effort); and a string literal the entry compares with an
- * enum or literal parameter is one of its values. A schema key that neither the entry nor its
- * include/extends/import closure reads is a warning. So is a tag or comment that ends a line of
- * output anywhere in the closure and joins the next line to it, reported once per file of a set,
- * under the first entry that reaches the file. Fragments are parsed but not held to the schema,
- * since they may read the loop variables of the template that includes them. @internal
+ * enum or literal parameter is one of its values, in this entry or in another entry of the set with
+ * the same file. A schema key that neither the entry nor its include/extends/import closure reads is
+ * a warning. So is a tag or comment that ends a line of output anywhere in the closure and joins the
+ * next line to it, reported once per file of a set, under the first entry that reaches the file.
+ * Fragments are parsed but not held to the schema, since they may read the loop variables of the
+ * template that includes them. @internal
  */
 export function checkPromptSets(descriptors: readonly PromptSetDescriptor[]): PromptChecks {
   const errors: string[] = [];
@@ -297,7 +315,7 @@ export function checkPromptSets(descriptors: readonly PromptSetDescriptor[]): Pr
       return {
         root: descriptor.root,
         entries: Object.entries(descriptor.entries).map(([name, entry]) =>
-          checkEntry(environment, descriptor.root, name, entry, errors, joinsReported),
+          checkEntry(environment, descriptor, name, entry, errors, joinsReported),
         ),
       };
     } finally {

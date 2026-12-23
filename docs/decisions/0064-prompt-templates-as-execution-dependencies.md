@@ -11,7 +11,8 @@
   blank line after it. `+` or `-` in the closing delimiter says which is meant and silences it.
 - Amended by #797 (§3): an entry that compares an enum or literal parameter with a string that is
   not one of its values is an error, best effort like the nested paths. Such a comparison never
-  matches, so its option silently takes another branch. Fragments, filtered operands and names the
+  matches, so its option silently takes another branch. When several entries share the file, the
+  string must be a value for at least one of them. Fragments, filtered operands and names the
   closure binds are skipped.
 
 ## Context
