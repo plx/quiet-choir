@@ -88,6 +88,11 @@ primitive supersedes a workaround, update its recipe and traps in the same PR.
   `no-restricted-imports` and a pure module's guard under
   `@typescript-eslint/no-restricted-imports`. `test/import-boundaries.test.ts` names every guard
   that another entry replaces, and every guard whose file has moved.
+- `npm run typecheck` checks the test tree, negative type tests included, with TypeScript 7 only. An
+  assertion about types that workflow authors see must also hold under the packaged TypeScript 6,
+  which `workflow validate` uses, so put it in `test/fixtures/schema-first-types.ts`: both compilers
+  check that file. Write a rejected call on one line below its `@ts-expect-error`, because the
+  compilers can report the same error at different places.
 - Add or update an architecture decision record under `docs/decisions/` when a choice has durable,
   cross-cutting consequences.
 - The import closure of `src/workflow/runtime/model.ts` (the authoring model, including

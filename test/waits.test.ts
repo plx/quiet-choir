@@ -3004,15 +3004,11 @@ it('types the poll context and the onError policy', () => {
           return Promise.resolve({ done: false, note: {} });
         },
       });
-      await ctx.poll('schema-wrong-note', {
-        input: null,
-        schema: z.null(),
-        every: 1,
-        timeoutMs: 1,
-        noteSchema,
-        // @ts-expect-error the returned note must match noteSchema
-        observe: () => Promise.resolve({ done: false, note: { seen: 'yes' } }),
-      });
+      // On one line: TypeScript 6 reports the error at the call, TypeScript 7 at the callback.
+      const noted = { input: null, schema: z.null(), every: 1, timeoutMs: 1, noteSchema };
+      const wrong = { done: false as const, note: { seen: 'yes' } };
+      // @ts-expect-error the returned note must match noteSchema
+      await ctx.poll('schema-wrong-note', { ...noted, observe: () => Promise.resolve(wrong) });
       // Null, or the previous note forwarded as is, is allowed whatever the schema.
       await ctx.poll('schema-null-note', {
         input: null,
