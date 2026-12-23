@@ -419,6 +419,11 @@ schema revision 15) and export turns them into exec rules. Choices:
   pinned with `call` when the record is incomplete, so a replay fails at the first omitted command
   rather than answering it wrongly, even when it repeats a retained command. Without a bound a
   looping callback would grow a record that every save rewrites.
+- (#524) Bound the output over a whole run as well, to 16 MiB, since a map of many such steps grew
+  the record by up to 1 MiB for each. Later parents then record their commands as `omitted`. The sum
+  is taken from the saved steps at each commit, so it also holds for resumes, retries and the steps
+  a fork copies. The bound is a constant, and recording has no off switch: nobody has asked for one,
+  and a policy field is hard to take back.
 - A poll exports only its terminal observation, and only when a poll completed the wait. Its first
   replayed check then gets the terminal answers and completes, which also works under `--dry-run`
   (one observation, #323), under suspend mode across processes (where call counters restart) and

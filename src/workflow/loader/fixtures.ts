@@ -13,9 +13,15 @@ import { SETTLED_PARSED_MAX_BYTES } from '../runtime/exec.js';
 import { EXEC_HEAD_LIMIT, EXEC_TAIL_LIMIT } from '../runtime/exec-error.js';
 import type { ExecStepError, ExecSummary } from '../runtime/exec-model.js';
 import { execResultSchema, execSummarySchema } from '../runtime/exec-schema.js';
+import {
+  MAX_INNER_COMMAND_BYTES,
+  MAX_INNER_COMMANDS,
+  MAX_RUN_INNER_COMMAND_BYTES,
+} from '../runtime/inner-commands.js';
 import { RunRefusedError } from '../runtime/run-errors.js';
 import type { FailureOrigin, InnerCommand, RunRecord, StepRecord } from '../runtime/store.js';
 import { stepErrorKind, stepFailureOrigin } from './failure-kind.js';
+import { nameList } from './name-list.js';
 
 /**
  * Export saved agent outputs, settled agent failures, absorbed agent failures (steps left `failed`
@@ -330,6 +336,22 @@ function innerCommandsExported(step: StepRecord): boolean {
   );
 }
 const pollCompletion = z.object({ by: z.literal('poll') });
+
+/**
+ * The warning for an export that cannot answer every command of a step callback or poll observer,
+ * because the run recorded only a prefix of them; undefined when it can. @internal
+ */
+export function incompleteExportWarning(run: RunRecord): string | undefined {
+  const parents = Object.entries(run.steps)
+    .filter(([, step]) => innerCommandsExported(step) && (step.innerCommands?.omitted ?? 0) > 0)
+    .sort((a, b) => (a[1].seq ?? 0) - (b[1].seq ?? 0))
+    .map(([stepId]) => stepId);
+  return parents.length === 0
+    ? undefined
+    : `The run did not record every command that ${parents.length === 1 ? 'step' : 'steps'} ${nameList(parents)} ran through context.exec, so a replay fails there at the first command without a rule. A run keeps at most ${String(MAX_INNER_COMMANDS)} commands and ${mebibytes(MAX_INNER_COMMAND_BYTES)} of output per attempt, and ${mebibytes(MAX_RUN_INNER_COMMAND_BYTES)} in all. Write exec rules for the missing commands by hand.`;
+}
+
+const mebibytes = (bytes: number): string => `${String(bytes / 1_048_576)} MiB`;
 
 /**
  * One exec rule per recorded inner command of `parentId` that a replay can reproduce, in recorded

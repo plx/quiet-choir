@@ -38,6 +38,10 @@ import { prepareExec } from '../src/workflow/runtime/exec.js';
 import {
   MAX_INNER_COMMAND_BYTES,
   MAX_INNER_COMMANDS,
+  MAX_RUN_INNER_COMMAND_BYTES,
+  recordInnerCommands,
+  type InnerCommand,
+  type InnerCommands,
 } from '../src/workflow/runtime/inner-commands.js';
 import { cappedHang } from './setup/hang.js';
 
@@ -1051,6 +1055,131 @@ describe('inner command records (#317)', () => {
     ]);
     expect(bounded?.omitted).toBe(2);
   });
+
+  it('gives a step the prefix that fits in what the other steps leave of the run bound (#524)', () => {
+    const third = Math.floor(MAX_RUN_INNER_COMMAND_BYTES / 3);
+    const command = (bytes: number): InnerCommand => ({
+      command: ['gh'],
+      envSha256: '',
+      inputSha256: '',
+      structured: false,
+      // Two bytes a character: the bound counts UTF-8 bytes, of both streams.
+      result: {
+        ...{ code: 0, signal: null, truncated: false },
+        stdout: '\u00e9'.repeat(bytes / 4),
+        stderr: '\u00e9'.repeat(bytes / 4),
+      },
+    });
+    const failed: InnerCommand = {
+      ...{ command: ['gh'], envSha256: '', inputSha256: '', structured: false },
+      error: { kind: 'process', message: 'no output' },
+    };
+    const record = (commands: InnerCommand[], omitted?: number): InnerCommands => ({
+      attempt: 1,
+      commands,
+      ...(omitted === undefined ? {} : { omitted }),
+    });
+    const even = third - (third % 4);
+    const steps: Record<string, { innerCommands?: InnerCommands }> = {
+      other: { innerCommands: record([command(even)]) },
+      quiet: {},
+      retried: { innerCommands: record([command(even), command(even)]) },
+    };
+    const { retried } = steps as { retried: { innerCommands?: InnerCommands } };
+    // The record a retry replaces does not count, so its successor of the same size fits.
+    const same = record([command(even), command(even)]);
+    recordInnerCommands(steps, retried, same);
+    expect(retried.innerCommands).toBe(same);
+    // Three do not. A later small command is omitted too, so the rest stays a prefix.
+    recordInnerCommands(
+      steps,
+      retried,
+      record([failed, command(even), command(even), command(even), command(4)], 7),
+    );
+    expect(retried.innerCommands?.commands).toHaveLength(3);
+    expect(retried.innerCommands?.omitted).toBe(9);
+    // A record from before the bound may already be past it: then nothing more is kept.
+    steps['old'] = { innerCommands: record([command(even), command(even), command(even)]) };
+    recordInnerCommands(steps, retried, record([failed]));
+    expect(retried.innerCommands).toEqual({ attempt: 1, commands: [], omitted: 1 });
+    recordInnerCommands(steps, retried, undefined);
+    expect(retried).not.toHaveProperty('innerCommands');
+  });
+
+  // measured: 4.7 s alone on a 4-core machine at a load of 20 (saving 16 MB of output three times)
+  it(
+    'bounds the recorded output of a run across a map, a resume and a fork (#524)',
+    { timeout: 30_000 },
+    async () => {
+      const megabyte = 'm'.repeat(1_000_000);
+      let large = (name: string) => name.startsWith('item') || name === 'late';
+      let ready = false;
+      const runner: ProcessRunner = {
+        run: ({ command }) => {
+          const name = (command as readonly string[])[1] ?? '';
+          if (name === 'gate' && !ready) return Promise.reject(new Error('not ready'));
+          return Promise.resolve(reply(large(name) ? megabyte : 's'));
+        },
+      };
+      const parent = (ctx: Pick<WorkflowContext, 'step'>, name: string) =>
+        ctx.step('parent', {
+          input: name,
+          schema: z.null(),
+          run: async (context) => {
+            await context.exec(['gh', name]);
+            return null;
+          },
+        });
+      const workflow = definition(async (ctx) => {
+        await ctx.scope('first', () => parent(ctx, 'first'));
+        const items = Array.from({ length: 18 }, (_, index) => `item ${String(index)}`);
+        await ctx.map('items', items, { concurrency: 1 }, (item) => parent(ctx, item));
+        for (const name of ['gate', 'late', 'small'])
+          await ctx.scope(name, () => parent(ctx, name));
+        return null;
+      });
+      /** How many commands each parent kept and omitted, and the run's recorded output. */
+      const recorded = async (runId: string) => {
+        const steps = Object.entries((await readRun({ stateDir, runId })).steps);
+        const inner = steps.map(([id, step]) => [id, step.innerCommands] as const);
+        return {
+          omitted: inner.filter(([, entry]) => entry?.commands.length === 0).map(([id]) => id),
+          kept: inner.filter(([, entry]) => entry?.commands.length === 1).length,
+          bytes: inner
+            .flatMap(([, entry]) => entry?.commands ?? [])
+            .reduce((sum, entry) => sum + (entry.result?.stdout.length ?? 0), 0),
+        };
+      };
+      await expect(
+        runWorkflow(workflow, { ...setup('source'), processRunner: runner }),
+      ).rejects.toThrow('not ready');
+      // `first` and 16 items of 1 MB fit in 16 MiB, and the failed gate has no output.
+      const omittedItems = ['items/16/parent', 'items/17/parent'];
+      expect(await recorded('source')).toEqual({
+        omitted: omittedItems,
+        kept: 18,
+        bytes: 16_000_001,
+      });
+      // A resume counts what the first process recorded: 1 MB more does not fit, one byte does.
+      ready = true;
+      await runWorkflow(workflow, { ...setup('source'), resume: true, processRunner: runner });
+      const resumed = { omitted: [...omittedItems, 'late/parent'], kept: 19, bytes: 16_000_003 };
+      expect(await recorded('source')).toEqual(resumed);
+      // A fork counts a copied record like its own: here the live first step takes the place of
+      // item 15's.
+      large = (name) => name === 'first';
+      await runWorkflow(workflow, {
+        ...setup('fork'),
+        forkFrom: { runId: 'source', reuse: 'matching', invalidate: ['first/*'] },
+        processRunner: runner,
+      });
+      expect(await recorded('fork')).toEqual({
+        omitted: ['items/15/parent', ...resumed.omitted],
+        kept: 18,
+        bytes: 16_000_002,
+      });
+    },
+  );
 
   it('records a runner rejection as an error and drops the record on an attempt without commands', async () => {
     let attempts = 0;

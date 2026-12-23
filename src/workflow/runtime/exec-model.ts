@@ -221,9 +221,9 @@ export interface PollExecOptions extends StepExecOptions {
  * The commands are still recorded, for `workflow fixtures` only. The parent's step or wait record
  * keeps `innerCommands`: each command's argv or shell source, the `envSha256` and `inputSha256`
  * digests (never environment values or stdin) and the raw process result (exit code, signal,
- * stdout and stderr, up to 1 MiB per attempt), even when the call succeeds, fails or is
- * schema-parsed by `json`. A secret a command prints is therefore stored in the checkpoint and
- * journal, and a schema does not filter it out. Keep secrets out of command output.
+ * stdout and stderr, up to 1 MiB per attempt and 16 MiB per run), even when the call succeeds,
+ * fails or is schema-parsed by `json`. A secret a command prints is therefore stored in the
+ * checkpoint and journal, and a schema does not filter it out. Keep secrets out of command output.
  */
 export interface StepExecFunction<TOptions extends StepExecOptions = StepExecOptions> {
   /** Run a command and return a failure as a value instead of throwing it. It is not replayed. */

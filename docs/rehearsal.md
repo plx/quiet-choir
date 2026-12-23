@@ -191,13 +191,14 @@ is all the record holds, so a timeout's signal and partial output do not replay.
 gets no rule. Neither does one that failed with kind `configuration`, which must stay fatal, or with
 kind `unknown`, which a configuration error had in older records. A result with a signal, no exit
 code or truncated output gets no rule either. Recording is bounded per parent attempt to 256
-commands and 1 MiB of stdout plus stderr: past either bound the record keeps a contiguous prefix and
-counts the rest as `omitted`, and export emits rules for the prefix only. Every rule from such an
-incomplete record carries `call`, unique or not, so an omitted command that meets a retained rule's
-filters fails as unmatched at its parent instead of reusing that rule's answer. A parent with any
-recorded inner command sets `"commands": "fixture"`, even when no rule came from it, so a replay
-that drifts or reaches an unexported command fails at its parent. Runs recorded before schema
-revision 15 have no inner command records.
+commands and 1 MiB of stdout plus stderr, and per run to 16 MiB of that output over all parents:
+past any bound the record keeps a contiguous prefix, which can be empty, and counts the rest as
+`omitted`. Export emits rules for the prefix only and warns on stderr, naming the parents whose
+commands are missing. Every rule from such an incomplete record carries `call`, unique or not, so an
+omitted command that meets a retained rule's filters fails as unmatched at its parent instead of
+reusing that rule's answer. A parent with any recorded inner command sets `"commands": "fixture"`,
+even when no rule came from it, so a replay that drifts or reaches an unexported command fails at
+its parent. Runs recorded before schema revision 15 have no inner command records.
 
 Completed `ctx.decide` steps export as `decisions` entries keyed by full step ID, with their
 `answers`, the served `model` when one was recorded and the last attempt's known token counts as

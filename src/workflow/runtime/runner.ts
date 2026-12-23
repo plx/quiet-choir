@@ -83,6 +83,7 @@ import {
 import { executeCommand, prepareExec, processRequest } from './exec.js';
 import { execIdentityKey, type InternalExecIdentity } from './exec-identity.js';
 import { execResultSchema, pollExecOptionsSchema, stepExecOptionsSchema } from './exec-schema.js';
+import { recordInnerCommands } from './inner-commands.js';
 import { createStepExec, type StepExecDependencies, type StepExecHandle } from './step-exec.js';
 import { ExecError, failureAroundCommand } from './exec-error.js';
 import type {
@@ -2104,6 +2105,8 @@ export async function runWorkflow<
         };
         delete copied.failureStamp;
         delete copied.failureHistory;
+        // The copy counts toward this run's bound on recorded output, not the source's.
+        recordInnerCommands(record.steps, copied, copied.innerCommands);
         // The source's scopes name its own invocations; the copy records where this run used it.
         if (stepMapItems === undefined) delete copied.mapItems;
         else copied.mapItems = stepMapItems;
@@ -2389,9 +2392,7 @@ export async function runWorkflow<
                   );
                   // Export-only: the attempt's completion or failure save persists it, and no
                   // identity, replay or reuse path reads it.
-                  const inner = innerExec.records();
-                  if (inner) step.innerCommands = inner;
-                  else delete step.innerCommands;
+                  recordInnerCommands(record.steps, step, innerExec.records());
                 }
               });
               if (transcript) {
@@ -3588,10 +3589,7 @@ export async function runWorkflow<
             result,
             commit: () => {
               const step = record.steps[id];
-              if (!step) return;
-              const inner = innerExec.records();
-              if (inner) step.innerCommands = inner;
-              else delete step.innerCommands;
+              if (step) recordInnerCommands(record.steps, step, innerExec.records());
             },
           };
         });

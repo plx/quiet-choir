@@ -31,7 +31,7 @@ import { WorkflowNotifications } from './notifications.js';
 import { eventMessage } from './event-line.js';
 import { WorkflowEventLog, type EventLogTarget } from './events.js';
 import { recordEventLines, type EventFollowCursor } from './event-follow.js';
-import { fixturesFromRun } from './fixtures.js';
+import { fixturesFromRun, incompleteExportWarning } from './fixtures.js';
 import { decodeStepTranscript } from './transcript.js';
 import {
   harnessConfigDigest,
@@ -686,7 +686,10 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       if (plan.kind === 'workflow.fixtures') {
         stage = 'run.unreadable';
         const run = await readRequiredRun({ runId: plan.runId, stateDir: plan.stateDir });
-        return { kind: 'workflow.fixtures.result', ok: true, fixtures: fixturesFromRun(run) };
+        const fixtures = fixturesFromRun(run);
+        const incomplete = incompleteExportWarning(run);
+        if (incomplete !== undefined) this.#options.logger.log('warn', incomplete);
+        return { kind: 'workflow.fixtures.result', ok: true, fixtures };
       }
       if (plan.kind === 'workflow.transcript') {
         stage = 'run.unreadable';

@@ -1,15 +1,13 @@
 import type { FixtureHarness } from '../../harnesses/fixture.js';
 import type { FixtureProcessRunner } from '../../harnesses/fixture-exec.js';
-
-/** Most rules or entries one warning of a real run names; a dry run's report names them all. */
-const NAMED_RULES = 10;
+import { nameList } from './name-list.js';
 
 /** The warning for exec rules that matched no command, or nothing without any. @internal */
-export function staleExecWarning(rules: readonly string[]): string[] {
-  return rules.length === 0
+export function staleExecWarning(rules: string): string[] {
+  return rules === ''
     ? []
     : [
-        `Exec fixture rules ${rules.join(', ')} matched no command; check their step, argvPrefix, op, digests, occurrence and call. Rules for steps replayed from a checkpoint are always stale.`,
+        `Exec fixture rules ${rules} matched no command; check their step, argvPrefix, op, digests, occurrence and call. Rules for steps replayed from a checkpoint are always stale.`,
       ];
 }
 
@@ -17,20 +15,20 @@ export function staleExecWarning(rules: readonly string[]): string[] {
  * The warning for decision entries that answered no attempt, or nothing without any. `alsoStale`
  * extends what the last sentence says is always stale. @internal
  */
-export function staleDecisionWarning(entries: readonly string[], alsoStale = ''): string[] {
-  return entries.length === 0
+export function staleDecisionWarning(entries: string, alsoStale = ''): string[] {
+  return entries === ''
     ? []
     : [
-        `Decision fixture entries ${entries.join(', ')} answered no decision; check their step IDs, which must be exact and fully qualified. Entries for steps replayed from a checkpoint${alsoStale} are always stale.`,
+        `Decision fixture entries ${entries} answered no decision; check their step IDs, which must be exact and fully qualified. Entries for steps replayed from a checkpoint${alsoStale} are always stale.`,
       ];
 }
 
 /** The warning for agent rules that matched no call, or nothing without any. @internal */
-export function staleCallWarning(rules: readonly string[]): string[] {
-  return rules.length === 0
+export function staleCallWarning(rules: string): string[] {
+  return rules === ''
     ? []
     : [
-        `Agent fixture rules ${rules.join(', ')} matched no call; check their step, harness and attempt. Rules for steps replayed from a checkpoint are always stale.`,
+        `Agent fixture rules ${rules} matched no call; check their step, harness and attempt. Rules for steps replayed from a checkpoint are always stale.`,
       ];
 }
 
@@ -75,15 +73,8 @@ export function staleFixtureWarnings({ global, named, exec }: RunFixtures): stri
     }),
   );
   return [
-    ...staleExecWarning(bounded((exec?.stale() ?? []).map(String))),
-    ...staleDecisionWarning(bounded(global?.staleDecisions() ?? [])),
-    ...staleCallWarning(bounded(calls)),
+    ...staleExecWarning(nameList((exec?.stale() ?? []).map(String))),
+    ...staleDecisionWarning(nameList(global?.staleDecisions() ?? [])),
+    ...staleCallWarning(nameList(calls)),
   ];
-}
-
-/** The first {@link NAMED_RULES} names and how many more there are. */
-function bounded(names: readonly string[]): readonly string[] {
-  return names.length <= NAMED_RULES
-    ? names
-    : [...names.slice(0, NAMED_RULES), `and ${String(names.length - NAMED_RULES)} more`];
 }

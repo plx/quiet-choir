@@ -162,10 +162,11 @@ result (a spawn failure or a timeout) gets an error rule with its kind, message 
 not a timeout's signal or partial output. A cancelled one, one of kind `configuration` or `unknown`
 (a configuration error in older records) and a result with a signal, no exit code or truncated
 output get no rule. Recording keeps at most 256 commands and 1 MiB of stdout plus stderr per parent
-attempt, as a contiguous prefix with the rest counted as `omitted`; export emits rules for the
-prefix, each with `call` when the record is incomplete, so an omitted command matching a retained
-rule's filters fails as unmatched. A parent with any recorded inner command sets
-`"commands": "fixture"`. Runs recorded before schema revision 15 have no inner command records.
+attempt, and 16 MiB of that output per run, as a contiguous prefix with the rest counted as
+`omitted`; export warns about each parent it cannot cover and emits rules for the prefix, each with
+`call` when the record is incomplete, so an omitted command matching a retained rule's filters fails
+as unmatched. A parent with any recorded inner command sets `"commands": "fixture"`. Runs recorded
+before schema revision 15 have no inner command records.
 
 Completed `ctx.decide` steps export as `decisions` entries keyed by full step ID, with their
 `answers`, the served `model` when one was recorded and the last attempt's known token counts as

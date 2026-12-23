@@ -24,6 +24,7 @@ import { disposableRunCopy } from '../runtime/accepted-replay-preflight.js';
 import { resolveStateDir } from '../runtime/paths.js';
 import type { HarnessSelection } from './harness-selection.js';
 import { summarizeRun, type RunSummary } from './inspection.js';
+import { nameList } from './name-list.js';
 import {
   callRuleName,
   staleCallWarning,
@@ -427,13 +428,8 @@ export class RehearsalHarness extends FixtureHarness {
   private refinementWarnings(): string[] {
     if (this.refinedSteps.size === 0) return [];
     const ids = [...this.refinedSteps];
-    const shown = ids.slice(0, REFINEMENT_WARNING_IDS).join(', ');
-    const more =
-      ids.length > REFINEMENT_WARNING_IDS
-        ? ` and ${String(ids.length - REFINEMENT_WARNING_IDS)} more`
-        : '';
     return [
-      `${ids.length === 1 ? 'Step' : 'Steps'} ${shown}${more}: custom Zod refinements cannot be expressed in JSON Schema; fixture/synthesized values still undergo the original validation.`,
+      `${ids.length === 1 ? 'Step' : 'Steps'} ${nameList(ids)}: custom Zod refinements cannot be expressed in JSON Schema; fixture/synthesized values still undergo the original validation.`,
     ];
   }
 
@@ -476,9 +472,9 @@ export class RehearsalHarness extends FixtureHarness {
     const staleCalls = new Set(this.staleCalls().map(({ index }) => index));
     const staleCallFixtures = this.callSources.filter((_, index) => staleCalls.has(index));
     for (const warning of [
-      ...staleExecWarning(staleExecFixtures.map(String)),
-      ...staleDecisionWarning(staleDecisionFixtures, ' or stubbed with --stub-steps'),
-      ...staleCallWarning(staleCallFixtures.map(callRuleName)),
+      ...staleExecWarning(staleExecFixtures.join(', ')),
+      ...staleDecisionWarning(staleDecisionFixtures.join(', '), ' or stubbed with --stub-steps'),
+      ...staleCallWarning(staleCallFixtures.map(callRuleName).join(', ')),
     ])
       this.warnings.add(warning);
     // A resume of a completed run returns its output without running the body or emitting an event,
@@ -549,9 +545,6 @@ function commandEntry(
     structured: request.schema !== null,
   };
 }
-
-/** The most step ids the grouped refinement warning names. */
-const REFINEMENT_WARNING_IDS = 10;
 
 function hasRefinement(schema: z.ZodType): boolean {
   const seen = new Set<object>();

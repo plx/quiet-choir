@@ -187,6 +187,11 @@
   identities of `pr.view`, `waitChecks` and `waitReview` changed, so a run that has a completed
   `pr.view`, or a `waitChecks` or `waitReview` in any state, open or completed, refuses to resume:
   start a new run. `waitPr` is unaffected.
+- Bound the output of `context.exec` commands that a run records for fixture export to 16 MiB over
+  all its steps (#524; amends ADR 0016). Only each step's attempt was bounded, to 1 MiB, so a map of
+  many chatty steps kept growing the record. Past the bound a step counts its commands as omitted,
+  and `workflow fixtures` now warns, naming the steps whose commands it cannot export. A replay
+  fails at the first missing command, as before.
 - Let an exec fixture rule find a command by its `op` label (#675; amends ADR 0016 and ADR 0044).
   `{ "step": "review", "op": "pr.head", "json": … }` answers that read of a GitHub wait, where a
   rule had to repeat the whole GraphQL query. Every read of `quiet-choir/github` and of its waits

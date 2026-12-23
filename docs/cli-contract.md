@@ -554,7 +554,8 @@ their `kind` unless it is `process`, and their exit code, signal, output and `st
 `call` only when the parent ran more than one matching command. `ctx.decide` steps become
 `decisions` entries: completed ones with their answers, settled and absorbed failures as `error`
 entries, except a configuration failure, which gets none. `"commands": "fixture"` is set when the
-run has at least one completed or failed command, or any recorded inner command. See
+run has at least one completed or failed command, or any recorded inner command. A warning on stderr
+names the steps for which the run kept only part of those commands. See
 [workflow rehearsal](rehearsal.md).
 
 Failures have these fields:

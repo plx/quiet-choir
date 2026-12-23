@@ -34,7 +34,7 @@ import { readHarnessSelection } from '../src/workflow/loader/harness-selection.j
 import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
 import { staleFixtureWarnings } from '../src/workflow/loader/stale-fixtures.js';
 import { digest, jsonValue } from '../src/workflow/runtime/json.js';
-import type { RunRecord } from '../src/workflow/runtime/store.js';
+import { writeRun, type RunRecord } from '../src/workflow/runtime/store.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
 import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
 
@@ -2445,6 +2445,57 @@ describe('fixture export of inner context.exec commands (#317)', () => {
     expect(fixtures.exec?.at(-1)).toEqual({ ...key('loop', ['gh', '255']), call: 1, stdout: 'x' });
   });
 
+  it('warns about a parent whose commands the run did not record, and the replay fails there (#524)', async () => {
+    const workflow = definition(z.json(), async (ctx) => {
+      for (const id of ['kept', 'cut'])
+        await ctx.step(id, {
+          input: null,
+          schema: z.null(),
+          run: async (context) => {
+            await context.exec(['gh', id]);
+            return null;
+          },
+        });
+      return null;
+    });
+    const { source } = await exportSource(
+      workflow,
+      scripted({ 'gh kept': [reply('k')], 'gh cut': [reply('c')] }),
+    );
+    const logged: string[] = [];
+    const exported = async () => {
+      const result = await new WorkflowExecutor({
+        logger: new ThresholdLogger('warn', (line) => logged.push(line)),
+      }).execute({ kind: 'workflow.fixtures', runId: source.id, stateDir });
+      if (result.kind !== 'workflow.fixtures.result') throw new Error(JSON.stringify(result));
+      return result.fixtures;
+    };
+    await exported();
+    expect(logged).toEqual([]);
+    // What a parent records once other steps have used up the run's bound.
+    const record = await readRun({ runId: source.id, stateDir });
+    const cut = record.steps['cut'] ?? expect.fail();
+    cut.innerCommands = { attempt: 1, commands: [], omitted: 1 };
+    await writeRun(stateDir, record);
+    const fixtures = await exported();
+    expect(logged).toEqual([
+      expect.stringContaining(
+        'The run did not record every command that step cut ran through context.exec, so a replay fails there at the first command without a rule. A run keeps at most 256 commands and 1 MiB of output per attempt, and 16 MiB in all.',
+      ),
+    ]);
+    expect(fixtures.commands).toBe('fixture');
+    expect(fixtures.exec).toEqual([{ ...key('kept', ['gh', 'kept']), stdout: 'k' }]);
+    const refuse = { run: () => Promise.reject(new Error('spawned a real command')) };
+    await expect(
+      runWorkflow(workflow, {
+        ...options('fixture'),
+        harness: new FixtureHarness(fixtures),
+        processRunner: refuse,
+        execRunner: new FixtureProcessRunner(fixtures, refuse),
+      }),
+    ).rejects.toThrow('No exec fixture matches step cut: ["gh","cut"]');
+  });
+
   it('pins a retained command with call when the byte bound omitted an identical later one, so the replay fails at the parent', async () => {
     const workflow = definition(z.json(), (ctx) =>
       ctx.step('diff', {
@@ -2791,7 +2842,7 @@ export default defineWorkflow({
       calls: Array.from({ length: 12 }, (_, index) => ({ step: `s${String(index)}`, text: '' })),
     });
     expect(staleFixtureWarnings({ global, named: new Map() })).toEqual([
-      expect.stringContaining('8 (step s8), 9 (step s9), and 2 more matched no call;'),
+      expect.stringContaining('8 (step s8), 9 (step s9) and 2 more matched no call;'),
     ]);
     expect(staleFixtureWarnings({ named: new Map() })).toEqual([]);
   });

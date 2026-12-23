@@ -167,7 +167,8 @@ aborted with its observation signal, so `observeTimeoutMs` and the deadline boun
 The runtime does keep a record of them, for `workflow fixtures` only: the parent's step or wait
 record carries `innerCommands`, each command's argv or shell source, its `envSha256` and
 `inputSha256` digests (never environment values or stdin) and its raw result (exit code, signal,
-stdout and stderr), at most 256 commands and 1 MiB of output per attempt.
+stdout and stderr), at most 256 commands and 1 MiB of output per attempt and 16 MiB of output per
+run.
 
 > **Command output is retained.** Whatever a command prints, including secrets, can be stored in the
 > checkpoint and journal, whether the command succeeds or fails. For `context.exec.json` the
