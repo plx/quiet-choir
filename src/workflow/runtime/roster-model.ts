@@ -99,6 +99,10 @@ export interface RosterDeciderEntry {
  * harness in `H` takes its declared option schema. There is no cross-harness block and no
  * `extends`; spread a shared entry instead. An entry that sets both `harness` and `decider` fails
  * typecheck.
+ *
+ * Declare a shared entry as `const Reader = { harness: 'claude', … } satisfies RosterEntry`. It
+ * keeps the literal harness without `as const`, and a wrong key is reported at the constant. For a
+ * registered harness write `satisfies RosterEntry<readonly [typeof myHarness]>`.
  */
 export type RosterEntry<H extends readonly HarnessDeclaration[] = readonly []> =
   | ({
@@ -331,16 +335,19 @@ export type CheckedRoster<TRoster> = 0 extends 1 & TRoster
  * The parameter type `defineRoster` checks entries against: each entry must match a
  * {@link RosterEntry} member, and {@link NoExtraKeys} rejects keys that member does not declare,
  * which a generic parameter would otherwise accept. This is what rejects a `codex` block or
- * `sandbox` on a Claude entry. An entry map whose names did not infer as literals (such as a
- * value typed `Record<string, RosterEntry>`) is refused, since it cannot type `ctx.roster`.
+ * `sandbox` on a Claude entry. An entry map whose names did not infer as literals is refused, since
+ * it cannot type `ctx.roster`: an entry matches no harness, a shared entry lost its literal
+ * `harness` (declare it with `satisfies RosterEntry`), or the value is typed
+ * `Record<string, RosterEntry>`.
  */
 export type CheckedRosterEntries<
   E,
   H extends readonly HarnessDeclaration[],
 > = string extends keyof E
   ? // The entry map did not infer literally (an entry matched no harness): refuse it, rather than
-    // silently typing `ctx.roster` with an index signature.
-    never
+    // silently typing `ctx.roster` with an index signature. TypeScript prints this text as the
+    // parameter type.
+    'An entry matches no harness: check its harness name and the type of each option, and declare a shared entry with `satisfies RosterEntry`'
   : E & {
       readonly [K in keyof E]: NoExtraKeys<E[K], RosterEntry<H>>;
     };

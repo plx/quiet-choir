@@ -11,6 +11,7 @@ import {
   type Agent,
   type AgentResult,
   type AnyRoster,
+  type CheckedRosterEntries,
   type DeepReadonlyOption,
   type JsonInput,
   type JsonValue,
@@ -19,6 +20,7 @@ import {
   type RosterAgents,
   type RosterDecider,
   type RosterDeciderEntry,
+  type RosterEntries,
   type RosterEntry,
   type Settled,
   type WorkflowContext,
@@ -338,6 +340,60 @@ it('types each entry from its own harness options', () => {
   };
   defineRoster({ Mechanic: { harness: 'codex', effort: 'none' } });
   expect([claude, codex, registered, rejected]).toHaveLength(4);
+});
+
+it('takes a shared entry declared with satisfies RosterEntry (#627)', () => {
+  const Reader = { harness: 'claude', tools: ['Read'], maxTurns: 3 } satisfies RosterEntry;
+  const Mechanic = { harness: 'codex', sandbox: 'workspace-write' } satisfies RosterEntry;
+  const Scout = { harness: 'fake', thinking: 'deep' } satisfies RosterEntry<readonly [typeof fake]>;
+  const Triage = { decider: 'jev' } satisfies RosterEntry;
+  const Tracker = {
+    harness: 'claude',
+    isolation: 'inherit',
+    mcpServers: { tracker: { command: 'x', args: ['--stdio'] } },
+  } satisfies RosterEntry;
+  const shared = defineRoster(
+    { Reader, Deep: { ...Reader, model: 'opus' }, Mechanic, Scout, Triage, Tracker },
+    { harnesses: [fake] },
+  );
+  const inline = defineRoster(
+    {
+      Reader: { harness: 'claude' },
+      Deep: { harness: 'claude' },
+      Mechanic: { harness: 'codex' },
+      Scout: { harness: 'fake' },
+      Triage: { decider: 'jev' },
+      Tracker: { harness: 'claude' },
+    },
+    { harnesses: [fake] },
+  );
+  // The constants keep their harness literals, so ctx.roster is typed as for inline entries.
+  expectTypeOf<RosterAgents<typeof shared>>().toEqualTypeOf<RosterAgents<typeof inline>>();
+  // @ts-expect-error -- a misspelled key is reported at the constant.
+  const misspelled = { harness: 'claude', toolz: ['Read'] } satisfies RosterEntry;
+  expect([shared.Deep.model, misspelled.harness]).toEqual(['opus', 'claude']);
+  expect(Object.keys(shared)).toEqual(Object.keys(inline));
+});
+
+it('refuses an entry that matches no harness, saying what to check (#627)', () => {
+  const widened = { harness: 'claude', tools: ['Read'] };
+  const erased: Record<string, RosterEntry> = { Reader: { harness: 'claude' } };
+  // Never called: a misspelled harness would also throw at runtime.
+  const refused = () => {
+    // @ts-expect-error -- the constant widened its harness to string.
+    defineRoster({ Reader: widened });
+    // @ts-expect-error -- maxTurns is a number.
+    defineRoster({ Reader: { harness: 'claude', maxTurns: 'x' } });
+    // @ts-expect-error -- no harness has this name.
+    defineRoster({ Reader: { harness: 'cluade' } });
+    // @ts-expect-error -- the entry names are not known.
+    defineRoster(erased);
+  };
+  expect(refused).toBeTypeOf('function');
+  // The parameter type is what the compiler prints: a sentence, not `never`.
+  type Parameter = CheckedRosterEntries<RosterEntries, readonly []>;
+  expectTypeOf<Parameter>().not.toBeNever();
+  expectTypeOf<Parameter>().toExtend<`${string}satisfies RosterEntry${string}`>();
 });
 
 it('makes registered harness options readonly at every depth, keeping tuples', () => {

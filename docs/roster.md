@@ -66,8 +66,24 @@ registered one.
 An entry cannot set the per-call-only keys (`prompt`, `schema`, `cwd`, `worktree`, `onError`,
 `retry` and Codex `images`), nor `profile`, `extends`, `access`, `addDirRoots` or the cross-harness
 `claude`, `codex` and `harnesses` blocks. The both-sides keys `addDirs`, `timeoutMs` and
-`idleTimeoutMs` are defaults a call may extend or replace. There is no inheritance: spread a shared
-entry, as in `{ ...Reviewer, model: 'sonnet' }`. A standing prompt is a plain string on the entry.
+`idleTimeoutMs` are defaults a call may extend or replace. A standing prompt is a plain string on
+the entry.
+
+There is no inheritance: spread a shared entry, as in `{ ...Reader, model: 'sonnet' }`. Declare a
+shared entry with `satisfies RosterEntry`. It keeps the literal `harness`, which `defineRoster`
+needs, without `as const`, and a wrong key is reported at the constant:
+
+```ts
+import { defineRoster, type RosterEntry } from 'quiet-choir';
+
+const Reader = { harness: 'claude', tools: ['Read', 'Grep', 'Glob'] } satisfies RosterEntry;
+
+export const roster = defineRoster({ Reader, DeepReader: { ...Reader, model: 'opus' } });
+```
+
+For an entry of a registered harness, write `satisfies RosterEntry<readonly [typeof fake]>`. When
+`defineRoster` reports `An entry matches no harness`, some entry has a misspelled harness name, an
+option of the wrong type, or a shared constant whose `harness` widened to `string`.
 
 Names are identifiers (`/^[A-Za-z][A-Za-z0-9_]*$/`, at most 64 characters), PascalCase by
 convention, so `ctx.roster.Name` dot access always works. The reserved names `text` (the default

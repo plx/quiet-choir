@@ -79,10 +79,14 @@ export default defineWorkflow({
   and a registered harness takes its declared schema. A Codex key on a Claude entry fails typecheck:
   there are no cross-harness `claude:` and `codex:` blocks, so a role that serves both harnesses
   becomes one entry per harness (`Reader`, `CodexReader`).
-- There is no `extends`: spread a shared entry (`{ ...Reviewer, model: 'sonnet' }`). An entry sets
-  no per-call keys (`prompt`, `schema`, `cwd`, `worktree`, `onError`, `retry`); a standing prompt is
-  a string or a rendered [`Prompt`](prompts.md) in `appendSystemPrompt`. Names are PascalCase
-  identifiers; `text`, `readonly` and `edit` are refused.
+- There is no `extends`: spread a shared entry (`{ ...Reviewer, model: 'sonnet' }`). Declare one as
+  `const Reviewer = { harness: 'claude', … } satisfies RosterEntry`, which keeps the literal harness
+  without `as const` (`satisfies RosterEntry<readonly [typeof myHarness]>` for a registered one).
+  The typecheck error `An entry matches no harness` means a misspelled harness, an option of the
+  wrong type or a shared constant without `satisfies`. An entry sets no per-call keys (`prompt`,
+  `schema`, `cwd`, `worktree`, `onError`, `retry`); a standing prompt is a string or a rendered
+  [`Prompt`](prompts.md) in `appendSystemPrompt`. Names are PascalCase identifiers; `text`,
+  `readonly` and `edit` are refused.
 - `ctx.roster.Name` is the entry's harness client bound to it, so a call takes the prompt, the
   schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`onError`, `retry`, deadlines), and
   `ctx.roster.Reviwer` fails typecheck. A call's `addDirs` append to the entry's. Pass an agent to a
