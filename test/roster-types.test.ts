@@ -14,15 +14,19 @@ import {
   type AnyRoster,
   type CheckedRosterEntries,
   type DeepReadonlyOption,
+  type EmptyRoster,
   type JsonInput,
   type JsonValue,
+  type MapStepError,
   type RegisteredAgentClient,
+  type Roster,
   type RosterAgentOf,
   type RosterAgents,
   type RosterDecider,
   type RosterDeciderEntry,
   type RosterEntries,
   type RosterEntry,
+  type RosterRoleNames,
   type Settled,
   type WorkflowContext,
   type WorkflowDefinition,
@@ -528,6 +532,82 @@ it('types ctx.roster from the entries a roster copy keeps (#794)', () => {
     }),
   ];
   expect(refused).toHaveLength(4);
+});
+
+it('checks both names of an options.profiles map (#783)', () => {
+  const kid = defineWorkflow({
+    ...base,
+    name: 'kid',
+    roster: defineRoster({
+      Judge: { harness: 'claude' },
+      CodexJudge: { harness: 'codex' },
+      Triage: { decider: 'jev' },
+    }),
+    run: () => Promise.resolve(null),
+  });
+  const bare = defineWorkflow({ ...base, name: 'bare', run: () => Promise.resolve(null) });
+  const roster = defineRoster({ Reader: { harness: 'claude' }, Route: { decider: 'jev' } });
+  const settled = { onError: 'return' } as const;
+  const parent = defineWorkflow({
+    ...base,
+    name: 'parent',
+    children: [kid, bare],
+    roster,
+    async run(ctx) {
+      const mapped = { Judge: 'Reader', CodexJudge: 'text', text: 'Reader' } as const;
+      await ctx.workflow('a', kid, null, { profiles: mapped });
+      await ctx.workflow('b', 'kid', null, { profiles: mapped });
+      expectTypeOf(
+        await ctx.workflow('c', kid, null, { profiles: mapped, ...settled }),
+      ).toEqualTypeOf<Settled<null, MapStepError>>();
+      expectTypeOf(
+        await ctx.workflow('d', 'kid', null, { profiles: mapped, ...settled }),
+      ).toEqualTypeOf<Settled<null, MapStepError>>();
+      await ctx.workflow('e', bare, null, { profiles: { text: 'Reader' } });
+
+      // @ts-expect-error -- the child has no Judges.
+      await ctx.workflow('f', kid, null, { profiles: { Judges: 'Reader' } });
+      // @ts-expect-error -- nor does it by name.
+      await ctx.workflow('g', 'kid', null, { profiles: { Judges: 'Reader' } });
+      // @ts-expect-error -- this workflow has no Reeder.
+      await ctx.workflow('h', kid, null, { profiles: { Judge: 'Reeder' } });
+      // @ts-expect-error -- nor for a child called by name.
+      await ctx.workflow('i', 'kid', null, { profiles: { Judge: 'Reeder' } });
+      // @ts-expect-error -- a settled call checks the names too.
+      await ctx.workflow('j', kid, null, { profiles: { Judges: 'Reader' }, ...settled });
+      // @ts-expect-error -- also by name.
+      await ctx.workflow('k', 'kid', null, { profiles: { Judge: 'Reeder' }, ...settled });
+      // @ts-expect-error -- a child's decider is not a role.
+      await ctx.workflow('l', kid, null, { profiles: { Triage: 'Reader' } });
+      // @ts-expect-error -- nor is the parent's.
+      await ctx.workflow('m', kid, null, { profiles: { Judge: 'Route' } });
+      // @ts-expect-error -- a child without a roster has only text.
+      await ctx.workflow('n', bare, null, { profiles: { Judge: 'Reader' } });
+      return null;
+    },
+  });
+  // A bare context, an erased definition and an erased declaration keep any name.
+  const permissive = async (
+    ctx: WorkflowContext,
+    child: WorkflowDefinition<null, null>,
+    any: AnyRoster,
+  ) => {
+    await ctx.workflow('a', child, null, { profiles: { Any: 'Name' } });
+    await ctx.workflow('b', 'any', null, { profiles: { Any: 'Name' } });
+    await ctx.workflow('c', kid, null, { profiles: { Judge: 'Name' } });
+    // @ts-expect-error -- the child's own names are still known here.
+    await ctx.workflow('d', kid, null, { profiles: { Judges: 'Name' } });
+    return defineWorkflow({
+      ...base,
+      name: 'erased',
+      roster: any,
+      run: (inner) => inner.workflow('e', kid, null, { profiles: { Judge: 'Name' } }),
+    });
+  };
+  expect([parent.name, typeof permissive]).toEqual(['parent', 'function']);
+  expectTypeOf<RosterRoleNames<typeof roster>>().toEqualTypeOf<'Reader' | 'text'>();
+  expectTypeOf<RosterRoleNames<EmptyRoster>>().toEqualTypeOf<'text'>();
+  expectTypeOf<RosterRoleNames<Roster>>().toEqualTypeOf<string>();
 });
 
 it('takes inline definitions as children and package workflows (#642)', () => {

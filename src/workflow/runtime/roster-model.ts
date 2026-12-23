@@ -310,6 +310,31 @@ export type RosterAgents<TRoster> = 0 extends 1 & TRoster
       {};
 
 /**
+ * The role names of a workflow whose roster is `TRoster`, as `ctx.workflow`'s `profiles` map spells
+ * them: its agent entries, and `text`, which every workflow has. A decider entry is not a role. A
+ * roster whose entries are not known (`any` or {@link AnyRoster}) gives `string`.
+ */
+export type RosterRoleNames<TRoster> = [AnyRoster] extends [TRoster]
+  ? string
+  : TRoster extends {
+        /** Type-only brand. */
+        readonly [rosterBrand]: {
+          /** The entries, by name. */
+          readonly entries: infer E;
+        };
+      }
+    ? | 'text'
+      | {
+          [K in keyof E & keyof TRoster & string]: E[K] extends {
+            /** The decision provider of a decider entry. */
+            readonly decider: string;
+          }
+            ? never
+            : K;
+        }[keyof E & keyof TRoster & string]
+    : string;
+
+/**
  * What `defineWorkflow` checks its `roster` against. A spread or rest copy of a `defineRoster`
  * result keeps the type-only brand, so the brand alone cannot show that an entry was added or
  * changed after `defineRoster` checked it. Each entry must therefore be one the brand declares,

@@ -69,14 +69,20 @@ export interface WorkflowPhase {
   readonly detail?: string;
 }
 
-/** Capability delegation for an inline child in its parent's run. */
-export interface ChildOptions {
+/**
+ * Capability delegation for an inline child in its parent's run. `ctx.workflow` fills in the role
+ * names of the child's and the parent's rosters (`RosterRoleNames`); the default accepts any name.
+ */
+export interface ChildOptions<
+  TChildRole extends string = string,
+  TParentRole extends string = string,
+> {
   /**
-   * Child role to parent role under `requireGrants`; omitted roles use the same name, and delegation
-   * never expands capabilities. Without `requireGrants` it is accepted and ignored: a child's roles
-   * are its own.
+   * Child role to parent role: a roster entry name or `text`. Omitted roles use the same name. The
+   * names are checked before the child starts, in every run. The delegation itself applies only
+   * under `requireGrants` and never expands capabilities; otherwise a child's roles are its own.
    */
-  readonly profiles?: Readonly<Record<string, string>>;
+  readonly profiles?: Readonly<Partial<Record<TChildRole, TParentRole>>>;
   /**
    * Throw a child failure by default, or save the frame's outcome and return it as
    * `Settled<O, MapStepError>`. A settled frame is terminal: resume returns the saved outcome without

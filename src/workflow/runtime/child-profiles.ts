@@ -9,6 +9,7 @@ import type {
   RoleLayer,
   RoleRequest,
 } from './profiles-model.js';
+import { ConfigurationError } from './configuration-error.js';
 import { digest } from './json.js';
 import { compileRoster } from './roster.js';
 import {
@@ -170,12 +171,37 @@ function pinned(child: ResolvedRole, parent: ResolvedRole, label: string): void 
 }
 
 /**
+ * Refuse a `profiles` map that names a role the child or its parent does not have, so a renamed
+ * entry fails every run and not only the first one under `requireGrants`. Own-key lookups only:
+ * a role named toString must not read an Object.prototype member.
+ */
+function checkMapping(
+  child: string,
+  mapping: NonNullable<ChildOptions['profiles']>,
+  roles: CapabilityManifest['profiles'],
+  parentRoles: CapabilityManifest['profiles'],
+): void {
+  const named = (profiles: CapabilityManifest['profiles']): string =>
+    Object.keys(profiles).sort().join(', ');
+  for (const [name, parentName = name] of Object.entries(mapping)) {
+    if (!Object.hasOwn(roles, name))
+      throw new ConfigurationError(
+        `Unknown child role mapping: ${name}. Child ${child} has the roles ${named(roles)}.`,
+      );
+    if (!Object.hasOwn(parentRoles, parentName))
+      throw new ConfigurationError(
+        `Child ${child} maps role ${name} to ${parentName}, which is not a parent roster entry. The parent has the roles ${named(parentRoles)}.`,
+      );
+  }
+}
+
+/**
  * Resolve declared child needs and, under `requireGrants`, check them against concrete parent roles
  * before child effects. `addDirs` delegate by literal membership in the parent role's; the parent's
  * roles were themselves checked against their parents', so this bounds every descendant. Without
- * `requireGrants` (ADR 0063 §5) the child's roles are its own: no parent role is looked up,
- * compared, clamped or granted, `options.profiles` is ignored, and the parent's override rules pass
- * through unchanged. @internal
+ * `requireGrants` (ADR 0063 §5) the child's roles are its own: no parent role is compared, clamped
+ * or granted, and the parent's override rules pass through unchanged. The names in
+ * `options.profiles` are checked either way (#783). @internal
  */
 export function delegateCapabilities(
   definition: WorkflowDeclaration,
@@ -187,6 +213,8 @@ export function delegateCapabilities(
   requireGrants: boolean,
 ): ChildCapabilities {
   let manifest = resolveCapabilities(definition, { requireGrants });
+  const mapping = options.profiles ?? {};
+  checkMapping(definition.name, mapping, manifest.profiles, parent.profiles);
   if (!requireGrants)
     return {
       manifest,
@@ -198,10 +226,6 @@ export function delegateCapabilities(
       },
       limits: (_name, policy) => policy,
     };
-  const mapping = options.profiles ?? {};
-  for (const name of Object.keys(mapping))
-    if (!Object.hasOwn(manifest.profiles, name))
-      throw new Error(`Unknown child role mapping: ${name}.`);
   const bounds = new Map<string, ResolvedRole>();
   // Own-key lookups only: roles named toString or valueOf must not read Object.prototype members.
   const parentNameOf = (name: string): string =>
@@ -216,7 +240,7 @@ export function delegateCapabilities(
     const role = parent.profiles[parentName];
     if (!Object.hasOwn(parent.profiles, parentName) || !role)
       throw new Error(
-        `Child ${definition.name} role ${name} has no parent grant ${parentName}; declare a parent roster entry or map it with options.profiles.`,
+        `Child ${definition.name} role ${name} has no parent roster entry ${parentName}; declare one or map the role with options.profiles.`,
       );
     const limits = { ...role };
     for (const rule of parentOverrides)

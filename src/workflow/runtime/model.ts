@@ -44,7 +44,13 @@ import type { AgentDefaults } from './profiles-model.js';
 import type { MapStepError } from './fan-out.js';
 import type { ModelUsage, TokenCounts } from './usage-model.js';
 import type { ChildOptions, WorkflowDeclaration, WorkflowPhase } from './child-model.js';
-import type { AnyRoster, CheckedRoster, EmptyRoster, RosterAgents } from './roster-model.js';
+import type {
+  AnyRoster,
+  CheckedRoster,
+  EmptyRoster,
+  RosterAgents,
+  RosterRoleNames,
+} from './roster-model.js';
 import type { perCallOnlyKeys } from './per-call-keys.js';
 import type {
   DecideOptions,
@@ -768,6 +774,27 @@ export type ChildOutputOf<TChildren, N extends string> =
       : JsonValue;
 
 /**
+ * Role names of declared child `N` ({@link RosterRoleNames}), or `string` when the children are not
+ * known precisely (see {@link ChildNamesOf}).
+ */
+export type ChildRoleNamesOf<TChildren, N extends string> =
+  string extends ChildNamesOf<TChildren>
+    ? string
+    : TChildren extends readonly WorkflowDeclaration[]
+      ? RosterRoleNames<
+          NonNullable<
+            Extract<
+              TChildren[number],
+              {
+                /** Declared child name. */
+                readonly name: N;
+              }
+            >['roster']
+          >
+        >
+      : string;
+
+/**
  * Durable operations available to ordinary TypeScript workflow code. `TStrict` is the workflow's
  * `strictProfiles` literal: exactly `true` omits role-owned capability keys from call-site option
  * types, and the default `boolean` keeps them, so an unparameterized helper context stays permissive.
@@ -799,7 +826,8 @@ export interface WorkflowContext<
   /**
    * Run a typed child inline with validated I/O, recorded identity, and a scoped effect namespace.
    * With `onError: 'return'`, the frame's outcome is saved and returned as
-   * `Settled<O, MapStepError>`; resume replays it without running the child body again.
+   * `Settled<O, MapStepError>`; resume replays it without running the child body again. The names in
+   * `profiles` are checked against the child's and this workflow's rosters.
    */
   workflow<
     I,
@@ -808,11 +836,14 @@ export interface WorkflowContext<
     S extends boolean,
     C extends readonly WorkflowDeclaration[],
     M extends string,
+    P extends AnyRoster = EmptyRoster,
   >(
     id: string,
-    child: WorkflowDefinition<I, O, H, S, C, M>,
+    child: WorkflowDefinition<I, O, H, S, C, M, P>,
     input: NoInfer<I>,
-    options: ChildOptions & { readonly onError: 'return' },
+    options: ChildOptions<RosterRoleNames<NoInfer<P>>, RosterRoleNames<TRoster>> & {
+      readonly onError: 'return';
+    },
   ): Promise<Settled<O, MapStepError>>;
   /** Run a typed child inline with an inferred or dynamic error mode. */
   workflow<
@@ -823,11 +854,14 @@ export interface WorkflowContext<
     C extends readonly WorkflowDeclaration[],
     M extends string,
     TMode extends ErrorMode = 'throw',
+    P extends AnyRoster = EmptyRoster,
   >(
     id: string,
-    child: WorkflowDefinition<I, O, H, S, C, M>,
+    child: WorkflowDefinition<I, O, H, S, C, M, P>,
     input: NoInfer<I>,
-    options?: ChildOptions & { readonly onError?: TMode | undefined },
+    options?: ChildOptions<RosterRoleNames<NoInfer<P>>, RosterRoleNames<TRoster>> & {
+      readonly onError?: TMode | undefined;
+    },
   ): Promise<EffectResult<O, TMode, MapStepError>>;
   /**
    * Dispatch only among the current workflow's declared children; the runtime validates input and
@@ -841,14 +875,18 @@ export interface WorkflowContext<
     id: string,
     childName: N & ChildNamesOf<TChildren>,
     input: NoInfer<ChildInputOf<TChildren, N>>,
-    options: ChildOptions & { readonly onError: 'return' },
+    options: ChildOptions<ChildRoleNamesOf<TChildren, N>, RosterRoleNames<TRoster>> & {
+      readonly onError: 'return';
+    },
   ): Promise<Settled<ChildOutputOf<TChildren, N>, MapStepError>>;
   /** Dispatch a declared child by name with an inferred or dynamic error mode. */
   workflow<const N extends string, TMode extends ErrorMode = 'throw'>(
     id: string,
     childName: N & ChildNamesOf<TChildren>,
     input: NoInfer<ChildInputOf<TChildren, N>>,
-    options?: ChildOptions & { readonly onError?: TMode | undefined },
+    options?: ChildOptions<ChildRoleNamesOf<TChildren, N>, RosterRoleNames<TRoster>> & {
+      readonly onError?: TMode | undefined;
+    },
   ): Promise<EffectResult<ChildOutputOf<TChildren, N>, TMode, MapStepError>>;
   /**
    * Integrate pinned changes in input order; only target checkout modifies the source working tree.

@@ -102,6 +102,7 @@ export type {
   ChildNamesOf,
   ChildInputOf,
   ChildOutputOf,
+  ChildRoleNamesOf,
 } from './workflow/runtime/model.js';
 export { CheckpointError } from './workflow/runtime/checkpoint.js';
 export { ConfigurationError } from './workflow/runtime/configuration-error.js';
@@ -186,6 +187,7 @@ export type {
   RosterEntryCommon,
   RosterEntryOptions,
   RosterOptions,
+  RosterRoleNames,
   StoredRosterEntry,
   DeepReadonlyOption,
 } from './workflow/runtime/roster-model.js';

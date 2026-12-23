@@ -17,6 +17,13 @@
   (#489). `workflow cancel`, `tick`, `resume` and the other writers created `<stateDir>/<runId>/`
   for the lock and kept it. Every release of the run lock now removes that directory if it is empty,
   also for a run whose record is still a flat `<runId>.json`. A directory with any content stays.
+- Check the role names in `ctx.workflow`'s `options.profiles` in every run, and type them from the
+  child's and the parent's rosters (#783; amends ADR 0063 and ADR 0026). The map was ignored without
+  `requireGrants`, so a misspelled or renamed entry failed only on the first `--require-grants`
+  launch. A wrong name now fails typecheck, and otherwise fails as a `ConfigurationError` before the
+  child starts, also under `onError: 'return'`. A saved run whose workflow has a wrong name is
+  refused on resume: correct the map and resume with `--accept-code-change`. The refusal of a child
+  role without a ceiling now says `has no parent roster entry`, not `no parent grant`.
 - Accept a `defineWorkflow` call without a `roster` written directly in `children` or in
   `definePackage({ workflows })` (#642). It failed typecheck with "Index signature for type 'string'
   is missing in type 'AnyRoster'". A definition with a roster, or one imported from its own module,

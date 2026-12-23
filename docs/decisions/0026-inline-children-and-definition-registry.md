@@ -15,6 +15,10 @@ and inherited denial policies) applies only under `requireGrants`, set on the ro
 accepted and ignored, the parent's override rules pass through by profile name, and a child
 definition's own `requireGrants` is ignored: children inherit the root's setting.
 
+Amended by #783: the names in `options.profiles` are checked in every run, before the child starts,
+instead of being ignored without `requireGrants`. `ctx.workflow` also types them from both rosters.
+See the #783 amendment of [ADR 0063](0063-bound-agents-and-typed-rosters.md).
+
 ## Context
 
 Handwritten scoped contexts cannot record child identity, describe required input or reliably

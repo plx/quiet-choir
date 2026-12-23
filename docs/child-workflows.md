@@ -97,20 +97,37 @@ policy, outside identity; `execute --policy-reset` restores the default before e
 ## Rosters and observation
 
 By default a child's roster is its own: its entries are resolved from the child's declaration, no
-role is compared to the parent's, `options.profiles` is accepted and ignored, and the parent's
-`--profile` limit rules still apply by name. The child's own `strictProfiles` governs its call
-sites, and a child definition's `requireGrants` is ignored: only the root's setting, or the run's
-`--require-grants`, counts ([ADR 0063](decisions/0063-bound-agents-and-typed-rosters.md) §5).
+role is compared to the parent's, and the parent's `--profile` limit rules still apply by name. The
+child's own `strictProfiles` governs its call sites, and a child definition's `requireGrants` is
+ignored: only the root's setting, or the run's `--require-grants`, counts
+([ADR 0063](decisions/0063-bound-agents-and-typed-rosters.md) §5).
+
+### Role names in options.profiles
+
+`options.profiles` maps a child's role to a differently named role of this workflow:
+`ctx.workflow('judge', kid, input, { profiles: { Judge: 'Reader' } })`. A role is a roster entry
+name or the built-in `text`; a decider entry is not one. The mapping matters only under
+`requireGrants`, but both names are checked in every run, so a renamed entry shows up at once:
+
+- **At typecheck**, when the child is passed as a definition or named from literal `children`. A
+  bare `WorkflowContext` and an erased definition accept any name. For a child passed as a
+  definition, TypeScript reports `No overload matches this call` on the child argument and does not
+  name the map, so check the map as well as the input.
+- **When the call is made**, before the child starts. A wrong name is a `ConfigurationError`:
+  `Unknown child role mapping: Judges. …` or
+  `Child kid maps role Judge to Reeder, which is not a parent roster entry. …`. It rejects even
+  under `onError: 'return'`.
 
 ### requireGrants: delegation ceilings
 
 Under `requireGrants`, child roles map to parent roles of the same name by default, and
-`options.profiles` maps a child's role to a differently named parent role (an unknown child role in
-it is an error). Every entry the child lists is checked before child effects, even one this input
-never reaches. Tools, permissions, sandbox and native escape controls cannot exceed the delegated
-role; opaque controls require matching configuration. A child call's directories must be listed by
-the parent role (`claude.addDirs`, `codex.addDirs`): directory membership is literal. Missing or
-insufficient roles fail explicitly. Raw call-site capabilities are checked too, even with
+`options.profiles` maps a child's role to a differently named parent role. Every entry the child
+lists is checked before child effects, even one this input never reaches. Tools, permissions,
+sandbox and native escape controls cannot exceed the delegated role; opaque controls require
+matching configuration. A child call's directories must be listed by the parent role
+(`claude.addDirs`, `codex.addDirs`): directory membership is literal. A child role without a parent
+role fails with `Child … role … has no parent roster entry …`, and one that asks for more fails with
+`Child role … exceeds parent role …`. Raw call-site capabilities are checked too, even with
 `strictProfiles: false`. A parent role that is elevated still needs the run's grant before the child
 uses it. A parent [roster entry](roster.md) delegates on its pinned harness only: the child role
 must be an entry pinned to the same harness at no higher access, or delegation fails with

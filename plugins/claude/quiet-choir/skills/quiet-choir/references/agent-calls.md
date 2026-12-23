@@ -324,11 +324,11 @@ per-call retries or settled error handling cannot bypass a latched run gate.
 
 ## Child rosters and delegation
 
-A child has its own roster: nothing is compared to the parent's entries, and `ctx.workflow`'s
-`profiles` option is accepted and ignored; the parent's `--profile` limit rules still match by name.
-Parent-child ceilings apply only under `requireGrants`: inline child roles map to parent roles of
-the same name (or the `ctx.workflow` `options.profiles` remap maps them explicitly), and missing or
-insufficient grants fail before child effects. Child tool exposure cannot grow; mapped parent model
-and effort defaults and limit overrides pass down, and limits are bounded by the parent. A parent
-`onPermissionDenied: 'fail'` passes down too; a child cannot weaken it to `warn`. Root concurrency
-and budgets span every frame. See [child workflows](child-workflows.md).
+A child has its own roster: nothing is compared to the parent's entries, and the parent's
+`--profile` limit rules still match by name. The role names in `ctx.workflow`'s `profiles` option
+are checked in every run. Parent-child ceilings apply only under `requireGrants`: inline child roles
+map to parent roles of the same name (or the `ctx.workflow` `options.profiles` remap maps them
+explicitly), and missing or insufficient roles fail before child effects. Child tool exposure cannot
+grow; mapped parent model and effort defaults and limit overrides pass down, and limits are bounded
+by the parent. A parent `onPermissionDenied: 'fail'` passes down too; a child cannot weaken it to
+`warn`. Root concurrency and budgets span every frame. See [child workflows](child-workflows.md).

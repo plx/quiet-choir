@@ -8,9 +8,11 @@
 // inference as a key a call cannot set.
 import { describe, expect, vi } from 'vitest';
 import {
+  ConfigurationError,
   defineHarness,
   defineRoster,
   defineWorkflow,
+  readRun,
   z,
   type Harness,
   type HarnessAdapter,
@@ -312,17 +314,27 @@ describe('unit delegation ceilings', () => {
     }).not.toThrow();
     const policy = { maxTurns: 99, timeoutMs: 99_000 };
     expect(own.limits('Builder', policy)).toBe(policy);
-    // An options.profiles remap is accepted and ignored, even for an unknown child entry.
-    const remapped = delegateCapabilities(
-      child,
-      root,
-      [],
-      {},
-      [],
-      { profiles: { missing: 'Scout', Builder: 'Scout' } },
-      false,
-    );
+    // An options.profiles remap changes nothing, though the Scout ceiling would refuse Builder.
+    const remap = { profiles: { Builder: 'Scout' } };
+    const remapped = delegateCapabilities(child, root, [], {}, [], remap, false);
     expect(remapped.manifest).toEqual(own.manifest);
+    // Its names are checked either way (#783): the child's and the parent's own roles only.
+    for (const requireGrants of [false, true]) {
+      const map = (profiles: Record<string, string>) => () =>
+        delegateCapabilities(child, root, ['all'], {}, [], { profiles }, requireGrants);
+      for (const name of ['missing', 'toString'])
+        expect(map({ Builder: 'Runner', [name]: 'Scout' })).toThrow(
+          new ConfigurationError(
+            `Unknown child role mapping: ${name}. Child child has the roles Builder, Scout, text.`,
+          ),
+        );
+      for (const name of ['Runer', 'toString'])
+        expect(map({ Scout: 'text', Builder: name })).toThrow(
+          new ConfigurationError(
+            `Child child maps role Builder to ${name}, which is not a parent roster entry. The parent has the roles Runner, Scout, text.`,
+          ),
+        );
+    }
 
     // Under requireGrants, the same delegation is refused as before.
     expect(() =>
@@ -335,15 +347,12 @@ describe('unit delegation ceilings', () => {
     expect(() =>
       delegateCapabilities(child, root, ['all'], {}, [], { profiles: { Builder: 'Scout' } }, true),
     ).toThrow('Child role child.Builder exceeds parent role Scout: access.');
-    expect(() =>
-      delegateCapabilities(child, root, [], {}, [], { profiles: { missing: 'Scout' } }, true),
-    ).toThrow('Unknown child role mapping: missing.');
     const orphan = declaration(
       'child',
       defineRoster({ Orphan: { harness: 'claude', tools: ['Read'] } }),
     );
     expect(() => delegateCapabilities(orphan, root, [], {}, [], {}, true)).toThrow(
-      'Child child role Orphan has no parent grant Orphan',
+      'Child child role Orphan has no parent roster entry Orphan; declare one or map the role with options.profiles.',
     );
     expect(() => delegateCapabilities(orphan, root, [], {}, [], {}, false)).not.toThrow();
   });
@@ -376,13 +385,13 @@ describe('inline child delegation', () => {
         return null;
       },
     });
-    // The root passes the nested workflow no Editor role, so it cannot map Author onto one.
+    // The nested workflow has no Editor of its own, so it cannot map Author onto the root's.
     const nested = defineWorkflow({
       name: 'nested',
       ...base,
       children: [writer],
       async run(ctx) {
-        return ctx.workflow('writer', writer, null, { profiles: { Author: 'Editor' } });
+        return ctx.workflow('writer', writer, null, { profiles: { Author: 'Editor' } as never });
       },
     });
     const root = defineWorkflow({
@@ -399,9 +408,13 @@ describe('inline child delegation', () => {
         },
       }),
       async run(ctx) {
-        await expect(ctx.workflow('missing', writer, null)).rejects.toThrow('no parent grant');
+        await expect(ctx.workflow('missing', writer, null)).rejects.toThrow(
+          'no parent roster entry Author',
+        );
         await ctx.workflow('granted', writer, null, { profiles: { Author: 'Editor' } });
-        await expect(ctx.workflow('nested', nested, null)).rejects.toThrow('no parent grant');
+        await expect(ctx.workflow('nested', nested, null)).rejects.toThrow(
+          'Child writer maps role Author to Editor, which is not a parent roster entry.',
+        );
         return null;
       },
     });
@@ -511,8 +524,8 @@ describe('inline child delegation', () => {
         requireGrants,
         children: [builder],
         async run(ctx) {
-          // The remap names an unknown child entry; without requireGrants it is accepted and ignored.
-          return ctx.workflow('builder', builder, null, { profiles: { missing: 'text' } });
+          // Runner exceeds the text role, which matters only under requireGrants.
+          return ctx.workflow('builder', builder, null, { profiles: { Runner: 'text' } });
         },
       });
     const run = await runs.run(parent(false), { stateDir, runId: 'open', input: null, harness });
@@ -520,7 +533,7 @@ describe('inline child delegation', () => {
     expect(tools).toEqual([['Read', 'Edit', 'Bash'], ['WebFetch']]);
     await expect(
       runs.run(parent(true), { stateDir, runId: 'opted', input: null, grants: ['all'], harness }),
-    ).rejects.toThrow('Unknown child role mapping: missing.');
+    ).rejects.toThrow('Child role builder.Runner exceeds parent role text: tools.');
     const mapped = defineWorkflow({
       name: 'parent',
       ...base,
@@ -543,6 +556,52 @@ describe('inline child delegation', () => {
       ),
     ).rejects.toThrow('Child role builder.Runner exceeds parent role text: tools.');
     expect(tools).toHaveLength(2);
+  });
+
+  it('refuses an unknown name in options.profiles before the child starts, in every run (#783)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const kid = defineWorkflow({
+      name: 'kid',
+      ...base,
+      roster: defineRoster({ Judge: { harness: 'claude' } }),
+      async run(ctx) {
+        await ctx.roster.Judge.text('judge', { prompt: 'x' });
+        return null;
+      },
+    });
+    const cases = [
+      [{ Judges: 'Reader' }, 'Unknown child role mapping: Judges.'],
+      [
+        { Judge: 'Reeder' },
+        'Child kid maps role Judge to Reeder, which is not a parent roster entry.',
+      ],
+    ] as const;
+    for (const [index, [profiles, message]] of cases.entries())
+      for (const onError of ['throw', 'return'] as const) {
+        const parent = defineWorkflow({
+          name: 'parent',
+          ...base,
+          children: [kid],
+          roster: defineRoster({ Reader: { harness: 'claude' } }),
+          async run(ctx) {
+            // The types refuse both names, so an untyped caller stands in here.
+            await ctx.workflow('kid', kid, null, { profiles: profiles as never, onError });
+            return null;
+          },
+        });
+        const runId = `names-${String(index)}-${onError}`;
+        const failure: unknown = await runs
+          .run(parent, { stateDir, runId, input: null, harness })
+          .catch((error: unknown) => error);
+        // A setup mistake: it rejects even under onError: 'return', and no frame is recorded.
+        expect(failure).toHaveProperty('message', expect.stringContaining(message));
+        expect((failure as Error).cause).toBeInstanceOf(ConfigurationError);
+        expect((await readRun({ stateDir, runId })).children ?? {}).toEqual({});
+      }
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it('needs no ceiling for an entry a narrower child leaves out, and lets a read-only Codex entry run under text (#784)', async ({
@@ -584,7 +643,7 @@ describe('inline child delegation', () => {
         // The child is refused for the entry this input never reaches.
         await expect(
           ctx.workflow('refused', both, { crossHarness: false }, { profiles: { Judge: 'Reader' } }),
-        ).rejects.toThrow('Child both role CodexJudge has no parent grant CodexJudge');
+        ).rejects.toThrow('Child both role CodexJudge has no parent roster entry CodexJudge');
         expect(invoke).not.toHaveBeenCalled();
         await ctx.workflow('narrow', narrow, null, { profiles: { Judge: 'Reader' } });
         // The mapping delegates the entry: it does not withhold it.
@@ -639,7 +698,7 @@ describe('inline child delegation', () => {
 });
 
 describe('registered harness delegation', () => {
-  it('refuses a child entry with no parent grant and delegates the parent entry model (harness-registry.test.ts:232)', async ({
+  it('refuses a child entry with no parent entry and delegates the parent entry model (harness-registry.test.ts:232)', async ({
     stateDir,
     runs,
   }) => {
@@ -692,7 +751,7 @@ describe('registered harness delegation', () => {
     });
     await expect(
       runs.run(bare, { stateDir, runId: 'ungranted', input: null, adapters, grants: ['exec'] }),
-    ).rejects.toThrow('no parent grant Worker');
+    ).rejects.toThrow('no parent roster entry Worker');
     expect(invoke).not.toHaveBeenCalled();
     const granted = defineWorkflow({
       ...shared,
