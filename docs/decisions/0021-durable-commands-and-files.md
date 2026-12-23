@@ -1,7 +1,7 @@
 # 0021: Keep deterministic commands and file effects in the durable core contract
 
 Status: accepted in the prototype stack. Amended by #349 (an accepted nonzero exit whose stdout is
-not JSON is kind `process`) by #792 (`passEnv` passes host variables by name) and by #790
+not JSON is kind `process`), by #792 (`passEnv` passes host variables by name) and by #790
 (`overflow: 'fail'` refuses partial plain output).
 
 ## Context

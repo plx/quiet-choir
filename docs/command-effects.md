@@ -97,17 +97,18 @@ nor policy, so relabelling never refuses a resume. `inspect` shows a step with a
 [`quiet-choir/github`](github.md) record `{ integration, op }`. A non-JSON value is rejected before
 the command runs.
 
-The default environment inherits the parent plus `env`. `inheritEnv: false` supplies only that
-overlay and engine metadata (the selected executable or shell may itself add variables). Rotating
-authentication belongs in the parent environment. Explicit overlay values and stdin are hashed, not
-checkpointed; output can still contain anything the command prints. The `QUIET_CHOIR_` prefix is
-reserved. Children receive `QUIET_CHOIR_IDEMPOTENCY_KEY` (`runId/stepId`), `QUIET_CHOIR_RUN_ID`,
-`QUIET_CHOIR_STEP_ID`, and `QUIET_CHOIR_ATTEMPT`. Scripts must implement their own reconciliation;
-the runtime cannot make external writes exactly once. For GitHub,
-[`quiet-choir/github`'s writes](github.md#writes) package it: each comment, thread reply, issue
-create, close or reopen, alert dismissal, pull request create or edit, merge and failed-run rerun is
-one `ctx.step` that finds its own earlier write by a marker or by the state it left, or acts only
-when a preceding read says it still needs to; the merge is also pinned to a head SHA by GitHub.
+The default environment inherits the parent plus `env`. `inheritEnv: false` supplies only the
+variables that `passEnv` names, that overlay and engine metadata (the selected executable or shell
+may itself add variables). Rotating authentication belongs in the parent environment. Explicit
+overlay values and stdin are hashed, not checkpointed; output can still contain anything the command
+prints. The `QUIET_CHOIR_` prefix is reserved. Children receive `QUIET_CHOIR_IDEMPOTENCY_KEY`
+(`runId/stepId`), `QUIET_CHOIR_RUN_ID`, `QUIET_CHOIR_STEP_ID`, and `QUIET_CHOIR_ATTEMPT`. Scripts
+must implement their own reconciliation; the runtime cannot make external writes exactly once. For
+GitHub, [`quiet-choir/github`'s writes](github.md#writes) package it: each comment, thread reply,
+issue create, close or reopen, alert dismissal, pull request create or edit, merge and failed-run
+rerun is one `ctx.step` that finds its own earlier write by a marker or by the state it left, or
+acts only when a preceding read says it still needs to; the merge is also pinned to a head SHA by
+GitHub.
 
 A command that should see only a few host variables names them in `passEnv`, with
 `inheritEnv: false`: `{ inheritEnv: false, passEnv: ['PATH', 'HOME', 'LANG'] }`. Each is read from
