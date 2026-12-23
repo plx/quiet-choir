@@ -30,7 +30,7 @@ import {
   type WorkflowEvent,
   type WriteFileResult,
 } from '../src/index.js';
-import { errorKind } from '../src/workflow/runtime/step-error.js';
+import { errorKind, stepErrorSchema } from '../src/workflow/runtime/step-error.js';
 import { cappedHang } from './setup/hang.js';
 
 let stateDir: string;
@@ -561,6 +561,13 @@ it('types settled exec, exec.json, readFile and writeFile results by error mode'
     void ctx.writeFile('w', 'f', 'c', { onError: 'abort' });
   };
   expect(check).toBeTypeOf('function');
+});
+
+it('validates exactly the file failure reasons that the public type names (#755)', () => {
+  expectTypeOf<NonNullable<z.output<typeof stepErrorSchema>['reason']>>().toEqualTypeOf<
+    NonNullable<FileStepError['reason']>
+  >();
+  expect(stepErrorSchema.shape.reason.safeParse('gone').success).toBe(false);
 });
 
 it('types settled child frames and merges by error mode (#170)', () => {
