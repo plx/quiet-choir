@@ -475,7 +475,7 @@ export interface RunRecord {
   };
   /** Workflow-body execution history, introduced in format 6. */
   executions?: ExecutionRecord[];
-  /** Recent lifecycle, phase, and log payloads; capped at 500 entries. */
+  /** Recent lifecycle, phase, log and `wait.tolerated` payloads; capped at 500 entries. */
   events?: RunEvent[];
   /** Maximum occurrence counts by phase/log signature, retained across payload eviction. */
   eventCounts?: Record<string, number>;

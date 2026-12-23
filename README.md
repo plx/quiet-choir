@@ -702,8 +702,8 @@ Use `ctx.phase('verify', { total: 27 })` and `ctx.log('Checked inputs', { count:
 persisted observations. `await ctx.phase('verify', async () => { /* work */ }, { total: 27 })`
 isolates a concurrent phase. These calls have no effect IDs or fingerprints; repeated entries echo
 with `(replay)` on resume. Steps retain phase, timing, resolved request summaries, stacks, and
-per-attempt usage. Records also retain body executions and the most recent 500 lifecycle/phase/log
-entries.
+per-attempt usage. Records also retain body executions and the most recent 500 run events
+(lifecycle, phase, log and `wait.tolerated` entries).
 
 `workflow inspect ID` shows progress, first-use-ordered active/failed steps, root cause, usage, and
 owner liveness. Add `--json --summary` for the same compact data, `-v` for saved stacks, or
