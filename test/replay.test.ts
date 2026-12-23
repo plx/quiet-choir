@@ -1943,7 +1943,7 @@ it.each([false, true])(
       maps: ['reviews'],
     });
     expect((rejected as Error).message).toBe(
-      'Replay divergence before live step late: earlier terminal steps (early) and earlier committed settled maps (reviews) have not been visited. Order is a concurrency heuristic; restore the replay path or fork a new run. The accepted replay was refused before run source was changed. It assumes that every unfinished step succeeds at once. Resume without strict replay to continue with a warning, or fork a new run with --fork-from RUN --reuse matching --invalidate early.',
+      'Replay divergence before live step late: earlier terminal steps (early) and earlier committed settled maps (reviews) have not been visited. Order is a concurrency heuristic; restore the replay path or fork a new run. The accepted replay was refused before run source was changed. It assumes that every unfinished step succeeds at once. Resume without strict replay to continue with a warning, or fork a new run with --fork-from RUN --reuse matching.',
     );
     expect(late).not.toHaveBeenCalled();
     // Without strict replay the same edit is accepted, with the warning only.
@@ -1990,6 +1990,9 @@ it('refuses an accepted strict resume that would stop after a healed step, witho
     maps: [],
   });
   expect((rejected as Error).message).toContain('Healed step primary now succeeded');
+  expect((rejected as Error).message).toContain(
+    'fork a new run with --fork-from RUN --reuse matching --invalidate fallback.',
+  );
   expect(ran).toEqual([]);
   // A body that starts no live step after the healed one never stops, so it is accepted.
   later = false;

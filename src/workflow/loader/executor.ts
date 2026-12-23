@@ -360,8 +360,10 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
     let runSignal = this.#options.signal;
     // The first divergence a previewed accepted resume threw, even one its body caught (#604).
     let recordedDivergence: ReturnType<typeof observeAcceptedReplay> | undefined;
-    // Whether the fork command of a refused accepted resume must carry --input (ADR 0017).
+    // Whether the commands of a refused accepted resume must carry --input (ADR 0017).
     let inputRequired = false;
+    // The launch the resumed run recorded, before this execution could replace it.
+    let recordedLaunch: RunRecord['launch'];
     /**
      * Stop before the runtime on an abort. A honoured cancel request continues instead: the runtime
      * then saves `cancelled` before the workflow body starts, which covers tick's claim window.
@@ -797,6 +799,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         saved = await readRequiredRun({ runId: plan.runId, stateDir: plan.stateDir });
         // Before the type check, a dry-run copy or an accepted-change preflight copy.
         refuseRecordSchemaDrift(saved);
+        recordedLaunch = saved.launch;
         const recorded = saved.launch?.policy;
         if (recorded && plan.inheritHarness)
           selection = await inheritHarnessSelection(selection, recorded.harness, (message) => {
@@ -1324,6 +1327,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
                       () => plan.typecheck.entrypoint,
                     ),
                     inputRequired,
+                    launch: recordedLaunch,
                   }
                 : {
                     runId: plan.runId,
@@ -1331,6 +1335,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
                     entrypoint: packageSelection.root,
                     workflow: packageSelection.workflow,
                     inputRequired,
+                    launch: recordedLaunch,
                   },
               this.#options.commandLauncher,
             )

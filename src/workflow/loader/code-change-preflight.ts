@@ -1,11 +1,13 @@
 import {
   formatArgv,
   inputFlag,
+  launchPolicyFlags,
   workflowArgv,
   type CommandLauncher,
   type NextCommand,
 } from '../runtime/commands.js';
 import type { JsonValue } from '../runtime/model.js';
+import type { WorkflowLaunch } from '../runtime/question-model.js';
 import {
   ReplayDivergenceError,
   ReplaySkippedError,
@@ -29,48 +31,58 @@ const skippedNoun = {
 } as const;
 
 /**
- * The ID a fork invalidates: the changed step or settled map, the first skipped or not yet revisited
- * record, or the first step that may depend on a healed step's failure.
+ * The ID a fork invalidates: the changed step or settled map, the first skipped record, or the first
+ * step that may depend on a healed step's failure. A `before-live` stop has none: the body only
+ * revisits that work later, so invalidating it would repeat completed effects.
  */
 function invalidatedId(
   change: Pick<StepIdentityChangedError, 'stepId'> | AcceptedReplayDivergence,
-): string {
+): string | undefined {
   if (change instanceof SettledMapChangedError) return change.mapId;
   if (change instanceof ReplayDivergenceError)
-    return change.steps[0] ?? change.maps[0] ?? '<STEP_ID>';
+    return change.reason === 'healed' ? (change.steps[0] ?? '<STEP_ID>') : undefined;
   return change instanceof ReplaySkippedError ? (change.skipped[0] ?? '<STEP_ID>') : change.stepId;
 }
 
 /**
- * Where a refusal's fork command starts the new run: a module `entrypoint`, or a package directory
- * with the `workflow` it selects (ADR 0065 section 2).
+ * What a refusal's commands name: the run, and the module `entrypoint`, or package directory with the
+ * `workflow` it selects (ADR 0065 section 2), that the refused resume loaded.
  */
-interface ForkTarget {
+interface RefusalTarget {
   readonly runId: string;
   readonly stateDir: string;
   readonly entrypoint: string;
   readonly workflow?: string;
-  /** The saved input would not restore, so the fork command needs an `--input`. */
+  /** The saved input would not restore, so each command needs an `--input`. */
   readonly inputRequired?: boolean;
+  /** The run's recorded launch. A run without one (an embedded run) cannot be resumed by ID. */
+  readonly launch?: WorkflowLaunch | undefined;
+}
+
+/** The `workflow execute` words that name what to load. */
+function sourceWords(target: RefusalTarget): string[] {
+  return [
+    target.entrypoint,
+    ...(target.workflow === undefined ? [] : ['--workflow', target.workflow]),
+  ];
 }
 
 /** The fork command that replaces a refused accepted resume, spelled like `resumeCommand`. @internal */
 export function forkCommand(
   change: Pick<StepIdentityChangedError, 'stepId'> | AcceptedReplayDivergence,
-  target: ForkTarget,
+  target: RefusalTarget,
   launcher?: CommandLauncher,
 ): string[] {
+  const invalidated = invalidatedId(change);
   return workflowArgv(
     launcher,
     'execute',
-    target.entrypoint,
-    ...(target.workflow === undefined ? [] : ['--workflow', target.workflow]),
+    ...sourceWords(target),
     '--fork-from',
     target.runId,
     '--reuse',
     'matching',
-    '--invalidate',
-    invalidatedId(change),
+    ...(invalidated === undefined ? [] : ['--invalidate', invalidated]),
     '--run-id',
     '<NEW_RUN_ID>',
     '--state-dir',
@@ -81,17 +93,23 @@ export function forkCommand(
 
 /**
  * The refused accepted resume without `--strict-replay`, for a refusal that only strict replay
- * raises. Like every resume entry, it relies on the stored entrypoint; `resume` takes no `--input`.
+ * raises. Like every resume entry, it repeats the run's recorded launch policy. It is spelled
+ * `execute --resume` when `resume` cannot do it: `resume` takes no `--input`, and refuses a run
+ * without a stored entrypoint, whose command then names the one the refused resume loaded.
  */
-function lenientResumeCommand(target: ForkTarget, launcher?: CommandLauncher): string[] {
+function lenientResumeCommand(target: RefusalTarget, launcher?: CommandLauncher): string[] {
+  const { launch, inputRequired } = target;
   return workflowArgv(
     launcher,
-    ...(target.inputRequired ? ['execute', '--resume', '--run-id'] : ['resume']),
+    ...(launch && !inputRequired
+      ? ['resume']
+      : ['execute', ...(launch ? [] : sourceWords(target)), '--resume', '--run-id']),
     target.runId,
     '--state-dir',
     target.stateDir,
     '--accept-code-change',
-    ...(target.inputRequired ? inputFlag : []),
+    ...(inputRequired ? inputFlag : []),
+    ...launchPolicyFlags(launch),
   );
 }
 
@@ -154,7 +172,7 @@ function divergenceReport(change: AcceptedReplayDivergence): DivergenceReport {
       return {
         finding: healed(steps.join(', ')),
         rule,
-        why: `${healed(firstOf(steps))} ${forkReuse}`,
+        why: `${healed(firstOf(steps))} Fork a new run under the current code that runs ${steps[0] ?? 'it'} again and reuses the other matching completed steps.`,
         divergent: [{ stepId, healed: true, dependents: [...steps] }],
       };
     }
@@ -204,7 +222,7 @@ export interface DivergenceRefusal {
  */
 export function divergenceRefusal(
   change: AcceptedReplayDivergence,
-  target: ForkTarget,
+  target: RefusalTarget,
   launcher?: CommandLauncher,
 ): DivergenceRefusal {
   const { finding, rule, why, divergent } = divergenceReport(change);

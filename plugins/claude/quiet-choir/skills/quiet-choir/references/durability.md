@@ -244,12 +244,14 @@ completed; fork to adopt such a fix. A settled map changed beyond its mapper is 
 saved before per-component digests), and the fork invalidates the map ID. With `--strict-replay`, a
 body that strict replay would stop is refused the same way: each recorded step or settled map not
 yet revisited gets `{stepId, skipped, before: LIVE_STEP}`, and a healed step
-`{stepId, healed: true, dependents}`. This refusal also offers
-`workflow resume RUN --accept-code-change` without strict replay, which only warns; use it when the
-order is not a problem, because the copy assumes every unfinished step succeeds at once and can
-refuse concurrent branches that a live strict resume would finish. The failure's top-level `next`
-has the same commands with a `why` naming what diverged: a completed or settled-failed step, a
-changed map, skipped steps, maps or child frames, or the strict-replay stop.
+`{stepId, healed: true, dependents}`. The fork invalidates the first dependent of a healed step, so
+that step runs again; for work not yet revisited it invalidates nothing and reuses it. This refusal
+also offers `workflow resume RUN --accept-code-change` without strict replay, which only warns (for
+an embedded run, `execute FILE --resume --run-id RUN --accept-code-change`); use it when the order
+is not a problem, because the copy assumes every unfinished step succeeds at once and can refuse
+concurrent branches that a live strict resume would finish. The failure's top-level `next` has the
+same commands with a `why` naming what diverged: a completed or settled-failed step, a changed map,
+skipped steps, maps or child frames, or the strict-replay stop.
 `--dry-run --resume --accept-code-change` returns the same refusal with an empty `next`. Any other
 preflight outcome lets the real resume proceed; the copy is taken under the run's writer lock, and
 the workflow body (not its unfinished callbacks) runs once more. If only the body tail/output

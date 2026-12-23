@@ -625,23 +625,26 @@ accepted), the refusal is the same except that `error.details.divergent` is
 map ID. With `--strict-replay`, a replay that strict replay would stop is refused too (a
 `ReplayDivergenceError`): `error.details.divergent` has one `{stepId, skipped, before}` entry per
 recorded step or settled map not yet revisited, where `before` is the live step about to start, or
-one `{stepId, healed: true, dependents}` entry for a step that had failed, and the fork command
-invalidates the first such ID or dependent. Only this refusal has a second argv in
-`error.details.next`: `resume RUN --state-dir DIR --accept-code-change`, the same resume without
-strict replay, which only warns. The copy assumes that every unfinished step succeeds at once, so a
-strict resume can be refused that a live one would finish, in particular when branches run
-concurrently. The failure's top-level `next` has one entry per argv, whose `why` says what diverged:
-the changed step with its components and status (completed or settled-failed), the changed map with
-its components, the kind of skipped record with the first skipped ID and the count of the others, or
-the step at which strict replay stops. `execute --dry-run --resume --accept-code-change` returns the
-same code, message and details, with an empty `next`. A missing run includes `details.runId` (the
-run that was not found, which is a `--fork-from` source when that is what is missing),
-`details.stateDir`, sorted `details.available` (at most 20 IDs), `details.count`, and
-`details.candidates`: at most 10 other runs containers that hold the ID, as `{stateDir, cwd}` sorted
-by `stateDir`, or an empty array. The search covers every registered XDG project root and its legacy
-`.quiet-choir/runs`, plus the default and legacy roots of the current directory and its ancestors;
-it never lists the root already searched, and an unreadable candidate is skipped rather than
-changing the code. The message then ends with
+one `{stepId, healed: true, dependents}` entry for a step that had failed. For a healed step the
+fork command invalidates the first dependent, which runs again; in the other case it has no
+`--invalidate`, because the body only reaches the recorded work later and the fork reuses it. Only
+this refusal has a second argv in `error.details.next`:
+`resume RUN --state-dir DIR --accept-code-change` with the run's recorded launch policy flags, the
+same resume without strict replay, which only warns. An embedded run has no stored entrypoint, so
+its second argv is `execute FILE --resume --run-id RUN --state-dir DIR --accept-code-change`. The
+copy assumes that every unfinished step succeeds at once, so a strict resume can be refused that a
+live one would finish, in particular when branches run concurrently. The failure's top-level `next`
+has one entry per argv, whose `why` says what diverged: the changed step with its components and
+status (completed or settled-failed), the changed map with its components, the kind of skipped
+record with the first skipped ID and the count of the others, or the step at which strict replay
+stops. `execute --dry-run --resume --accept-code-change` returns the same code, message and details,
+with an empty `next`. A missing run includes `details.runId` (the run that was not found, which is a
+`--fork-from` source when that is what is missing), `details.stateDir`, sorted `details.available`
+(at most 20 IDs), `details.count`, and `details.candidates`: at most 10 other runs containers that
+hold the ID, as `{stateDir, cwd}` sorted by `stateDir`, or an empty array. The search covers every
+registered XDG project root and its legacy `.quiet-choir/runs`, plus the default and legacy roots of
+the current directory and its ancestors; it never lists the root already searched, and an unreadable
+candidate is skipped rather than changing the code. The message then ends with
 `Found in DIR (project CWD); rerun with --state-dir DIR.` Resolution itself is unchanged: explicit
 `--state-dir` and `QUIET_CHOIR_STATE_DIR` win, and the default root still hashes the exact working
 directory. A resume whose stored entrypoint no longer exists (a moved checkout or deleted file) is
@@ -917,7 +920,7 @@ placeholders. Text inspect and human failure messages print each entry as
 | `run.incompatible`, code or schema change only        | `resume … --accept-code-change` (unless the run completed), then a fork                                                   |
 | `run.incompatible`, other run-level changes           | a fork from the stored entrypoint; none when the workflow name changed or for a legacy checkpoint                         |
 | `run.incompatible`, divergent, skipped or map path    | the fork command from `error.details.next`; its `why` names what diverged                                                 |
-| `run.incompatible`, stop of `--strict-replay`         | that fork command, then `resume RUN --state-dir DIR --accept-code-change` without strict replay                           |
+| `run.incompatible`, stop of `--strict-replay`         | that fork command, then `resume … --accept-code-change` without strict replay                                             |
 | `run.incompatible`, different requested FILE          | `resume` with the stored entrypoint, then a fork from the requested FILE                                                  |
 | `run.incompatible`, `entrypoint_missing`              | `execute <ENTRYPOINT> --fork-from RUN --run-id <NEW_RUN_ID> --state-dir DIR`                                              |
 | `run.incompatible`, `record_schema`                   | none: upgrade quiet-choir                                                                                                 |
@@ -939,18 +942,19 @@ package run's `entrypoint_missing` entry has `<PACKAGE_DIR> --workflow NAME` ins
 recorded workflow, and `<PACKAGE_DIR>` the package's new directory) and `<LIMIT>` (a higher value
 for the stopping cap's flag, or `off`). `answer` refuses the unreplaced `human:<NAME>`, and the
 budget flags refuse an unreplaced `<LIMIT>`. A run without stored launch paths (an embedded run)
-gets no entries, since it cannot be resumed by ID.
+gets no entries, since it cannot be resumed by ID, except from the refusal of a divergent accepted
+resume: its commands name the FILE that the refused command loaded.
 
 With `error.details.inputRequired`, every entry supplies the input: a fork ends with
 `--input <INPUT_JSON>`, and a resume is spelled `execute --resume`, because `resume` takes no
 `--input`. The resume carries `--accept-code-change` when code or schemas changed too, and is left
 out when they did and the run completed: `canResupplyInput` can then be true while `next` holds only
-the fork, and the message names the fork first. The fork command of a divergent accepted resume ends
-with `--input <INPUT_JSON>` too when the saved input cannot be restored. Entries chosen from the
-saved run alone (summaries, `workflow.failed`, an entrypoint that differs or is gone, tick's
-crash-loop command) do not say whether its input can be restored. If it cannot, a resume they name
-is refused without changes and its own `next` supplies the input, and a fork is refused without
-creating a run and its message names `--input`.
+the fork, and the message names the fork first. The commands of a divergent accepted resume supply
+`--input <INPUT_JSON>` too when the saved input cannot be restored. Entries chosen from the saved
+run alone (summaries, `workflow.failed`, an entrypoint that differs or is gone, tick's crash-loop
+command) do not say whether its input can be restored. If it cannot, a resume they name is refused
+without changes and its own `next` supplies the input, and a fork is refused without creating a run
+and its message names `--input`.
 
 A failed run's entries follow its saved `recoveryCause`, the same typed cause that chooses its
 `recoveryHint` ([ADR 0006](decisions/0006-code-change-recovery.md#cause-aware-next-entries-284)): a

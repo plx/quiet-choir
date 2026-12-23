@@ -353,7 +353,7 @@ export function acceptedReplayRefusal(
           )
         : change instanceof ReplayDivergenceError
           ? new ReplayDivergenceError(
-              `${refused} It assumes that every unfinished step succeeds at once. Resume without strict replay to continue with a warning, or fork a new run with ${forkFlags(change.steps[0] ?? change.maps[0])}.`,
+              `${refused} It assumes that every unfinished step succeeds at once. Resume without strict replay to continue with a warning, or fork a new run with ${change.reason === 'healed' ? forkFlags(change.steps[0]) : '--fork-from RUN --reuse matching'}.`,
               {
                 reason: change.reason,
                 stepId: change.stepId,

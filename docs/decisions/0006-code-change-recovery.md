@@ -525,10 +525,13 @@ the healed step), `steps` and `maps` (the recorded work involved). `runWorkflow`
 bare, and the CLI maps it to `run.incompatible`: `details.divergent` has one
 `{stepId, skipped, before}` entry per unvisited ID, or one `{stepId, healed: true, dependents}`
 entry. `details.next` holds two commands, the fork and the same resume without `--strict-replay`,
-because an ordinary accepted resume only warns here and is preflighted itself. A healed step alone
-is not a finding: strict replay stops only when a later live effect starts. A stop recorded or
-escaped after another divergence gives way to it, as a skip does. An accepted resume without strict
-replay behaves as before.
+because an ordinary accepted resume only warns here and is preflighted itself. The fork invalidates
+the first dependent of a healed step, so that step runs again. For `before-live` it invalidates
+nothing: the body reaches the recorded work later, `--reuse matching` already reruns a step whose
+identity changed, and an invalidation would repeat completed effects. A healed step alone is not a
+finding: strict replay stops only when a later live effect starts. A stop recorded or escaped after
+another divergence gives way to it, as a skip does. An accepted resume without strict replay behaves
+as before.
 
 The copy assumes that every unfinished step succeeds, and at once. So it refuses two kinds of strict
 resume that a live run could finish:

@@ -74,9 +74,10 @@
   0006). `--strict-replay --accept-code-change` recorded the acceptance and then failed when a live
   step came before unvisited recorded work, or after a healed step. It now returns
   `run.incompatible` with nothing changed, as the other divergences do, and `next` offers the fork
-  and the same resume without `--strict-replay`. `runWorkflow` rejects with a bare
-  `ReplayDivergenceError`, which is now public. The check assumes that unfinished steps succeed at
-  once, so it can refuse a strict resume of concurrent branches that used to complete: drop
+  and the same resume without `--strict-replay`. The fork reuses the recorded work that the body
+  reaches later, and repeats only the first dependent of a healed step. `runWorkflow` rejects with a
+  bare `ReplayDivergenceError`, which is now public. The check assumes that unfinished steps succeed
+  at once, so it can refuse a strict resume of concurrent branches that used to complete: drop
   `--strict-replay` for it.
 - Refuse in the `--dry-run --resume --accept-code-change` preview what the real accepted resume
   refuses, also when the workflow body catches the refusal and falls back (#604; amends ADR 0006).

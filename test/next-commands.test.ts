@@ -812,9 +812,8 @@ describe('failureNextCommands', () => {
       }),
       refused:
         'If every unfinished step succeeds at once, the changed workflow reaches live step late before it revisits recorded steps (scan, plan) and settled maps (reviews).',
-      reason:
-        'If every unfinished step succeeds at once, the changed workflow reaches live step late before it revisits recorded steps (scan and 1 more) and settled maps (reviews).',
-      invalidate: 'scan',
+      why: `If every unfinished step succeeds at once, the changed workflow reaches live step late before it revisits recorded steps (scan and 1 more) and settled maps (reviews). ${reuses}`,
+      invalidate: [],
       divergent: [
         { stepId: 'scan', skipped: 'step', before: 'late' },
         { stepId: 'plan', skipped: 'step', before: 'late' },
@@ -831,9 +830,8 @@ describe('failureNextCommands', () => {
       }),
       refused:
         'If every unfinished step succeeds at once, the changed workflow reaches live step late before it revisits settled maps (reviews).',
-      reason:
-        'If every unfinished step succeeds at once, the changed workflow reaches live step late before it revisits settled maps (reviews).',
-      invalidate: 'reviews',
+      why: `If every unfinished step succeeds at once, the changed workflow reaches live step late before it revisits settled maps (reviews). ${reuses}`,
+      invalidate: [],
       divergent: [{ stepId: 'reviews', skipped: 'map', before: 'late' }],
     },
     {
@@ -845,21 +843,23 @@ describe('failureNextCommands', () => {
       }),
       refused:
         'Step build failed before and is assumed to succeed now, and later recorded steps (fallback, report) may depend on its failure.',
-      reason:
-        'Step build failed before and is assumed to succeed now, and later recorded steps (fallback and 1 more) may depend on its failure.',
-      invalidate: 'fallback',
+      why: 'Step build failed before and is assumed to succeed now, and later recorded steps (fallback and 1 more) may depend on its failure. Fork a new run under the current code that runs fallback again and reuses the other matching completed steps.',
+      invalidate: ['--invalidate', 'fallback'],
       divergent: [{ stepId: 'build', healed: true, dependents: ['fallback', 'report'] }],
     },
   ])(
     'offers the fork and the resume without strict replay for $name (#422)',
-    ({ change, refused, reason, invalidate, divergent }) => {
-      const target = { runId: 'r1', stateDir, entrypoint };
-      const fork = forkCommand(change, target, launcher);
-      expect(fork[fork.indexOf('--invalidate') + 1]).toBe(invalidate);
+    ({ change, refused, why, invalidate, divergent }) => {
+      const launch = { entrypoint, tsconfig: null };
+      const target = { runId: 'r1', stateDir, entrypoint, launch };
+      const fork = [
+        ...[...prefix, 'execute', entrypoint, '--fork-from', 'r1', '--reuse', 'matching'],
+        ...[...invalidate, '--run-id', '<NEW_RUN_ID>', '--state-dir', stateDir],
+      ];
       const { error, next } = divergenceRefusal(change, target, launcher);
-      const resumed = [...prefix, 'resume', 'r1', '--state-dir', stateDir, '--accept-code-change'];
+      const resumed = resume('--accept-code-change');
       expect(next).toEqual([
-        { why: `${reason} ${reuses}`, argv: fork },
+        { why, argv: fork },
         {
           why: 'Or accept the change without --strict-replay, which only warns about this (refused without changes if a completed step changed or is skipped).',
           argv: resumed,
@@ -872,13 +872,47 @@ describe('failureNextCommands', () => {
       // `resume` takes no --input, so a run whose saved input cannot be restored resumes by execute.
       expect(
         divergenceRefusal(change, { ...target, inputRequired: true }, launcher).next[1]?.argv,
-      ).toEqual([
-        ...prefix,
-        ...['execute', '--resume', '--run-id', 'r1', '--state-dir', stateDir],
-        ...['--accept-code-change', '--input', '<INPUT_JSON>'],
-      ]);
+      ).toEqual(resumeInput('--accept-code-change'));
     },
   );
+
+  it('spells the resume without strict replay for the launch the run recorded (#422)', () => {
+    const change = new ReplayDivergenceError('stopped', {
+      reason: 'before-live',
+      stepId: 'late',
+      steps: ['early'],
+    });
+    const target = { runId: 'r1', stateDir, entrypoint };
+    const command = (rest: object) =>
+      divergenceRefusal(change, { ...target, ...rest }, launcher).next[1]?.argv;
+    // The recorded policy flags end the command, as they end every resume entry.
+    const launch = {
+      entrypoint,
+      tsconfig: null,
+      policy: {
+        harness: { kind: 'fixture', fixtures: [{ path: '/project/fx.json', sha256: 'f' }] },
+        waitMode: 'suspend',
+        worktrees: { keep: 'all' },
+      },
+    };
+    const policy = ['--harness', 'fixture:/project/fx.json', '--worktree-keep', 'all'];
+    expect(command({ launch })).toEqual([...resume('--accept-code-change'), ...policy]);
+    expect(command({ launch, inputRequired: true })).toEqual([
+      ...resumeInput('--accept-code-change'),
+      ...policy,
+    ]);
+    // `resume` refuses a run without a stored entrypoint, so the command names the file or package.
+    const embedded = ['--resume', '--run-id', 'r1', '--state-dir', stateDir];
+    expect(command({})).toEqual([
+      ...[...prefix, 'execute', entrypoint, ...embedded, '--accept-code-change'],
+    ]);
+    expect(
+      command({ entrypoint: '/x.quiet-choir', workflow: 'main', inputRequired: true }),
+    ).toEqual([
+      ...[...prefix, 'execute', '/x.quiet-choir', '--workflow', 'main', ...embedded],
+      ...['--accept-code-change', '--input', '<INPUT_JSON>'],
+    ]);
+  });
 
   describe('run.locked', () => {
     const unlock = ['quiet-choir', 'workflow', 'unlock', 'r1', '--state-dir', stateDir];

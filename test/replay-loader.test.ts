@@ -603,6 +603,12 @@ ${tail}
 
   const step = (id: string, callback = `() => '${id}'`) =>
     `await ctx.step('${id}', { input: null, schema: z.string(), run: ${callback} });`;
+  const body = (code: string) =>
+    `import { defineWorkflow, z } from ${JSON.stringify(join(repository, 'src/index.js'))};
+export default defineWorkflow({ name: 'loader-replay', version: '1', input: z.null(), output: z.string(), async run(ctx) {
+${code}
+return 'done';
+}});`;
   it.for([
     {
       name: 'before-live',
@@ -610,7 +616,8 @@ ${tail}
       // The edit starts a live step before it revisits `early`.
       edited: `${step('late')}\n${step('early')}`,
       divergent: [{ stepId: 'early', skipped: 'step', before: 'late' }],
-      invalidate: 'early',
+      invalidate: [],
+      reused: ['early'],
       warning: 'Replay divergence before live step late',
     },
     {
@@ -619,18 +626,13 @@ ${tail}
       // The edit fixes the failed step, revisits its fallback and then starts a live step.
       edited: `${step('early')}\n${step('primary')}\n${step('fallback')}\n${step('late')}`,
       divergent: [{ stepId: 'primary', healed: true, dependents: ['fallback'] }],
-      invalidate: 'fallback',
+      invalidate: ['fallback'],
+      reused: ['early'],
       warning: 'Healed step primary now succeeded',
     },
   ] as const)(
     'refuses an accepted resume that strict replay would stop ($name), without changes and alike in a dry run (#422)',
-    async ({ first, edited, divergent, invalidate, warning }) => {
-      const body = (code: string) =>
-        `import { defineWorkflow, z } from ${JSON.stringify(join(repository, 'src/index.js'))};
-export default defineWorkflow({ name: 'loader-replay', version: '1', input: z.null(), output: z.string(), async run(ctx) {
-${code}
-return 'done';
-}});`;
+    async ({ first, edited, divergent, invalidate, reused, warning }) => {
       await writeFile(file, body(`${step('early')}\n${first}`));
       expect(await execute('source')).toMatchObject({ ok: false, code: 'workflow.failed' });
       await writeFile(file, body(edited));
@@ -646,7 +648,11 @@ return 'done';
       expect(details.divergent).toEqual(divergent);
       expect(details.next).toHaveLength(2);
       const [fork = [], lenient] = details.next;
-      expect(fork[fork.indexOf('--invalidate') + 1]).toBe(invalidate);
+      const at = fork.indexOf('--fork-from');
+      expect(fork.slice(at, fork.indexOf('--run-id'))).toEqual([
+        ...['--fork-from', 'source', '--reuse', 'matching'],
+        ...invalidate.flatMap((id) => ['--invalidate', id]),
+      ]);
       expect(lenient).toEqual([
         ...['quiet-choir', 'workflow', 'resume', 'source'],
         ...['--state-dir', stateDir, '--accept-code-change'],
@@ -657,10 +663,60 @@ return 'done';
       expect(preview.ok ? null : preview.details).toEqual(refused.details);
       expect(preview).not.toHaveProperty('next');
       expect(await runFiles('source')).toEqual(bytes);
+      // The first command: the fork repeats no recorded step but the one it invalidates.
+      const forked = await execute('forked', {
+        forkFrom: { runId: 'source', reuse: 'matching', invalidate },
+      });
+      expect(forked).toMatchObject({ ok: true, run: { status: 'completed', output: 'done' } });
+      const steps = Object.entries((await readRun({ stateDir, runId: 'forked' })).steps);
+      expect(steps.flatMap(([id, saved]) => (saved.reusedFrom ? [id] : []))).toEqual(reused);
       // The second command: the same resume without strict replay goes on with a warning.
       const resumed = await execute('source', accepted);
       expect(resumed).toMatchObject({ ok: true, run: { status: 'completed', output: 'done' } });
       expect((await readRun({ stateDir, runId: 'source' })).replayWarnings?.[0]).toContain(warning);
+    },
+  );
+
+  it.for([
+    { name: 'a recorded policy', embedded: false },
+    { name: 'no stored launch', embedded: true },
+  ])(
+    'offers a resume without strict replay that a run with $name can use (#422)',
+    async ({ embedded }) => {
+      await writeFile(file, body(`${step('early')}\nthrow new Error('tail');`));
+      expect(await execute('source', { worktrees: { keep: 'all' } })).toMatchObject({ ok: false });
+      if (embedded) {
+        const record = await readRun({ stateDir, runId: 'source' });
+        delete record.launch;
+        await writeRun(stateDir, record);
+      }
+      await writeFile(file, body(`${step('late')}\n${step('early')}`));
+      const accepted = { resume: true, acceptCodeChange: true };
+      const entrypoint = await realpath(file);
+      const expected = [
+        ...['quiet-choir', 'workflow'],
+        ...(embedded ? ['execute', entrypoint, '--resume', '--run-id'] : ['resume']),
+        ...['source', '--state-dir', stateDir, '--accept-code-change'],
+        ...(embedded ? [] : ['--worktree-keep', 'all']),
+      ];
+      // A flag of the refused command is not the recorded one, also in a preview's copy.
+      const strict = { ...accepted, strictReplay: true, worktrees: { keep: 'none' } };
+      for (const dryRun of [false, true]) {
+        const refused = await execute('source', { ...strict, dryRun });
+        if (refused.ok) throw new Error(JSON.stringify(refused));
+        expect(refused.code).toBe('run.incompatible');
+        expect((refused.details as { next: string[][] }).next[1]).toEqual(expected);
+      }
+      // `resume` cannot find an embedded run's file; the command that names it goes on.
+      const resumed = embedded
+        ? await execute('source', accepted)
+        : await executor().execute({
+            kind: 'workflow.resume',
+            runId: 'source',
+            stateDir,
+            acceptCodeChange: true,
+          });
+      expect(resumed).toMatchObject({ ok: true, run: { status: 'completed', output: 'done' } });
     },
   );
 
