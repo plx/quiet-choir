@@ -1,4 +1,4 @@
-# 0069: Prune settled leftover launch directories on request
+# 0070: Prune settled leftover launch directories on request
 
 - Status: accepted
 - Issue: #462 (found while implementing #261)

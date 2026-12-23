@@ -434,7 +434,7 @@ match are not listed.
 
 With `--leftover-launches` prune also removes the
 [leftover launch directories](storage.md#removing-runs) in every scanned container
-([ADR 0069](decisions/0069-prune-leftover-launches-on-request.md)), after the interrupted removals
+([ADR 0070](decisions/0070-prune-leftover-launches-on-request.md)), after the interrupted removals
 and before the runs, oldest first and each as `workflow rm ID` removes it. Alone the flag selects no
 run, and `filters.statuses` is `[]`; runs are selected only when `--older-than`, `--status` or
 `--missing-cwd` is given too. `--older-than` also applies to a leftover's newest file; `--status`

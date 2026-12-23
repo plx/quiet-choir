@@ -73,7 +73,7 @@ export interface PruneRunsOptions {
   readonly missingCwd: boolean;
   /**
    * Also remove the settled leftover launch directories of starts that failed before their record
-   * (ADR 0055, ADR 0069), those whose newest file is older than `olderThanMs` when it is set. They
+   * (ADR 0055, ADR 0070), those whose newest file is older than `olderThanMs` when it is set. They
    * have no record, so `statuses` and `missingCwd` do not narrow them.
    */
   readonly leftoverLaunches: boolean;
@@ -160,7 +160,7 @@ export interface PruneResult {
   /**
    * The matching leftover launch directories, oldest first: those removed (in a dry run, those a
    * prune would remove now) and those that stay, with the reason. Both are empty without the
-   * `leftoverLaunches` filter (ADR 0069).
+   * `leftoverLaunches` filter (ADR 0070).
    */
   readonly leftoverLaunches: {
     readonly removed: readonly LeftoverLaunchSummary[];
@@ -462,7 +462,7 @@ async function sweepInterruptedRemovals(
 
 /**
  * Remove (or, in a dry run, plan) every leftover launch directory in the scanned containers that is
- * older than `olderThanMs`, oldest first, each through `removeLaunchLeftover` (ADR 0069). That judges
+ * older than `olderThanMs`, oldest first, each through `removeLaunchLeftover` (ADR 0070). That judges
  * the launches and the locks as `workflow rm ID` does and re-checks under the legacy guard, and it
  * never removes a run, so an ID that a run took after the scan is refused. A refusal or a failure
  * becomes a skipped entry. A signal stops it between leftovers, or inside one, with `error` set.
@@ -550,7 +550,7 @@ async function pruneLeftovers(
  * every scanned runs container through `listRuns` (whose failure to read a container fails the
  * prune), sweeps abandoned rm tombstones there and finishes the interrupted flat-run removals it
  * finds there (ADR 0061, through `finishInterruptedRemoval`), with `leftoverLaunches` removes the
- * settled leftover launch directories (ADR 0069, {@link pruneLeftovers}), then removes the selected
+ * settled leftover launch directories (ADR 0070, {@link pruneLeftovers}), then removes the selected
  * runs with `expectedUpdatedAt` pinned to the listed record. A refusal or a failure of one removal becomes a
  * skipped entry and the batch goes on. A signal stops it between removals (a removal past its
  * commit point still finishes) and reports the runs removed so far. A dry run passes `dryRun` to

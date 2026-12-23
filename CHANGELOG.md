@@ -65,7 +65,7 @@
   first and deletes the flat record. It still refuses while another process holds the guard, and it
   never follows a link.
 - Add `workflow prune --leftover-launches`, which removes the launch directories of starts that
-  failed before their record, logs included (#462; ADR 0069, amends ADRs 0050 and 0055). They had to
+  failed before their record, logs included (#462; ADR 0070, amends ADRs 0050 and 0055). They had to
   be removed one `workflow rm ID` at a time. The flag counts as a filter and alone removes no run;
   `--older-than` also applies to leftovers, `--status` and `--missing-cwd` do not. A leftover whose
   start may still be running, or whose guard is held, is skipped with its reason. The JSON result

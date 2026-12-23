@@ -830,7 +830,7 @@ export async function planLeftoverRemoval(
  * no record exists (`run.exists`) and that the directory is still a settled leftover, renames
  * `<runId>/` to a tombstone (the commit point), flushes the container and deletes the tombstone.
  * The signal is honoured up to the rename: an abort until then leaves the directory in place.
- * It never removes a run, so prune calls it directly for the leftovers it scanned (ADR 0069), as it
+ * It never removes a run, so prune calls it directly for the leftovers it scanned (ADR 0070), as it
  * calls {@link finishInterruptedRemoval}. @internal
  */
 export async function removeLaunchLeftover(

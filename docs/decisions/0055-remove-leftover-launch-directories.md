@@ -4,7 +4,7 @@
 - Issue: #261 (found while implementing #137); runner-record generation binding: #465
 - Builds on: [0036](0036-detached-start.md) (detached start and its `launch/` evidence) and
   [0049](0049-guard-held-run-removal.md) (guard-held `workflow rm`)
-- Amended by #462 ([0069](0069-prune-leftover-launches-on-request.md)):
+- Amended by #462 ([0070](0070-prune-leftover-launches-on-request.md)):
   `workflow prune --leftover-launches` removes settled leftovers in bulk through the removal below.
   "Prune is unchanged" in the Decision, and the bulk removal named as a separate decision in the
   Consequences, describe the original scope.

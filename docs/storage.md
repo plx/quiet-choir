@@ -331,7 +331,7 @@ by ID does not scan its container. Its `--dry-run` takes no lock and changes not
 and result are in the [CLI contract](cli-contract.md).
 
 `workflow prune --leftover-launches` also removes the leftover launch directories in every scanned
-container ([ADR 0069](decisions/0069-prune-leftover-launches-on-request.md)), oldest first and each
+container ([ADR 0070](decisions/0070-prune-leftover-launches-on-request.md)), oldest first and each
 through the rm removal above, so one whose start may still be running, or whose guard is held, is
 skipped and listed with its reason. It deletes the logs of those failed starts. Alone it removes no
 run. With `--older-than` it takes only leftovers whose newest file is that old, and prune then
