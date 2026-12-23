@@ -1,7 +1,8 @@
 # 0030: Publish, release and recover run locks by rename
 
 - Status: accepted
-- Issue: #208; amended by #209 (guarded `workflow unlock`)
+- Issue: #208; amended by #209 (guarded `workflow unlock`), #446 (released-owner rewrite) and #595
+  (a lock that cannot be put back)
 - Extends [ADR 0002](0002-durable-external-workflows.md)'s local run lock and
   [ADR 0013](0013-process-ownership.md)'s dead-owner recovery.
 
@@ -83,6 +84,28 @@ Only a sweep removes files from a tombstone, so a retirer that finds a file miss
 verified tombstone treats it as already being swept. Run IDs cannot contain `.`, so the guard's
 strays never appear as runs.
 
+Amended by #595: a rename back can fail, usually because a third owner published at the lock path in
+the moment it was free. That failure used to be hidden, and the next sweep deleted the displaced
+lock with its child records although its owner was still running. Two rules replace this, and the
+lock layout is unchanged:
+
+- The refusal says so. It keeps its code and wording, adds that the lock could not be put back and
+  the path of the tombstone (`details.tombstone` where the refusal has details), and has the
+  rename's error as its cause. It does not say who is right: the displaced owner may still be
+  running and believe it holds the lock, so the operator is told to check that process. A tombstone
+  that is already gone strands nothing and keeps the plain refusal.
+- A sweep reads `owner.json` in a `.gone` tombstone and leaves it while that owner is alive or
+  unverifiable, as it already left such a creator's `.tmp`. A dead, released or remote owner's
+  tombstone, and one without readable metadata, is swept as before. Remote ones come from
+  `workflow unlock --force-remote`, where the operator said that the host is gone. A sweep that runs
+  between a mismatching retire's rename and its check can therefore no longer delete a live lock and
+  make that retire look successful.
+
+As a consequence, a tombstone that a live process failed to delete stays until a sweep after that
+process has exited, where the next owner used to sweep it. The worktree administration lock (0032)
+shares both rules. There a stranded lock fails the waiting contender instead of sending it back to
+look again, so the report is not lost.
+
 **Recovery marker.** `recovery/` is replaced by `recovery.json` `{ pid, host, osStartTime, token }`
 with a fresh token per recovery attempt. It is published by writing and fsyncing
 `recovery.<uuid>.tmp` inside the lock and `link()`ing it to `recovery.json`, so a visible marker is
@@ -153,8 +176,8 @@ damage or an older build, a damaged marker, and a lock whose foreign host was re
   concurrent recoverer, or a complete owner that replaced an empty older-build lock, fails the check
   and the lock is renamed back ("changed during unlock; retry"). A lock that vanished is reported
   `absent`. As with release, if a new acquirer publishes onto the vacated path first, the rename
-  back fails and the orphaned tombstone is swept later; do not run unlock concurrently with a resume
-  or tick of the same run.
+  back fails and the orphaned tombstone is swept later (since #595, once its owner is gone; see
+  above); do not run unlock concurrently with a resume or tick of the same run.
 - Amended by #243: removal now takes the lock's recovery claim first, as an automatic recoverer
   does. Unlock sets aside the marker it judged removable only while it is still that marker, links
   its own through `claimRecovery`, re-reads the owner token under the claim, and passes its own

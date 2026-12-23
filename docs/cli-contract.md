@@ -248,7 +248,8 @@ neither a lock nor a checkpoint. Every `run.locked` refusal carries `error.detai
 `{why, argv}` entries whose `argv` is the `workflow unlock` command to run once the holder is gone,
 and the failure document's top-level `next` repeats it. The entry has `--force-remote` only when the
 holder is on a foreign host, and then it is the only entry; a transient race
-(`lock ownership changed during unlock`) carries the plain command. See
+(`lock ownership changed during unlock`) carries the plain command. When such a changed lock could
+not be put back, here or during recovery, `error.details.tombstone` is where it is kept. See
 [Next commands](#next-commands) and [process ownership](process-lifecycle.md).
 
 `workflow unlock --worktree-admin PATH [--force-remote] --json` clears a repository's abandoned

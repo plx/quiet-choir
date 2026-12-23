@@ -528,8 +528,10 @@ A per-run `lock/` has `owner.json` containing a PID, hostname, birth identity an
 change is one rename: an acquire publishes a sibling directory that already holds a fsynced
 `owner.json`, and release or recovery renames the verified lock to a `.gone` tombstone before
 deleting it, so a SIGKILL at any step leaves a run that a plain resume recovers. The next owner
-sweeps stray tombstones and dead acquirers' `.tmp` directories. Dead/released same-host owners can
-be recovered only after checking child records in `processes/<pgid>.json` (PID on Windows). One
+sweeps dead acquirers' `.tmp` directories and the tombstones of owners that are gone. A refusal that
+says a lock "could not be put back" names a tombstone with a displaced owner's lock: check whether
+the process in its `owner.json` still runs before you resume. Dead/released same-host owners can be
+recovered only after checking child records in `processes/<pgid>.json` (PID on Windows). One
 recoverer at a time holds an atomically linked `recovery.json` (PID, host, birth identity, token) in
 the lock; a live, unknown or remote recoverer refuses others with "lock recovery is in progress",
 and the next acquire reclaims a dead recoverer's marker. Live and foreign-host owners are refused.

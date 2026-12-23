@@ -64,7 +64,7 @@ identity validation.
         recovery.json                # only while a recoverer claims a dead owner's lock
         processes/<pgid>.json
       lock.<pid>.<uuid>.tmp/         # an acquire's publish directory; swept once its PID is dead
-      lock.<pid>.<uuid>.gone/        # a released or recovered lock's tombstone; swept
+      lock.<pid>.<uuid>.gone/        # a released or recovered lock's tombstone; swept once its owner is gone
       inbox/                         # exclusive answer deliveries
       launch/<n>.log                 # workflow start: the runner's stderr (0600)
       launch/<n>.result.json         # workflow start: the runner's final JSON document (0600)
@@ -170,12 +170,17 @@ a lock never exists without a complete `owner.json`. Release and dead-owner reco
 verified lock to a `<lock>.<pid>.<uuid>.gone/` tombstone, check its tokens and delete it. A
 recoverer first links an atomically written `recovery.json` (`{ pid, host, osStartTime, token }`)
 into the dead owner's lock; a live, unknown or remote recoverer holds the lock, and the next acquire
-reclaims the marker of a dead one. The next owner sweeps its lock's `.gone` tombstones and the
-`.tmp` directories of dead creators; a SIGKILL at any of these steps leaves a run that a plain
-resume recovers. An older build's `recovery/` directory is ignored. A lock that resume refuses
-(incomplete metadata, a damaged marker, or a gone foreign host) is cleared with
-`workflow unlock RUN`, never by deleting the directory; see
-[process ownership](process-lifecycle.md).
+reclaims the marker of a dead one. The next owner sweeps the `.tmp` directories of dead creators and
+its lock's `.gone` tombstones; a SIGKILL at any of these steps leaves a run that a plain resume
+recovers. A tombstone whose `owner.json` names a process that is alive or unverifiable stays. It is
+a lock that was moved aside by mistake and could not be put back, because another owner took its
+place in that moment, or one its owner could not delete. In the first case the command that moved it
+fails with `run.locked` (or "ownership was lost") and names the tombstone: check whether that
+process is still working on the run before you continue. Such a tombstone of the legacy guard can
+outlive `workflow rm` of its run; a later start or rm of the same ID sweeps it once the process has
+exited. An older build's `recovery/` directory is ignored. A lock that resume refuses (incomplete
+metadata, a damaged marker, or a gone foreign host) is cleared with `workflow unlock RUN`, never by
+deleting the directory; see [process ownership](process-lifecycle.md).
 
 ### Worktree administration lock
 
@@ -192,7 +197,7 @@ directories).
       owner.json                     # { pid, host, token, osStartTime, released? }
       recovery.json                  # only while a recoverer claims a dead owner's lock
     worktree-admin.lock.<pid>.<uuid>.tmp/   # an acquire's publish directory; swept once its PID is dead
-    worktree-admin.lock.<pid>.<uuid>.gone/  # a released or recovered lock's tombstone; swept
+    worktree-admin.lock.<pid>.<uuid>.gone/  # a released or recovered lock's tombstone; swept once its owner is gone
 ```
 
 It changes hands exactly like a run lock (same owner, marker, tombstone and sweep rules), but it is

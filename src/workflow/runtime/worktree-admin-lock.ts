@@ -27,10 +27,13 @@ import {
   readOwner,
   removeObservedLock,
   retire,
+  strandedDetail,
+  strandedNote,
   sweepStrays,
   takeMarker,
   type Marker,
   type Owner,
+  type StrandedLock,
 } from './lock.js';
 import { decideUnlock } from './recovery-decision.js';
 import { WorktreeAdminLockRefusedError } from './run-errors.js';
@@ -166,8 +169,11 @@ export async function acquireWorktreeAdminLock(
           { cause },
         );
       }
-      const lost = (): Error =>
-        new Error(`Worktree administration lock ${lockPath} ownership was lost.`);
+      const lost = (stranded?: StrandedLock): Error =>
+        new Error(
+          `Worktree administration lock ${lockPath} ownership was lost.${strandedNote(stranded)}`,
+          stranded && { cause: stranded.cause },
+        );
       if (current.token !== owner.token) throw lost();
       try {
         await retire(lockPath, { owner: owner.token }, lost);
@@ -314,9 +320,16 @@ async function contend(
 /**
  * Retire a dead or released owner's lock as the single winning recoverer. Throws `Contention` to
  * look again: with the holding marker (null when unreadable) when another recoverer holds the lock.
+ * A stranded lock is an ordinary error instead, since looking again would hide it.
  */
 async function recover(lockPath: string, previous: Owner, owner: Owner): Promise<void> {
-  const changed = (): Error => new Contention();
+  const changed = (stranded?: StrandedLock): Error =>
+    stranded === undefined
+      ? new Contention()
+      : new Error(
+          `Worktree administration lock ${lockPath} changed during recovery.${strandedNote(stranded)}`,
+          { cause: stranded.cause },
+        );
   const marker: Marker = {
     pid: owner.pid,
     host: owner.host,
@@ -581,16 +594,18 @@ export async function unlockWorktreeAdminLock(options: {
   }
   const action = await removeObservedLock(
     lock,
-    () =>
+    (stranded) =>
       new WorktreeAdminLockRefusedError(
-        `Worktree administration lock ${lockPath} changed during unlock; retry.`,
+        `Worktree administration lock ${lockPath} changed during unlock; retry.${strandedNote(stranded)}`,
         {
           lockPath,
           commonGitDir,
+          ...strandedDetail(stranded),
           next: nextDetail([
             unlockWorktreeAdminNext(options.commandLauncher, commonGitDir, { why: transientWhy }),
           ]),
         },
+        stranded && { cause: stranded.cause },
       ),
   );
   return {

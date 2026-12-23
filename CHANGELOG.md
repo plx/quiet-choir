@@ -46,6 +46,12 @@
 - Give package authors one ignore pattern that keeps Prettier off every package's prompt templates,
   `**/*.quiet-choir/prompts/` (#674). A formatter that rewraps a template changes step identity.
   `docs/packages.md` says where the line goes.
+- Keep a live owner's lock that was moved aside by mistake and could not be put back (#595; amends
+  ADR 0030). When another process took the lock path in that moment, the failure was hidden and the
+  next owner deleted the displaced lock with its child records. The command that moved it now says
+  where the lock is kept (`error.details.tombstone`) and carries the cause. A sweep leaves a `.gone`
+  tombstone whose recorded owner is alive or unverifiable, and removes it once that process is gone.
+  The worktree administration lock follows the same rules. The lock layout is unchanged.
 - Let `workflow rm ID --unreadable` remove a flat run whose `<runId>` path is a file instead of a
   directory (#555; amends ADR 0060). `rm` called such a run damaged and named `--unreadable`, which
   then always refused it with `run.locked`. It now takes only the legacy guard, moves the file away

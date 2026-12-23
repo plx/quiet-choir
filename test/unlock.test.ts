@@ -396,6 +396,33 @@ describe('unlockRun races', () => {
     expect(await fs.readdir(stateDir)).toEqual(['run-1.json.lock']);
   });
 
+  it('names the tombstone of a live lock it could not put back', async () => {
+    const live = owner(process.pid, 'new');
+    const third = owner(process.pid, 'third');
+    await plant(guard, { owner: null });
+    onTombstone(guard, async () => {
+      await plant(guard, { owner: live });
+      // The next mocked rename is the one that would put the live lock back.
+      vi.mocked(fs.rename).mockImplementationOnce(async (from, to) => {
+        await plant(guard, { owner: third });
+        return actualFs.rename(from, to);
+      });
+    });
+    const error: unknown = await unlock().catch((cause: unknown) => cause);
+    const [name] = (await fs.readdir(stateDir)).filter((entry) => entry.endsWith('.gone'));
+    const tombstone = join(stateDir, name ?? '');
+    expect(error).toMatchObject({
+      code: 'run.locked',
+      message: expect.stringContaining(
+        `changed during unlock; retry. The lock that was moved aside could not be put back`,
+      ) as unknown,
+      details: { lockPath: guard, tombstone },
+      cause: { code: 'ENOTEMPTY' },
+    });
+    expect(await fs.readFile(join(tombstone, 'owner.json'), 'utf8')).toBe(JSON.stringify(live));
+    expect(await fs.readFile(join(guard, 'owner.json'), 'utf8')).toBe(JSON.stringify(third));
+  });
+
   it('holds the recovery claim while it retires, so a concurrent resume cannot take the lock', async () => {
     await plant(guard);
     onTombstone(guard, async () => {
