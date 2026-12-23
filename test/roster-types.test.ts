@@ -4,6 +4,7 @@
 import { expect, expectTypeOf, it } from 'vitest';
 import {
   defineHarness,
+  definePackage,
   defineRoster,
   defineTeam,
   defineWorkflow,
@@ -527,6 +528,59 @@ it('types ctx.roster from the entries a roster copy keeps (#794)', () => {
     }),
   ];
   expect(refused).toHaveLength(4);
+});
+
+it('takes inline definitions as children and package workflows (#642)', () => {
+  const Reader = { harness: 'claude', tools: ['Read'] } satisfies RosterEntry;
+  const main = defineWorkflow({
+    ...base,
+    name: 'inline-children',
+    children: [
+      defineWorkflow({
+        ...base,
+        name: 'bare',
+        output: z.object({ n: z.number() }),
+        run(ctx) {
+          expectTypeOf(ctx.roster).not.toHaveProperty('Reader');
+          // @ts-expect-error -- a child without a roster has no entries.
+          expectTypeOf(ctx.roster.Reader).toBeUnknown();
+          return Promise.resolve({ n: 1 });
+        },
+      }),
+      defineWorkflow({
+        ...base,
+        name: 'reading',
+        roster: defineRoster({ Reader }),
+        run(ctx) {
+          expectTypeOf<keyof typeof ctx.roster>().toEqualTypeOf<'Reader'>();
+          expectTypeOf(ctx.roster.Reader).toEqualTypeOf<Agent>();
+          return Promise.resolve(null);
+        },
+      }),
+    ],
+    async run(ctx) {
+      // By-name dispatch still knows each inline child.
+      expectTypeOf(await ctx.workflow('a', 'bare', null)).toEqualTypeOf<{ n: number }>();
+      expectTypeOf(await ctx.workflow('b', 'reading', null)).toEqualTypeOf<null>();
+      // @ts-expect-error -- no child has this name.
+      await ctx.workflow('c', 'missing', null);
+      return null;
+    },
+  });
+  const bundle = definePackage({
+    root: import.meta.dirname,
+    name: 'inline-package',
+    version: '1',
+    workflows: [
+      main,
+      defineWorkflow({ ...base, name: 'in-place', run: () => Promise.resolve(null) }),
+    ],
+  });
+  expect(bundle.workflows.map((workflow) => workflow.name)).toEqual([
+    'inline-children',
+    'in-place',
+  ]);
+  expect(main.children?.map((child) => child.name)).toEqual(['bare', 'reading']);
 });
 
 it('derives a subset and a superset by naming entries (#625, #626)', () => {

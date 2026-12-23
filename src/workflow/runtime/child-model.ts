@@ -5,6 +5,7 @@ import type { z } from 'zod';
 import type { AnyPromptSet, ErrorMode, JsonValue, Settled } from './model.js';
 import type { MapStepError } from './fan-out.js';
 import type { AgentDefaults, CapabilityManifest } from './profiles-model.js';
+import type { AnyRoster } from './roster-model.js';
 
 /** A child declaration with erased input/output types; typed calls use WorkflowDefinition directly. */
 export interface WorkflowDeclaration {
@@ -32,21 +33,24 @@ export interface WorkflowDeclaration {
   readonly children?: readonly WorkflowDeclaration[];
   /**
    * Roster entries by name, from `defineRoster`: harness-pinned agents and decider entries, erased
-   * to their harness or decision provider.
+   * to their harness or decision provider. {@link AnyRoster} is what an inline `defineWorkflow`
+   * without a `roster` infers from this position.
    */
-  readonly roster?: Readonly<
-    Record<
-      string,
-      | {
-          /** The harness the entry is pinned to. */
-          readonly harness: string;
-        }
-      | {
-          /** The decision provider a decider entry names. */
-          readonly decider: string;
-        }
-    >
-  >;
+  readonly roster?:
+    | AnyRoster
+    | Readonly<
+        Record<
+          string,
+          | {
+              /** The harness the entry is pinned to. */
+              readonly harness: string;
+            }
+          | {
+              /** The decision provider a decider entry names. */
+              readonly decider: string;
+            }
+        >
+      >;
   /** Common agent settings, applied to every role after the text baseline. */
   readonly defaults?: AgentDefaults;
   /** Prompt sets checked before any effect (ADR 0064 section 3). */

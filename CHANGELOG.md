@@ -17,6 +17,10 @@
   (#489). `workflow cancel`, `tick`, `resume` and the other writers created `<stateDir>/<runId>/`
   for the lock and kept it. Every release of the run lock now removes that directory if it is empty,
   also for a run whose record is still a flat `<runId>.json`. A directory with any content stays.
+- Accept a `defineWorkflow` call without a `roster` written directly in `children` or in
+  `definePackage({ workflows })` (#642). It failed typecheck with "Index signature for type 'string'
+  is missing in type 'AnyRoster'". A definition with a roster, or one imported from its own module,
+  already worked.
 - Say what is wrong when `defineRoster` refuses an entry that matches no harness (#627). The type
   error named only `never`. It now says to check the harness name and the option types, and to
   declare a shared entry with `satisfies RosterEntry`, which needs no `as const`.
