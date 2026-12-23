@@ -13,6 +13,14 @@ import {
   type DoctorReport,
 } from '../src/index.js';
 import ConfigurationDoctor from '../src/commands/configuration/doctor.js';
+import * as invocations from '../src/harnesses/invocation.js';
+
+// Passes through to the real adapter, so one test can edit the argv the doctor receives.
+vi.mock('../src/harnesses/invocation.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof invocations>();
+  return { ...actual, prepareInvocation: vi.fn(actual.prepareInvocation) };
+});
+
 let directory: string;
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'choir-doctor-test-'));
@@ -325,6 +333,44 @@ it('rejects invalid Codex config with a redacted error before spawning the argv 
   expect(JSON.stringify(report)).not.toContain(secret);
   expect(report.checks.map((check) => check.message).join('\n')).not.toContain(secret);
   expect(await callsLog()).not.toContain('--output-schema');
+});
+it.each([
+  {
+    argument: 'model',
+    drop: (args: string[]) => args.splice(args.indexOf('--model'), 2),
+  },
+  {
+    argument: 'effort',
+    drop: (args: string[]) =>
+      args.splice(
+        args.findIndex((arg) => arg.startsWith('model_reasoning_effort=')),
+        1,
+      ),
+  },
+])('probes nothing when the Codex adapter drops its $argument argument', async (row) => {
+  const actual = await vi.importActual<typeof invocations>('../src/harnesses/invocation.js');
+  vi.mocked(invocations.prepareInvocation).mockImplementationOnce(async (...request) => {
+    const invocation = await actual.prepareInvocation(...request);
+    expect(row.drop(invocation.args).join(' ')).toMatch(/model/u);
+    return invocation;
+  });
+  const report = await probeHarnessContracts(await probeOptions('codex', 'ok'));
+  expect(argv(report)).toMatchObject({
+    status: 'fail',
+    ok: false,
+    message: `Doctor could not locate the adapter ${row.argument} argument.`,
+  });
+  // The other checks still report, and no call that could reach inference was made.
+  expect(report.checks.map(({ check }) => check).sort()).toEqual([
+    'argv',
+    'enums',
+    'hidden-flags',
+    'inherited-defaults',
+    'version',
+  ]);
+  expect(version(report)).toMatchObject({ status: 'pass', ok: true });
+  expect(await callsLog()).not.toContain('--output-schema');
+  expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
 });
 it('fails the Codex argv check on a stderr warning but keeps zero inference', async () => {
   const report = await probeHarnessContracts(await probeOptions('codex', 'model-first+warning'));
