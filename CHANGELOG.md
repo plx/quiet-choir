@@ -87,6 +87,12 @@
   `workflow unlock` then refused with `run.orphans`. It now prints their `Process:` lines and gives
   no hint while one is alive or unverifiable. In JSON, `ownership.processes` (also returned by
   `inspectRunOwnership`) holds these records for such a lock instead of `[]`; its shape is the same.
+- Name the stderr reason in a failed command's message (#763; ADR 0007). A rejected exit or signal,
+  and an `exec.json` accepted nonzero exit without JSON, now end with what the command printed:
+  `Command exited with 128. stderr: fatal: Needed a single revision` instead of
+  `Command exited with 128.`. This covers `std.exec.git` and every `ctx.exec` and `context.exec`
+  call; the kind, the diagnostics and what `workflow fixtures` exports are unchanged. The text also
+  reaches run errors, events and notifications, so do not print secrets on stderr.
 - Keep the start of a failed command's output as well as its end (#762; ADR 0007). A tool that
   prints its error first and a stack trace or a long report after it lost the useful line, because
   only the last 1024 characters of each stream were kept. `ExecDiagnostics` and `ExecStepError` gain

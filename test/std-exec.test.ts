@@ -107,6 +107,26 @@ it('git returns complete stdout and refuses truncated output', async () => {
   );
 });
 
+it('git names the reason that Git printed, and keeps the kind and diagnostics (#763)', async () => {
+  let thrown: unknown;
+  const missing = workflow(z.string(), async (ctx) => {
+    try {
+      return await std.exec.git(ctx, 'rev', ['rev-parse', '--verify', 'nope^{commit}']);
+    } catch (error) {
+      thrown = error;
+      throw error;
+    }
+  });
+  await expect(runWorkflow(missing, options('missing-revision'))).rejects.toThrow(
+    'Step rev (exec) failed: Command exited with 128. stderr: fatal: Needed a single revision',
+  );
+  expect(thrown).toBeInstanceOf(ExecError);
+  expect(thrown).toMatchObject({
+    kind: 'process',
+    diagnostics: { code: 128, started: true, stderrTail: 'fatal: Needed a single revision\n' },
+  });
+});
+
 it('git always throws a failure, even when the options were widened to onError return', async () => {
   const widened: ExecOptions = { onError: 'return' };
   const failing = workflow(z.string(), async (ctx) => {

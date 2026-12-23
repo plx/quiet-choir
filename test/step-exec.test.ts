@@ -658,7 +658,7 @@ describe('step callbacks', () => {
       settled: {
         ok: false,
         error: {
-          message: 'Command exited with 4.',
+          message: `Command exited with 4. stderr: ${'x'.repeat(512)} … ${'x'.repeat(512)}`,
           kind: 'process',
           attempts: 1,
           code: 4,

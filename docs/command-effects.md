@@ -18,13 +18,16 @@ argv protects argument boundaries, not the meaning of the selected program. Do n
 arguments or shell source: command descriptions are recorded and visible in inspection.
 
 `ExecResult` contains `code`, `signal`, `stdout`, `stderr`, `truncated`, and `durationMs`. By
-default, only exit 0 succeeds. Non-ok exits throw `ExecError`; attempt history preserves the exit
-code, signal, classification, and at most 1024 characters of the start and of the end of each output
-stream, which `inspect` prints for stderr. `ctx.exec.json` parses stdout with its required Zod
-schema and checkpoints that value instead of raw output. Truncated output fails with kind
-`output-limit`. Stdout that is not JSON after an accepted nonzero exit (in `okExitCodes`, or
-`'any'`) fails with kind `process`, because the command failed without a body; any other invalid
-JSON or schema mismatch fails with kind `schema`.
+default, only exit 0 succeeds. Non-ok exits throw an `ExecError` whose message ends with what the
+command printed on stderr, as in `Command exited with 128. stderr: fatal: Needed a single revision`:
+white space is collapsed, and more than 1024 characters keep their first and last 512. That text is
+saved with the step and shown in run errors, events and notifications, so a command must not print
+secrets on stderr. Attempt history preserves the exit code, signal, classification, and at most 1024
+characters of the start and of the end of each output stream, which `inspect` prints for stderr.
+`ctx.exec.json` parses stdout with its required Zod schema and checkpoints that value instead of raw
+output. Truncated output fails with kind `output-limit`. Stdout that is not JSON after an accepted
+nonzero exit (in `okExitCodes`, or `'any'`) fails with kind `process`, because the command failed
+without a body; any other invalid JSON or schema mismatch fails with kind `schema`.
 
 A `try/catch` around a command is not a durable decision: resume runs the command again and can take
 the other branch. To branch on a failure, pass `onError: 'return'`, as every effect that can fail

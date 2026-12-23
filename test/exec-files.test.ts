@@ -26,6 +26,7 @@ import {
   type WorkflowContext,
   type ProcessRunner,
   type ExecOptions,
+  type ExecResult,
   type Command,
 } from '../src/index.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
@@ -1500,6 +1501,77 @@ describe("settled commands and files (onError: 'return')", () => {
     expect(settled('clean')).toMatchObject({ kind: 'schema', code: 0 });
     expect(settled('clean')['message']).toMatch(/^Command stdout did not match its JSON schema: /u);
     expect(settled('clean')).not.toHaveProperty('parsed');
+  });
+
+  it('ends the message of a rejected command with what it printed on stderr (#763)', async () => {
+    const reports: Record<string, Partial<ExecResult> & { json?: true; message: string }> = {
+      silent: { code: 2, message: 'Command exited with 2.' },
+      blank: { code: 2, stderr: ' \n\n', message: 'Command exited with 2.' },
+      lines: {
+        code: 128,
+        stderr: "fatal: ambiguous argument 'nope'\nUse '--':\n\t'git <command>'\n",
+        message:
+          "Command exited with 128. stderr: fatal: ambiguous argument 'nope' Use '--': 'git <command>'",
+      },
+      killed: {
+        code: null,
+        signal: 'SIGKILL',
+        stderr: 'out of memory',
+        message: 'Command exited with SIGKILL. stderr: out of memory',
+      },
+      full: {
+        code: 1,
+        stderr: 'y'.repeat(1024),
+        message: `Command exited with 1. stderr: ${'y'.repeat(1024)}`,
+      },
+      // The reason comes first and a stack trace after it, or the other way round.
+      long: {
+        code: 1,
+        stderr: `Error: no module dep\n${'z'.repeat(5000)}\nSUMMARY`,
+        message: `Command exited with 1. stderr: Error: no module dep ${'z'.repeat(491)} … ${'z'.repeat(504)} SUMMARY`,
+      },
+      'no-json': {
+        json: true,
+        code: 1,
+        stderr: 'gh: HTTP 502\n',
+        message:
+          'Command exited with 1 without JSON on stdout: Unexpected end of JSON input; stderr: gh: HTTP 502',
+      },
+    };
+    const processRunner: ProcessRunner = {
+      run: (_request, { stepId }) => {
+        const { code, signal, stderr } = reports[stepId] ?? expect.fail(stepId);
+        return Promise.resolve({
+          ...reply,
+          stdout: '',
+          code: code ?? null,
+          signal: signal ?? null,
+          stderr: stderr ?? '',
+        });
+      },
+    };
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const messages: Record<string, unknown> = {};
+        for (const [id, { json }] of Object.entries(reports)) {
+          const result = json
+            ? await ctx.exec.json(id, ['tool'], {
+                schema: z.null(),
+                okExitCodes: 'any',
+                onError: 'return',
+              })
+            : await ctx.exec(id, ['tool'], { onError: 'return' });
+          messages[id] = result.ok ? 'ok' : [result.error.kind, result.error.message];
+        }
+        return messages;
+      }),
+      { ...setup(), processRunner },
+    );
+    expect(run.output).toEqual(
+      Object.fromEntries(
+        Object.entries(reports).map(([id, { message }]) => [id, ['process', message]]),
+      ),
+    );
   });
 
   it('throws the no-JSON process failure with its SyntaxError cause and retries it on process', async () => {

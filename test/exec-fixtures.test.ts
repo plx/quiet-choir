@@ -871,7 +871,9 @@ describe('fixture export of settled and absorbed exec failures', () => {
     const workflow = definition(z.json(), async (ctx) => {
       const plain = await ctx.exec(
         'plain',
-        node("process.stdout.write('START'+'x'.repeat(3000)+'END');process.exitCode=1"),
+        node(
+          "process.stdout.write('START'+'x'.repeat(3000)+'END');process.stderr.write('Error: dep\\n'+'  at x\\n'.repeat(500));process.exitCode=1",
+        ),
         { onError: 'return' },
       );
       const long = await ctx.exec.json(
@@ -887,10 +889,25 @@ describe('fixture export of settled and absorbed exec failures', () => {
     const { source, fixtures } = await exportSource(workflow);
     const stdoutHead = `START${'x'.repeat(1019)}`;
     const plainTail = `${'x'.repeat(1021)}END`;
-    expect(source.output).toMatchObject({ plain: { stdoutHead, stdoutTail: plainTail } });
+    const stderr = `Error: dep\n${'  at x\n'.repeat(500)}`;
+    expect(source.output).toMatchObject({
+      plain: {
+        // The replay below compares the message too: it quotes only what the rule carries.
+        message: expect.stringMatching(
+          /^Command exited with 1\. stderr: Error: dep at x at x .* … .* at x$/u,
+        ) as unknown,
+        stdoutHead,
+        stdoutTail: plainTail,
+      },
+    });
     expect(JSON.stringify(big, null, 2).length).toBeGreaterThan(2048);
     expect(fixtures.exec).toEqual([
-      { ...key(source, 'plain'), stdout: stdoutHead + plainTail, code: 1 },
+      {
+        ...key(source, 'plain'),
+        stdout: stdoutHead + plainTail,
+        stderr: stderr.slice(0, 1024) + stderr.slice(-1024),
+        code: 1,
+      },
       { ...key(source, 'long'), json: big },
     ]);
 
@@ -925,8 +942,10 @@ describe('fixture export of settled and absorbed exec failures', () => {
       return long.ok ? 'ran' : jsonValue(long.error);
     });
     const { source, fixtures } = await exportSource(workflow);
+    // A schema failure's message quotes no stderr.
     expect(source.output).toMatchObject({
       kind: 'schema',
+      message: expect.not.stringContaining('stderr') as unknown,
       stdoutHead: complete.slice(0, -1024),
       stderrHead: 'e'.repeat(476),
       stderrTail: 'e'.repeat(1024),
@@ -1179,7 +1198,7 @@ describe('fixture export of settled and absorbed exec failures', () => {
     expect(source.steps['probe']?.status).toBe('failed');
     expect(source.output).toEqual({
       kind: 'process',
-      message: 'Command exited with 2.',
+      message: 'Command exited with 2. stderr: nope',
       code: 2,
       signal: null,
       stdoutTail: '',
@@ -1285,11 +1304,16 @@ describe('fixture export of settled and absorbed exec failures', () => {
       expect(source.steps['m/first']?.status).toBe('completed');
       const expectedOutput = {
         a: { kind: 'rate-limit', message: 'Step a/ask: boom', stepId: 'a/ask', attempts: 1 },
-        x: { kind: 'process', message: 'Command exited with 2.', stepId: 'x/probe', attempts: 1 },
+        x: {
+          kind: 'process',
+          message: 'Command exited with 2. stderr: nope',
+          stepId: 'x/probe',
+          attempts: 1,
+        },
         m: { kind: 'process', message: 'Command exited with 3.', stepId: 'm/probe', attempts: 1 },
         o: {
           kind: 'process',
-          message: 'Command exited with 5.',
+          message: 'Command exited with 5. stderr: deep',
           stepId: 'o/inner/probe',
           attempts: 1,
         },
@@ -1685,10 +1709,13 @@ describe('fixture export by the recorded failure origin (#831)', () => {
       for (const attempt of step.attemptHistory?.slice(0, -1) ?? []) delete attempt.failureOrigin;
     });
     expect(fixturesFromRun(resumed)).toEqual(exported);
-    // An untouched old step beside new ones falls back to its text, whatever came before it.
+    // An untouched old step beside new ones falls back to its text, whatever came before it. The
+    // text of its time quotes no stderr.
     const old = edited(source, (step, id) => {
-      const latest = step.attemptHistory?.at(-1);
-      if (id.startsWith('settled-')) delete latest?.failureOrigin;
+      if (!id.startsWith('settled-')) return;
+      delete step.attemptHistory?.at(-1)?.failureOrigin;
+      const message = step.settledError?.message.replace(/;? stderr: .*$/u, '') ?? expect.fail(id);
+      if (step.settledError) step.settledError = { ...step.settledError, message };
     });
     expect(exportedSteps(old)).toEqual([
       ...names
@@ -1984,7 +2011,7 @@ describe('fixture export of inner context.exec commands (#317)', () => {
     expect(source.steps['rethrow']?.status).toBe('failed');
     expect(source.output).toMatchObject({
       merged: 'merged',
-      absorbed: { kind: 'process', message: 'Command exited with 3.', code: 3 },
+      absorbed: { kind: 'process', message: 'Command exited with 3. stderr: boom', code: 3 },
       returned: { kind: 'schema', code: 0, parsed: { state: 1 } },
     });
     expect(fixtures.exec).toEqual([

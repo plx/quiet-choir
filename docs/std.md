@@ -490,7 +490,8 @@ Git would read it as an option, so text from data cannot change the command. `gi
   throws `Value is not JSON-serializable` for `undefined`, a function or a symbol.
 - `git(ctx, id, args, options?)` records `git <args>` as `id` and returns its complete stdout. It
   throws `Incomplete Git output: <id>` when stdout or stderr was truncated, since a partial listing
-  cannot prove coverage, and the `ExecError` of a failed command.
+  cannot prove coverage, and the `ExecError` of a failed command, whose message ends with what Git
+  printed on stderr.
 - `check(ctx, id, command, options?)` records `command` as `id`, accepting every exit code, and
   returns a `CheckOutcome`, so a failing exit is data and a resume returns the same outcome. A
   command that cannot start, times out or is ended by a signal throws its `ExecError` and fails the

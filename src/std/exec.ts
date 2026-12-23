@@ -81,7 +81,7 @@ export function json(value: unknown): string {
  * @param options - `ctx.exec` options; failures always throw, so `onError` is not accepted and a forwarded value is overridden.
  * @returns The command's stdout.
  * @throws Error - `Incomplete Git output: <id>` when stdout or stderr was truncated, and the
- * `ExecError` of a failed command.
+ * `ExecError` of a failed command, whose message ends with what Git printed on stderr.
  */
 export async function git(
   ctx: WorkflowContext,

@@ -3382,6 +3382,9 @@ describe('revision-twenty-two records (failed commands before started and heads,
     },
   });
 
+  /** What the body sees of the absorbed failure that a resume or fork runs again (#763). */
+  const rerun = { killed: 'Command exited with SIGKILL. stderr: partial' };
+
   it('read exactly as on main', async () => {
     await install();
     const record = await readRun({ stateDir, runId });
@@ -3411,9 +3414,9 @@ describe('revision-twenty-two records (failed commands before started and heads,
       resume: true,
       execRunner,
     });
-    expect(resumed.output).toEqual(original.output);
     // Absorbed failures run again; settled and completed steps do not.
     expect(ran).toEqual(['killed', 'unmatched']);
+    expect(resumed.output).toEqual({ ...(original.output as object), ...rerun });
     const saved = await readRun({ stateDir, runId });
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
     for (const [id, step] of Object.entries(saved.steps))
@@ -3431,8 +3434,8 @@ describe('revision-twenty-two records (failed commands before started and heads,
       forkFrom: { runId, reuse: 'matching' },
       execRunner,
     });
-    expect(fork.output).toEqual(source.output);
     expect(ran).toEqual(['killed', 'unmatched']);
+    expect(fork.output).toEqual({ ...(source.output as object), ...rerun });
     for (const id of ['exit', 'cut', 'tail', 'spawn', 'timeout', 'plain']) {
       expect(fork.steps[id]?.reusedFrom, id).toMatchObject({ runId });
       expect(fork.steps[id]?.settledError, id).toEqual(source.steps[id]?.settledError);

@@ -9,6 +9,7 @@ import { ExecError, commandFailure, type CommandFailureOrigin } from './exec-err
 import type {
   Command,
   ExecOptions,
+  ExecResult,
   ExecSummary,
   ProcessRunRequest,
   ProcessRunner,
@@ -82,14 +83,33 @@ export function processRequest(
   };
 }
 
+/** Most characters of stderr a rejection's message quotes, before white space is collapsed. */
+const STDERR_REASON_LIMIT = 1024;
+
+/**
+ * What a rejected command printed on stderr, to end its message with after `separator`, or nothing
+ * when it printed nothing. White space is collapsed, and long output keeps its start and its end,
+ * because some tools print the error first and others last. It reads only characters that the
+ * error's diagnostics keep, so replaying an exported fixture rule gives the same message.
+ */
+function stderrReason(separator: string, stderr: string): string {
+  const half = STDERR_REASON_LIMIT / 2;
+  const kept =
+    stderr.length <= STDERR_REASON_LIMIT
+      ? stderr
+      : `${stderr.slice(0, half)} … ${stderr.slice(-half)}`;
+  const reason = kept.replace(/\s+/gu, ' ').trim();
+  return reason === '' ? '' : `${separator}stderr: ${reason}`;
+}
+
 /**
  * The message of a command whose exit code is outside its `okExitCodes`, or that ended by a signal
  * or without a code. Like every message here it is only text to read: a saved attempt's
  * `failureOrigin` tells the rejections apart. Fixture export keeps its own copy of the text that
  * records from before that field hold.
  */
-function execExitFailureMessage(exit: string): string {
-  return `Command exited with ${exit}.`;
+function execExitFailureMessage({ code, signal, stderr }: ExecResult): string {
+  return `Command exited with ${signal ?? String(code)}.${stderrReason(' ', stderr)}`;
 }
 
 /**
@@ -108,8 +128,8 @@ function execSchemaFailureMessage(detail: string): string {
  * succeeded, never message text (ADR 0007, ADR 0021 as amended by #349). `detail` is the parse
  * error message.
  */
-function execNoJsonFailureMessage(code: number, detail: string): string {
-  return `Command exited with ${String(code)} without JSON on stdout: ${detail}`;
+function execNoJsonFailureMessage({ code, stderr }: ExecResult, detail: string): string {
+  return `Command exited with ${String(code)} without JSON on stdout: ${detail}${stderrReason('; ', stderr)}`;
 }
 
 /**
@@ -142,12 +162,7 @@ export async function executeCommand<T>(
   )
     throw commandFailure(
       'command-exit',
-      new ExecError(
-        execExitFailureMessage(result.signal ?? String(result.code)),
-        'process',
-        result,
-        failure(),
-      ),
+      new ExecError(execExitFailureMessage(result), 'process', result, failure()),
     );
   if (!schema) return result;
   if (result.truncated)
@@ -165,7 +180,7 @@ export async function executeCommand<T>(
     // the caller accepted that code only to read a body. Exit 0 with no JSON stays `schema`.
     return result.code === 0
       ? reject(cause, 'command-schema', execSchemaFailureMessage(detail(cause)))
-      : reject(cause, 'command-no-json', execNoJsonFailureMessage(result.code, detail(cause)));
+      : reject(cause, 'command-no-json', execNoJsonFailureMessage(result, detail(cause)));
   }
   try {
     return schema.parse(json);
