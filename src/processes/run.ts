@@ -253,6 +253,19 @@ export function runProcess(request: ProcessRequest): Promise<ProcessResult> {
       // Settled consumers call back here; a stalled one is bounded by this deadline and finish().
       else delivery ??= setTimeout(finish, request.drainMs ?? 2000);
     };
+    /**
+     * A timer callback that judges the pipes only after pending I/O has been read. After the event
+     * loop stalls, Node runs expired timers before it polls, so EOF and exit can be waiting unread.
+     * The number of polls is fixed, so a descendant that writes forever stays bounded; what the
+     * kernel still holds once the writers are gone takes fewer.
+     */
+    const afterPending =
+      (judge: () => void, polls = 4): (() => void) =>
+      () => {
+        if (settled) return;
+        if (polls === 0) judge();
+        else setImmediate(afterPending(judge, polls - 1));
+      };
     const beginCleanup = (): void => {
       if (cleaning || settled) return;
       cleaning = true;
@@ -274,16 +287,19 @@ export function runProcess(request: ProcessRequest): Promise<ProcessResult> {
         // A reaped, exited leader without a failure is already bounded by the drain timer; a
         // backstop here would truncate a short grace's valid output before that drain ends.
         if (exited && reaped && !failure) return;
-        backstop = setTimeout(() => {
-          refresh();
-          if (pipesEnded !== 2) {
-            pipesTruncated = true;
-            warn('Closed inherited output pipes at the process cleanup backstop.');
-          }
-          if (!exited && !failure)
-            failure = new Error('Process leader did not exit after SIGKILL.');
-          finish();
-        }, request.backstopMs ?? 500);
+        backstop = setTimeout(
+          afterPending(() => {
+            refresh();
+            if (pipesEnded !== 2) {
+              pipesTruncated = true;
+              warn('Closed inherited output pipes at the process cleanup backstop.');
+            }
+            if (!exited && !failure)
+              failure = new Error('Process leader did not exit after SIGKILL.');
+            finish();
+          }),
+          request.backstopMs ?? 500,
+        );
       }, request.killGraceMs);
       maybeFinish();
     };
@@ -421,18 +437,21 @@ export function runProcess(request: ProcessRequest): Promise<ProcessResult> {
       signal = exitSignal;
       clearTimeout(deadline);
       clearTimeout(idle);
-      drain = setTimeout(() => {
-        if (pipesEnded !== 2) {
-          pipesTruncated = true;
-          warn(
-            'Closed inherited output pipes after the leader drain deadline; output may be truncated.',
-          );
-        }
-        child.stdout.destroy();
-        child.stderr.destroy();
-        pipesEnded = 2;
-        maybeFinish();
-      }, request.drainMs ?? 2000);
+      drain = setTimeout(
+        afterPending(() => {
+          if (pipesEnded !== 2) {
+            pipesTruncated = true;
+            warn(
+              'Closed inherited output pipes after the leader drain deadline; output may be truncated.',
+            );
+          }
+          child.stdout.destroy();
+          child.stderr.destroy();
+          pipesEnded = 2;
+          maybeFinish();
+        }),
+        request.drainMs ?? 2000,
+      );
       beginCleanup();
       refresh();
       maybeFinish();

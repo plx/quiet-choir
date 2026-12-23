@@ -8,9 +8,11 @@ exit (including success), and checks surviving records before recovering an aban
 
 The leader's `exit` event ends the execution deadline. stdout/stderr can remain open in a background
 helper, so the adapter drains them until both end or two seconds elapse. It then closes the pipes
-and parses the bytes received. Valid successful protocol output retains its result and usage;
-truncated or invalid output still fails protocol validation. Cleanup notices accompany successful
-responses as step warnings.
+and parses the bytes received. Buffered output that has already arrived is read before an elapsed
+drain is judged, so a quiet-choir process that stalls past it does not report complete output as
+truncated. Valid successful protocol output retains its result and usage; truncated or invalid
+output still fails protocol validation. Cleanup notices accompany successful responses as step
+warnings.
 
 After any exit, a surviving group receives SIGTERM, followed by SIGKILL after the cleanup grace. The
 default grace is **3000ms**, configurable with `workflow execute --kill-grace-ms 5000` or

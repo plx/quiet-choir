@@ -183,6 +183,13 @@
   implement work in repositories that are not npm projects. execute-epic-ticket passes it to its
   merge-down child. Without it, the roster calls, their fingerprints and the rendered prompts are
   unchanged.
+- Stop reporting complete command output as truncated when quiet-choir itself stalls (#414). The
+  two-second limit on draining a finished command's pipes could expire before Node.js had read
+  output and an end of file that had already arrived, for example during a synchronous compile. A
+  worktree Git call then failed with `Git output exceeded its capture limit.`, and `ctx.exec.json`
+  with `output-limit`, although nothing was missing. Pending output is now read before the limit is
+  judged. If something really holds Git's pipes open, the message is now
+  `Git <command> output is incomplete: its pipes were closed before they ended.`
 - Count a process group that holds only zombies as gone at once on macOS too (#400). macOS refuses
   even a zero signal to such a group, so quiet-choir could not confirm that the group had exited
   until Node.js reaped its leader, and it sent one more signal or reported the state as `unknown`. A
