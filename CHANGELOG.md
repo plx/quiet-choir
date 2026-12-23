@@ -6,6 +6,9 @@
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.
   A fixture file copied from the recipe needs an answer for the new `grounded` question.
+- Point a bound or roster call that passes `profile` at `defineRoster` and `ctx.roster.Name` (#731).
+  The old message said to bind `profile` or to call the harness client directly, and both refuse it
+  too. The refusal is now a `ConfigurationError`, as at `bind`, not a `TypeError`.
 - Name roles and roster entries, not profiles, in the remaining messages (#698, #624). A misspelled
   `--profile` name fails with `Unknown override role: X.`; the step warnings read
   `Role X: N permission denials reported.` and `no-tool-use: Role X expects tool use, …`; and the

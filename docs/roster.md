@@ -84,8 +84,8 @@ Roster entries are the only declared roles (#726). The removed workflow `profile
 `extends` and the `readonly`/`edit` presets), `defaults.profile` and the `profile` call option fail
 typecheck, and untyped code is refused with a `ConfigurationError` that points at `defineRoster`:
 when the definition loads (`Workflow review declares profiles, which were removed (#726); …`), and
-before a raw call, a `ctx.agent(name)` call or a `bind` that passes `profile` runs anything. A raw
-call runs in the implicit `text` role, which `defaults` shapes.
+before a raw call, a `ctx.agent(name)` call, a `bind`, or a bound or roster call that passes
+`profile` runs anything. A raw call runs in the implicit `text` role, which `defaults` shapes.
 
 ### How an entry resolves
 
