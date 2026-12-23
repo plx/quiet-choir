@@ -88,7 +88,12 @@ export interface WorktreePolicy {
    * first live use; a different root on a later resume is reported as a worktree warning and ignored.
    */
   readonly root?: string;
-  /** Keep all caches, failed attempts until run completion (default), or none after draining. */
+  /**
+   * Which checkouts to keep. By default (`'failed'`) a completed per-call attempt's checkout is
+   * removed as soon as its result is saved, a `ctx.worktree` handle's when the execution ends, and a
+   * failed attempt's when the run completes. `'none'` also removes failed attempts at once, and
+   * `'all'` keeps every checkout.
+   */
   readonly keep?: 'all' | 'failed' | 'none';
   /**
    * Provision dependencies after creation/reset; honor the supplied cancellation signal. Untracked,

@@ -281,6 +281,12 @@ export interface WorktreeLease {
   completed(): void;
   failed(): void;
   release(): void;
+  /**
+   * Remove a per-call attempt's cache if the policy does not keep it. Call it once the attempt's
+   * outcome is saved: nothing reads the directory again. A removal that fails is a warning, and the
+   * cleanup at the end of the execution tries again. A handle's cache stays until then.
+   */
+  retire(): Promise<void>;
 }
 
 /** Runtime-owned Git lifecycle above all harness adapters. @internal */
@@ -786,6 +792,9 @@ export class RunWorktrees {
           }
           cache.outcome = 'completed';
         },
+        retire: async () => {
+          if (!shared && this.discards(cache)) await this.removeCache(ledger, cache);
+        },
         capture: async () => {
           // A resolved valid result remains durable after cancellation. Internal capture is bounded
           // and registered under the same owner, but does not inherit the already-aborted scope.
@@ -919,69 +928,81 @@ export class RunWorktrees {
     );
   }
 
+  /** Remove the caches the policy does not keep; a `completed` run also discards failed attempts. */
   public async cleanup(completed: boolean): Promise<string[]> {
     const ledger = this.record.worktrees;
-    if (!ledger || this.policy.keep === 'all') return [];
+    if (!ledger) return [];
     const warnings: string[] = [];
     for (const cache of Object.values(ledger.caches)) {
-      if (
-        cache.state === 'removed' ||
-        (!completed && this.policy.keep !== 'none' && cache.outcome !== 'completed')
-      )
-        continue;
-      try {
-        const path = this.path(ledger, 'unused');
-        if (!within(dirname(path), cache.path) || cache.path === dirname(path))
-          throw new Error('Cache path escaped run directory.');
-        const invocation = this.invocation(cache.stepId, {
-          reportUsage: () => {
-            throw new Error(
-              'Usage reporting is only available inside an active local step callback.',
-            );
-          },
-          cwd: this.record.cwd,
-          signal: new AbortController().signal,
-          attempt: cache.attempt,
-          idempotencyKey: `${this.record.id}/${cache.stepId}`,
+      if (!this.discards(cache, completed)) continue;
+      const warning = await this.removeCache(ledger, cache);
+      if (warning !== undefined) warnings.push(warning);
+    }
+    return warnings;
+  }
+
+  /** Whether the policy lets this cache go now, or once the run has `completed`. */
+  private discards(cache: WorktreeLedger['caches'][string], completed = false): boolean {
+    if (cache.state === 'removed' || this.policy.keep === 'all') return false;
+    return completed || this.policy.keep === 'none' || cache.outcome === 'completed';
+  }
+
+  /**
+   * Remove one cache that belongs to this run, under the bounded administration lock, and mark it
+   * removed. A failure is recorded as a warning and returned.
+   */
+  private async removeCache(
+    ledger: WorktreeLedger,
+    cache: WorktreeLedger['caches'][string],
+  ): Promise<string | undefined> {
+    try {
+      const path = this.path(ledger, 'unused');
+      if (!within(dirname(path), cache.path) || cache.path === dirname(path))
+        throw new Error('Cache path escaped run directory.');
+      const invocation = this.invocation(cache.stepId, {
+        reportUsage: () => {
+          throw new Error(
+            'Usage reporting is only available inside an active local step callback.',
+          );
+        },
+        cwd: this.record.cwd,
+        signal: new AbortController().signal,
+        attempt: cache.attempt,
+        idempotencyKey: `${this.record.id}/${cache.stepId}`,
+      });
+      const key = await this.adminKey(ledger, invocation);
+      const registered = await administerBounded(key, () =>
+        this.driver().run(ledger.repo, ['worktree', 'list', '--porcelain', '-z'], invocation, {
+          timeoutMs: 10_000,
+        }),
+      );
+      if (!registered.stdout.split('\0').includes(`worktree ${cache.path}`)) {
+        const exists = await lstat(cache.path).catch((error: unknown) => {
+          if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+            return undefined;
+          throw error;
         });
-        const key = await this.adminKey(ledger, invocation);
-        const registered = await administerBounded(key, () =>
-          this.driver().run(ledger.repo, ['worktree', 'list', '--porcelain', '-z'], invocation, {
-            timeoutMs: 10_000,
-          }),
-        );
-        if (!registered.stdout.split('\0').includes(`worktree ${cache.path}`)) {
-          const exists = await lstat(cache.path).catch((error: unknown) => {
-            if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-              return undefined;
-            throw error;
-          });
-          if (exists)
-            throw new Error(
-              'Unregistered directory exists at the cache path; refusing to remove it.',
-            );
-          cache.state = 'removed';
-          continue;
-        }
+        if (exists)
+          throw new Error(
+            'Unregistered directory exists at the cache path; refusing to remove it.',
+          );
+      } else
         await administerBounded(key, () =>
           this.driver().run(
             ledger.repo,
             ['worktree', 'remove', '--force', cache.path],
             invocation,
-            {
-              timeoutMs: 10_000,
-            },
+            { timeoutMs: 10_000 },
           ),
         );
-        cache.state = 'removed';
-      } catch (error) {
-        if (error instanceof CheckpointError) throw error;
-        const warning = `Could not remove worktree cache ${cache.path}: ${error instanceof Error ? error.message : String(error)}`;
-        this.warn(warning);
-        warnings.push(warning);
-      }
+      cache.state = 'removed';
+      return undefined;
+    } catch (error) {
+      if (error instanceof CheckpointError) throw error;
+      const warning = `Could not remove worktree cache ${cache.path}: ${error instanceof Error ? error.message : String(error)}`;
+      this.warn(warning);
+      return warning;
     }
-    return warnings;
   }
 }
 

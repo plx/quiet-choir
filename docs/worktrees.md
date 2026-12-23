@@ -85,9 +85,10 @@ existing schema and replay identities. `value()` returns only the output; use a 
 shared handle when later integration needs the captured change, or `access: 'read'` when there must
 be none.
 
-The directory is a cache. Pinned commits are the durable record. Completed replay runs neither Git
-nor the harness. Effects remain at least once: a crash before checkpoint completion may repeat an
-agent call, and external writes outside the isolated tree are not rolled back.
+The directory is a cache, and a completed attempt's directory is removed as soon as its result is
+saved. Pinned commits are the durable record. Completed replay runs neither Git nor the harness.
+Effects remain at least once: a crash before checkpoint completion may repeat an agent call, and
+external writes outside the isolated tree are not rolled back.
 
 ### Calls that only read
 
@@ -388,10 +389,21 @@ not relocate an existing run's caches and handles: the run keeps its root and re
 warning naming both paths. Each run has a unique namespace, including runs with the same ID in
 different state containers.
 
-`keep: 'failed'` is the default: remove completed caches after draining, retain failed attempts for
-inspection until the whole run completes, then remove all caches. `'all'` keeps every cache;
-`'none'` removes all caches after draining even on failure. Pins remain in all three cases. Cleanup
-failures are warnings and do not repeat validated agent work.
+`keep` decides when a checkout is removed:
+
+| Checkout                   | `'failed'` (default)     | `'none'`                  | `'all'` |
+| -------------------------- | ------------------------ | ------------------------- | ------- |
+| Completed per-call attempt | once its result is saved | once its result is saved  | kept    |
+| Failed per-call attempt    | when the run completes   | once its failure is saved | kept    |
+| `ctx.worktree` handle      | when the execution ends  | when the execution ends   | kept    |
+
+An execution ends when the run completes, fails or suspends. So a fan-out of isolated calls holds
+only the checkouts that are in use, but every handle holds its checkout, with whatever was installed
+in it, until the execution ends. By default, a handle whose last effect failed keeps its checkout
+until the run completes. Pins remain in all three cases. The effect returns once the removal, which
+takes the repository's administration lock, is done; its agent slot is free before that. A removal
+that fails is a warning, is tried again when the execution ends, and never repeats validated agent
+work.
 
 `setup(context)` provisions dependencies after creation/reset, for per-call attempts and for shared
 handles (at `ctx.worktree` and before each effect on the handle). Its context includes `path`,

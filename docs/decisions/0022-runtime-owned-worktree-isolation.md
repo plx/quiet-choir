@@ -170,3 +170,17 @@ completed, where neither `retry` nor `onError` could act on it. A per-call check
 
 The guide does not promise that a read-only call has its checkout to itself, which leaves room for
 readers of one commit to share a checkout (#771).
+
+## Amendment: completed checkouts are removed once saved (#795)
+
+Caches were removed only when an execution ended, so a wide fan-out held every completed checkout
+and its installed dependencies at once, although nothing reads a per-call directory after its
+capture. A per-call attempt's cache is now removed as soon as its outcome is saved, if the policy
+does not keep it. The removal uses the same ownership checks, bounded lock wait and warnings as the
+cleanup at the end, which still runs and tries a failed removal again. It is awaited inside the
+effect, so suspension and cancellation drain it; the agent's admission ended with its call. The
+ledger's `removed` state is saved by the next save. If the process stops before that, a later
+cleanup finds the directory missing and unregistered, and marks it.
+
+A handle's cache still waits for the end of the execution. An explicit release of a handle was
+proposed in #795 and is not part of this change.

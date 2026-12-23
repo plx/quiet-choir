@@ -2270,6 +2270,8 @@ export async function runWorkflow<
           // Whether the command ran, for a failure around it: worktree Git and setup fail a
           // command's attempt too. Undefined while it runs, when its own error says so.
           const around: { ran: boolean | undefined } = { ran: kind === 'exec' ? false : undefined };
+          // Whether the attempt's outcome is saved, so its checkout is no longer needed.
+          let outcomeSaved = false;
           let transcript: AgentTranscriptWriter | undefined;
           // Close once: a stalled close already waited its full deadline on the success path.
           let transcriptClosed = false;
@@ -2528,6 +2530,7 @@ export async function runWorkflow<
                         : outcome;
                 settle(step);
                 if (!(await trySave())) throw error;
+                outcomeSaved = true;
                 emit('step.settled', id, step, errorDetail(step));
                 return replay(step);
               }
@@ -2538,6 +2541,7 @@ export async function runWorkflow<
                 if (step.status === 'failed') recordTerminalFailure(step, stamp);
               }
               if (await trySave()) {
+                outcomeSaved = true;
                 if (classification.scoped) emit('step.cancelled', id, step);
                 else
                   emit('step.failed', id, step, {
@@ -2590,6 +2594,7 @@ export async function runWorkflow<
             await save(
               `Step ${id} completed but its checkpoint write failed; resume may repeat it unless a later save recovers the result`,
             );
+            outcomeSaved = true;
             // The release follows the transcript discard; the gate counts the saved report now.
             if (admitted) budget.observe(id);
             if (transcript && execution.policy.transcripts === 'on-failure') {
@@ -2676,6 +2681,7 @@ export async function runWorkflow<
           } finally {
             lease?.release();
             for (const release of releases.reverse()) release();
+            if (lease && outcomeSaved) await lease.retire();
           }
         } finally {
           admitted?.permit.release();

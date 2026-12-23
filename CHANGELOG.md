@@ -210,6 +210,11 @@
   After a resume, the rules for steps replayed from a checkpoint are listed too.
   `workflow answer --resume` now prints the warnings of a completed run on stderr, as `execute` and
   `resume` do; before, only its JSON result had them.
+- Remove a completed isolated call's checkout as soon as its result is saved (#795; amends ADR
+  0022), not when the execution ends. A wide fan-out no longer holds every checkout, with its
+  installed dependencies, at once. `keep: 'none'` also removes a failed attempt's checkout at once,
+  and `keep: 'all'` still keeps everything. A `ctx.worktree` handle keeps its checkout until the
+  execution ends.
 - Let an isolated agent call declare that it only reads (#770; amends ADR 0022).
   `worktree: { base, access: 'read' }` fails the attempt with kind `permission` when the agent
   changed its checkout, naming the files, and makes no snapshot commit or pin. `retry.on` and

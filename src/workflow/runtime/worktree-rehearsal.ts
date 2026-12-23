@@ -621,6 +621,7 @@ export class WorktreeRehearsal {
         completed: none,
         failed: none,
         release: none,
+        retire: () => Promise.resolve(),
       },
       event: { kind: 'isolation', stepId: id, attempt: context.attempt, base, baseSource, cwd },
     };
@@ -654,6 +655,7 @@ export class WorktreeRehearsal {
         completed: none,
         failed: none,
         release: none,
+        retire: () => Promise.resolve(),
       },
       event: {
         kind: 'isolation',
