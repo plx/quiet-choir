@@ -138,8 +138,9 @@ role carries no persona; prepend the persona's `appendSystemPrompt` to the promp
 `Reader`, `Researcher`, `Reviewer`, `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`, `CodexReader`
 and `CodexReviewer`; type `ReaderRole`), so it needs no grant. `std.rosters.standard` declares the
 eighteen roles of the table (type `StandardRole`; not the factories) and needs grants for `Editor`,
-`Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`. A `defineRoster` result cannot be spread
-into another roster; to add an entry, build your own roster from `std.roles`.
+`Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`. Neither can be extended with a spread; to
+add an entry, build your own roster from `std.roles`
+([subsets](roster.md#subsets-of-a-shared-roster)).
 
 ```ts
 import { defineRoster } from 'quiet-choir';

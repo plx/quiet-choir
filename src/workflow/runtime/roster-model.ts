@@ -285,7 +285,8 @@ export interface NamedHarness<N> {
 /**
  * The type of `ctx.roster` for a workflow whose roster is `TRoster`: one readonly agent, or
  * {@link RosterDecider} for a decider entry, per entry name ({@link RosterAgentOf}), so a
- * misspelled name fails typecheck. An unparameterized context
+ * misspelled name fails typecheck. Only the entries that are still keys of `TRoster` count, so a
+ * rest copy (`const { Writer, ...readers } = roster`) has no `Writer`. An unparameterized context
  * (`any`) gives every name a possibly-text-only agent, so a bare `WorkflowContext` helper stays
  * permissive; take an `Agent` parameter instead of reading `ctx.roster` in a helper.
  */
@@ -300,9 +301,31 @@ export type RosterAgents<TRoster> = 0 extends 1 & TRoster
           readonly harnesses: infer H extends readonly HarnessDeclaration[];
         };
       }
-    ? { readonly [K in keyof E]: RosterAgentOf<E[K], H> }
+    ? { readonly [K in keyof E as K extends keyof TRoster ? K : never]: RosterAgentOf<E[K], H> }
     : // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- no roster, no agents.
       {};
+
+/**
+ * What `defineWorkflow` checks its `roster` against. A spread or rest copy of a `defineRoster`
+ * result keeps the type-only brand, so the brand alone cannot show that an entry was added or
+ * changed after `defineRoster` checked it. Each entry must therefore be one the brand declares,
+ * unchanged. A copy may leave entries out.
+ */
+export type CheckedRoster<TRoster> = 0 extends 1 & TRoster
+  ? unknown
+  : TRoster extends {
+        /** Type-only brand. */
+        readonly [rosterBrand]: {
+          /** The entries, by name. */
+          readonly entries: infer E;
+        };
+      }
+    ? {
+        readonly [K in keyof TRoster as Extract<K, string>]-?: K extends keyof E
+          ? StoredRosterEntry<E[K]> & NoExtraKeys<TRoster[K], StoredRosterEntry<E[K]>>
+          : 'Entry added outside defineRoster: name it and the entries to keep in one defineRoster call';
+      }
+    : unknown;
 
 /**
  * The parameter type `defineRoster` checks entries against: each entry must match a

@@ -10,6 +10,7 @@ import {
   z,
   type Agent,
   type AgentResult,
+  type AnyRoster,
   type DeepReadonlyOption,
   type JsonInput,
   type JsonValue,
@@ -381,6 +382,95 @@ it('accepts only a defineRoster result as a workflow roster', () => {
     run: () => Promise.resolve(null),
   });
   expect(inline.name).toBe('inline');
+});
+
+it('types ctx.roster from the entries a roster copy keeps (#794)', () => {
+  const shared = defineRoster(
+    {
+      Reviewer: { harness: 'claude', tools: ['Read'], description: 'Reviews.' },
+      Writer: { harness: 'claude', model: 'haiku' },
+      Scout: { harness: 'fake', thinking: 'deep' },
+      Triage: { decider: 'jev' },
+    },
+    { harnesses: [fake] },
+  );
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- naming Writer leaves it out.
+  const { Writer, ...rest } = shared;
+  const run = () => Promise.resolve(null);
+  const readers = defineWorkflow({
+    ...base,
+    name: 'rest-copy',
+    harnesses: [fake],
+    roster: rest,
+    run(ctx) {
+      expectTypeOf<keyof typeof ctx.roster>().toEqualTypeOf<'Reviewer' | 'Scout' | 'Triage'>();
+      expectTypeOf(ctx.roster.Reviewer).toEqualTypeOf<Agent>();
+      expectTypeOf(ctx.roster.Triage).toEqualTypeOf<RosterDecider>();
+      // @ts-expect-error -- the copy left Writer out.
+      expectTypeOf(ctx.roster).toHaveProperty('Writer');
+      return Promise.resolve(null);
+    },
+  });
+  const copy = defineWorkflow({
+    ...base,
+    name: 'whole-copy',
+    harnesses: [fake],
+    roster: { ...shared },
+    run(ctx) {
+      expectTypeOf(ctx.roster).toEqualTypeOf<RosterAgents<typeof shared>>();
+      return Promise.resolve(null);
+    },
+  });
+  const picked = defineWorkflow({
+    ...base,
+    name: 'picked',
+    roster: defineRoster({ Reviewer: shared.Reviewer }),
+    run(ctx) {
+      expectTypeOf<keyof typeof ctx.roster>().toEqualTypeOf<'Reviewer'>();
+      expectTypeOf(ctx.roster.Reviewer).toEqualTypeOf<Agent>();
+      return Promise.resolve(null);
+    },
+  });
+  /** A helper that takes any roster still passes it on. */
+  const erased = (any: AnyRoster) =>
+    defineWorkflow({ ...base, name: 'erased', roster: any, run }).name;
+  expect([Object.keys(readers.roster ?? {}), erased(shared)]).toEqual([
+    ['Reviewer', 'Scout', 'Triage'],
+    'erased',
+  ]);
+  expect([copy.roster, picked.roster]).toEqual([shared, { Reviewer: shared.Reviewer }]);
+
+  const refused = [
+    defineWorkflow({
+      ...base,
+      name: 'unbranded',
+      // @ts-expect-error -- shared entries in a plain object are not a roster.
+      roster: { Reviewer: shared.Reviewer },
+      run,
+    }),
+    defineWorkflow({
+      ...base,
+      name: 'extra',
+      // @ts-expect-error -- defineRoster never checked Extra.
+      roster: { ...shared, Extra: { harness: 'claude', sandbox: 'nope' } },
+      run,
+    }),
+    defineWorkflow({
+      ...base,
+      name: 're-pinned',
+      // @ts-expect-error -- nor the harness Reviewer is moved to.
+      roster: { ...shared, Reviewer: { harness: 'codex' } },
+      run,
+    }),
+    defineWorkflow({
+      ...base,
+      name: 'extended',
+      // @ts-expect-error -- nor an option added to Reviewer.
+      roster: { ...shared, Reviewer: { ...shared.Reviewer, sandbox: 'read-only' } },
+      run,
+    }),
+  ];
+  expect(refused).toHaveLength(4);
 });
 
 it('types a decider entry as ctx.decide with the provider and model fixed', () => {

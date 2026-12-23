@@ -87,6 +87,31 @@ when the definition loads (`Workflow review declares profiles, which were remove
 before a raw call, a `ctx.agent(name)` call, a `bind`, or a bound or roster call that passes
 `profile` runs anything. A raw call runs in the implicit `text` role, which `defaults` shapes.
 
+### Subsets of a shared roster
+
+A workflow should list only the entries it calls: under `requireGrants`, every `write` or `exec`
+entry in its roster needs a grant, used or not. To use part of a shared roster, name the entries to
+keep in another `defineRoster` call. Each one keeps its type, and `ctx.roster` has only those names:
+
+```ts
+import { defineRoster, defineWorkflow, z } from 'quiet-choir';
+import { roster } from './roster.js';
+
+export default defineWorkflow({
+  name: 'review-only',
+  version: '1',
+  input: z.object({ diff: z.string() }),
+  output: z.string(),
+  roster: defineRoster({ Reviewer: roster.Reviewer }),
+  run: (ctx, { diff }) => ctx.roster.Reviewer.value('review', { prompt: diff }),
+});
+```
+
+A rest copy that leaves entries out works too: `const { Mechanic, ...readers } = roster` types
+`ctx.roster` without `Mechanic`. A copy can only leave entries out. `{ ...roster, Extra: { … } }`,
+or a copy that changes an entry, fails typecheck, because `defineRoster` never checked that entry
+against its harness.
+
 ### How an entry resolves
 
 Each entry compiles to a resolved role under its own name, pinned to its harness. It has no
@@ -233,10 +258,10 @@ tools), with a `TypeError`.
 Spread a role to adjust it, `{ ...std.roles.Mechanic, ...std.limits.Long }`, or pick roles into your
 own roster. `std.rosters.readers` declares every `none` and `read` role, so it needs no grant under
 `requireGrants`; `std.rosters.standard` declares every role of the table (not the factories) and
-needs grants for `Editor`, `Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`, used or not. A
-`defineRoster` result cannot be spread into another roster, so build your own from `std.roles` to
-add an entry. Changing a role's tools, model, effort or persona changes the identity of the calls
-that use it; its limits do not.
+needs grants for `Editor`, `Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`, used or not.
+Neither can be extended with a spread ([above](#subsets-of-a-shared-roster)), so build your own from
+`std.roles` to add an entry. Changing a role's tools, model, effort or persona changes the identity
+of the calls that use it; its limits do not.
 
 The rest of the library (schemas, lenses, helpers, control flow and the team-typed
 [patterns](#teams)) is described in [the standard library](std.md). Every module imports only the

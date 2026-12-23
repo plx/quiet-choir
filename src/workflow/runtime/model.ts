@@ -44,7 +44,7 @@ import type { AgentDefaults } from './profiles-model.js';
 import type { MapStepError } from './fan-out.js';
 import type { ModelUsage, TokenCounts } from './usage-model.js';
 import type { ChildOptions, WorkflowDeclaration, WorkflowPhase } from './child-model.js';
-import type { AnyRoster, EmptyRoster, RosterAgents } from './roster-model.js';
+import type { AnyRoster, CheckedRoster, EmptyRoster, RosterAgents } from './roster-model.js';
 import type { perCallOnlyKeys } from './per-call-keys.js';
 import type {
   DecideOptions,
@@ -1167,7 +1167,8 @@ export interface WorkflowDefinition<
  * type level. An inline `defaults` literal gets TypeScript's ordinary excess-property checks, so
  * the removed `profiles` field and `defaults.profile` (#726) fail typecheck. The `roster`
  * (`TRoster`) is inferred as the `defineRoster` result's type, which types `ctx.roster`; without
- * one the context has no roster entries.
+ * one the context has no roster entries. A copy of a roster may leave entries out; one that adds or
+ * changes an entry outside `defineRoster` fails typecheck ({@link CheckedRoster}).
  */
 export function defineWorkflow<
   TInput,
@@ -1178,7 +1179,9 @@ export function defineWorkflow<
   const TName extends string = string,
   TRoster extends AnyRoster = EmptyRoster,
 >(
-  definition: WorkflowDefinition<TInput, TOutput, H, TStrict, TChildren, TName, TRoster>,
+  definition: WorkflowDefinition<TInput, TOutput, H, TStrict, TChildren, TName, TRoster> & {
+    readonly roster?: CheckedRoster<NoInfer<TRoster>>;
+  },
 ): WorkflowDefinition<TInput, TOutput, H, TStrict, TChildren, TName, TRoster> {
   if (!definition.name.trim() || !definition.version.trim()) {
     throw new Error('Workflow name and version must be nonempty.');

@@ -170,6 +170,7 @@ export { stepId } from './workflow/runtime/identity.js';
 export { defineRoster } from './workflow/runtime/roster.js';
 export type {
   AnyRoster,
+  CheckedRoster,
   CheckedRosterEntries,
   EmptyRoster,
   NamedHarness,

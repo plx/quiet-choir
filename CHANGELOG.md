@@ -17,6 +17,12 @@
   (#489). `workflow cancel`, `tick`, `resume` and the other writers created `<stateDir>/<runId>/`
   for the lock and kept it. Every release of the run lock now removes that directory if it is empty,
   also for a run whose record is still a flat `<runId>.json`. A directory with any content stays.
+- Type `ctx.roster` from the entries a workflow's roster still has (#794; ADR 0063). A copy such as
+  `const { Writer, ...readers } = roster` kept every entry in the type, so a call to
+  `ctx.roster.Writer` compiled and failed at run time. That call now fails typecheck. A copy that
+  adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
+  `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
+  on to `defineWorkflow` must take `AnyRoster` instead.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.
