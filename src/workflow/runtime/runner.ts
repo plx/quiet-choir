@@ -1114,10 +1114,10 @@ export async function runWorkflow<
         requireGrant(role, grants, grantedProfiles);
       } catch (error) {
         // The refusal ends this execution before either later save of the sticky flag. A run that
-        // opts in here keeps it, so the printed retry (`--resume --grant P`, without
-        // --require-grants) still enforces. Only the flag (with the format stamps any save carries)
-        // is saved; grants, policy and the rest of the record stay as they were. A rehearsal or an
-        // accepted-replay probe owns a disposable copy, and a fork has no record yet.
+        // opts in here keeps it, so the printed retry (`--grant P`, without --require-grants) still
+        // enforces. Only the flag (with the format stamps any save carries) is saved; grants,
+        // policy and the rest of the record stay as they were. A rehearsal or an accepted-replay
+        // probe owns a disposable copy, and a fork has no record yet.
         if (
           !(error instanceof GrantRequiredError) ||
           !existing ||

@@ -531,8 +531,9 @@ describe('call-time grant cause through a raw class-only call', () => {
         errorKind: 'configuration',
       });
       expect(saved.recoveryCause).toEqual(classOnly);
-      expect(saved.recoveryHint).toContain('--resume --grant write (or --grant all)');
-      expect(saved.recoveryHint).not.toContain('--grant Fixer');
+      // An embedded run has no stored launch, so the hint names the option, not a command.
+      expect(saved.recoveryHint).toContain("grants: ['write'] (or grants: ['all'])");
+      expect(saved.recoveryHint).not.toContain('Fixer');
       expect(saved.recoveryHint).not.toContain('accept-code-change');
       // An embedded run stores no entrypoint, so give it one to see the CLI's next entry.
       const launch = { entrypoint: join(stateDir, 'w.mts'), tsconfig: null };

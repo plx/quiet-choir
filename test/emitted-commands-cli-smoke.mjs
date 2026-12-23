@@ -318,9 +318,7 @@ export default defineWorkflow({name:'grant',version:'1',strictProfiles:false,inp
   assert.deepEqual(denied.next.length, 1);
   assert.deepEqual(denied.next[0].argv.slice(2), [
     'workflow',
-    'execute',
-    '--resume',
-    '--run-id',
+    'resume',
     'grant',
     '--state-dir',
     stateDir,
@@ -333,6 +331,11 @@ export default defineWorkflow({name:'grant',version:'1',strictProfiles:false,inp
   assert.equal(granted.status, 'completed');
   assert.equal(granted.output, 'edited');
   assert.equal(recorded('grant').requireGrants, true);
+  // resume saves the grant with the run and refuses a misspelled name.
+  assert.deepEqual(recorded('grant').grants, ['write']);
+  const misspelled = ['--state-dir', stateDir, '--grant', 'Nobody', '--json'];
+  const unknown = documentOf(launch(elsewhere, ['resume', 'grant', ...misspelled]), 2);
+  assert.match(unknown.error.message, /Unknown grant: Nobody\./u);
   // One prepare for grant-open and one for grant; the forks reused it and the resume replayed it.
   assert.equal(readFileSync(join(root, 'prepared'), 'utf8'), 'prepare\nprepare\n');
 

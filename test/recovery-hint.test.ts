@@ -43,7 +43,7 @@ const cancelledResume = 'Resume with --resume to continue; completed steps are r
 const budgetResume = (flag: string): string =>
   `A run budget refused a new agent attempt. Resume with --resume and a higher ${flag} value, or ${flag} off; completed steps are reused and replay without new spend.`;
 const grant =
-  'Grant the access, then resume: --resume --grant fixer (or --grant write, or --grant all); completed steps are reused.';
+  'Grant the access, then resume: workflow resume run-1 --grant fixer (or --grant write, or --grant all); completed steps are reused.';
 const nondeterminism =
   'The workflow source is unchanged, so the body likely computed a value outside a durable effect (time, randomness, environment or file contents) that changed a step identity or the replay path. Compute such values with ctx.now or inside ctx.step so replay reuses them, then fork a new run with --fork-from run-1; workflow resume run-1 --strict-replay stops at the first divergence before live work.';
 const mapperOnly =
@@ -108,7 +108,7 @@ describe('chooseRecoveryHint', () => {
       cause: { kind: 'grant', profile: 'fixer', access: 'exec', classOnly: true },
     });
     expect(chosen).toBe(
-      'Grant the access class, then resume: --resume --grant exec (or --grant all); a call with call-site capability overrides ignores roster entry grants. Completed steps are reused.',
+      'Grant the access class, then resume: workflow resume run-1 --grant exec (or --grant all); a call with call-site capability overrides ignores roster entry grants. Completed steps are reused.',
     );
     expect(chosen).not.toContain('--grant fixer');
   });
@@ -171,7 +171,7 @@ describe('chooseRecoveryHint', () => {
 
   it('names grants, not code acceptance, for a grant failure', () => {
     const chosen = hint({ cause: { kind: 'grant', profile: 'edit', access: 'exec' } });
-    expect(chosen).toContain('--resume --grant edit');
+    expect(chosen).toContain('workflow resume run-1 --grant edit');
     expect(chosen).toContain('--grant exec');
     expect(chosen).not.toContain('accept-code-change');
   });
@@ -207,8 +207,19 @@ describe('chooseRecoveryHint', () => {
     },
   );
 
-  it('leaves non-divergence hints unchanged for an embedded run', () => {
-    for (const cause of causes.filter((candidate) => candidate.kind !== 'divergence'))
+  // `workflow resume` rejects a run without a stored launch, so its embedder grants instead.
+  it('tells an embedded run which grants to set in its embedding application', () => {
+    const embedded = (cause: RecoveryCause) => hint({ cause, launchable: false });
+    expect(embedded({ kind: 'grant', profile: 'fixer', access: 'write' })).toBe(
+      "Grant the access, then resume: set grants: ['fixer'] (or grants: ['write'], or grants: ['all']) in the embedding application; completed steps are reused.",
+    );
+    expect(embedded({ kind: 'grant', profile: 'fixer', access: 'exec', classOnly: true })).toBe(
+      "Grant the access class, then resume: set grants: ['exec'] (or grants: ['all']) in the embedding application; a call with call-site capability overrides ignores roster entry grants. Completed steps are reused.",
+    );
+  });
+
+  it('leaves every other hint unchanged for an embedded run', () => {
+    for (const cause of causes.filter(({ kind }) => kind !== 'divergence' && kind !== 'grant'))
       expect(hint({ cause, launchable: false })).toBe(hint({ cause }));
   });
 });

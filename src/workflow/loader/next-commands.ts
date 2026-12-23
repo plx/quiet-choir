@@ -95,8 +95,7 @@ function failedNext(
     case 'grant':
       // Only under requireGrants, which the record keeps (saved before the body starts, and by a
       // pre-body grant refusal that first opts the run in), so the resume need not repeat
-      // --require-grants. `workflow resume` takes no --grant; `execute --resume` resumes the stored
-      // entrypoint too.
+      // --require-grants.
       // A call with call-site capability overrides ignores roster entry grants, so only the access
       // class admits it.
       return [
@@ -104,17 +103,13 @@ function failedNext(
           why: cause.classOnly
             ? `Role ${cause.profile} needs ${cause.access} access for call-site capability overrides, which roster entry grants do not cover; grant the access class and resume. The grant is saved for later resumes, and completed steps are reused.`
             : `Role ${cause.profile} needs ${cause.access} access; grant it and resume. The grant is saved for later resumes, and completed steps are reused.`,
-          argv: workflowArgv(
+          argv: resume(
             launcher,
-            'execute',
-            '--resume',
-            '--run-id',
+            run,
             run.id,
-            '--state-dir',
             stateDir,
             '--grant',
             cause.classOnly ? cause.access : cause.profile,
-            ...launchPolicyFlags(run.launch),
           ),
         },
       ];

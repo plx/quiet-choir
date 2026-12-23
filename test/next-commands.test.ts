@@ -73,18 +73,7 @@ const resumeInput = (...flags: string[]) => [
   '<INPUT_JSON>',
 ];
 const forkInput = [...fork(entrypoint), '--input', '<INPUT_JSON>'];
-const grantResume = (profile: string, ...flags: string[]) => [
-  ...prefix,
-  'execute',
-  '--resume',
-  '--run-id',
-  'r1',
-  '--state-dir',
-  stateDir,
-  '--grant',
-  profile,
-  ...flags,
-];
+const grantResume = (name: string, ...flags: string[]) => resume('--grant', name, ...flags);
 const answer = (stepId: string, human = false) => [
   ...prefix,
   'answer',

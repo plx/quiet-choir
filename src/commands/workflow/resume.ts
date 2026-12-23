@@ -39,6 +39,7 @@ export default class WorkflowResume extends WorkflowCommand {
     readonly 'worktree-root': string | undefined;
     readonly 'strict-replay': boolean | undefined;
     readonly 'require-grants': boolean | undefined;
+    readonly grant: string[] | undefined;
   }> = {
     'max-child-depth': Flags.integer({
       min: 0,
@@ -89,6 +90,7 @@ export default class WorkflowResume extends WorkflowCommand {
     }),
     'strict-replay': executeFlags['strict-replay'],
     'require-grants': executeFlags['require-grants'],
+    grant: executeFlags.grant,
     harness: Flags.string({
       description:
         'cli, fixture:<file>, or name=fixture:<file>; repeatable. Omitted uses the selection the run last executed with (default cli)',
@@ -157,6 +159,7 @@ export default class WorkflowResume extends WorkflowCommand {
       killOrphans: flags['kill-orphans'] ?? false,
       ...(flags['strict-replay'] === undefined ? {} : { strictReplay: flags['strict-replay'] }),
       ...(flags['require-grants'] === undefined ? {} : { requireGrants: flags['require-grants'] }),
+      grants: flags.grant ?? [],
     });
     if (!result.ok) {
       for (const diagnostic of result.diagnostics)

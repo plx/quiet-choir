@@ -632,10 +632,10 @@ and the workflow's TypeScript is trusted code either way. Turn the layer on with
 ignored; children inherit the root's setting. The run-level flag is sticky: it is saved with the run
 (`requireGrants: true` in the record), so every later resume, `workflow tick` and the emitted grant
 command keep it without repeating it, and it cannot be turned off. A resume that first gives it and
-is refused for a missing grant before the body still saves it (and nothing else), so the printed
-`--resume --grant` retry enforces; if that save fails, the refusal says to repeat
-`--require-grants`. A fork is a new run and does not inherit it. Removing the definition field under
-`--accept-code-change` turns the layer off unless the run-level flag was given.
+is refused for a missing grant before the body still saves it (and nothing else), so a retry with
+only `--grant` enforces; if that save fails, the refusal says to repeat `--require-grants`. A fork
+is a new run and does not inherit it. Removing the definition field under `--accept-code-change`
+turns the layer off unless the run-level flag was given.
 
 ```sh
 quiet-choir workflow execute review.workflow.ts --run-id review-1 --require-grants --grant Mechanic
@@ -684,6 +684,7 @@ export default defineWorkflow({
 The caller then picks `--workflow report` or `--workflow fix` instead of passing a flag such as
 `fix: false`.
 
+`workflow resume RUN --grant Mechanic` adds a grant to an existing run, as `execute --resume` does.
 Grants persist on resume. Named grants are pinned to exact tools, allowed rules, sandbox, the other
 declared capability controls and an entry's pinned harness; after those change (including repinning
 an entry to another harness), supply the grant again, even with `--accept-code-change`. Class/all

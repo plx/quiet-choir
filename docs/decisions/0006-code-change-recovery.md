@@ -22,7 +22,8 @@ source steps under a key the fork dropped as sibling items. Amended by #303: the
 refuses an accepted resume that would meet a settled map changed beyond its mapper
 (`SettledMapChangedError`). Amended by #829: a fork that omits its input inherits the source's only
 when the current input schema parses that value back unchanged, and is otherwise refused without
-creating a run ([ADR 0017](0017-schema-first-values.md)).
+creating a run ([ADR 0017](0017-schema-first-values.md)). Amended by #479: `workflow resume` takes
+`--grant`, so the grant entry and hint name `resume`.
 
 ## Context
 
@@ -561,6 +562,8 @@ The loader's pure `runNextCommands` chooses a failed run's entries from that cau
 | `budget`                                                       | `resume RUN --state-dir DIR FLAG <LIMIT>`                       |
 | `configuration`, `authoring`, `effect`, `cancelled`, or absent | `resume RUN --state-dir DIR`, unchanged                         |
 
+The two grant rows are the original ones; #479, below, changed them to `resume`.
+
 The grant entry uses `execute --resume` because `workflow resume` has no `--grant` flag; it resumes
 the stored entrypoint like `resume`, and the grant is saved for later resumes. A call with call-site
 capability overrides ignores named-profile grants, so its cause carries `classOnly: true` and both
@@ -578,3 +581,16 @@ do not change.
 Limits: a grant failure on the first effect records nothing, so it gets no hint and no entry,
 although `execute --resume --grant` would work; hint and entry stay consistent, and a later change
 can revisit both together. Cancelled runs still get no entries (their status is not `failed`).
+
+## Amendment: `--grant` on workflow resume (#479)
+
+A failed run's entries used two command forms, because only `execute` took `--grant`.
+`workflow resume` now takes it, with the meaning it has on `execute`, so the grant entry is
+`resume RUN --state-dir DIR --grant ROLE` (`--grant ACCESS` for `classOnly`) and the hint names
+`workflow resume RUN --grant ROLE`. An embedded run without a stored launch cannot use that command,
+so its hint names the `grants` option of its embedding application, as the strict-replay advice
+does.
+
+`--profile`, `--policy`, `--policy-reset` and `--allow-model-override` stay off `resume`, on
+`execute --resume` and `start --resume`. A grant answers a refusal and only adds an authorization;
+those flags change the run's saved policy, and no recovery entry needs them.
