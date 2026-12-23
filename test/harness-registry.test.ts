@@ -399,7 +399,7 @@ it('keeps object-level option refinements when adding runtime fields', async () 
     options: z
       .object({ prompt: z.string(), min: z.number(), max: z.number().optional() })
       .refine((value) => value.max === undefined || value.min <= value.max, {
-        message: 'min must not exceed max',
+        error: 'min must not exceed max',
       }),
     policy: [],
   });

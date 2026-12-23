@@ -14,6 +14,8 @@ import type {
   CodexOptions,
   EffectResult,
   ErrorMode,
+  JsonInput,
+  JsonValue,
   Prompt,
   SelectBranch,
   Settled,
@@ -56,13 +58,19 @@ export type RosterEntryOptions<O> =
  * matches a registered harness whose schema declares mutable arrays, such as `z.array(z.string())`
  * or an object option holding one. Arrays and tuples become readonly with their positions and
  * length kept, plain objects map their properties, and functions and primitives are unchanged. It
- * distributes over unions.
+ * distributes over unions. A free-form {@link JsonValue}, such as one native setting or MCP server,
+ * becomes {@link JsonInput}, its readonly form, instead of being walked: the type is recursive, so
+ * walking it never ends (TS2589 and, since TypeScript 7.1, TS5114).
  */
-export type DeepReadonlyOption<T> = T extends (...args: never[]) => unknown
-  ? T
-  : T extends object
-    ? { readonly [K in keyof T]: DeepReadonlyOption<T[K]> }
-    : T;
+export type DeepReadonlyOption<T> = [JsonValue] extends [T]
+  ? unknown extends T
+    ? T
+    : JsonInput | Exclude<T, JsonValue>
+  : T extends (...args: never[]) => unknown
+    ? T
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonlyOption<T[K]> }
+      : T;
 
 /**
  * A decider entry (ADR 0066 section 2): a named decision provider and model, which

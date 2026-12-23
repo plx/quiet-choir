@@ -348,7 +348,7 @@ export default defineWorkflow({
     ]);
     if (!firstReview) return blocked('review', 'reviewer returned nothing');
     if (check0.failedStep === FOREIGN_WORKTREE) return blocked('review', String(check0.error));
-    const firstLocalOk = firstLocal !== null && firstLocal.error === null;
+    const firstLocalOk = firstLocal?.error === null;
     // The last head that passed the suite: the only head publish pushes.
     let checkedHead = check0.passed ? check0.head : null;
     ctx.log(

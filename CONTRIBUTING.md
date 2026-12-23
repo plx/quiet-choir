@@ -202,6 +202,19 @@ needs no test edit. `.github/dependabot.yml` applies the same policy.
   so a bump must leave the render goldens in `test/prompts.test.ts` unchanged; a moved golden is a
   gate, as in `test/schema-identity.test.ts` below.
 
+Dependabot proposes updates every Monday, and `.github/workflows/merge-dependabot.yml` lands the
+ones that need nobody. `scripts/merge-dependabot.mjs` squash-merges the oldest Dependabot pull
+request whose commits are all Dependabot's own, that merges cleanly and whose every check passed,
+major versions included. It merges one per run, and only when main's own checks are green, so an
+update that breaks main stops the rest. The checks it requires are listed in the script, and
+`npm run dependabot:check` fails when a workflow's jobs no longer match them: update the list when
+you rename, add or remove a job. The run's summary says why each remaining pull request was left.
+GitHub's workflow token may not change workflow files, so action bumps wait for a person unless the
+repository has a `DEPENDABOT_MERGE_TOKEN` secret (a fine-grained token for this repository with
+write access to contents, pull requests and workflows). To hold back an update, add it to `ignore`
+in `.github/dependabot.yml`. Start the workflow by hand with its dry-run input to see what it would
+do.
+
 A failing golden in `test/schema-identity.test.ts` after a dependency bump (usually zod, or tsx when
 it alters a schema encoding) is a gate, not a snapshot to refresh: the encoding enters step
 identity, so changing it needs an explicit decision under ADR 0005 and ADR 0006 (see the durability

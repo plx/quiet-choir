@@ -597,23 +597,21 @@ describe('grant pins on entries', () => {
     stateDir,
     runs,
   }) => {
-    const sensitive = (token: string) => {
-      // defineRoster's DeepReadonlyOption recurses through the JsonValue type of mcpServers
-      // (TS2589), so the entry hides the key from its static type; the runtime still sees it.
-      const entry = {
-        harness: 'claude',
-        isolation: 'inherit',
-        mcpServers: { tracker: { command: 'tracker', env: { TOKEN: token } } },
-      } as { readonly harness: 'claude'; readonly isolation: 'inherit' };
-      return defineWorkflow({
+    const sensitive = (token: string) =>
+      defineWorkflow({
         ...base,
         requireGrants: true,
-        roster: defineRoster({ P: entry }),
+        roster: defineRoster({
+          P: {
+            harness: 'claude',
+            isolation: 'inherit',
+            mcpServers: { tracker: { command: 'tracker', env: { TOKEN: token } } },
+          },
+        }),
         async run(ctx) {
           return (await ctx.roster.P.text('pending', { prompt })).output;
         },
       });
-    };
     const { invoke, harness } = fake();
     invoke.mockRejectedValue(new Error('offline'));
     const options = { stateDir, runId, input: null, harness };

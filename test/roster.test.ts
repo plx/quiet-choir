@@ -1114,7 +1114,7 @@ describe('removed profile surface (#726)', () => {
         ...base,
         name: 'raw-profile',
         harnesses: [third],
-        run: (ctx) => call(ctx as never),
+        run: (ctx) => call(ctx),
       });
       expectRosterRefusal(
         await runs.run(raw, { ...options, runId: 'raw' }).catch((cause: unknown) => cause),
@@ -1130,9 +1130,7 @@ describe('removed profile surface (#726)', () => {
         name: 'raw-profile-map',
         harnesses: [third],
         async run(ctx) {
-          await ctx.map('items', [1], { concurrency: 1, onError: 'return' }, () =>
-            call(ctx as never),
-          );
+          await ctx.map('items', [1], { concurrency: 1, onError: 'return' }, () => call(ctx));
           settled = true;
           return null;
         },

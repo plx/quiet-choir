@@ -1,0 +1,56 @@
+name: Merge Dependabot
+
+# Lands Dependabot's weekly pull requests without a person when every check passed. The script runs
+# from main and only calls the GitHub API; it never checks out or runs code from a pull request.
+on:
+  schedule:
+    # Dependabot opens its pull requests on Mondays at 09:00 America/Chicago (14:00 or 15:00 UTC).
+    # Each run merges at most one, so Monday's runs leave time for the checks and rebases between
+    # them, and the daily runs pick up what was still failing or rebasing.
+    - cron: '37 15-23 * * 1'
+    - cron: '37 15 * * 2-5'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Report what would be merged without merging it
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: merge-dependabot
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Merge one passing Dependabot pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    permissions:
+      actions: write # dispatch the main workflows, which a merge by this token does not start
+      checks: read
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Merge
+        env:
+          # The workflow token may not change .github/workflows/, so it cannot merge an action bump.
+          # Add a fine-grained token with contents, pull requests and workflows write access as
+          # DEPENDABOT_MERGE_TOKEN to land those too; without it they are left for a person.
+          GH_TOKEN: ${{ secrets.DEPENDABOT_MERGE_TOKEN || github.token }}
+          DRY_RUN: ${{ inputs.dry-run && '--dry-run' || '' }}
+        run: node scripts/merge-dependabot.mjs $DRY_RUN

@@ -453,7 +453,7 @@ function answerSchema(question: ProtocolQuestion): z.ZodType {
         confidence: probability,
       })
       .refine((answer) => sumsToOne(Object.values(answer.probabilities)), {
-        message: `Probabilities must sum to 1 within ${String(sumTolerance)}.`,
+        error: `Probabilities must sum to 1 within ${String(sumTolerance)}.`,
         path: ['probabilities'],
       })
       .meta({
@@ -476,7 +476,7 @@ function answerSchema(question: ProtocolQuestion): z.ZodType {
       confidence: probability,
     })
     .refine((answer) => sumsToOne(answer.probabilities), {
-      message: `Probabilities must sum to 1 within ${String(sumTolerance)}.`,
+      error: `Probabilities must sum to 1 within ${String(sumTolerance)}.`,
       path: ['probabilities'],
     })
     .meta({

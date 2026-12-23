@@ -640,7 +640,7 @@ describe('a redefined decision step', () => {
         return copy;
       }),
     };
-    expect(bare ? summarizeDecisionStep(bare as StepRecord) : null).toMatchObject({
+    expect(bare ? summarizeDecisionStep(bare) : null).toMatchObject({
       provider: 'stub',
       requestedModel: 'new',
     });

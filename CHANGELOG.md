@@ -2,6 +2,16 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
+  `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
+  TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at
+  `JsonValue` and accepts any readonly JSON there; unknown keys and values that are not JSON are
+  still refused. Remove the cast.
+- Update every dependency, including zod 4.6.7, `@oclif/core` 5 and TypeScript 7.1 for development.
+  zod's new pattern for `z.email()` changes the identity of a step whose schema contains one: a run
+  with such a completed step is refused on resume and needs a fork. Every other encoding is the
+  same, because quiet-choir drops the `format: "starts_with"`, `"ends_with"` and `"includes"` that
+  zod 4.6 adds to `startsWith`, `endsWith` and `includes`.
 - Support Node.js 26 only, from 26.2. `engines.node` is `^26.2.0`, so `npm ci` in a checkout refuses
   22.x and 24.x, which were supported before, and the CLI exits 78 with an explanation when another
   Node.js starts it. Node.js 22 leaves support in April 2027. On 22.23 and later, and on 26.0 and

@@ -474,7 +474,7 @@ export function decision(
             Math.abs(
               Object.values<number>(probabilities).reduce((sum, value) => sum + value, 0) - 1,
             ) <= 1e-6,
-          { message: 'Probabilities must sum to 1.', path: ['probabilities'] },
+          { error: 'Probabilities must sum to 1.', path: ['probabilities'] },
         );
       return ctx.step(id, {
         // Identified by DECISION_STEP_VERSION, not callback text. Bump it only if decision.choose's
