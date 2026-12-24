@@ -58,11 +58,9 @@ node bin/run.js workflow execute packages/execute-epic-ticket.quiet-choir \
 - `--wait-mode block` keeps the landing child's CI and review waits in the process. Without it a
   long wait suspends the run, and `node bin/run.js workflow resume <run-id>` (or `workflow tick`)
   continues it. Tick starts nothing new after its `--timeout` (default 9 minutes), but it lets a
-  running session finish, so one tick can take up to 2 hours. It stops the check suite, which runs
-  in a step callback, and starts it again: give tick a `--timeout` longer than the suite. An agent
-  that would run tick in its shell should use
-  `node bin/run.js workflow start --resume --run-id <run-id>`, which returns at once and has no such
-  limit.
+  running session or check suite finish, so one tick can take up to 2 hours. An agent that would run
+  tick in its shell should use `node bin/run.js workflow start --resume --run-id <run-id>`, which
+  returns at once and has no such limit.
 - After an interruption, `node bin/run.js workflow resume <run-id>` restarts the body and reuses
   every completed effect: the survey, agent calls, the check suite, the push, the PR and, inside the
   `land/` frame, every completed effect of the child. The survey is frozen within a run, which pins
@@ -157,11 +155,11 @@ is not listed again, a push that happened is skipped.
 
 Nothing unverified is published. The implementer reports criteria, not `checkPassed` or a head;
 `verify` refuses missing reported commits, a branch with no commits of its own and a dirty tree; the
-check suite (input `checkCommand`, default `npm run check`, 45-minute deadline, log under the
-ticket's state directory) certifies a clean HEAD on the ticket branch only; and `publish` pushes
-only the head the suite passed at, from a clean tree on the ticket branch. Every follow-up must be
-filed or confirmed open before the PR opens, and an obsolete ticket closes only with the skeptic's
-agreement.
+check suite (input `checkCommand`, default `npm run check`, with a limit of 45 minutes, or 70 with
+the `npm ci` before it, and its log under the ticket's state directory) certifies a clean HEAD on
+the ticket branch only; and `publish` pushes only the head the suite passed at, from a clean tree on
+the ticket branch. Every follow-up must be filed or confirmed open before the PR opens, and an
+obsolete ticket closes only with the skeptic's agreement.
 
 The landing child is told, as standing notes, what this run knows about the PR: its ticket and epic,
 the plan's approach and out-of-scope list (quoted as background, because the child's agents cannot

@@ -56,11 +56,9 @@ node bin/run.js workflow execute packages/merge-down.quiet-choir \
 - `--wait-mode block` keeps the CI and review waits in the process. Without it a long wait suspends
   the run, and `node bin/run.js workflow resume merge-down-pr-<PR>` (or `workflow tick`) continues
   it. Tick starts nothing new after its `--timeout` (default 9 minutes), but it lets a running
-  session finish, so one tick can take up to 2 hours. It stops the check suite, which runs in a step
-  callback, and starts it again: give tick a `--timeout` longer than the suite. An agent that would
-  run tick in its shell should use
-  `node bin/run.js workflow start --resume --run-id merge-down-pr-<PR>`, which returns at once and
-  has no such limit.
+  session or check suite finish, so one tick can take up to 2 hours. An agent that would run tick in
+  its shell should use `node bin/run.js workflow start --resume --run-id merge-down-pr-<PR>`, which
+  returns at once and has no such limit.
 - After an interruption, `node bin/run.js workflow resume merge-down-pr-<PR>` restarts the body and
   reuses every completed effect: reads, agent calls, the check suite, pushes and writes.
 - When an agent call fails because the usage window is used up (`rate-limit`), the provider is
@@ -161,14 +159,15 @@ run, and a resume tries again. A PR that someone merged at another head fails th
 is nothing left to resume.
 
 The check suite runs inside the workflow (input `checkCommand`, default `npm run check`, with
-`npm ci` when package.json or the lockfile changed) as one step with a 45-minute deadline. Its
-output goes to `state/pr-N/<label>.log`; the step returns a small verdict pinned to its head. Fixers
-run focused checks only; no head is published without a passing suite at that exact head. The suite
-certifies a clean HEAD only: a worktree with uncommitted or untracked changes (a fixer's unfinished
-edit, or one an interrupted attempt left) fails as `dirty worktree` without running the suite, with
-the changes listed in the log and excerpt so the repair commits or discards them (an editing agent
-may delete an untracked file with `git clean -f -- <path>`), and a HEAD that moves while the suite
-runs fails as `HEAD moved`.
+`npm ci` when package.json or the lockfile changed) as one step. The suite has a limit of 45
+minutes, the install one of 20, and the whole step one of 70. Its output goes to
+`state/pr-N/<label>.log`; the step returns a small verdict pinned to its head. Fixers run focused
+checks only; no head is published without a passing suite at that exact head. The suite certifies a
+clean HEAD only: a worktree with uncommitted or untracked changes (a fixer's unfinished edit, or one
+an interrupted attempt left) fails as `dirty worktree` without running the suite, with the changes
+listed in the log and excerpt so the repair commits or discards them (an editing agent may delete an
+untracked file with `git clean -f -- <path>`), and a HEAD that moves while the suite runs fails as
+`HEAD moved`.
 
 The local Codex review is Codex's own reviewer as an agent step, `ctx.codex.review` (ADR 0072), on
 what the head adds to `origin/<default>`. It runs in a checkout of its own at the reviewed SHA, with

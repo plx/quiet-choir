@@ -15,7 +15,8 @@ a map gets no count of items that must succeed. Amended by #758: an accepted edi
 template keeps committed items, and warns. Amended by #919 on 2026-12-24: an item that its map
 cancels claims the work it completed before an interruption. Amended by #939 on 2026-12-24: work
 records which items launched it. Amended by #950 on 2026-12-24: a lost connection has the kind
-`network`, which `throwOn` can name.
+`network`, which `throwOn` can name. Amended by #954 on 2026-12-24: an item that asks for more work
+after the run has failed is not saved, and (#964) does not stop its siblings.
 
 ## Context
 
@@ -354,3 +355,27 @@ claimed any more.
 - **Older records.** Work without the field is found by the #919 rule. A run that was interrupted
   with one of the two kinds before this change is still refused and needs a fork.
 - **Not identity.** The field is in no fingerprint. It is revision 35 of the record schema.
+
+## Amendment: an item refused more work after the run has failed (#954, 2026-12-24)
+
+When another branch of the body fails, the running effects of an item still finish, and its next
+launch fails with "Workflow is closed". An item of a `'return'` map that caught this error and
+returned a fallback was saved with the fallback, so a resume never ran the refused step. An item
+that threw an error of its own was saved with that error, and so was one whose nested map or child
+was refused.
+
+The refusal is now fatal, whatever was launched, and it marks the item and every scope around it. An
+item with the mark is saved only when a step of it failed by itself. Otherwise it stays `running`,
+and a resume runs its mapper again and replays the finished steps. A child frame follows the same
+rule in both modes: it ends `failed` without a saved outcome, also when its body returned a value.
+Without a journal nothing changes, because only the body that has ended sees the result.
+
+The mark is the `unfinished` mark of
+[ADR 0029](0029-persist-interruptions-as-resumable-suspensions.md#amendment-ticks-deadline-lets-running-work-finish-23),
+with the refusal beside it. The refusal is needed because the mark alone also stands for a body that
+read `ctx.signal`, which must not keep an item from being saved when nothing stopped the run.
+
+In a `cancelSiblings` map such an item also stopped its siblings, although none of its effects had
+failed: a paid session of a sibling was lost, and a resume started it again. An item that fails with
+the refusal, or after it with an error that names no step, no longer cancels the map (#964). This is
+the rule of tick's deadline. An item whose own step fails still does.

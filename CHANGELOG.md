@@ -48,6 +48,33 @@
   Such a link is now removed, with any version of Git; newer ones refused to reset the checkout. In
   a repository with submodules, the setting `submodule.recurse` no longer makes the steps on a
   handle fail.
+- Give a `ctx.step` callback a time limit with `timeoutMs` (#955; amends ADR 0029). When it passes,
+  the callback's signal aborts, its commands stop, and the attempt fails with kind `timeout`.
+  `workflow tick` lets a callback with a limit finish after its `--timeout`, as it does an agent
+  call or a command; one without a limit is still stopped and started again by the next tick. The
+  check suites of `merge-down` and `execute-epic-ticket` now have a limit of 70 minutes, so a suite
+  longer than tick's `--timeout` no longer starts again on every tick. The limit is not part of the
+  step's identity. A running callback can now also start commands and report usage after another
+  branch of the run has failed; both were refused before.
+- Keep a run resumable after Ctrl-C or SIGTERM when its body replaces the interruption by an error
+  of its own (#956; amends ADR 0029). Such a run was saved `failed`, and tick never resumed it. It
+  is now `suspended` and due at once, and `cancelled` after `workflow cancel` or another abort of
+  `RunOptions.signal`. This is the rule of tick's deadline. A step that had failed by itself still
+  fails the run. A body that listens to `ctx.signal` and throws its own error on the abort no longer
+  ends `failed` either. A child with `onError: 'return'` whose body did the same is saved
+  `cancelled`, and no longer `failed`.
+- Let the running sessions and commands of a `cancelSiblings` map finish when an item was only
+  refused more work, because another branch had already failed the run (#964; amends ADR 0008). The
+  refusal counted as the item's failure, so the map stopped its other items, and a resume started
+  their agent sessions again. An item whose own step fails still stops them.
+- Run a map item or a child again when it was refused more work because the run had already failed
+  (#954; amends ADR 0008 and 0029). An item of an `onError: 'return'` map that caught
+  `Workflow is closed` and returned a fallback was saved with the fallback, and a resume never ran
+  the refused step. Such an item now stays unfinished, and so does a child. An item whose own step
+  failed is still saved with that failure. The same now holds for an item that only waits for a step
+  of another item or of the body when tick's deadline or a failure refuses or stops that step. Items
+  that share the promise of an async helper of your own are not covered: run shared work before the
+  map.
 - Claim all completed work of an item that a `cancelSiblings` map with `onError: 'return'` cancels
   on a resume (#939; amends ADR 0008). Two kinds were still missed, and every resume of such a run
   failed with `Replay skipped`: work that the item ran through a `ctx.within` view bound outside the

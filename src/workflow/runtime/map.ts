@@ -19,6 +19,7 @@ import type { OperationTracker } from './tracking.js';
 import { SettledMapChangedError, isMapperOnlyChange } from './run-errors.js';
 import {
   failedByDrain,
+  failedByRefusal,
   ownedRecords,
   settledCopy,
   settledFailure,
@@ -377,8 +378,10 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         // In return mode, cancelSiblings may abort only the map's controller; work still drains
         // and journals until the parent scope itself is cancelled.
         const outer = mode === 'return' ? parent : mapSignals;
-        const throwIfStopped = ({ unfinished }: MapperScope): void => {
+        const throwIfStopped = ({ unfinished, refusal }: MapperScope): void => {
           if (isStopped({ ...outer, unfinished })) outer.signal.throwIfAborted();
+          // Without a journal, only the body that has ended would see the result.
+          if (saved && refusal) throw refusal;
         };
         const results: (U | Settled<U, MapStepError>)[] = new Array<U | Settled<U, MapStepError>>(
           snapshot.length,
@@ -408,11 +411,13 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         const fail = (index: number, error: unknown, itemScope: MapperScope): void => {
           const origin = origins.find(error);
           failures.push({ index, stepId: origin.stepId, error });
-          // An item that a drain stopped is no reason to stop a sibling's running session.
+          // An item that a drain stopped, or that asked for more after the body had ended, is no reason
+          // to stop a sibling's running session.
           if (
             cancelSiblings &&
             !controller.signal.aborted &&
-            !failedByDrain(error, itemScope, origins)
+            !failedByDrain(error, itemScope, origins) &&
+            !failedByRefusal(error, itemScope, origins)
           )
             controller.abort(new CancelledError(origin.stepId, error, 'map'));
         };
@@ -523,6 +528,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                         // Only this map's own cancelSiblings cancellation becomes item data.
                         ownCancellation: controller.signal.aborted,
                         checkpointFailure: isCheckpointFailure(error),
+                        refused: itemScope.refusal !== undefined,
                         origins,
                       };
                       const origin =

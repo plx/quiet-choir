@@ -218,6 +218,17 @@ these commands; set `timeoutMs` and `maxOutputBytes` in the call. Nothing about 
 identity: a step is still identified by its callback source, or only by its `version` with
 [`identity: 'version'`](durability.md#steps-identified-by-version), and a wait by its observer.
 
+### The time limit of a callback
+
+`timeoutMs` in `ctx.step(id, { ..., timeoutMs, run })` limits the callback of one attempt, with all
+its commands. Without it there is no limit; each command still has its own. When it passes,
+`context.signal` aborts, which also stops the running commands, and the attempt fails with kind
+`timeout` once the callback has ended, also when it returned a value. The runtime waits for a
+callback that ignores its signal or blocks the event loop, and fails the attempt then. The limit is
+policy: not part of the step's identity, and no `policy` rule sets it. `workflow tick` lets a
+callback with a limit finish after its `--timeout`, and stops one without. So give a check suite or
+another long callback a limit.
+
 When a poll's check is one command, use the [command form of `ctx.poll`](waits.md#command-polls)
 (`{ command, output, done }`) instead of an observer. Each check runs the command through this same
 path, owned by the wait, and `done(output, previous)` decides the outcome. Unlike an observer's

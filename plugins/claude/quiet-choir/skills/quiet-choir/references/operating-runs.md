@@ -349,14 +349,14 @@ since an uncheckpointed action can repeat.
 For parked deadlines and polls, use [workflow tick](waits.md#operate-a-parked-run); pending JSON
 includes their progress. `tick --json` reports resumed outcomes, skipped reasons and an observed
 count; with `--run`, exit 75 means the run is still pending (including stopped by the tick's
---timeout, after which running calls and commands [still finish](waits.md#operate-a-parked-run),
-also before the runtime reopened a stale run: outcome `interrupted`), locked, blocked by orphans or
-skipped for the claim-margin `deadline`, and exit 1 means it failed, was cancelled (including a
-`cancelled` skip), or is crash-looping, incompatible or unreadable. Tick also recovers stale
-`running` runs, up to 3 consecutive times without a new completed step (`crash-loop`). A stale or
-due run behind the dead lock of an owner a forced `workflow cancel` killed is instead saved
-`cancelled` and skipped as `cancelled`, before the crash-loop and source checks and without using a
-`--max-runs` attempt.
+--timeout, after which running calls, commands and callbacks with a `timeoutMs`
+[still finish](waits.md#operate-a-parked-run), also before the runtime reopened a stale run: outcome
+`interrupted`), locked, blocked by orphans or skipped for the claim-margin `deadline`, and exit 1
+means it failed, was cancelled (including a `cancelled` skip), or is crash-looping, incompatible or
+unreadable. Tick also recovers stale `running` runs, up to 3 consecutive times without a new
+completed step (`crash-loop`). A stale or due run behind the dead lock of an owner a forced
+`workflow cancel` killed is instead saved `cancelled` and skipped as `cancelled`, before the
+crash-loop and source checks and without using a `--max-runs` attempt.
 
 ## Remove a run
 

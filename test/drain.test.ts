@@ -788,6 +788,142 @@ describe('drainSignal', { timeout: 60_000 }, () => {
     expect(work.started).toHaveLength(3);
   });
 
+  it.for([
+    ['of another item', false],
+    ['of the body', true],
+  ] as const)(
+    'never saves the fallback of an item that waits for a refused or stopped step %s',
+    async ([, outside], { stateDir, runs }) => {
+      const { work, options, drain, drainSignal, saved } = setup(stateDir);
+      const gate = new AbortController();
+      const definition = workflow(async (ctx) => {
+        const step = () =>
+          ctx.step('shared', {
+            input: null,
+            schema: z.string(),
+            run: ({ signal }) =>
+              gate.signal.aborted
+                ? 'shared'
+                : new Promise<string>((_, reject) => {
+                    signal.addEventListener('abort', () => {
+                      reject(signal.reason as Error);
+                    });
+                  }),
+          });
+        // Outside the map, the deadline stops the step; inside it, the step is refused.
+        let shared = outside ? step() : undefined;
+        shared?.catch(() => undefined);
+        return ctx.map('calls', ['a', 'b'], { onError: 'return', concurrency: 2 }, async (id) => {
+          await ask(ctx, id);
+          return (shared ??= step()).catch(() => 'fallback');
+        });
+      }, z.json());
+      const run = runs.run(definition, options({ drainSignal, agentLimit: 2 }));
+      await work.running('calls/0/a', 'calls/1/b');
+      drain();
+      gate.abort();
+      work.finish('calls/0/a', json('ok'));
+      work.finish('calls/1/b', json('ok'));
+      await expect(run).rejects.toBeInstanceOf(WorkflowRunError);
+      const record = await saved();
+      expect(record.status).toBe('suspended');
+      expect(record.maps?.['calls']?.items).toMatchObject([
+        { status: 'running', outcome: null },
+        { status: 'running', outcome: null },
+      ]);
+      const done = { ok: true, value: 'shared' };
+      expect(await runs.run(definition, options({ resume: true }))).toMatchObject({
+        status: 'completed',
+        output: [done, done],
+      });
+      expect(work.started).toHaveLength(2);
+    },
+  );
+
+  it('lets a callback with a time limit finish, with the commands that it still starts', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { work, options, drain, drainSignal, saved } = setup(stateDir);
+    // The suite goes on after the body has ended, because the other branch is refused its next step.
+    const { definition, closed } = besideRefused(async (ctx) => {
+      const suite = await ctx.step('suite', {
+        input: null,
+        schema: z.string(),
+        timeoutMs: 60_000,
+        run: async ({ exec, signal }) => {
+          await exec(['npm', 'ci']);
+          await exec(['npm', 'test']);
+          return signal.aborted ? 'stopped' : 'whole';
+        },
+      });
+      return `${suite}, ${await local(ctx, 'report')}`;
+    });
+    const run = runs.run(definition, options({ drainSignal }));
+    await work.running('plan', 'suite');
+    drain();
+    work.finish('plan', json('planned'));
+    await closed;
+    work.finish('suite');
+    await until(() => {
+      expect(work.started.filter((id) => id === 'suite')).toHaveLength(2);
+    });
+    work.finish('suite');
+    await expect(run).rejects.toBeInstanceOf(WorkflowRunError);
+    const record = await saved();
+    expect(record).toMatchObject({
+      status: 'suspended',
+      interruptedBy: { reason: 'Deadline.' },
+      steps: { suite: { status: 'completed', attempts: 1, output: 'whole' } },
+    });
+    expect(record.steps['report']).toBeUndefined();
+    expect(await runs.run(definition, options({ resume: true }))).toMatchObject({
+      status: 'completed',
+      output: 'whole, local',
+    });
+    expect(work.started.filter((id) => id === 'suite')).toHaveLength(2);
+  });
+
+  it('stops a callback with a time limit when a signal follows the drain', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { options, drain, drainSignal, saved } = setup(stateDir);
+    const signal = new AbortController();
+    const started = vi.fn();
+    const definition = workflow(
+      (ctx) =>
+        ctx.step('suite', {
+          input: null,
+          schema: z.string(),
+          timeoutMs: 60_000,
+          run: ({ signal: stop }) => {
+            started();
+            return new Promise<string>((_, reject) => {
+              stop.addEventListener('abort', () => {
+                reject(stop.reason as Error);
+              });
+            });
+          },
+        }),
+      z.string(),
+    );
+    const run = runs.run(definition, options({ drainSignal, signal: signal.signal }));
+    await until(() => {
+      expect(started).toHaveBeenCalled();
+    });
+    drain();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await saved()).steps['suite']?.status).toBe('running');
+    signal.abort(new RunInterruptedError('Interrupted by SIGINT.'));
+    await expect(run).rejects.toBeInstanceOf(WorkflowRunError);
+    expect(await saved()).toMatchObject({
+      status: 'suspended',
+      interruptedBy: { reason: 'Interrupted by SIGINT.' },
+      steps: { suite: { status: 'cancelled' } },
+    });
+  });
+
   it('settles a child whose session failed after the drain', async ({ stateDir, runs }) => {
     const { work, options, drain, drainSignal, saved } = setup(stateDir);
     const child = defineWorkflow({

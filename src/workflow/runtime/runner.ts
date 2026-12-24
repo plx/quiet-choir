@@ -253,9 +253,10 @@ import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
 import { CancelledError, FailureOrigins, errorMessage, rememberedError } from './fan-out.js';
 import { createMap, settledMapChange } from './map.js';
-import { failedByDrain } from './settled-outcome.js';
+import { failedByStop } from './settled-outcome.js';
 import { settledTemplateWarnings } from './settled-templates.js';
-import { attemptSignal, ExecutionScopes } from './scopes.js';
+import { attemptSignal, ExecutionScopes, type ScopeState } from './scopes.js';
+import { callbackLimit } from './callback-limit.js';
 import { NameScopes } from './names.js';
 import { bindContext, type DecideCall } from './context.js';
 import { bindAgent, bindRole, roleOf, type BindHooks } from './bound-agent.js';
@@ -800,12 +801,12 @@ export interface RunOptions extends WorkflowCodeOptions {
   /**
    * Stop starting work without stopping what runs, as `workflow tick` does at its deadline. Once it
    * aborts, no effect, map or wait starts and no failed attempt is retried. Agent calls and commands
-   * whose process has started finish within their own time limits and are saved as usual. A `ctx.step`
-   * callback has no time limit, so its signal aborts, as does `ctx.signal`. Questions and waits stay
-   * parked. When nothing of the run was left out, the run ends as it would have. Otherwise, unless
-   * the body fails on a step, the reason decides how it is saved, as for `signal`: abort with a
-   * {@link RunInterruptedError} for a `suspended` run that is due at once. `signal` still stops
-   * everything, also during a drain.
+   * whose process has started finish within their own time limits and are saved as usual, and so does
+   * a running `ctx.step` callback that has a `timeoutMs`. The signal of any other callback aborts, as
+   * does `ctx.signal`. Questions and waits stay parked. When nothing of the run was left out, the run
+   * ends as it would have. Otherwise, unless the body fails on a step, the reason decides how it is
+   * saved, as for `signal`: abort with a {@link RunInterruptedError} for a `suspended` run that is due
+   * at once. `signal` still stops everything, also during a drain.
    */
   readonly drainSignal?: AbortSignal;
   /** Create a new run, reusing completed effects from an immutable source snapshot. */
@@ -1867,10 +1868,21 @@ export async function runWorkflow<
       }
     }
     const used = new Set<string>();
-    const operations = new OperationTracker();
+    // The scope that launched a refused or stopped operation is marked at once. This marks any other
+    // scope that awaits it, such as a second map item that shares the step.
+    const operations = new OperationTracker((error) => {
+      const cause = rememberedError(origins.find(error));
+      if (refusals.has(cause)) scopes.markUnfinished(cause as Error);
+      else if (signal.aborted && errorKind(cause) === 'cancelled') scopes.markUnfinished();
+    });
     const scopes = new ExecutionScopes({ signal, running });
     const names = new NameScopes();
     const origins = new FailureOrigins((error) => errorKind(error) === 'cancelled');
+    /** Errors of operations that came after the body had ended. */
+    const refusals = new Set<unknown>();
+    /** A failed checkpoint write stops the run too, and is never the caller's stop. */
+    const stoppedByCaller = (error: unknown, scope: ScopeState): boolean =>
+      checkpointProblems.length === 0 && failedByStop(error, scope, origins);
     // A bound agent's bind and call validation errors are authoring errors, as a raw call's are,
     // and a call's fails in an operation launched on its harness, so the tracker owns it.
     const bindHooks = (harness: string): BindHooks => ({
@@ -1940,13 +1952,18 @@ export async function runWorkflow<
     let observationsClosed = false;
     /**
      * Refuse an operation of a body that has ended. When its scope was stopped too, the refusal is a
-     * cancellation: the stop, and not the author, is why the operation comes too late.
+     * cancellation: the stop, and not the author, is why the operation comes too late. Otherwise it
+     * is fatal, so that no settled map item or child frame saves it as its failure.
      */
     function assertOpen(): void {
       if (!closed) return;
       scopes.markUnfinished();
       scopes.signal.throwIfAborted();
-      throw new Error('Workflow is closed; await all workflow operations.');
+      const refusal = new Error('Workflow is closed; await all workflow operations.');
+      refusals.add(refusal);
+      origins.markFatal(refusal);
+      scopes.markUnfinished(refusal);
+      throw refusal;
     }
     const notify = (event: WorkflowEvent): void => {
       try {
@@ -1993,6 +2010,7 @@ export async function runWorkflow<
       used,
       visitedMaps,
       isCheckpointFailure: (error) => checkpointProblems.includes(error as CheckpointError),
+      failedByStop: stoppedByCaller,
       divergence,
       replayed: (id, step) => {
         replayedStep(id, step);
@@ -2687,12 +2705,7 @@ export async function runWorkflow<
                 let reporting = true;
                 const context: Omit<StepContext, 'exec'> = {
                   reportUsage: (usage) => {
-                    if (
-                      !reporting ||
-                      kind !== 'step' ||
-                      attemptRecord.status !== 'running' ||
-                      closed
-                    )
+                    if (!reporting || kind !== 'step' || attemptRecord.status !== 'running')
                       throw new Error(
                         `Step ${id}: usage must be reported inside its active local callback.`,
                       );
@@ -2751,30 +2764,42 @@ export async function runWorkflow<
                     return transcriptFailure(error);
                   }
                 }
-                // Inner commands share the attempt signal and stop when the callback settles.
+                // Inner commands share the callback's signal and stop when it settles. A body that
+                // ended meanwhile does not stop them: running work finishes.
                 const actionCwd = lease ? lease.cwd : cwd;
+                const timeoutMs = kind === 'step' ? execution.policy.timeoutMs : undefined;
+                // Its limit bounds the callback, so a drain lets it finish.
+                if (timeoutMs !== undefined) stop.keepRunning();
+                const limit = callbackLimit(id, stop.signal, timeoutMs);
                 const innerExec = stepExec({
                   owner: { kind: 'step', id },
                   cwd: actionCwd,
                   attempt: step.attempts,
-                  signal: stop.signal,
+                  signal: limit.signal,
                   isolated: lease !== undefined,
-                  active: () => !closed,
+                  active: () => true,
                 });
                 try {
                   around.ran = undefined;
                   const value = finishing
                     ? await finishing.result(step)
-                    : await action(
-                        { ...context, cwd: actionCwd, exec: innerExec.exec },
-                        step,
-                        attemptRecord,
-                        (release) => {
-                          releases.push(release);
-                        },
-                        transcript,
-                        admitted?.permit,
-                        stop.keepRunning,
+                    : await limit.run(() =>
+                        action(
+                          {
+                            ...context,
+                            signal: limit.signal,
+                            cwd: actionCwd,
+                            exec: innerExec.exec,
+                          },
+                          step,
+                          attemptRecord,
+                          (release) => {
+                            releases.push(release);
+                          },
+                          transcript,
+                          admitted?.permit,
+                          stop.keepRunning,
+                        ),
                       );
                   if (kind === 'exec') around.ran = true;
                   return value;
@@ -4474,19 +4499,13 @@ export async function runWorkflow<
         step.worktree === undefined
           ? undefined
           : resolveWorktree(commandWorktreeSchema.parse(step.worktree));
+      const { retry, timeoutMs } = step;
       return effect<T, TMode>({
         id,
         kind: 'step',
         dependencies: step.input,
         schema: step.schema,
-        execution: resolvePolicy(
-          id,
-          'step',
-          step.retry === undefined ? {} : { retry: step.retry },
-          {},
-          policy,
-          matchedPolicy,
-        ),
+        execution: resolvePolicy(id, 'step', { retry, timeoutMs }, {}, policy, matchedPolicy),
         action:
           options.rehearsal === undefined
             ? step.run
@@ -5095,9 +5114,9 @@ export async function runWorkflow<
       closed = true;
       const cancelled =
         errorKind(caught) === 'cancelled' || errorKind(origins.find(caught).error) === 'cancelled';
-      // After a drain, a body can also have replaced a refusal by an error of its own.
+      // The body can also have replaced a refusal by an error of its own.
       let interruption =
-        cancelled || failedByDrain(caught, scopes.root, origins) ? callerStop() : undefined;
+        cancelled || stoppedByCaller(caught, scopes.root) ? callerStop() : undefined;
       record.rootCause = interruption
         ? { stepId: null, error: message(interruption.reason), errorKind: null, effect: null }
         : origins.root(caught, rootCauseKind);

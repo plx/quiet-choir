@@ -221,6 +221,37 @@ these commands; set `timeoutMs` and `maxOutputBytes` in the call. Nothing about 
 identity: a step is still identified by its callback source, or only by its `version` with
 [`identity: 'version'`](packages.md#steps-in-lib), and a wait by its observer.
 
+### The time limit of a callback
+
+`timeoutMs` in the step limits the callback of one attempt, with all its commands. Without it there
+is no limit; each command still has its own.
+
+```ts
+await ctx.step('suite', {
+  input: { head },
+  schema: z.object({ passed: z.boolean() }),
+  timeoutMs: 45 * 60_000,
+  async run({ exec }) {
+    await exec(['npm', 'ci'], { timeoutMs: 10 * 60_000 });
+    const { code } = await exec(['npm', 'test'], { timeoutMs: 30 * 60_000, okExitCodes: 'any' });
+    return { passed: code === 0 };
+  },
+});
+```
+
+When the limit passes, `context.signal` aborts, which also stops the running commands. The attempt
+fails with kind `timeout` once the callback has ended, also when the callback returned a value. Only
+a configuration error stays what it is, because `onError: 'return'` must not save it. `retry` and
+`onError` then work as for any failure. A callback that ignores its signal is not abandoned: it
+could still work while the next attempt starts, so the runtime waits for it. Nothing can stop
+synchronous work such as `execFileSync` either; its attempt fails once that work has ended.
+
+`workflow tick` lets a callback with a limit finish [after its deadline](waits.md#the-deadline), as
+it does a command, and stops one without. So give a long callback a limit when tick may run it. The
+limit is policy: it is not part of the step's identity, and changing it does not run a finished step
+again. Run policy rules do not set it, because a rule for all steps would then stop callbacks that
+were never meant to have one.
+
 When a poll's check is one command, use the [command form of `ctx.poll`](waits.md#command-polls)
 (`{ command, output, done }`) instead of an observer. Each check runs the command through this same
 path, owned by the wait, and `done(output, previous)` decides the outcome. Unlike an observer's

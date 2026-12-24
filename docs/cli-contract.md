@@ -1254,28 +1254,29 @@ next tick. Usage/infrastructure errors retain the command failure document. Ever
 starting work after --timeout (default 540s), including --watch, with --max-runs limiting executed
 resumes. Without --run, runs are visited in ascending run-ID order (by character code), so
 --max-runs takes the first due runs in that order. When the timeout fires during a resume, nothing
-new starts, but [running agent calls and commands finish](waits.md#the-deadline) within their own
-time limits, so the command can take longer than --timeout. `ctx.step` callbacks are interrupted. A
-run that has a next step is then reported `suspended` with `message: "Tick timeout reached."` and is
-due on the next tick, which reuses its completed steps; a run whose last step finished is
-`completed`, and one whose call failed is `failed`. An info line on stderr says so when the timeout
-passes. A signal or `workflow cancel` still stops running calls and commands at once.
-`--claim-margin` (same duration syntax; default 10% of --timeout, `0ms` disables it, and it must be
-smaller than --timeout) stops new claims once less than the margin remains: a ready run is then left
-untouched and reported as skipped `deadline`, and --watch ends there. Inside the margin tick still
-reads each record (terminal runs are observed, not-due runs not due) but checks no locks, orphans,
-crash-loop count or sources, so a due or stale run is reported `deadline` with its `nextWakeAt` even
-if a full scan would have found it locked or incompatible. After the timeout tick reads no more
-records: each run not yet reported is skipped `deadline` with a `message` and no `nextWakeAt` (an
-earlier --watch pass's entry is kept), and the exit codes above are unchanged. `--harness-config`
-supplies CLI harness configuration (JSON or `@file`) for resumed CLI runs, and omitting it means the
-defaults. It must match the configuration digest the run recorded at its latest live execution:
-otherwise the run is reported as skipped `incompatible` with the `run.incompatible` message and left
-unchanged, before tick imports it, counts a stale recovery or uses a `--max-runs` attempt (with a
-fixture selection the resume itself ends `incompatible`), unless `--allow-harness-config-change`
-accepts the change for every run that tick resumes. `--harness` (repeatable, the same values as on
-`resume`) selects the harness for every run that tick resumes; without it, each run uses its
-recorded [launch policy](#launch-policy). `workflow resume`, `execute --resume` and
-`answer --resume` refuse the same mismatch with `run.incompatible` (exit 3,
-`error.details.previousConfigDigest` and `error.details.requestedConfigDigest`) and accept the same
-flag. See [waits](waits.md) for due detection and notification hooks.
+new starts, but
+[running agent calls, commands and `ctx.step` callbacks with a time limit finish](waits.md#the-deadline),
+so the command can take longer than --timeout. Other callbacks are interrupted. A run that has a
+next step is then reported `suspended` with `message: "Tick timeout reached."` and is due on the
+next tick, which reuses its completed steps; a run whose last step finished is `completed`, and one
+whose call failed is `failed`. An info line on stderr says so when the timeout passes. A signal or
+`workflow cancel` still stops running calls, commands and callbacks at once. `--claim-margin` (same
+duration syntax; default 10% of --timeout, `0ms` disables it, and it must be smaller than --timeout)
+stops new claims once less than the margin remains: a ready run is then left untouched and reported
+as skipped `deadline`, and --watch ends there. Inside the margin tick still reads each record
+(terminal runs are observed, not-due runs not due) but checks no locks, orphans, crash-loop count or
+sources, so a due or stale run is reported `deadline` with its `nextWakeAt` even if a full scan
+would have found it locked or incompatible. After the timeout tick reads no more records: each run
+not yet reported is skipped `deadline` with a `message` and no `nextWakeAt` (an earlier --watch
+pass's entry is kept), and the exit codes above are unchanged. `--harness-config` supplies CLI
+harness configuration (JSON or `@file`) for resumed CLI runs, and omitting it means the defaults. It
+must match the configuration digest the run recorded at its latest live execution: otherwise the run
+is reported as skipped `incompatible` with the `run.incompatible` message and left unchanged, before
+tick imports it, counts a stale recovery or uses a `--max-runs` attempt (with a fixture selection
+the resume itself ends `incompatible`), unless `--allow-harness-config-change` accepts the change
+for every run that tick resumes. `--harness` (repeatable, the same values as on `resume`) selects
+the harness for every run that tick resumes; without it, each run uses its recorded
+[launch policy](#launch-policy). `workflow resume`, `execute --resume` and `answer --resume` refuse
+the same mismatch with `run.incompatible` (exit 3, `error.details.previousConfigDigest` and
+`error.details.requestedConfigDigest`) and accept the same flag. See [waits](waits.md) for due
+detection and notification hooks.

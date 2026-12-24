@@ -1,6 +1,8 @@
 /** A Promise whose public consumption is distinct from the runner's bookkeeping. @internal */
 class OperationPromise<T> extends Promise<T> {
   public observed = false;
+  /** Told a rejection in the async context of each consumer, before that consumer sees it. */
+  public onRejected: ((error: unknown) => void) | undefined;
 
   public static override get [Symbol.species](): PromiseConstructor {
     return Promise;
@@ -11,7 +13,11 @@ class OperationPromise<T> extends Promise<T> {
     onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
   ): Promise<TResult1 | TResult2> {
     this.observed = true;
-    return super.then(onfulfilled, onrejected);
+    return super.then(onfulfilled, (error: unknown) => {
+      this.onRejected?.(error);
+      if (typeof onrejected === 'function') return onrejected(error);
+      throw error;
+    });
   }
 
   public watch(fulfilled: () => void, rejected: (error: unknown) => void): Promise<void> {
@@ -21,6 +27,8 @@ class OperationPromise<T> extends Promise<T> {
 
 /** Tracks owned work without treating internal drain handlers as user error handling. @internal */
 export class OperationTracker {
+  /** `onRejected` learns of a failed operation in the async context of everything that awaits it. */
+  public constructor(private readonly onRejected?: (error: unknown) => void) {}
   private readonly pending = new Map<
     Promise<void>,
     { readonly owners: readonly object[]; readonly blocks: () => boolean }
@@ -42,6 +50,7 @@ export class OperationTracker {
     const promise = new OperationPromise<T>((resolve) => {
       resolve(work());
     });
+    promise.onRejected = this.onRejected;
     const done = promise.watch(
       () => {
         this.pending.delete(done);

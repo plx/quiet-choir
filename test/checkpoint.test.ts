@@ -8,14 +8,16 @@ import {
   CheckpointError,
   defineWorkflow,
   readRun,
+  RunInterruptedError,
   RunRefusedError,
   runWorkflow,
   writeAnswer,
   z,
 } from '../src/index.js';
-import type { WorkflowDefinition } from '../src/index.js';
+import type { WorkflowContext, WorkflowDefinition } from '../src/index.js';
 import { parseRunRecord } from '../src/workflow/runtime/record.js';
 import * as store from '../src/workflow/runtime/store.js';
+import { it as tracked } from './setup/state-dir.js';
 
 vi.mock('../src/workflow/runtime/store.js', async (importOriginal) => {
   const actual = await importOriginal<typeof store>();
@@ -162,6 +164,58 @@ it('recovers the ordered queue for a later save, aborts new work, and retains a 
   expect(action).toHaveBeenCalledTimes(1);
   expect(next).toHaveBeenCalledTimes(1);
 });
+
+tracked.for(['the body', 'a child'] as const)(
+  'fails a run whose checkpoint write failed, also when a signal had left work of %s out',
+  async (where, { stateDir, runs }) => {
+    let failures = 0;
+    vi.mocked(store.writeRun).mockImplementation((directory, record) => {
+      if (
+        Object.values(record.steps).some(({ status }) => status === 'completed') &&
+        failures++ < 3
+      )
+        return Promise.reject(ioError('EIO'));
+      return actualStore.writeRun(directory, record);
+    });
+    const signal = new AbortController();
+    const part = async (ctx: WorkflowContext): Promise<string> => {
+      const effect = ctx.step('effect', {
+        input: null,
+        schema: z.string(),
+        run: () => {
+          signal.abort(new RunInterruptedError());
+          return 'done';
+        },
+      });
+      await ctx
+        .step('refused', { input: null, schema: z.string(), run: () => 'no' })
+        .catch(() => undefined);
+      return effect;
+    };
+    const child = workflow(part);
+    const root = defineWorkflow({
+      name: 'root',
+      version: '1',
+      input: z.null(),
+      output: z.string(),
+      children: [child],
+      run: async (ctx) =>
+        where === 'the body'
+          ? part(ctx)
+          : JSON.stringify(await ctx.workflow('child', child, null, { onError: 'return' })),
+    });
+    await expect(
+      runs.run(root, { stateDir, runId: 'run', input: null, signal: signal.signal }),
+    ).rejects.toMatchObject({ cause: { name: 'CheckpointError' } });
+    const saved = await readRun({ stateDir, runId: 'run' });
+    expect(saved.status).toBe('failed');
+    expect(Object.values(saved.steps).map(({ status }) => status)).toEqual([
+      'completed',
+      'cancelled',
+    ]);
+    expect(saved.interruptedBy).toBeUndefined();
+  },
+);
 
 it('keeps the domain error first when failure saves and lock release all fail', async () => {
   const original = new Error('ORIGINAL: deploy rejected (HTTP 409)');

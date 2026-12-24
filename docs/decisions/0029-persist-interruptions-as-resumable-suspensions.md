@@ -1,8 +1,11 @@
 # 0029: Persist external interruptions as resumable suspensions
 
 - Status: accepted
-- Issue: #199; amended by #288 (`workflow cancel`, ADR 0039) and by #23 on 2026-12-24 (tick's
-  deadline lets running agent calls and commands finish)
+- Issue: #199; amended by #288 (`workflow cancel`, ADR 0039), by #23 on 2026-12-24 (tick's deadline
+  lets running agent calls and commands finish), by #954 on 2026-12-24 (a refused step also counts
+  for an item that only waits for it), by #956 on 2026-12-24 (a body that replaces a signal's
+  interruption by its own error) and by #955 on 2026-12-24 (a callback with a time limit finishes
+  too)
 
 ## Context
 
@@ -36,9 +39,10 @@ signal's reason is the marker does it save, after the drain:
 The runner still rejects with `WorkflowRunError`, and the executor maps a saved `suspended` run with
 `interruptedBy` to `workflow.interrupted` (exit 130), so `execute`, `resume` and embedders see the
 same rejection and exit as before. A workflow-scoped `CancelledError`, an unmarked abort and an
-explicit failure still save `cancelled` or `failed`, even when a marked signal also fired. The
-forced second signal is unchanged; the `running` record it can leave is covered by tick's stale
-recovery.
+explicit failure still save `cancelled` or `failed`, even when a marked signal also fired. (Narrowed
+for an explicit failure by the
+[#956 amendment](#amendment-a-signal-follows-the-same-rule-for-the-bodys-own-error-956).) The forced
+second signal is unchanged; the `running` record it can leave is covered by tick's stale recovery.
 
 The interrupted suspension keeps `staleRecovery`. A clean suspension or completion removes it
 because they show the run can progress; an interruption shows nothing. The counter only grows on a
@@ -93,7 +97,9 @@ commands whose process has started finish within their own time limits and are s
 - An agent call and a `ctx.exec` follow the drain until right before their process starts. So a call
   that waits for an agent slot, or whose worktree is still being prepared, is refused, and a failed
   attempt is not retried.
-- A `ctx.step` callback has no time limit, so it is interrupted as before. The same holds for
+- A `ctx.step` callback has no time limit, so it is interrupted as before. (Superseded for a
+  callback with a `timeoutMs` by the
+  [#955 amendment](#amendment-a-callback-with-a-time-limit-finishes-too-955).) The same holds for
   `ctx.decide`, file effects and merges, which are short and are repeated without a session.
 - Questions and waits are parked and not rejected: no check starts any more, and a check in flight
   is dropped. If waits are all that is left, the run suspends until the earliest is due, also when
@@ -112,7 +118,8 @@ commands whose process has started finish within their own time limits and are s
   run, an item and a frame. If the error was the body's own after all, the next tick meets it again,
   and then the run fails. A step that failed by itself still fails the run. After a signal, the run
   keeps the narrower test above: a body that throws its own error instead of a refusal ends
-  `failed`.
+  `failed`. (Superseded by the
+  [#956 amendment](#amendment-a-signal-follows-the-same-rule-for-the-bodys-own-error-956).)
 - An item or a child with `onError: 'return'` whose session ended after the deadline is settled as
   usual, whether it succeeded or failed. A refused item of a `cancelSiblings` map does not stop its
   siblings' sessions. An operation that comes after the body has ended, because another branch was
@@ -128,17 +135,90 @@ up and stop the command, which interrupts the session after all. It should use
 `workflow start --resume`.
 
 Two repetitions remain. A worktree `setup` or a `ctx.step` callback that takes longer than the whole
-`--timeout` is still started again by every tick; that costs time, not a session. And when a body
-branch was refused its next step while a session in another branch still ran, a failure of that
-session is saved on its step, but the run is suspended and the next tick starts the step again,
-because the body had already ended. A limit on the sessions of one step, a separate part of #23,
-bounds that.
+`--timeout` is still started again by every tick; that costs time, not a session. (Since the #955
+amendment, only a callback without a time limit.) And when a body branch was refused its next step
+while a session in another branch still ran, a failure of that session is saved on its step, but the
+run is suspended and the next tick starts the step again, because the body had already ended. A
+limit on the sessions of one step, a separate part of #23, bounds that.
 
 One gap remains. The runtime attributes a refused step to the item that started it. An item of an
 `onError: 'return'` map that waits for a step of another item, catches the refusal and returns a
-value is saved with that value.
+value is saved with that value. (Narrowed by the
+[#954 amendment](#amendment-a-refused-step-counts-for-whoever-waits-for-it-954).)
 
 **Alternatives.** Counting the deadline's kills in the crash counter would stop the loop only after
 several full sessions. Letting tick start each due run in the background, as `start --resume` does,
 would remove the problem, but tick could then not report how a run ended, and several runs would
 spend at once, each with its own agent limit.
+
+## Amendment: a refused step counts for whoever waits for it (#954)
+
+Accepted 2026-12-24.
+
+A step can be shared: two items of a map wait for the same promise, or an item waits for a step that
+the body started. The deadline marked only the scope that had started the step. So an item that
+waited for it, caught the refusal and returned a fallback was saved with the fallback.
+
+The promise of every `ctx` operation now tells the runtime when it hands a rejection to a consumer,
+and the scope of that consumer gets the mark too. This also covers work that is refused because the
+run has failed
+([ADR 0008](0008-scoped-fan-out.md#amendment-an-item-refused-more-work-after-the-run-has-failed-954-2026-12-24)).
+
+The runtime does not see a promise that the workflow makes itself. When the items share the result
+of an async helper that calls the step, only the item that called the helper is marked. Run such
+shared work before the map.
+
+## Amendment: a signal follows the same rule for the body's own error (#956)
+
+Accepted 2026-12-24.
+
+**Problem.** After a signal, a run was saved as interrupted only when the error that ended it was a
+cancellation, or led to one through its `cause`. A body that caught the refusal of its next step and
+threw an error of its own ended `failed`, so tick never resumed the run, although Ctrl-C or SIGTERM
+was the reason. After `workflow cancel` it was `failed` and not `cancelled`.
+
+**Decision.** `RunOptions.signal` gets the rule of the deadline (`failedByStop`): when work was left
+out, a failure that names no step counts as the stop's. The abort reason then decides as before:
+`suspended` and due now for a `RunInterruptedError`, `cancelled` for any other reason.
+
+- A step that failed by itself before the signal still fails the run, and so does a body that throws
+  when nothing was left out. A step that fails after the signal counts as stopped, as before.
+- A body that read `ctx.signal` counts as one whose work was left out, as at the deadline. So a body
+  that turns the abort of `ctx.signal` into an error of its own no longer ends `failed`.
+- A failed checkpoint write also stops the run, and is still saved as a failure.
+- The frame of a child with `onError: 'return'` follows the rule as well. It is saved `cancelled`,
+  as at the deadline, and not `failed` with an error that did not count. A map that cancels its
+  items does not stop the run, so nothing changes there.
+
+**Consequences.** If the error was the body's own after all, the next execution meets it again and
+then the run fails, at the cost of one more start. After `workflow cancel` nothing starts the run
+again, and the error is not saved: the run reports the cancel.
+
+## Amendment: a callback with a time limit finishes too (#955)
+
+Accepted 2026-12-24.
+
+**Problem.** The check suites of the packages here are commands inside a `ctx.step` callback. When a
+suite took longer than tick's `--timeout`, every tick stopped it and the next one started it again,
+so the run never got past that step under a plain cron line.
+
+**Decision.** `ctx.step` takes an optional `timeoutMs`. A callback with a limit is bounded, so it
+finishes after the deadline as a command does, with the commands that it runs and those that it
+still starts. One without a limit is stopped as before.
+
+- When the limit passes, the signal of the callback aborts and the attempt fails with kind
+  `timeout`, whatever the callback then returns. A value that comes after the abort may be only a
+  part of the work, and the runtime cannot tell. A command that is killed gives no result either.
+- The runtime waits for a callback that ignores its signal, as it does after a cancellation. An
+  abandoned callback could still write while its retry, or another owner of the run, works. So the
+  limit bounds only a callback that heeds its signal. Synchronous work cannot be stopped at all; its
+  attempt fails with `timeout` once the work has ended.
+- The limit is policy, like `retry`, and no part of the step's identity. Only the call sets it. A
+  policy rule for every kind of step has always left local steps alone, and would otherwise put a
+  limit on callbacks that never had one.
+- Commands and reported usage of a running callback are accepted until the callback ends. Before,
+  they were refused as soon as the body had ended, also when another branch had failed.
+- `ctx.decide`, file effects and merges are stopped as before, and so is a worktree `setup`.
+
+**Alternative.** The packages could run each suite as a `ctx.exec` between small steps. That helps
+only them, and the install, the suite and the Git checks around them belong to one result.

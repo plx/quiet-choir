@@ -9,7 +9,7 @@ import { schemaJson } from './schema.js';
 import type { JsonValue, WorkflowContext, WorkflowDefinition } from './model.js';
 import type { CapabilityManifest, ProfileOverride } from './profiles-model.js';
 import type { RunRecord, StepRecord } from './record.js';
-import type { ExecutionScopes, ScopeSignals } from './scopes.js';
+import type { ExecutionScopes, ScopeSignals, ScopeState } from './scopes.js';
 import type { NameScopes } from './names.js';
 import type { OperationTracker } from './tracking.js';
 import { CancelledError, errorMessage, type FailureOrigins, type MapStepError } from './fan-out.js';
@@ -17,7 +17,6 @@ import { ReplaySkippedError, RunRefusedError } from './run-errors.js';
 import { duplicateStepId } from './identity.js';
 import {
   cancelledOrigin,
-  failedByDrain,
   ownedRecords,
   settledCopy,
   settledFailure,
@@ -56,6 +55,8 @@ interface Dependencies {
   readonly visitedMaps: Set<string>;
   /** Whether an error is this run's own checkpoint failure, not a domain error reusing the class. */
   readonly isCheckpointFailure: (error: unknown) => boolean;
+  /** `failedByStop` of `settled-outcome.ts`; never holds once a checkpoint write has failed. */
+  readonly failedByStop: (error: unknown, scope: ScopeState) => boolean;
   /**
    * Record a skip refusal where it is thrown, for the accepted-replay preflight (#502) or a CLI
    * preview of an accepted resume (#604); a no-op in any other run.
@@ -410,6 +411,7 @@ export class RunChildren {
                   if (failure) throw failure.cause;
                   // The body may have caught the refusal of an operation and returned without it.
                   if (owner.unfinished) owner.signal.throwIfAborted();
+                  if (owner.refusal) throw owner.refusal;
                   try {
                     return jsonValue(
                       definition.output.parse(returned),
@@ -443,9 +445,7 @@ export class RunChildren {
           return outcome ? structuredClone(outcome) : output;
         } catch (thrown) {
           const cause: unknown =
-            mode === 'return' && failedByDrain(thrown, owner, d.origins)
-              ? owner.signal.reason
-              : thrown;
+            mode === 'return' && d.failedByStop(thrown, owner) ? owner.signal.reason : thrown;
           // Match the root: a callback's own AbortError fails the frame; only scope cancellation cancels it.
           frame.status = cause instanceof CancelledError ? 'cancelled' : 'failed';
           frame.finishedAt = new Date().toISOString();
@@ -459,6 +459,7 @@ export class RunChildren {
               parentAborted: outer.running.aborted,
               ownCancellation: false,
               checkpointFailure: d.isCheckpointFailure(cause),
+              refused: owner.refusal !== undefined,
               origins: d.origins,
             }) &&
             !cancelledOrigin(origin)

@@ -383,7 +383,7 @@ Plain-data `workflow tick` checks readiness/source bytes, acquires the ordinary 
 imports, and injects that owned store into the loader/runtime. Operator hooks run outside durable
 effects and drain after ownership release. A marked external interruption (a CLI signal) saves a
 resumable suspension that is due at once. Tick's deadline does so too, but it first lets running
-agent calls and commands finish. See [waits](waits.md),
+agent calls, commands and callbacks with a time limit finish. See [waits](waits.md),
 [ADR 0020](decisions/0020-durable-waits-and-tick.md) and
 [ADR 0029](decisions/0029-persist-interruptions-as-resumable-suspensions.md).
 

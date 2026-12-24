@@ -7,9 +7,9 @@ import { namesErrorKind } from './step-error.js';
  * (`RunOptions.drainSignal`) aborts only `signal`. @internal
  */
 export interface ScopeSignals {
-  /** Aborted when nothing new may start, which also stops local callbacks. */
+  /** Aborted when nothing new may start, which also stops local callbacks without a time limit. */
   readonly signal: AbortSignal;
-  /** Aborted when running agent calls and commands must stop as well. */
+  /** Aborted when all running work must stop. */
   readonly running: AbortSignal;
 }
 
@@ -40,6 +40,11 @@ export interface MapperScope extends ScopeSignals {
   readonly children: Set<string>;
   /** Whether an operation of this scope was refused or stopped when the run was. */
   unfinished: boolean;
+  /**
+   * The refusal of an operation that this scope asked for after the workflow body had ended, if
+   * any. What the scope returned must then not be saved, also when nothing stopped the run.
+   */
+  refusal: Error | undefined;
 }
 
 /** Capture cancellation and mapper ownership at operation launch. @internal */
@@ -86,15 +91,20 @@ export class ExecutionScopes {
       maps: new Set(),
       children: new Set(),
       unfinished: false,
+      refusal: undefined,
     };
   }
   /**
    * Record that an operation of the current scope, and so of every scope around it, was refused or
-   * stopped. The body may have caught that, so its return value alone does not show it.
+   * stopped. The body may have caught that, so its return value alone does not show it. `refusal` is
+   * given when the operation came after the body had ended, and not because the run was stopped.
    */
-  public markUnfinished(): void {
+  public markUnfinished(refusal?: Error): void {
     this.root.unfinished = true;
-    for (const owner of this.owners) owner.unfinished = true;
+    for (const owner of this.owners) {
+      owner.unfinished = true;
+      owner.refusal ??= refusal;
+    }
   }
   /** Throw the abort reason of the run when the run {@link isStopped}. */
   public throwIfStopped(): void {
@@ -129,12 +139,12 @@ export class ExecutionScopes {
   }
 }
 
-/** The signal of one attempt, which an agent call or a command keeps out of a drain. @internal */
+/** The signal of one attempt, which work with a time limit keeps out of a drain. @internal */
 export interface AttemptSignal {
   readonly signal: AbortSignal;
   /**
-   * From here on only `running` stops the attempt. Call it right before the agent or the command
-   * starts; it throws when the attempt was already stopped.
+   * From here on only `running` stops the attempt. Call it right before the agent, the command or a
+   * callback with a time limit starts; it throws when the attempt was already stopped.
    */
   readonly keepRunning: () => void;
   /** Stop following the scope once the attempt has settled. */

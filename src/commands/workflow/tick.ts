@@ -42,7 +42,7 @@ export default class WorkflowTick extends WorkflowCommand {
     watch: Flags.boolean({ description: 'Wait for deadlines or inbox deliveries until timeout' }),
     timeout: Flags.string({
       description:
-        'When to stop starting work, e.g. 540s, 9m, or 250ms; agent calls and commands that run then finish within their own time limits, so tick can take longer',
+        'When to stop starting work, e.g. 540s, 9m, or 250ms; agent calls, commands and step callbacks with a time limit that run then finish, so tick can take longer',
       default: '540s',
     }),
     'claim-margin': Flags.string({

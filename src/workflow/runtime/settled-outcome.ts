@@ -1,6 +1,7 @@
 /**
  * The settle rules a settled map item and an `onError: 'return'` child frame share, so the two
- * cannot drift (ADR 0007, ADR 0008). The run shares {@link failedByDrain} with them (ADR 0029).
+ * cannot drift (ADR 0007, ADR 0008). {@link failedByStop} is their rule and the run's for a failure
+ * that a stop may have caused (ADR 0029).
  */
 import {
   CancelledError,
@@ -25,6 +26,8 @@ export interface SettleFacts {
   readonly ownCancellation: boolean;
   /** Whether the error is this run's own checkpoint failure. */
   readonly checkpointFailure: boolean;
+  /** Whether work of the settled scope was refused because the workflow body had ended. */
+  readonly refused: boolean;
   /** Fatal authoring, configuration and budget errors never settle. */
   readonly origins: FailureOrigins;
 }
@@ -32,14 +35,16 @@ export interface SettleFacts {
 /**
  * Whether a failure may become a settled outcome: the owning scope is not cancelled, the failure is
  * not a cancellation (unless it is the settled scope's own), and it is neither this run's checkpoint
- * failure nor a fatal error. @internal
+ * failure nor a fatal error. After a refusal, a failure that names no step does not settle either: the
+ * mapper or the body can have caught the refusal and thrown an error of its own. @internal
  */
 export function settlesFailure(error: unknown, facts: SettleFacts): boolean {
   return (
     !facts.parentAborted &&
     (errorKind(error) !== 'cancelled' || facts.ownCancellation) &&
     !facts.checkpointFailure &&
-    !facts.origins.isFatal(error)
+    !facts.origins.isFatal(error) &&
+    !(facts.refused && facts.origins.find(error).stepId === null)
   );
 }
 
@@ -59,18 +64,42 @@ export function cancelledOrigin(origin: {
 }
 
 /**
- * Whether a drain (`RunOptions.drainSignal`), and not the run, item or frame itself, may have caused
- * this failure: the drain left work of `scope` out, and the failure is a cancellation or names no
- * step. The body can have caught a refusal and thrown an error of its own. Such a failure is never
- * saved as the outcome; the next execution runs the item or the frame again, or goes on with the
- * run. @internal
+ * Whether a stop of the run (`RunOptions.signal` or `drainSignal`), and not the run, item or frame
+ * itself, may have caused this failure: the stop left work of `scope` out, and the failure is a
+ * cancellation or names no step. The body can have caught a refusal and thrown an error of its own.
+ * Such a failure is never saved as the outcome; the next execution runs the item or the frame again,
+ * or goes on with the run. A map that cancels its items does not stop the run. @internal
  */
-export function failedByDrain(error: unknown, scope: ScopeState, origins: FailureOrigins): boolean {
-  if (scope.running.aborted || !scope.signal.aborted) return false;
+export function failedByStop(error: unknown, scope: ScopeState, origins: FailureOrigins): boolean {
+  const reason: unknown = scope.signal.reason;
+  if (!(reason instanceof CancelledError && reason.scope === 'run')) return false;
   const origin = origins.find(error);
   // An item can wait for an operation that another item started: then only the other is unfinished.
   if (rememberedError(origin) instanceof CancelledError) return true;
   return scope.unfinished && (origin.stepId === null || cancelledOrigin(origin));
+}
+
+/**
+ * {@link failedByStop} for a drain alone, which is all that a map item needs: after a cancellation no
+ * item settles, and the item keeps no error. @internal
+ */
+export function failedByDrain(error: unknown, scope: ScopeState, origins: FailureOrigins): boolean {
+  return !scope.running.aborted && failedByStop(error, scope, origins);
+}
+
+/**
+ * Whether `scope` failed only because it asked for work after the workflow body had ended: the
+ * failure is that refusal, or names no step. No effect failed, so a `cancelSiblings` map lets its
+ * other items finish what they run, as at a drain. @internal
+ */
+export function failedByRefusal(
+  error: unknown,
+  { refusal }: Pick<MapperScope, 'refusal'>,
+  origins: FailureOrigins,
+): boolean {
+  if (refusal === undefined) return false;
+  const origin = origins.find(error);
+  return origin.stepId === null || rememberedError(origin) === refusal;
 }
 
 /** The origin a settled failure is saved with. @internal */

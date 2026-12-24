@@ -192,6 +192,13 @@ export function resolvePolicy(
     sources['transcripts'] = 'runtime';
     sources['maxTranscriptBytes'] = 'runtime';
   }
+  // Only the call limits a local step. A rule without a kind has always left them alone.
+  if (kind === 'step' && callSite.timeoutMs !== undefined) {
+    if (!duration.safeParse(callSite.timeoutMs).success)
+      throw new Error('A step timeoutMs must be a positive integer of at most 2147483647.');
+    Object.assign(policy, { timeoutMs: callSite.timeoutMs });
+    sources['timeoutMs'] = 'call-site';
+  }
   let requestedModel: string | null = null;
   let effort: CodexOptions['effort'] | null = null;
   const applicable = new Set<string>(['retry']);

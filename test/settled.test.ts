@@ -1095,3 +1095,265 @@ it('replaces a timer race with a durable timeout outcome even when the agent wou
   );
   expect(calls).toHaveBeenCalledTimes(1);
 });
+
+tracked(
+  'saves no outcome of an item or a child whose next work came after the run had failed',
+  async ({ stateDir, runs }) => {
+    let broken = true;
+    let release = (): void => undefined;
+    // Resolved once the body has rejected and the runtime has closed it.
+    const closed = new Promise<void>((resolve) => {
+      release = () => setImmediate(resolve);
+    });
+    const next = vi.fn(() => 'real');
+    const step = (ctx: WorkflowContext, id: string, run: () => string | Promise<string>) =>
+      ctx.step(id, { input: null, schema: z.string(), run });
+    const slow = (ctx: WorkflowContext, id: string) =>
+      step(ctx, `${id}-slow`, () => closed.then(() => 'slow'));
+    /** Ask for more work after the slow step, and hide a refusal of it in the given way. */
+    const part = async (ctx: WorkflowContext, hide: string): Promise<string> => {
+      await slow(ctx, hide);
+      const more = () => step(ctx, `${hide}-next`, next);
+      switch (hide) {
+        case 'value':
+          return more().catch(() => 'fallback');
+        case 'error':
+          return more().catch(() => {
+            throw new Error('it went wrong');
+          });
+        default:
+          return (await ctx.map('more', ['a'], { concurrency: 1 }, more)).join();
+      }
+    };
+    const child = defineWorkflow({
+      name: 'part',
+      version: '1',
+      input: z.string(),
+      output: z.string(),
+      run: part,
+    });
+    const definition = defineWorkflow({
+      name: 'closed',
+      version: '1',
+      input: z.null(),
+      output: z.json(),
+      children: [child],
+      run: async (ctx) => {
+        try {
+          return (await Promise.all([
+            step(ctx, 'other', () => {
+              if (broken) throw new Error('other failed');
+              return 'other';
+            }),
+            ctx.map(
+              'items',
+              ['value', 'error', 'map'],
+              { onError: 'return', concurrency: 3 },
+              (hide) => part(ctx, hide),
+            ),
+            ctx.workflow('child-value', child, 'value', { onError: 'return' }),
+            ctx.workflow('child-error', child, 'error', { onError: 'return' }),
+            ctx.workflow('child', child, 'value'),
+          ])) as never;
+        } finally {
+          release();
+        }
+      },
+    });
+    const run = { stateDir, runId: 'closed', input: null };
+    await expect(runs.run(definition, run)).rejects.toThrow('other failed');
+    expect(next).not.toHaveBeenCalled();
+    const saved = await readRun(run);
+    expect(saved).toMatchObject({ status: 'failed', rootCause: { stepId: 'other' } });
+    expect(saved.steps['items/0/value-slow']?.status).toBe('completed');
+    expect(saved.maps?.['items']?.items.map(({ status, outcome }) => [status, outcome])).toEqual(
+      Array.from({ length: 3 }, () => ['running', null]),
+    );
+    expect(
+      Object.values(saved.children ?? {}).map(({ status, settled }) => [status, settled]),
+    ).toEqual(Array.from({ length: 3 }, () => ['failed', undefined]));
+
+    broken = false;
+    const real = { ok: true, value: 'real' };
+    expect(await runs.run(definition, { ...run, resume: true })).toMatchObject({
+      status: 'completed',
+      output: ['other', [real, real, real], real, real, 'real'],
+    });
+  },
+);
+
+tracked.for([
+  ['another item', false],
+  ['the body', true],
+] as const)(
+  'saves no outcome of an item that waits for a step of %s which came after the run had failed',
+  async ([, outside], { stateDir, runs }) => {
+    let broken = true;
+    let release = (): void => undefined;
+    // Resolved once the body has rejected and the runtime has closed it.
+    const closed = new Promise<void>((resolve) => {
+      release = () => setImmediate(resolve);
+    });
+    const definition = defineWorkflow({
+      name: 'shared',
+      version: '1',
+      input: z.null(),
+      output: z.json(),
+      run: async (ctx) => {
+        const step = (id: string, run: () => string | Promise<string>) =>
+          ctx.step(id, { input: null, schema: z.string(), run });
+        let shared: Promise<string> | undefined;
+        const start = () => (shared ??= step('shared', () => 'shared'));
+        const started = outside
+          ? closed.then(() => {
+              start().catch(() => undefined);
+            })
+          : undefined;
+        try {
+          return await Promise.all([
+            step('other', () => {
+              if (broken) throw new Error('other failed');
+              return 'other';
+            }),
+            ctx.map('items', ['a', 'b'], { onError: 'return', concurrency: 2 }, async (id) => {
+              await step(`${id}-slow`, () => closed.then(() => 'slow'));
+              await started;
+              return start().catch(() => 'fallback');
+            }),
+          ]);
+        } finally {
+          release();
+        }
+      },
+    });
+    const run = { stateDir, runId: 'shared', input: null };
+    await expect(runs.run(definition, run)).rejects.toThrow('other failed');
+    const saved = await readRun(run);
+    expect(saved.maps?.['items']?.items).toMatchObject([
+      { status: 'running', outcome: null },
+      { status: 'running', outcome: null },
+    ]);
+    broken = false;
+    const done = { ok: true, value: 'shared' };
+    expect(await runs.run(definition, { ...run, resume: true })).toMatchObject({
+      status: 'completed',
+      output: ['other', [done, done]],
+    });
+  },
+);
+
+tracked.for([
+  ['the refusal', 'throw', false],
+  ['the refusal', 'return', false],
+  ['an error of its own after the refusal', 'throw', true],
+] as const)(
+  'lets the running step of a sibling finish when an item ends with %s (onError %s, cancelSiblings)',
+  async ([, onError, hidden], { stateDir, runs }) => {
+    let broken = true;
+    let close = (): void => undefined;
+    // Resolved once the body has rejected and the runtime has closed it.
+    const closed = new Promise<void>((resolve) => {
+      close = () => setImmediate(resolve);
+    });
+    let refuse = (): void => undefined;
+    // Resolved well after the item that was refused has rejected.
+    const refused = new Promise<void>((resolve) => {
+      refuse = () => setTimeout(resolve, 50);
+    });
+    const definition = workflow(async (ctx) => {
+      try {
+        await Promise.all([
+          ctx.step('other', {
+            input: null,
+            schema: z.string(),
+            run: () => {
+              if (broken) throw new Error('other failed');
+              return 'other';
+            },
+          }),
+          ctx.map(
+            'items',
+            ['short', 'long'],
+            { concurrency: 2, cancelSiblings: true, onError },
+            async (id) => {
+              await ctx.step(id, {
+                input: null,
+                schema: z.string(),
+                run: async ({ signal }) => {
+                  if (broken) await (id === 'short' ? closed : refused);
+                  signal.throwIfAborted();
+                  return id;
+                },
+              });
+              const next = ctx.step(`${id}-next`, {
+                input: null,
+                schema: z.null(),
+                run: () => null,
+              });
+              next.catch(refuse);
+              return hidden
+                ? next.catch(() => {
+                    throw new Error('it went wrong');
+                  })
+                : next;
+            },
+          ),
+        ]);
+        return 'done';
+      } finally {
+        close();
+      }
+    });
+    const run = { stateDir, runId: 'siblings', input: null };
+    await expect(runs.run(definition, run)).rejects.toThrow('other failed');
+    const { steps } = await readRun(run);
+    expect(
+      Object.fromEntries(Object.entries(steps).map(([id, { status }]) => [id, status])),
+    ).toEqual({ other: 'failed', 'items/0/short': 'completed', 'items/1/long': 'completed' });
+    broken = false;
+    expect(await runs.run(definition, { ...run, resume: true })).toMatchObject({
+      status: 'completed',
+      output: 'done',
+    });
+  },
+);
+
+tracked(
+  'saves the failure of an item whose own step failed after the run had failed',
+  async ({ stateDir, runs }) => {
+    let release = (): void => undefined;
+    const closed = new Promise<void>((resolve) => {
+      release = () => setImmediate(resolve);
+    });
+    const definition = workflow(async (ctx) => {
+      const step = (id: string, run: () => string | Promise<string>) =>
+        ctx.step(id, { input: null, schema: z.string(), run });
+      try {
+        await Promise.all([
+          step('other', () => {
+            throw new Error('other failed');
+          }),
+          ctx.map('items', ['a'], { onError: 'return', concurrency: 1 }, () =>
+            Promise.all([
+              step('own', () =>
+                closed.then(() => {
+                  throw new Error('own failed');
+                }),
+              ),
+              step('slow', () => closed.then(() => 'slow')).then(() =>
+                step('next', () => 'next').catch(() => 'fallback'),
+              ),
+            ]),
+          ),
+        ]);
+        return 'done';
+      } finally {
+        release();
+      }
+    });
+    await expect(runs.run(definition, { ...options(), stateDir })).rejects.toThrow('other failed');
+    expect((await readRun({ stateDir, runId: 'outcomes' })).maps?.['items']?.items).toMatchObject([
+      { status: 'completed', outcome: { ok: false, error: { stepId: 'items/0/own' } } },
+    ]);
+  },
+);

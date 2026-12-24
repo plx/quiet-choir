@@ -12,6 +12,8 @@ import { dirtyTreeLog, failedStep, foreignWorktree, stripAnsi, tail } from './po
 
 const STAMP = '.merge-down-lock-hash';
 const MINUTE = 60_000;
+const INSTALL_LIMIT = 20 * MINUTE;
+const SUITE_LIMIT = 45 * MINUTE;
 
 async function readText(path: string): Promise<string | null> {
   try {
@@ -49,7 +51,7 @@ export async function provisionDependencies(
   if ((await readText(stamp))?.trim() === hash) return { hash, installed: false, failure: null };
   const installed = await run(context, ['npm', 'ci', '--no-audit', '--no-fund'], {
     cwd: workdir,
-    timeoutMs: 20 * MINUTE,
+    timeoutMs: INSTALL_LIMIT,
   });
   if (installed.code !== 0)
     return { hash, installed: false, failure: stripAnsi(installed.stdout + installed.stderr) };
@@ -102,6 +104,9 @@ export async function checkSuite(
     input: { ...input },
     schema: Check,
     onError: 'return',
+    // The install, the suite and the Git commands around them. With a limit, `workflow tick` lets the
+    // step finish after its deadline.
+    timeoutMs: INSTALL_LIMIT + SUITE_LIMIT + 5 * MINUTE,
     async run(context) {
       const W = input.workdir;
       const log = join(input.dir, `${input.label}.log`);
@@ -191,7 +196,7 @@ export async function checkSuite(
             FORCE_COLOR: '0',
             ...(maxWorkers === null ? {} : { VITEST_MAX_WORKERS: maxWorkers }),
           },
-          timeoutMs: 45 * MINUTE,
+          timeoutMs: SUITE_LIMIT,
         },
       );
       const text = stripAnsi((await readText(log)) ?? '');

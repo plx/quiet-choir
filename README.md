@@ -153,7 +153,7 @@ lists before any effect. See [prompt templates](docs/prompts.md).
 | `ctx.claude.object(id, { schema, ...options })`                                          | Durable, validated Claude structured result                                   |
 | `ctx.codex.text` / `ctx.codex.object`                                                    | Equivalent Codex APIs with Codex-specific options                             |
 | `ctx.codex.review(id, { target, focus?, ...options })` / `ctx.claude.review`             | The harness's own [code review](docs/code-review.md) with typed findings      |
-| `ctx.step(id, { input, schema, run, retry? })`                                           | Checkpoint a local effect; explicit dependencies detect replay drift          |
+| `ctx.step(id, { input, schema, run, retry?, timeoutMs? })`                               | Checkpoint a local effect; explicit dependencies detect replay drift          |
 | `ctx.map(id, items, { concurrency, key?, onError?, throwOn?, cancelSiblings? }, mapper)` | Bounded fan-out; each item prefixes explicit leaf IDs with its map ID and key |
 | `ctx.ask(id, { prompt, schema, ... })`                                                   | Durable external answer; suspends after active work drains                    |
 | `ctx.approve(id, options)`                                                               | Durable `{ approved, comment? }` decision for a specific subject              |
@@ -165,9 +165,10 @@ lists before any effect. See [prompt templates](docs/prompts.md).
 
 Long waits suspend at quiescence without cancelling siblings; waits due within 1000 ms stay live.
 Use `workflow tick --run RUN --watch --timeout 540s --json` or periodic cron to resume due work.
-After `--timeout` tick starts nothing new and lets running agent calls and commands finish.
-`--wait-mode block` keeps execute/resume in-process. Use one `ctx.wait` for competing sources; never
-`Promise.race` durable operations. See [durable waits and notifications](docs/waits.md).
+After `--timeout` tick starts nothing new and lets running agent calls, commands and callbacks with
+a time limit finish. `--wait-mode block` keeps execute/resume in-process. Use one `ctx.wait` for
+competing sources; never `Promise.race` durable operations. See
+[durable waits and notifications](docs/waits.md).
 
 `value()` writes the same durable records and identities as `object()`/`text()`, returning only the
 output. With `onError: 'return'`, it returns `Settled<T>` or `Settled<string>`. Successful new agent
@@ -488,8 +489,10 @@ rejects with `FanOutError` (`policy: 'drain'`). Its `failures` identify input in
 originating step IDs; `unscheduled` lists items never started. Drain can wait for the slowest active
 call. A body rejection (for example from `Promise.all`) closes the workflow: effects already started
 finish and checkpoint before the run lock is released, but any new launch fails with "Workflow is
-closed", including an active mapper's next step and a map started by a still-running branch. To let
-sibling branches finish, catch inside each branch or use `Promise.allSettled`.
+closed", including an active mapper's next step and a map started by a still-running branch. An item
+of an `onError: 'return'` map, or a child, that was refused such a launch is not saved, also when it
+caught the refusal; a resume runs it again. To let sibling branches finish, catch inside each branch
+or use `Promise.allSettled`.
 
 Pass `cancelSiblings: true` to cancel just that map's subtree after a failure (`policy: 'abort'`).
 Catching a failed map allows later workflow steps, and a caught inner-map failure leaves other outer

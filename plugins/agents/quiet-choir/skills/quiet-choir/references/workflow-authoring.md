@@ -57,7 +57,7 @@ version requires a new run ID (a fork can reuse compatible steps). See [durabili
 
 | Operation                                                                                              | Return and composition                                                                                                                                                                                        |
 | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ctx.step(id, { input, schema, run, retry?, version?, identity?, onError?, throwOn? })`                | Validated result; stores that result and hashes of input, schema, callback source, version, and cwd. `identity: 'version'` leaves the callback out; see [the risk](durability.md#steps-identified-by-version) |
+| `ctx.step(id, { input, schema, run, retry?, timeoutMs?, version?, identity?, onError?, throwOn? })`    | Validated result; stores that result and hashes of input, schema, callback source, version, and cwd. `identity: 'version'` leaves the callback out; see [the risk](durability.md#steps-identified-by-version) |
 | `ctx.roster.Name.value` / `.text` / `.object(id, { prompt, schema?, cwd?, addDirs?, worktree?, ... })` | The named entry's agent: same results as `ctx.claude`/`ctx.codex`, with the entry's options fixed                                                                                                             |
 | `ctx.claude.bind(options)` (also `ctx.codex`, `ctx.agent(name)`) / type `Agent`                        | A reusable agent with options fixed; calls take placement and policy; see [bound agents](agent-calls.md#bound-agents)                                                                                         |
 | `ctx.claude.value(id, { schema?, ...options })` / Codex equivalent                                     | Schema-inferred output; plain string without a schema                                                                                                                                                         |
@@ -171,8 +171,10 @@ Local and agent steps run once per execution unless given `retry: { maxAttempts:
 `maxAttempts` counts attempts in the current execution; delay doubles up to 30 seconds. Only opt
 repeatable effects into retries. Explicit resume retries unfinished calls. Retry and execution
 limits are policy, so changing them does not invalidate a saved step. Run-level `policy` rules
-override call-site fields and persist across resumes; see [durability](durability.md). Completed
-identity changes remain errors; unfinished identity changes are recorded as redefinitions.
+override call-site fields and persist across resumes; see [durability](durability.md). Only the call
+sets the `timeoutMs` of a local step: the
+[time limit of its callback](commands-files.md#the-time-limit-of-a-callback). Completed identity
+changes remain errors; unfinished identity changes are recorded as redefinitions.
 
 ## Agent concurrency
 
