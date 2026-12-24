@@ -546,4 +546,5 @@ your machine, so it costs money or plan usage. It is never part of `npm test`, `
 CI, and no agent may run it for you. It says what it can cost at most and waits for you to type
 `yes`; without a terminal it stops. `-- --claude` or `-- --codex` runs one program only, and
 `-- --dry-run` prints the plan and calls nobody. At the end it prints a short block to paste into
-the issue.
+the issue, with the reason of every call that was not accepted. After such a call it also keeps the
+run with its transcripts, and prints where it is.

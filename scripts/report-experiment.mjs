@@ -37,7 +37,17 @@ export function costStatement(programs) {
   return lines.join('\n');
 }
 
-/** One line per call and the verdict, from `{ program, outcome, rejected, seconds, costUsd, tokens }`. */
+/** The first line of an attempt's error, cut to 200 characters. */
+export function firstLine(error) {
+  const line = (error ?? '').trim().split('\n')[0];
+  if (line === '') return 'no reason given';
+  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
+}
+
+/**
+ * One line per call and the verdict, from `{ program, outcome, error, rejected, seconds, costUsd,
+ * tokens }`. A call that was not accepted also says why, so that nobody pays again to learn it.
+ */
 export function resultBlock(results, versions) {
   const accepted = results.filter(({ outcome }) => outcome === 'accepted').length;
   const passed = results.length > 0 && accepted >= Math.ceil(results.length * neededShare);
@@ -46,10 +56,10 @@ export function resultBlock(results, versions) {
     '--- report experiment, paste from here ---',
     `accepted ${accepted} of ${results.length}: ${passed ? 'PASS' : 'FAIL'}`,
     ...Object.entries(versions).map(([program, version]) => `${program} ${version ?? 'unknown'}`),
-    ...results.map(
-      ({ program, outcome, rejected, seconds, costUsd, tokens }, index) =>
-        `${index + 1}. ${program}: ${outcome}, ${rejected} refused, ${seconds} s, ${costUsd === null ? 'cost unknown' : `$${costUsd.toFixed(3)}`}, ${tokens ?? 'unknown'} tokens`,
-    ),
+    ...results.flatMap(({ program, outcome, error, rejected, seconds, costUsd, tokens }, index) => [
+      `${index + 1}. ${program}: ${outcome}, ${rejected} refused, ${seconds} s, ${costUsd === null ? 'cost unknown' : `$${costUsd.toFixed(3)}`}, ${tokens ?? 'unknown'} tokens`,
+      ...(outcome === 'accepted' ? [] : [`   why: ${firstLine(error)}`]),
+    ]),
     `Claude Code reported $${spent.toFixed(2)} in all`,
     // Phase 4 adds one session per program here that is killed and continued.
     'killed and continued session: not part of this version',
@@ -145,29 +155,25 @@ async function main() {
   const directory = await mkdtemp(join(tmpdir(), 'quiet-choir-report-experiment-'));
   const stop = new AbortController();
   process.once('SIGINT', () => stop.abort(new Error('interrupted')));
-  let run;
-  try {
-    run = await runWorkflow(workflow, {
-      input: null,
-      runId: 'experiment',
-      stateDir: join(directory, 'state'),
-      cwd: directory,
-      harness: new CliHarness(),
-      // No session beyond the ones that were announced, whatever happens.
-      maxRunAgentAttempts: callsPerProgram * programs.length,
-      signal: stop.signal,
-    }).catch((error) => {
-      if (!error.run) throw error;
-      console.error(`The run stopped early: ${error.message}`);
-      return error.run;
-    });
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  const run = await runWorkflow(workflow, {
+    input: null,
+    runId: 'experiment',
+    stateDir: join(directory, 'state'),
+    cwd: directory,
+    harness: new CliHarness(),
+    // No session beyond the ones that were announced, whatever happens.
+    maxRunAgentAttempts: callsPerProgram * programs.length,
+    signal: stop.signal,
+  }).catch((error) => {
+    console.error(`The run stopped early: ${error.message}`);
+    if (error.run) return error.run;
+    throw new Error(`Whatever was saved is in ${directory}`);
+  });
   const results = Object.entries(run.steps).flatMap(([id, step]) =>
     (step.attemptHistory ?? []).map((attempt) => ({
       program: id.split('/')[0],
       outcome: attempt.report?.accepted ? 'accepted' : (attempt.errorKind ?? attempt.status),
+      error: attempt.error,
       rejected: attempt.report?.rejected ?? 0,
       seconds: Math.round((attempt.durationMs ?? 0) / 1000),
       costUsd: attempt.usage?.costUsd ?? null,
@@ -181,6 +187,13 @@ async function main() {
     programs.map((program) => [program, run.harnesses?.[program]?.version]),
   );
   console.log(`\n${resultBlock(results, versions)}`);
+  // The answers of a call that went wrong were paid for, so they stay.
+  if (results.length > 0 && results.every(({ outcome }) => outcome === 'accepted'))
+    await rm(directory, { recursive: true, force: true });
+  else
+    console.log(
+      `\nNot every call was accepted. The run, with its transcripts, is kept in ${directory}`,
+    );
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href)

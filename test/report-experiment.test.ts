@@ -9,8 +9,9 @@ import { it } from './setup/state-dir.js';
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const script = join(root, 'scripts/report-experiment.mjs');
 // A plain script without declarations.
-const { costStatement, resultBlock } = (await import(pathToFileURL(script).href)) as {
+const { costStatement, firstLine, resultBlock } = (await import(pathToFileURL(script).href)) as {
   costStatement: (programs: string[]) => string;
+  firstLine: (error: string | undefined) => string;
   resultBlock: (results: object[], versions: Record<string, string | undefined>) => string;
 };
 const start = (args: string[], signal: AbortSignal) =>
@@ -51,6 +52,7 @@ describe('scripts/report-experiment.mjs', () => {
     const call = (outcome: string, program = 'claude') => ({
       program,
       outcome,
+      ...(outcome === 'accepted' ? {} : { error: `It was ${outcome}.\nAnd more.` }),
       rejected: 1,
       seconds: 12,
       costUsd: program === 'claude' ? 0.02 : null,
@@ -62,7 +64,13 @@ describe('scripts/report-experiment.mjs', () => {
       codex: undefined,
     });
     expect(block).toContain('accepted 9 of 10: PASS');
-    expect(block).toContain('10. codex: no-report, 1 refused, 12 s, cost unknown, 1200 tokens');
+    // Only the call that was not accepted says why, in one line.
+    expect(block).toContain(
+      '10. codex: no-report, 1 refused, 12 s, cost unknown, 1200 tokens\n   why: It was no-report.\nClaude',
+    );
+    expect(block.match(/why:/gu)).toHaveLength(1);
+    expect(firstLine('x'.repeat(201))).toBe(`${'x'.repeat(199)}…`);
+    expect(firstLine(undefined)).toBe('no reason given');
     expect(block).toContain('codex unknown');
     expect(block).toContain('Claude Code reported $0.18 in all');
     expect(resultBlock(nine.slice(0, 4).concat(call('declined')), {})).toContain('4 of 5: FAIL');
