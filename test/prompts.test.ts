@@ -338,6 +338,100 @@ describe('whitespace recipes (docs/prompts.md)', () => {
   });
 });
 
+// Printing a null fails, and the or_none filter allows it (#777). Text that rendered before the
+// finalizer existed must not move, so the engine's own forms are pinned here too.
+describe('null values (#777)', () => {
+  const params = z.object({
+    x: z.string().nullable(),
+    o: z.object({ x: z.string().nullable(), y: z.int() }),
+    list: z.array(z.int().nullable()),
+    n: z.int(),
+    missing: z.string().optional(),
+  });
+  const values = { x: null, o: { x: null, y: 1 }, list: [1, null], n: 4 };
+
+  it.for([
+    ['a parameter', '{{ x }}'],
+    ['a nested value', '{{ o.x }}'],
+    ['default(), which replaces only undefined', '{{ x | default("u") }}'],
+    ['a loop variable', '{% for i in list %}{{ i }}{% endfor %}'],
+    ['a macro argument', '{% macro show(v) %}{{ v }}{% endmacro %}{{ show(x) }}'],
+    ['a null fallback', '{{ x | or_none(o.x) }}'],
+  ] as const)('fails when a template prints %s', async ([, source]) => {
+    const error = await renderError({ 'Main.md': `one\n${source}` }, 'Main.md', params, values);
+    expect(error).toMatchObject({ kind: 'PrintedNull', prompt: 'Main', file: 'Main.md', line: 2 });
+    expect(error.message).toBe(
+      'Prompt Main (Main.md): prints a null value; write {{ x | or_none }} to print None, {{ x | or_none("unknown") }} to print a fallback, or {% if x %} to leave it out (in Main.md:2)',
+    );
+  });
+
+  it.for([
+    [
+      'a nested include',
+      {
+        'Main.md': 'one\n{% include "_fragments/outer.md" %}',
+        '_fragments/outer.md': '\n\n{% include "inner.md" %}',
+        '_fragments/inner.md': '\n\n\n{{ x }}',
+      },
+      '_fragments/inner.md',
+    ],
+    [
+      'a parent block',
+      {
+        'Main.md': '{% extends "base.md" %}\n{% block b %}{{ super() }}{% endblock %}',
+        'base.md': '\n\n\n{% block b %}{{ x }}{% endblock %}',
+      },
+      'base.md',
+    ],
+  ] as const)('names the template that prints the null in %s', async ([, files, template]) => {
+    const error = await renderError(files, 'Main.md', params, values);
+    // The engine reports only the outer template's line.
+    expect(error).toMatchObject({ kind: 'PrintedNull', file: 'Main.md', line: 2 });
+    expect(error.message).toContain(
+      `Prompt Main (Main.md): renders ${template}, which prints a null value; `,
+    );
+    expect(error.message).toMatch(/\(in Main\.md:2\)$/u);
+  });
+
+  it.for([
+    ['{{ x | or_none }}', 'None'],
+    ['{{ x | or_none("unknown") }}', 'unknown'],
+    ['{{ x or "u" }} {{ x | default("u", true) }}', 'u u'],
+    ['{{ x if x is not none else "None" }}', 'None'],
+    ['a{% if x %} {{ x }}{% endif %}{{ x if x }}.', 'a.'],
+    ['{{ x | tojson }}', 'null'],
+    // A null inside a value that is printed is not caught.
+    ['{{ list }} {{ list | join(",") }} {{ "x" ~ x }}', '[1, None] 1,None xNone'],
+    // The finalizer keeps the engine's text for a float and a tuple.
+    ['{{ n / 2 }} {{ o | items | first }}', "2.0 ('x', None)"],
+  ] as const)('renders %s', async ([source, expected]) => {
+    const prompts = definePrompts(await root({ 'Main.md': source }), {
+      Main: { file: 'Main.md', params },
+    });
+    expect(prompts.Main(values).text).toBe(expected);
+  });
+
+  it('prints any other parameter value through or_none as it is', () => {
+    const others = [0, -0, 7, 0.5, 1e21, false, true, '', 'x', [1, [null]], { b: 1, a: null }];
+    for (const v of others)
+      expect(renderString('{{ v | or_none("unknown") }}', { v })).toBe(
+        renderString('{{ v }}', { v }),
+      );
+    // A computed float loses its `.0` in JavaScript, as docs/prompts.md says.
+    expect(renderString('{{ (4 / 2) | or_none }}', {})).toBe('2');
+  });
+
+  it.for([
+    ['a missing value', '{{ missing | or_none }}', 'UndefinedError'],
+    ['a missing fallback', '{{ x | or_none(missing) }}', 'UndefinedError'],
+    ['a second fallback', '{{ n | or_none("a", "b") }}', 'TooManyArguments'],
+    ['a keyword argument', '{{ n | or_none(default="a") }}', 'TooManyArguments'],
+  ] as const)('still fails or_none with %s', async ([, source, kind]) => {
+    const error = await renderError({ 'Main.md': source }, 'Main.md', params, values);
+    expect(error).toMatchObject({ kind, file: 'Main.md', line: 1 });
+  });
+});
+
 describe('authoring errors (ADR 0064 section 2)', () => {
   it('rejects an unknown parameter key and an invalid value before rendering', () => {
     const prompts = definePrompts(fixtures, entries);

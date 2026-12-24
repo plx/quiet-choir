@@ -93,13 +93,14 @@ experimental, so quiet-choir pins its version exactly and uses it only through
 | `trimBlocks`, `lstripBlocks`    | `true`        | Removes the newline after every block tag and comment, and indentation before a tag that starts a line; see [Whitespace](#whitespace) |
 | `keepTrailingNewline`           | `false`       | One final newline is dropped from the end of every template file, including fragments                                                 |
 | `fuel`                          | 5,000,000     | A runaway loop fails with `OutOfFuel` in well under a second                                                                          |
-| custom filters and globals      | none          | A render depends only on its parameters                                                                                               |
+| printing `null`                 | an error      | See [Null values](#null-values)                                                                                                       |
+| custom filters and globals      | `or_none`     | The filter allows a null; there is no other, so a render depends only on its parameters                                               |
 | `random`, `randrange`, `lipsum` | removed       | A template that uses one fails with an unknown filter or function                                                                     |
 | date-time module, `pycompat`    | never enabled | No clock, and no Python-style methods such as `dict.items()`                                                                          |
 
 The other built-in filters are available, such as `tojson`, `indent`, `trim`, `join`, `default`,
-`upper` and `length`. MiniJinja's `tojson` escapes `<`, `>`, `&` and `'` as `<`-style sequences. The
-output is still valid JSON. Under strict undefined, test an optional parameter with
+`upper` and `length`. MiniJinja's `tojson` escapes `<`, `>`, `&` and `'` as `\u003c`-style
+sequences. The output is still valid JSON. Under strict undefined, test an optional parameter with
 `{% if name is defined %}` or `name | default('')`.
 
 Rendered text is step identity. An engine upgrade or settings change that changes the output of an
@@ -107,6 +108,38 @@ existing template changes the identity of every step that uses it. `test/prompts
 golden renders as a gate, like the schema-identity goldens. Do not run a formatter such as Prettier
 over template directories, because reformatting changes the rendered text. For packages, one
 [ignore pattern](packages.md#keep-formatters-off-templates) covers every template directory.
+
+## Null values
+
+A template that prints a null fails before the agent call. The error names the template, the line
+and the ways out:
+
+```text
+Prompt Review (Review.md): prints a null value; write {{ x | or_none }} to print None, {{ x | or_none("unknown") }} to print a fallback, or {% if x %} to leave it out (in Review.md:3)
+```
+
+Say in the template what a `.nullable()` parameter prints when it is null:
+
+| Template                                    | Prints for null | Also replaces            |
+| ------------------------------------------- | --------------- | ------------------------ |
+| `{{ commit \| or_none }}`                   | `None`          | nothing else             |
+| `{{ commit \| or_none("unknown") }}`        | `unknown`       | nothing else             |
+| `{{ commit or "unknown" }}`                 | `unknown`       | `0`, `false`, `''`, `[]` |
+| `{% if commit %}at {{ commit }}{% endif %}` | nothing         | `0`, `false`, `''`, `[]` |
+| `{{ commit \| tojson }}`                    | `null`          | nothing else             |
+
+- `or_none` takes one fallback, by position. The fallback cannot be a mapping.
+- `or_none` does not replace a missing value, so an omitted `.optional()` parameter still fails.
+  `default("unknown")` is the opposite: it replaces a missing value, and a null still fails.
+- For a null printed inside an `include`, the engine reports only the line of the outermost
+  `include`. The error then also names the fragment that prints the null.
+- Only a null that is printed by itself fails. Inside a printed list or object it shows as `None`,
+  and so does a null that `join`, `~` or a text filter such as `trim` turns into text.
+- The [load-time checks](#load-time-checks) do not see values, so `workflow validate` cannot report
+  a null.
+- `or_none` never changes a value that comes from the parameters. Leave it off a number or a pair
+  that the template computes, which is never null: `{{ 4 / 2 }}` prints `2.0`, but
+  `{{ (4 / 2) | or_none }}` prints `2`, and a pair from `items` or `dictsort` prints as a list.
 
 ## Whitespace
 
@@ -471,8 +504,8 @@ Every parameter, template and engine failure throws a `PromptError`. Its message
 `Prompt <Name> (<file>)`, and it carries `prompt`, `file`, `kind` and `line`. Engine kinds are
 passed through: `SyntaxError`, `UndefinedError`, `TemplateNotFound`, `OutOfFuel`, `UnknownFilter`,
 `UnknownFunction` and others. quiet-choir adds its own kinds: `InvalidDefinition` for a
-`definePrompts` argument, `InvalidParams`, `InvalidFrontMatter`, and `TemplateRefused` for a path
-outside the root.
+`definePrompts` argument, `InvalidParams`, `InvalidFrontMatter`, `TemplateRefused` for a path
+outside the root, and `PrintedNull` for a [printed null](#null-values).
 
 A render is not an effect. A `PromptError` is a fatal authoring error, recognized across module
 instances like the other public errors

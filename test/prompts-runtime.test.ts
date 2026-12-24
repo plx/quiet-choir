@@ -16,6 +16,7 @@ import {
   z,
   type AgentRequest,
   type Harness,
+  type Prompt,
   type StepRecord,
   type WorkflowContext,
   type WorkflowEvent,
@@ -242,6 +243,47 @@ it('replays a step recorded from a Prompt when the resumed body spells the liter
   const options = { stateDir, runId: 'resume', input: null, harness: fake.harness };
   await expect(runs.run(definition, options)).rejects.toThrow('stop after the call');
   Object.assign(state, { literal: true, fail: false });
+  const result = await runs.run(definition, { ...options, resume: true });
+  expect(result).toMatchObject({ status: 'completed', output: { output: 'ok' } });
+  expect(fake.requests).toHaveLength(1);
+});
+
+it('fails a printed null before the call, and or_none replays a call that printed None (#777)', async ({
+  runs,
+  stateDir,
+}) => {
+  const directory = await mkdtemp(join(tmpdir(), 'choir-prompt-null-'));
+  directories.push(directory);
+  await writeFile(join(directory, 'Plain.md'), 'Commit: {{ commit }}');
+  await writeFile(join(directory, 'Allowed.md'), 'Commit: {{ commit | or_none }}');
+  const params = z.object({ commit: z.string().nullable() });
+  const set = definePrompts(directory, {
+    Plain: { file: 'Plain.md', params },
+    Allowed: { file: 'Allowed.md', params },
+  });
+  // The first attempt spells the text that a build without the check rendered for a null.
+  const state: { prompt: () => string | Prompt; fail: boolean } = {
+    prompt: () => 'Commit: None',
+    fail: true,
+  };
+  const fake = capture();
+  const definition = defineWorkflow({
+    ...base,
+    name: 'null',
+    prompts: [set],
+    run: async (ctx) => {
+      const reply = await ctx.claude.text('ask', { prompt: state.prompt() });
+      if (state.fail) throw new Error('stop after the call');
+      return reply;
+    },
+  });
+  const options = { stateDir, runId: 'null', input: null, harness: fake.harness };
+  await expect(runs.run(definition, options)).rejects.toThrow('stop after the call');
+  Object.assign(state, { prompt: () => set.Plain({ commit: null }), fail: false });
+  await expect(runs.run(definition, { ...options, resume: true })).rejects.toThrow(
+    'Prompt Plain (Plain.md): prints a null value',
+  );
+  state.prompt = () => set.Allowed({ commit: null });
   const result = await runs.run(definition, { ...options, resume: true });
   expect(result).toMatchObject({ status: 'completed', output: { output: 'ok' } });
   expect(fake.requests).toHaveLength(1);

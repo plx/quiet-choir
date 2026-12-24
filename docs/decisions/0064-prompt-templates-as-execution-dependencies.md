@@ -14,6 +14,13 @@
   matches, so its option silently takes another branch. When several entries share the file, the
   string must be a value for at least one of them. Fragments, filtered operands and names the
   closure binds are skipped.
+- Amended by #777 (§1, 24 December 2026): printing a null fails the render, like a missing value,
+  and the new filter `or_none` allows it. Before, a null printed the word `None` and nothing said
+  so. The check is a finalizer that throws on null and otherwise leaves the engine's own text, so no
+  other render changed. A null inside a printed list, or one that `join` or `~` turns into text,
+  still shows as `None`. `or_none` is the only custom filter. It is pure, so a render is still a
+  pure function of its parameters. The settings table in §1 shows the original design, without the
+  finalizer and the filter; `docs/prompts.md` lists the current settings.
 
 ## Context
 

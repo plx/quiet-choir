@@ -2,6 +2,14 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
+  the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
+  `PrintedNull` before the agent call, with the template, the line and the ways out. A template that
+  prints a null needs one change: `{{ x | or_none }}` prints `None` as before,
+  `{{ x | or_none("unknown") }}` prints a fallback for null only, and `{% if x %}` leaves the value
+  out. A run whose finished call printed `None` stops at that render when it resumes. Change the
+  template to `{{ x | or_none }}`, which renders the same text, and resume with
+  `--accept-code-change`. A null inside a printed list, `join` or `~` still shows as `None`.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

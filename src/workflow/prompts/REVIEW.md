@@ -7,9 +7,12 @@ recorded step that used it.
 ## Important here
 
 - A change to the fixed engine settings listed in `docs/prompts.md` (strict undefined, no
-  auto-escaping, `trimBlocks` and `lstripBlocks`, `keepTrailingNewline: false`, the fuel limit, no
-  custom filters or globals, `random`/`randrange`/`lipsum` removed, no date-time module or
-  `pycompat`). The nondeterministic built-ins were a real durability hole and must stay removed.
+  auto-escaping, `trimBlocks` and `lstripBlocks`, `keepTrailingNewline: false`, the fuel limit, a
+  printed null refused, no custom filter but `or_none` and no custom globals,
+  `random`/`randrange`/`lipsum` removed, no date-time module or `pycompat`). The nondeterministic
+  built-ins were a real durability hole and must stay removed.
+- A finalizer that returns the value it was given. That prints the JavaScript form, `1` for `1.0`,
+  and so moves step identity; it must throw or return undefined.
 - `minijinja-js` imported anywhere but `engine.ts`, or the engine loaded eagerly on
   `import 'quiet-choir'` instead of on the first render or check.
 - An `include`, `extends` or `import` whose target is not exactly one string literal, an

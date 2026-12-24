@@ -71,8 +71,8 @@ description: Review a diff against the issue it claims to close.
   `trimBlocks` and `lstripBlocks` (a tag-only line vanishes; any block tag or comment also eats the
   newline after it), one final newline dropped from every template including fragments, bounded fuel
   (a runaway loop fails with `OutOfFuel`). Built-in filters such as `tojson`, `indent`, `trim`,
-  `join` and `default` work; there are no custom filters or globals, no date-time functions and no
-  `dict.items()`.
+  `join` and `default` work; there is one custom filter, `or_none`, and no custom globals, no
+  date-time functions and no `dict.items()`.
 - End a tag that closes a line of text with `+%}`. Write `{% include "x.md" +%}` for a fragment that
   ends in text. Prefer tag-only lines to `{%-`/`-%}`, which also strip blank lines.
 - `random`, `randrange` and `lipsum` are removed, and any tag that names them fails the check.
@@ -84,6 +84,13 @@ description: Review a diff against the issue it claims to close.
 - Front matter, if the file starts with `---`, may hold only `description:` with a string value; any
   other key is an error. It never reaches the rendered text, and the entry's `description` wins.
 - Test an optional parameter with `{% if name is defined %}`; reading an omitted one fails.
+- Printing a null fails with kind `PrintedNull`, before the agent call; `workflow validate` cannot
+  see it. For a `.nullable()` parameter, write `{{ x | or_none }}` to print `None`,
+  `{{ x | or_none("unknown") }}` to print a fallback, or `{% if x %}` to leave it out.
+  `{{ x or "unknown" }}` also replaces `0`, `false` and `''`. `default("unknown")` replaces only an
+  omitted value, so a null still fails. A null inside a printed list, or one turned into text by
+  `join` or `~`, still shows as `None`. Leave `or_none` off a number the template computes: `2.0`
+  would print as `2`.
 - Rendered text is step identity: do not let a formatter rewrite template directories.
 
 ## Checks and errors
