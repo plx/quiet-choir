@@ -3,7 +3,8 @@
  * helpers are deterministic in their arguments: the same parts always render the same text, and a
  * completed call replays. {@link brief} gives every default std prompt one layout (task, then
  * `## Context`, `## Guidance` and `## Output` sections); the rest are small building blocks for
- * Markdown lists and fences, byte- and character-safe clipping, and cleaning command output.
+ * Markdown lists and fences, byte- and character-safe clipping, cleaning command output, and
+ * checking that a quote occurs in its source ({@link findQuote}).
  *
  * The report renderers {@link findings}, {@link checklist}, {@link gate}, {@link plan} and
  * {@link commits} turn std data and pattern results into Markdown for a pull request comment, a
@@ -339,6 +340,143 @@ export function slug(text: string, max = 50): string {
 export function firstSentence(text: string): string {
   const paragraph = (text.trim().split(/\n[ \t]*\r?\n/u)[0] ?? '').replace(/\s+/gu, ' ').trim();
   return /^.*?[.!?](?=\s|$)/u.exec(paragraph)?.[0] ?? paragraph;
+}
+
+/** A letter or a digit, for telling words from punctuation. */
+const WORD = /[\p{L}\p{N}]/u;
+
+/** Text as {@link plain} returns it, with the range of the original behind each code unit. */
+interface PlainText {
+  readonly text: string;
+  /** The original offset where the source of each code unit of `text` starts. */
+  readonly starts: readonly number[];
+  /** The original offset where the source of each code unit of `text` ends. */
+  readonly ends: readonly number[];
+}
+
+/** Normalize `source` for {@link plain}, keeping where every character came from. */
+function normalize(source: string): PlainText {
+  let text = '';
+  const starts: number[] = [];
+  const ends: number[] = [];
+  // Whether only indentation and blockquote marks were seen since the last line break.
+  let lineStart = true;
+  // Whether `text` is empty or ends with a space, so another space adds nothing.
+  let spaced = true;
+  for (const match of source.matchAll(/\s+|#+|_+|[A-Za-z0-9]+|./gsu)) {
+    const [raw] = match;
+    const start = match.index;
+    const end = start + raw.length;
+    const after = source.slice(end, end + 2);
+    let out: string;
+    if (/^\s/u.test(raw)) {
+      out = spaced ? '' : ' ';
+      spaced = true;
+      if (raw.includes('\n')) lineStart = true;
+    } else if (lineStart && raw === '>') {
+      out = '';
+    } else {
+      const heading =
+        lineStart && raw.startsWith('#') && raw.length <= 6 && /^(?:\s|$)/u.test(after);
+      lineStart = false;
+      if (heading || /^["'`*\u2018-\u201f\u00ab\u00bb\u2039\u203a]$/u.test(raw)) out = '';
+      else if (raw.startsWith('_'))
+        // Emphasis marks stand at the edge of a word; the underscore of a snake_case name does not.
+        out =
+          /[\p{L}\p{N}]$/u.test(source.slice(Math.max(0, start - 2), start)) &&
+          /^[\p{L}\p{N}]/u.test(after)
+            ? raw
+            : '';
+      else if (/^[\u2010-\u2015\u2212]$/u.test(raw)) out = '-';
+      else out = raw === '\u2026' ? '...' : raw.toLowerCase();
+      if (out !== '') spaced = false;
+    }
+    text += out;
+    // Same length: character by character. Otherwise every unit stands for the whole of `raw`.
+    const same = out.length === raw.length;
+    for (let unit = 0; unit < out.length; unit++) {
+      starts.push(same ? start + unit : start);
+      ends.push(same ? start + unit + 1 : end);
+    }
+  }
+  return { text: text.trimEnd(), starts, ends };
+}
+
+/**
+ * `text` without the differences that copying a passage tends to introduce, for comparing two
+ * passages: lower case, no quotation marks (straight or typographic), no Markdown emphasis or code
+ * marks (`*`, a backtick, and `_` at the edge of a word, so `snake_case` keeps its own), no heading
+ * or blockquote marks at the start of a line, every dash as `-`, an ellipsis character as `...`,
+ * and each run of whitespace as one space, trimmed. It is not a display form.
+ *
+ * @param text - The text, such as a paragraph of Markdown.
+ * @returns The normalized text.
+ */
+export function plain(text: string): string {
+  return normalize(text).text;
+}
+
+/** How {@link findQuote} matches. */
+export interface FindQuoteOptions {
+  /**
+   * What an ellipsis (`...`, `…` or `[...]`) in the quote means. `'ordered'`, the default: text was
+   * left out there, so the parts must occur in this order. `'none'`: it is part of the text.
+   */
+  readonly ellipsis?: 'ordered' | 'none' | undefined;
+  /**
+   * The fewest words the quote must have, counting all its parts together; default 3. Words are
+   * separated by whitespace, so lower it for a language written without spaces.
+   */
+  readonly minWords?: number | undefined;
+}
+
+/**
+ * Find a quote in the text it claims to come from, so that code and not an agent decides whether a
+ * "verbatim" quote is one. Both are compared as {@link plain} returns them, and an ellipsis in the
+ * quote may stand for left-out text.
+ *
+ * ```ts
+ * const span = std.text.findQuote(spec, claim.quote);
+ * if (span === null) ctx.log(`Not in the spec: ${claim.quote}`);
+ * ```
+ *
+ * A match proves that the words are in the source, not that they mean what the claim says: an
+ * excerpt that leaves out a "not" before it still matches.
+ *
+ * @param source - The original text.
+ * @param quote - The quote, such as `quote` of a `std.types.Citation`.
+ * @param options - The ellipsis rule and the word minimum.
+ * @returns The passage of `source` from the first to the last matched character, as it is written
+ * there, or null when the quote does not occur or has too few words. When it occurs more than once,
+ * the first.
+ * @throws TypeError - When `minWords` is not a nonnegative integer or `ellipsis` is unknown.
+ */
+export function findQuote(
+  source: string,
+  quote: string,
+  options: FindQuoteOptions = {},
+): string | null {
+  const { ellipsis = 'ordered', minWords = 3 } = options;
+  integer('minWords', minWords, 0);
+  if (!['ordered', 'none'].includes(ellipsis))
+    throw new TypeError(`ellipsis must be 'ordered' or 'none'; got ${JSON.stringify(ellipsis)}.`);
+  const parts = (
+    ellipsis === 'none' ? [quote] : quote.split(/\[(?:\.{3,}|\u2026)\]|\.{3,}|\u2026/u)
+  )
+    .map(plain)
+    .filter((part) => part !== '');
+  const words = parts.flatMap((part) => part.split(' ')).filter((word) => WORD.test(word));
+  if (parts.length === 0 || words.length < minWords) return null;
+  const { text, starts, ends } = normalize(source);
+  let first: number | undefined;
+  let next = 0;
+  for (const part of parts) {
+    const at = text.indexOf(part, next);
+    if (at < 0) return null;
+    first ??= at;
+    next = at + part.length;
+  }
+  return source.slice(starts[first ?? 0], ends[next - 1]);
 }
 
 // ---------------------------------------------------------------------------------------------

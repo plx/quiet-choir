@@ -456,6 +456,8 @@ them replays.
 | `stripAnsi(text)`                               | `text` without ANSI escape sequences                                                                 |
 | `slug(text, max = 50)`                          | A lowercase, hyphen-separated ASCII slug for branch, file or label names (use `ctx.id` for step IDs) |
 | `firstSentence(text)`                           | The first sentence of the first paragraph, whitespace collapsed                                      |
+| `plain(text)`                                   | `text` without quotation marks, Markdown marks, case and line breaks, for comparing (see below)      |
+| `findQuote(source, quote, options?)`            | The passage of `source` that `quote` copies, or null when it does not occur there (see below)        |
 | `findings(list)`                                | `Finding`s or `Remediation`s as a numbered list: severity, title, location, evidence, scenario, fix  |
 | `checklist(result)`                             | A checklist result: the verdict, how many passed, one bullet per criterion with status and evidence  |
 | `gate(result)`                                  | A gate result: the decision, one bullet per dimension with disposition, summary and evidence         |
@@ -485,6 +487,28 @@ assessor call failed for a failed call. `checklist` and `gate` take the structur
 `marker` alone exceeds `maxBytes`. The other helpers throw a `TypeError` for a count that is not a
 nonnegative integer (`max` of `slug` must be positive), a multi-line section title, or a fence
 language with a backtick or line break.
+
+`findQuote` lets code decide whether an agent's "verbatim" quote, such as `quote` of a `Citation`,
+is one. It compares both texts in the form `plain` gives them: lower case, no quotation marks, no
+Markdown emphasis or code marks (an underscore inside a name such as `snake_case` stays), no heading
+or blockquote marks at the start of a line, every dash as `-`, `…` as `...`, and each run of
+whitespace as one space. An ellipsis in the quote (`...`, `…` or `[...]`) stands for left-out text,
+and the parts must occur in order; with `ellipsis: 'none'` it is part of the text. A quote with
+fewer than `minWords` words (default 3, counting all parts together) never matches, since a single
+word proves nothing. Words are separated by whitespace, so lower `minWords` for a language written
+without spaces. The result is the passage as the source writes it, from the first to the last
+matched character, so you can store or show the original instead of the agent's copy.
+
+A match proves that the words are in the source, not that they mean what the claim says: the quote
+"sync lost my data" matches "I would not say sync lost my data". To refuse a reply with an invented
+quote, refine the field; the agent does not see a refinement, so ask for exact quotes in the prompt
+too:
+
+```ts
+const Claim = std.types.Citation.extend({
+  quote: z.string().refine((quote) => std.text.findQuote(spec, quote) !== null, 'Not in the spec.'),
+});
+```
 
 ```ts
 const prompt = std.text.brief({

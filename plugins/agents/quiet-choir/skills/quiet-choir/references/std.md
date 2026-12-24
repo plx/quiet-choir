@@ -213,6 +213,10 @@ repeated one. `std.types.Receipt` and `std.types.WorktreeChange` are the schemas
 and of an isolated call's change, for inputs and outputs that carry one.
 `std.data.ownedChange(change, owns)` checks that an isolated agent changed only the files it owns,
 or none with `[]`, [before a merge](worktrees.md#check-the-change-before-merging-it).
+`std.text.findQuote(source, quote)` returns the passage an agent's quote copies, or null when the
+quote is not in the source. It ignores case, quotation marks, Markdown marks and line breaks, takes
+the parts around `...` in order, and needs at least three words (`minWords`). A match proves that
+the words are there, not that they support the claim: an excerpt that drops a "not" still matches.
 
 The Git range helpers refuse a range that is empty, starts with `-` or contains NUL before running
 anything. A Git read never returns partial output: past `maxOutputBytes` (default 1 MiB) its step

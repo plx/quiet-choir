@@ -11,6 +11,98 @@ import * as text from '../src/std/text.js';
 import type { ChecklistReport, GateReport } from '../src/std/text.js';
 import type { Commit, Finding, Plan, Remediation } from '../src/std/types.js';
 
+describe('plain', () => {
+  it.each([
+    ['case', 'Sync LOST My Data', 'sync lost my data'],
+    ['straight quotation marks', `"It's" 'so'`, 'its so'],
+    ['typographic quotation marks', '“It’s” ‘so’ «oui» ‹si› „ja‟', 'its so oui si ja'],
+    ['dashes', 'a – b—c ‐ d − e', 'a - b-c - d - e'],
+    ['the ellipsis character', 'wait… what', 'wait... what'],
+    ['asterisks and backticks', '**Must** run `npm test` *once*', 'must run npm test once'],
+    [
+      'underscores at a word edge only',
+      '_very_ __bold__ snake_case_name',
+      'very bold snake_case_name',
+    ],
+    ['headings', '## Goals\n\n#Tag is C# text #1', 'goals #tag is c# text #1'],
+    ['blockquotes', '> one\n  > > # two\nx > y', 'one two x > y'],
+    ['whitespace', '  a\t b\r\n\u00a0c  ', 'a b c'],
+    ['nothing left', ' "*" ', ''],
+  ])('normalizes %s', (_name, input, output) => {
+    expect(text.plain(input)).toBe(output);
+    expect(text.plain(output)).toBe(output);
+  });
+});
+
+describe('findQuote', () => {
+  const source = [
+    '# Sync',
+    '',
+    'I would **not** say “sync lost my data”, it’s just',
+    'slow. The `retry_limit` is 5 — raise it.',
+    '> Exports run at night,',
+    '> and nobody watches them.',
+  ].join('\n');
+
+  it('returns the matched passage as the source writes it', () => {
+    expect(text.findQuote(source, 'it is just slow')).toBeNull();
+    expect(text.findQuote(source, "It's just slow.")).toBe('it’s just\nslow.');
+    expect(text.findQuote(source, '"The retry_limit is 5 - raise it"')).toBe(
+      'The `retry_limit` is 5 — raise it',
+    );
+    expect(text.findQuote(source, 'at night, and nobody')).toBe('at night,\n> and nobody');
+  });
+
+  it('takes the parts around an ellipsis in order, and returns everything between them', () => {
+    const passage = 'sync lost my data”, it’s just\nslow';
+    for (const quote of [
+      'Sync lost ... just slow',
+      'sync lost … just slow',
+      'sync lost [...] just slow',
+    ])
+      expect(text.findQuote(source, quote), quote).toBe(passage);
+    expect(text.findQuote(source, 'just slow ... sync lost')).toBeNull();
+    expect(text.findQuote(source, '...sync lost my data...')).toBe('sync lost my data');
+  });
+
+  it("treats an ellipsis as text with ellipsis: 'none'", () => {
+    const options = { ellipsis: 'none' } as const;
+    expect(text.findQuote(source, 'sync lost ... just slow', options)).toBeNull();
+    expect(text.findQuote('Wait… what is this?', 'wait... what is', options)).toBe('Wait… what is');
+  });
+
+  it('counts the words of all parts together against minWords', () => {
+    expect(text.findQuote(source, 'Sync')).toBeNull();
+    expect(text.findQuote(source, 'raise it')).toBeNull();
+    expect(text.findQuote(source, 'raise - it')).toBeNull();
+    expect(text.findQuote(source, 'sync ... slow ... it')).not.toBeNull();
+    expect(text.findQuote(source, 'raise it', { minWords: 2 })).toBe('raise it');
+    expect(text.findQuote(source, 'Sync', { minWords: 0 })).toBe('Sync');
+    for (const quote of ['', '...', ' "" '])
+      expect(text.findQuote(source, quote, { minWords: 0 })).toBeNull();
+  });
+
+  it('keeps the passage exact when lower-casing or an emoji changes lengths', () => {
+    // 'İ' lower-cases to two code units.
+    const turkish = 'İİİ 🎉 İstanbul is LARGE today';
+    expect(text.findQuote(turkish, 'i̇stanbul IS large')).toBe('İstanbul is LARGE');
+    expect(text.findQuote(turkish, '🎉 İstanbul is large')).toBe('🎉 İstanbul is LARGE');
+  });
+
+  it('proves presence, not meaning: an excerpt that drops a negation matches', () => {
+    expect(text.findQuote(source, 'sync lost my data')).toBe('sync lost my data');
+  });
+
+  it('refuses invalid options', () => {
+    expect(() => text.findQuote(source, 'a b c', { minWords: 1.5 })).toThrow(
+      new TypeError('minWords must be a nonnegative integer; got 1.5.'),
+    );
+    expect(() => text.findQuote(source, 'a b c', { ellipsis: 'any' as 'none' })).toThrow(
+      new TypeError(`ellipsis must be 'ordered' or 'none'; got "any".`),
+    );
+  });
+});
+
 describe('brief', () => {
   it('renders every section in the std layout', () => {
     expect(
