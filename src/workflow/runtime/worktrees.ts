@@ -1,6 +1,7 @@
 import { commitTree, integrate, type CommitIdentity } from './worktree-merge.js';
 import type { MergeOptions, MergeResult, WorktreeChange } from './worktree-model.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { lstat, mkdir, readlink, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { WorktreeGit, changedFiles, commitId } from '../../worktrees/git.js';
@@ -10,14 +11,19 @@ import type { RunRecord, StepRecord, AttemptRecord } from './record.js';
 import type { WorktreeBase, WorktreeHandle, WorktreePolicy } from './worktree-model.js';
 import type { ResolvedWorktree, WorktreeLedger, WorktreeStep } from './worktree-schema.js';
 import { resolveWorktree } from './worktree-schema.js';
-import { worktreeReadViolationCode } from './step-error.js';
+import { errorKind, worktreeReadViolationCode } from './step-error.js';
 import { defaultStateDir } from './paths.js';
 import { digest } from './json.js';
 import { CheckpointError } from './checkpoint.js';
 import { ConfigurationError } from './configuration-error.js';
 import { ExecError } from './exec-error.js';
 import { filePath } from './files.js';
-import { repairWorktreeRegistrations } from './worktree-recovery.js';
+import {
+  deleteOwnedCache,
+  isUnlinked,
+  lstatIfPresent,
+  repairWorktreeRegistrations,
+} from './worktree-recovery.js';
 import { acquireWorktreeAdminLock, worktreeAdminLockPath } from './worktree-admin-lock.js';
 import { checkWorktreePolicy } from './worktree-policy.js';
 import {
@@ -106,6 +112,26 @@ function causeText(cause: unknown): string {
 /** The default cache container for a repository, outside the checkout. @internal */
 export function defaultWorktreeRoot(repo: string): string {
   return join(dirname(defaultStateDir(repo)), 'worktrees');
+}
+
+/** What `git worktree list --porcelain -z` says about `path`, or undefined when it is not listed. */
+function worktreeRegistration(output: string, path: string): { locked: boolean } | undefined {
+  const lines = output
+    .split('\0\0')
+    .map((entry) => entry.split('\0'))
+    .find(([first]) => first === `worktree ${path}`);
+  return lines && { locked: lines.some((line) => /^locked(?: |$)/u.test(line)) };
+}
+
+/** Whether `file` is a regular file with exactly the bytes of the Git blob `oid`, unconverted. */
+async function holdsBlob(file: string, oid: string): Promise<boolean> {
+  // It may be gone: `captureExclude` keeps a file staged that the agent deleted.
+  const info = await lstat(file).catch(() => undefined);
+  if (!info?.isFile()) return false;
+  const hash = createHash(oid.length === 40 ? 'sha1' : 'sha256');
+  hash.update(`blob ${String(info.size)}\0`);
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  return hash.digest('hex') === oid;
 }
 
 /** One handle cannot be prepared again until its prior outcome has committed. @internal */
@@ -474,13 +500,20 @@ export class RunWorktrees {
     await this.save();
   }
 
-  /** Stage everything a capture may take, reading setup's paths from the saved ledger entry. */
+  /**
+   * Stage everything a capture may take, reading setup's paths from the saved ledger entry. Staging
+   * a file again can store it in another form, such as one committed with CRLF that .gitattributes
+   * now declares as text. A file with exactly the bytes that `start` stores keeps that blob, so a
+   * capture never reports a file that only Git changes.
+   */
   private async stage(
     ledger: WorktreeLedger,
     path: string,
+    start: string,
     invocation: HarnessInvocation,
   ): Promise<void> {
-    await this.driver().run(
+    const git = this.driver();
+    await git.run(
       path,
       ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'],
       invocation,
@@ -491,6 +524,21 @@ export class RunWorktrees {
         ),
       },
     );
+    const modified = await git.run(
+      path,
+      ['diff-index', '--cached', '-z', '--no-renames', '--diff-filter=M', start, '--'],
+      invocation,
+    );
+    let kept = '';
+    for (const { newMode, oldOid, oid, path: file } of rawTreeChanges(modified.stdout))
+      if (
+        oid !== oldOid &&
+        newMode.startsWith('100') &&
+        (await holdsBlob(join(path, file), oldOid))
+      )
+        kept += `${newMode} ${oldOid}\t${file}\0`;
+    if (kept)
+      await git.run(path, ['update-index', '-z', '--index-info'], invocation, { input: kept });
   }
 
   /** Warn about each captured symlink whose target lies outside the repository, lexically. */
@@ -622,12 +670,24 @@ export class RunWorktrees {
       outcome: 'running',
     });
     await this.save();
-    const stat = await lstat(path).catch((error: unknown) => {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
-      throw error;
-    });
+    let stat = await lstatIfPresent(path);
     if (stat && (!stat.isDirectory() || stat.isSymbolicLink()))
       throw new Error('Worktree cache path must be a real directory.');
+    // A handle's checkout whose removal was stopped halfway: Git can only create it again.
+    if (stat && prior && (await isUnlinked(path))) {
+      const listed = await administer(
+        await this.adminKey(ledger, invocation),
+        invocation.signal,
+        () => git.run(ledger.repo, ['worktree', 'list', '--porcelain', '-z'], invocation),
+      );
+      // Git does not create a locked worktree again, so its files would only be lost.
+      if (worktreeRegistration(listed.stdout, path)?.locked)
+        throw new Error(
+          `Worktree cache ${path} has no .git file and is locked. Unlock it with git worktree unlock to create it again.`,
+        );
+      await deleteOwnedCache(ledger, this.record.id, cache);
+      stat = undefined;
+    }
     if (!stat) {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       const key = await this.adminKey(ledger, invocation);
@@ -771,12 +831,11 @@ export class RunWorktrees {
         stepId: id,
       });
       await this.recordSetupPaths(path, cache, invocation);
-      // The tree a read-only call must leave as it is. It can differ from the base's before the call:
-      // setup may modify tracked files, and staging a file again can store it in another form, such
-      // as one committed with CRLF that .gitattributes now declares as text.
+      // The tree a read-only call must leave as it is. It can differ from the base's before the call,
+      // since setup may modify tracked files.
       let expected: string | undefined;
       if (!('id' in parsed) && parsed.access === 'read') {
-        await this.stage(ledger, path, invocation);
+        await this.stage(ledger, path, start, invocation);
         expected = commitId(await this.driver().text(path, ['write-tree'], invocation));
       }
       let retired = false;
@@ -805,7 +864,7 @@ export class RunWorktrees {
           // and registered under the same owner, but does not inherit the already-aborted scope.
           const capture = { ...invocation, signal: new AbortController().signal };
           const git = this.driver();
-          await this.stage(ledger, path, capture);
+          await this.stage(ledger, path, start, capture);
           if (expected !== undefined) {
             // Against the index, not HEAD, so a commit that the agent made counts as well.
             const changed = await git.run(
@@ -981,25 +1040,39 @@ export class RunWorktrees {
           timeoutMs: 10_000,
         }),
       );
-      if (!registered.stdout.split('\0').includes(`worktree ${cache.path}`)) {
-        const exists = await lstat(cache.path).catch((error: unknown) => {
-          if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-            return undefined;
-          throw error;
-        });
-        if (exists)
+      const registration = worktreeRegistration(registered.stdout, cache.path);
+      if (registration === undefined) {
+        if (await lstatIfPresent(cache.path))
           throw new Error(
             'Unregistered directory exists at the cache path; refusing to remove it.',
           );
-      } else
-        await administerBounded(key, () =>
-          this.driver().run(
-            ledger.repo,
-            ['worktree', 'remove', '--force', cache.path],
-            invocation,
-            { timeoutMs: 10_000 },
-          ),
-        );
+      } else {
+        const remove = (): Promise<unknown> =>
+          administerBounded(key, () =>
+            this.driver().run(
+              ledger.repo,
+              ['worktree', 'remove', '--force', cache.path],
+              invocation,
+              { timeoutMs: 10_000 },
+            ),
+          );
+        try {
+          await remove();
+        } catch (error) {
+          // Git was stopped at the time limit, or an earlier removal was stopped after it deleted
+          // the `.git` file, which makes Git refuse the directory for good. Delete the rest here,
+          // without the lock; Git then drops only this registration.
+          if (
+            error instanceof CheckpointError ||
+            invocation.signal.aborted ||
+            registration.locked ||
+            !(errorKind(error) === 'timeout' || (await isUnlinked(cache.path)))
+          )
+            throw error;
+          await deleteOwnedCache(ledger, this.record.id, cache);
+          await remove();
+        }
+      }
       cache.state = 'removed';
       return undefined;
     } catch (error) {

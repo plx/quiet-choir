@@ -8,6 +8,7 @@ import {
 } from '../src/workflow/runtime/worktree-capture.js';
 
 const oid = 'a'.repeat(40);
+const other = 'b'.repeat(40);
 const zero = '0'.repeat(40);
 
 describe('untrackedPaths', () => {
@@ -48,7 +49,7 @@ describe('rawTreeChanges and capturedSymlinks', () => {
   const output = [
     `:000000 120000 ${zero} ${oid} A`,
     'link',
-    `:100644 100644 ${oid} ${oid} M`,
+    `:100644 100644 ${other} ${oid} M`,
     'src/b.ts',
     `:100644 120000 ${oid} ${oid} T`,
     'became link',
@@ -61,11 +62,18 @@ describe('rawTreeChanges and capturedSymlinks', () => {
 
   it('parses modes, status and paths', () => {
     expect(rawTreeChanges(output)).toEqual([
-      { oldMode: '000000', newMode: '120000', oid, status: 'A', path: 'link' },
-      { oldMode: '100644', newMode: '100644', oid, status: 'M', path: 'src/b.ts' },
-      { oldMode: '100644', newMode: '120000', oid, status: 'T', path: 'became link' },
-      { oldMode: '120000', newMode: '120000', oid, status: 'M', path: 'dir/moved link' },
-      { oldMode: '120000', newMode: '000000', oid: zero, status: 'D', path: 'gone' },
+      { oldMode: '000000', newMode: '120000', oldOid: zero, oid, status: 'A', path: 'link' },
+      { oldMode: '100644', newMode: '100644', oldOid: other, oid, status: 'M', path: 'src/b.ts' },
+      { oldMode: '100644', newMode: '120000', oldOid: oid, oid, status: 'T', path: 'became link' },
+      {
+        oldMode: '120000',
+        newMode: '120000',
+        oldOid: oid,
+        oid,
+        status: 'M',
+        path: 'dir/moved link',
+      },
+      { oldMode: '120000', newMode: '000000', oldOid: oid, oid: zero, status: 'D', path: 'gone' },
     ]);
   });
 

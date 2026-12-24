@@ -140,7 +140,8 @@ export interface ExecStepError extends StepError {
   readonly started?: boolean;
   /**
    * `exec.json` only: stdout parsed as JSON, when the output was complete, at most 16384 UTF-8
-   * bytes and valid JSON. Not validated against the success schema.
+   * bytes and valid JSON whose numbers can be saved without loss. Not validated against the success
+   * schema.
    */
   readonly parsed?: JsonValue;
 }

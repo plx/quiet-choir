@@ -19,6 +19,7 @@ import type { OperationTracker } from './tracking.js';
 import { SettledMapChangedError, isMapperOnlyChange } from './run-errors.js';
 import {
   ownedRecords,
+  settledCopy,
   settledFailure,
   settledItemOrigin,
   settlesFailure,
@@ -385,7 +386,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                   names.run(itemPaths[index] ?? parentPath, async () => {
                     const item = saved?.items[index];
                     try {
-                      if (item?.status === 'completed') {
+                      if (item?.status === 'completed' && item.outcome !== null) {
                         for (const id of item.steps) {
                           if (used.has(id))
                             throw validationError(duplicateStepId(id, names.describe(id)).message);
@@ -401,7 +402,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                           scopes.map(id);
                         }
                         for (const id of item.children ?? []) replayChild(id);
-                        results[index] = structuredClone(item.outcome) as Settled<U, MapStepError>;
+                        results[index] = settledCopy(item.outcome) as Settled<U, MapStepError>;
                         return;
                       }
                       if (saved && item && controller.signal.aborted && !parentSignal.aborted) {

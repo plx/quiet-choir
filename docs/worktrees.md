@@ -450,8 +450,10 @@ in it, until the execution ends. By default, a handle whose last effect failed k
 until the run completes. Pins remain in all three cases. The effect returns once the removal, which
 takes the repository's administration lock, is done; its agent slot is free before that. A removal
 that fails is a warning, is tried again when the execution ends, and never repeats validated agent
-work. Under `'none'`, a failed attempt loses its checkout before any retry delay, but an attempt
-whose `worktrees.setup` fails keeps it until the execution ends.
+work. If `git worktree remove` takes longer than 10 seconds, or an earlier one was stopped halfway,
+quiet-choir deletes the rest of the directory itself and Git drops only that registration. Under
+`'none'`, a failed attempt loses its checkout before any retry delay, but an attempt whose
+`worktrees.setup` fails keeps it until the execution ends.
 
 `setup(context)` provisions dependencies after creation/reset, for per-call attempts and for shared
 handles (at `ctx.worktree` and before each effect on the handle). Its context includes `path`,
@@ -495,6 +497,13 @@ A captured symlink whose target is absolute, or climbs out of the repository fro
 directory (judged lexically, without following other links), adds a worktree warning naming the
 step, the link and its target. Run results and `workflow inspect` show it. The link is still
 captured; create it from `setup` or list it in `captureExclude` to keep it out.
+
+A file that only Git would change is left out too. Git stores a file in another form when it is
+staged again if it was committed with CRLF before `.gitattributes` declared it as `text`, or raw
+before a clean filter such as LFS applied to it. While such a file has the bytes that the starting
+commit stores, the snapshot keeps that version, even if the agent ran `git add`. An edit of the file
+is captured in Git's form, which can change every line. To convert all such files, run
+`git add --renormalize .` in the repository itself and commit; an isolated call leaves that out.
 
 ### Node dependencies
 

@@ -68,7 +68,8 @@ export class ExecError extends Error {
   public readonly diagnostics: ExecDiagnostics;
   /**
    * `exec.json` only: the failed command's stdout parsed as JSON, when it was complete, at most
-   * 16384 UTF-8 bytes and valid JSON. Not validated against the success schema.
+   * 16384 UTF-8 bytes and valid JSON whose numbers can be saved without loss. Not validated against
+   * the success schema.
    */
   public readonly parsed?: JsonValue;
 

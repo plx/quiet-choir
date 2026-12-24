@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { z } from 'zod';
 import { canonicalCwd } from './compatibility.js';
-import { digest } from './json.js';
+import { digest, jsonValue } from './json.js';
 import { commandSchema, execOptionsSchema, execResultSchema } from './exec-schema.js';
 import { ConfigurationError } from './configuration-error.js';
 import { ExecError, commandFailure, type CommandFailureOrigin } from './exec-error.js';
@@ -209,11 +209,11 @@ export async function executeCommand<T>(
 /** Largest stdout, in UTF-8 bytes, that a settled exec.json failure keeps as `parsed`. @internal */
 export const SETTLED_PARSED_MAX_BYTES = 16_384;
 
-/** Stdout as JSON when it is small enough and valid; never throws. */
+/** Stdout as JSON when it is small enough, valid, and can be saved without loss; never throws. */
 function boundedJson(stdout: string): JsonValue | undefined {
   if (Buffer.byteLength(stdout, 'utf8') > SETTLED_PARSED_MAX_BYTES) return undefined;
   try {
-    return JSON.parse(stdout) as JsonValue;
+    return jsonValue(JSON.parse(stdout));
   } catch {
     return undefined;
   }

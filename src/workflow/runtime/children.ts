@@ -17,6 +17,7 @@ import { duplicateStepId } from './identity.js';
 import {
   cancelledOrigin,
   ownedRecords,
+  settledCopy,
   settledFailure,
   settlesFailure,
 } from './settled-outcome.js';
@@ -310,7 +311,7 @@ export class RunChildren {
         if (prior?.settled !== undefined) {
           // A settled frame is terminal: claim what it owned and replay its outcome (ADR 0007).
           this.#claim(prior.settled);
-          return structuredClone(prior.settled.outcome);
+          return settledCopy(prior.settled.outcome);
         }
         // Captured at invocation, like a settled map's parent signal.
         const parentSignal = d.scopes.signal;
@@ -395,8 +396,10 @@ export class RunChildren {
           );
           frame.status = 'completed';
           frame.finishedAt = new Date().toISOString();
-          const outcome: Settled<JsonValue, MapStepError> = { ok: true, value: output };
-          if (mode === 'return') frame.settled = { outcome, ...ownedRecords(owner, d.record) };
+          // The value as it is saved, so that this run and a resume return the same key order.
+          const outcome: Settled<JsonValue, MapStepError> | undefined =
+            mode === 'return' ? { ok: true, value: jsonValue(output) } : undefined;
+          if (outcome) frame.settled = { outcome, ...ownedRecords(owner, d.record) };
           try {
             await d.save();
           } catch (error) {
@@ -405,7 +408,7 @@ export class RunChildren {
             throw error;
           }
           d.emit('child.completed', id, frame);
-          return mode === 'return' ? structuredClone(outcome) : output;
+          return outcome ? structuredClone(outcome) : output;
         } catch (cause) {
           // Match the root: a callback's own AbortError fails the frame; only scope cancellation cancels it.
           frame.status = cause instanceof CancelledError ? 'cancelled' : 'failed';

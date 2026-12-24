@@ -29,7 +29,10 @@ edit; the refusal then says so. Resume under the starting loader, fork the run (
 wait afresh, or use a new wait ID.
 
 `observe({ signal, idempotencyKey, attempt, cwd, exec, previous })` returns `{ done: true, value }`
-or `{ done: false, note? }`. Zod validates/project terminal values. `every` is a positive integer
+or `{ done: false, note? }`. Zod validates/project terminal values. Before the body gets it, the
+saved value, or the answer of a signal or question, is parsed with `schema` again, on the first run
+too. The schema must therefore accept its own output (avoid non-idempotent transforms); otherwise
+the wait fails, stays unfinished, and fails again on each resume. `every` is a positive integer
 interval or `{ initialMs, maxMs, factor? }`, with factor default two. `ctx.poll` requires timeoutMs
 or deadline; `ctx.wait` may be unbounded. Progress overwrites checks/nextCheckAt/last note (16 KiB
 limit); naps do not save. By default a thrown observation fails the invocation and can be retried on

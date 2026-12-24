@@ -59,12 +59,12 @@ and the other fields are empty, because Git's exit code and output are not the c
 
 A timeout settles with kind `timeout` and whatever partial output the runner reported. For
 `ctx.exec.json`, `parsed` holds stdout as JSON when the output was complete, valid JSON, and at most
-16384 UTF-8 bytes; it is not checked against the success schema, so a failing tool's JSON report
-stays usable. The process fields are absent when the runner's error carried no process result.
-Cancellation and a missing process adapter still reject and leave the step unfinished.
-`okExitCodes: 'any'` is the older alternative: it records ordinary nonzero exits as completed
-results, but signals and timeouts still fail and `ctx.exec.json` keeps only the parsed value, not
-the exit code.
+16384 UTF-8 bytes. It is absent when a number in it cannot be saved without loss, such as `-0.0` or
+`1e999`. It is not checked against the success schema, so a failing tool's JSON report stays usable.
+The process fields are absent when the runner's error carried no process result. Cancellation and a
+missing process adapter still reject and leave the step unfinished. `okExitCodes: 'any'` is the
+older alternative: it records ordinary nonzero exits as completed results, but signals and timeouts
+still fail and `ctx.exec.json` keeps only the parsed value, not the exit code.
 
 Commands default to a five-minute deadline and 1 MiB **per stream**. Plain commands continue after
 output overflow, retaining the first and last half of each stream's byte cap. No separator is
