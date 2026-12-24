@@ -66,8 +66,25 @@ registered one.
 An entry cannot set the per-call-only keys (`prompt`, `schema`, `cwd`, `worktree`, `onError`,
 `retry` and Codex `images`), nor `profile`, `extends`, `access`, `addDirRoots` or the cross-harness
 `claude`, `codex` and `harnesses` blocks. The both-sides keys `addDirs`, `timeoutMs` and
-`idleTimeoutMs` are defaults a call may extend or replace. There is no inheritance: spread a shared
-entry, as in `{ ...Reviewer, model: 'sonnet' }`. A standing prompt is a plain string on the entry.
+`idleTimeoutMs` are defaults a call may extend or replace. A standing prompt is a plain string on
+the entry.
+
+There is no inheritance: spread a shared entry, as in `{ ...Reader, model: 'sonnet' }`. Declare a
+shared entry with `satisfies RosterEntry`. It keeps the literal `harness`, which `defineRoster`
+needs, without `as const`, and a wrong key is reported at the constant:
+
+```ts
+import { defineRoster, type RosterEntry } from 'quiet-choir';
+
+const Reader = { harness: 'claude', tools: ['Read', 'Grep', 'Glob'] } satisfies RosterEntry;
+
+export const roster = defineRoster({ Reader, DeepReader: { ...Reader, model: 'opus' } });
+```
+
+For an entry of a registered harness, write `satisfies RosterEntry<readonly [typeof fake]>`. When
+`defineRoster` reports `An entry matches no harness`, some entry has a misspelled harness name, an
+option of the wrong type, or a shared constant whose `harness` widened to `string`, or it uses a
+registered harness that this call does not pass in `{ harnesses: [...] }`.
 
 Names are identifiers (`/^[A-Za-z][A-Za-z0-9_]*$/`, at most 64 characters), PascalCase by
 convention, so `ctx.roster.Name` dot access always works. The reserved names `text` (the default
@@ -86,6 +103,47 @@ typecheck, and untyped code is refused with a `ConfigurationError` that points a
 when the definition loads (`Workflow review declares profiles, which were removed (#726); …`), and
 before a raw call, a `ctx.agent(name)` call, a `bind`, or a bound or roster call that passes
 `profile` runs anything. A raw call runs in the implicit `text` role, which `defaults` shapes.
+
+### Subsets and supersets
+
+A workflow should list only the entries it calls: under `requireGrants`, every `write` or `exec`
+entry in its roster needs a grant, used or not. To use part of a shared roster, name the entries to
+keep in another `defineRoster` call. Each one keeps its type, and `ctx.roster` has only those names:
+
+```ts
+import { defineRoster, defineWorkflow, z } from 'quiet-choir';
+import { roster } from './roster.js';
+
+export default defineWorkflow({
+  name: 'review-only',
+  version: '1',
+  input: z.object({ diff: z.string() }),
+  output: z.string(),
+  roster: defineRoster({ Reviewer: roster.Reviewer }),
+  run: (ctx, { diff }) => ctx.roster.Reviewer.value('review', { prompt: diff }),
+});
+```
+
+A rest copy that leaves entries out works too: `const { Mechanic, ...readers } = roster` types
+`ctx.roster` without `Mechanic`. A copy can only leave entries out. `{ ...roster, Extra: { … } }`,
+or a copy that changes an entry, fails typecheck, because `defineRoster` never checked that entry
+against its harness.
+
+To extend a roster, name its entries beside the new ones in one `defineRoster` call. Any roster's
+entries can be reused this way, `std.rosters.readers` included:
+
+```ts
+import { defineRoster } from 'quiet-choir';
+import { roster } from './roster.js';
+
+export const testingRoster = defineRoster({
+  Reviewer: roster.Reviewer,
+  Mechanic: roster.Mechanic,
+  Tester: { harness: 'codex', sandbox: 'workspace-write', description: 'Writes tests.' },
+});
+```
+
+If a reused entry runs on a registered harness, pass its definition in `harnesses` again.
 
 ### How an entry resolves
 
@@ -170,17 +228,54 @@ refused with a `TypeError`. `std.bash` holds the rule sets: `gitRead`, `ghRead`,
 `npmRun(...scripts)` and `rule(...words)`, plus the deny sets `noPush` and `noRewrite`. A narrowed
 `Bash` still counts as a shell, so a shell entry is `exec` and needs a grant under `requireGrants`.
 
+`std.claude.Web` reads files and can fetch from any site. For a role that only reads the web,
+replace its tools, and name the sites it may fetch with a rule in `allowedTools`:
+
+```ts
+import { defineRoster } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
+
+export const roster = defineRoster({
+  Researcher: {
+    ...std.claude.Web,
+    description: 'Searches the web and reads GitHub pages; reads no files.',
+    tools: ['WebSearch', 'WebFetch'],
+    allowedTools: ['WebSearch', 'WebFetch(domain:github.com)'],
+  },
+});
+```
+
 The Codex fragments carry no `maxTurns` or `maxBudgetUsd`: those are Claude-only limits that
 `CodexOptions` does not have, so a Codex entry cannot set them (and a spread that adds one, or
 `tools`, fails typecheck like any other Claude key on a Codex entry). The tier, limits and persona
 fragments are Claude-only for the same reason.
+
+A role that serves both harnesses is therefore two entries. Spread the limits that both accept
+(`timeoutMs` and `idleTimeoutMs`) from one object, and set the Claude-only ones on the Claude entry.
+Each spread is checked against its entry's harness, so an object that also holds `maxTurns` fails
+typecheck on the Codex entry:
+
+```ts
+import { defineRoster } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
+
+const readLimits = { timeoutMs: 1_200_000 };
+
+export const roster = defineRoster({
+  Reader: { ...std.claude.ReadOnly, ...readLimits, maxTurns: 40 },
+  CodexReader: { ...std.codex.ReadOnly, ...readLimits },
+});
+```
 
 `std.tiers` holds the model tiers of the native epic scripts. Each fixes only a Claude model and
 effort: `Clerk` (haiku, low), `Copyist` (sonnet, low), `Scribe` (sonnet, medium), `Mechanic`
 (sonnet, high), `Planner` (opus, high), `Skeptic` (opus, medium), `Surgeon` (opus, high) and `Judge`
 (opus, xhigh). A tier alone is a valid entry at the text baseline. `std.limits` resizes an entry:
 `Brief` (10 turns, USD 0.5, 5 minutes), `Standard` (25, 2, 15 minutes), `Extended` (40, 5, 30
-minutes), `Hour` (100, 10, 1 hour) and `Long` (200, 25, 2 hours).
+minutes), `Hour` (100, 10, 1 hour) and `Long` (200, 25, 2 hours). The limits of a capability
+fragment are fixed: a tier spread over it does not change them. `std.claude.Text` has the limits of
+a short answer, so add `std.limits.Standard` or larger to a role without tools that reads or writes
+a whole document.
 
 `std.personas` holds standing system prompts, each
 `{ harness: 'claude', description, appendSystemPrompt }`: `Clerk`, `Scout`, `Researcher`,
@@ -233,10 +328,10 @@ tools), with a `TypeError`.
 Spread a role to adjust it, `{ ...std.roles.Mechanic, ...std.limits.Long }`, or pick roles into your
 own roster. `std.rosters.readers` declares every `none` and `read` role, so it needs no grant under
 `requireGrants`; `std.rosters.standard` declares every role of the table (not the factories) and
-needs grants for `Editor`, `Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`, used or not. A
-`defineRoster` result cannot be spread into another roster, so build your own from `std.roles` to
-add an entry. Changing a role's tools, model, effort or persona changes the identity of the calls
-that use it; its limits do not.
+needs grants for `Editor`, `Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`, used or not.
+Neither can be extended with a spread ([above](#subsets-and-supersets)), so build your own from
+`std.roles` to add an entry. Changing a role's tools, model, effort or persona changes the identity
+of the calls that use it; its limits do not.
 
 The rest of the library (schemas, lenses, helpers, control flow and the team-typed
 [patterns](#teams)) is described in [the standard library](std.md). Every module imports only the

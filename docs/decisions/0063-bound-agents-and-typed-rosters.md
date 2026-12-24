@@ -7,6 +7,8 @@
   [0026](0026-inline-children-and-definition-registry.md) (same-name child role delegation is no
   longer the default path)
 - Amended by #784: the up-front grant check stays, and a workflow is split by authority instead (see
+  the amendment below)
+- Amended by #783 (§5): the names in `options.profiles` are typed and are checked in every run (see
   the last section)
 - Builds on: [0011](0011-harness-controls-and-contracts.md) (typed harness controls),
   [0027](0027-typed-harness-registry-and-integration-helpers.md) (registered harnesses) and
@@ -224,3 +226,20 @@ Considered and not added:
 - **An entry set computed from the input** (`requiredEntries(input)`). It adds public API, a saved
   set, and resume and fork rules for when the function or its result changes. Rosters that depend on
   the input are discussed in #745.
+
+## Amendment: the names in options.profiles are always checked (#783)
+
+Section 5 keeps the `options.profiles` remap for `requireGrants` runs, and other runs ignored it. A
+map with a misspelled name, or with the old name of a renamed entry, therefore passed typecheck and
+every ordinary run, and failed only on the first `--require-grants` launch. Packages keep these maps
+by hand, so they go stale when a sibling renames an entry.
+
+Both names are now checked in every run. Each key must be a role of the child and each value a role
+of the parent: a roster entry or `text`. A wrong name is a `ConfigurationError` before the child
+starts, also under `onError: 'return'`. `ctx.workflow` types the map from the two rosters, for a
+child passed as a definition and for one dispatched by name. An erased roster keeps any string.
+
+Only the names are checked. Comparing capabilities, clamping limits and requiring grants still
+belong to `requireGrants`, so by default a child's roles remain its own. The option keeps its name,
+as the #726 amendment of [ADR 0010](0010-agent-profiles-and-grants.md) decided. The map stays out of
+step and child identity.

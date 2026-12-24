@@ -215,6 +215,22 @@ describe('std.claude shells and Web', () => {
     expect(entry.access).toBe('read');
   });
 
+  it('Web can drop its file tools and narrow WebFetch to a site (#782)', () => {
+    const entry = entryRow(
+      defineRoster({
+        Entry: {
+          ...claude.Web,
+          tools: ['WebSearch', 'WebFetch'],
+          allowedTools: ['WebSearch', 'WebFetch(domain:github.com)'],
+        },
+      }),
+    );
+    expect(entry.claude.tools).toEqual(['WebSearch', 'WebFetch']);
+    expect(entry.claude.allowedTools).toEqual(['WebSearch', 'WebFetch(domain:github.com)']);
+    expect([entry.maxTurns, entry.maxBudgetUsd, entry.timeoutMs]).toEqual([25, 2, 900_000]);
+    expect(entry.access).toBe('read');
+  });
+
   it('shell narrows Bash to its rules, denies git push by default and is exec access', () => {
     const fragment = claude.shell([...bash.gitRead, ...bash.files]);
     expect(fragment).toEqual({

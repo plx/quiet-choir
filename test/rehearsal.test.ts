@@ -1585,7 +1585,6 @@ ${body}
     const executed = await execute(
       `await ctx.exec('probe', ['qc-never-spawned', 'status']);
     const edit = await ctx.codex.text('edit', { prompt: 'edit', worktree: true });
-    if (!edit.worktree) throw new Error('missing change');
     return (await ctx.merge('integrate', [edit.worktree])).commit;`,
       selection,
       fixtureFile,

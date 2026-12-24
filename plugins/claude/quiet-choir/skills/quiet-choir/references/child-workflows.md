@@ -85,20 +85,30 @@ policy, outside identity; `execute --policy-reset` restores the default before e
 
 ## Rosters and observation
 
-By default a child's roster is its own: no role is compared to the parent's, `options.profiles` is
-accepted and ignored, and the parent's `--profile` limit rules still match by name. The child's own
-`strictProfiles` governs its call sites; a child definition's `requireGrants` is ignored, since only
-the root's (or the run's `--require-grants`) counts.
+By default a child's roster is its own: no role is compared to the parent's, and the parent's
+`--profile` limit rules still match by name. The child's own `strictProfiles` governs its call
+sites; a child definition's `requireGrants` is ignored, since only the root's (or the run's
+`--require-grants`) counts.
+
+`options.profiles` on `ctx.workflow` maps a child's role to a differently named role of the parent
+(`{ profiles: { Judge: 'Reader' } }`). A role is a roster entry name or `text`, never a decider. The
+mapping matters only under `requireGrants`, but both names are checked in every run: at typecheck
+for a typed child, and as a `ConfigurationError` before the child starts, also under
+`onError: 'return'`. When TypeScript says `No overload matches this call` about a child passed as a
+definition, check the names in the map as well as the input. For a child picked at run time
+(`input.fix ? fix : report`), typecheck accepts the roles of either, and the run checks the one it
+picked.
 
 ### requireGrants: delegation ceilings
 
 Under `requireGrants`, child roles map to parent roles of the same name by default, and
-`options.profiles` maps a child's role to a differently named parent role (an unknown child role in
-it is an error). Every entry the child lists is checked before child effects, even one this input
-never reaches. Tools, permissions, sandbox and native escape controls cannot exceed the delegated
-role; opaque controls require matching configuration. A child call's directories must be listed by
-the parent role (directory membership is literal). Missing or insufficient roles fail explicitly.
-Raw call-site capabilities are checked too, even with `strictProfiles: false`.
+`options.profiles` maps a child's role to a differently named parent role. Every entry the child
+lists is checked before child effects, even one this input never reaches. Tools, permissions,
+sandbox and native escape controls cannot exceed the delegated role; opaque controls require
+matching configuration. A child call's directories must be listed by the parent role (directory
+membership is literal). A child role without a parent role fails with
+`Child … role … has no parent roster entry …`, and one that asks for more fails explicitly. Raw
+call-site capabilities are checked too, even with `strictProfiles: false`.
 
 To compose work without a ceiling for an entry you do not need, compose a narrower child: a workflow
 whose roster lists only the entries it calls ([packages](packages.md#roster) shows the split). A

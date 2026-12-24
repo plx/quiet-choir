@@ -5,6 +5,7 @@ import type { z } from 'zod';
 import type { AnyPromptSet, ErrorMode, JsonValue, Settled } from './model.js';
 import type { MapStepError } from './fan-out.js';
 import type { AgentDefaults, CapabilityManifest } from './profiles-model.js';
+import type { AnyRoster } from './roster-model.js';
 
 /** A child declaration with erased input/output types; typed calls use WorkflowDefinition directly. */
 export interface WorkflowDeclaration {
@@ -32,21 +33,24 @@ export interface WorkflowDeclaration {
   readonly children?: readonly WorkflowDeclaration[];
   /**
    * Roster entries by name, from `defineRoster`: harness-pinned agents and decider entries, erased
-   * to their harness or decision provider.
+   * to their harness or decision provider. {@link AnyRoster} is what an inline `defineWorkflow`
+   * without a `roster` infers from this position.
    */
-  readonly roster?: Readonly<
-    Record<
-      string,
-      | {
-          /** The harness the entry is pinned to. */
-          readonly harness: string;
-        }
-      | {
-          /** The decision provider a decider entry names. */
-          readonly decider: string;
-        }
-    >
-  >;
+  readonly roster?:
+    | AnyRoster
+    | Readonly<
+        Record<
+          string,
+          | {
+              /** The harness the entry is pinned to. */
+              readonly harness: string;
+            }
+          | {
+              /** The decision provider a decider entry names. */
+              readonly decider: string;
+            }
+        >
+      >;
   /** Common agent settings, applied to every role after the text baseline. */
   readonly defaults?: AgentDefaults;
   /** Prompt sets checked before any effect (ADR 0064 section 3). */
@@ -65,14 +69,20 @@ export interface WorkflowPhase {
   readonly detail?: string;
 }
 
-/** Capability delegation for an inline child in its parent's run. */
-export interface ChildOptions {
+/**
+ * Capability delegation for an inline child in its parent's run. `ctx.workflow` fills in the role
+ * names of the child's and the parent's rosters (`RosterRoleNames`); the default accepts any name.
+ */
+export interface ChildOptions<
+  TChildRole extends string = string,
+  TParentRole extends string = string,
+> {
   /**
-   * Child role to parent role under `requireGrants`; omitted roles use the same name, and delegation
-   * never expands capabilities. Without `requireGrants` it is accepted and ignored: a child's roles
-   * are its own.
+   * Child role to parent role: a roster entry name or `text`. Omitted roles use the same name. The
+   * names are checked before the child starts, in every run. The delegation itself applies only
+   * under `requireGrants` and never expands capabilities; otherwise a child's roles are its own.
    */
-  readonly profiles?: Readonly<Record<string, string>>;
+  readonly profiles?: Readonly<Partial<Record<TChildRole, TParentRole>>>;
   /**
    * Throw a child failure by default, or save the frame's outcome and return it as
    * `Settled<O, MapStepError>`. A settled frame is terminal: resume returns the saved outcome without

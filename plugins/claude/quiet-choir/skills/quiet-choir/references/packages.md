@@ -165,24 +165,27 @@ sibling modules such as `../roster.js`, never from the manifest.
 Keep one `roster.ts` at the package root, a data-only `defineRoster` module, and let every workflow
 import it. A workflow's `roster` field lists only the entries it calls, so the shared module can be
 wider than any one workflow (under `--require-grants`, every write-capable entry in a workflow's
-roster needs a grant, so a narrow field matters there). Pick the entries with a spread of the shared
-roster:
+roster needs a grant, so a narrow field matters there). `defineWorkflow` takes only a `defineRoster`
+result, so name the shared entries to keep in another `defineRoster` call:
 
 <!-- skills-check: fragment; reason: Sibling-module imports in a workflow file of a package; ../roster.js is the package's own roster.ts. -->
 
 ```ts
-import { defineWorkflow, z } from 'quiet-choir';
+import { defineRoster, defineWorkflow, z } from 'quiet-choir';
 import { roster } from '../roster.js';
 
 export default defineWorkflow({
   name: 'review-only',
   version: '1',
-  roster: { Reviewer: roster.Reviewer },
+  roster: defineRoster({ Reviewer: roster.Reviewer }),
   input: z.object({ diff: z.string() }),
   output: z.string(),
   run: (ctx, { diff }) => ctx.roster.Reviewer.value('review', { prompt: diff }),
 });
 ```
+
+To add an entry, name it beside the entries to keep. A copy may leave entries out
+(`const { Fixer, ...readers } = roster`), but one that adds or changes an entry fails typecheck.
 
 Under `--require-grants` the grant check covers every entry a workflow lists, before the body and
 whatever the input. A flag such as `fix: false` or a stage limit does not shorten the grant list.
@@ -193,8 +196,12 @@ needs `--grant Fixer`. A parent that only reports composes `report`.
 Build entries from the `quiet-choir/std` fragments instead of retyping options: `std.claude.Text`,
 `ReadOnly` and `Edit` (and `std.codex`) carry the runtime's text, read-only and edit configurations,
 and `std.tiers` fixes a Claude model and effort (`Clerk`, `Copyist`, `Scribe`, `Mechanic`,
-`Planner`, `Skeptic`, `Surgeon`, ...). Compose by spread:
-`Mechanic: { ...std.claude.Edit, ...std.tiers.Mechanic, maxTurns: 200 }`. See
+`Planner`, `Skeptic`, `Surgeon`, ...). `std.limits` (`Brief`, `Standard`, `Extended`, `Hour`,
+`Long`) resizes the turn, spend and time limits, which a tier does not change: add `Standard` or
+larger to a `Text` role that handles a whole document. Compose by spread:
+`Mechanic: { ...std.claude.Edit, ...std.tiers.Mechanic, ...std.limits.Long }`. `std.claude.Web` also
+reads files. For a role that only reads the web, set `tools: ['WebSearch', 'WebFetch']`, and name
+the sites it may fetch with `allowedTools: ['WebSearch', 'WebFetch(domain:github.com)']`. See
 [agent calls](agent-calls.md#roster) for the entry rules.
 
 `validate --json` lists each workflow's roster in the `package` section, so you can check what a

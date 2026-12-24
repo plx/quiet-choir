@@ -487,6 +487,41 @@ describe('ctx.roster calls', () => {
     });
   });
 
+  it('runs a copy that leaves entries out with only the kept entries (#794)', async ({
+    stateDir,
+    runs,
+  }) => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- naming them leaves them out.
+    const { Mechanic, Scout, ...readers } = roster;
+    const fake = capture();
+    const names: string[][] = [];
+    const definition = defineWorkflow({
+      ...base,
+      name: 'roster-rest-copy',
+      requireGrants: true,
+      roster: readers,
+      async run(ctx) {
+        names.push(Object.keys(ctx.roster));
+        return ctx.roster.Reviewer.value('review', { prompt, schema: Review });
+      },
+    });
+    // The write-capable Mechanic is gone, so the run needs no grant.
+    await expect(
+      runs.run(definition, {
+        stateDir,
+        runId: 'rest-copy',
+        input: null,
+        harness: fake.harness,
+      }),
+    ).resolves.toMatchObject({ status: 'completed', output: { verdict: 'ok' } });
+    expect(names).toEqual([['Reviewer', 'Clerk']]);
+    expect(Object.keys(capabilityManifest(definition).profiles).sort()).toEqual([
+      'Clerk',
+      'Reviewer',
+      'text',
+    ]);
+  });
+
   it('fills a required registered option from the entry', async ({ stateDir, runs }) => {
     const fake = capture('ok');
     const moded = defineHarness({

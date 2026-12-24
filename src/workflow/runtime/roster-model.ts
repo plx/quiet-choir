@@ -99,6 +99,10 @@ export interface RosterDeciderEntry {
  * harness in `H` takes its declared option schema. There is no cross-harness block and no
  * `extends`; spread a shared entry instead. An entry that sets both `harness` and `decider` fails
  * typecheck.
+ *
+ * Declare a shared entry as `const Reader = { harness: 'claude', … } satisfies RosterEntry`. It
+ * keeps the literal harness without `as const`, and a wrong key is reported at the constant. For a
+ * registered harness write `satisfies RosterEntry<readonly [typeof myHarness]>`.
  */
 export type RosterEntry<H extends readonly HarnessDeclaration[] = readonly []> =
   | ({
@@ -285,7 +289,8 @@ export interface NamedHarness<N> {
 /**
  * The type of `ctx.roster` for a workflow whose roster is `TRoster`: one readonly agent, or
  * {@link RosterDecider} for a decider entry, per entry name ({@link RosterAgentOf}), so a
- * misspelled name fails typecheck. An unparameterized context
+ * misspelled name fails typecheck. Only the entries that are still keys of `TRoster` count, so a
+ * rest copy (`const { Writer, ...readers } = roster`) has no `Writer`. An unparameterized context
  * (`any`) gives every name a possibly-text-only agent, so a bare `WorkflowContext` helper stays
  * permissive; take an `Agent` parameter instead of reading `ctx.roster` in a helper.
  */
@@ -300,24 +305,74 @@ export type RosterAgents<TRoster> = 0 extends 1 & TRoster
           readonly harnesses: infer H extends readonly HarnessDeclaration[];
         };
       }
-    ? { readonly [K in keyof E]: RosterAgentOf<E[K], H> }
+    ? { readonly [K in keyof E as K extends keyof TRoster ? K : never]: RosterAgentOf<E[K], H> }
     : // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- no roster, no agents.
       {};
+
+/**
+ * The role names of a workflow whose roster is `TRoster`, as `ctx.workflow`'s `profiles` map spells
+ * them: its agent entries, and `text`, which every workflow has. A decider entry is not a role. A
+ * roster whose entries are not known (`any` or {@link AnyRoster}) gives `string`.
+ */
+export type RosterRoleNames<TRoster> = [AnyRoster] extends [TRoster]
+  ? string
+  : TRoster extends {
+        /** Type-only brand. */
+        readonly [rosterBrand]: {
+          /** The entries, by name. */
+          readonly entries: infer E;
+        };
+      }
+    ? | 'text'
+      | {
+          [K in keyof E & keyof TRoster & string]: E[K] extends {
+            /** The decision provider of a decider entry. */
+            readonly decider: string;
+          }
+            ? never
+            : K;
+        }[keyof E & keyof TRoster & string]
+    : string;
+
+/**
+ * What `defineWorkflow` checks its `roster` against. A spread or rest copy of a `defineRoster`
+ * result keeps the type-only brand, so the brand alone cannot show that an entry was added or
+ * changed after `defineRoster` checked it. Each entry must therefore be one the brand declares,
+ * unchanged. A copy may leave entries out.
+ */
+export type CheckedRoster<TRoster> = 0 extends 1 & TRoster
+  ? unknown
+  : TRoster extends {
+        /** Type-only brand. */
+        readonly [rosterBrand]: {
+          /** The entries, by name. */
+          readonly entries: infer E;
+        };
+      }
+    ? {
+        readonly [K in keyof TRoster as Extract<K, string>]-?: K extends keyof E
+          ? StoredRosterEntry<E[K]> & NoExtraKeys<TRoster[K], StoredRosterEntry<E[K]>>
+          : 'Entry added outside defineRoster: name it and the entries to keep in one defineRoster call';
+      }
+    : unknown;
 
 /**
  * The parameter type `defineRoster` checks entries against: each entry must match a
  * {@link RosterEntry} member, and {@link NoExtraKeys} rejects keys that member does not declare,
  * which a generic parameter would otherwise accept. This is what rejects a `codex` block or
- * `sandbox` on a Claude entry. An entry map whose names did not infer as literals (such as a
- * value typed `Record<string, RosterEntry>`) is refused, since it cannot type `ctx.roster`.
+ * `sandbox` on a Claude entry. An entry map whose names did not infer as literals is refused, since
+ * it cannot type `ctx.roster`: an entry matches neither a built-in harness nor one passed in
+ * `harnesses`, a shared entry lost its literal `harness` (declare it with `satisfies RosterEntry`),
+ * or the value is typed `Record<string, RosterEntry>`.
  */
 export type CheckedRosterEntries<
   E,
   H extends readonly HarnessDeclaration[],
 > = string extends keyof E
   ? // The entry map did not infer literally (an entry matched no harness): refuse it, rather than
-    // silently typing `ctx.roster` with an index signature.
-    never
+    // silently typing `ctx.roster` with an index signature. TypeScript prints this text as the
+    // parameter type.
+    'An entry matches no harness: check its harness name and the type of each option, pass a registered harness in `harnesses`, and declare a shared entry with `satisfies RosterEntry`'
   : E & {
       readonly [K in keyof E]: NoExtraKeys<E[K], RosterEntry<H>>;
     };

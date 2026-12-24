@@ -4,21 +4,29 @@
 import { expect, expectTypeOf, it } from 'vitest';
 import {
   defineHarness,
+  definePackage,
   defineRoster,
   defineTeam,
   defineWorkflow,
   z,
   type Agent,
   type AgentResult,
+  type AnyRoster,
+  type CheckedRosterEntries,
   type DeepReadonlyOption,
+  type EmptyRoster,
   type JsonInput,
   type JsonValue,
+  type MapStepError,
   type RegisteredAgentClient,
+  type Roster,
   type RosterAgentOf,
   type RosterAgents,
   type RosterDecider,
   type RosterDeciderEntry,
+  type RosterEntries,
   type RosterEntry,
+  type RosterRoleNames,
   type Settled,
   type WorkflowContext,
   type WorkflowDefinition,
@@ -339,6 +347,60 @@ it('types each entry from its own harness options', () => {
   expect([claude, codex, registered, rejected]).toHaveLength(4);
 });
 
+it('takes a shared entry declared with satisfies RosterEntry (#627)', () => {
+  const Reader = { harness: 'claude', tools: ['Read'], maxTurns: 3 } satisfies RosterEntry;
+  const Mechanic = { harness: 'codex', sandbox: 'workspace-write' } satisfies RosterEntry;
+  const Scout = { harness: 'fake', thinking: 'deep' } satisfies RosterEntry<readonly [typeof fake]>;
+  const Triage = { decider: 'jev' } satisfies RosterEntry;
+  const Tracker = {
+    harness: 'claude',
+    isolation: 'inherit',
+    mcpServers: { tracker: { command: 'x', args: ['--stdio'] } },
+  } satisfies RosterEntry;
+  const shared = defineRoster(
+    { Reader, Deep: { ...Reader, model: 'opus' }, Mechanic, Scout, Triage, Tracker },
+    { harnesses: [fake] },
+  );
+  const inline = defineRoster(
+    {
+      Reader: { harness: 'claude' },
+      Deep: { harness: 'claude' },
+      Mechanic: { harness: 'codex' },
+      Scout: { harness: 'fake' },
+      Triage: { decider: 'jev' },
+      Tracker: { harness: 'claude' },
+    },
+    { harnesses: [fake] },
+  );
+  // The constants keep their harness literals, so ctx.roster is typed as for inline entries.
+  expectTypeOf<RosterAgents<typeof shared>>().toEqualTypeOf<RosterAgents<typeof inline>>();
+  // @ts-expect-error -- a misspelled key is reported at the constant.
+  const misspelled = { harness: 'claude', toolz: ['Read'] } satisfies RosterEntry;
+  expect([shared.Deep.model, misspelled.harness]).toEqual(['opus', 'claude']);
+  expect(Object.keys(shared)).toEqual(Object.keys(inline));
+});
+
+it('refuses an entry that matches no harness, saying what to check (#627)', () => {
+  const widened = { harness: 'claude', tools: ['Read'] };
+  const erased: Record<string, RosterEntry> = { Reader: { harness: 'claude' } };
+  // Never called: a misspelled harness would also throw at runtime.
+  const refused = () => {
+    // @ts-expect-error -- the constant widened its harness to string.
+    defineRoster({ Reader: widened });
+    // @ts-expect-error -- maxTurns is a number.
+    defineRoster({ Reader: { harness: 'claude', maxTurns: 'x' } });
+    // @ts-expect-error -- no harness has this name.
+    defineRoster({ Reader: { harness: 'cluade' } });
+    // @ts-expect-error -- the entry names are not known.
+    defineRoster(erased);
+  };
+  expect(refused).toBeTypeOf('function');
+  // The parameter type is what the compiler prints: a sentence, not `never`.
+  type Parameter = CheckedRosterEntries<RosterEntries, readonly []>;
+  expectTypeOf<Parameter>().not.toBeNever();
+  expectTypeOf<Parameter>().toExtend<`${string}\`harnesses\`${string}satisfies RosterEntry${string}`>();
+});
+
 it('makes registered harness options readonly at every depth, keeping tuples', () => {
   const shaped = defineHarness({
     name: 'shaped',
@@ -381,6 +443,296 @@ it('accepts only a defineRoster result as a workflow roster', () => {
     run: () => Promise.resolve(null),
   });
   expect(inline.name).toBe('inline');
+});
+
+it('types ctx.roster from the entries a roster copy keeps (#794)', () => {
+  const shared = defineRoster(
+    {
+      Reviewer: { harness: 'claude', tools: ['Read'], description: 'Reviews.' },
+      Writer: { harness: 'claude', model: 'haiku' },
+      Scout: { harness: 'fake', thinking: 'deep' },
+      Triage: { decider: 'jev' },
+    },
+    { harnesses: [fake] },
+  );
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- naming Writer leaves it out.
+  const { Writer, ...rest } = shared;
+  const run = () => Promise.resolve(null);
+  const readers = defineWorkflow({
+    ...base,
+    name: 'rest-copy',
+    harnesses: [fake],
+    roster: rest,
+    run(ctx) {
+      expectTypeOf<keyof typeof ctx.roster>().toEqualTypeOf<'Reviewer' | 'Scout' | 'Triage'>();
+      expectTypeOf(ctx.roster.Reviewer).toEqualTypeOf<Agent>();
+      expectTypeOf(ctx.roster.Triage).toEqualTypeOf<RosterDecider>();
+      // @ts-expect-error -- the copy left Writer out.
+      expectTypeOf(ctx.roster).toHaveProperty('Writer');
+      return Promise.resolve(null);
+    },
+  });
+  const copy = defineWorkflow({
+    ...base,
+    name: 'whole-copy',
+    harnesses: [fake],
+    roster: { ...shared },
+    run(ctx) {
+      expectTypeOf(ctx.roster).toEqualTypeOf<RosterAgents<typeof shared>>();
+      return Promise.resolve(null);
+    },
+  });
+  const picked = defineWorkflow({
+    ...base,
+    name: 'picked',
+    roster: defineRoster({ Reviewer: shared.Reviewer }),
+    run(ctx) {
+      expectTypeOf<keyof typeof ctx.roster>().toEqualTypeOf<'Reviewer'>();
+      expectTypeOf(ctx.roster.Reviewer).toEqualTypeOf<Agent>();
+      return Promise.resolve(null);
+    },
+  });
+  /** A helper that takes any roster still passes it on. */
+  const erased = (any: AnyRoster) =>
+    defineWorkflow({ ...base, name: 'erased', roster: any, run }).name;
+  expect([Object.keys(readers.roster ?? {}), erased(shared)]).toEqual([
+    ['Reviewer', 'Scout', 'Triage'],
+    'erased',
+  ]);
+  expect([copy.roster, picked.roster]).toEqual([shared, { Reviewer: shared.Reviewer }]);
+
+  const refused = [
+    defineWorkflow({
+      ...base,
+      name: 'unbranded',
+      // @ts-expect-error -- shared entries in a plain object are not a roster.
+      roster: { Reviewer: shared.Reviewer },
+      run,
+    }),
+    defineWorkflow({
+      ...base,
+      name: 'extra',
+      // @ts-expect-error -- defineRoster never checked Extra.
+      roster: { ...shared, Extra: { harness: 'claude', sandbox: 'nope' } },
+      run,
+    }),
+    defineWorkflow({
+      ...base,
+      name: 're-pinned',
+      // @ts-expect-error -- nor the harness Reviewer is moved to.
+      roster: { ...shared, Reviewer: { harness: 'codex' } },
+      run,
+    }),
+    defineWorkflow({
+      ...base,
+      name: 'extended',
+      // @ts-expect-error -- nor an option added to Reviewer.
+      roster: { ...shared, Reviewer: { ...shared.Reviewer, sandbox: 'read-only' } },
+      run,
+    }),
+  ];
+  expect(refused).toHaveLength(4);
+});
+
+it('checks both names of an options.profiles map (#783)', () => {
+  const kid = defineWorkflow({
+    ...base,
+    name: 'kid',
+    roster: defineRoster({
+      Judge: { harness: 'claude' },
+      CodexJudge: { harness: 'codex' },
+      Triage: { decider: 'jev' },
+    }),
+    run: () => Promise.resolve(null),
+  });
+  const bare = defineWorkflow({ ...base, name: 'bare', run: () => Promise.resolve(null) });
+  const roster = defineRoster({ Reader: { harness: 'claude' }, Route: { decider: 'jev' } });
+  const settled = { onError: 'return' } as const;
+  const parent = defineWorkflow({
+    ...base,
+    name: 'parent',
+    children: [kid, bare],
+    roster,
+    async run(ctx) {
+      const mapped = { Judge: 'Reader', CodexJudge: 'text', text: 'Reader' } as const;
+      await ctx.workflow('a', kid, null, { profiles: mapped });
+      await ctx.workflow('b', 'kid', null, { profiles: mapped });
+      expectTypeOf(
+        await ctx.workflow('c', kid, null, { profiles: mapped, ...settled }),
+      ).toEqualTypeOf<Settled<null, MapStepError>>();
+      expectTypeOf(
+        await ctx.workflow('d', 'kid', null, { profiles: mapped, ...settled }),
+      ).toEqualTypeOf<Settled<null, MapStepError>>();
+      await ctx.workflow('e', bare, null, { profiles: { text: 'Reader' } });
+
+      // @ts-expect-error -- the child has no Judges.
+      await ctx.workflow('f', kid, null, { profiles: { Judges: 'Reader' } });
+      // @ts-expect-error -- nor does it by name.
+      await ctx.workflow('g', 'kid', null, { profiles: { Judges: 'Reader' } });
+      // @ts-expect-error -- this workflow has no Reeder.
+      await ctx.workflow('h', kid, null, { profiles: { Judge: 'Reeder' } });
+      // @ts-expect-error -- nor for a child called by name.
+      await ctx.workflow('i', 'kid', null, { profiles: { Judge: 'Reeder' } });
+      // @ts-expect-error -- a settled call checks the names too.
+      await ctx.workflow('j', kid, null, { profiles: { Judges: 'Reader' }, ...settled });
+      // @ts-expect-error -- also by name.
+      await ctx.workflow('k', 'kid', null, { profiles: { Judge: 'Reeder' }, ...settled });
+      // @ts-expect-error -- a child's decider is not a role.
+      await ctx.workflow('l', kid, null, { profiles: { Triage: 'Reader' } });
+      // @ts-expect-error -- nor is the parent's.
+      await ctx.workflow('m', kid, null, { profiles: { Judge: 'Route' } });
+      // @ts-expect-error -- a child without a roster has only text.
+      await ctx.workflow('n', bare, null, { profiles: { Judge: 'Reader' } });
+      return null;
+    },
+  });
+  // A child picked at run time, from definitions whose rosters differ.
+  const other = defineWorkflow({
+    ...base,
+    name: 'other',
+    roster: defineRoster({ Judge: { harness: 'claude' }, Fixer: { harness: 'codex' } }),
+    run: () => Promise.resolve(null),
+  });
+  const picking = defineWorkflow({
+    ...base,
+    name: 'picking',
+    roster,
+    async run(ctx) {
+      const picked = Date.now() > 0 ? kid : other;
+      expectTypeOf(await ctx.workflow('a', picked, null)).toEqualTypeOf<null>();
+      expectTypeOf(await ctx.workflow('b', picked, null, settled)).toEqualTypeOf<
+        Settled<null, MapStepError>
+      >();
+      await ctx.workflow('c', Date.now() > 0 ? bare : other, null);
+      for (const each of Object.values({ kid, other, bare })) await ctx.workflow('d', each, null);
+      // The map takes the names of every candidate; the run checks the one it picked.
+      await ctx.workflow('e', picked, null, { profiles: { Judge: 'Reader', Fixer: 'text' } });
+      // @ts-expect-error -- no candidate has Judges.
+      await ctx.workflow('f', picked, null, { profiles: { Judges: 'Reader' } });
+      // @ts-expect-error -- this workflow has no Reeder.
+      await ctx.workflow('g', picked, null, { profiles: { Judge: 'Reeder' }, ...settled });
+      return null;
+    },
+  });
+  // A bare context, an erased definition and an erased declaration keep any name.
+  const permissive = async (
+    ctx: WorkflowContext,
+    child: WorkflowDefinition<null, null>,
+    any: AnyRoster,
+  ) => {
+    await ctx.workflow('a', child, null, { profiles: { Any: 'Name' } });
+    await ctx.workflow('b', 'any', null, { profiles: { Any: 'Name' } });
+    await ctx.workflow('c', kid, null, { profiles: { Judge: 'Name' } });
+    // @ts-expect-error -- the child's own names are still known here.
+    await ctx.workflow('d', kid, null, { profiles: { Judges: 'Name' } });
+    return defineWorkflow({
+      ...base,
+      name: 'erased',
+      roster: any,
+      run: (inner) => inner.workflow('e', kid, null, { profiles: { Judge: 'Name' } }),
+    });
+  };
+  expect([parent.name, picking.name, typeof permissive]).toEqual(['parent', 'picking', 'function']);
+  expectTypeOf<RosterRoleNames<typeof roster>>().toEqualTypeOf<'Reader' | 'text'>();
+  expectTypeOf<RosterRoleNames<EmptyRoster>>().toEqualTypeOf<'text'>();
+  expectTypeOf<RosterRoleNames<Roster>>().toEqualTypeOf<string>();
+});
+
+it('takes inline definitions as children and package workflows (#642)', () => {
+  const Reader = { harness: 'claude', tools: ['Read'] } satisfies RosterEntry;
+  const main = defineWorkflow({
+    ...base,
+    name: 'inline-children',
+    children: [
+      defineWorkflow({
+        ...base,
+        name: 'bare',
+        output: z.object({ n: z.number() }),
+        run(ctx) {
+          expectTypeOf(ctx.roster).not.toHaveProperty('Reader');
+          // @ts-expect-error -- a child without a roster has no entries.
+          expectTypeOf(ctx.roster.Reader).toBeUnknown();
+          return Promise.resolve({ n: 1 });
+        },
+      }),
+      defineWorkflow({
+        ...base,
+        name: 'reading',
+        roster: defineRoster({ Reader }),
+        run(ctx) {
+          expectTypeOf<keyof typeof ctx.roster>().toEqualTypeOf<'Reader'>();
+          expectTypeOf(ctx.roster.Reader).toEqualTypeOf<Agent>();
+          return Promise.resolve(null);
+        },
+      }),
+    ],
+    async run(ctx) {
+      // By-name dispatch still knows each inline child.
+      expectTypeOf(await ctx.workflow('a', 'bare', null)).toEqualTypeOf<{ n: number }>();
+      expectTypeOf(await ctx.workflow('b', 'reading', null)).toEqualTypeOf<null>();
+      // @ts-expect-error -- no child has this name.
+      await ctx.workflow('c', 'missing', null);
+      return null;
+    },
+  });
+  const bundle = definePackage({
+    root: import.meta.dirname,
+    name: 'inline-package',
+    version: '1',
+    workflows: [
+      main,
+      defineWorkflow({ ...base, name: 'in-place', run: () => Promise.resolve(null) }),
+    ],
+  });
+  expect(bundle.workflows.map((workflow) => workflow.name)).toEqual([
+    'inline-children',
+    'in-place',
+  ]);
+  expect(main.children?.map((child) => child.name)).toEqual(['bare', 'reading']);
+});
+
+it('derives a subset and a superset by naming entries (#625, #626)', () => {
+  const limits = { timeoutMs: 300_000 };
+  const shared = defineRoster(
+    {
+      Reader: { harness: 'claude', tools: ['Read'], maxTurns: 20, ...limits },
+      CodexReader: { harness: 'codex', sandbox: 'read-only', ...limits },
+      Scout: { harness: 'fake', thinking: 'deep' },
+      Triage: { decider: 'jev', model: 'jev-1' },
+      Writer: { harness: 'claude', tools: ['Edit'] },
+    },
+    { harnesses: [fake] },
+  );
+  const { Reader, CodexReader, Scout, Triage } = shared;
+  const subset = defineRoster({ Reader, CodexReader });
+  const superset = defineRoster(
+    { Reader, CodexReader, Scout, Triage, Extra: { harness: 'codex', effort: 'high' } },
+    { harnesses: [fake] },
+  );
+  type Shared = RosterAgents<typeof shared>;
+  type Superset = RosterAgents<typeof superset>;
+  expectTypeOf<RosterAgents<typeof subset>>().toEqualTypeOf<
+    Pick<Shared, 'Reader' | 'CodexReader'>
+  >();
+  expectTypeOf<Omit<Superset, 'Extra'>>().toEqualTypeOf<Omit<Shared, 'Writer'>>();
+  expectTypeOf<Superset['Extra']>().toEqualTypeOf<Shared['CodexReader']>();
+  expect(subset).toEqual({ Reader, CodexReader });
+  expect(superset).toEqual({
+    Reader: { harness: 'claude', tools: ['Read'], maxTurns: 20, timeoutMs: 300_000 },
+    CodexReader: { harness: 'codex', sandbox: 'read-only', timeoutMs: 300_000 },
+    Scout: { harness: 'fake', thinking: 'deep' },
+    Triage: { decider: 'jev', model: 'jev-1' },
+    Extra: { harness: 'codex', effort: 'high' },
+  });
+  // Never called: naming Scout alone would also throw at runtime.
+  const refused = () => {
+    // @ts-expect-error -- a registered harness must be passed again.
+    defineRoster({ Scout });
+    const claudeLimits = { ...limits, maxTurns: 20 };
+    // @ts-expect-error -- maxTurns is a Claude-only limit.
+    defineRoster({ CodexReader: { harness: 'codex', ...claudeLimits } });
+  };
+  expect(refused).toBeTypeOf('function');
 });
 
 it('types a decider entry as ctx.decide with the provider and model fixed', () => {

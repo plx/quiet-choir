@@ -5,7 +5,7 @@
     "02-idiomatic-ports": {
       "lifecycle-stages.ts": 110,
       "mutation-worker.ts": 45,
-      "roster.ts": 34,
+      "roster.ts": 35,
       "support.ts": 69
     }
   },
@@ -184,7 +184,7 @@
           }
         },
         "2": {
-          "formattedLines": 148,
+          "formattedLines": 147,
           "agentCalls": 4,
           "writeToolCalls": 2,
           "strictErrors": 0,

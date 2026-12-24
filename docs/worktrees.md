@@ -46,7 +46,6 @@ const edit = await ctx.roster.Editor.text('edit', {
   prompt: 'Fix the failing parser test.',
   worktree: true,
 });
-if (!edit.worktree) throw new Error('Missing isolated change');
 const integration = await ctx.merge('integrate', [edit.worktree]);
 ```
 
@@ -73,11 +72,14 @@ paths `worktrees.setup` created and the `worktrees.captureExclude` patterns (see
 pins it under `refs/quiet-choir/<run>/<namespace>/…`. Hooks and commit signing are disabled for
 these internal Git operations. The agent need not run Git commits.
 
-An isolated `object()` or `text()` result includes `worktree: { base, commit, ref, files }`.
-`commit` and `ref` are null when unchanged from the base. File statuses are added, modified,
-deleted, or renamed; rename paths name the destination. Ordinary and legacy results omit `worktree`,
-keeping their existing schema and replay identities. `value()` returns only the output; use a result
-method or a shared handle when later integration needs the captured change.
+An isolated `object()` or `text()` result includes `worktree: { base, commit, ref, files }`. It is
+always there on a call that passes `worktree`: live, on replay and in the `ok` value of
+`onError: 'return'`. The types say so (`IsolatedAgentResult`), so it needs no check. When the option
+itself may be missing, as in a conditional spread, `result.worktree` stays optional. `commit` and
+`ref` are null when unchanged from the base. File statuses are added, modified, deleted, or renamed;
+rename paths name the destination. Ordinary and legacy results omit `worktree`, keeping their
+existing schema and replay identities. `value()` returns only the output; use a result method or a
+shared handle when later integration needs the captured change.
 
 The directory is a cache. Pinned commits are the durable record. Completed replay runs neither Git
 nor the harness. Effects remain at least once: a crash before checkpoint completion may repeat an
@@ -232,7 +234,7 @@ export default defineWorkflow({
       prompt: 'Fix the failing test.',
       worktree: true,
     });
-    return edit.worktree?.files.map((file) => file.path) ?? [];
+    return edit.worktree.files.map((file) => file.path);
   },
 });
 ```

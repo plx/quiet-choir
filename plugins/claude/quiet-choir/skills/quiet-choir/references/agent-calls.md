@@ -78,11 +78,17 @@ export default defineWorkflow({
   `harness` is the discriminant: `'claude'` takes `ClaudeOptions`, `'codex'` takes `CodexOptions`,
   and a registered harness takes its declared schema. A Codex key on a Claude entry fails typecheck:
   there are no cross-harness `claude:` and `codex:` blocks, so a role that serves both harnesses
-  becomes one entry per harness (`Reader`, `CodexReader`).
-- There is no `extends`: spread a shared entry (`{ ...Reviewer, model: 'sonnet' }`). An entry sets
-  no per-call keys (`prompt`, `schema`, `cwd`, `worktree`, `onError`, `retry`); a standing prompt is
-  a string or a rendered [`Prompt`](prompts.md) in `appendSystemPrompt`. Names are PascalCase
-  identifiers; `text`, `readonly` and `edit` are refused.
+  becomes one entry per harness (`Reader`, `CodexReader`). Spread the limits both accept
+  (`timeoutMs`, `idleTimeoutMs`) from one object; `maxTurns` and `maxBudgetUsd` are Claude-only.
+- There is no `extends`: spread a shared entry (`{ ...Reviewer, model: 'sonnet' }`). Declare one as
+  `const Reviewer = { harness: 'claude', … } satisfies RosterEntry`, which keeps the literal harness
+  without `as const` (`satisfies RosterEntry<readonly [typeof myHarness]>` for a registered one).
+  The typecheck error `An entry matches no harness` means a misspelled harness, an option of the
+  wrong type, a shared constant without `satisfies`, or a registered harness missing from this
+  call's `{ harnesses: [...] }`. An entry sets no per-call keys (`prompt`, `schema`, `cwd`,
+  `worktree`, `onError`, `retry`); a standing prompt is a string or a rendered
+  [`Prompt`](prompts.md) in `appendSystemPrompt`. Names are PascalCase identifiers; `text`,
+  `readonly` and `edit` are refused.
 - `ctx.roster.Name` is the entry's harness client bound to it, so a call takes the prompt, the
   schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`onError`, `retry`, deadlines), and
   `ctx.roster.Reviwer` fails typecheck. A call's `addDirs` append to the entry's. Pass an agent to a
@@ -100,8 +106,11 @@ export default defineWorkflow({
 - Inside an inline child, `ctx.roster` is the child's own roster, so read it where you call it
   rather than carrying a parent's agent through shared state.
 - A [package](packages.md#roster) keeps one `roster.ts` at its root, which its workflows import.
-  Each workflow's `roster` field lists only the entries it calls, and `workflow validate --json`
-  reports each workflow's roster in the `package` section.
+  Each workflow's `roster` field is a `defineRoster` of only the entries it calls, and
+  `workflow validate --json` reports each workflow's roster in the `package` section.
+- To derive a smaller or larger roster, name the entries to keep, and any new ones, in another
+  `defineRoster` call: `defineRoster({ Reader: roster.Reader, Tester: { … } })`. Each entry keeps
+  its type. `{ ...roster, Tester: { … } }` fails typecheck.
 
 A decider entry, `{ decider, model?, description? }`, names one of the workflow's `decisions`
 instead of a harness (checked when the workflow loads). `ctx.roster.Name` is then `{ decide }`:
@@ -316,11 +325,11 @@ per-call retries or settled error handling cannot bypass a latched run gate.
 
 ## Child rosters and delegation
 
-A child has its own roster: nothing is compared to the parent's entries, and `ctx.workflow`'s
-`profiles` option is accepted and ignored; the parent's `--profile` limit rules still match by name.
-Parent-child ceilings apply only under `requireGrants`: inline child roles map to parent roles of
-the same name (or the `ctx.workflow` `options.profiles` remap maps them explicitly), and missing or
-insufficient grants fail before child effects. Child tool exposure cannot grow; mapped parent model
-and effort defaults and limit overrides pass down, and limits are bounded by the parent. A parent
-`onPermissionDenied: 'fail'` passes down too; a child cannot weaken it to `warn`. Root concurrency
-and budgets span every frame. See [child workflows](child-workflows.md).
+A child has its own roster: nothing is compared to the parent's entries, and the parent's
+`--profile` limit rules still match by name. The role names in `ctx.workflow`'s `profiles` option
+are checked in every run. Parent-child ceilings apply only under `requireGrants`: inline child roles
+map to parent roles of the same name (or the `ctx.workflow` `options.profiles` remap maps them
+explicitly), and missing or insufficient roles fail before child effects. Child tool exposure cannot
+grow; mapped parent model and effort defaults and limit overrides pass down, and limits are bounded
+by the parent. A parent `onPermissionDenied: 'fail'` passes down too; a child cannot weaken it to
+`warn`. Root concurrency and budgets span every frame. See [child workflows](child-workflows.md).

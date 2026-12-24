@@ -17,6 +17,35 @@
   (#489). `workflow cancel`, `tick`, `resume` and the other writers created `<stateDir>/<runId>/`
   for the lock and kept it. Every release of the run lock now removes that directory if it is empty,
   also for a run whose record is still a flat `<runId>.json`. A directory with any content stays.
+- Type the captured change as present on an agent call that passes `worktree` (#769; amends ADR
+  0022). `text` and `object` with `worktree: true`, `{ base }` or a handle now return
+  `IsolatedAgentResult`, on every client, roster entry and bound agent, and in the `ok` value of
+  `onError: 'return'`. `worktree` stays optional when the option itself may be missing. You can drop
+  `if (!result.worktree) throw …`, but a check inside a settled map's mapper is part of the map's
+  identity, so removing it there needs `--accept-code-change` on resume. An options variable that
+  passes `worktree` may no longer carry an unknown key, and a helper with a type parameter for the
+  options (`O extends BoundCallOptions`) must take `BoundCallOptions` itself instead.
+- Check the role names in `ctx.workflow`'s `options.profiles` in every run, and type them from the
+  child's and the parent's rosters (#783; amends ADR 0063 and ADR 0026). The map was ignored without
+  `requireGrants`, so a misspelled or renamed entry failed only on the first `--require-grants`
+  launch. A wrong name now fails typecheck, and otherwise fails as a `ConfigurationError` before the
+  child starts, also under `onError: 'return'`. A saved run whose workflow has a wrong name is
+  refused on resume: correct the map and resume with `--accept-code-change`. The refusal of a child
+  role without a ceiling now says `has no parent roster entry`, not `no parent grant`.
+- Accept a `defineWorkflow` call without a `roster` written directly in `children` or in
+  `definePackage({ workflows })` (#642). It failed typecheck with "Index signature for type 'string'
+  is missing in type 'AnyRoster'". A definition with a roster, or one imported from its own module,
+  already worked.
+- Say what is wrong when `defineRoster` refuses an entry that matches no harness (#627). The type
+  error named only `never`. It now says to check the harness name and the option types, to pass a
+  registered harness in `harnesses`, and to declare a shared entry with `satisfies RosterEntry`,
+  which needs no `as const`.
+- Type `ctx.roster` from the entries a workflow's roster still has (#794; ADR 0063). A copy such as
+  `const { Writer, ...readers } = roster` kept every entry in the type, so a call to
+  `ctx.roster.Writer` compiled and failed at run time. That call now fails typecheck. A copy that
+  adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
+  `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
+  on to `defineWorkflow` must take `AnyRoster` instead.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

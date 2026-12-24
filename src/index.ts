@@ -85,6 +85,11 @@ export type {
   HarnessResponse,
   Harness,
   AgentResult,
+  AgentResultOf,
+  IsolatedAgentResult,
+  WorktreeSelection,
+  AgentCallOptions,
+  CallExcess,
   AgentClient,
   Agent,
   BoundCallOptions,
@@ -102,6 +107,7 @@ export type {
   ChildNamesOf,
   ChildInputOf,
   ChildOutputOf,
+  ChildRoleNamesOf,
 } from './workflow/runtime/model.js';
 export { CheckpointError } from './workflow/runtime/checkpoint.js';
 export { ConfigurationError } from './workflow/runtime/configuration-error.js';
@@ -170,6 +176,7 @@ export { stepId } from './workflow/runtime/identity.js';
 export { defineRoster } from './workflow/runtime/roster.js';
 export type {
   AnyRoster,
+  CheckedRoster,
   CheckedRosterEntries,
   EmptyRoster,
   NamedHarness,
@@ -185,6 +192,7 @@ export type {
   RosterEntryCommon,
   RosterEntryOptions,
   RosterOptions,
+  RosterRoleNames,
   StoredRosterEntry,
   DeepReadonlyOption,
 } from './workflow/runtime/roster-model.js';

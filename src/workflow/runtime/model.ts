@@ -40,11 +40,17 @@ import type {
 } from './wait-model.js';
 import type { PhaseOptions } from './observability-model.js';
 import type { z } from 'zod';
-import type { AgentDefaults } from './profiles-model.js';
+import type { AgentDefaults, NoExtraKeys } from './profiles-model.js';
 import type { MapStepError } from './fan-out.js';
 import type { ModelUsage, TokenCounts } from './usage-model.js';
 import type { ChildOptions, WorkflowDeclaration, WorkflowPhase } from './child-model.js';
-import type { AnyRoster, EmptyRoster, RosterAgents } from './roster-model.js';
+import type {
+  AnyRoster,
+  CheckedRoster,
+  EmptyRoster,
+  RosterAgents,
+  RosterRoleNames,
+} from './roster-model.js';
 import type { perCallOnlyKeys } from './per-call-keys.js';
 import type {
   DecideOptions,
@@ -477,7 +483,10 @@ export interface Harness {
 export interface AgentResult<T> {
   /** Extensible native diagnostics; absent from legacy or custom results. */
   readonly diagnostics?: AgentDiagnostics;
-  /** Captured change for isolated calls; absent for ordinary and legacy results. */
+  /**
+   * The captured change. A call that passes `worktree` always has one ({@link IsolatedAgentResult});
+   * ordinary and legacy results have none.
+   */
   readonly worktree?: WorktreeChange;
   /** Validated output, inferred from the schema for object calls. */
   readonly output: T;
@@ -486,6 +495,63 @@ export interface AgentResult<T> {
   /** Harness-reported usage. */
   readonly usage: AgentUsage;
 }
+
+/**
+ * The result of an agent call that passes `worktree`: the captured change is always present, live,
+ * on replay and in the `ok` value of a settled call.
+ */
+export type IsolatedAgentResult<T> = AgentResult<T> & {
+  /** The captured change; its `files` are empty when the agent changed nothing. */
+  readonly worktree: WorktreeChange;
+};
+
+/** The options an agent call infers to tell whether it passes `worktree`; see {@link AgentResultOf}. */
+export interface WorktreeSelection {
+  /** The call's checkout selector; see {@link AgentOptions.worktree}. */
+  readonly worktree?: AgentWorktree | undefined;
+}
+
+/**
+ * The result of a `text` or `object` call with options `P`: an {@link IsolatedAgentResult} when `P`
+ * certainly passes `worktree`, else an {@link AgentResult} whose `worktree` may be absent. An
+ * optional or possibly `undefined` `worktree`, such as one from a conditional spread, is not
+ * certain.
+ */
+export type AgentResultOf<T, P> = [P] extends [Readonly<Record<'worktree', AgentWorktree>>]
+  ? IsolatedAgentResult<T>
+  : AgentResult<T>;
+
+/**
+ * What an agent call's inferred options `P` must also match: no key outside `K`, and no unknown key
+ * inside `worktree`. A generic parameter is not checked for excess properties, so this restores the
+ * check, as {@link BindExcess} does for `bind`.
+ */
+export type CallExcess<P, K> = Readonly<Record<Exclude<keyof P, K>, never>> &
+  (P extends {
+    /** The call's checkout selector. */
+    readonly worktree?: infer W;
+  }
+    ? {
+        /** Refuses a key that no {@link AgentWorktree} form declares. */
+        readonly worktree?: NoExtraKeys<W, AgentWorktree>;
+      }
+    : unknown);
+
+/**
+ * The `options` parameter of `text` and `object` on a client with options `O`: `O` with the fields
+ * `X` that the signature types itself (`onError`, and `schema` for `object`), plus the options `P`
+ * inferred from the call, which type the result ({@link AgentResultOf}). `O` is taken without its
+ * own `onError`: TypeScript infers nothing from an argument whose type equals a member of this
+ * intersection, so a variable typed as the client's options would lose its error mode. The key is
+ * remapped away because `Omit` would also drop the declared keys, `prompt` included, of a registered
+ * harness whose option schema accepts any key.
+ */
+export type AgentCallOptions<O, X, P> = (O extends unknown
+  ? { readonly [K in keyof O as K extends 'onError' ? never : K]: O[K] }
+  : never) &
+  X &
+  P &
+  CallExcess<P, (O extends unknown ? keyof O : never) | keyof X>;
 
 /**
  * Option keys that only a call may set (ADR 0063 section 1): the prompt and schema are the work,
@@ -637,21 +703,35 @@ export interface AgentClient<TOptions extends AgentOptions> {
     id: string,
     options: TOptions & { readonly schema?: never; readonly onError?: TMode | undefined },
   ): Promise<EffectResult<string, TMode>>;
-  /** Invoke the harness for a plain text response. */
-  text<TMode extends ErrorMode = 'throw'>(
+  /**
+   * Invoke the harness for a plain text response. The result of a call that passes `worktree`
+   * always has the captured change ({@link AgentResultOf}).
+   */
+  text<TMode extends ErrorMode = 'throw', P extends WorktreeSelection = WorktreeSelection>(
     id: string,
-    options: TOptions & { readonly onError?: TMode | undefined },
-  ): Promise<EffectResult<AgentResult<string>, TMode>>;
-  /** Request structured output and validate it locally before checkpointing. */
-  object<T>(
+    options: AgentCallOptions<TOptions, { readonly onError?: TMode | undefined }, P>,
+  ): Promise<EffectResult<AgentResultOf<string, P>, TMode>>;
+  /**
+   * Request structured output and validate it locally before checkpointing. The result of a call
+   * that passes `worktree` always has the captured change ({@link AgentResultOf}).
+   */
+  object<T, P extends WorktreeSelection = WorktreeSelection>(
     id: string,
-    options: TOptions & { readonly schema: z.ZodType<T>; readonly onError: 'return' },
-  ): Promise<Settled<AgentResult<T>>>;
+    options: AgentCallOptions<
+      TOptions,
+      { readonly schema: z.ZodType<T>; readonly onError: 'return' },
+      P
+    >,
+  ): Promise<Settled<AgentResultOf<T, P>>>;
   /** Request structured output with an inferred or dynamic error mode. */
-  object<T, TMode extends ErrorMode = 'throw'>(
+  object<T, TMode extends ErrorMode = 'throw', P extends WorktreeSelection = WorktreeSelection>(
     id: string,
-    options: TOptions & { readonly schema: z.ZodType<T>; readonly onError?: TMode | undefined },
-  ): Promise<EffectResult<AgentResult<T>, TMode>>;
+    options: AgentCallOptions<
+      TOptions,
+      { readonly schema: z.ZodType<T>; readonly onError?: TMode | undefined },
+      P
+    >,
+  ): Promise<EffectResult<AgentResultOf<T, P>, TMode>>;
 }
 
 /** Retry policy explicitly opted into for an effect that is safe to repeat. */
@@ -768,6 +848,27 @@ export type ChildOutputOf<TChildren, N extends string> =
       : JsonValue;
 
 /**
+ * Role names of declared child `N` ({@link RosterRoleNames}), or `string` when the children are not
+ * known precisely (see {@link ChildNamesOf}).
+ */
+export type ChildRoleNamesOf<TChildren, N extends string> =
+  string extends ChildNamesOf<TChildren>
+    ? string
+    : TChildren extends readonly WorkflowDeclaration[]
+      ? RosterRoleNames<
+          NonNullable<
+            Extract<
+              TChildren[number],
+              {
+                /** Declared child name. */
+                readonly name: N;
+              }
+            >['roster']
+          >
+        >
+      : string;
+
+/**
  * Durable operations available to ordinary TypeScript workflow code. `TStrict` is the workflow's
  * `strictProfiles` literal: exactly `true` omits role-owned capability keys from call-site option
  * types, and the default `boolean` keeps them, so an unparameterized helper context stays permissive.
@@ -799,7 +900,8 @@ export interface WorkflowContext<
   /**
    * Run a typed child inline with validated I/O, recorded identity, and a scoped effect namespace.
    * With `onError: 'return'`, the frame's outcome is saved and returned as
-   * `Settled<O, MapStepError>`; resume replays it without running the child body again.
+   * `Settled<O, MapStepError>`; resume replays it without running the child body again. The names in
+   * `profiles` are checked against the child's and this workflow's rosters.
    */
   workflow<
     I,
@@ -808,11 +910,19 @@ export interface WorkflowContext<
     S extends boolean,
     C extends readonly WorkflowDeclaration[],
     M extends string,
+    // The child itself, not its roster: a roster also types the context of `run`, so two rosters
+    // never fit one parameter, and a call could not pick between two children at run time.
+    P extends Pick<WorkflowDeclaration, 'roster'>,
   >(
     id: string,
-    child: WorkflowDefinition<I, O, H, S, C, M>,
+    child: WorkflowDefinition<I, O, H, S, C, M> & P,
     input: NoInfer<I>,
-    options: ChildOptions & { readonly onError: 'return' },
+    options: ChildOptions<
+      RosterRoleNames<NonNullable<NoInfer<P>['roster']>>,
+      RosterRoleNames<TRoster>
+    > & {
+      readonly onError: 'return';
+    },
   ): Promise<Settled<O, MapStepError>>;
   /** Run a typed child inline with an inferred or dynamic error mode. */
   workflow<
@@ -822,12 +932,18 @@ export interface WorkflowContext<
     S extends boolean,
     C extends readonly WorkflowDeclaration[],
     M extends string,
+    P extends Pick<WorkflowDeclaration, 'roster'>,
     TMode extends ErrorMode = 'throw',
   >(
     id: string,
-    child: WorkflowDefinition<I, O, H, S, C, M>,
+    child: WorkflowDefinition<I, O, H, S, C, M> & P,
     input: NoInfer<I>,
-    options?: ChildOptions & { readonly onError?: TMode | undefined },
+    options?: ChildOptions<
+      RosterRoleNames<NonNullable<NoInfer<P>['roster']>>,
+      RosterRoleNames<TRoster>
+    > & {
+      readonly onError?: TMode | undefined;
+    },
   ): Promise<EffectResult<O, TMode, MapStepError>>;
   /**
    * Dispatch only among the current workflow's declared children; the runtime validates input and
@@ -841,14 +957,18 @@ export interface WorkflowContext<
     id: string,
     childName: N & ChildNamesOf<TChildren>,
     input: NoInfer<ChildInputOf<TChildren, N>>,
-    options: ChildOptions & { readonly onError: 'return' },
+    options: ChildOptions<ChildRoleNamesOf<TChildren, N>, RosterRoleNames<TRoster>> & {
+      readonly onError: 'return';
+    },
   ): Promise<Settled<ChildOutputOf<TChildren, N>, MapStepError>>;
   /** Dispatch a declared child by name with an inferred or dynamic error mode. */
   workflow<const N extends string, TMode extends ErrorMode = 'throw'>(
     id: string,
     childName: N & ChildNamesOf<TChildren>,
     input: NoInfer<ChildInputOf<TChildren, N>>,
-    options?: ChildOptions & { readonly onError?: TMode | undefined },
+    options?: ChildOptions<ChildRoleNamesOf<TChildren, N>, RosterRoleNames<TRoster>> & {
+      readonly onError?: TMode | undefined;
+    },
   ): Promise<EffectResult<ChildOutputOf<TChildren, N>, TMode, MapStepError>>;
   /**
    * Integrate pinned changes in input order; only target checkout modifies the source working tree.
@@ -1167,7 +1287,8 @@ export interface WorkflowDefinition<
  * type level. An inline `defaults` literal gets TypeScript's ordinary excess-property checks, so
  * the removed `profiles` field and `defaults.profile` (#726) fail typecheck. The `roster`
  * (`TRoster`) is inferred as the `defineRoster` result's type, which types `ctx.roster`; without
- * one the context has no roster entries.
+ * one the context has no roster entries. A copy of a roster may leave entries out; one that adds or
+ * changes an entry outside `defineRoster` fails typecheck ({@link CheckedRoster}).
  */
 export function defineWorkflow<
   TInput,
@@ -1178,7 +1299,9 @@ export function defineWorkflow<
   const TName extends string = string,
   TRoster extends AnyRoster = EmptyRoster,
 >(
-  definition: WorkflowDefinition<TInput, TOutput, H, TStrict, TChildren, TName, TRoster>,
+  definition: WorkflowDefinition<TInput, TOutput, H, TStrict, TChildren, TName, TRoster> & {
+    readonly roster?: CheckedRoster<NoInfer<TRoster>>;
+  },
 ): WorkflowDefinition<TInput, TOutput, H, TStrict, TChildren, TName, TRoster> {
   if (!definition.name.trim() || !definition.version.trim()) {
     throw new Error('Workflow name and version must be nonempty.');
