@@ -387,11 +387,16 @@ CLI adapter tests take their capture from the `cli` fixture in `test/setup/cli-c
 `it` from that module (it extends the state-directory `it`, so `stateDir` and `runs` remain
 available) and destructure it: `async ({ cli }) => …`, or `async (value, { cli }) => …` with
 `it.for`. `cli.run(Command, argv)` runs one command class from the project root and returns its
-`error`, `stdout`, `stderr` and `exitCode`.
+`error`, `stdout`, `stderr` and `exitCode`. No test file sets its own console spies to capture a
+command.
 
 - Each call installs and restores its own console spies, and resets `process.exitCode` before the
   command runs and again after reading it. Assert on the result's `exitCode`; never read or assign
   `process.exitCode` in these tests.
+- `stdout` and `stderr` hold what the command passed to the console. For a command that writes raw
+  lines, such as `workflow events`, pass `{ streams: true }` as the third argument: that call also
+  captures `process.stdout.write` and `process.stderr.write`, and `stdoutWrites` and `stderrWrites`
+  keep raw writes and console lines in the order they were made.
 - A second `cli.run` while one is in flight from the same test is refused.
 - At teardown the handle is closed, so a timed-out body's later `cli.run` is refused, and the call
   in flight is awaited, while that test's mocks are still installed, before the next test starts.
@@ -401,9 +406,7 @@ available) and destructure it: `async ({ cli }) => …`, or `async (value, { cli
 A stale body can still run code between its awaits that does not go through `cli.run`, such as a
 `vi.spyOn` on an executor prototype after an `await` on `mkdtemp`, so keep the slow work in a test
 inside `cli.run` and keep timeouts measured. `test/cli-capture-fixture.test.ts` forces a timeout
-with a fake command and checks the drain, the refusal and the next test's clean state. Other suites
-with a local console-spy capture helper (`run-result-cli`, `pending-cli`, `run-prune`,
-`events-follow`, `doctor`) can move to the fixture incrementally.
+with a fake command and checks the drain, the refusal and the next test's clean state.
 
 ## Harness protocol captures
 
