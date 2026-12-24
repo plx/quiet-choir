@@ -7,11 +7,6 @@
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished
   checkout is now deleted, and a handle's checkout is created again. A `.git` file that names a
   missing registration outside the recorded repository is still refused.
-- Record the `AGENTS.md` files that an `inherit` Claude call loads (#901). Claude reads `AGENTS.md`
-  and `.claude/AGENTS.md` from `cwd` and every directory above it, unless a `CLAUDE.md` or
-  `CLAUDE.local.md` there holds text. An empty one, or one with only comments, does not stop them.
-  `projectInstructions` now lists them with the kind `agents`, together with their `@` imports, and
-  `configuration doctor` names them. No record shape or identity changes.
 - Record the `AGENTS.md` files that an `inherit` Claude call loads (#901). By default, Claude reads
   `AGENTS.md` and `.claude/AGENTS.md` from `cwd` and every directory above it, unless a `CLAUDE.md`
   or `CLAUDE.local.md` there holds text. An empty one, or one with only comments, does not stop
