@@ -2,6 +2,11 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Name the workflow, the harness and the option when a registered harness's option has no JSON
+  Schema, such as a bare `.transform()` (#887). `workflow validate`, `workflow execute` and a run
+  that declares children failed with only `Transforms cannot be represented in JSON Schema`. The
+  error now also says to end the option in `.pipe(<output schema>)`. The printed schemas do not
+  change.
 - Class a role by its registered harness's `access` function also when the harness's schema refuses
   an empty prompt, such as `z.string().min(1)` (#886). Such a harness made every role `exec`, so
   `workflow validate` showed the wrong class, and under `requireGrants` the default `text` role and

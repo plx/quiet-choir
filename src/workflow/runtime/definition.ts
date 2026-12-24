@@ -1,7 +1,9 @@
 import { harnessDefinitions } from './harness-registry.js';
 import { z } from 'zod';
 import type { WorkflowDeclaration, WorkflowDescription } from './child-model.js';
+import type { HarnessDeclaration } from './harness-model.js';
 import { jsonValue } from './json.js';
+import type { JsonValue } from './model.js';
 import { capabilityManifest } from './profiles.js';
 import { removedProfileSurface, setsOwnKey } from './configuration-error.js';
 import { schemaJson } from './schema.js';
@@ -85,6 +87,36 @@ export function checkedDefinition(value: unknown): WorkflowDeclaration {
   return value as WorkflowDeclaration;
 }
 
+/** Whether Zod can write `schema` as JSON Schema; it refuses a bare transform, a date or a map. */
+function describable(schema: z.ZodType): boolean {
+  try {
+    schemaJson(schema);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The JSON Schema of a harness's options. A refusal names the workflow, harness and options. */
+function harnessOptionsJson(workflow: string, harness: HarnessDeclaration): JsonValue {
+  try {
+    return schemaJson(harness.options);
+  } catch (error) {
+    const shape =
+      harness.options instanceof z.ZodObject
+        ? (harness.options.shape as Record<string, z.ZodType>)
+        : {};
+    const refused = Object.entries(shape)
+      .filter(([, option]) => !describable(option))
+      .map(([name]) => name);
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Workflow ${workflow} harness ${harness.name}: JSON Schema cannot describe ${refused.join(', ') || 'its options'} (${reason}). End such an option in .pipe(<output schema>), for example z.string().transform(fn).pipe(z.string()).`,
+      { cause: error },
+    );
+  }
+}
+
 /**
  * Validate and publish a finite description of a possibly recursive declaration tree. Every node's
  * `requiredGrants` follows the root definition's `requireGrants`, since children inherit it.
@@ -126,7 +158,7 @@ export function describeWorkflow(
         harnesses: [...harnessDefinitions(definition).values()].map((item) => ({
           name: item.name,
           revision: item.revision,
-          options: schemaJson(item.options),
+          options: harnessOptionsJson(definition.name, item),
           capabilities: item.capabilities,
           factory: item.createAdapter !== undefined,
           probe: item.probe !== undefined,

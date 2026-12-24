@@ -15,6 +15,7 @@ import {
   type HarnessInvocation,
 } from '../src/index.js';
 import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
+import { describeWorkflow } from '../src/workflow/runtime/definition.js';
 
 const directories: string[] = [];
 async function setup() {
@@ -439,6 +440,44 @@ it('keeps object-level option refinements when adding runtime fields', async () 
     ).output,
   ).toBe('ranged');
   expect(calls).toBe(1);
+});
+
+it('names the workflow, the harness and the option that JSON Schema cannot describe (#887)', () => {
+  const trimmed = z.string().transform((value) => value.trim());
+  const definition = (tag: z.ZodType<string>) => {
+    const vault = defineHarness({
+      name: 'vault',
+      revision: 1,
+      options: z.object({ prompt: z.string(), mode: z.string().optional(), tag: tag.optional() }),
+      capabilities: { structuredOutput: 'native' },
+    });
+    return defineWorkflow({
+      name: 'tagged',
+      version: '1',
+      input: z.null(),
+      output: z.null(),
+      harnesses: [vault],
+      run: () => Promise.resolve(null),
+    });
+  };
+  const message =
+    'Workflow tagged harness vault: JSON Schema cannot describe tag (Transforms cannot be represented in JSON Schema). End such an option in .pipe(<output schema>), for example z.string().transform(fn).pipe(z.string()).';
+  expect(() => describeWorkflow(definition(trimmed))).toThrow(message);
+  // A child's registration names the child.
+  const parent = defineWorkflow({
+    name: 'parent',
+    version: '1',
+    input: z.null(),
+    output: z.null(),
+    children: [definition(trimmed)],
+    run: () => Promise.resolve(null),
+  });
+  expect(() => describeWorkflow(parent)).toThrow(message);
+  // The advice works, and the printed schema is the one of the option's output.
+  const described = describeWorkflow(definition(trimmed.pipe(z.string())));
+  expect(described.harnesses.find(({ name }) => name === 'vault')?.options).toMatchObject({
+    properties: { tag: { type: 'string' } },
+  });
 });
 
 it('rejects a failing adapter factory as configuration instead of settling it', async () => {

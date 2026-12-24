@@ -309,7 +309,9 @@ revision-one fingerprint hashes remain stable.
 The adapter gets the output of one schema parse, made after the entry's (or `defaults.harnesses`)
 options and the call's are merged, so a transform applies once and `ctx.roster.X` sends what `bind`
 with the same options sends. `access` receives parsed values. Further parses only check, so keep
-transforms pure.
+transforms pure. End an option that has a transform in `.pipe(<output schema>)`, such as
+`z.string().transform(fn).pipe(z.string())`: `workflow validate` prints every option as JSON Schema,
+which cannot describe a bare transform, so it and `workflow execute` refuse the workflow.
 
 A registered harness entry is `{ harness: '<name>', …options }` on a roster entry. Declare
 `capabilityKeys` and a pure `access` classifier accepting partial options; without a classifier

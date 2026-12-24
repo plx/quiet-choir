@@ -134,7 +134,8 @@ export interface HarnessDefinition<
   /**
    * Object schema; defineHarness makes its top-level unknown-key handling strict. An adapter gets
    * the output of one parse of the merged role and call options. Transforms must be pure, because
-   * other parses only check.
+   * other parses only check, and must end in `.pipe(<output schema>)`, because a workflow's
+   * description prints the options as JSON Schema.
    */
   readonly options: z.ZodType<O>;
   /** Discoverable features and structured-client availability. */
