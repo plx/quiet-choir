@@ -1,14 +1,12 @@
 // `git worktree remove` deletes the checkout's files in directory order, so a stop can leave a
 // directory without its `.git` file, which Git then refuses to remove or to use (#889).
-import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { access, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import {
   defineWorkflow,
   NodeProcessRunner,
   readRun,
-  runWorkflow,
   z,
   type Harness,
   type ProcessRunner,
@@ -18,17 +16,19 @@ import {
 import { cleanWorktrees } from '../src/workflow/runtime/worktree-clean.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
 import { testInvocation } from './harness-invocation.js';
+import { it, type RunScope } from './setup/state-dir.js';
 
 // Every test drives real Git processes. measured: 0.4-1.3 s per case at a load average of 15 on 4 cores.
 vi.setConfig({ testTimeout: 15_000 });
 
-let directory: string, repo: string, stateDir: string, other: string;
+let directory: string, repo: string, stateDir: string, other: string, run: RunScope['run'];
 const real = new NodeProcessRunner();
 const git = new WorktreeGit(real);
 const command = (...args: string[]) => git.text(repo, args, testInvocation());
 
-beforeEach(async () => {
-  directory = await realpath(await mkdtemp(join(tmpdir(), 'choir-interrupted-removal-')));
+it.beforeEach(async ({ stateDir: root, runs }) => {
+  run = runs.run;
+  directory = await realpath(root);
   repo = join(directory, 'repo');
   stateDir = join(directory, 'runs');
   other = join(directory, 'other');
@@ -42,9 +42,6 @@ beforeEach(async () => {
   // The user's own worktree, on a volume that is not there now: a global prune would forget it.
   await command('worktree', 'add', '-q', '--detach', other);
   await rm(other, { recursive: true });
-});
-afterEach(async () => {
-  await rm(directory, { recursive: true, force: true });
 });
 
 const harness: Harness = {
@@ -104,9 +101,7 @@ async function keptCheckout(): Promise<string> {
     await ctx.claude.text('edit', { prompt: 'edit', worktree: true });
     throw new Error('tail');
   });
-  await expect(runWorkflow(failing, { ...options({ keep: 'all' }), input: null })).rejects.toThrow(
-    'tail',
-  );
+  await expect(run(failing, { ...options({ keep: 'all' }), input: null })).rejects.toThrow('tail');
   const { path } = await cache();
   expect(await registered()).toEqual([path]);
   return path;
@@ -120,7 +115,7 @@ it('removes the rest of a half-removed checkout when the next execution ends', a
     await ctx.claude.text('edit', { prompt: 'edit', worktree: true });
     return null;
   });
-  const { worktreeWarnings } = await runWorkflow(fixed, {
+  const { worktreeWarnings } = await run(fixed, {
     ...options(),
     acceptCodeChange: true,
     resume: true,
@@ -161,7 +156,7 @@ it('finishes a removal that Git did not finish within its time limit', async () 
       );
     },
   };
-  const { worktreeWarnings } = await runWorkflow(
+  const { worktreeWarnings } = await run(
     workflow((ctx) => ctx.claude.value('edit', { prompt: 'edit', worktree: true })),
     { ...options(), processRunner, input: null },
   );
@@ -173,7 +168,8 @@ it('finishes a removal that Git did not finish within its time limit', async () 
   expect(await registered()).toEqual([]);
 });
 
-it('creates the half-removed checkout of a handle again for its next effect', async () => {
+/** A run that failed after the first effect on a handle, and what the next execution does with it. */
+async function keptHandle() {
   let tail = true;
   const definition = workflow(async (ctx) => {
     const tree = await ctx.worktree('tree');
@@ -181,19 +177,30 @@ it('creates the half-removed checkout of a handle again for its next effect', as
     if (tail) throw new Error('tail');
     return (await ctx.exec('read', ['cat', 'file.txt'], { worktree: tree })).stdout;
   });
-  await expect(
-    runWorkflow(definition, { ...options({ keep: 'all' }), input: null }),
-  ).rejects.toThrow('tail');
-  const { path } = await cache();
-  await stopHalfway(path);
+  const kept = options({ keep: 'all' });
+  await expect(run(definition, { ...kept, input: null })).rejects.toThrow('tail');
   tail = false;
-  const { output } = await runWorkflow(definition, {
-    ...options({ keep: 'all' }),
-    resume: true,
-  });
-  expect(output).toBe('first');
+  const { path } = await cache();
+  return { path, resume: () => run(definition, { ...kept, resume: true }) };
+}
+
+it('creates the half-removed checkout of a handle again for its next effect', async () => {
+  const { path, resume } = await keptHandle();
+  await stopHalfway(path);
+  expect((await resume()).output).toBe('first');
   expect(await exists(join(path, 'node_modules'))).toBe(false);
   expect(await registered()).toEqual([path]);
+});
+
+it('keeps the half-removed checkout of a handle while the user has it locked', async () => {
+  const { path, resume } = await keptHandle();
+  await command('worktree', 'lock', '--reason', 'mine', path);
+  await stopHalfway(path);
+  await expect(resume()).rejects.toThrow('is locked');
+  expect(await exists(join(path, 'file.txt'))).toBe(true);
+  expect(await registered()).toEqual([path]);
+  await command('worktree', 'unlock', path);
+  expect((await resume()).output).toBe('first');
 });
 
 it('leaves a half-removed checkout that the user locked', async () => {

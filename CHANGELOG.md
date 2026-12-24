@@ -38,7 +38,7 @@
   directory for good: each cleanup only warned, `workflow rm` stopped, and the next effect on a
   `ctx.worktree` handle failed. quiet-choir now deletes the rest of its own directory and drops only
   that registration, also when Git reaches its 10-second limit. A handle's checkout is created
-  again.
+  again. A checkout that someone locked stays: a cleanup warns, and an effect on the handle fails.
 - Return the same key order from a first run and a resume (#884). The value of a child called with
   `onError: 'return'`, a poll value with a `z.record` or `z.json()` schema, and the `error` of an
   effect called with `onError: 'return'` printed their keys in another order on a resume, so a

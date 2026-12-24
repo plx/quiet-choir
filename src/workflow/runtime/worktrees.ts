@@ -114,12 +114,13 @@ export function defaultWorktreeRoot(repo: string): string {
   return join(dirname(defaultStateDir(repo)), 'worktrees');
 }
 
-/** The lines `git worktree list --porcelain -z` prints for `path`, or undefined when it has none. */
-function worktreeRegistration(output: string, path: string): string[] | undefined {
-  return output
+/** What `git worktree list --porcelain -z` says about `path`, or undefined when it is not listed. */
+function worktreeRegistration(output: string, path: string): { locked: boolean } | undefined {
+  const lines = output
     .split('\0\0')
     .map((entry) => entry.split('\0'))
     .find(([first]) => first === `worktree ${path}`);
+  return lines && { locked: lines.some((line) => /^locked(?: |$)/u.test(line)) };
 }
 
 /** Whether `file` is a regular file with exactly the bytes of the Git blob `oid`, unconverted. */
@@ -674,6 +675,16 @@ export class RunWorktrees {
       throw new Error('Worktree cache path must be a real directory.');
     // A handle's checkout whose removal was stopped halfway: Git can only create it again.
     if (stat && prior && (await isUnlinked(path))) {
+      const listed = await administer(
+        await this.adminKey(ledger, invocation),
+        invocation.signal,
+        () => git.run(ledger.repo, ['worktree', 'list', '--porcelain', '-z'], invocation),
+      );
+      // Git does not create a locked worktree again, so its files would only be lost.
+      if (worktreeRegistration(listed.stdout, path)?.locked)
+        throw new Error(
+          `Worktree cache ${path} has no .git file and is locked. Unlock it with git worktree unlock to create it again.`,
+        );
       await deleteOwnedCache(ledger, this.record.id, cache);
       stat = undefined;
     }
@@ -1054,7 +1065,7 @@ export class RunWorktrees {
           if (
             error instanceof CheckpointError ||
             invocation.signal.aborted ||
-            registration.some((line) => /^locked(?: |$)/u.test(line)) ||
+            registration.locked ||
             !(errorKind(error) === 'timeout' || (await isUnlinked(cache.path)))
           )
             throw error;

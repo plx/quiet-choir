@@ -202,7 +202,8 @@ the next effect on a handle.
   large checkout does not hold the lock for longer than Git's limit. A longer limit would.
 - A cancelled cleanup and a registration that someone locked are left as they are, with a warning.
 - A handle's checkout in this state is deleted and created again before its next effect. Only
-  directories that the ledger already names are treated this way.
+  directories that the ledger already names are treated this way. If the registration is locked, the
+  effect fails instead and the files stay, because Git does not create a locked worktree again.
 
 ## Amendment: files that only Git changes (#890)
 
