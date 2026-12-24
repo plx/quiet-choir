@@ -288,27 +288,29 @@ const failure = (kind: ErrorKind) =>
     stdout: '',
   });
 
-/** The kinds no pattern saves, with the newest first, so that every pattern's first call gets it. */
-const kinds = ['authentication', 'rate-limit', 'overloaded'] as const satisfies ErrorKind[];
+/** The kinds no pattern saves. */
+const kinds = ['rate-limit', 'overloaded', 'authentication'] as const satisfies ErrorKind[];
 
 it('names the failures that no pattern saves in one public, frozen list', () => {
   expect([...patterns.throwOn].sort()).toEqual([...kinds].sort());
   expect(Object.isFrozen(patterns.throwOn)).toBe(true);
 });
 
-it.for([
+const tolerant = [
   ...Object.entries(cases).map(([name, { run }]) => [name, run] as const),
   ...Object.entries(others),
-])(
-  '%s fails the run when one of its calls says nothing about the work, and a resume completes it',
-  async ([name, run], { stateDir, runs }) => {
+];
+
+// Every call with every kind: one kind for a call would not show that it lists the others.
+it.for(tolerant.flatMap(([name, run]) => kinds.map((kind) => [name, kind, run] as const)))(
+  '%s fails the run when one of its calls fails with %s, and a resume completes it',
+  async ([name, kind, run], { stateDir, runs }) => {
     const options = await setUp(name, stateDir);
     const healthy = new ScriptedHarness(answer);
     const whole = await runs.run(workflowOf(run), { ...options, harness: healthy, input: null });
     const steps = healthy.ids();
     expect(steps.length).toBeGreaterThan(0);
     for (const [index, stepId] of steps.entries()) {
-      const kind = kinds[index % kinds.length] ?? 'authentication';
       let limited = true;
       const harness = new ScriptedHarness((request) => {
         if (limited && request.stepId === stepId) throw failure(kind);
