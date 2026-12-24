@@ -51,7 +51,7 @@
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, posix, relative, resolve } from 'node:path';
-import { WorktreeGit, addedPaths, commitId } from '../../worktrees/git.js';
+import { WorktreeGit, addedEntries, commitId } from '../../worktrees/git.js';
 import { CheckpointError } from './checkpoint.js';
 import { ConfigurationError } from './configuration-error.js';
 import { filePath } from './files.js';
@@ -59,6 +59,7 @@ import type { ProcessRunner } from './exec-model.js';
 import { digest } from './json.js';
 import { refusedMerge } from './merge-refusal.js';
 import type { HarnessInvocation, StepContext } from './model.js';
+import { rawTreeChanges } from './worktree-capture.js';
 import {
   checkDescent,
   checkMergeTarget,
@@ -165,6 +166,9 @@ export function submodulesGitMessage(version: string): string {
   return `Dry-run cannot read the source checkout's status, which has populated submodules, with ${version}: git status recurses into submodules, which can be partial clones, so it needs Git 2.44 or later, the first to honor GIT_NO_LAZY_FETCH, to keep the read from fetching missing objects from a promisor remote into a submodule's repository.`;
 }
 
+/** The mode of a tree or index entry that is a submodule's commit. */
+const gitlinkMode = '160000';
+
 /**
  * Whether `ls-files --stage -z` output lists a gitlink (mode 160000) whose `<path>/.git` exists in
  * the checkout at `repo`, as it does for a populated submodule, which `git status` recurses into.
@@ -173,27 +177,47 @@ async function populatedSubmodule(repo: string, entries: string): Promise<boolea
   const paths = new Set<string>();
   for (const entry of entries.split('\0')) {
     const tab = entry.indexOf('\t');
-    if (tab !== -1 && entry.startsWith('160000 ')) paths.add(entry.slice(tab + 1));
+    if (tab !== -1 && entry.startsWith(`${gitlinkMode} `)) paths.add(entry.slice(tab + 1));
   }
-  for (const path of paths)
-    if (
-      await lstat(join(repo, path, '.git')).then(
-        () => true,
-        () => false,
-      )
-    )
-      return true;
+  for (const path of paths) if (await holdsRepository(join(repo, path))) return true;
   return false;
 }
 
+/** Whether `directory` has a `.git` of its own, as a submodule or another nested repository does. */
+function holdsRepository(directory: string): Promise<boolean> {
+  return lstat(join(directory, '.git')).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** What a checkout holds in the place of a path that a merge adds. */
+interface Occupant {
+  readonly path: string;
+  readonly directory: boolean;
+  /**
+   * Whether it is inside a nested repository. Git lists no such file as untracked, but overwrites
+   * none. This does not look for one that the outer repository tracks all the same, which it can if
+   * `git init` ran in a tracked directory.
+   */
+  readonly nested: boolean;
+}
+
 /**
- * What the checkout at `repo` holds where a merge adds the file `path`: that path, or a file in the
- * place of one of its directories. Undefined when nothing is there.
+ * What the checkout at `repo` holds where a merge adds `path`: that path, or the first thing on the
+ * way to it that is not a directory. That can be a symbolic link, which Git does not follow, so the
+ * walk starts at the root. Undefined when nothing is there.
  */
-async function occupant(repo: string, path: string): Promise<string | undefined> {
-  for (let at = path; at !== '.'; at = posix.dirname(at)) {
+async function occupant(repo: string, path: string): Promise<Occupant | undefined> {
+  let at = '';
+  let nested = false;
+  for (const name of path.split('/')) {
+    nested ||= at !== '' && (await holdsRepository(join(repo, at)));
+    at = posix.join(at, name);
     const found = await lstat(join(repo, at)).catch(() => undefined);
-    if (found) return at === path || !found.isDirectory() ? at : undefined;
+    if (!found) return undefined;
+    const directory = found.isDirectory();
+    if (at === path || !directory) return { path: at, directory, nested };
   }
   return undefined;
 }
@@ -1055,23 +1079,27 @@ export class WorktreeRehearsal {
   ): Promise<void> {
     const { git, readOnly } = this;
     if (!git || !readOnly || tip === null || tip === commit) return;
-    const added = await git.run(repo, [...addedPaths, tip, commit], invocation);
+    const added = await git.run(repo, [...addedEntries, tip, commit], invocation);
+    const untracked = new Set<string>();
     const occupied = new Set<string>();
-    for (const path of added.stdout.split('\0')) {
-      const found = path === '' ? undefined : await occupant(repo, path);
-      if (found !== undefined) occupied.add(`:(literal)${found}`);
+    for (const { path, newMode } of rawTreeChanges(added.stdout)) {
+      const found = await occupant(repo, path);
+      // Git leaves the files of a directory alone when a submodule goes there.
+      if (!found || (found.directory && newMode === gitlinkMode)) continue;
+      if (found.nested) untracked.add(found.path);
+      else occupied.add(`:(literal)${found.path}`);
     }
-    if (occupied.size === 0) return;
-    // A tracked occupant is one that `commit` removes, so Git would make room for the new file.
-    const others = ['ls-files', '--others', '-z', '--', ...occupied];
-    const untracked = (await readOnly.run(repo, others, invocation)).stdout
-      .split('\0')
-      .filter((path) => path !== '');
-    if (untracked.length)
+    if (occupied.size > 0) {
+      // A tracked occupant is one that `commit` removes, so Git would make room for the new file.
+      const others = ['ls-files', '--others', '-z', '--', ...occupied];
+      const { stdout } = await readOnly.run(repo, others, invocation);
+      for (const path of stdout.split('\0')) if (path !== '') untracked.add(path);
+    }
+    if (untracked.size > 0)
       throw refusedMerge(
         { reason: 'publish-refused', target: 'HEAD' },
         new Error(
-          `Git would refuse to fast-forward the checkout over files that it does not track; move or remove them: ${listed(untracked)}`,
+          `Git would refuse to fast-forward the checkout over files that it does not track; move or remove them: ${listed([...untracked])}`,
         ),
       );
   }

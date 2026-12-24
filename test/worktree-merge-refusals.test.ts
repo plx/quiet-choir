@@ -477,6 +477,81 @@ describe('a checkout with untracked files', () => {
       expect(await readFile(join(repo, adds), 'utf8')).toBe('theirs\n');
     },
   );
+
+  // Git looks at what is on disk along the path of an added file, and not at what the file system
+  // finds at its end.
+  const layouts: readonly {
+    readonly name: string;
+    /** The file that the merge adds; a submodule when absent. */
+    readonly adds?: string;
+    readonly arrange: () => Promise<unknown>;
+    /** The path that a dry run names, or null when the merge publishes. */
+    readonly inTheWay: string | null;
+  }[] = [
+    {
+      name: 'a symbolic link to a directory that has the file',
+      adds: 'link/new.md',
+      arrange: async () => {
+        await write('../elsewhere/new.md', 'mine\n');
+        await symlink(join(directory, 'elsewhere'), join(repo, 'link'));
+      },
+      inTheWay: 'link',
+    },
+    {
+      name: 'a nested repository that has the file',
+      adds: 'nested/new.md',
+      arrange: async () => {
+        await command('init', '-q', 'nested');
+        await write('nested/new.md', 'mine\n');
+      },
+      inTheWay: 'nested/new.md',
+    },
+    {
+      name: 'a nested repository that lacks the file',
+      adds: 'nested/new.md',
+      arrange: async () => {
+        await command('init', '-q', 'nested');
+        await write('nested/mine.md', 'mine\n');
+      },
+      inTheWay: null,
+    },
+    {
+      name: 'a directory where a submodule goes',
+      arrange: () => write('sub/mine.md', 'mine\n'),
+      inTheWay: null,
+    },
+    {
+      name: 'a file where a submodule goes',
+      arrange: () => write('sub', 'mine\n'),
+      inTheWay: 'sub',
+    },
+  ];
+  it.each(layouts)(
+    'decides about $name as Git does, in a dry run too',
+    async ({ adds, arrange, inTheWay }) => {
+      const change = await edited(async () => {
+        if (adds !== undefined) return write(adds, 'theirs\n');
+        // The directory of a submodule that is not checked out.
+        await mkdir(join(repo, 'sub'));
+        return command('update-index', '--add', '--cacheinfo', `160000,${base},sub`);
+      });
+      await arrange();
+      const dry = await preview([change], { target: 'checkout' });
+      const merge = () =>
+        runWorkflow(publish, { ...run(), input: { base, commit: String(change.commit) } });
+      if (inTheWay === null) {
+        expect(dry).toMatchObject({ ok: true });
+        const { output } = await merge();
+        expect(await command('rev-parse', 'HEAD')).toBe(output);
+        return;
+      }
+      assert(!dry.ok);
+      expect(dry.error).toMatchObject({ reason: 'publish-refused', target: 'HEAD' });
+      expect(dry.error.message.split('move or remove them: ')[1]).toBe(inTheWay);
+      await expect(merge()).rejects.toThrow('Git merge failed');
+      expect(await command('rev-parse', 'HEAD')).toBe(base);
+    },
+  );
 });
 
 /** It asks Git by itself, because std builds only on the public entry point (#759). */

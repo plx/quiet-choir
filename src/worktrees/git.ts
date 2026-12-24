@@ -27,14 +27,13 @@ const quarantinedCommands = new Set([
 ]);
 
 /**
- * The command that lists, NUL-separated, the paths a commit adds to another; the two commits
- * follow. @internal
+ * The command that lists what a commit adds to another, as raw entries; the two commits follow.
+ * @internal
  */
-export const addedPaths: readonly string[] = [
+export const addedEntries: readonly string[] = [
   'diff-tree',
   '-r',
   '-z',
-  '--name-only',
   '--no-renames',
   '--diff-filter=A',
 ];
@@ -46,9 +45,9 @@ export const addedPaths: readonly string[] = [
  *   `config --type=bool --get <name>`, which reads one boolean.
  * - `ls-files --stage -z`, which lists the index's entries (the rehearsal finds gitlinks in it).
  * - `merge-base --is-ancestor <commit> <commit>`, which compares two commits (#768).
- * - The search for untracked files that a checkout merge would overwrite (#759): the paths that one
- *   commit adds to another, `diff-tree -r -z --name-only --no-renames --diff-filter=A <commit>
- *   <commit>`, and which of the given paths Git does not track, `ls-files --others -z -- <path>...`.
+ * - The search for untracked files that a checkout merge would overwrite (#759): what one commit
+ *   adds to another, `diff-tree -r -z --no-renames --diff-filter=A <commit> <commit>`, and which of
+ *   the given paths Git does not track, `ls-files --others -z -- <path>...`.
  * - The merge target checks a rehearsal shares with the real merge (#312): `check-ref-format <ref>`
  *   and `symbolic-ref -q <ref>`, each with exactly one operand that is not an option (a second
  *   `symbolic-ref` operand would write the ref, as would `-d`), `worktree list --porcelain -z`, and
@@ -86,9 +85,9 @@ function readOnlyCommand(args: readonly string[]): boolean {
         : args.length === 3 && first === '--stage' && second === '-z';
     case 'diff-tree':
       return (
-        args.length === addedPaths.length + 2 &&
-        addedPaths.every((arg, index) => args[index] === arg) &&
-        args.slice(addedPaths.length).every(operand)
+        args.length === addedEntries.length + 2 &&
+        addedEntries.every((arg, index) => args[index] === arg) &&
+        args.slice(addedEntries.length).every(operand)
       );
     case 'merge-base':
       return args.length === 4 && first === '--is-ancestor' && operand(second) && operand(third);
@@ -105,7 +104,7 @@ function readOnlyCommand(args: readonly string[]): boolean {
 
 /** The forms {@link readOnlyCommand} accepts, as its refusal names them. */
 const readOnlyForms =
-  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=no|normal --no-renames, ls-files --stage -z, ls-files --others -z -- <path>..., merge-base --is-ancestor <commit> <commit>, diff-tree -r -z --name-only --no-renames --diff-filter=A <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
+  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=no|normal --no-renames, ls-files --stage -z, ls-files --others -z -- <path>..., merge-base --is-ancestor <commit> <commit>, diff-tree -r -z --no-renames --diff-filter=A <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
 
 /**
  * Quote one `GIT_ALTERNATE_OBJECT_DIRECTORIES` entry as a C-style string when Git would otherwise
@@ -142,7 +141,7 @@ export class WorktreeGit {
    * @param mode - `true` refuses, before it reaches the runner, every command except `rev-parse`,
    * `--version`, a `config --name-only --get-regexp` listing, a `config --type=bool --get` read, an
    * `ls-files --stage -z` index listing, a `merge-base --is-ancestor <commit> <commit>` comparison,
-   * the search for untracked files in a merge's way ({@link addedPaths} and `ls-files --others -z --
+   * the search for untracked files in a merge's way ({@link addedEntries} and `ls-files --others -z --
    * <path>...`) and the exact merge target checks (`check-ref-format <ref>`, `symbolic-ref -q <ref>`,
    * `worktree list --porcelain -z` and `status --porcelain --untracked-files=no --no-renames`, or
    * `normal`).

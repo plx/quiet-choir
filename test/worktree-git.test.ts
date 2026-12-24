@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NodeProcessRunner, type ExecResult, type ProcessRunner } from '../src/index.js';
 import {
   WorktreeGit,
-  addedPaths,
+  addedEntries,
   alternateEntry,
   changedFiles,
   commitId,
@@ -245,7 +245,7 @@ it('runs a quarantined driver only for object computations, after the GIT_* scru
 });
 
 const readOnlyForms =
-  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=no|normal --no-renames, ls-files --stage -z, ls-files --others -z -- <path>..., merge-base --is-ancestor <commit> <commit>, diff-tree -r -z --name-only --no-renames --diff-filter=A <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
+  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=no|normal --no-renames, ls-files --stage -z, ls-files --others -z -- <path>..., merge-base --is-ancestor <commit> <commit>, diff-tree -r -z --no-renames --diff-filter=A <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
 
 it('runs exactly the merge checks and the index listings through a read-only driver, and no close variant', async () => {
   const run = vi.fn<ProcessRunner['run']>(() =>
@@ -300,10 +300,10 @@ it('runs exactly the merge checks and the index listings through a read-only dri
     ['merge-base', '--is-ancestor', '--all', 'main'],
     ['merge-base', '--is-ancestor', 'main', 'release', 'x'],
     ['diff-tree', 'main', 'release'],
-    [...addedPaths, 'main'],
+    [...addedEntries, 'main'],
     // This option writes a file.
-    [...addedPaths, '--output=x', 'main'],
-    [...addedPaths, 'main', 'release', 'x'],
+    [...addedEntries, '--output=x', 'main'],
+    [...addedEntries, 'main', 'release', 'x'],
   ])
     await expect(readOnly.run(directory, args, invocation)).rejects.toThrow(
       `Read-only Git refuses ${args[0] ?? ''}; only ${readOnlyForms} run.`,
@@ -318,7 +318,7 @@ it('runs exactly the merge checks and the index listings through a read-only dri
     ['ls-files', '--stage', '-z'],
     ['ls-files', '--others', '-z', '--', ':(literal)lib', ':(literal)src'],
     ['merge-base', '--is-ancestor', 'main', 'release'],
-    [...addedPaths, 'main', 'release'],
+    [...addedEntries, 'main', 'release'],
   ];
   for (const args of accepted) await readOnly.run(directory, args, invocation);
   expect(
