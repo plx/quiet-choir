@@ -2,7 +2,7 @@
 
 - Status: accepted; amended by #339 (QC006 retired), #326 (identifier-bound zones and same-file
   helpers), #327 (literal prefixes and within receivers), #612 (agent receivers), #532 (`let` and
-  `var`) and #932 (QC007, captured streams used as text)
+  `var`), #932 (QC007, captured streams used as text) and #670 (reviews)
 - Issue: #154
 
 ## Context
@@ -306,3 +306,10 @@ right moment, so it gets a rule instead of a second lint.
   same and narrows the type.
 
 The code is QC007, because QC006 is reserved. The lint reports QC001-QC005 and QC007.
+
+## Amendment: reviews (#670)
+
+On 2026-12-24 `review` joined the durable client calls, for every agent whose harness has a review
+([ADR 0072](0072-run-a-harness-review-as-a-call.md)). It is declared on `ReviewingAgentClient`,
+which the lint now accepts as an owner. A method that a later change adds to a client needs both:
+its name and its owner.

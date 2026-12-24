@@ -63,6 +63,7 @@ version requires a new run ID (a fork can reuse compatible steps). See [durabili
 | `ctx.claude.value(id, { schema?, ...options })` / Codex equivalent                                     | Schema-inferred output; plain string without a schema                                                                                                                                                         |
 | `ctx.claude.text(id, options)` / `ctx.codex.text(id, options)`                                         | `{ output: string, sessionId, usage }`                                                                                                                                                                        |
 | `ctx.claude.object(id, { schema, ...options })` / Codex equivalent                                     | Same wrapper with schema-inferred `output`                                                                                                                                                                    |
+| `ctx.codex.review(id, { target, focus?, ...options })`                                                 | Same wrapper with a typed `Review` of commits as `output`; see [Codex's own code review](codex.md#codexs-own-code-review)                                                                                     |
 | `ctx.map(id, items, { concurrency, key?, onError?, throwOn?, cancelSiblings? }, mapper)`               | Ordered fan-out with per-item prefixes and optional outcome journal                                                                                                                                           |
 | `ctx.ask(id, { prompt, schema, details?, choices?, audience?, subject?, title? })`                     | Durable schema-validated external answer; a quiescent run suspends                                                                                                                                            |
 | `ctx.approve(id, options)`                                                                             | `{ approved: boolean, comment?: string }`; fixed-schema question                                                                                                                                              |
@@ -209,8 +210,8 @@ const draft = primary.ok
   : await ctx.codex.value('fallback', { prompt: 'Write the fallback draft.' });
 ```
 
-Every effect that can fail takes `onError: 'return'`. `value`, `text`, `object` and `ctx.step`
-return `Settled<T>` in this mode: `{ ok: true, value }` or
+Every effect that can fail takes `onError: 'return'`. `value`, `text`, `object`, `review` and
+`ctx.step` return `Settled<T>` in this mode: `{ ok: true, value }` or
 `{ ok: false, error: { message, kind, attempts } }`. The `message` of a `schema` failure is one
 `path: message` line per broken rule, such as `items.0.id: T9 should be numbered T1`; an agent
 attempt keeps the raw issues in `attemptHistory[].validationIssues`. `ctx.readFile` and

@@ -36,7 +36,7 @@ const contextEffects = new Set([
   'worktree',
   'map',
 ]);
-const clientEffects = new Set(['value', 'text', 'object']);
+const clientEffects = new Set(['value', 'text', 'object', 'review']);
 /** The context properties that give an agent client, or the roster of them. */
 const agentProperties = new Set(['claude', 'codex', 'roster']);
 const zoneProperties: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -555,7 +555,8 @@ class DurabilityLinter {
         return info.member === '()' || info.member === 'json';
       }
       case 'AgentClient':
-      case 'RegisteredAgentClient': {
+      case 'RegisteredAgentClient':
+      case 'ReviewingAgentClient': {
         return clientEffects.has(info.member);
       }
       case 'RosterDecider': {
