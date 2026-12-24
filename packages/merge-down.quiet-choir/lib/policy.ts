@@ -633,6 +633,20 @@ export function dirtyTreeLog(head: string, porcelain: string): string | null {
   ].join('\n');
 }
 
+/** The reports of the items a fixer fixed, at least partly; a run can merge with one it left open. */
+export function fixesMade<R extends Pick<FixReport, 'status'>>(reports: readonly R[]): R[] {
+  return reports.filter((f) => f.status !== 'not-fixed');
+}
+
+/** A dependency PR's headline, with what the fixer did when it fixed something. */
+export function dependencyHeadline(
+  headline: string | null,
+  reports: readonly Pick<FixReport, 'status' | 'summary'>[],
+): string | null {
+  const fixes = fixesMade(reports).map((f) => f.summary);
+  return fixes.length ? `${headline ?? ''} During merge-down: ${fixes.join(' ')}`.trim() : headline;
+}
+
 /** The facts the fallback headline reads when no scribe wrote one. */
 export interface HeadlineFacts {
   readonly kind: 'change' | 'dependency';
@@ -644,7 +658,7 @@ export interface HeadlineFacts {
 
 /** The native ledger line for a merged PR without an issue summary. */
 export function fallbackHeadline(facts: HeadlineFacts): string {
-  const fixedCount = facts.fixes.filter((f) => f.status !== 'not-fixed').length;
+  const fixedCount = fixesMade(facts.fixes).length;
   if (facts.kind === 'change') {
     const outcome = [
       fixedCount ? `${String(fixedCount)} fix(es) during merge-down` : 'no changes needed',

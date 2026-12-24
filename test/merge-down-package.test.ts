@@ -6,11 +6,13 @@ import {
   checkItem,
   ciItem,
   deferrable,
+  dependencyHeadline,
   dirtyTreeLog,
   ensureClosesBody,
   escalationReasons,
   failedStep,
   fallbackHeadline,
+  fixesMade,
   headMovedReason,
   isDependency,
   itemsFrom,
@@ -644,6 +646,18 @@ describe('small rules', () => {
     expect(
       laterInStack([...open, { ...child, number: 13, headRefName: 'b' }], 'a').map((e) => e.pr),
     ).toEqual([11, 13, 12]);
+  });
+
+  it('counts and quotes only the fixes that were made', () => {
+    const left = { status: 'not-fixed', summary: 'Could not reproduce the timeout.' } as const;
+    const partly = { status: 'partly', summary: 'Raised the timeout.' } as const;
+    const fixed = { status: 'fixed', summary: 'Updated the lockfile.' } as const;
+    expect(fixesMade([left, partly, fixed])).toEqual([partly, fixed]);
+    expect(dependencyHeadline('Safe patch update.', [left, partly, fixed])).toBe(
+      'Safe patch update. During merge-down: Raised the timeout. Updated the lockfile.',
+    );
+    expect(dependencyHeadline('Safe patch update.', [left])).toBe('Safe patch update.');
+    expect(dependencyHeadline(null, [])).toBeNull();
   });
 
   it('writes the native fallback headlines', () => {

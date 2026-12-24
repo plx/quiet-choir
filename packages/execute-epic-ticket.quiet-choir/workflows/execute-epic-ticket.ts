@@ -19,7 +19,7 @@ import {
 } from 'quiet-choir/github';
 import { MergeDownInput } from '../../merge-down.quiet-choir/contracts.js';
 import { insertChecklist, tick } from '../../merge-down.quiet-choir/lib/epic.js';
-import { toolchainNote } from '../../merge-down.quiet-choir/lib/policy.js';
+import { fixesMade, toolchainNote } from '../../merge-down.quiet-choir/lib/policy.js';
 import { resolveRepo } from '../../merge-down.quiet-choir/lib/prepare.js';
 import mergeDownPr from '../../merge-down.quiet-choir/workflows/merge-down-pr.js';
 import {
@@ -982,7 +982,7 @@ export default defineWorkflow({
       status: landed.status,
       mergeCommit: landed.mergeCommit,
       threads: landed.threads.length,
-      fixes: landed.fixes?.length ?? 0,
+      fixes: fixesMade(landed.fixes ?? []).length,
       followups: landed.followups,
       summaryCommentUrl: landed.summaryCommentUrl,
       headline: landed.headline,

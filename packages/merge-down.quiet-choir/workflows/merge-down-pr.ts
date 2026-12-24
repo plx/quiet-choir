@@ -45,6 +45,7 @@ import {
   closedOnMerge,
   deferrable,
   deferredDetail,
+  dependencyHeadline,
   ensureClosesBody,
   issueRef,
   escalationReasons,
@@ -842,6 +843,7 @@ export default defineWorkflow({
     ): Promise<RoundResult> => {
       if (!round.fix.length && !round.followup.length)
         return { replies: threads.flatMap((t) => replyFor(t, null, null) ?? []), changed: false };
+      const from = checkedHead ?? reviewHead;
       ctx.phase('Fix');
       const [fixedResult, filedResult] = await Promise.all([
         round.fix.length ? implement(round.fix) : Promise.resolve(null),
@@ -898,9 +900,11 @@ export default defineWorkflow({
       if (fixed?.notes.length) record.fixNotes = [...(record.fixNotes ?? []), ...fixed.notes];
       record.fixes = [...(record.fixes ?? []), ...(fixed?.items ?? [])];
       const replies = threads.flatMap((t) => replyFor(t, fixed?.items ?? null, filed) ?? []);
-      const changed = (fixed?.items ?? []).some(
-        (i) => i.status !== 'not-fixed' && i.commit.trim() !== '',
-      );
+      // A report can leave out a commit, or call the item it belongs to not fixed. The new head still
+      // needs the review that any other new head gets.
+      const changed =
+        (checkedHead ?? reviewHead) !== from ||
+        (fixed?.items ?? []).some((i) => i.status !== 'not-fixed' && i.commit.trim() !== '');
       return { replies, changed };
     };
 
@@ -1304,17 +1308,16 @@ export default defineWorkflow({
             : `Codex round limit reached after round ${String(codexRequests)} (latest findings minor); the last fixes were gated on ${gatedOn} only`,
         );
       const left = record.fixes?.find((f) => f.key === `ci:${String(r)}` && leftToCi(f));
-      const moved = checkedHead !== head;
       // Triage that changed nothing still has replies to publish, and the failed jobs deserve their
       // one re-run on this head before anyone concludes the failure is real.
-      if (ciFailed && !next.changed && !moved && rerunHeads.has(head))
+      if (ciFailed && !next.changed && rerunHeads.has(head))
         return blocked(
           'gate',
           `CI failed and the repair made no changes${left ? `: ${left.summary}` : ''}`,
         );
       if (left)
         record.notes.push(
-          `the fixer left the CI failure on ${failedChecks.join(', ')} (${left.summary}); ${moved ? 'CI on the new head decides' : 'the next round reads CI again'}`,
+          `the fixer left the CI failure on ${failedChecks.join(', ')} (${left.summary}); ${checkedHead === head ? 'the next round reads CI again' : 'CI on the new head decides'}`,
         );
     }
 
@@ -1494,10 +1497,8 @@ export default defineWorkflow({
         }
       } else record.notes.push('the report scribe returned nothing; no summary was posted');
     }
-    if (kind === 'dependency' && record.fixes?.length) {
-      const fixes = record.fixes.map((f) => f.summary).join(' ');
-      record.headline = `${record.headline ?? ''} During merge-down: ${fixes}`.trim();
-    }
+    if (kind === 'dependency')
+      record.headline = dependencyHeadline(record.headline, record.fixes ?? []);
     if (!record.headline) {
       const lead =
         'summaryNotes' in review

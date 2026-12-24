@@ -43,7 +43,9 @@
   review thread arrived in the same gate round, a check that the fixer reported not fixed blocked
   the run, although the thread's fix gave CI a new head to judge. Such a check is now noted and the
   run goes on: CI at the new head decides, or one re-run of the failed jobs when nothing changed. A
-  merge still needs green CI, and `maxCiRepairs` still applies.
+  merge still needs green CI, and `maxCiRepairs` still applies. A new head gets the Codex review of
+  any other fix, whatever the fixer reports. A check left open is not counted as a fix in
+  execute-epic-ticket's ledger, nor quoted as one in the headline of a dependency pull request.
 - Say in merge-down when GitHub has not synced a pull request to its pushed branch (#678). The run
   blocked with "someone else pushed", although nobody had. It now reads the branch when GitHub
   reports another head. If the branch is at the pushed head, the reason says so and tells you to
