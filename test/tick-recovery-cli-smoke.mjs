@@ -52,6 +52,47 @@ async function until(condition, what, timeoutMs = 30_000) {
     await delay(25);
   }
 }
+const marker = (name, kind) => join(root, `${name}-${kind}`);
+/**
+ * Tick run `runId` until a deadline passes while its long step runs, and return the output of that
+ * tick. The step creates its `started` marker first. On a loaded machine the deadline can pass before
+ * that. Such a tick leaves the run due, so the next one gets twice the time. With `finish`, the step
+ * must go on after the deadline, and its `gate` marker then ends it.
+ */
+async function tickPastDeadline(runId, { finish, args = [] }) {
+  for (let seconds = 5; seconds <= 80; seconds *= 2) {
+    const timeout = ['--timeout', `${String(seconds)}s`, '--claim-margin', '0ms'];
+    const tick = spawn(process.execPath, cliArgs(['tick', '--run', runId, ...timeout, ...args]), {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    let err = '';
+    tick.stdout.setEncoding('utf8').on('data', (chunk) => {
+      out += chunk;
+    });
+    tick.stderr.setEncoding('utf8').on('data', (chunk) => {
+      err += chunk;
+    });
+    const exit = once(tick, 'close');
+    const exited = () => tick.exitCode !== null;
+    await until(
+      () => err.includes(`Tick timeout reached while run ${runId} was active.`) || exited(),
+      'the tick deadline',
+      seconds * 1000 + 30_000,
+    );
+    await until(() => existsSync(marker(runId, 'started')) || exited(), 'the step or the end');
+    const started = existsSync(marker(runId, 'started'));
+    if (started && finish) {
+      assert.ok(!exited(), err || out);
+      writeFileSync(marker(runId, 'gate'), 'go');
+    }
+    const [code] = await exit;
+    assert.equal(code, 75, err || out);
+    if (started) return out;
+  }
+  throw new Error('The step never started before the tick deadline.');
+}
 /** Every file under a run directory, to prove that a tick changed nothing. */
 function runBytes(runId) {
   const base = join(stateDir, runId);
@@ -177,7 +218,6 @@ export default defineWorkflow({ name: 'crash', version: '1', input: z.object({})
 
   // Parts 3 and 4 share a workflow whose `held` step honours its abort signal until a gate opens.
   const heldFile = join(root, 'held.mts');
-  const marker = (name, kind) => join(root, `${name}-${kind}`);
   writeFileSync(
     heldFile,
     `import { defineWorkflow, z } from ${dist};
@@ -261,24 +301,12 @@ export default defineWorkflow({ name: 'held', version: '1',
     '--full',
   );
   await delay(Math.max(0, parked.run.nextWakeAt - Date.now() + 100));
-  // The timeout must leave room to import the workflow and start the step.
-  const timedOut = document(
-    75,
-    'tick',
-    '--run',
-    'T',
-    '--timeout',
-    '10s',
-    '--claim-margin',
-    '0ms',
-    '--json',
-  );
+  const timedOut = JSON.parse(await tickPastDeadline('T', { finish: false, args: ['--json'] }));
   assert.equal(timedOut.resumed.length, 1);
   const [entry] = timedOut.resumed;
   assert.equal(entry.outcome, 'suspended');
   assert.equal(entry.message, 'Tick timeout reached.');
   assert.ok(entry.nextWakeAt <= Date.now());
-  assert.ok(existsSync(marker('T', 'started')));
   const summary = document(0, 'inspect', 'T', '--json', '--summary');
   assert.equal(summary.status, 'suspended');
   assert.equal(summary.interruptedBy.reason, 'Tick timeout reached.');
@@ -305,40 +333,7 @@ export default defineWorkflow({ name: 'suite', version: '1', input: z.object({})
   );
   const napping = document(75, 'execute', suiteFile, '--run-id', 'U', '--json', '--full');
   await delay(Math.max(0, napping.run.nextWakeAt - Date.now() + 100));
-  // A tick whose timeout passes before the command has started refuses it; try again with more time.
-  let longOut = '';
-  for (let seconds = 5; longOut === ''; seconds *= 2) {
-    assert.ok(seconds <= 80, 'The command never started before the tick deadline.');
-    const long = spawn(
-      process.execPath,
-      cliArgs(['tick', '--run', 'U', '--timeout', `${String(seconds)}s`, '--claim-margin', '0ms']),
-      { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-    let out = '';
-    let err = '';
-    long.stdout.setEncoding('utf8').on('data', (chunk) => {
-      out += chunk;
-    });
-    long.stderr.setEncoding('utf8').on('data', (chunk) => {
-      err += chunk;
-    });
-    const exit = once(long, 'close');
-    const exited = () => long.exitCode !== null;
-    await until(
-      () => err.includes('Tick timeout reached while run U was active.') || exited(),
-      'the tick deadline',
-      seconds * 1000 + 30_000,
-    );
-    await until(() => existsSync(marker('U', 'started')) || exited(), 'the command or the end');
-    const started = existsSync(marker('U', 'started'));
-    if (started) {
-      assert.ok(!exited(), err || out);
-      writeFileSync(marker('U', 'gate'), 'go');
-    }
-    const [code] = await exit;
-    assert.equal(code, 75, err || out);
-    if (started) longOut = out;
-  }
+  const longOut = await tickPastDeadline('U', { finish: true });
   assert.match(
     longOut,
     /^U: suspended: Tick timeout reached\. \(next wake [^)]+\); ran [0-9]+m?s past --timeout to let suite finish$/mu,
