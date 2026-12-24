@@ -101,9 +101,10 @@ however many calls start from it. Logical options enter the effect identity. Dis
 paths do not. Relative `cwd` retains its position within the source repository, including when the
 run starts in a monorepo subdirectory.
 
-Every attempt receives a fresh directory. Failed, timed-out, and cancelled attempts are retained
-according to policy, never reused for a later per-call attempt. A resume can still capture the
-checkout that the last session left when its
+Every new session gets a clean checkout. The checkouts of failed, timed-out, and cancelled attempts
+are kept according to policy, and only a
+[continued session](#when-a-session-goes-on-in-its-checkout) works in one again. A resume can also
+capture the checkout that the last session left when its
 [saved report](agent-calls.md#what-a-resume-does-with-a-saved-report) finishes the step. Only a
 validated successful result is captured. The runtime stages tracked and untracked files, honors Git
 ignores, leaves out what [prepared the checkout](#what-capture-leaves-out) and the
@@ -126,6 +127,29 @@ The directory is a cache, and a completed attempt's directory is removed as soon
 saved. Pinned commits are the durable record. Completed replay runs neither Git nor the harness.
 Effects remain at least once: a crash before checkpoint completion may repeat an agent call, and
 external writes outside the isolated tree are not rolled back.
+
+### When a session goes on in its checkout
+
+An attempt after the first
+[goes on with the last session](agent-calls.md#go-on-with-the-last-session) of its step, and it does
+so in the checkout of that session, with every file as the session left it. Nothing resets or
+[prepares](#prepare-new-checkouts) it again. The snapshot of the attempt that completes has what all
+these sessions changed, and starts from the same base, also when the branch has moved on.
+
+Otherwise the attempt gets a clean checkout and a new session, and `newSession` in its record says
+why. That happens when:
+
+- the session cannot go on, for [any other reason](agent-calls.md#go-on-with-the-last-session), such
+  as a changed prompt or `retry.session: 'fresh'`;
+- the checkout is gone, because `workflow clean` or [`keep: 'none'`](#cache-policy-and-cleanup)
+  removed it;
+- another effect has used the handle since. It started from the handle's latest snapshot, so it
+  never saw the unfinished work, and that work is lost;
+- something prepares new checkouts now that this one did not get, such as a `--hook` that comes with
+  the resume;
+- the call has `access: 'read'` and may have changed its checkout.
+
+Commands and local steps always start in a clean checkout.
 
 ### Commit or stash before the run
 
@@ -276,9 +300,9 @@ effect, does not advance the handle's snapshot. See [command effects](commands-f
 
 Effects on one handle serialize through result validation, snapshot capture, and checkpoint save.
 Before each live attempt the cache resets to its latest completed snapshot and cleans untracked
-files; ignored caches such as `node_modules` remain, and so does what the copied files and the hook
-left. Missing directories rebuild from the saved commit. A failed write cannot become the next
-effect's baseline.
+files, unless an agent's session [goes on there](#when-a-session-goes-on-in-its-checkout); ignored
+caches such as `node_modules` remain, and so does what the copied files and the hook left. Missing
+directories rebuild from the saved commit. A failed write cannot become the next effect's baseline.
 
 An agent or a command may check out a branch in the handle. The reset detaches `HEAD` first, so the
 branch stays where that effect left it, and the next effect starts at the handle's snapshot and not
@@ -548,11 +572,12 @@ This applies to every checkout that the runtime makes: for an agent call, a comm
 with `worktree`, and for a `ctx.worktree` handle. It does not apply to a checkout that a workflow
 makes with its own Git commands, as the merge-down and execute-epic-ticket packages do.
 
-Files and hook run once in each checkout. A per-call checkout is new for every attempt. A handle's
-checkout is prepared once and then shared by its effects, also after a resume, unless it was removed
-or was never prepared. By default it is removed when the run ends or waits, so the next effect
-prepares it again, with the files as they are then. In a checkout that is already prepared, a
-changed hook does not run, and a hook that is new on a resume does.
+Files and hook run once in each checkout. A per-call checkout is new for every attempt, unless a
+session [goes on in it](#when-a-session-goes-on-in-its-checkout). A handle's checkout is prepared
+once and then shared by its effects, also after a resume, unless it was removed or was never
+prepared. By default it is removed when the run ends or waits, so the next effect prepares it again,
+with the files as they are then. In a checkout that is already prepared, a changed hook does not
+run, and a hook that is new on a resume does.
 
 If the copying or the hook does not finish in a handle's checkout, the next effect or the resume
 makes the checkout again from the handle's latest snapshot. So a corrected `.env` arrives there, and
@@ -792,11 +817,11 @@ different state containers.
 
 `keep` decides when a checkout is removed:
 
-| Checkout                   | `'failed'` (default)     | `'none'`                  | `'all'` |
-| -------------------------- | ------------------------ | ------------------------- | ------- |
-| Completed per-call attempt | once its result is saved | once its result is saved  | kept    |
-| Failed per-call attempt    | when the run completes   | once its failure is saved | kept    |
-| `ctx.worktree` handle      | when the execution ends  | when the execution ends   | kept    |
+| Checkout                   | `'failed'` (default)     | `'none'`                                             | `'all'` |
+| -------------------------- | ------------------------ | ---------------------------------------------------- | ------- |
+| Completed per-call attempt | once its result is saved | once its result is saved                             | kept    |
+| Failed per-call attempt    | when the run completes   | once its failure is saved and no retry goes on in it | kept    |
+| `ctx.worktree` handle      | when the execution ends  | when the execution ends                              | kept    |
 
 An execution ends when the run completes, fails or suspends. So a fan-out of isolated calls holds
 only the checkouts that are in use, but every handle holds its checkout, with whatever was installed
@@ -809,8 +834,9 @@ validated agent work. If `git worktree remove` takes longer than 10 seconds, or 
 stopped halfway, quiet-choir deletes the rest of the directory itself and Git drops only that
 registration. It does the same with a checkout whose `git worktree add` was killed. A checkout that
 you locked with `git worktree lock` stays, with a warning. Under `'none'`, a failed attempt loses
-its checkout before any retry delay, but an attempt whose `worktrees.setup` fails keeps it until the
-execution ends.
+its checkout before any retry delay, unless the retry can go on with its session there. An attempt
+whose `worktrees.setup` fails keeps it until the execution ends. A resume finds no checkout under
+`'none'`, so its agent calls with a `worktree` start new sessions.
 
 `setup(context)` runs code after creation/reset, for per-call attempts and for shared handles (at
 `ctx.worktree` and before each effect on the handle). An install belongs in the

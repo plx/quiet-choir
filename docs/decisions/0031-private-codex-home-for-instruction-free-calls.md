@@ -22,6 +22,10 @@
   ([ADR 0072](0072-run-a-harness-review-as-a-call.md)). With `instructions: 'native'` that home also
   holds copies of the user's `AGENTS.md` and `AGENTS.override.md`. The write-back and the lock are
   the same.
+- Amended by #23 on 2026-12-24: when a later attempt may go on with the conversation, `sessions` in
+  the private home is a link to the real home's folder
+  ([ADR 0074](0074-continue-the-last-session.md#amendment-codex-calls-with-instructions-none)). That
+  folder holds no instructions, and it is created when it is missing. A review has no such link.
 - Amended by #229: a lock file that is not a valid owner record (corrupt, or another user's file) is
   reclaimed once it is older than 60 s, instead of making every call wait out the timeout.
 

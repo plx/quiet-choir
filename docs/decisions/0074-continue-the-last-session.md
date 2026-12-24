@@ -1,16 +1,17 @@
 # 0074: Go on with the last session of an agent step
 
 - Status: accepted, 24 December 2026
-- Issue: #23 (stays open: worktree calls, and Codex calls with `instructions: 'none'`, are to
-  follow)
+- Issue: #23
 - Amends: [0002](0002-durable-external-workflows.md) and [0007](0007-durable-failure-outcomes.md)
   (retries and resumes used fresh sessions), [0005](0005-step-identity-and-policy.md) (one more
   retry policy), [0024](0024-stream-attempt-evidence.md) (native persistence was off),
   [0025](0025-attempt-usage-and-run-budgets.md) (the usage of a continued session, and equal
   failures), [0027](0027-typed-harness-registry-and-integration-helpers.md) and
   [0043](0043-checked-harness-kit-declarations-and-adapter-helpers.md) (the adapter contract),
-  [0049](0049-guard-held-run-removal.md) (what rm deletes) and
-  [0071](0071-answer-through-a-report-tool.md) (a report that nobody judged)
+  [0049](0049-guard-held-run-removal.md) (what rm deletes),
+  [0071](0071-answer-through-a-report-tool.md) (a report that nobody judged),
+  [0022](0022-runtime-owned-worktree-isolation.md) (every attempt had a clean checkout) and
+  [0031](0031-private-codex-home-for-instruction-free-calls.md) (a link in the private home)
 
 ## Context
 
@@ -65,6 +66,7 @@ message is saved with the attempt (`continues`). An author's prompt is never edi
 | ran in another version of the program                      | `diagnostics.binary` and `cliVersion`     | starts again                                                        |
 | left its conversation in another folder of the program     | the folders of both attempts              | starts again: the program looks only in the folder that it has now  |
 | left no conversation, or it is gone                        | `conversation`, and the disk              | starts again                                                        |
+| worked in a checkout that is gone or was used again        | the cache entry, and the disk             | starts again in a clean one (0022)                                  |
 | may still have a running program                           | the process record is not released        | starts again                                                        |
 
 An attempt that left nothing of its own stands for the session that it was to continue, when that
@@ -110,12 +112,10 @@ not count as one. The limit of three sessions still holds.
 `continueFrom` on the invocation, for a harness that declares `sessionResume: true`. The conformance
 suite has the scenario `continue`.
 
-## Not continued yet
+## Not continued
 
-- A call with a `worktree`. Each attempt gets a new checkout, or a handle that was reset, and the
-  conversation is about the old one.
-- A Codex call with `instructions: 'none'`, and a review. Their `CODEX_HOME` is temporary (0031,
-  0072).
+A review. Its `CODEX_HOME` is temporary (0072), it hands in nothing before its end, and it takes
+minutes, not hours.
 
 ## Alternatives
 
@@ -147,3 +147,33 @@ suite has the scenario `continue`.
   command. Effects stay at least once.
 - Whether real models go on well is for a person to find out:
   `npm run experiment:report -- --continue` costs money.
+
+## Amendment: Codex calls with `instructions: 'none'`
+
+2026-12-24. The `CODEX_HOME` of such a call is a temporary folder (0031), and the conversation went
+with it. Now `sessions` in that folder is a link to the folder of the user's own home. So the
+conversation is in the same place as that of any other Codex call, and the rules above hold as they
+are: where an attempt says it is, how long it stays, and who deletes it.
+
+- Codex 0.157.1 and 0.180.0 write through the link, and find the conversation again from another
+  temporary home. `npm run test:contract:report` checks it.
+- Codex keeps the lock that refuses a second writer in its home, and each call has a home of its
+  own. So here only our own rule keeps two programs apart.
+- A folder in the run's directory was the alternative. Every attempt of a step would need the same
+  one, the adapter does not know the run's directory, and `sessionFiles` would need a second answer
+  for the same program.
+
+## Amendment: calls with a `worktree`
+
+2026-12-24. The first version started such a call again, because each attempt got a new checkout or
+a handle that was reset. These are often the longest sessions. Now the attempt goes on in the
+checkout that the session left;
+[ADR 0022](0022-runtime-owned-worktree-isolation.md#amendment-a-session-goes-on-in-its-checkout-23-2026-12-24)
+has the rules. A session without its checkout does not go on, not even in a copy of the snapshot: a
+failed session has no snapshot, and its conversation would speak of files that are not there.
+
+Claude Code names a folder in `projects` after each working directory. One per checkout would stay
+for every isolated call, so the runtime removes that folder when the last conversation in it has
+gone. It touches only a folder whose name has the ID of the run's checkouts. And when an execution
+ends whose policy keeps no checkout, the conversations about it are deleted with it, because nothing
+can go on with them.

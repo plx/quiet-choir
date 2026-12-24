@@ -21,7 +21,7 @@
  * ESLint keeps this module free of runtime imports other than the transient kinds and the rules for
  * saved reports and continued sessions.
  */
-import { isNotNowKind } from './continue-session.js';
+import { goesOn, isNotNowKind } from './continue-session.js';
 import { usableReport } from './saved-report.js';
 import { isTransientErrorKind } from './step-error.js';
 import type { ErrorKind } from './model.js';
@@ -454,11 +454,10 @@ function stepAdvice(run: AdvisedRun, stepId: string): StepAdvice | undefined {
   if (refusal !== undefined)
     return { ...refusalAdvice(run, stepId, refusal), ...refusedReport(run, stepId) };
   const errorKind = last.endedBy === undefined ? (last.errorKind ?? null) : null;
-  const goesOn =
-    (last.conversation !== undefined &&
-      (errorKind === 'turn-limit' || errorKind === 'budget-limit')) ||
+  const helps =
+    ((errorKind === 'turn-limit' || errorKind === 'budget-limit') && goesOn(run, stepId)) ||
     (last.continues !== undefined && errorKind === 'invalid-request');
-  return step.status !== 'failed' || goesOn || isTransientErrorKind(errorKind)
+  return step.status !== 'failed' || helps || isTransientErrorKind(errorKind)
     ? undefined
     : { ...adviceFor(run, stepId, errorKind), ...refusedReport(run, stepId) };
 }

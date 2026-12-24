@@ -407,9 +407,9 @@ session started although there was an earlier one, `attemptHistory[].newSession`
 - the program of the last attempt may still be running. Two programs never write to one
   conversation. A resume refuses while the old program lives, and Claude Code continues a copy with
   an ID of its own;
-- the call has a `worktree`, is a [review](code-review.md), is a Codex call with
-  `instructions: 'none'`, or its harness cannot continue sessions. Calls with a `worktree` or with
-  `instructions: 'none'` are to follow (#23).
+- the call has a `worktree`, and its checkout is gone, was used again or needs another preparation:
+  see [when a session goes on in its checkout](worktrees.md#when-a-session-goes-on-in-its-checkout);
+- the call is a [review](code-review.md), or its harness cannot continue sessions.
 
 A dry run never continues a session, and a fork starts unfinished steps again.
 
@@ -422,14 +422,17 @@ already hold most of that; the prompts are new.
 - The files stay where the program puts them: `~/.claude/projects/<folder>/<session>.jsonl` with a
   folder of the same name, and `~/.claude/tasks/<session>/`, or
   `~/.codex/sessions/<year>/<month>/<day>/rollout-…-<session>.jsonl` with one file for each
-  subagent. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` move them.
+  subagent. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` move them. A Codex call with `instructions: 'none'`
+  uses the same folder, through a link in its temporary home.
 - Only you can read them. Codex creates its files for everybody, so quiet-choir takes that away:
   from the conversation about a tenth of a second after it appears, and from those of subagents
   within five seconds.
 - They are deleted when the step completes, when its failure is saved with `onError: 'return'`, when
+  the execution ends and the checkout that they are about is not kept (`--worktree-keep none`), when
   an attempt starts a new session, when the run completes without the step, and when the run is
-  removed with `workflow rm` or `workflow prune`. Until then the files stay, and `workflow inspect`
-  lists as `keptSessions` the steps whose session a resume can go on with. A run that failed or was
+  removed with `workflow rm` or `workflow prune`. The folder that Claude Code named after a checkout
+  goes with the last file in it. Until then the files stay, and `workflow inspect` lists as
+  `keptSessions` the steps whose session a resume can go on with. A run that failed or was
   cancelled, and is never resumed or removed, keeps its files. When a file cannot be deleted, a
   warning says so, and `workflow rm` tries again.
 - Codex also copies conversations into databases. Such a call gets databases of its own in a

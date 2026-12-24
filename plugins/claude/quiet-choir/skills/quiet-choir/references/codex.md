@@ -60,25 +60,26 @@ The adapter runs
 by default, with more settings when the conversation is kept (see below). It does not expose
 interactive approvals or an unrestricted sandbox. Declare an editing entry with
 `sandbox: 'workspace-write'` for authorized editing tasks (under `requireGrants`, launch with
-`--grant Entry`). Add `worktree: true` for a fresh checkout on every attempt, or pass a
-`ctx.worktree` handle as `worktree` for serialized write/test/fix effects. Shard structurally
-disjoint files; isolate overlapping targets, concurrent runners, and retries unsafe on partial
-edits. See [worktrees](worktrees.md) for snapshots and explicit integration.
-`features.plugins=false` stops Codex's background plugin sync, which contacts github.com; `inherit`
-calls keep the user's setting and usually report a harmless `Reaping leftover process group`
-warning. Restricted mode skips `config.toml` and execpolicy rules, but Codex still loads the user's
-`CODEX_HOME/AGENTS.md` (or `AGENTS.override.md`), the skills under `CODEX_HOME/skills` and
-`$HOME/.agents/skills`, project `AGENTS.md` or `AGENTS.override.md` and `.agents/skills` from the
-Git root down to `cwd`, and `<cwd>/.codex/skills`, plus managed layers. Memories load only with
-`features.memories`. The run records these files as paths and digests, warns about user-level ones,
-and `configuration doctor` names those. Set `instructions: 'none'` to run a call without the
-`AGENTS` files and the skill listing: the child gets a private temporary `CODEX_HOME` holding only a
-copy of `auth.json` (a refreshed token is written back under a lock),
-`--config project_doc_max_bytes=0` and `--config skills.include_instructions=false`. A prompt that
-contains `$skill-name` still loads that skill from `$HOME/.agents/skills`, project `.agents/skills`
-or `<cwd>/.codex/skills`. It is rejected with `inherit`, enters identity only as `'none'`, and drops
-guidance users may expect; pass needed instructions in the prompt or explicit `config`. Custom
-providers need explicit `config` or an inherited role. Authentication still uses `CODEX_HOME`. See
+`--grant Entry`). Add `worktree: true` for a checkout of the call's own, or pass a `ctx.worktree`
+handle as `worktree` for serialized write/test/fix effects. Shard structurally disjoint files;
+isolate overlapping targets, concurrent runners, and retries unsafe on partial edits. See
+[worktrees](worktrees.md) for snapshots and explicit integration. `features.plugins=false` stops
+Codex's background plugin sync, which contacts github.com; `inherit` calls keep the user's setting
+and usually report a harmless `Reaping leftover process group` warning. Restricted mode skips
+`config.toml` and execpolicy rules, but Codex still loads the user's `CODEX_HOME/AGENTS.md` (or
+`AGENTS.override.md`), the skills under `CODEX_HOME/skills` and `$HOME/.agents/skills`, project
+`AGENTS.md` or `AGENTS.override.md` and `.agents/skills` from the Git root down to `cwd`, and
+`<cwd>/.codex/skills`, plus managed layers. Memories load only with `features.memories`. The run
+records these files as paths and digests, warns about user-level ones, and `configuration doctor`
+names those. Set `instructions: 'none'` to run a call without the `AGENTS` files and the skill
+listing: the child gets a private temporary `CODEX_HOME` holding only a copy of `auth.json` (a
+refreshed token is written back under a lock) and, for a kept conversation, a link to the user's
+`sessions` folder, `--config project_doc_max_bytes=0` and
+`--config skills.include_instructions=false`. A prompt that contains `$skill-name` still loads that
+skill from `$HOME/.agents/skills`, project `.agents/skills` or `<cwd>/.codex/skills`. It is rejected
+with `inherit`, enters identity only as `'none'`, and drops guidance users may expect; pass needed
+instructions in the prompt or explicit `config`. Custom providers need explicit `config` or an
+inherited role. Authentication still uses `CODEX_HOME`. See
 [harness isolation](harness-isolation.md); the workflow's own TypeScript remains outside this
 boundary.
 
@@ -86,10 +87,10 @@ Codex keeps the conversation of a call until its step is over, so that the next 
 [go on with it](agent-calls.md#go-on-with-the-last-session) (`codex exec … resume THREAD_ID`). Such
 a call gets databases of its own in a temporary folder, and runs without Codex's memories
 (`features.memories=false`), also with `isolation: 'inherit'`; the call's own `config` can switch
-them on. With `transcripts: 'off'`, `retry.session: 'fresh'` or `instructions: 'none'` the adapter
-passes `--ephemeral`, and nothing is kept. [Reviews](code-review.md#codex) do not go on with a
-session. quiet-choir separately retains capped private attempt transcripts and saves
-`thread.started` IDs immediately; see [streaming and attempt evidence](agent-streaming.md).
+them on. With `transcripts: 'off'` or `retry.session: 'fresh'` the adapter passes `--ephemeral`, and
+nothing is kept. [Reviews](code-review.md#codex) do not go on with a session. quiet-choir separately
+retains capped private attempt transcripts and saves `thread.started` IDs immediately; see
+[streaming and attempt evidence](agent-streaming.md).
 
 ## Codex's own code review
 

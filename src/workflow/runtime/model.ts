@@ -322,9 +322,9 @@ export interface AgentOptions {
   /** Native configuration loading, default restricted. It never selects a checkout. */
   readonly isolation?: HarnessIsolation | undefined;
   /**
-   * Run in a runtime-owned checkout: `true` for a fresh worktree from HEAD per attempt, `{ base }`
-   * for one from another ref or commit, or a `ctx.worktree` handle to share that checkout. With
-   * `{ access: 'read' }` an attempt that changes its fresh checkout fails.
+   * Run in a runtime-owned checkout: `true` for a worktree of its own from HEAD, `{ base }` for one
+   * from another ref or commit, or a `ctx.worktree` handle to share that checkout. A new session
+   * starts in a clean one. With `{ access: 'read' }` an attempt that changes its own checkout fails.
    */
   readonly worktree?: AgentWorktree | undefined;
   /** Additional tool directories; Codex treats these as writable roots. */
@@ -958,9 +958,9 @@ export interface AgentRetryPolicy extends RetryPolicy {
    *
    * To make that possible, the program keeps the conversation on disk while the step is unfinished.
    * `transcripts: 'off'` forbids that, so such a call always starts fresh, as does one whose
-   * definition changed in more than the schema, one with a `worktree`, and a Codex call with
-   * `instructions: 'none'`. The attempt's record says what happened and why (`continues`,
-   * `newSession`).
+   * definition changed in more than the schema. A call with a `worktree` goes on in the checkout of
+   * that session, while nothing else has used it. The attempt's record says what happened and why
+   * (`continues`, `newSession`).
    */
   readonly session?: 'continue' | 'fresh';
 }

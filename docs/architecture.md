@@ -280,11 +280,13 @@ An attempt after the first goes on with the last session of its step
 ([ADR 0074](decisions/0074-continue-the-last-session.md)).
 `src/workflow/runtime/continue-session.ts` holds the pure rules, for a retry and a resume alike:
 which session, when not, and what the agent is told; `test/continue-session.test.ts` is their table.
-`agent-conversation.ts` asks them before each attempt and writes the answer into the attempt.
-`conversation-files.ts` is the only code that touches the programs' own files, which it finds by the
-ID of the session. An adapter says where they are (`sessionFiles`), and starts the program so that
-it keeps a conversation or goes on with one; for the built-in programs that is in
-`src/harnesses/session-files.ts` and `invocation.ts`.
+`agent-conversation.ts` asks them before each attempt and writes the answer into the attempt. For a
+call with a checkout the runner asks them first, because the directory of the call depends on the
+answer: `RunWorktrees.reopen` gives the attempt the checkout that the session left, and only while
+nothing else has used it. `conversation-files.ts` is the only code that touches the programs' own
+files, which it finds by the ID of the session. An adapter says where they are (`sessionFiles`), and
+starts the program so that it keeps a conversation or goes on with one; for the built-in programs
+that is in `src/harnesses/session-files.ts` and `invocation.ts`.
 
 Phases and logs persist outside effect identity, with scoped attribution in a separate context. The
 runtime owns their asynchronous saves and drains them before releasing the writer. Format 6 adds

@@ -16,8 +16,8 @@ import {
 const identity = { prompt: 'p', schema: 's', model: 'm' };
 const call: ContinuingCall = {
   policy: { retry: { maxAttempts: 1, delayMs: 100 }, transcripts: 'on' },
-  isolated: false,
   able: true,
+  stillRunning: false,
   identity,
   requestedModel: null,
   effort: null,
@@ -66,7 +66,8 @@ const next = (
   current: Partial<AttemptRecord> = {},
 ) => {
   const own = attempt(9, { status: 'running', endedBy: 'no-session', ...current });
-  return lastSession(step([...history, own]), own, { ...call, ...now });
+  const run = { steps: { plan: step([...history, own]) } };
+  return lastSession(run, 'plan', own, { ...call, ...now });
 };
 
 describe('the session to go on with', () => {
@@ -163,10 +164,62 @@ describe('the session to go on with', () => {
       {},
       'its harness cannot continue a session of this call',
     ],
+    [
+      'nobody saw its program end',
+      { stillRunning: true },
+      {},
+      'the program of attempt 1 may still be running',
+    ],
   ])('says why not when %s', (_name, now, last, reason) => {
     const found = next([attempt(1, last)], now);
     if (reason === undefined) expect(found).not.toHaveProperty('obstacle');
     else expect(found?.obstacle).toContain(reason);
+  });
+});
+
+describe('a session in a checkout', () => {
+  const path = '/worktrees/x';
+  const worktree = { base: 'b', commit: null, ref: null, files: [], path, handleId: null };
+  const kept = { path, stepId: 'plan', attempt: 1, state: 'ready', outcome: 'failed' } as const;
+  const asked = (cache: object, last: Partial<AttemptRecord> = {}) => {
+    const run = {
+      steps: { plan: step([attempt(1, { worktree, ...last })]) },
+      worktrees: {
+        namespace: 'n',
+        repo: '/',
+        root: '/worktrees',
+        caches: { key: { ...kept, ...cache } },
+        handles: {},
+        refs: {},
+      },
+    };
+    const goesOn = keptSessions(run).length === 1;
+    // Before the attempt has a checkout, nobody knows its program or where its conversation will be.
+    const own = attempt(2, { endedBy: 'no-session' });
+    delete own.conversation;
+    delete own.diagnostics;
+    run.steps.plan.attemptHistory?.push(own);
+    const obstacle = lastSession(run, 'plan', own, call)?.obstacle;
+    expect(goesOn).toBe(obstacle === undefined);
+    return obstacle;
+  };
+
+  it('goes on while nothing else has used or removed it', () => {
+    expect(asked({})).toBeUndefined();
+    const lost = 'its checkout is gone or was used again';
+    expect(asked({ state: 'removed' })).toBe(lost);
+    expect(asked({ stepId: 'other' })).toBe(lost);
+    expect(asked({ attempt: 2 })).toBe(lost);
+  });
+
+  it('starts again after a read-only call that may have changed it', () => {
+    const readTree = 'a'.repeat(40);
+    expect(asked({ readTree })).toBeUndefined();
+    expect(asked({ readTree }, { errorKind: 'permission' })).toBe(
+      'its read-only checkout may have changed',
+    );
+    // A tool that was refused is no reason, in a checkout that the call may change.
+    expect(asked({}, { errorKind: 'permission' })).toBeUndefined();
   });
 });
 
@@ -175,7 +228,7 @@ describe('a call that keeps its conversation', () => {
     ...call,
     policy: { ...call.policy, ...changes },
   });
-  it('needs transcripts, no wish for a fresh session, no checkout and an able harness', () => {
+  it('needs transcripts, no wish for a fresh session and an able harness', () => {
     expect(whyNotKept(call)).toBeUndefined();
     expect(whyNotKept(policy({ transcripts: 'on-failure' }))).toBeUndefined();
     expect(whyNotKept(policy({ transcripts: 'off' }))).toBe("transcripts is 'off'");
@@ -183,7 +236,6 @@ describe('a call that keeps its conversation', () => {
       policy({ retry: { maxAttempts: 1, delayMs: 1, session: value } });
     expect(whyNotKept(session('continue'))).toBeUndefined();
     expect(whyNotKept(session('fresh'))).toBe("retry.session is 'fresh'");
-    expect(whyNotKept({ ...call, isolated: true })).toContain('worktree');
     expect(whyNotKept({ ...call, able: false })).toContain('harness');
   });
 

@@ -8,8 +8,8 @@ execution; quiet-choir owns checkpointing and replay.
 This is a private, version 0.0.0 prototype. Resume restarts the workflow body and reuses completed
 effects; it does not restore a JavaScript continuation. An unfinished agent step goes on with its
 last native session when it can. Effects are at least once; ordinary filesystem edits are not rolled
-back. Explicit runtime worktree isolation provides fresh attempts and pinned snapshots. There is no
-service, scheduler, or distributed worker.
+back. Explicit runtime worktree isolation gives each new session a clean checkout and pins
+snapshots. There is no service, scheduler, or distributed worker.
 
 The public boundary is `src/index.ts` plus the documented `harness-kit`, `decision`, `github` and
 `std` subpaths. The core owns orchestration and depends on `HarnessAdapter`/`Harness` contracts;

@@ -7,7 +7,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CliHarness, defineWorkflow, RunInterruptedError, runWorkflow, z } from '../dist/index.js';
+import {
+  CliHarness,
+  defineWorkflow,
+  NodeProcessRunner,
+  RunInterruptedError,
+  runWorkflow,
+  z,
+} from '../dist/index.js';
 import { scriptedModel } from './contracts/scripted-model.mjs';
 
 const args = process.argv.slice(2);
@@ -153,6 +160,8 @@ async function run(
       stateDir: join(directory, 'state'),
       cwd,
       harness: new CliHarness({ claudeBinary: binaries.claude, codexBinary: binaries.codex }),
+      processRunner: new NodeProcessRunner(),
+      worktrees: { root: join(directory, 'worktrees') },
       signal: stop.signal,
       ...(resume ? { resume: true, acceptCodeChange: true } : {}),
       ...(interrupt ? { workflowFingerprint: 'contract' } : {}),
@@ -480,6 +489,74 @@ const cases = {
     );
     if (program === 'claude') assert.notEqual(third.sessionId, first.sessionId);
     else assert.equal(third.sessionId, first.sessionId);
+  },
+  /**
+   * The same in a checkout of the call. The files of both sessions are captured, and Claude Code
+   * leaves no folder that is named after the checkout.
+   */
+  async 'continues-worktree'(program, { report, shell }) {
+    const prepare = async (cwd) => {
+      const git = (...args) => execFileSync('git', args, { cwd });
+      git('init', '-q');
+      git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
+    };
+    const options = {
+      worktree: true,
+      ...(program === 'claude'
+        ? { tools: ['Bash'], allowedTools: ['Bash(*)'] }
+        : { sandbox: 'workspace-write' }),
+    };
+    await run(program, 'continues-worktree', {
+      script: [shell('echo x >> one.txt'), { hang: true }],
+      options,
+      prepare,
+      interrupt: true,
+    });
+    const {
+      run: result,
+      requests,
+      home,
+    } = await run(program, 'continues-worktree', {
+      script: [shell('echo x >> two.txt'), report(good), { text: 'Bye.' }],
+      options,
+      resume: true,
+    });
+    assert.deepEqual(result.output, { ok: true, value: good });
+    assert.match(said(requests[0]), /echo x >> one\.txt/u);
+    const [first, second] = result.steps['call'].attemptHistory;
+    assert.equal(second.continues?.attempt, 1);
+    assert.equal(second.worktree.path, first.worktree.path);
+    assert.deepEqual(
+      result.steps['call'].worktree.files.map(({ path }) => path),
+      ['one.txt', 'two.txt'],
+    );
+    if (program === 'claude') assert.deepEqual(await readdir(join(home, 'claude', 'projects')), []);
+  },
+  /** Codex writes the conversation through the link in its temporary home, and finds it there again. */
+  async 'continues-private-home'(program, { report, shell }) {
+    if (program === 'claude') return 'skip';
+    const options = { instructions: 'none', sandbox: 'workspace-write' };
+    const { home } = await run(program, 'continues-private-home', {
+      script: [shell('echo x >> work.txt'), { hang: true }],
+      options,
+      interrupt: true,
+    });
+    const kept = await mentions(home, 'Do the task.');
+    assert.equal(kept.length, 1, kept.join(', '));
+    assert.equal((await stat(kept[0])).mode & 0o777, 0o600);
+    // Our databases are private, and nothing else of the temporary home is in the user's.
+    assert.deepEqual(await readdir(join(home, 'codex')), ['sessions']);
+    const { run: result, requests } = await run(program, 'continues-private-home', {
+      script: [report(good), { text: 'Bye.' }],
+      options,
+      resume: true,
+    });
+    assert.deepEqual(result.output, { ok: true, value: good });
+    assert.match(said(requests[0]), /echo x >> work\.txt/u);
+    const [first, second] = result.steps['call'].attemptHistory;
+    assert.equal(second.continues?.attempt, 1);
+    assert.equal(first.usage.outputTokens, 10);
+    assert.equal(second.usage.outputTokens, 20);
   },
   /**
    * A session that does not start leaves the conversation as good as it was. Codex says

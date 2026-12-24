@@ -41,8 +41,8 @@ export interface WorktreeChange {
 }
 
 /**
- * Base for a run-owned checkout: a shared handle from `ctx.worktree`, or a fresh checkout for each
- * attempt of an agent call, a command or a local step (`worktree: { base }`).
+ * Base for a run-owned checkout: a shared handle from `ctx.worktree`, or the own checkout of an agent
+ * call, a command or a local step (`worktree: { base }`).
  */
 export interface WorktreeCreateOptions {
   /** Ref or commit, resolved once and pinned before the checkout is first used; default HEAD. */
@@ -58,7 +58,7 @@ export interface WorktreeCreateOptions {
  */
 export type CommandWorktree = true | WorktreeCreateOptions | WorktreeHandle;
 
-/** A fresh per-attempt agent checkout: where it starts, and whether the call may change it. */
+/** An agent call's own checkout: where it starts, and whether the call may change it. */
 export interface AgentWorktreeOptions extends WorktreeCreateOptions {
   /**
    * `'write'` (the default) captures what the agent changed. `'read'` declares that the call only
@@ -102,8 +102,8 @@ export interface WorktreePolicy {
   /**
    * Which checkouts to keep. By default (`'failed'`) a completed per-call attempt's checkout is
    * removed as soon as its result is saved, a `ctx.worktree` handle's when the execution ends, and a
-   * failed attempt's when the run completes. `'none'` also removes failed attempts at once, and
-   * `'all'` keeps every checkout.
+   * failed attempt's when the run completes. `'none'` also removes a failed attempt's once no retry
+   * goes on with its session there, so a resume finds none. `'all'` keeps every checkout.
    */
   readonly keep?: 'all' | 'failed' | 'none';
   /**

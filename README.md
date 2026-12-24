@@ -175,17 +175,16 @@ output. With `onError: 'return'`, it returns `Settled<T>` or `Settled<string>`. 
 `step.completed` events include `usage` and `sessionId`; replay/reuse events do not report usage
 again. Observers receive a detached copy.
 
-Set agent `worktree: true` for a fresh checkout on every attempt, or pass a shared
-`ctx.worktree(id)` handle as `worktree` for write → test → fix effects. A command or a local step
-takes both too, but what it writes in a fresh checkout is thrown away. Isolated result methods
-include a pinned `worktree` change; `ctx.merge(id, changes)` integrates in input order to a
-run-owned ref by default. The source checkout changes only with explicit `target: 'checkout'`. Use
-sharding for structurally disjoint files; isolate overlapping writers or commands that observe
-concurrent edits. `--hook 'worktree.created=npm ci'` prepares each new checkout, and the ignored
-files that the repository's `.worktreeinclude` lists are copied into it with
-[waft](https://github.com/plx/waft). A repository can commit the command in `quiet-choir.json`; it
-runs after you approved it once with `configuration approve` (see
-[the project file](docs/configuration.md)). See
+Set agent `worktree: true` for a checkout of the call's own, or pass a shared `ctx.worktree(id)`
+handle as `worktree` for write → test → fix effects. A command or a local step takes both too, but
+what it writes in a fresh checkout is thrown away. Isolated result methods include a pinned
+`worktree` change; `ctx.merge(id, changes)` integrates in input order to a run-owned ref by default.
+The source checkout changes only with explicit `target: 'checkout'`. Use sharding for structurally
+disjoint files; isolate overlapping writers or commands that observe concurrent edits.
+`--hook 'worktree.created=npm ci'` prepares each new checkout, and the ignored files that the
+repository's `.worktreeinclude` lists are copied into it with [waft](https://github.com/plx/waft). A
+repository can commit the command in `quiet-choir.json`; it runs after you approved it once with
+`configuration approve` (see [the project file](docs/configuration.md)). See
 [worktree isolation, policies, and cleanup](docs/worktrees.md). `workflow clean RUN [--refs]`
 removes owned caches and optionally pins without importing source.
 `workflow rm RUN [--force] [--refs] [--dry-run]` removes a whole saved run with its caches (pins

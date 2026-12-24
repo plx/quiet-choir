@@ -9,7 +9,10 @@ keeps its own `.git` file). Amended by #23 on 2026-12-24: a resume captures the 
 or failed session left, without a reset, when the report of that session finishes its step. The
 ledger then also keeps the prepared names of a per-call checkout, and the tree that a read-only call
 must leave
-([ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)).
+([ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)). And an
+agent attempt that goes on with a session works in the checkout of that session, so the Decision's
+"fresh detached checkouts" holds for new sessions
+([below](#amendment-a-session-goes-on-in-its-checkout-23-2026-12-24)).
 
 ## Context
 
@@ -576,3 +579,41 @@ It is not a failure, because the rest of the copy is usually what the author wan
 lost. A `.git` directory in that place is a repository of its own, and a Git command there does not
 touch the user's; it is still refused as a checkout of another repository. What the hook or the
 agent itself does with Git after its copy cannot be prevented.
+
+## Amendment: a session goes on in its checkout (#23, 2026-12-24)
+
+[ADR 0074](0074-continue-the-last-session.md) lets an attempt go on with the last session of its
+step. That conversation names the files that the session left, by their full paths, and says what is
+in them. So such an attempt needs the old checkout, as it is, although both programs also open a
+conversation from another directory. The rule that every attempt starts clean protected a new
+session from the unknown edits of another one. A session that goes on made these edits itself.
+
+- **A checkout is reused only together with its session.** `RunWorktrees.reopen` hands it over
+  without a reset, a clean, a hook or `setup`. A new session gets a clean checkout, as before. The
+  runner asks for the session before it prepares anything. What decides later, such as a program
+  that was updated, can still say no, and then the attempt leaves the old checkout and gets a clean
+  one.
+- **Nothing else may have used it.** Between two attempts, the lock of a handle is free, and another
+  effect may take it and reset the checkout. The cache entry names the step and the attempt that it
+  was prepared for, so any other use shows, and the attempt starts again. Holding the lock until the
+  retry was the alternative. It would make every other effect on the handle wait for a retry delay,
+  and could not cover a resume. The entry is not changed when a session goes on: the attempts say
+  which session they went on with, and the first of these is the one in the entry.
+- **One snapshot has the work of all sessions.** It is compared with the commit that the checkout
+  was made from, which is still the pinned base or the handle's latest snapshot. So what prepared
+  the checkout, and the tree that a read-only call must leave, are saved with the cache entry for
+  every call whose session can go on. The entry of a completed call drops them.
+- **A read-only call that changed its checkout starts again,** because what it did wrong is still
+  there. The record shows this as kind `permission` in a checkout that has a `readTree`. A Claude
+  Code call that failed over a refused tool looks the same, and starts again too.
+- **A checkout is not prepared later.** A hook runs before the first effect, and what it changes in
+  tracked files is put back with a reset, which would delete the agent's work. So when a resume
+  brings a hook, or files to copy, the attempt starts again in a checkout that has them.
+- **`keep: 'none'` still removes a failed attempt's checkout,** but only once no retry goes on
+  there, and at the latest when the execution ends. A resume then starts a new session.
+- **Git's `index.lock` is deleted** when a checkout is taken over. A Git that was killed with its
+  agent leaves it, and the capture would fail after the session has been paid for. No recorded
+  program of the step is alive then, and nothing else uses this index. A `.git` file that the
+  session replaced is put back first (#967), because the lock would otherwise be the user's.
+
+Commands and local steps have no session, so each of their attempts still starts clean.

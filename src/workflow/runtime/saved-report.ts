@@ -59,38 +59,50 @@ export function lastReport(attempt: AttemptRecord): SavedReport | undefined {
   }
 }
 
-/** The checkout of `attempt`, if nothing has used or removed it since. @internal */
+/** The attempt whose checkout `attempt` was in: the first of the sessions that it goes on with. */
+function preparedFor(history: readonly AttemptRecord[], attempt: AttemptRecord): number {
+  const before = history.find((one) => one.attempt === attempt.continues?.attempt);
+  return before && before.attempt < attempt.attempt
+    ? preparedFor(history, before)
+    : attempt.attempt;
+}
+
+/**
+ * The checkout that `attempt` left, if nothing has prepared it for other work or removed it since. An
+ * attempt that goes on with an earlier session is in that session's checkout. @internal
+ */
 export function keptCheckout(
-  ledger: WorktreeLedger | undefined,
+  { steps, worktrees }: Pick<RunRecord, 'steps' | 'worktrees'>,
   stepId: string,
   attempt: AttemptRecord,
 ): WorktreeLedger['caches'][string] | undefined {
-  const cache = Object.values(ledger?.caches ?? {}).find(
+  const cache = Object.values(worktrees?.caches ?? {}).find(
     ({ path }) => path === attempt.worktree?.path,
   );
   return cache?.state === 'ready' &&
     cache.stepId === stepId &&
-    cache.attempt === attempt.attempt &&
+    cache.attempt === preparedFor(steps[stepId]?.attemptHistory ?? [], attempt) &&
     cache.preparing !== true
     ? cache
     : undefined;
 }
 
+/** Why nothing can go on in the checkout of an attempt. @internal */
+export const lostCheckout = 'its checkout is gone or was used again';
+
 /** Why the record alone says that `report` cannot finish its step, or undefined. @internal */
 export function reportObstacle(
-  { steps, worktrees }: Pick<RunRecord, 'steps' | 'worktrees'>,
+  run: Pick<RunRecord, 'steps' | 'worktrees'>,
   stepId: string,
   { attempt }: SavedReport,
 ): string | undefined {
   // The identity has this component only for `fail`.
   if (
-    steps[stepId]?.identity?.['onPermissionDenied'] !== undefined &&
+    run.steps[stepId]?.identity?.['onPermissionDenied'] !== undefined &&
     attempt.diagnostics?.['permissionDenials'] !== 0
   )
     return "onPermissionDenied is 'fail', and its program had not said that it refused no tool";
-  return attempt.worktree && !keptCheckout(worktrees, stepId, attempt)
-    ? 'its checkout is gone or was used again'
-    : undefined;
+  return attempt.worktree && !keptCheckout(run, stepId, attempt) ? lostCheckout : undefined;
 }
 
 /** The identity that the step had when `attempt` ran, if the record still has it. @internal */

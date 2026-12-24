@@ -192,6 +192,18 @@ describe('a report counts', () => {
     ])
       expect(reports(gone), JSON.stringify(gone)).toBe(0);
     expect(savedReports(run(call))).toEqual([]);
+    // Attempts 3 and 2 went on with 1, in the checkout that was prepared for 1.
+    const [first] = call.attemptHistory ?? [];
+    if (!first) throw new Error('There is no attempt.');
+    const later = (number: number, from: number) => ({
+      ...first,
+      attempt: number,
+      continues: { attempt: from, message: 'm' },
+    });
+    call.attemptHistory = [first, later(2, 1), later(3, 2)];
+    expect(reports({})).toBe(1);
+    expect(reports({ attempt: 3 })).toBe(0);
+    expect(reports({ attempt: 4 })).toBe(0);
   });
 
   it('while the step is defined as it was, apart from its schema', () => {

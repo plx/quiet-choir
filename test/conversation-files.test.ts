@@ -50,6 +50,7 @@ describe('the files of a session', () => {
       [`projects/-a/${id}.jsonl`]: 'main',
       [`projects/-a/${id}/tool-results/x.txt`]: 'long output',
       [`tasks/${id}/1.json`]: 'task',
+      [`session-env/${id}/x`]: 'x',
       [`projects/-a/${other}.jsonl`]: id,
       [`projects/-b/${other}/x.txt`]: id,
       'settings.json': id,
@@ -57,7 +58,7 @@ describe('the files of a session', () => {
     const conversation = claudeSessionFiles(home);
     expect(await conversationPath(conversation, id)).toBe(join(home, `projects/-a/${id}.jsonl`));
     const own = attempt({ conversation });
-    expect(await conversationPaths(own)).toHaveLength(3);
+    expect(await conversationPaths(own)).toHaveLength(4);
     await deleteConversation(own);
     expect(own).not.toHaveProperty('conversation');
     expect(await left()).toEqual([
@@ -65,6 +66,26 @@ describe('the files of a session', () => {
       `projects/-b/${other}/x.txt`,
       'settings.json',
     ]);
+  });
+
+  it('leave no empty folder that Claude Code had named after a checkout', async ({ cwd }) => {
+    const home = join(cwd, '.claude');
+    const run = '/worktrees/run-7c1d2f34-1111-4222-8333-abcdefabcdef';
+    const folder = `projects/${`${run}/0a1b`.replaceAll('/', '-')}`;
+    await files(home, {
+      [`${folder}/${id}.jsonl`]: 'first',
+      [`${folder}/${other}.jsonl`]: 'second',
+      [`projects/-home-me/${id}.jsonl`]: 'x',
+    });
+    const conversation = claudeSessionFiles(home);
+    const worktree = { base: 'b', commit: null, ref: null, files: [], handleId: null };
+    const checkout = { ...worktree, path: `${run}/0a1b` };
+    await deleteConversation(attempt({ conversation, worktree: checkout }));
+    // The second session of the step was in the same checkout, and its conversation is still there.
+    expect(await readdir(join(home, folder))).toEqual([`${other}.jsonl`]);
+    await deleteConversation(attempt({ sessionId: other, conversation, worktree: checkout }));
+    // A folder of the user stays, empty or not.
+    expect(await readdir(join(home, 'projects'))).toEqual(['-home-me']);
   });
 
   it("are the conversation of Codex and those of its subagents, but not a user's copy", async ({

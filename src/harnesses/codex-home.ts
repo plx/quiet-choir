@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   chmod,
   link,
+  mkdir,
   mkdtemp,
   open,
   readFile,
@@ -9,6 +10,7 @@ import {
   rename,
   rm,
   stat,
+  symlink,
   writeFile,
   type FileHandle,
 } from 'node:fs/promises';
@@ -22,11 +24,13 @@ import { syncDirectory, syncHandle } from '../workflow/runtime/storage-io.js';
  * Private CODEX_HOME for `instructions: 'none'` calls (ADR 0031) and for reviews, whose session files
  * the adapter reads there (ADR 0072). The child sees a fresh 0700 directory holding a 0600 copy of
  * the real auth.json, so Codex finds no user AGENTS.md, skills or memories. A review with native
- * instructions also gets a copy of the user's AGENTS files. After the child exits, a refreshed auth.json is written back to the real
- * home with compare-and-swap under a cross-process lock in os.tmpdir(). A lock whose owner is gone is
- * reclaimed silently; a lock file that is not an owner record (corrupt, or foreign) is reclaimed with
- * a warning once it is older than a threshold. Warnings name paths only; credential bytes never
- * leave this module except into the two auth.json files.
+ * instructions also gets a copy of the user's AGENTS files. When a later attempt may continue the
+ * session, `sessions` is a link to the real home's folder, because this one goes with the call (ADR
+ * 0074). After the child exits, a refreshed auth.json is written back to the real home with
+ * compare-and-swap under a cross-process lock in os.tmpdir(). A lock whose owner is gone is reclaimed
+ * silently; a lock file that is not an owner record (corrupt, or foreign) is reclaimed with a warning
+ * once it is older than a threshold. Warnings name paths only; credential bytes never leave this
+ * module except into the two auth.json files.
  */
 
 /** What to do with the private auth.json after the call. @internal */
@@ -104,6 +108,8 @@ const userInstructionFiles = ['AGENTS.md', 'AGENTS.override.md'] as const;
 export interface CodexHomeOptions {
   /** Also copy the user's `AGENTS.md` and `AGENTS.override.md`; default false. */
   readonly userInstructions?: boolean;
+  /** Keep the conversations in `source`, where they outlive this home; default false. */
+  readonly keepSessions?: boolean;
   /** Longest wait for the cross-process auth.json lock; default 10 s. */
   readonly lockTimeoutMs?: number;
   /** Directory holding lock files; default os.tmpdir(). */
@@ -343,8 +349,9 @@ async function replaceFile(target: string, bytes: Uint8Array): Promise<void> {
 
 /**
  * Create a private CODEX_HOME holding a copy of `source`'s auth.json, and of its AGENTS files with
- * `userInstructions`. A missing auth.json
- * gives an empty home and no write-back (API-key and env_key providers need none). @internal
+ * `userInstructions`. With `keepSessions`, Codex writes its conversations into `source` through a
+ * link. A missing auth.json gives a home without one and no write-back (API-key and env_key providers
+ * need none). @internal
  */
 export async function prepareCodexHome(
   source: string,
@@ -369,6 +376,12 @@ export async function prepareCodexHome(
     for (const name of options.userInstructions === true ? userInstructionFiles : []) {
       const bytes = await readIfPresent(join(home, name));
       if (bytes !== null) await writeFile(join(path, name), bytes, { mode: 0o600, flag: 'wx' });
+    }
+    if (options.keepSessions === true) {
+      const sessions = join(home, 'sessions');
+      await mkdir(sessions, { recursive: true, mode: 0o700 });
+      // A junction needs no special right on Windows. Elsewhere the type is ignored.
+      await symlink(sessions, join(path, 'sessions'), 'junction');
     }
   } catch (error) {
     await rm(path, { recursive: true, force: true });

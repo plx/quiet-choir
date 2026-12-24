@@ -27,8 +27,17 @@ import type {
 } from './model.js';
 import type { PhaseInfo, RequestSummary } from './observability-model.js';
 import type { AttemptRecord, StepRecord } from './record.js';
+import type { LastSession } from './continue-session.js';
 import type { SavedReport } from './saved-report.js';
 import type { ResolvedWorktree } from './worktree-schema.js';
+
+/** What became of the checkout that the last session of an agent step left (ADR 0074). */
+export interface EarlierCheckout {
+  /** Why the attempt is not in it, but in a new one. Undefined when it is, with all files as they were. */
+  readonly refused: string | undefined;
+  /** Leave it, and prepare a new checkout or the handle's again. Returns the directory of the call. */
+  readonly renew: () => Promise<string>;
+}
 
 /** What every kind takes. */
 interface EffectBase<T> {
@@ -47,6 +56,8 @@ interface EffectBase<T> {
      * command calls it right before its process starts, because its own time limit bounds it.
      */
     keepRunning: () => void,
+    /** For an agent call with a checkout, after a session that a new one could go on with. */
+    earlierCheckout: EarlierCheckout | undefined,
   ) => Promise<T> | T;
   /**
    * Phase to record. Omitted means `observations.phase` at effect() entry; an explicit null
@@ -93,8 +104,10 @@ interface KindFields<T, TMode extends ErrorMode> {
   readonly isolation: {
     readonly value: ResolvedWorktree;
     readonly cwd: string;
-    /** An agent answers with a report, so a later execution may have to capture the checkout. */
-    readonly reports?: boolean;
+    /** A later attempt may go on in the checkout, or capture what a session left there. */
+    readonly resumable?: boolean;
+    /** The session before this attempt, and why it cannot go on; undefined when there was none. */
+    readonly earlier?: (attempt: AttemptRecord) => LastSession | undefined;
   };
   /** What the last session of the unfinished step handed in, when it still answers the call. */
   readonly reported: (prior: StepRecord) => ReportedOutcome<T> | undefined;

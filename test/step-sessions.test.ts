@@ -409,7 +409,10 @@ describe('the advice', () => {
           steps: {
             plan: {
               status: 'failed',
-              attemptHistory: [...before, attempt({ request: {} as never, ...last })],
+              attemptHistory: [
+                ...before,
+                attempt({ request: {} as never, sessionId: 'session', ...last }),
+              ],
             } as unknown as StepRecord,
           },
           rootCause: { stepId: 'plan', error: 'x', errorKind: null, effect: null },
@@ -420,6 +423,9 @@ describe('the advice', () => {
       expect(advice({ errorKind })?.change).toContain('Raise max');
       expect(advice({ errorKind, conversation })).toBeUndefined();
       expect(advice({ errorKind, conversation }, [attempt(), attempt()])?.nextLimit).toBe(4);
+      // The conversation is there, but the checkout that it is about has gone.
+      const worktree = { path: '/gone' } as never;
+      expect(advice({ errorKind, conversation, worktree })?.change).toContain('Raise max');
     }
     expect(advice({ errorKind: 'schema', conversation })?.change).toContain('prompt or schema');
     // The next session starts from the prompt, and does not have the conversation that was refused.

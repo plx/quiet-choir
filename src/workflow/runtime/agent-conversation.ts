@@ -15,13 +15,15 @@ import { conversationPath, deleteConversation } from './conversation-files.js';
 import { errorMessage } from './fan-out.js';
 import { answersWithoutProgram } from './harness-registry.js';
 import type { ContinuedSession, Harness, HarnessRequest, JsonValue } from './model.js';
-import type { AttemptRecord, StepRecord } from './record.js';
+import type { AttemptRecord, RunRecord, StepRecord } from './record.js';
 import { brokenRules } from './report-gate.js';
 import { identityOf, lastReport } from './saved-report.js';
 import { normalizeUsage } from './usage.js';
 
 /** The call that starts `attempt`. @internal */
 export interface ConversationCall extends Omit<ContinuingCall, 'able'> {
+  readonly run: Pick<RunRecord, 'steps' | 'worktrees'>;
+  readonly stepId: string;
   readonly harness: Harness;
   readonly request: HarnessRequest;
   /** Whether the harness says that it can continue sessions, and this call is one that it can. */
@@ -29,8 +31,8 @@ export interface ConversationCall extends Omit<ContinuingCall, 'able'> {
   readonly answer: 'report' | 'native' | 'text';
   /** The call's original schema. */
   readonly schema: z.ZodType;
-  /** Whether a program of the step may still be running, because nobody saw it end. */
-  readonly stillRunning: () => boolean;
+  /** Why the attempt has a new checkout and not the one that the last session left. */
+  readonly checkoutRefused?: string | undefined;
 }
 
 /** The last answer of a session, or undefined when it gave none that its call could have taken. */
@@ -87,30 +89,39 @@ export async function recoverUsage(
 }
 
 /**
+ * Record where the conversation of `attempt` will be, when it stays on disk. Its folder can depend on
+ * the directory of the call. Returns whether the harness can continue a session of this call.
+ * @internal
+ */
+export function keepConversation(
+  attempt: AttemptRecord,
+  { harness, request, resumable, policy }: ConversationCall,
+): boolean {
+  const files = resumable ? (harness.sessionFiles?.(request) ?? null) : null;
+  if (files !== null && whyNotKept({ policy, able: true }) === undefined)
+    attempt.conversation = files;
+  return files !== null;
+}
+
+/**
  * Decide how `attempt` starts, and record it: `conversation` when its own conversation stays on disk,
  * `continues` when it goes on with an earlier session, and `newSession` with the reason when it does
  * not although there was one. Returns the session to continue. @internal
  */
 export async function startConversation(
-  step: StepRecord,
   attempt: AttemptRecord,
   call: ConversationCall,
 ): Promise<ContinuedSession | undefined> {
-  const { harness, request } = call;
+  const { harness, request, run, stepId } = call;
   // A fixture has no conversation, and its attempts are rehearsed one by one.
   if (answersWithoutProgram(harness)) return undefined;
-  const files = call.resumable ? (harness.sessionFiles?.(request) ?? null) : null;
-  const continuing: ContinuingCall = { ...call, able: files !== null };
-  if (files !== null && whyNotKept(continuing) === undefined) attempt.conversation = files;
-  const found = lastSession(step, attempt, continuing);
-  if (found === undefined) return undefined;
+  const able = keepConversation(attempt, call);
+  const found = lastSession(run, stepId, attempt, { ...call, able });
+  const step = run.steps[stepId];
+  if (step === undefined || found === undefined) return undefined;
   const { last, candidates } = found;
   await recoverUsage(last, call);
-  let reason =
-    found.obstacle ??
-    (call.stillRunning()
-      ? `the program of attempt ${String(last.attempt)} may still be running`
-      : undefined);
+  let reason = call.checkoutRefused ?? found.obstacle;
   if (reason === undefined)
     try {
       for (const from of candidates)

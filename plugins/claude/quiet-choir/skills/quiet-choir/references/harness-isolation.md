@@ -9,7 +9,7 @@ classified as exec capability. Under `strictProfiles: true` declare it on a rost
 
 Configuration mode and Git checkout selection are separate: `isolation` is only the configuration
 mode (`'restricted' | 'inherit'`), and `worktree` is the only checkout selector. `worktree: true`
-requests a fresh checkout per attempt, `worktree: { base }` pins another ref or commit for it, and a
+requests a checkout of the call's own, `worktree: { base }` pins another ref or commit for it, and a
 shared `ctx.worktree` handle serializes the call on that checkout. Checkout selection keeps the
 configuration mode from the selected entry; for example, a trusted inherited role can also use
 `worktree: true`. See [worktree isolation](worktrees.md).
@@ -182,12 +182,14 @@ Set Codex `instructions: 'none'` (on a Codex call, on a Codex roster entry
 files. The adapter adds `--config project_doc_max_bytes=0`, which stops project `AGENTS.md` loading,
 and `--config skills.include_instructions=false`, which removes the skill listing of every skill
 root. It runs the child against a private temporary `CODEX_HOME` holding only a 0600 copy of the
-real `auth.json`, removed after every outcome. A [review](code-review.md#codex) runs in such a home
-with either value of `instructions`; with `'native'` it also holds copies of the user's `AGENTS.md`
-files. A token refreshed during the call is written back to the real `auth.json` atomically under a
-lock, and only if the real file is unchanged; when another process changed it meanwhile, the later
-`last_refresh` wins and the call warns (paths, never contents). One path stays open: a prompt that
-contains `$skill-name` still loads that skill's body from `$HOME/.agents/skills`, the project's
+real `auth.json`, removed after every outcome. A conversation that a later attempt can
+[go on with](agent-calls.md#go-on-with-the-last-session) is kept in the user's own `sessions`
+folder, through a link. A [review](code-review.md#codex) runs in such a home with either value of
+`instructions`; with `'native'` it also holds copies of the user's `AGENTS.md` files. A token
+refreshed during the call is written back to the real `auth.json` atomically under a lock, and only
+if the real file is unchanged; when another process changed it meanwhile, the later `last_refresh`
+wins and the call warns (paths, never contents). One path stays open: a prompt that contains
+`$skill-name` still loads that skill's body from `$HOME/.agents/skills`, the project's
 `.agents/skills` or `<cwd>/.codex/skills`, so results can still depend on who runs the workflow when
 a prompt quotes such text. Disable a file you know with
 `config: { 'skills.config': [{ path: '/abs/path/SKILL.md', enabled: false }] }`. The trade-off:

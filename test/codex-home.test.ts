@@ -11,6 +11,7 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -183,6 +184,34 @@ describe('private home', () => {
     const second = await prepareCodexHome(realHome, options);
     expect(await readFile(join(second.path, 'AGENTS.override.md'), 'utf8')).toBe(' ');
     await second.dispose();
+  });
+
+  it('keeps the conversations of a call that may go on in the real home, and nothing else', async ({
+    cwd,
+    realHome,
+  }) => {
+    await seedRealHome(realHome, auth('2026-09-01T00:00:00Z'));
+    const request = {
+      harness: 'codex' as const,
+      cwd,
+      outputSchema: null,
+      options: { prompt: 'x', instructions: 'none' as const },
+    };
+    for (const keepSession of [true, undefined]) {
+      const plan = planInvocation(request, null, undefined, keepSession ? { keepSession } : {});
+      const invocation = await materializeInvocation(plan, request, { codexHome: realHome });
+      const home = invocation.env?.['CODEX_HOME'] ?? '';
+      expect(await readdir(home)).toEqual(keepSession ? ['auth.json', 'sessions'] : ['auth.json']);
+      if (keepSession) {
+        await writeFile(join(home, 'sessions', 'one.jsonl'), 'x');
+        await writeFile(join(home, 'installation_id'), 'x');
+      }
+      await invocation.dispose();
+      expect(existsSync(home)).toBe(false);
+      // The home went, and the link with it, but not what the link names.
+      expect(await readdir(join(realHome, 'sessions'))).toEqual(['one.jsonl']);
+      expect(await readdir(realHome)).not.toContain('installation_id');
+    }
   });
 
   it('plans a private home for a review and copies the AGENTS files unless instructions are none', async ({

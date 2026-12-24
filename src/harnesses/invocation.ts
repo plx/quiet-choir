@@ -61,7 +61,9 @@ export interface CliArgumentPlan {
   /**
    * `'private'` when a Codex call with `instructions: 'none'`, or a Codex review, runs against a
    * fresh temporary CODEX_HOME. It holds a copy of `auth.json` and, for a review with native
-   * instructions, of the user's AGENTS files. Absent means the child uses the inherited CODEX_HOME.
+   * instructions, of the user's AGENTS files. When the conversation of the call stays on disk, its
+   * `sessions` is a link to that folder of the inherited one. Absent means the child uses the
+   * inherited CODEX_HOME.
    */
   readonly codexHome?: 'private';
   /**
@@ -329,6 +331,7 @@ export async function materializeInvocation(
         throw new Error('A private CODEX_HOME plan requires the source CODEX_HOME for auth.json.');
       home = await prepareCodexHome(context.codexHome, {
         userInstructions: request.harness === 'codex' && request.options.instructions !== 'none',
+        keepSessions: plan.codexDatabases !== undefined,
       });
     }
     const args = [...plan.argv];

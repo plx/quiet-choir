@@ -6,8 +6,8 @@
  * saves where they will be ({@link SessionFiles}), so that they can be found after any crash, and also
  * by `workflow rm`, which has no adapter. Only a file that names the session is ever touched.
  */
-import { chmod, lstat, open, readdir, rm, stat } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { chmod, lstat, open, readdir, rm, rmdir, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sessionIds } from './continue-session.js';
 import type { SessionFiles } from './model.js';
@@ -139,13 +139,30 @@ export async function conversationPaths(attempt: AttemptRecord): Promise<string[
   return [...new Set(paths)];
 }
 
+/** The end of the name of the folder with a run's checkouts, which no other run has. */
+const runFolder = /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/u;
+
+/**
+ * Whether `directory` is named after the checkout of `attempt`, as the folder is in which Claude Code
+ * keeps the conversations of one working directory.
+ */
+function namedAfterCheckout(directory: string, { worktree }: AttemptRecord): boolean {
+  const run = worktree && runFolder.exec(basename(dirname(worktree.path)))?.[0];
+  return run !== undefined && basename(directory).includes(run);
+}
+
 /**
  * Delete an attempt's conversation, and forget where it was. Returns the deleted paths. When a file
- * cannot be deleted it throws, and the attempt still says where the files are. @internal
+ * cannot be deleted it throws, and the attempt still says where the files are. A folder that is named
+ * after the attempt's checkout goes too once it is empty, because the checkout does not stay.
+ * @internal
  */
 export async function deleteConversation(attempt: AttemptRecord): Promise<string[]> {
   const paths = await conversationPaths(attempt);
   for (const path of paths) await rm(path, { recursive: true, force: true });
+  for (const directory of new Set(paths.map((path) => dirname(path))))
+    // It stays while another session has files there.
+    if (namedAfterCheckout(directory, attempt)) await rmdir(directory).catch(() => undefined);
   delete attempt.conversation;
   return paths;
 }
