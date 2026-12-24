@@ -306,6 +306,11 @@ still be declared. Increment revision when recorded options change meaning. New 
 `kind: 'agent'`, harness and revision; preceding built-in records normalize on read, and their
 revision-one fingerprint hashes remain stable.
 
+The adapter gets the output of one schema parse, made after the entry's (or `defaults.harnesses`)
+options and the call's are merged, so a transform applies once and `ctx.roster.X` sends what `bind`
+with the same options sends. `access` receives parsed values. Further parses only check, so keep
+transforms pure.
+
 A registered harness entry is `{ harness: '<name>', …options }` on a roster entry. Declare
 `capabilityKeys` and a pure `access` classifier accepting partial options; without a classifier
 access defaults to exec. `capabilityKeys` cannot name a role limit (`timeoutMs`, `idleTimeoutMs`,

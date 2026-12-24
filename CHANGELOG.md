@@ -341,6 +341,16 @@
   constant, which changes only with its behaviour. A run started before this release that completed
   items in such a pattern needs `--accept-code-change` once. Your own `ctx.map` calls, and those of
   `std.flow`, are identified as before.
+- Apply a registered harness's option transforms once (#620; amends ADR 0005). Options from a roster
+  entry or `defaults.harnesses` went through the schema twice, so with `s => s + '!'` a roster call
+  sent `a!!` where `bind` sent `a!`, and a transform to another type failed every call. A roster
+  call, a bound call and a raw call with the same options now send the same request with the same
+  fingerprint, and `access` sees the values the adapter gets. A raw or bound `model` is now sent as
+  the schema transforms it. The request, access class, grant digest or fingerprint changes only
+  where the second parse changed a value: for a transform that changes its own output, and for a
+  roster call that passes `addDirs` when the entry has none and the schema has a default list, which
+  the call now replaces, as on a bound call. A completed step of such a call does not match on
+  resume: finish the run on the older build, or fork it.
 - Refuse a role limit in a registered harness's `capabilityKeys` (#619; amends ADR 0027).
   `defineHarness` now rejects `timeoutMs`, `idleTimeoutMs`, `maxTurns` and `maxBudgetUsd` there, and
   so does loading a workflow that registers a raw declaration. A roster entry's limits never reached

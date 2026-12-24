@@ -7,6 +7,17 @@ ownership guarantees remain in force. Superseded in part by
 [ADR 0007](0007-durable-failure-outcomes.md) (its checkpoint-format choice). Extended by #240: the
 unfinished-identity rule also covers inline child frames (see the note under Decision).
 
+Amended by #620 (ADR 0063 section 3): a registered harness's options enter identity as its schema
+parses them once. Options from a roster entry or `defaults.harnesses` were parsed when the role
+resolved and again when it was called, so a schema whose transform changes its own output gave
+`ctx.roster.X` another request and fingerprint than the same options through `bind`. The role now
+keeps the authored options and the call parses the merged result. The fingerprint of such a roster
+or defaults call changes on purpose. So does that of a roster call that passes `addDirs` when the
+entry has none and the schema supplies a default list, which the call used to append to. The harness
+revision does not change, because the author's option semantics did not. A completed step of such a
+call no longer matches on resume, so finish the run on the older build or fork it. Every other
+fingerprint, grant digest and public manifest stays the same.
+
 ## Context
 
 Timeout, turn, and budget failures saved no reusable result, yet increasing their limits made the

@@ -119,6 +119,12 @@ export interface RedactedControl {
  * entry (ADR 0063 section 4), as public capability manifests list it.
  */
 export interface ResolvedRole extends Omit<AgentDefaults, 'access' | 'claude' | 'codex'> {
+  /**
+   * The declared options of each additional harness as plain JSON, before its schema parses them;
+   * `harnesses` holds the parsed values. A call merges over these, so its one parse applies every
+   * schema transform once. Live roles only: public manifests never carry it. @internal
+   */
+  readonly harnessInputs?: Readonly<Record<string, Readonly<Record<string, JsonValue>>>>;
   /** Inferred access for each declared additional harness. */
   readonly harnessAccess?: Readonly<Record<string, AccessClass>>;
   /** Role-owned generic capability controls, used for grant pinning and child delegation. */

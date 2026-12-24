@@ -297,26 +297,22 @@ export function delegateCapabilities(
     // Clamp to the effective ceiling here too: a grandchild otherwise treats the child's larger
     // declared limit as its own ceiling and can exceed the root's cap.
     const clamped = clampLimits(role, ceiling);
+    // A registered harness block without a model takes the ceiling's. The authored copy takes the
+    // ceiling's authored model, so the child's own parse applies a model transform once.
+    const harnesses = { ...clamped.harnesses };
+    const harnessInputs = { ...clamped.harnessInputs };
+    for (const [harness, controls] of Object.entries(harnesses)) {
+      const model = ceiling.harnesses?.[harness]?.['model'];
+      if (controls['model'] !== undefined || typeof model !== 'string') continue;
+      harnesses[harness] = { ...controls, model };
+      harnessInputs[harness] = {
+        ...harnessInputs[harness],
+        model: ceiling.harnessInputs?.[harness]?.['model'] ?? model,
+      };
+    }
     const inherited: ResolvedRole = {
       ...clamped,
-      ...(clamped.harnesses === undefined
-        ? {}
-        : {
-            harnesses: Object.fromEntries(
-              Object.entries(clamped.harnesses).map(([harness, controls]) => {
-                const model = ceiling.harnesses?.[harness]?.['model'];
-                return [
-                  harness,
-                  {
-                    ...controls,
-                    ...(controls['model'] === undefined && typeof model === 'string'
-                      ? { model }
-                      : {}),
-                  },
-                ];
-              }),
-            ),
-          }),
+      ...(clamped.harnesses === undefined ? {} : { harnesses, harnessInputs }),
       claude: {
         ...clamped.claude,
         ...(role.claude.model === undefined && ceiling.claude.model !== undefined
@@ -357,7 +353,7 @@ export function delegateCapabilities(
         checkProfile(name, { ...role, [harness]: { ...role[harness], ...call } });
       } else {
         if (!definition) throw new Error(`Missing harness definition ${harness}.`);
-        const { access, controls } = registeredCapabilities(definition, call);
+        const { access, controls } = registeredCapabilities(definition, { ...call });
         checkProfile(name, {
           ...role,
           harnessAccess: { ...role.harnessAccess, [harness]: access },

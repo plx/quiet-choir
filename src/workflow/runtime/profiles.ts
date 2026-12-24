@@ -295,6 +295,7 @@ export function resolveCapabilities(
       if (!registrations.has(registered))
         throw new Error(`Role ${name} configures undeclared harness ${registered}.`);
     const harnesses: Record<string, Record<string, JsonValue>> = {};
+    const harnessInputs: Record<string, Readonly<Record<string, JsonValue>>> = {};
     const harnessAccess: Record<string, AccessClass> = {};
     const harnessCapabilities: Record<string, Record<string, JsonValue>> = {};
     for (const [registered, declaration] of registrations) {
@@ -306,17 +307,19 @@ export function resolveCapabilities(
           );
       if (!(declaration.options instanceof z.ZodObject))
         throw new Error(`Harness ${registered} options must be a Zod object schema.`);
-      harnesses[registered] = partialOptions(declaration.options).parse(supplied) as Record<
-        string,
-        JsonValue
-      >;
+      const partial = partialOptions(declaration.options);
+      harnessInputs[registered] = supplied;
+      harnesses[registered] = partial.parse(supplied) as Record<string, JsonValue>;
       const contract = registeredCapabilities(declaration, {
         ...harnesses[registered],
         prompt: '',
       });
-      harnessAccess[registered] = contract.access;
+      // A role has no prompt, so an empty one stands in. A schema that refuses it leaves the role
+      // unclassified, which is exec.
+      const roleAccess = partial.safeParse({ prompt: '' }).success ? contract.access : 'exec';
+      harnessAccess[registered] = roleAccess;
       harnessCapabilities[registered] = contract.controls;
-      if (rank[contract.access] > rank[access]) access = contract.access;
+      if (rank[roleAccess] > rank[access]) access = roleAccess;
     }
     // A roster entry's access is its pinned harness's alone, not the cross-harness maximum.
     if (pin !== undefined)
@@ -337,7 +340,9 @@ export function resolveCapabilities(
       access,
       claudeAccess,
       codexAccess,
-      ...(registrations.size ? { harnesses, harnessAccess, harnessCapabilities } : {}),
+      ...(registrations.size
+        ? { harnesses, harnessInputs, harnessAccess, harnessCapabilities }
+        : {}),
       // The text baseline (no Claude tools, Codex read-only) answers from the prompt; Codex
       // read-only still has a shell, so plain access would make every text call expect tools. A
       // roster entry looks at its pinned harness only.
@@ -463,7 +468,8 @@ export function requireGrant(
  * Resolve a call's role and semantics. Under `requireGrants` an elevated call needs a grant, and
  * raw capability calls need class grants; otherwise no grant is checked. A roster entry (a role
  * with a `harness` pin) runs only on that harness, and a call's `addDirs` are appended to the
- * entry's own (ADR 0063 §1). @internal
+ * entry's own (ADR 0063 §1). A registered harness's schema parses the merged call once; `authored`
+ * is that input, for a later check that adds policy values. @internal
  */
 export function resolveProfileCall(
   manifest: CapabilityManifest,
@@ -473,7 +479,11 @@ export function resolveProfileCall(
   pins: Readonly<Record<string, string>>,
   requireGrants: boolean,
   definition?: HarnessDeclaration,
-): { profile: ResolvedRole; options: ClaudeOptions | CodexOptions } {
+): {
+  profile: ResolvedRole;
+  options: ClaudeOptions | CodexOptions;
+  authored?: Readonly<Record<string, unknown>>;
+} {
   // `profile` is the internal role channel's spelling of a roster entry (#726).
   const name = call.profile ?? manifest.defaultProfile;
   const profile = manifest.profiles[name];
@@ -495,11 +505,10 @@ export function resolveProfileCall(
       throw new Error(
         `strictProfiles forbids call-site ${raw.join(', ')} for harness ${harness}; declare a roster entry.`,
       );
-    const merged = {
-      ...profile.harnesses?.[harness],
-      ...call,
-      ...appended(profile.harnesses?.[harness]?.['addDirs']),
-    };
+    // The authored block, not the parsed one, so the parse below is the only one a value goes
+    // through and a transform applies once (#620).
+    const declared = profile.harnessInputs?.[harness];
+    const merged = { ...declared, ...call, ...appended(declared?.['addDirs']) };
     // Role selection is runtime-only unless the adapter schema explicitly accepts it.
     Reflect.deleteProperty(merged, 'profile');
     // A roster entry's limits are role limits, not block options, so a schema that requires
@@ -523,7 +532,7 @@ export function resolveProfileCall(
       ...Object.fromEntries(filled.map((key) => [key, profile[key]])),
     });
     for (const key of filled) Reflect.deleteProperty(options, key);
-    const { access } = registeredCapabilities(definition, options);
+    const { access } = registeredCapabilities(definition, { ...options });
     if (requireGrants)
       requireGrant(
         profile,
@@ -532,7 +541,7 @@ export function resolveProfileCall(
         access,
         raw.length > 0,
       );
-    return { profile, options };
+    return { profile, options, authored: merged };
   }
   const raw = builtinCapabilityKeys[harness].filter(
     (key) => Object.hasOwn(call, key) && (key !== 'isolation' || call.isolation === 'inherit'),
@@ -682,7 +691,8 @@ function isEnvDigest(value: unknown): boolean {
  * own output: every redaction is idempotent. A registered harness's `env` in `harnessCapabilities`
  * becomes `{ sha256 }` once, and a public manifest's digest is kept because the raw
  * `harnesses.<name>.env` copy a live manifest holds is gone; a live env that merely looks like a
- * digest is still digested. Grant pins and step identity use the live manifest.
+ * digest is still digested. The unparsed `harnessInputs` copy is dropped. Grant pins and step
+ * identity use the live manifest.
  * @internal
  */
 export function publicCapabilityManifest(
@@ -693,6 +703,7 @@ export function publicCapabilityManifest(
   for (const profile of [result.defaults, ...Object.values(result.profiles)]) {
     Reflect.deleteProperty(profile.claude, 'env');
     Reflect.deleteProperty(profile.codex, 'env');
+    Reflect.deleteProperty(profile, 'harnessInputs');
     const claude = redactControls(profile.claude, redactedClaudeControls);
     const codex = redactControls(profile.codex, redactedCodexControls);
     if (Object.keys(claude).length > 0 || Object.keys(codex).length > 0)
@@ -820,24 +831,22 @@ function partialOptions(options: z.ZodObject): z.ZodObject {
   return z.strictObject(options.shape).partial();
 }
 
-/** Conservatively classify package-defined capabilities, without applying adapter defaults. @internal */
+/**
+ * Conservatively classify package-defined capabilities, without applying adapter defaults.
+ * `options` are already parsed: parsing them again would apply the schema's transforms twice.
+ * @internal
+ */
 export function registeredCapabilities(
   definition: HarnessDeclaration,
-  options: unknown,
+  options: Readonly<Record<string, unknown>>,
 ): { access: AccessClass; controls: Record<string, JsonValue> } {
-  const parsed =
-    definition.options instanceof z.ZodObject
-      ? partialOptions(definition.options).safeParse(options)
-      : definition.options.safeParse(options);
-  const access =
-    parsed.success && definition.access ? definition.access(parsed.data as never) : 'exec';
+  const access = definition.access ? definition.access(options as never) : 'exec';
   if (!Object.hasOwn(rank, access))
     throw new Error(`Harness ${definition.name} returned an invalid access class.`);
-  const value = options as Record<string, unknown>;
   const controls = Object.fromEntries(
     (definition.capabilityKeys ?? [])
-      .filter((key) => Object.hasOwn(value, key))
-      .map((key) => [key, jsonValue(value[key])]),
+      .filter((key) => Object.hasOwn(options, key))
+      .map((key) => [key, jsonValue(options[key])]),
   );
   return { access, controls };
 }
