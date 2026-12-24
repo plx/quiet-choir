@@ -170,6 +170,10 @@
   no longer end the run as `blocked`. An answer from GitHub that is no refusal, such as a 403 or a
   502, fails the run, and a resume tries again. A PR merged at another head fails the run for good,
   so start a new one if you still need it.
+- Type-check the workflows of one command faster (#393). `workflow list-defs`, execution by name and
+  `workflow tick` checked quiet-choir's own types again for every workflow. They now share one
+  compiler cache per command, which is never kept for the next command. Results and diagnostics are
+  the same.
 - Add `ctx.budget(id)`, so a workflow can read what it has spent (#17; amends ADR 0025). The step
   saves the attempts, cost and tokens of the run and of the current ID scope, with the run's caps,
   and a replay returns the same numbers. Read again under a new ID. `costUsd` adds up reported costs

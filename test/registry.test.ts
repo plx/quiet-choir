@@ -333,6 +333,57 @@ export default defineWorkflow({ name: 'parent', version: '1', input: z.null(), o
       { ok: false, code: 'load.typecheck' },
     );
   });
+
+  // measured: 8.4-10.8 s alone and 20.8 s with coverage on a loaded machine (dominated by four full
+  // compiles, because each command here gets no cache from the suite)
+  it(
+    'shares one program cache between the definitions of one command, and only there (#393)',
+    { timeout: 80_000 },
+    async () => {
+      const root = await project();
+      for (const name of ['a', 'b'])
+        await writeFile(join(root, `${name}.workflow.ts`), source(name));
+      const logger = new ThresholdLogger('silent', () => undefined);
+      const uncached = () => new WorkflowExecutor({ logger });
+      const check = vi.spyOn(TypecheckProgramCache.prototype, 'check');
+      try {
+        const ran = await uncached().execute({
+          kind: 'workflow.execute-name',
+          name: 'a',
+          directories: [root],
+          cwd: root,
+          runId: 'by-name',
+          stateDir: join(root, 'state'),
+          resume: false,
+          input: null,
+        });
+        expect(ran).toMatchObject({ ok: true, run: { status: 'completed' } });
+        // Both definitions are validated with one cache. The run then gets its own, so that the shared
+        // one can be freed.
+        const [first, second, run] = check.mock.contexts;
+        expect(check).toHaveBeenCalledTimes(3);
+        expect(second === first).toBe(true);
+        expect(run === first).toBe(false);
+
+        // An error in a definition checked after a good one is reported as in a check of its own.
+        const broken = join(root, 'b.workflow.ts');
+        await writeFile(broken, `${source('b')}\nconst wrong: number = 'text';\n`);
+        check.mockClear();
+        const listing = { kind: 'workflow.list-defs' as const, directories: [root], refresh: true };
+        const listed = await uncached().execute(listing);
+        expect(check).toHaveBeenCalledTimes(2);
+        expect(check.mock.contexts[1] === check.mock.contexts[0]).toBe(true);
+        expect(check.mock.contexts[0] === first).toBe(false);
+        const analysis = analyzeTypecheckEntrypoint(broken, root);
+        if (!analysis.ok) throw new Error(analysis.error.message);
+        const validation = { kind: 'workflow.validate' as const, typecheck: analysis.plan };
+        expect(listed).toMatchObject({ ok: false, code: 'load.typecheck' });
+        expect(listed).toEqual(await uncached().execute({ ...validation, durabilityLint: 'warn' }));
+      } finally {
+        check.mockRestore();
+      }
+    },
+  );
 });
 
 const engineIndex = JSON.stringify(join(repository, 'src/index.js'));
