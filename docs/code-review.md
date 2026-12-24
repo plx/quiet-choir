@@ -90,16 +90,17 @@ text or as a [`Prompt`](prompts.md).
 | `medium`   | P2                                    | `pre_existing`, always with `preExisting` set |
 | `low`      | P3                                    | `nit`                                         |
 
-A reviewer stops after some findings. Claude lists the most severe first, and at most 4 at effort
-`low`, 10 at `medium` and `high`, and 15 at `xhigh` and `max`. When you fix them and review again, a
-new round can show more.
+A reviewer stops after some findings. Claude lists the most severe first. How many it may list
+depends on the level and the version: on 2.1.358 at most 10 at effort `low`, 25 at `medium` to
+`xhigh`, and 15 at `max`. When you fix them and review again, a new round can show more.
 
 ## Failures
 
 A failed review has the kind of any call of its harness, for Codex
-[these](harness-controls.md#failure-kinds-of-codex-calls). A used-up usage window is `rate-limit`.
-With `throwOn: ['rate-limit', 'overloaded', 'authentication']` it stops the run, and a resume runs
-the review again. A reply that cannot be read as a review is `schema`, so
+[these](harness-controls.md#failure-kinds-of-codex-calls). A used-up usage window is `rate-limit`,
+unless the account pays for extra usage: the requests are served then, and the review goes on. With
+`throwOn: ['rate-limit', 'overloaded', 'authentication']` it stops the run, and a resume runs the
+review again. A reply that cannot be read as a review is `schema`, so
 `retry: { maxAttempts: 2, on: ['schema'] }` asks once more. It is never a clean review.
 
 ## Step identity
@@ -151,7 +152,8 @@ requests of some thousand tokens each.
   the command would take it as a flag.
 - **Only this one call.** The adapter reads the output as it arrives. When the outer agent calls
   another tool, or passes other arguments, the adapter stops the program at once and the step fails
-  with kind `schema`. What it had spent is then unknown.
+  with kind `schema`. What it had spent is then unknown. When the review itself had failed before
+  that, for example with an overload, the step has the kind of that failure.
 - **A finished review is kept.** The findings come from the tool's own result. When only the closing
   word fails, for example because the budget is used up, the step succeeds with a warning.
 - **When it is not complete.** `complete` is false when Claude did not finish its second look at the

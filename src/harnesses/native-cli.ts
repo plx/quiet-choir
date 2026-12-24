@@ -564,30 +564,29 @@ export class NativeCliHarness implements Harness {
           ? (error.processResult as ProcessResult)
           : undefined);
       const code = error instanceof Error && 'code' in error ? error.code : undefined;
-      if (
-        claudeReview?.finished &&
+      // What the review came to, when it had ended before the program was stopped.
+      const ended =
+        claudeReview &&
+        claudeReview.text !== null &&
         error instanceof Error &&
         !signal.aborted &&
         lateFailures.has(code)
-      ) {
-        const outcome = await claudeReviewOutcome(claudeReview, {
-          kind: 'unparseable',
-          reason: error.message,
-        });
-        if (outcome.kind === 'success')
-          return answered(
-            outcome,
-            stream.diagnostics(captured?.stderr ?? '', captured?.warnings),
-            captured?.warnings ?? [],
-          );
-      }
+          ? await claudeReviewOutcome(claudeReview, { kind: 'unparseable', reason: error.message })
+          : undefined;
+      if (ended?.kind === 'success')
+        return answered(
+          ended,
+          stream.diagnostics(captured?.stderr ?? '', captured?.warnings),
+          captured?.warnings ?? [],
+        );
       if (error instanceof Error && (code === 'QUIET_CHOIR_PROTOCOL' || code === reviewStopped)) {
         const cleanup = await invocation.settle();
         const failure = new HarnessError({
           harness: request.harness,
           exit: { code: captured?.code ?? null, signal: captured?.signal ?? null },
-          failure: null,
-          ...(code === reviewStopped ? { kind: 'schema' } : {}),
+          // A review that had failed says why, and what the agent did after it does not.
+          failure: ended?.kind === 'failure' ? ended.failure : null,
+          ...(code === reviewStopped && !ended ? { kind: 'schema' } : {}),
           reason: error.message,
           stderr: captured?.stderr ?? '',
           // What an agent wrote before it was stopped is in the reason.
@@ -597,6 +596,7 @@ export class NativeCliHarness implements Harness {
           diagnostics: stream.diagnostics(captured?.stderr ?? '', captured?.warnings),
           rawText: claudeReview?.text ?? stream.protocol.text,
         });
+        if (ended) failure.message += ` Then the program was stopped: ${error.message}`;
         if (cleanup.length) failure.message += ` Cleanup: ${cleanup.join(' ')}`;
         throw failure;
       }

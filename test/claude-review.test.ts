@@ -27,18 +27,30 @@ const message = (type: 'assistant' | 'user', block: object, extra: object = {}) 
 const call = (input: unknown, id = 'call', name = 'Skill') =>
   message('assistant', { type: 'tool_use', id, name, input });
 const started = call({ skill: 'code-review', args: `high a...b ${flags}` });
-const looked = message(
-  'assistant',
-  { type: 'tool_use', id: 'x', name: 'Bash', input: { command: 'git diff a...b' } },
-  { parent_tool_use_id: 'call' },
-);
+/** What one shell command showed the reviewer, or the agent whose call is `parent`. */
+const ran = (extra: object = {}, parent = 'call') => [
+  message(
+    'assistant',
+    { type: 'tool_use', id: 'x', name: 'Bash', input: { command: 'git diff a...b' } },
+    { parent_tool_use_id: parent },
+  ),
+  message(
+    'user',
+    { type: 'tool_result', tool_use_id: 'x', content: 'printed', ...extra },
+    { parent_tool_use_id: parent },
+  ),
+];
+const looked = ran();
 const ended = (result: string, id = 'call') =>
   message(
     'user',
     { type: 'tool_result', tool_use_id: id, content: 'printed' },
     { tool_use_result: { status: 'forked', result } },
   );
-const window = (status: string) => ({ type: 'rate_limit_event', rate_limit_info: { status } });
+const window = (status: string, extra: object = { isUsingOverage: false }) => ({
+  type: 'rate_limit_event',
+  rate_limit_info: { status, ...extra },
+});
 
 /** A review whose program printed `events`. */
 function reviewed(...events: Record<string, unknown>[]): ClaudeReview {
@@ -49,7 +61,7 @@ function reviewed(...events: Record<string, unknown>[]): ClaudeReview {
 const outcomeOf = (
   reply: string,
   program: ProtocolOutcome = done,
-  before: readonly Record<string, unknown>[] = [started, looked],
+  before: readonly Record<string, unknown>[] = [started, ...looked],
 ) => reviewed(...before, ended(reply)).outcome(program, stream);
 async function answerOf(
   reply: string,
@@ -91,7 +103,7 @@ describe('the call that starts the review', () => {
 
   it('may be repeated in the stream and spelled with other white space', () => {
     const spaced = call({ skill: 'code-review', args: ` high a...b\n${flags} ` });
-    expect(() => reviewed(spaced, spaced, looked)).not.toThrow();
+    expect(() => reviewed(spaced, spaced, ...looked)).not.toThrow();
   });
 
   it.for<[string, Record<string, unknown>[], string]>([
@@ -276,16 +288,20 @@ describe('a reply of the reviewer', () => {
     );
   });
 
-  it('that lists nothing is not complete when the reviewer never used a tool', async () => {
-    expect(await answerOf(fenced(), [started])).toMatchObject({
-      verdict: 'pass',
-      complete: false,
-      warnings: [expect.stringContaining('its reviewer never read the change')],
-    });
-    // A tool call of another agent does not count, and findings show that it read something.
-    const other = { ...looked, parent_tool_use_id: 'other' };
-    expect(await answerOf(fenced(), [started, other])).toMatchObject({ complete: false });
-    expect(await answerOf(fenced(item()), [started])).toMatchObject({ complete: true });
+  const refused = ran({ is_error: true, content: 'Permission to use Bash has been denied' });
+  it.for<[string, boolean, Record<string, unknown>[]]>([
+    ['the reviewer never used a tool', false, []],
+    ['each of its tool calls was refused', false, [...refused, ...refused]],
+    ['only another agent used a tool', false, ran({}, 'other')],
+    ['one of its tool calls succeeded', true, [...refused, ...ran({ is_error: false })]],
+  ])('that lists nothing, when %s, has complete: %s', async ([, complete, before]) => {
+    const answer = await answerOf(fenced(), [started, ...before]);
+    expect(answer).toMatchObject({ verdict: 'pass', complete });
+    expect(answer.warnings).toEqual(
+      complete ? [] : [expect.stringContaining('its reviewer never read the change')],
+    );
+    // Findings show that it read something.
+    expect(await answerOf(fenced(item()), [started, ...before])).toMatchObject({ complete: true });
   });
 
   it.for<[string, string]>([
@@ -301,14 +317,14 @@ describe('a reply of the reviewer', () => {
     });
   });
 
-  it('is read from the printed result when the report has another shape', () => {
+  it('is read from the printed result when the report has another shape', async () => {
     const printed = `<tools>\nSkill "code-review" completed (forked execution).\n\nResult:\n${fenced(item())}`;
     const review = reviewed(
       started,
       message('user', { type: 'tool_result', tool_use_id: 'call', content: printed }),
     );
     expect(review.text).toBe(fenced(item()));
-    expect(review.finished).toBe(true);
+    expect(await review.outcome(done, stream)).toMatchObject({ kind: 'success' });
   });
 });
 
@@ -334,8 +350,26 @@ describe('a review that failed', () => {
     expect(
       await outcomeOf(reply, done, before(window('rejected'), window('allowed'))),
     ).toMatchObject({ failure: { kind: 'schema' } });
-    const later = reviewed(started, looked, ended('Fine.'), window('rejected'));
+    const later = reviewed(started, ...looked, ended('Fine.'), window('rejected'));
     expect(await later.outcome(done, stream)).toMatchObject({ failure: { kind: 'schema' } });
+  });
+
+  it('is no rate limit when the plan is used up but the account pays for extra usage', async () => {
+    const before = [
+      window('rejected', { overageStatus: 'allowed', isUsingOverage: true }),
+      started,
+      ...looked,
+    ];
+    expect(await outcomeOf('Fine.', done, before)).toMatchObject({ failure: { kind: 'schema' } });
+    const busy = await outcomeOf('API Error: 529 Overloaded.', done, before);
+    expect(busy).toMatchObject({ failure: { apiStatus: 529 } });
+    expect(busy).not.toHaveProperty('failure.kind');
+  });
+
+  it('has the status that its text names, also when the window was used up', async () => {
+    const busy = await outcomeOf('API Error: 529 Overloaded.', done, [started, window('rejected')]);
+    expect(busy).toMatchObject({ failure: { apiStatus: 529 } });
+    expect(busy).not.toHaveProperty('failure.kind');
   });
 
   it('keeps the failure that the program reports, and says when no review was started', async () => {
@@ -358,7 +392,7 @@ describe('a review that failed', () => {
   });
 
   it('stays a review when its list had arrived', async () => {
-    const review = reviewed(started, looked, ended(fenced()));
+    const review = reviewed(started, ...looked, ended(fenced()));
     expect(await review.outcome({ kind: 'unparseable', reason: 'stopped' }, stream)).toMatchObject({
       kind: 'success',
       response: {

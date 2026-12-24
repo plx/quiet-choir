@@ -925,6 +925,8 @@ describe('the Claude adapter', () => {
     // Claude Code reports a success in these two, and only the text says that it failed.
     ['api-error', 'overloaded'],
     ['usage-window', 'rate-limit'],
+    // The window is used up here too, but the account pays for more, so the reply is what is wrong.
+    ['extra-usage', 'schema'],
     ['budget', 'budget-limit'],
   ])('fails %s with kind %s, and keeps what it used', async ([scenario, kind], { runs }) => {
     const { result } = await claudeReview(runs, scenario);
@@ -978,11 +980,15 @@ describe('the Claude adapter', () => {
    * A Claude Code of this version that prints the lines of a capture up to `until`, then `more`, and
    * never ends.
    */
-  async function hanging(until: string, more: object[] = [], version = '2.1.358') {
-    const capture = JSON.parse(
-      await readFile(join(bin, '../fixtures/harness-review/claude-review-findings.json'), 'utf8'),
+  async function hanging(
+    until: string,
+    more: object[] = [],
+    { version = '2.1.358', capture = 'findings' } = {},
+  ) {
+    const { stdout } = JSON.parse(
+      await readFile(join(bin, `../fixtures/harness-review/claude-review-${capture}.json`), 'utf8'),
     ) as { stdout: string };
-    const lines = capture.stdout.split('\n');
+    const lines = stdout.split('\n');
     const shown = lines.slice(0, lines.findIndex((line) => line.includes(until)) + 1);
     const binary = join(directory, 'claude.mjs');
     await writeFile(
@@ -1000,11 +1006,14 @@ describe('the Claude adapter', () => {
     await chmod(binary, 0o755);
     return binary;
   }
-  const bash = {
+  /** In the line of every capture with which the review returns. */
+  const returned = '"tool_use_result":{"success":true';
+  const calling = (name: string, input: object) => ({
     type: 'assistant',
     parent_tool_use_id: null,
-    message: { content: [{ type: 'tool_use', id: 'x', name: 'Bash', input: { command: 'ls' } }] },
-  };
+    message: { content: [{ type: 'tool_use', id: 'x', name, input }] },
+  });
+  const bash = calling('Bash', { command: 'ls' });
 
   it('stops a Claude that does not start the review as asked', async ({ runs }) => {
     const binary = await hanging('"subtype":"init"', [bash]);
@@ -1022,7 +1031,7 @@ describe('the Claude adapter', () => {
     ['it falls silent', [], { idleTimeoutMs: 3000 }, 'no output for 3000ms'],
     ['it starts something else', [bash], {}, 'after it had started the review'],
   ])('keeps a finished review when %s afterwards', async ([, more, limits, reason], { runs }) => {
-    const binary = await hanging('"tool_use_result":{"success":true', more);
+    const binary = await hanging(returned, more);
     const { result, warnings } = await claudeReview(runs, 'findings', limits, { binary });
     expect(result).toMatchObject({
       ok: true,
@@ -1034,8 +1043,37 @@ describe('the Claude adapter', () => {
     expect(warnings?.at(-1)).toContain(reason);
   });
 
+  it.for<[string, string, string]>([
+    ['api-error', 'overloaded', 'HTTP 529: API Error: 529'],
+    ['usage-window', 'rate-limit', "You've hit your"],
+    ['prose', 'schema', 'returned no review that can be read'],
+  ])(
+    'gives a review that failed with %s kind %s, also when the agent then asks again',
+    async ([capture, kind, reason], { runs }) => {
+      const again = calling('Skill', { skill: 'code-review', args: 'high a...b' });
+      const binary = await hanging(returned, [again], { capture });
+      const { result } = await claudeReview(runs, capture, {}, { binary });
+      expect(result).toMatchObject({ ok: false, error: { kind } });
+      const { message } = result.error as { message: string };
+      expect(message).toContain(reason);
+      expect(message).toMatch(/Then the program was stopped: Claude called Skill .* after it had/u);
+      expect((await saved())?.attemptHistory).toMatchObject([{ errorKind: kind }]);
+    },
+  );
+
+  it('stops the run for an overloaded reviewer that the agent asks again, and a resume reviews', async ({
+    runs,
+  }) => {
+    const call = { throwOn: ['rate-limit', 'overloaded'] };
+    const binary = await hanging(returned, [bash], { capture: 'api-error' });
+    await expect(claudeReview(runs, 'clean', call, { binary })).rejects.toThrow('HTTP 529');
+    expect(await saved()).toMatchObject({ status: 'failed' });
+    const { result } = await claudeReview(runs, 'clean', call, { resume: true });
+    expect(result).toMatchObject({ ok: true, value: { output: { verdict: 'pass' } } });
+  });
+
   it('does not take a cancelled run for a finished review', async ({ runs }) => {
-    const binary = await hanging('"tool_use_result":{"success":true');
+    const binary = await hanging(returned);
     const controller = new AbortController();
     const review = claudeReview(runs, 'findings', {}, { binary, signal: controller.signal });
     const cancelled = expect(review).rejects.toThrow();
@@ -1059,7 +1097,7 @@ describe('the Claude adapter', () => {
 
   it('reads the version from the output when discovery finds none', async ({ runs }) => {
     const init = { type: 'system', subtype: 'init', claude_code_version: '2.1.300' };
-    const binary = await hanging('"subtype":"init"', [init], 'a build of my own');
+    const binary = await hanging('"subtype":"init"', [init], { version: 'a build of my own' });
     await expect(claudeReview(runs, 'clean', {}, { binary })).rejects.toThrow(
       'and this one is 2.1.300. Update Claude Code',
     );

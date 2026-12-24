@@ -25,7 +25,7 @@ export default defineWorkflow({
       target: { base: 'origin/main' },
       worktree: { base: head, access: 'read' },
       onError: 'return',
-      throwOn: ['rate-limit', 'overloaded'],
+      throwOn: ['rate-limit', 'overloaded', 'authentication'],
     });
     return review.ok && review.value.output.verdict === 'pass' && review.value.output.complete;
   },
@@ -47,8 +47,7 @@ export default defineWorkflow({
   `pre_existing`) and `low` (P3, `nit`).
 - Check `complete` with `verdict`. An incomplete review without findings does not mean a clean
   change. The step's warnings say what is missing.
-- A reviewer lists a limited number of findings, for Claude at most 10 at effort `high`. A second
-  round after the fixes can show more.
+- A reviewer lists a limited number of findings. A second round after the fixes can show more.
 - A reply that is no review fails with kind `schema`; a used-up usage window is `rate-limit`.
 - The identity has `target` and `focus` as written, not the commits that a name meant. Pass a commit
   ID, and put it into the step ID, for a new review of each commit.
@@ -79,8 +78,9 @@ export default defineWorkflow({
   role say. Claude Code itself refuses every command that does more than read, so a review counts as
   `read` and needs no grant. The refused commands become a warning.
 - A short agent starts the review with one tool call. When it does anything else, the adapter stops
-  it and the step fails with kind `schema`. A review that had finished is kept, with a warning, also
-  when the program fails afterwards.
+  it and the step fails with kind `schema`, or with the kind of the review's own failure if it had
+  failed before that. A review that had finished is kept, with a warning, also when the program
+  fails afterwards.
 - `REVIEW.md` is not followed by default, and a warning says so. `isolation: 'inherit'` on the role
   makes the reviewer follow the `REVIEW.md` files of the default branch of `origin`, for which
   `origin/HEAD` must be set. Such a role is `exec`, because the repository can then run its hooks,

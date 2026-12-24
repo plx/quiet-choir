@@ -40,7 +40,7 @@ function json(response, status, value, headers = {}) {
 function event(response, value) {
   response.write(`event: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`);
 }
-function anthropic(response, body, scenario, requestedTool, requestedText) {
+function anthropic(response, body, scenario, requestedTool, requestedText, headers) {
   const usage = {
     input_tokens: 7,
     output_tokens: 3,
@@ -70,7 +70,11 @@ function anthropic(response, body, scenario, requestedTool, requestedText) {
     requestedText ??
     (scenario === 'claude-structured-success' ? 'done' : 'hello from captured claude');
   const input = requestedTool?.input ?? (loop ? { answer: 42 } : { answer: 'captured answer' });
-  response.writeHead(200, { 'content-type': 'text/event-stream', 'request-id': 'req_fixture' });
+  response.writeHead(200, {
+    'content-type': 'text/event-stream',
+    'request-id': 'req_fixture',
+    ...headers,
+  });
   event(response, {
     type: 'message_start',
     message: {
@@ -267,7 +271,7 @@ export async function fakeApi(scenario, options = {}) {
             type: 'error',
             error: { type: 'invalid_request_error', message: 'Contract fixture API error (fake)' },
           });
-        // A scripted model: `{ tool }`, `{ text }` or `{ status, type, headers }` for this request.
+        // A scripted model: `{ tool }`, `{ text }` or `{ status, type }` for this request, with `headers`.
         const turn = options.turn?.(body);
         if (turn?.status)
           return json(
@@ -293,6 +297,7 @@ export async function fakeApi(scenario, options = {}) {
           scenario,
           turn?.tool ?? (claudeCalls++ === 0 ? options.tool : undefined),
           turn?.text,
+          turn?.headers,
         );
       } else if (request.url.includes('/responses')) {
         if (scenario === 'codex-invalid-schema')

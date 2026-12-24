@@ -42,6 +42,8 @@ reviewer each have replies of their own.
 - `claude-review-api-error`: HTTP 529 for each request of the reviewer. Exits 0 with "success".
 - `claude-review-usage-window`: HTTP 429 with the headers of a used-up five-hour window, for a
   subscription login (a fake one). Exits 0 with "success", and the text names no status.
+- `claude-review-extra-usage`: the same window for an account that pays for extra usage. The
+  requests are served, and the reviewer answers in prose. Exits 0.
 - `claude-review-second-look`: the second look fails, and the first list is printed.
 - `claude-review-closing-failed`: the list is there, and the closing reply gets HTTP 429. Exits 1.
 - `claude-review-budget`: the dollar limit is reached before the review ends. Exits 1.

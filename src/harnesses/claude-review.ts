@@ -288,9 +288,9 @@ export class ClaudeReview {
   readonly #root: string;
   /** The tool call that runs the review, once the agent has made it. */
   #call: string | undefined;
-  /** Whether the reviewer has used a tool. */
+  /** Whether a tool call of the reviewer has succeeded. A refused one shows it nothing. */
   #looked = false;
-  /** Whether the last report on the usage window, up to the end of the review, says it is used up. */
+  /** Whether the last report up to the end of the review says that the plan refuses requests. */
   #limited = false;
   #text: string | null = null;
   #answer: ReturnType<typeof reviewAnswer> = null;
@@ -305,11 +305,6 @@ export class ClaudeReview {
     return this.#text;
   }
 
-  /** Whether the review has ended with a list. Nothing that the program does later can undo it. */
-  public get finished(): boolean {
-    return this.#answer !== null;
-  }
-
   /** Read one decoded line. Throws an error of code {@link reviewStopped} to stop the program. */
   public feed(event: Record<string, unknown>): void {
     const parent = event['parent_tool_use_id'];
@@ -317,10 +312,14 @@ export class ClaudeReview {
       const version = event['claude_code_version'];
       checkClaudeReviewer(typeof version === 'string' ? version : null);
     } else if (event['type'] === 'rate_limit_event') {
+      const window = record(event['rate_limit_info']);
+      // A used-up window does not stop an account that pays for extra usage.
       if (this.#text === null)
-        this.#limited = record(event['rate_limit_info'])?.['status'] === 'rejected';
+        this.#limited = window?.['status'] === 'rejected' && window['isUsingOverage'] !== true;
     } else if (typeof parent === 'string')
-      this.#looked ||= parent === this.#call && blocks(event, 'tool_use').length > 0;
+      this.#looked ||=
+        parent === this.#call &&
+        blocks(event, 'tool_result').some((block) => block['is_error'] !== true);
     else if (event['type'] === 'assistant')
       for (const block of blocks(event, 'tool_use')) this.#called(block);
     else if (event['type'] === 'user')
@@ -415,6 +414,7 @@ export class ClaudeReview {
     const text = this.#text?.trim();
     if (text === undefined && program.kind === 'unparseable') return program;
     const api = apiFailure.exec(text ?? '');
+    const status = api?.[1];
     return {
       kind: 'failure',
       failure: {
@@ -427,9 +427,13 @@ export class ClaudeReview {
               : `Claude returned no review that can be read: ${JSON.stringify(text.slice(0, 512))}`,
         subtype: 'review',
         terminalReason: null,
-        apiStatus: api?.[1] === undefined ? null : Number(api[1]),
+        apiStatus: status === undefined ? null : Number(status),
         // The text of a used-up subscription window has no status: the report before it says so.
-        ...(this.#limited ? { kind: 'rate-limit' } : api ? {} : { kind: 'schema' }),
+        ...(status === undefined && this.#limited
+          ? { kind: 'rate-limit' }
+          : api
+            ? {}
+            : { kind: 'schema' }),
       },
     };
   }

@@ -30,6 +30,12 @@ const usedUp = fail(429, 'rate_limit_error', {
   'anthropic-ratelimit-unified-representative-claim': 'five_hour',
   'anthropic-ratelimit-unified-reset': '1893456000',
 });
+/** The same window of an account that pays for extra usage: the requests are served. */
+const extraUsage = {
+  ...usedUp.headers,
+  'anthropic-ratelimit-unified-overage-status': 'allowed',
+  'anthropic-ratelimit-unified-overage-reset': '1893456000',
+};
 /** A reviewer that reads the change, answers, looks again and answers the same. */
 const reviewer = (reply) => [bash('git diff HEAD~1'), reply, bash('git diff HEAD~1'), reply];
 const warned = (pattern) => (response) =>
@@ -106,6 +112,15 @@ const cases = {
     fork: Array(8).fill(usedUp),
     kind: 'rate-limit',
   },
+  // The requests are served, so the window is not what is wrong with this reply.
+  'claude-review-extra-usage': {
+    subscription: true,
+    fork: reviewer({ text: 'I looked at the change and it seems fine.' }).map((turn) => ({
+      ...turn,
+      headers: extraUsage,
+    })),
+    kind: 'schema',
+  },
   // Only a Claude Code that looks twice can fail to finish that.
   'claude-review-second-look': {
     fork: [...reviewer({ text: fenced([]) }).slice(0, 2), ...Array(8).fill(fail(400, 'x'))],
@@ -133,7 +148,7 @@ const cases = {
 };
 /** Asserts what the reviewer is told; it has no capture. */
 const instructionCase = 'claude-review-instructions';
-/** Asserts that the program is stopped at another tool call; it has no capture. */
+/** Asserts that the program is stopped at another tool call, and why; it has no capture. */
 const stopCase = 'claude-review-stopped';
 
 /** Names of the Claude cases of `--review`. */
@@ -232,7 +247,7 @@ async function runReview({
       else turn = { tool: start ?? { name: 'Skill', input: JSON.parse(asked) } };
       if (typeof turn === 'function') turn = turn(body);
       if (!turn) return { text: 'The fixture has no more replies.' };
-      return turn.tool ? { tool: { ...turn.tool, id: `toolu_${String(++calls)}` } } : turn;
+      return turn.tool ? { ...turn, tool: { ...turn.tool, id: `toolu_${String(++calls)}` } } : turn;
     },
   });
   const set = {
@@ -316,7 +331,10 @@ async function assertInstructions(directory) {
   }
 }
 
-/** Another tool call than the one that was asked for stops the program before the review starts. */
+/**
+ * Another tool call than the one that was asked for stops the program before the review starts. So
+ * does a second one after a review that failed, whose failure is then the one that counts.
+ */
 async function assertStop(directory) {
   for (const [name, start] of [
     ['tool', { name: 'Bash', input: { command: 'git log' } }],
@@ -334,6 +352,16 @@ async function assertStop(directory) {
     assert(requests.length <= 2, `${name}: ${requests.length} requests before the stop`);
     assert(!printed.stdout.includes('"type":"result"'), `${name}: the program ran to its end`);
   }
+  const { status, reason, printed } = await runReview({
+    name: `${stopCase}-after-a-failure`,
+    directory,
+    fork: Array(8).fill(fail(529, 'overloaded_error')),
+    outer: [bash('git log')],
+  });
+  assert.equal(status, 'rejected');
+  assert.equal(reason.kind, 'overloaded', String(reason));
+  assert.match(reason.message, /HTTP 529: .* Then the program was stopped: Claude called Bash/su);
+  assert(!printed.stdout.includes('"type":"result"'), 'The program ran to its end.');
 }
 
 /** Run the selected Claude cases of `--review`; `refresh` rewrites their captures. */

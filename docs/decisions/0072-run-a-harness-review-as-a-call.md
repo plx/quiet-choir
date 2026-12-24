@@ -134,12 +134,15 @@ alternative is to pay for the review again.
 **A review that failed can look like a success.** When an API call of the reviewer fails, the
 program goes on and returns the message as the text of the review. The adapter reads the HTTP status
 from it. The message for a used-up window of a subscription has no status, so there the program's
-last rate-limit report decides.
+last rate-limit report decides. A report that the account pays for extra usage does not count,
+because the requests are served then. The failure of the review also wins over what the outer agent
+does next: when it asks for the same review again, the program is stopped, but an overload stays an
+overload.
 
 **An empty list is not enough.** `complete` is false when the second look that newer versions take
 did not finish, when a reviewer that listed nothing wrote something else beside the list, and when
-it never used a tool. It is told to report nothing when it cannot read the change, and that must not
-look like a clean one.
+none of its tool calls succeeded. It is told to report nothing when it cannot read the change, and
+that must not look like a clean one.
 
 **Claude Code 2.1.339 or newer.** Before 2.1.328 a finding has no severity. Before 2.1.339 the flags
 that keep minor issues and old bugs in the list are read as part of the target. An older version is
