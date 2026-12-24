@@ -113,9 +113,9 @@ release precedes result validation/outcome saves. This prevents queued calls cro
 reached threshold. An admitted setup failure counts as an attempt even before native inference. Cost
 is not a hard ceiling: active calls can overshoot. A session that ended without a reported cost
 counts as its own `maxBudgetUsd` (`budgetStop.assumedCostUsd` says how much of the total is
-assumed); Codex has no price and no such cap, so its sessions add nothing, and the run warns about
-that. Pair cost with attempts and concurrency limits. Custom harnesses must still enforce timeouts
-and settle on abort so the run can drain.
+assumed), unless a fixture or a dry run answered it; Codex has no price and no such cap, so its
+sessions add nothing, and the run warns about that. Pair cost with attempts and concurrency limits.
+Custom harnesses must still enforce timeouts and settle on abort so the run can drain.
 
 Usage validation is outside the frozen prior usage schema used for identity. This upgrade preserves
 fingerprints from the preceding runtime; it does not remove older isolation/diagnostics upgrade
@@ -144,11 +144,12 @@ changes the limit and is saved with the run. A limit above 3, or `off`, also all
 ends this way fails with the step's own error, which `onError: 'return'` saves; a later launch of
 the step is a run-budget stop, which a `catch` or a settled map cannot hide.
 
-Not counted: an attempt in which no agent ran, a rate limit or overload before any work, and a
-session that another step's failure or `workflow cancel` stopped. Counted: everything else, also a
-session that Ctrl-C or tick's deadline stopped. `attemptHistory[].endedBy` says what stopped an
-attempt from outside. A workflow that catches a failure and goes on repeats the call at every resume
-and reaches the limit too; use `onError: 'return'`.
+Not counted: an attempt in which no agent ran, also because it still waited for its turn, a rate
+limit or overload before any work, and a session that another step's failure or `workflow cancel`
+stopped. Counted: everything else, also a session that Ctrl-C or tick's deadline stopped.
+`attemptHistory[].endedBy` says what stopped an attempt from outside. A workflow that catches a
+failure and goes on repeats the call at every resume and reaches the limit too; use
+`onError: 'return'`.
 
 ## Subscription rate-limit windows
 

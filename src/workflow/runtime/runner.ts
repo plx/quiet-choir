@@ -1,5 +1,6 @@
 import {
   HarnessRegistry,
+  answersWithoutProgram,
   harnessOptions,
   type HarnessAdapters,
   type HarnessConfigurations,
@@ -1802,8 +1803,6 @@ export async function runWorkflow<
       );
     }
     const inEffect = new AsyncLocalStorage<true | 'poll'>();
-    // Agent attempts whose harness was called; the others never had a session.
-    const sessionsStarted = new WeakSet<AttemptRecord>();
     let closed = false;
     let observationsClosed = false;
     const notify = (event: WorkflowEvent): void => {
@@ -2442,6 +2441,8 @@ export async function runWorkflow<
             finishedAt: null as string | null,
             status: 'running',
             error: null as string | null,
+            // Until its harness is called. A crash before that leaves this reason in the record.
+            ...(agent ? { endedBy: 'no-session' as const } : {}),
           };
           if (step.harness === 'claude')
             attemptRecord.requestedSessionId = deriveAgentSessionId(sessionSalt, id, step.attempts);
@@ -2648,15 +2649,12 @@ export async function runWorkflow<
                 attemptRecord.responseTruncated = evidence.responseTruncated;
                 recordTranscript();
               }
-              if (agent) {
-                const endedBy =
-                  !sessionsStarted.has(attemptRecord) || failedBeforeSession(cause)
-                    ? 'no-session'
-                    : signal.aborted && !checkpointProblems.includes(cause as CheckpointError)
-                      ? scopeEnd(signal)
-                      : undefined;
-                if (endedBy !== undefined) attemptRecord.endedBy = endedBy;
-              }
+              const checkpointProblem = checkpointProblems.includes(cause as CheckpointError);
+              // The run stopped while this attempt waited for an agent slot.
+              const refusal = agent && cause === budget.error ? budget.error : undefined;
+              if (agent && failedBeforeSession(cause)) attemptRecord.endedBy = 'no-session';
+              else if (agent && signal.aborted && !checkpointProblem)
+                attemptRecord.endedBy ??= scopeEnd(signal);
               const spentWindow = agent
                 ? budget.spentWindow(readRateLimit(attemptRecord.diagnostics))
                 : undefined;
@@ -2664,8 +2662,8 @@ export async function runWorkflow<
               // which may have replaced cause with a storage failure.
               const classification = classifyAttemptFailure({
                 cause,
-                aborted: signal.aborted,
-                checkpointProblem: checkpointProblems.includes(cause as CheckpointError),
+                aborted: signal.aborted || refusal !== undefined,
+                checkpointProblem,
                 retryOn: execution.policy.retry.on,
                 attempt,
                 maxAttempts,
@@ -2689,7 +2687,11 @@ export async function runWorkflow<
                   ) !== undefined,
                 windowSpent: spentWindow !== undefined,
               });
-              const error = classification.scoped ? cancellationError(signal, cause) : cause;
+              const error = !classification.scoped
+                ? cause
+                : refusal && !signal.aborted
+                  ? new CancelledError(refusal.stop.stepId, cause)
+                  : cancellationError(signal, cause);
               origins.remember(error, id, effectLabel);
               const outcome = stepError(error, step.attempts);
               // A settled command also keeps its process fields and parsed JSON, a settled file
@@ -2769,6 +2771,8 @@ export async function runWorkflow<
                     errorKind: attemptRecord.errorKind ?? null,
                   });
               }
+              // The next turn of the loop delivers the stop, once this attempt is released.
+              if (refusal && !signal.aborted) continue;
               if (
                 !(classification.retry || classification.suspend) ||
                 signal.reason instanceof CheckpointError
@@ -2777,7 +2781,7 @@ export async function runWorkflow<
               // The admission release follows the backoff; the gate counts the report now.
               if (admitted) budget.observe(id);
               if (classification.suspend && spentWindow && observedRequest) {
-                // The next turn of the loop delivers the stop, once this attempt is released.
+                // Delivered by the next turn of the loop, as above.
                 budget.closeWindow(id, observedRequest.harness, spentWindow);
                 continue;
               }
@@ -3571,21 +3575,38 @@ export async function runWorkflow<
               try {
                 let permit = reservedPermit;
                 if (!permit) {
-                  const admission = limiter.acquire(harness, context.signal);
+                  // A step refused for its spent sessions stops the run, so a call that still waits
+                  // for its turn must not start.
+                  const admission = limiter.acquire(
+                    harness,
+                    AbortSignal.any([context.signal, budget.signal]),
+                  );
                   emitAdmission('agent.queued', id, step, harness, 0);
-                  permit = await admission;
+                  permit = await admission.catch((error: unknown) => {
+                    context.signal.throwIfAborted();
+                    throw budget.error ?? error;
+                  });
                 }
                 try {
                   context.signal.throwIfAborted();
                   emitAdmission('agent.admitted', id, step, harness, permit.waitedMs);
-                  context.signal.throwIfAborted();
+                  // Saved before the harness is called: a crash from here on leaves a session.
+                  delete attempt.endedBy;
+                  if (answersWithoutProgram(liveAdapter)) attempt.simulated = true;
+                  try {
+                    await save();
+                    context.signal.throwIfAborted();
+                    if (!reservedPermit && budget.error) throw budget.error;
+                  } catch (error) {
+                    attempt.endedBy = 'no-session';
+                    throw error;
+                  }
                   emit('agent.started', id, step, {
                     harness,
                     sessionId: attempt.requestedSessionId ?? null,
                     model: request.options.model ?? null,
                     cliVersion,
                   });
-                  sessionsStarted.add(attempt);
                   response = await liveAdapter
                     .invoke(liveRequest, invocation)
                     .catch((error: unknown) => {

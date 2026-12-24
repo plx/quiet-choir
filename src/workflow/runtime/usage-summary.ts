@@ -125,8 +125,8 @@ function totals(values: readonly Entry[]): UsageTotals {
 /**
  * What the ended agent attempts without a reported cost may have cost at most: each one's own
  * `maxBudgetUsd`, as `--max-run-cost-usd` counts them. An attempt without such a cap, as from Codex,
- * adds nothing, and neither does one in which no agent ran. Reports keep saying that these costs are
- * unknown. @internal
+ * adds nothing, and neither does one in which no agent ran, also because a fixture or a dry run
+ * answered. Reports keep saying that these costs are unknown. @internal
  */
 export function unreportedCostCeiling(run: Pick<RunRecord, 'steps'>): number {
   let total = 0;
@@ -137,6 +137,7 @@ export function unreportedCostCeiling(run: Pick<RunRecord, 'steps'>): number {
         attempt.request &&
         attempt.status !== 'running' &&
         attempt.endedBy !== 'no-session' &&
+        attempt.simulated !== true &&
         attempt.errorKind !== 'configuration' &&
         attempt.usage?.costUsd == null
       )

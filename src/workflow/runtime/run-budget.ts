@@ -1,6 +1,7 @@
 import { brandError, isBranded } from './error-brand.js';
 import { z } from 'zod';
 import { clockNow, MAX_EPOCH_MS, systemClock } from './clock.js';
+import type { ErrorKind } from './model.js';
 import {
   RateLimitTracker,
   windowStop,
@@ -8,7 +9,7 @@ import {
   type WindowStop,
 } from './rate-limit.js';
 import type { RunRecord } from './record.js';
-import { describeStepSessions, stepAdvice, type StepSessionRefusal } from './step-sessions.js';
+import { describeStepSessions, refusalAdvice, type StepSessionRefusal } from './step-sessions.js';
 import type { BudgetObservation } from './usage-model.js';
 import { summarizeSpend, summarizeUsage, unreportedCostCeiling } from './usage-summary.js';
 import type { WorkflowClock } from './wait-model.js';
@@ -60,6 +61,13 @@ export interface RunBudgetStop {
    * cost counts as its own `maxBudgetUsd`. Absent when every cost was reported.
    */
   readonly assumedCostUsd?: number;
+  /** For `maxStepAgentAttempts`: the smallest value that admits another session of the step. */
+  readonly nextLimit?: number;
+  /**
+   * For `maxStepAgentAttempts`: how the last session that counts failed. Absent when it was
+   * interrupted.
+   */
+  readonly errorKind?: ErrorKind;
 }
 
 const budgetFlags: Readonly<Record<keyof RunBudgetPolicy, string>> = {
@@ -324,8 +332,7 @@ export class RunBudget {
     caught: boolean,
   ): RunBudgetExceededError {
     if (this.#error) return this.#error;
-    const advice = stepAdvice(this.#record, stepId);
-    const change = advice?.change ?? `Find and fix what stopped ${stepId}`;
+    const { change, errorKind, newCount } = refusalAdvice(stepId, refusal);
     return this.#latch(
       {
         stepId,
@@ -333,8 +340,10 @@ export class RunBudget {
         limit: refusal.limit,
         observed: refusal.sessions.count,
         at: new Date().toISOString(),
+        nextLimit: refusal.nextLimit,
+        ...(errorKind === null ? {} : { errorKind }),
       },
-      `${describeStepSessions(stepId, refusal)} ${change}, ${advice?.newCount ? 'or' : 'then'} pass ${budgetFlags.maxStepAgentAttempts} ${String(refusal.nextLimit)}.${
+      `${describeStepSessions(stepId, refusal)} ${change}, ${newCount ? 'or' : 'then'} pass ${budgetFlags.maxStepAgentAttempts} ${String(refusal.nextLimit)}.${
         caught
           ? ` If the workflow handles this failure itself, onError: 'return' saves it, so that a resume does not repeat the call.`
           : ''

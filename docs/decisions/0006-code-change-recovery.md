@@ -654,17 +654,26 @@ and its `next` still offered a plain `resume`. An agent that operates the run fo
 and each time it pays for a full session that fails the same way.
 
 When an agent step ended the run, the hint and `next` now depend on that step's saved attempts
-(`stepAdvice` in `step-sessions.ts`):
+(`failedStepAdvice` in `step-sessions.ts`):
 
 - **The failure can pass and the step has a session left**: a plain resume, as before.
-- **A new session would probably fail the same way** (`retryable: false`): what to change first,
-  such as the prompt or schema, and a resume with `--accept-code-change`.
+- **The cause lies in the step**, so a new session would probably fail the same way: what to change
+  first, such as the prompt or schema, and a resume with `--accept-code-change`.
+- **The cause lies outside the step**, such as an expired login or a crashed program: what to fix
+  first, and a plain resume. It does not accept a code change, because the fix is none, and an agent
+  that runs the command must not accept unrelated edits unseen.
 - **The step has no session left**
   ([ADR 0025](0025-attempt-usage-and-run-budgets.md#amendment-a-limit-on-the-sessions-of-one-step-23)):
   the same, then a resume with the smallest `--max-step-agent-attempts` value that admits one more.
-  If the cause lies outside the step, such as an expired login, only the second entry is given,
-  because no change of the step starts a new count.
+  If the cause lies outside the step, only the second entry is given, because no change of the step
+  starts a new count.
+
+A suspended or stale run can hold a step without a session left too, such as one that tick's
+deadline stopped three times. Its `next` gives the entries of the last case instead of a plain
+resume (`resumeAdvice`).
 
 The entries are computed from the record when they are shown, so `recoveryCause` keeps its kinds. A
-refusal has the cause `budget` with the new flag. Failed commands and local steps keep the plain
-resume, which costs no session.
+refusal has the cause `budget` with the new flag. The advice after it follows `budgetStop`, which
+saves how the last session of the refused definition failed and which limit admits another one. The
+last attempt of the step can belong to another definition. Failed commands and local steps keep the
+plain resume, which costs no session.

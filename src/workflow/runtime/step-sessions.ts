@@ -43,7 +43,7 @@ export interface StepSessions {
   /** How many sessions count. */
   readonly count: number;
   /** How each one ended, oldest first: a failure kind, or `interrupted`. */
-  readonly ends: readonly string[];
+  readonly ends: readonly (ErrorKind | 'interrupted')[];
   /** Their reported cost, or null when none reported one. */
   readonly costUsd: number | null;
   /** How many reported no cost. */
@@ -269,68 +269,95 @@ function remedy(kind: ErrorKind | null, stepId: string): string {
   }
 }
 
-/**
- * The step that a failed run's advice is about: the effect that failed, or the step that had no
- * session left. Null for every other cause. @internal
- */
-export function recoveryStep(
-  run: { readonly rootCause?: RootCause | null; readonly budgetStop?: RunBudgetStop },
-  cause: RecoveryCause | undefined,
-): string | null {
-  if (cause?.kind === 'effect') return run.rootCause?.stepId ?? null;
-  return cause?.kind === 'budget' && run.budgetStop?.metric === 'maxStepAgentAttempts'
-    ? run.budgetStop.stepId
-    : null;
+/** What {@link failedStepAdvice} and {@link resumeAdvice} read of a run. */
+interface AdvisedRun {
+  readonly steps: Readonly<Record<string, StepRecord>>;
+  readonly runBudget?: RunBudgetPolicy;
+  readonly rootCause?: RootCause | null;
+  readonly budgetStop?: RunBudgetStop;
 }
 
-/** Advice for the agent step that ended a run. @internal */
+/** Advice for an agent step that a plain resume does not help. @internal */
 export interface StepAdvice {
   /** The step. */
   readonly stepId: string;
-  /** How its last attempt failed, or null when it recorded no kind. */
+  /** How its last session failed, or null when it was interrupted or recorded no kind. */
   readonly errorKind: ErrorKind | null;
   /** What to do before the next session, such as `Change the prompt or schema of plan`. */
   readonly change: string;
-  /** Whether that change starts a new count of the step's sessions. */
+  /**
+   * Whether the cause lies in the step's definition or limits, so that the change starts a new count
+   * of its sessions, and a session without it would probably fail in the same way.
+   */
   readonly newCount: boolean;
-  /** Set when a resume without a change is refused: why, and the flag value that admits one. */
-  readonly refusal?: StepSessionRefusal;
+  /** Set when a resume without a change is refused: the flag value that admits one. */
+  readonly nextLimit?: number;
 }
 
-/** Advice for a failed run, or undefined when its cause and step need none of their own. @internal */
-export function failedStepAdvice(
-  run: Parameters<typeof recoveryStep>[0] & Parameters<typeof stepAdvice>[0],
-  cause: RecoveryCause | undefined,
-): StepAdvice | undefined {
-  const stepId = recoveryStep(run, cause);
-  return stepId === null ? undefined : stepAdvice(run, stepId);
-}
-
-/**
- * What to do about the agent step that ended a run, from its saved attempts. Undefined for any other
- * step, and while a plain resume is good advice: the failure can pass, and the step has sessions
- * left. @internal
- */
-export function stepAdvice(
-  run: {
-    readonly steps: Readonly<Record<string, StepRecord>>;
-    readonly runBudget?: RunBudgetPolicy;
-  },
-  stepId: string,
-): StepAdvice | undefined {
-  const step = Object.hasOwn(run.steps, stepId) ? run.steps[stepId] : undefined;
-  const last = step?.attemptHistory?.at(-1);
-  if (step === undefined || !last?.request) return undefined;
-  const limit = stepAgentAttemptLimit(run.runBudget);
-  const refusal = stepSessionRefusal(step.attemptHistory, last, limit);
-  const errorKind = last.endedBy === undefined ? (last.errorKind ?? null) : null;
-  if (refusal === undefined && (step.status !== 'failed' || isTransientErrorKind(errorKind)))
-    return undefined;
+function adviceFor(stepId: string, errorKind: ErrorKind | null, nextLimit?: number): StepAdvice {
   return {
     stepId,
     errorKind,
     change: remedy(errorKind, stepId),
     newCount: ownCauses.includes(errorKind),
-    ...(refusal === undefined ? {} : { refusal }),
+    ...(nextLimit === undefined ? {} : { nextLimit }),
   };
+}
+
+/** Advice for a step that may start no further session, from the sessions that count. @internal */
+export function refusalAdvice(stepId: string, refusal: StepSessionRefusal): StepAdvice {
+  const end = refusal.sessions.ends.at(-1) ?? 'interrupted';
+  return adviceFor(stepId, end === 'interrupted' ? null : end, refusal.nextLimit);
+}
+
+/**
+ * Advice for a failed run, or undefined when its cause and step need none of their own. After a
+ * refusal it follows the saved stop: the refused definition need not be that of the last attempt.
+ * @internal
+ */
+export function failedStepAdvice(
+  run: AdvisedRun,
+  cause: RecoveryCause | undefined,
+): StepAdvice | undefined {
+  const { budgetStop: stop, rootCause } = run;
+  if (cause?.kind === 'budget')
+    return stop?.metric === 'maxStepAgentAttempts'
+      ? adviceFor(stop.stepId, stop.errorKind ?? null, stop.nextLimit ?? stop.observed + 1)
+      : undefined;
+  return cause?.kind === 'effect' && rootCause?.stepId != null
+    ? stepAdvice(run, rootCause.stepId)
+    : undefined;
+}
+
+/**
+ * Advice for a suspended or stale run in which an unfinished agent step has no session left, so that
+ * a plain resume is refused once it reaches that step. Of several such steps it is about the one
+ * that needs the highest limit. @internal
+ */
+export function resumeAdvice(run: AdvisedRun): StepAdvice | undefined {
+  let highest: StepAdvice | undefined;
+  for (const [stepId, { status }] of Object.entries(run.steps)) {
+    if (status !== 'running' && status !== 'failed' && status !== 'cancelled') continue;
+    const advice = stepAdvice(run, stepId);
+    if ((advice?.nextLimit ?? 0) > (highest?.nextLimit ?? 0)) highest = advice;
+  }
+  return highest;
+}
+
+/**
+ * What to do about an unfinished agent step, from its saved attempts and the definition of the last
+ * one. Undefined for any other step, and while a plain resume is good advice: the failure can pass,
+ * and the step has sessions left.
+ */
+function stepAdvice(run: AdvisedRun, stepId: string): StepAdvice | undefined {
+  const step = Object.hasOwn(run.steps, stepId) ? run.steps[stepId] : undefined;
+  const last = step?.attemptHistory?.at(-1);
+  if (step === undefined || !last?.request) return undefined;
+  const limit = stepAgentAttemptLimit(run.runBudget);
+  const refusal = stepSessionRefusal(step.attemptHistory, last, limit);
+  if (refusal !== undefined) return refusalAdvice(stepId, refusal);
+  const errorKind = last.endedBy === undefined ? (last.errorKind ?? null) : null;
+  return step.status !== 'failed' || isTransientErrorKind(errorKind)
+    ? undefined
+    : adviceFor(stepId, errorKind);
 }

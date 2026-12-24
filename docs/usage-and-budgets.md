@@ -184,13 +184,14 @@ saved `recoveryHint` names the flag of the cap that stopped it.
 This is an after-completion gate, not a hard billing ceiling, and in-flight calls can overshoot. A
 session that ended without a reported cost, such as one that hit its time limit, counts as its own
 `maxBudgetUsd`, because the most expensive failures report nothing. An attempt in which no agent ran
-adds nothing. The refusal and `budgetStop.assumedCostUsd` say how much of the total is assumed, and
-the reports keep calling such a cost unknown. Codex has neither a cost nor a `maxBudgetUsd`, so its
-sessions add nothing. A run with a cost cap warns about that when it starts, if its roster has a
-Codex role, or else at the first Codex call. Pair the cost gate with the attempt cap and concurrency
-limits. Per-call Claude limits help bound ordinary overshoot, but are also native estimates rather
-than transaction limits. Every attempt still needs ordinary timeout/cancellation handling, including
-custom harnesses which must settle on abort.
+adds nothing, also when a fixture or a dry run answered it. The refusal and
+`budgetStop.assumedCostUsd` say how much of the total is assumed, and the reports keep calling such
+a cost unknown. Codex has neither a cost nor a `maxBudgetUsd`, so its sessions add nothing. A run
+with a cost cap warns about that when it starts, if its roster has a Codex role, or else at the
+first Codex call. Pair the cost gate with the attempt cap and concurrency limits. Per-call Claude
+limits help bound ordinary overshoot, but are also native estimates rather than transaction limits.
+Every attempt still needs ordinary timeout/cancellation handling, including custom harnesses which
+must settle on abort.
 
 ## Limit the sessions of one step
 
@@ -205,8 +206,8 @@ Step plan has had 3 sessions ($22.50): schema, schema, schema. Not starting anot
 `--max-step-agent-attempts N` on `execute`, `start` and `resume` (embedded
 `RunOptions.maxStepAgentAttempts`) sets the limit, and `off` (null) removes it. It is saved with the
 run like the other caps, so later resumes and ticks keep it. It is a run-budget stop like them: a
-`catch`, `onError: 'return'` or a settled map cannot hide it, running agents finish first, and tick
-leaves the failed run alone.
+`catch`, `onError: 'return'` or a settled map cannot hide it, running agents finish first, calls
+that still wait for an agent slot do not start, and tick leaves the failed run alone.
 
 **What starts a new count:** a changed prompt, schema, model or effort, or a higher value of the
 limit that ended the last session, such as `maxTurns` after a `turn-limit` failure. A new run or a
@@ -215,7 +216,7 @@ fork starts at zero.
 **What does not count:**
 
 - An attempt in which no agent ran: the program did not start, its checkout could not be prepared,
-  or the attempt was stopped while it waited for its turn.
+  or the attempt still waited for its turn when it was stopped or the runner died.
 - A rate limit or an overload before the agent did any work, so before any reported cost. Codex
   reports none, so there it is before the first finished item (`diagnostics.finishedItems`).
 - A session that ended because another step failed, or because the run was cancelled with
@@ -224,7 +225,7 @@ fork starts at zero.
 Everything else counts. That includes a rate limit in the middle of a session, a session that Ctrl-C
 or tick's deadline stopped, and one whose runner died. Each attempt records what stopped it from
 outside in `attemptHistory[].endedBy`: `no-session`, `interruption`, `cancellation` or
-`other-failure`.
+`other-failure`. A new attempt has `no-session` until its agent starts.
 
 **`retry.maxAttempts` above the limit wins**, because the author asked for it. After such a call has
 used all its attempts, the first plain resume is refused.
@@ -243,9 +244,11 @@ numbers, IDs and paths. Rate limits, overloads and stopped sessions are passed o
 off while the limit is above 3 or `off`, because that asks for more sessions than a step normally
 gets.
 
-After any failure that a plain resume would not get past, `recoveryHint` and `next` name the change
-or the flag ([next commands](cli-contract.md#next-commands)). If the cause is outside the workflow,
-such as an expired login, the run cannot see that you fixed it: resume with the flag.
+After a failure that does not pass by itself, `recoveryHint` and `next` say what to change or fix
+first ([next commands](cli-contract.md#next-commands)). When the step has no session left, they give
+the flag too, also for a run that was interrupted and only suspended. If the cause is outside the
+workflow, such as an expired login, the run cannot see that you fixed it, so then only the flag
+admits another session.
 
 A workflow that catches the failure and goes on makes the call again at every resume, so it reaches
 the limit too. `onError: 'return'` saves the failure instead.

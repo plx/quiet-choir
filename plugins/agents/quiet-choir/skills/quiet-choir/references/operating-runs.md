@@ -68,9 +68,9 @@ which the run keeps, so the entry does not repeat `--require-grants`) gets
 overrides make entry grants ineffective), a replay divergence a fork, a settled map change a fork
 (after a `--accept-code-change` resume when only the mapper changed), and a run-budget stop `resume`
 with the cap's flag and `<LIMIT>`; a failed run that recorded no step or map gets an entry only for
-a grant failure. When an agent step failed in a way that a new session would probably repeat, `why`
-says what to change: do that before you run the argv, because each session is paid for in full. A
-step gets at most three sessions, and two when both fail in the same way
+a grant failure. When an agent step failed in a way that does not pass by itself, `why` says what to
+change or fix: do that before you run the argv, because each session is paid for in full. A step
+gets at most three sessions, and two when both fail in the same way
 ([limit the sessions of one step](usage-budgets.md#limit-the-sessions-of-one-step)). Substitute
 `<ANSWER_JSON>`, `<INPUT_JSON>`, `<NEW_RUN_ID>`, `<ENTRYPOINT>`, `<PACKAGE_DIR>` or `<LIMIT>` (a
 higher cap or `off`) first, then run the argv without a shell. A run records its harness selection

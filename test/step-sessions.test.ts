@@ -1,9 +1,11 @@
 // The limit on the sessions of one agent step (#23), as a pure table over saved attempts.
 import { describe, expect, it } from 'vitest';
-import type { AttemptRecord } from '../src/index.js';
+import type { AttemptRecord, StepRecord } from '../src/index.js';
 import {
   DEFAULT_STEP_AGENT_ATTEMPTS,
   describeStepSessions,
+  refusalAdvice,
+  resumeAdvice,
   stepAgentAttemptLimit,
   stepSessionRefusal,
   stepSessions,
@@ -250,6 +252,55 @@ describe('two equal failures in a row', () => {
       reason: 'limit',
       nextLimit: 4,
     });
+  });
+});
+
+describe('the advice', () => {
+  it('names the cause of the last session that counts', () => {
+    const schema = { errorKind: 'schema' as const, error: 'same' };
+    const stopped = { endedBy: 'other-failure', status: 'cancelled' } as const;
+    const refused = refusal([attempt(schema), attempt(schema), attempt(stopped)]);
+    expect(refused && refusalAdvice('plan', refused)).toEqual({
+      stepId: 'plan',
+      errorKind: 'schema',
+      change: 'Change the prompt or schema of plan',
+      newCount: true,
+      nextLimit: 4,
+    });
+  });
+
+  it('warns before a resume of a run in which an unfinished step has no session left', () => {
+    const request = {} as NonNullable<AttemptRecord['request']>;
+    const step = (status: StepRecord['status'], ...changes: Partial<AttemptRecord>[]) =>
+      ({
+        status,
+        attemptHistory: changes.map((change) => attempt({ request, ...change })),
+      }) as unknown as StepRecord;
+    const died = { status: 'interrupted', errorKind: undefined } as never;
+    const running = { status: 'running', errorKind: undefined } as never;
+    const waiting = { status: 'running', endedBy: 'no-session' } as const;
+    const advice = (steps: Readonly<Record<string, StepRecord>>) => resumeAdvice({ steps });
+    // The third session was open when the runner died.
+    expect(advice({ plan: step('running', died, died, running) })).toMatchObject({
+      stepId: 'plan',
+      errorKind: null,
+      nextLimit: 4,
+    });
+    expect(advice({ plan: step('running', died, died, waiting) })).toBeUndefined();
+    // A failure that the workflow caught is repeated by the resume.
+    expect(advice({ plan: step('failed', {}, {}, {}) })?.stepId).toBe('plan');
+    // The other two steps are not run again, or have sessions left.
+    const steps = {
+      done: step('completed', {}, {}, { status: 'completed' }),
+      saved: step('settled-failed', {}, {}, {}),
+      open: step('failed', {}, {}),
+    };
+    expect(advice(steps)).toBeUndefined();
+    const retry = policy({ retry: { maxAttempts: 4, delayMs: 1 } });
+    const four = Array.from({ length: 4 }, () => ({ policy: retry }));
+    expect(
+      advice({ ...steps, plan: step('failed', {}, {}, {}), more: step('failed', ...four) }),
+    ).toMatchObject({ stepId: 'more', nextLimit: 5 });
   });
 });
 

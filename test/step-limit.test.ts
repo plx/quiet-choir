@@ -1,5 +1,7 @@
 // The limit on the sessions of one agent step, and the rule about two equal failures (#23), in runs.
 // The counting rules themselves are the table in test/step-sessions.test.ts.
+import { cp } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { describe, expect } from 'vitest';
 import {
   ConfigurationError,
@@ -16,6 +18,7 @@ import {
   type RunOptions,
   type RunRecord,
   type WorkflowContext,
+  type WorkflowEvent,
 } from '../src/index.js';
 import { parseRunBudget } from '../src/cli/run-budget.js';
 import { runNextCommands } from '../src/workflow/loader/next-commands.js';
@@ -104,6 +107,33 @@ const cause = (error: unknown): unknown =>
 const attempts = (record: RunRecord, step: string): readonly AttemptRecord[] =>
   record.steps[step]?.attemptHistory ?? [];
 
+/** Wait until `signal` aborts, as a harness does that ends its program then. */
+const hang = (signal: AbortSignal) =>
+  new Promise<never>((_resolve, reject) => {
+    signal.addEventListener('abort', () => {
+      reject(signal.reason as Error);
+    });
+  });
+
+/** A promise with its resolver, for a harness that waits for the test or the other way round. */
+function gate(): { readonly open: () => void; readonly opened: Promise<void> } {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+}
+
+const command = (stateDir: string, ...flags: string[]) => [
+  'quiet-choir',
+  'workflow',
+  'resume',
+  'r',
+  '--state-dir',
+  stateDir,
+  ...flags,
+];
+
 describe('three sessions per step', () => {
   it('refuses the fourth before it starts, and says what to change', async ({ stateDir, runs }) => {
     const harness = different();
@@ -132,15 +162,16 @@ describe('three sessions per step', () => {
     runs,
   }) => {
     const { record } = await executions(runs, plan, options(stateDir, different()), 1);
-    const command = (flags: string[]) =>
-      ['quiet-choir', 'workflow', 'resume', 'r', '--state-dir', stateDir, ...flags] as const;
-    // One session is left. A process failure may pass, but nothing says so.
+    // One session is left. The cause lies outside the workflow, so no code change is accepted.
     expect(runNextCommands(record, 'failed', stateDir)).toEqual([
       {
-        why: 'Find and fix what stopped plan first, then resume. It failed with kind process. A new session would probably fail the same way. Completed steps are reused.',
-        argv: command(['--accept-code-change']),
+        why: 'Find and fix what stopped plan first, then resume. It failed with kind process. Completed steps are reused.',
+        argv: command(stateDir),
       },
     ]);
+    expect(record.recoveryHint).toBe(
+      'Find and fix what stopped plan first, then resume with --resume. Completed steps are reused.',
+    );
     const last = await executions(
       runs,
       plan,
@@ -154,7 +185,62 @@ describe('three sessions per step', () => {
     expect(runNextCommands(last.record, 'failed', stateDir)).toEqual([
       {
         why: 'Find and fix what stopped plan first, then resume. It failed with kind process. The step has no session left, so this raises its limit. Completed steps are reused.',
-        argv: command(['--max-step-agent-attempts', '4']),
+        argv: command(stateDir, '--max-step-agent-attempts', '4'),
+      },
+    ]);
+  });
+
+  it('accepts a code change only for a cause in the step', async ({ stateDir, runs }) => {
+    const after = async (kind: ErrorKind) => {
+      const { record } = await executions(
+        runs,
+        plan,
+        { ...options(stateDir, different(kind)), runId: kind },
+        0,
+      );
+      const [next] = runNextCommands(record, 'failed', stateDir);
+      return { hint: record.recoveryHint, why: next?.why, flags: next?.argv.slice(6) };
+    };
+    expect(await after('schema')).toEqual({
+      hint: 'Change the prompt or schema of plan first, then resume with --resume, and --accept-code-change if you edited the workflow: a new session would probably fail the same way. Completed steps are reused.',
+      why: 'Change the prompt or schema of plan first, then resume. It failed with kind schema. A new session would probably fail the same way. Completed steps are reused.',
+      flags: ['--accept-code-change'],
+    });
+    expect(await after('authentication')).toEqual({
+      hint: 'Sign in to the harness that plan uses first, then resume with --resume. Completed steps are reused.',
+      why: 'Sign in to the harness that plan uses first, then resume. It failed with kind authentication. Completed steps are reused.',
+      flags: [],
+    });
+    for (const kind of ['protocol', 'unknown'] as const)
+      expect(await after(kind)).toMatchObject({
+        why: `Find and fix what stopped plan first, then resume. It failed with kind ${kind}. Completed steps are reused.`,
+        flags: [],
+      });
+  });
+
+  it('advises on the refused definition, not on the last one that ran', async ({
+    stateDir,
+    runs,
+  }) => {
+    const base = options(stateDir, different('schema'));
+    await executions(runs, plan, base, 2);
+    // Another prompt gets one session, which fails in another way.
+    const other = workflow((ctx) => ctx.claude.text('plan', { prompt: 'other plan' }));
+    const once = { ...base, harness: different('process'), resume: true };
+    await executions(runs, other, once, 0);
+    const { errors, record } = await executions(runs, plan, { ...base, resume: true }, 0);
+    expect(cause(errors[0])).toBeInstanceOf(RunBudgetExceededError);
+    expect(record.budgetStop).toMatchObject({ observed: 3, nextLimit: 4, errorKind: 'schema' });
+    expect(record.error).toContain('Change the prompt or schema of plan, or pass');
+    expect(record.recoveryHint).toMatch(/^A changed prompt, schema, model or limit starts/u);
+    expect(runNextCommands(record, 'failed', stateDir)).toEqual([
+      {
+        why: 'Change the prompt or schema of plan first, then resume. It failed with kind schema. Without a change this resume is refused. Completed steps are reused.',
+        argv: command(stateDir, '--accept-code-change'),
+      },
+      {
+        why: 'Start another session of plan without a change. Completed steps are reused.',
+        argv: command(stateDir, '--max-step-agent-attempts', '4'),
       },
     ]);
   });
@@ -332,29 +418,19 @@ describe('two equal failures in a row', () => {
 });
 
 describe('what a session stopped from outside costs its step', () => {
-  const hang = (signal: AbortSignal) =>
-    new Promise<never>((_resolve, reject) => {
-      signal.addEventListener('abort', () => {
-        reject(signal.reason as Error);
-      });
-    });
-
   it('spares the sibling of a failing step, and says why it ended', async ({ stateDir, runs }) => {
     // Both sessions are open before `bad` fails, each time in another way.
-    let open: () => void = () => undefined;
-    let opened = Promise.resolve();
+    let good = gate();
     const harness = agent(async (session, prompt, signal) => {
       if (prompt === 'good') {
-        open();
+        good.open();
         return hang(signal);
       }
-      await opened;
+      await good.opened;
       return failure('process', `failed ${String(words[session - 1])}`);
     });
     const both = workflow(async (ctx) => {
-      opened = new Promise((resolve) => {
-        open = resolve;
-      });
+      good = gate();
       await ctx.map('work', ['bad', 'good'], { concurrency: 2, cancelSiblings: true }, (prompt) =>
         ctx.claude.text(prompt, { prompt }),
       );
@@ -377,11 +453,11 @@ describe('what a session stopped from outside costs its step', () => {
   });
 
   it('counts an interruption, and not a cancelled run', async ({ stateDir, runs }) => {
-    /** Stop four executions for `reason`; only the first `sessions` of them open a session. */
-    const stopped = async (runId: string, reason: Error, sessions: number) => {
+    /** Stop every execution for `reason`; only the first `sessions` of them open a session. */
+    const stopped = async (runId: string, reason: Error, sessions: number, total = 4) => {
       const harness = agent((_session, _prompt, signal) => hang(signal));
       const base = { ...options(stateDir, harness), runId };
-      for (let n = 0; n < 4; n++) {
+      for (let n = 0; n < total; n++) {
         const controller = new AbortController();
         const running = executions(
           runs,
@@ -396,6 +472,15 @@ describe('what a session stopped from outside costs its step', () => {
       }
       return { harness, record: await readRun({ stateDir, runId }) };
     };
+    // As soon as the last session is spent, the interrupted run offers the flag, not a plain resume.
+    const interrupted = await stopped('r', new RunInterruptedError('Tick timeout reached.'), 3, 3);
+    expect(interrupted.record.status).toBe('suspended');
+    expect(runNextCommands(interrupted.record, 'suspended', stateDir)).toEqual([
+      {
+        why: 'Find and fix what stopped plan first, then resume. The step has no session left, so this raises its limit. Completed steps are reused.',
+        argv: command(stateDir, '--max-step-agent-attempts', '4'),
+      },
+    ]);
     const tick = await stopped('i', new RunInterruptedError('Tick timeout reached.'), 3);
     expect(tick.harness.prompts).toHaveLength(3);
     expect(attempts(tick.record, 'plan').map((attempt) => attempt.endedBy)).toEqual([
@@ -412,6 +497,81 @@ describe('what a session stopped from outside costs its step', () => {
       'cancellation',
       'cancellation',
       'cancellation',
+    ]);
+  });
+
+  it('does not count an attempt that waited for its turn when the runner died', async ({
+    stateDir,
+    runs,
+  }) => {
+    let running = gate();
+    const both = workflow((ctx) =>
+      ctx.map('work', ['first', 'queued'], { concurrency: 2 }, async (prompt) => {
+        if (prompt === 'queued') await running.opened;
+        return ctx.claude.text(prompt, { prompt });
+      }),
+    );
+    let crashed = join(stateDir, '0');
+    for (let n = 0; n < 3; n++) {
+      running = gate();
+      const queued = gate();
+      const harness = agent((_session, _prompt, signal) => {
+        running.open();
+        return hang(signal);
+      });
+      const run = new AbortController();
+      const ended = executions(
+        runs,
+        both,
+        {
+          ...options(crashed, harness),
+          agentLimit: 1,
+          signal: run.signal,
+          resume: n > 0,
+          onEvent: ({ type, stepId }: WorkflowEvent) => {
+            if (type === 'agent.queued' && stepId === 'work/1/queued') queued.open();
+          },
+        },
+        0,
+      );
+      await Promise.all([running.opened, queued.opened]);
+      // What a killed runner leaves on disk: everything but a live lock.
+      const next = join(stateDir, String(n + 1));
+      await cp(join(crashed, 'r'), join(next, 'r'), {
+        recursive: true,
+        filter: (path) => basename(path) !== 'lock',
+      });
+      run.abort(new Error('test'));
+      await ended;
+      expect(harness.prompts).toEqual(['first']);
+      crashed = next;
+    }
+    const last = {
+      ...options(
+        crashed,
+        agent(() => 'ok'),
+      ),
+      resume: true,
+    };
+    // No agent ran for the queued call, so it still has all its sessions.
+    const alone = workflow(async (ctx) => {
+      await ctx.map('work', ['first', 'queued'], { concurrency: 2 }, async (prompt) =>
+        prompt === 'first' ? null : ctx.claude.text(prompt, { prompt }),
+      );
+      // The run must not end, so that the next execution runs `first` again.
+      throw new Error('tail');
+    });
+    expect(String((await executions(runs, alone, last, 0)).errors[0])).toContain('tail');
+    const { errors, record } = await executions(runs, both, last, 0);
+    expect(String(cause(errors[0]))).toContain(
+      'Step work/0/first has had 3 sessions (cost unknown): interrupted, interrupted, interrupted.',
+    );
+    const ends = (step: string) =>
+      attempts(record, step).map(({ status, endedBy }) => `${status} ${endedBy ?? 'in a session'}`);
+    expect(ends('work/0/first')).toEqual(Array(3).fill('interrupted in a session'));
+    expect(ends('work/1/queued')).toEqual([
+      ...Array<string>(3).fill('interrupted no-session'),
+      'completed in a session',
     ]);
   });
 
@@ -472,14 +632,12 @@ it('lets running sessions finish before the refusal ends an uncapped run', async
   runs,
 }) => {
   const ended: string[] = [];
-  let start: () => void = () => undefined;
-  const started = new Promise<void>((resolve) => {
-    start = resolve;
-  });
-  const harness = agent(async (_session, prompt) => {
+  const long = gate();
+  const harness = agent(async (_session, prompt, signal) => {
     if (prompt === 'plan') return failure('process', 'failed');
-    start();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    long.open();
+    // As a real agent, it ends when its call is cancelled.
+    await Promise.race([hang(signal), new Promise((resolve) => setTimeout(resolve, 50))]);
     ended.push(prompt);
     return 'ok';
   });
@@ -498,7 +656,7 @@ it('lets running sessions finish before the refusal ends an uncapped run', async
       ['long', 'plan'],
       { concurrency: 2, cancelSiblings: true },
       async (id) => {
-        if (id === 'plan') await started;
+        if (id === 'plan') await long.opened;
         return ctx.claude.text(id, { prompt: id });
       },
     );
@@ -510,6 +668,101 @@ it('lets running sessions finish before the refusal ends an uncapped run', async
   expect(record.budgetStop).toMatchObject({ metric: 'maxStepAgentAttempts', limit: 1 });
   expect(ended).toEqual(['long']);
   expect(record.steps['work/0/long']?.status).toBe('completed');
+});
+
+it('starts no call that waits for its turn when the refusal ends an uncapped run', async ({
+  stateDir,
+  runs,
+}) => {
+  const items = ['long', 'plan', 'one', 'two'];
+  const long = gate();
+  const waiting = gate();
+  const refused = gate();
+  let queued = 0;
+  const harness = agent(async (_session, prompt) => {
+    if (prompt === 'plan') return failure('process', 'failed');
+    if (prompt === 'long') {
+      long.open();
+      await refused.opened;
+    }
+    return 'ok';
+  });
+  const base = { ...options(stateDir, harness), maxStepAgentAttempts: 1, agentLimit: 1 };
+  const alone = workflow((ctx) =>
+    ctx.map('work', items, { concurrency: 4 }, async (id) =>
+      id === 'plan' ? ctx.claude.text(id, { prompt: id }) : null,
+    ),
+  );
+  await executions(runs, alone, base, 0);
+  const together = workflow((ctx) =>
+    ctx.map('work', items, { concurrency: 4 }, async (id) => {
+      if (id === 'plan') await waiting.opened;
+      if (id === 'plan' || id === 'long') return ctx.claude.text(id, { prompt: id });
+      await long.opened;
+      // Neither a retry nor a saved failure can follow: the call never started.
+      return ctx.claude.text(id, { prompt: id, onError: 'return', retry: { maxAttempts: 3 } });
+    }),
+  );
+  const { errors, record } = await executions(
+    runs,
+    together,
+    {
+      ...base,
+      resume: true,
+      onEvent: ({ type, stepId }: WorkflowEvent) => {
+        if (type === 'agent.queued' && /one|two/u.test(stepId) && ++queued === 2) waiting.open();
+        // The stop reached the calls that waited, and only then does the running one end.
+        if (type === 'step.cancelled' && stepId === 'work/3/two') refused.open();
+      },
+    },
+    0,
+  );
+  expect(harness.prompts).toEqual(['plan', 'long']);
+  expect(errors[0]).toMatchObject({ stepId: 'work/1/plan' });
+  expect(record).toMatchObject({
+    recoveryCause: { kind: 'budget', flag: '--max-step-agent-attempts' },
+    budgetStop: { stepId: 'work/1/plan', metric: 'maxStepAgentAttempts' },
+  });
+  expect(record.steps['work/0/long']?.status).toBe('completed');
+  for (const step of ['work/2/one', 'work/3/two']) {
+    expect(record.steps[step]).toMatchObject({ status: 'cancelled', cancelledBy: 'work/1/plan' });
+    expect(attempts(record, step)).toMatchObject([{ status: 'cancelled', endedBy: 'no-session' }]);
+  }
+  // The calls still have their session.
+  const raised = { ...base, resume: true, harness: agent(() => 'ok'), maxStepAgentAttempts: 2 };
+  expect((await executions(runs, together, raised, 0)).record.status).toBe('completed');
+});
+
+it('starts no call that got its slot just before the refusal', async ({ stateDir, runs }) => {
+  const admitted = gate();
+  const harness = agent((_session, prompt) =>
+    prompt === 'plan' ? failure('process', 'failed') : 'ok',
+  );
+  const base = { ...options(stateDir, harness), maxStepAgentAttempts: 1 };
+  await executions(runs, plan, base, 0);
+  const together = workflow(async (ctx) => {
+    await Promise.all([
+      ctx.claude.text('late', { prompt: 'late' }),
+      admitted.opened.then(() => ctx.claude.text('plan', { prompt: 'plan' })),
+    ]);
+    return null;
+  });
+  const { record } = await executions(
+    runs,
+    together,
+    {
+      ...base,
+      resume: true,
+      // The refusal overtakes the save that comes before a session starts.
+      onEvent: ({ type }: WorkflowEvent) => {
+        if (type === 'agent.admitted') admitted.open();
+      },
+    },
+    0,
+  );
+  expect(harness.prompts).toEqual(['plan']);
+  expect(record.budgetStop?.stepId).toBe('plan');
+  expect(attempts(record, 'late')).toMatchObject([{ status: 'cancelled', endedBy: 'no-session' }]);
 });
 
 describe('the flag', () => {

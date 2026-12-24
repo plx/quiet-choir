@@ -22,9 +22,9 @@
  *   text, including "All recorded work has terminal outcomes" and "re-finalize".
  * - A run-budget stop names its cap's flag and a resume, whatever else is true of the run; it never
  *   suggests `--accept-code-change` or the re-finalize text.
- * - An effect failure or a cancellation gets a plain resume. An agent step whose failure a new
- *   session would probably repeat, or which may start no further session (`step-sessions.ts`), gets
- *   what to change first, and the flag that starts a session without a change.
+ * - An effect failure or a cancellation gets a plain resume. An agent step whose failure will not
+ *   pass by itself, or which may start no further session (`step-sessions.ts`), gets what to change
+ *   first, and the flag that starts a session without a change.
  *
  * ESLint keeps this module free of runtime imports other than the pure access classes.
  */
@@ -183,7 +183,7 @@ export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined
         : `A settled map's items, keys, version or cwd changed after an item completed, or its journal predates per-component fingerprints; accepting code changes cannot reuse it. Restore the map and resume, or fork a new run with --fork-from ${input.runId}.`;
     case 'budget':
       // The error already says how the sessions ended, what to change and which flag admits another.
-      if (step?.refusal !== undefined)
+      if (step?.nextLimit !== undefined)
         return `${
           step.newCount
             ? 'A changed prompt, schema, model or limit starts a new count: edit the workflow and resume with --resume --accept-code-change, or raise the limit.'
@@ -196,12 +196,16 @@ export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined
         ? 'All recorded work has terminal outcomes, including settled map items. Fix the workflow tail, output or configuration and use --resume --accept-code-change to re-finalize; unchanged identities reuse their results.'
         : 'Fix the workflow or its configuration, then resume; add --accept-code-change if the fix edits workflow code or schemas. Completed steps are reused.';
     case 'effect':
-      if (step?.refusal !== undefined)
+      if (step?.nextLimit !== undefined)
         return step.newCount
-          ? `${step.change}, then resume with --resume --accept-code-change; a resume without a change is refused, unless it passes --max-step-agent-attempts ${String(step.refusal.nextLimit)}. Completed steps are reused.`
-          : `${step.change}, then resume with --resume --max-step-agent-attempts ${String(step.refusal.nextLimit)}; a resume without the higher limit is refused. Completed steps are reused.`;
+          ? `${step.change}, then resume with --resume --accept-code-change; a resume without a change is refused, unless it passes --max-step-agent-attempts ${String(step.nextLimit)}. Completed steps are reused.`
+          : `${step.change}, then resume with --resume --max-step-agent-attempts ${String(step.nextLimit)}; a resume without the higher limit is refused. Completed steps are reused.`;
       if (step !== undefined)
-        return `${step.change} first, then resume with --resume, and --accept-code-change if you edited the workflow: a new session would probably fail the same way. Completed steps are reused.`;
+        return `${step.change} first, then resume with --resume${
+          step.newCount
+            ? ', and --accept-code-change if you edited the workflow: a new session would probably fail the same way'
+            : ''
+        }. Completed steps are reused.`;
       return 'Resume with --resume once the cause is fixed or has passed; completed steps are reused and the failed step runs again.';
     case 'cancelled':
       return 'Resume with --resume to continue; completed steps are reused.';

@@ -100,10 +100,12 @@ session and a session that tick's deadline stopped, because those are the ways i
 repeat a session without an end. Only attempts with the same fingerprint, requested model and effort
 count, and raising the limit that ended the last session starts a new count.
 
-**One new saved field.** The attempts already held definition, kind, cost and limits. They did not
-say why a session was stopped: tick, Ctrl-C, `workflow cancel` and a failing sibling all left
-`cancelled`. `attemptHistory[].endedBy` says it. Without it, a healthy sibling of a failing step
-would lose its sessions.
+**The attempt says why it ended.** The attempts already held definition, kind, cost and limits. They
+did not say why a session was stopped: tick, Ctrl-C, `workflow cancel` and a failing sibling all
+left `cancelled`. `attemptHistory[].endedBy` says it. Without it, a healthy sibling of a failing
+step would lose its sessions. An agent attempt is created with `no-session`, and a save removes it
+just before the harness is called. So a runner that dies leaves the right reason, also for an
+attempt that only waited for an agent slot.
 
 **Two equal failures stop a step at once.** Each failure has a fingerprint: for `schema` the broken
 rules and their places without list positions, for other kinds the kind and the message without
@@ -121,14 +123,18 @@ handling. `retry.maxAttempts` above the limit wins, because the author asked for
 **No admission window.** The check reads only the step's own attempts, and a step never runs twice
 at a time. So it needs no limiter slot, and a run without the other caps keeps ADR 0012's window.
 Every agent attempt is now counted as active, capped or not, so that a refusal always waits for the
-paid siblings.
+paid siblings. In a run without the other caps, an attempt waits for its slot after its record
+exists. The refusal ends that wait too: the attempt is saved as `cancelled` with `no-session`, is
+neither retried nor settled, and gets its session on the next resume.
 
 **The cost cap sees unreported costs.** This changes the sentence above that the gate can only
 compare reported spend. A session that ended without a reported cost counts as its own
 `maxBudgetUsd`. The most expensive failures, a time limit and an interruption, report nothing, so
 the cap did not see them at all. The summary still never makes up a number: reports say `unknown`,
 and `budgetStop.assumedCostUsd` says how much of the total is assumed. An attempt that is still
-running adds nothing, so admitted calls can still overshoot. Codex has no price and no such cap per
+running adds nothing, so admitted calls can still overshoot. An attempt that a fixture or a dry run
+answered (`attemptHistory[].simulated`) adds nothing either: nothing was spent, and a rehearsal with
+the flags of the real run must not fail on its nominal caps. Codex has no price and no such cap per
 call, and a run with a cost cap says so when it starts.
 
 Counting only tick's own kills in its crash counter would have been smaller. It would do nothing

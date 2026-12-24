@@ -192,7 +192,11 @@ describe('denial and limit diagnostics', () => {
     stateDir,
     runs,
   }) => {
-    const invoke = vi.fn<Harness['invoke']>().mockRejectedValue(new Error('offline'));
+    // Two equal failures in a row would stop the step (#23).
+    const invoke = vi
+      .fn<Harness['invoke']>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('still offline'));
     const definition = defineWorkflow({
       ...base,
       async run(ctx) {

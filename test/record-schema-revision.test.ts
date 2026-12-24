@@ -309,7 +309,7 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     run: 'a2ed8588acbb220d9bf60ef9ed1607e0fe2d8a84ff13f9de51efbbedd949aa0e',
     steps: '1327e48b6cfc54143394ce818d8d3a16e8811dcada0e623ae06ebe13cdb63fe5',
   },
-  '32': {
+  '33': {
     zod: '4.6.7',
     run: '2de49e9d051446312da4d952c4852e23943070214d819aa17df4aad8457c89f7',
     steps: '25cf414ac8d89f13481434f03f0f54caac610dfd896201a955a9cc4d44aaac46',
@@ -4661,15 +4661,27 @@ describe('records of failed sessions before the limit per step (#23)', () => {
           observed: 5.5,
           at: '2026-12-24T00:00:00.000Z',
           assumedCostUsd: 0.5,
+          nextLimit: 4,
+          errorKind: 'schema',
         };
         const steps = raw['steps'] as Record<string, { attemptHistory: object[] }>;
-        Object.assign(steps['work/1/stopped']?.attemptHistory[0] ?? {}, { endedBy });
+        Object.assign(steps['work/1/stopped']?.attemptHistory[0] ?? {}, {
+          endedBy,
+          simulated: true,
+        });
       });
     await edit('other-failure', null);
     const record = await readRun({ stateDir, runId });
-    expect(record.steps['work/1/stopped']?.attemptHistory?.[0]?.endedBy).toBe('other-failure');
+    expect(record.steps['work/1/stopped']?.attemptHistory?.[0]).toMatchObject({
+      endedBy: 'other-failure',
+      simulated: true,
+    });
     expect(record.runBudget?.maxStepAgentAttempts).toBeNull();
-    expect(record.budgetStop?.assumedCostUsd).toBe(0.5);
+    expect(record.budgetStop).toMatchObject({
+      assumedCostUsd: 0.5,
+      nextLimit: 4,
+      errorKind: 'schema',
+    });
     await edit('somebody', null);
     await expect(readRun({ stateDir, runId })).rejects.toThrow();
     await edit('interruption', 0);

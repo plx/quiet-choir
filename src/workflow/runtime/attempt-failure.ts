@@ -15,7 +15,10 @@ import { errorKind, failureOrigin, namesErrorKind, type FailureOrigin } from './
 export interface AttemptFailureInput {
   /** The error the attempt threw, after any transcript-close storage failure replaced it. */
   readonly cause: unknown;
-  /** Whether the effect's scope signal is aborted. */
+  /**
+   * Whether the effect's scope signal is aborted, or a run-budget stop reached the attempt while it
+   * waited for an agent slot.
+   */
   readonly aborted: boolean;
   /** Whether `cause` is one of this run's own recorded checkpoint failures. */
   readonly checkpointProblem: boolean;

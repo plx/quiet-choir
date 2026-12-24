@@ -161,10 +161,16 @@ export interface AttemptRecord extends AttemptPolicy {
   failureOrigin?: FailureOrigin;
   /**
    * What ended this agent attempt when it was not the session itself, such as a tick's deadline or
-   * another step's failure. Absent on a session that ended with its own result or failure, and on
-   * attempts saved before schema revision 32.
+   * another step's failure. A new attempt has `no-session` until its harness is called, so a crash
+   * before that leaves it. Absent on a session that ended with its own result or failure, and on
+   * attempts saved before schema revision 33.
    */
   endedBy?: AttemptEnd;
+  /**
+   * Set when a fixture or a dry run answered this agent attempt. No program ran, so
+   * `--max-run-cost-usd` assumes no cost for it.
+   */
+  simulated?: true;
 }
 
 /** Earlier identity of an unfinished effect that was explicitly redefined. */
@@ -866,6 +872,7 @@ const stepSchema = z
             failureOrigin: failureOriginSchema.optional(),
             // Revision 33 (#23): what ended an agent attempt from outside its session.
             endedBy: attemptEndSchema.optional(),
+            simulated: z.literal(true).optional(),
             policy: executionPolicySchema.extend({
               retry: z.object({
                 maxAttempts: z.number().int().positive(),
@@ -1043,6 +1050,8 @@ const recordFieldsSchema = z.object({
       resetsAt: z.number().nonnegative().nullable().optional(),
       // Revision 33 (#23).
       assumedCostUsd: z.number().nonnegative().optional(),
+      nextLimit: z.number().int().positive().optional(),
+      errorKind: errorKindSchema.optional(),
     })
     .optional(),
   staleRecovery: z
@@ -1501,8 +1510,8 @@ export function withProjectInstructions(
  * `steps`, and the error kinds `no-report` and `declined`, whose schema `steps`, `maps`, `children`,
  * `events` and `rootCause` share.
  * Revision 33 (#23) changed only nested shapes: `runBudget.maxStepAgentAttempts`, that metric and the
- * optional `assumedCostUsd` of `budgetStop`, and the optional `endedBy` of an agent attempt in
- * `steps`.
+ * optional `assumedCostUsd`, `nextLimit` and `errorKind` of `budgetStop`, and the optional `endedBy`
+ * and `simulated` of an agent attempt in `steps`.
  * @internal
  */
 export const SUPPORTED_SCHEMA_REVISION = 33;

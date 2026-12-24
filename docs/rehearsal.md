@@ -731,8 +731,9 @@ The nominal Claude ceiling adds per-attempt `maxBudgetUsd` for valid native plan
 rehearsed path. `wouldPay` is false when planning itself fails before a native invocation could
 start. It is not a price quote or a hard spending guarantee: final-turn costs can overshoot CLI
 budgets, synthesized one-item arrays can understate fan-out, and unvisited branches are absent.
-Codex calls have no budget flag and are counted without pricing. Reports contain full
-prompts/output; handle them as sensitive workflow data.
+Codex calls have no budget flag and are counted without pricing. A `--max-run-cost-usd` cap on a dry
+run counts only the costs that its fixtures report. Reports contain full prompts/output; handle them
+as sensitive workflow data.
 
 Failures keep the normal [CLI error document and exits](cli-contract.md), adding `rehearsal` and
 `error.stack`. `error.stepId` also identifies authoring failures that occur before a step record is

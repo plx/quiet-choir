@@ -224,7 +224,8 @@ wait for admitted agent outcomes before rejecting; never abort paid siblings or 
 workflow data. Resume marks prior running agent attempts interrupted. `step-sessions.ts` is the
 single place that decides how many sessions one agent step may start and what to advise after its
 failure. It reads only the step's saved attempts, so a new way to end a session must say in
-`endedBy` when the session itself is not to blame. See
+`endedBy` when the session itself is not to blame. An agent attempt is saved as `no-session` until
+just before its harness is called; keep anything that can wait or fail before that save. See
 [ADR 0025](../../../docs/decisions/0025-attempt-usage-and-run-budgets.md).
 
 Inline children own frame records and operation scopes, not cached bodies or separate runs. Keep

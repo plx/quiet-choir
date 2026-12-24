@@ -207,9 +207,10 @@ table of the rules.
 
 How many sessions an agent step may start is decided by `stepSessionRefusal` in
 `src/workflow/runtime/step-sessions.ts`, from the step's saved attempts alone. The runner asks it
-before each attempt and before each retry, and `stepAdvice` in the same module chooses what the
-recovery hint, the refusal and `next` tell the operator, so that no advice names a resume that would
-be refused. `test/step-sessions.test.ts` is the table of the counting rules
+before each attempt and before each retry. The same module chooses what the refusal, the recovery
+hint and `next` tell the operator: `failedStepAdvice` for a failed run, and `resumeAdvice` for a
+suspended or stale one. So none of them names only a plain resume of a run in which an unfinished
+step has no session left. `test/step-sessions.test.ts` is the table of the counting rules
 ([ADR 0025](decisions/0025-attempt-usage-and-run-budgets.md#amendment-a-limit-on-the-sessions-of-one-step-23)).
 
 The replay and redefinition rules live in one pure function, `decideReplay` in

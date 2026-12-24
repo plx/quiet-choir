@@ -8,13 +8,16 @@ import {
   readRun,
   runWorkflow,
   summarizeUsage,
+  FixtureHarness,
   RunBudgetExceededError,
   z,
   type Harness,
   type WorkflowEvent,
 } from '../src/index.js';
 import { parseRunBudget } from '../src/cli/run-budget.js';
+import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
 import { codexCostNotice } from '../src/workflow/runtime/run-budget.js';
+import { it as isolated } from './setup/state-dir.js';
 
 const directories: string[] = [];
 async function directory() {
@@ -582,6 +585,44 @@ it('assumes no cost for a Claude session that never started, nor for Codex', asy
   // The cap cannot see Codex, so the run says so once.
   expect(run.harnessWarnings).toEqual([codexCostNotice]);
 });
+
+isolated(
+  'assumes no cost when a fixture or a dry run answers, and counts what a fixture reports',
+  async ({ stateDir, runs }) => {
+    const definition = defineWorkflow({
+      ...base,
+      async run(ctx) {
+        for (const id of ['one', 'two', 'three'])
+          await ctx.claude.text(id, { prompt: id, maxBudgetUsd: 2, onError: 'return' });
+        return null;
+      },
+    });
+    const capped = { stateDir, input: null, maxRunCostUsd: 3 };
+    const dry = new RehearsalHarness({ kind: 'cli', config: {} });
+    const rehearsed = await runs.run(definition, {
+      ...capped,
+      runId: 'dry',
+      harness: dry,
+      rehearsal: dry.hooks,
+      processRunner: dry.processRunner,
+    });
+    expect(rehearsed.status).toBe('completed');
+    const fixture = (usage?: { readonly costUsd: number }) =>
+      new FixtureHarness({
+        version: 1,
+        calls: [
+          { step: 'two', error: 'failed' },
+          { step: '*', text: 'ok', ...(usage ? { usage } : {}) },
+        ],
+      });
+    const free = await runs.run(definition, { ...capped, runId: 'free', harness: fixture() });
+    expect(free.status).toBe('completed');
+    expect(summarizeUsage(free)).toMatchObject({ costUsd: null, unknownCostAttempts: 3 });
+    await expect(
+      runs.run(definition, { ...capped, runId: 'paid', harness: fixture({ costUsd: 3 }) }),
+    ).rejects.toThrow('maxRunCostUsd limit 3 reached (3 recorded)');
+  },
+);
 
 it('says at the start that a cost cap does not count the Codex roles of the roster', async () => {
   const stateDir = await directory();
