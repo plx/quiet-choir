@@ -61,7 +61,8 @@
   is now `suspended` and due at once, and `cancelled` after `workflow cancel` or another abort of
   `RunOptions.signal`. This is the rule of tick's deadline. A step that had failed by itself still
   fails the run. A body that listens to `ctx.signal` and throws its own error on the abort no longer
-  ends `failed` either.
+  ends `failed` either. A child with `onError: 'return'` whose body did the same is saved
+  `cancelled`, and no longer `failed`.
 - Run a map item or a child again when it was refused more work because the run had already failed
   (#954; amends ADR 0008 and 0029). An item of an `onError: 'return'` map that caught
   `Workflow is closed` and returned a fallback was saved with the fallback, and a resume never ran

@@ -186,6 +186,9 @@ out, a failure that names no step counts as the stop's. The abort reason then de
 - A body that read `ctx.signal` counts as one whose work was left out, as at the deadline. So a body
   that turns the abort of `ctx.signal` into an error of its own no longer ends `failed`.
 - A failed checkpoint write also stops the run, and is still saved as a failure.
+- The frame of a child with `onError: 'return'` follows the rule as well. It is saved `cancelled`,
+  as at the deadline, and not `failed` with an error that did not count. A map that cancels its
+  items does not stop the run, so nothing changes there.
 
 **Consequences.** If the error was the body's own after all, the next execution meets it again and
 then the run fails, at the cost of one more start. After `workflow cancel` nothing starts the run

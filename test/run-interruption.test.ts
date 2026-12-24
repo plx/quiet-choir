@@ -297,6 +297,46 @@ describe('a body that replaces the stop by its own error', () => {
     },
   );
 
+  it.for(cases.filter(({ withCause }) => !withCause))(
+    'cancels an onError return child in a $status run after $what',
+    async ({ body, status, reason }, { stateDir, runs }) => {
+      const controller = new AbortController();
+      const child = defineWorkflow({
+        name: 'child',
+        version: '1',
+        input: z.null(),
+        output: z.string(),
+        run: async (ctx) => {
+          await body(ctx, () => {
+            controller.abort(reason);
+          }).catch(() => {
+            throw new Error('it went wrong');
+          });
+          return 'done';
+        },
+      });
+      const root = defineWorkflow({
+        name: 'root',
+        version: '1',
+        input: z.null(),
+        output: z.json(),
+        children: [child],
+        run: (ctx) => ctx.workflow('child', child, null, { onError: 'return' }) as never,
+      });
+      const { signal } = controller;
+      await expect(runs.run(root, { ...options(stateDir), signal })).rejects.toThrow(
+        reason.message,
+      );
+      const saved = await readRun(options(stateDir));
+      expect(saved.status).toBe(status);
+      expect(saved.children?.['child']).toMatchObject({
+        status: 'cancelled',
+        error: 'Workflow cancelled.',
+      });
+      expect(saved.children?.['child']).not.toHaveProperty('settled');
+    },
+  );
+
   it.for([
     [
       'a step had failed by itself, although the signal then stopped another one',

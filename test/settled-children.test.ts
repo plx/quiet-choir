@@ -15,9 +15,11 @@ import {
   type OwnedRunStore,
   type RunRecord,
   type RunStore,
+  type WorkflowContext,
   type WorkflowEvent,
 } from '../src/index.js';
 import { hasTerminalOutcomes, validateRecordChange } from '../src/workflow/runtime/record.js';
+import { it as tracked } from './setup/state-dir.js';
 
 let stateDir: string;
 beforeEach(async () => {
@@ -786,3 +788,64 @@ it('rejects malformed settled frames in the record schema', () => {
       validateRecordChange('children', 'child', malformed);
     }).toThrow();
 });
+
+tracked(
+  'fails with its own error when its map, and not the run, was stopped',
+  async ({ stateDir, runs }) => {
+    // An item runs this body itself, or in a child: its outcome names the stopped step either way.
+    const part = (ctx: WorkflowContext) =>
+      ctx
+        .step('slow', {
+          input: null,
+          schema: z.string(),
+          run: ({ signal }) =>
+            new Promise<string>((_, reject) => {
+              signal.addEventListener('abort', () => {
+                reject(signal.reason as Error);
+              });
+            }),
+        })
+        .catch((cause: unknown) => {
+          throw new Error('it went wrong', { cause });
+        });
+    const child = defineWorkflow({
+      name: 'part',
+      version: '1',
+      input: z.null(),
+      output: z.string(),
+      run: part,
+    });
+    const root = defineWorkflow({
+      name: 'root',
+      version: '1',
+      input: z.null(),
+      output: z.json(),
+      children: [child],
+      run: (ctx) =>
+        ctx.map(
+          'items',
+          ['fails', 'item', 'child'],
+          { onError: 'return', cancelSiblings: true, concurrency: 3 },
+          async (id) => {
+            if (id === 'item') return part(ctx);
+            if (id === 'child') return ctx.workflow('child', child, null, { onError: 'return' });
+            return ctx.step('fails', {
+              input: null,
+              schema: z.string(),
+              run: () => Promise.reject(new Error('first')),
+            });
+          },
+        ) as never,
+    });
+    const { output, children } = await runs.run(root, { stateDir, runId: 'map', input: null });
+    const stopped = { kind: 'cancelled', message: 'Map cancelled by step items/0/fails.' };
+    expect(output).toMatchObject([
+      { error: { message: 'first', stepId: 'items/0/fails' } },
+      { error: { ...stopped, stepId: 'items/1/slow' } },
+      { error: { ...stopped, stepId: 'items/2/child/slow' } },
+    ]);
+    expect(Object.values(children ?? {})).toMatchObject([
+      { status: 'failed', error: 'it went wrong' },
+    ]);
+  },
+);

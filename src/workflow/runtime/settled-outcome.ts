@@ -68,10 +68,11 @@ export function cancelledOrigin(origin: {
  * itself, may have caused this failure: the stop left work of `scope` out, and the failure is a
  * cancellation or names no step. The body can have caught a refusal and thrown an error of its own.
  * Such a failure is never saved as the outcome; the next execution runs the item or the frame again,
- * or goes on with the run. @internal
+ * or goes on with the run. A map that cancels its items does not stop the run. @internal
  */
 export function failedByStop(error: unknown, scope: ScopeState, origins: FailureOrigins): boolean {
-  if (!scope.signal.aborted) return false;
+  const reason: unknown = scope.signal.reason;
+  if (!(reason instanceof CancelledError && reason.scope === 'run')) return false;
   const origin = origins.find(error);
   // An item can wait for an operation that another item started: then only the other is unfinished.
   if (rememberedError(origin) instanceof CancelledError) return true;
@@ -79,8 +80,8 @@ export function failedByStop(error: unknown, scope: ScopeState, origins: Failure
 }
 
 /**
- * {@link failedByStop} for a drain alone. No item or frame settles after a cancellation, so only a
- * drain needs the question there. @internal
+ * {@link failedByStop} for a drain alone, which is all that a map item needs: after a cancellation no
+ * item settles, and the item keeps no error. @internal
  */
 export function failedByDrain(error: unknown, scope: ScopeState, origins: FailureOrigins): boolean {
   return !scope.running.aborted && failedByStop(error, scope, origins);

@@ -255,7 +255,7 @@ import { CancelledError, FailureOrigins, errorMessage, rememberedError } from '.
 import { createMap, settledMapChange } from './map.js';
 import { failedByStop } from './settled-outcome.js';
 import { settledTemplateWarnings } from './settled-templates.js';
-import { attemptSignal, ExecutionScopes } from './scopes.js';
+import { attemptSignal, ExecutionScopes, type ScopeState } from './scopes.js';
 import { callbackLimit } from './callback-limit.js';
 import { NameScopes } from './names.js';
 import { bindContext, type DecideCall } from './context.js';
@@ -1880,6 +1880,9 @@ export async function runWorkflow<
     const origins = new FailureOrigins((error) => errorKind(error) === 'cancelled');
     /** Errors of operations that came after the body had ended. */
     const refusals = new Set<unknown>();
+    /** A failed checkpoint write stops the run too, and is never the caller's stop. */
+    const stoppedByCaller = (error: unknown, scope: ScopeState): boolean =>
+      checkpointProblems.length === 0 && failedByStop(error, scope, origins);
     // A bound agent's bind and call validation errors are authoring errors, as a raw call's are,
     // and a call's fails in an operation launched on its harness, so the tracker owns it.
     const bindHooks = (harness: string): BindHooks => ({
@@ -2007,6 +2010,7 @@ export async function runWorkflow<
       used,
       visitedMaps,
       isCheckpointFailure: (error) => checkpointProblems.includes(error as CheckpointError),
+      failedByStop: stoppedByCaller,
       divergence,
       replayed: (id, step) => {
         replayedStep(id, step);
@@ -5110,12 +5114,9 @@ export async function runWorkflow<
       closed = true;
       const cancelled =
         errorKind(caught) === 'cancelled' || errorKind(origins.find(caught).error) === 'cancelled';
-      // The body can also have replaced a refusal by an error of its own. A failed checkpoint write
-      // stops the run too, and is never the caller's stop.
+      // The body can also have replaced a refusal by an error of its own.
       let interruption =
-        cancelled || (checkpointProblems.length === 0 && failedByStop(caught, scopes.root, origins))
-          ? callerStop()
-          : undefined;
+        cancelled || stoppedByCaller(caught, scopes.root) ? callerStop() : undefined;
       record.rootCause = interruption
         ? { stepId: null, error: message(interruption.reason), errorKind: null, effect: null }
         : origins.root(caught, rootCauseKind);
