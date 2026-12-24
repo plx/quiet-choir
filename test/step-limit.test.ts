@@ -231,11 +231,13 @@ describe('three sessions per step', () => {
     const { errors, record } = await executions(runs, plan, { ...base, resume: true }, 0);
     expect(cause(errors[0])).toBeInstanceOf(RunBudgetExceededError);
     expect(record.budgetStop).toMatchObject({ observed: 3, nextLimit: 4, errorKind: 'schema' });
-    expect(record.error).toContain('Change the prompt or schema of plan, or pass');
+    expect(record.error).toContain(
+      'Change the prompt or schema of plan (a changed refinement alone starts no new count), or pass',
+    );
     expect(record.recoveryHint).toMatch(/^A changed prompt, schema, model or limit starts/u);
     expect(runNextCommands(record, 'failed', stateDir)).toEqual([
       {
-        why: 'Change the prompt or schema of plan first, then resume. It failed with kind schema. Without a change this resume is refused. Completed steps are reused.',
+        why: 'Change the prompt or schema of plan (a changed refinement alone starts no new count) first, then resume. It failed with kind schema. Without a change this resume is refused. Completed steps are reused.',
         argv: command(stateDir, '--accept-code-change'),
       },
       {
@@ -343,6 +345,7 @@ describe('two equal failures in a row', () => {
     expect(record.error).toBe(
       'Step plan failed twice in the same way (items.*.id: T# should be numbered). 2 sessions, $2.00. Change the prompt or schema of plan, or pass --max-step-agent-attempts 4.',
     );
+    expect(record.recoveryHint).toMatch(/^Any accepted code change admits another session: /u);
     const next = runNextCommands(record, 'failed', stateDir);
     expect(next[0]?.why).toMatch(/^Change the prompt or schema of plan first, then resume\./u);
     expect(next[1]?.argv.slice(-2)).toEqual(['--max-step-agent-attempts', '4']);
@@ -350,6 +353,43 @@ describe('two equal failures in a row', () => {
     const admitted = { ...options(stateDir, broken), resume: true, maxStepAgentAttempts: 4 };
     await executions(runs, typed, admitted, 0);
     expect(broken.prompts).toHaveLength(4);
+  });
+
+  it('starts the third session after a changed refinement, and not a fourth', async ({
+    stateDir,
+    runs,
+  }) => {
+    const harness = agent(() => '{"id":"A"}');
+    const starting = (letter: string) =>
+      workflow((ctx) =>
+        ctx.claude.value('plan', {
+          prompt: 'plan',
+          schema: z.object({
+            id: z.string().refine((id) => id.startsWith(letter), `must start with ${letter}`),
+          }),
+        }),
+      );
+    const base = options(stateDir, harness);
+    const edited = (fingerprint: string) => ({
+      ...base,
+      fingerprint,
+      resume: true,
+      acceptCodeChange: true,
+    });
+    const runOf = async (letter: string, fingerprint: string) =>
+      (await executions(runs, starting(letter), edited(fingerprint), 0)).record;
+    await executions(runs, starting('T'), { ...base, fingerprint: 'one' }, 2);
+    expect(harness.prompts).toHaveLength(2);
+    // The rule is another one now, and the definition of the step is the same.
+    expect((await runOf('U', 'two')).error).toContain('must start with U');
+    expect(harness.prompts).toHaveLength(3);
+    // The next change would accept the answer, but the step has had its three sessions.
+    const record = await runOf('A', 'three');
+    expect(harness.prompts).toHaveLength(3);
+    expect(record.error).toBe(
+      'Step plan has had 3 sessions ($3.00): schema, schema, schema. Not starting another. Change the prompt or schema of plan (a changed refinement alone starts no new count), or pass --max-step-agent-attempts 4.',
+    );
+    expect(new Set(attempts(record, 'plan').map(({ fingerprint }) => fingerprint)).size).toBe(1);
   });
 
   it('settles the second failure of a call with onError return', async ({ stateDir, runs }) => {

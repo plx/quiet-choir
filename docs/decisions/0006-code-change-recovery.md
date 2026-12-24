@@ -668,7 +668,7 @@ When an agent step ended the run, the hint and `next` now depend on that step's 
   ([ADR 0025](0025-attempt-usage-and-run-budgets.md#amendment-a-limit-on-the-sessions-of-one-step-23)):
   the same, then a resume with the smallest `--max-step-agent-attempts` value that admits one more.
   If the cause lies outside the step, only the second entry is given, because no change of the step
-  starts a new count.
+  fixes it.
 
 A suspended or stale run can hold a step without a session left too, such as one whose runner died
 three times. Its `next` gives the entries of the last case instead of a plain resume

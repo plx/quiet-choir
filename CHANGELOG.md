@@ -2,6 +2,11 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Start another session after a changed refinement (#958; amends ADR 0025). A step that failed twice
+  in the same way was refused although the broken Zod refinement had been corrected, because a
+  refinement is in no JSON Schema. A session from before the last accepted code change no longer
+  counts as one of two equal failures. It still counts toward the limit of 3 sessions. After 3
+  sessions, the message says that a changed refinement alone starts no new count.
 - Finish an agent step with the report that its last session left, without a new session (#23;
   amends ADR 0071, 0005, 0006, 0007, 0022, 0024 and 0025). This is for calls with
   `answerBy: 'report'`. A resume uses an accepted report when quiet-choir died, or could not write

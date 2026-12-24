@@ -541,7 +541,8 @@ export interface RunOptions extends WorkflowCodeOptions {
    * executions; default 3, null switches it off. A call's `retry.maxAttempts` above it wins. While
    * the limit is 3 or less, two equal failures in a row stop the step too. A step without a session
    * left fails the run before it spends anything. A changed prompt, schema, model or effort starts a
-   * new count, and so does raising the limit that ended the last session (ADR 0025).
+   * new count, and so does raising the limit that ended the last session. An accepted code change
+   * starts a new count of equal failures only (ADR 0025).
    */
   readonly maxStepAgentAttempts?: number | null;
   /**
@@ -2537,7 +2538,12 @@ export async function runWorkflow<
         try {
           if (observedRequest && !finishing) {
             // Before admission: the step's own attempts decide this, and nothing can add to them.
-            const spent = stepSessionRefusal(step.attemptHistory, session, stepLimit);
+            const spent = stepSessionRefusal(
+              step.attemptHistory,
+              session,
+              stepLimit,
+              record.codeChanges,
+            );
             if (spent) budget.refuseStep(id, spent, failedBefore && priorRootStep !== id);
             if (budget.error) await refuseAgent();
             // A redefined step is admitted under the harness it is about to run, not the prior one.
@@ -2916,6 +2922,7 @@ export async function runWorkflow<
                     ],
                     session,
                     stepLimit,
+                    record.codeChanges,
                   ) !== undefined,
                 windowSpent: spentWindow !== undefined,
               });

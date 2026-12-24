@@ -201,7 +201,7 @@ A session is one attempt in which an agent ran. Retries, resumes, ticks and cras
 When a step has no session left, the run fails before the step starts another one:
 
 ```text
-Step plan has had 3 sessions ($22.50): schema, schema, schema. Not starting another. Change the prompt or schema of plan, or pass --max-step-agent-attempts 4.
+Step plan has had 3 sessions ($22.50): schema, schema, schema. Not starting another. Change the prompt or schema of plan (a changed refinement alone starts no new count), or pass --max-step-agent-attempts 4.
 ```
 
 `--max-step-agent-attempts N` on `execute`, `start` and `resume` (embedded
@@ -212,7 +212,8 @@ that still wait for an agent slot do not start, and tick leaves the failed run a
 
 **What starts a new count:** a changed prompt, schema, model or effort, or a higher value of the
 limit that ended the last session, such as `maxTurns` after a `turn-limit` failure. A new run or a
-fork starts at zero.
+fork starts at zero. A Zod refinement is in no JSON Schema, so changing only a refinement starts no
+new count.
 
 **What does not count:**
 
@@ -247,6 +248,13 @@ positions and numbers are. A `no-report` equals another `no-report`, and a `decl
 kind and message are, without numbers, IDs and paths. Rate limits, overloads, lost connections,
 refused logins and stopped sessions are passed over. This rule is off while the limit is above 3 or
 `off`, because that asks for more sessions than a step normally gets.
+
+Only sessions since the last accepted code change can be equal, because that change may have fixed
+the rule that failed. So after you correct a refinement, a resume with `--accept-code-change` starts
+the third session. The sessions from before the change still count toward the limit of 3, so a loop
+of edits and resumes ends there. An embedding application that passes neither `source` nor
+`fingerprint` has no such change to accept: only a change that starts a new count, or a higher
+limit, helps there.
 
 After a failure that does not pass by itself, `recoveryHint` and `next` say what to change or fix
 first ([next commands](cli-contract.md#next-commands)). When the step has no session left, they give

@@ -1,6 +1,6 @@
 // The limit on the sessions of one agent step (#23), as a pure table over saved attempts.
 import { describe, expect, it } from 'vitest';
-import type { AttemptRecord, StepRecord } from '../src/index.js';
+import type { AttemptRecord, CodeChange, ErrorKind, StepRecord } from '../src/index.js';
 import {
   DEFAULT_STEP_AGENT_ATTEMPTS,
   describeStepSessions,
@@ -51,7 +51,8 @@ const refusal = (
   history: readonly AttemptRecord[],
   next: Partial<SessionDefinition> = {},
   limit: number | null = DEFAULT_STEP_AGENT_ATTEMPTS,
-) => stepSessionRefusal(history, { ...definition, ...next }, limit);
+  codeChanges?: CodeChange[],
+) => stepSessionRefusal(history, { ...definition, ...next }, limit, codeChanges);
 
 const policy = (changes: Partial<SessionDefinition['policy']>): SessionDefinition['policy'] => ({
   ...definition.policy,
@@ -106,7 +107,7 @@ describe('the number of sessions', () => {
     ],
   ])('does not count an attempt when %s', (_name, changes) => {
     expect(refusal(three(changes))).toBeUndefined();
-    expect(stepSessions(three(changes), definition).count).toBe(0);
+    expect(stepSessions(three(changes), definition, undefined).count).toBe(0);
   });
 
   it.each<[string, Partial<AttemptRecord>, string]>([
@@ -157,7 +158,7 @@ describe('the number of sessions', () => {
       expect(refusal(spent, raised)).toBeUndefined();
       // The new count holds for the attempts that follow it.
       const next = attempt({ errorKind: kind, ...raised });
-      expect(stepSessions([...spent, next], { ...definition, ...raised }).count).toBe(1);
+      expect(stepSessions([...spent, next], { ...definition, ...raised }, undefined).count).toBe(1);
     },
   );
 
@@ -272,6 +273,46 @@ describe('two equal failures in a row', () => {
     ).toBeUndefined();
   });
 
+  describe('and an accepted code change', () => {
+    const change = (at: string, map?: string): CodeChange => ({
+      at: `2026-12-24T${at}.000Z`,
+      from: null,
+      to: 'x',
+      files: [],
+      components: ['code'],
+      ...(map === undefined ? {} : { map }),
+    });
+    const at = (startedAt: string) =>
+      attempt({ error: 'same', startedAt: `2026-12-24T${startedAt}.000Z` });
+    const two = [at('01:00:00'), at('02:00:00')];
+
+    it('admits the third session, and only that one', () => {
+      expect(refusal(two, {}, 3, [change('00:30:00')])?.reason).toBe('repeated');
+      expect(refusal(two, {}, 3, [change('01:30:00')])).toBeUndefined();
+      expect(refusal(two, {}, 3, [change('02:30:00')])).toBeUndefined();
+      const three = [...two, at('03:00:00')];
+      expect(refusal(three, {}, 3, [change('02:30:00'), change('03:30:00')])).toMatchObject({
+        reason: 'limit',
+        nextLimit: 4,
+        sessions: { count: 3, repeated: null },
+      });
+    });
+
+    it('still finds two equal failures after it', () => {
+      const retry = { policy: policy({ retry: { maxAttempts: 9, delayMs: 1 } }) };
+      const after = [...two, at('03:00:00')];
+      expect(refusal(after, retry, 3, [change('02:30:00')])).toBeUndefined();
+      expect(refusal([...after, at('04:00:00')], retry, 3, [change('02:30:00')])?.reason).toBe(
+        'repeated',
+      );
+    });
+
+    it('looks at the last one of the run, not at the mapper that a map took up', () => {
+      expect(refusal(two, {}, 3, [change('02:30:00'), change('02:40:00', 'work')])).toBeUndefined();
+      expect(refusal(two, {}, 3, [change('02:30:00', 'work')])?.reason).toBe('repeated');
+    });
+  });
+
   it('names a limit above the default when the count is spent too', () => {
     const same = { error: 'same' };
     expect(refusal([attempt(same), attempt(same)], {}, 2)).toMatchObject({
@@ -292,7 +333,27 @@ describe('the advice', () => {
       change: 'Change the prompt or schema of plan',
       newCount: true,
       nextLimit: 4,
+      refused: 'repeated',
     });
+  });
+
+  it('names only changes that admit a session', () => {
+    const change = (count: number, errorKind: ErrorKind) => {
+      const error = (n: number) => (count === 2 ? 'same' : 'x'.repeat(n));
+      const refused = refusal(
+        Array.from({ length: count }, (_, n) => attempt({ errorKind, error: error(n + 1) })),
+      );
+      return refused && refusalAdvice('plan', refused).change;
+    };
+    // Any accepted code change admits a third session, but not a fourth.
+    expect(change(2, 'schema')).toBe('Change the prompt or schema of plan');
+    expect(change(3, 'schema')).toBe(
+      'Change the prompt or schema of plan (a changed refinement alone starts no new count)',
+    );
+    // The run cannot see a file that the agent missed.
+    expect(change(2, 'declined')).toBe(
+      'Change the prompt or tools of plan, so that its agent has what it said it was missing',
+    );
   });
 
   it('warns before a resume of a run in which an unfinished step has no session left', () => {
