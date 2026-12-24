@@ -244,7 +244,11 @@ To widen the range after a CLI update, run `npm run build && npm run test:contra
 `-- --tools` and `-- --usage`, and `npm run test:contract:doctor`) from a quiet-choir checkout.
 These use local fake APIs and dummy keys. Keep `TMPDIR` outside `/tmp/claude-<uid>`
 ([why](harness-isolation.md#verified-native-behavior)). Review the captures, then raise
-`testedHarnessVersions` `maximum` (or lower `minimum`) in `src/harnesses/tested-versions.ts`.
+`testedHarnessVersions` `maximum` (or lower `minimum`) in `src/harnesses/tested-versions.ts`. For
+Claude Code, also bring the tool names in `src/harnesses/builtins/claude-tools.ts` up to date.
+Request each new name alone with `claude --print --output-format stream-json --verbose --tools NAME`
+against an unreachable `ANTHROPIC_BASE_URL` with a fake key, and read `tools` in the init event. Do
+not copy the list of `--tools default`: it leaves out tools that exist, such as Glob and Grep.
 
 `CliHarness` also reads `--version` on each provider's first live use in a run invocation. Saved
 `harnesses` record binary/version, and inspect shows them. Discovery failures and version changes on

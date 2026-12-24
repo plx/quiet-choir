@@ -341,6 +341,13 @@
   constant, which changes only with its behaviour. A run started before this release that completed
   items in such a pattern needs `--accept-code-change` once. Your own `ctx.map` calls, and those of
   `std.flow`, are identified as before.
+- Warn about a Claude tool name that no known tool has (#780). Claude Code drops such a name without
+  an error, so `tools: ['Read', 'WebSerch']` ran without the search tool, and under `requireGrants`
+  it only looked like a missing exec grant. `workflow validate` and `workflow execute` now name the
+  workflow, the roles, the tool and the closest known one, for roster entries and
+  `defaults.claude.tools`. `mcp__` names are not reported, and nothing is refused that was accepted
+  before. A grant refusal, its recovery hint and its `next` entry name the tool when it alone makes
+  the access exec, also for a raw call; the record keeps it as `recoveryCause.unrecognizedTools`.
 - Add `webSearch: 'disabled' | 'cached' | 'live'` to the Codex options (#781; amends ADR 0011). It
   sets the hosted search tool that Codex offers the model. `live` is `exec` access, like
   `networkAccess`; the other modes are `read`. A call that sets nothing keeps its fingerprint and

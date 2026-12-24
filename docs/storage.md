@@ -605,10 +605,11 @@ the kinds `rule`, `command` and `memory`, which an inherit-mode Claude call can 
 revision-25 build cannot parse a record that holds a source of a new kind (its kind enum rejects
 it), so every read of that record is the `run.incompatible` upgrade refusal described below; it
 refuses to rewrite any other revision-26 record. Revision 27 is nested-only: a role's `codex` block
-in `capabilities` may carry `webSearch` (#781), present only when the role sets it. Revision-26
-records read, replay and resume unchanged, and their named grants keep their pins. A revision-26
-build cannot read a record whose role sets it (`run.incompatible`), and refuses to resume, fork or
-rewrite any revision-27 record.
+in `capabilities` may carry `webSearch` (#781), present only when the role sets it, and a `grant`
+cause in `recoveryCause` may carry `unrecognizedTools` (#780), the Claude tool names that alone made
+the access `exec`. Revision-26 records read, replay and resume unchanged, and their named grants
+keep their pins. A revision-26 build cannot read a record whose role sets `webSearch`
+(`run.incompatible`), and refuses to resume, fork or rewrite any revision-27 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

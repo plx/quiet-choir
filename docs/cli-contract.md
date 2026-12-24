@@ -1002,8 +1002,10 @@ policy, as resume entries do; `--grant` is saved with the run, so later resumes 
 A grant cause arises only under `requireGrants`, whose run-level flag the record also keeps, so the
 grant entry does not repeat `--require-grants`. A call with call-site capability overrides (under
 `strictProfiles: false`) ignores named-entry grants, so its grant cause carries `classOnly` and its
-entry grants the access class (`write` or `exec`) instead of the entry. A `workflow.interrupted` or
-`start.timeout` document whose saved run failed gets the same entries.
+entry grants the access class (`write` or `exec`) instead of the entry. When only Claude tool names
+that this build does not know make the access `exec`, the cause lists them in `unrecognizedTools`,
+and the hint and `why` say to check the spelling first. A `workflow.interrupted` or `start.timeout`
+document whose saved run failed gets the same entries.
 
 `run.locked` refusals from `resume`, `execute`, `start`, `tick`, `clean`, `rm`, `cancel` and
 `unlock` build the unlock entry once, in the runtime, and render both the prose and

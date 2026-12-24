@@ -119,7 +119,7 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '25': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 26 (#436) changed only the nested instruction source kinds, so it repeats 25.
   '26': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
-  // Revision 27 (#781) changed only the nested role shape in capabilities, so it repeats 26.
+  // Revision 27 (#781, #780) changed only the nested role and recovery cause shapes, so it repeats 26.
   '27': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
@@ -251,7 +251,7 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   },
   '27': {
     zod: '4.6.7',
-    run: 'd70d6b2e72256d4e4e8c247773cb25013d794966fa14eae024127f236c05217a',
+    run: 'a360e06b328c7bf2ab7797e1e33473ef5c5f33d6bab10a9583b9308ea02117f6',
     steps: '4835f00d26b405594a308bbb3b6c6486f60e27886b301a48dbedcefe73660a66',
   },
 };
@@ -1928,6 +1928,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     const causes = [
       { kind: 'grant', profile: 'edit', access: 'write' },
       { kind: 'grant', profile: 'text', access: 'write', classOnly: true },
+      { kind: 'grant', profile: 'Typo', access: 'exec', unrecognizedTools: ['WebSerch'] },
       { kind: 'divergence' },
       { kind: 'map-changed', mapperOnly: true },
       { kind: 'configuration' },
@@ -4007,7 +4008,7 @@ describe('run generation (#371)', () => {
   });
 });
 
-describe('records with Codex roles before webSearch (#781)', () => {
+describe('records before webSearch and unrecognizedTools (#781, #780)', () => {
   const runId = 'revision-twenty-three';
   async function install(): Promise<void> {
     const fixture = await readFile(
@@ -4057,13 +4058,19 @@ describe('records with Codex roles before webSearch (#781)', () => {
       },
     }) satisfies Parameters<typeof runWorkflow>[1];
 
-  it('read exactly as on main, with no webSearch', async () => {
+  it('read exactly as on main, without the new fields', async () => {
     await install();
     const record = await readRun({ stateDir, runId });
     expect(record.schemaRevision).toBe(23);
     expect(recordSchemaDrift(record)).toBeUndefined();
     expect(digest(record)).toBe(codexRolesReadDigest);
     expect(JSON.stringify(record.capabilities)).not.toContain('webSearch');
+    expect(record.recoveryCause).toEqual({
+      kind: 'grant',
+      profile: 'text',
+      access: 'exec',
+      classOnly: true,
+    });
   });
 
   it('keep the named grant and the completed Codex steps, and save the current revision', async () => {

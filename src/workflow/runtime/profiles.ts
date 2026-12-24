@@ -18,6 +18,7 @@ import { digest, jsonValue } from './json.js';
 import { harnessIsolationSchema, isolationParts, resolveIsolation } from './agent-isolation.js';
 import { environmentSummary, environmentSummarySchema } from './agent-environment.js';
 import { builtinCapabilityKeys } from '../../harnesses/builtins/capability-keys.js';
+import { unrecognizedClaudeTools } from '../../harnesses/builtins/claude-tools.js';
 import { codexBlock, legacyEffort, rejectRenamedEffort } from './effort-compat.js';
 import { profileForbiddenHarnessOptions, roleLimitKeys } from './registered-option-keys.js';
 import { compileRoster } from './roster.js';
@@ -441,10 +442,30 @@ export function profileGrantDigest(profile: ResolvedRole): string {
   });
 }
 
+/** The Claude tools whose unrecognized names alone make these controls exec. */
+function unrecognizedExecTools(
+  controls: Partial<Omit<ClaudeOptions, 'effort'>>,
+): readonly string[] {
+  const tools = controls.tools ?? [];
+  const unrecognized = unrecognizedClaudeTools(tools);
+  const known = tools.filter((tool) => !unrecognized.includes(tool));
+  return controlAccess('claude', { ...controls, tools: known }) === 'exec' ? [] : unrecognized;
+}
+
+/** {@link unrecognizedExecTools} of a role; none when another harness makes the role exec too. */
+function roleUnrecognizedTools(profile: ResolvedRole): readonly string[] {
+  const others =
+    profile.harness === undefined
+      ? [profile.codexAccess, ...Object.values(profile.harnessAccess ?? {})]
+      : [];
+  return others.includes('exec') ? [] : unrecognizedExecTools(profile.claude);
+}
+
 /**
  * Check a profile/harness capability against persisted operator grants. `classOnly` marks a call
  * with call-site capability overrides, whose caller has already dropped named-profile grants: only
- * an access-class grant can admit it, and the error says so. @internal
+ * an access-class grant can admit it, and the error says so. `unrecognized` lists the tools whose
+ * unknown names alone make a call exec; by default it is the role's own. @internal
  */
 export function requireGrant(
   profile: ResolvedRole,
@@ -452,6 +473,7 @@ export function requireGrant(
   pins: Readonly<Record<string, string>>,
   access = profile.access,
   classOnly = false,
+  unrecognized?: readonly string[],
 ): void {
   if (
     rank[access] < rank.write ||
@@ -461,7 +483,13 @@ export function requireGrant(
     (grants.includes(profile.name) && pins[profile.name] === profileGrantDigest(profile))
   )
     return;
-  throw new GrantRequiredError(profile.name, access, classOnly);
+  throw new GrantRequiredError(
+    profile.name,
+    access,
+    classOnly,
+    false,
+    unrecognized ?? roleUnrecognizedTools(profile),
+  );
 }
 
 /**
@@ -540,6 +568,7 @@ export function resolveProfileCall(
         pins,
         access,
         raw.length > 0,
+        [],
       );
     return { profile, options, authored: merged };
   }
@@ -566,6 +595,7 @@ export function resolveProfileCall(
         pins,
         access,
         raw.length > 0,
+        unrecognizedExecTools({ ...claude, tools }),
       );
   } else {
     if (requireGrants)
@@ -575,6 +605,7 @@ export function resolveProfileCall(
         pins,
         controlAccess('codex', resolved),
         raw.length > 0,
+        [],
       );
   }
   validateAgentOptions(harness, resolved);

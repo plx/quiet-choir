@@ -41,6 +41,10 @@ import {
   selectedAdapters,
 } from './harness-selection.js';
 import { checkWorktreeKeep, checkWorktreeRoot } from '../runtime/worktree-policy.js';
+import {
+  closestClaudeTool,
+  unrecognizedClaudeTools,
+} from '../../harnesses/builtins/claude-tools.js';
 import { FixtureHarness } from '../../harnesses/fixture.js';
 import { FixtureProcessRunner } from '../../harnesses/fixture-exec.js';
 import { RehearsalHarness, rehearsalState } from './rehearsal.js';
@@ -259,6 +263,29 @@ function promptWarnings(description: WorkflowDescription): string[] {
   const visit = (node: WorkflowDescription): void => {
     for (const set of node.prompts)
       for (const entry of set.entries) for (const warning of entry.warnings) warnings.add(warning);
+    node.children.forEach(visit);
+  };
+  visit(description);
+  return [...warnings];
+}
+
+/**
+ * One warning per workflow and Claude tool name that no known tool has (#780). Claude Code drops
+ * such a name without an error, so nothing later says that the role runs without the tool.
+ */
+function toolWarnings(description: WorkflowDescription): string[] {
+  const warnings = new Set<string>();
+  const visit = (node: WorkflowDescription): void => {
+    const roles = new Map<string, string[]>();
+    for (const [name, role] of Object.entries(node.capabilities.profiles))
+      for (const tool of unrecognizedClaudeTools(role.claude.tools))
+        roles.set(tool, [...(roles.get(tool) ?? []), name]);
+    for (const [tool, names] of roles) {
+      const closest = closestClaudeTool(tool);
+      warnings.add(
+        `Workflow ${node.name}: ${names.length === 1 ? 'role' : 'roles'} ${names.join(', ')} ${names.length === 1 ? 'lists' : 'list'} the tool ${tool}, which is not a Claude Code tool this build knows${closest === undefined ? '' : ` (did you mean ${closest}?)`}. Claude Code drops an unknown tool without an error, and an unknown name counts as exec access.`,
+      );
+    }
     node.children.forEach(visit);
   };
   visit(description);
@@ -1039,6 +1066,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           ...packagePrompts.sets.flatMap((set) => set.entries.flatMap((entry) => entry.warnings)),
         ]))
           this.#options.logger.log('warn', warning);
+        for (const warning of toolWarnings(description)) this.#options.logger.log('warn', warning);
         const large =
           loadedPackage === undefined || walked === undefined
             ? null

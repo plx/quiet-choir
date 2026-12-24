@@ -705,16 +705,17 @@ digest in `test/record-schema-revision.test.ts` was computed on the same unmodif
 file.
 
 `codex-roles-checkpoint.json` was generated the same way at origin/main `dacd93b`, before the Codex
-role option `webSearch` (#781) entered `capabilities` in revision 27. It is named for its content,
-because several changes were in flight when it was made. Its run ID is `revision-twenty-three`. It
-ran the definition that the tests of Codex roles in `test/record-schema-revision.test.ts` still run,
-with `grants: ['Mechanic']`, transcripts off and a harness that answers `ok`. It carries
-`schemaRevision: 23`, a `requireGrants` definition, the completed steps `prepare`, `fix` (a
-`workspace-write` Codex entry with network access, admitted by a named grant whose pin is saved) and
-`read` (a read-only Codex entry), and the grant failure of a raw Claude call `look` that exposes a
-misspelled tool. The journal was empty, so only `run.json` is checked in. Stack paths are scrubbed
-to `/fixture/...` and the file was formatted with Prettier; nothing else was edited. Its read-view
-digest was computed on the same unmodified main from this file.
+role option `webSearch` (#781) entered `capabilities` and `unrecognizedTools` (#780) entered
+`recoveryCause` in revision 27. It is named for its content, because several changes were in flight
+when it was made. Its run ID is `revision-twenty-three`. It ran the definition that the tests of
+Codex roles in `test/record-schema-revision.test.ts` still run, with `grants: ['Mechanic']`,
+transcripts off and a harness that answers `ok`. It carries `schemaRevision: 23`, a `requireGrants`
+definition, the completed steps `prepare`, `fix` (a `workspace-write` Codex entry with network
+access, admitted by a named grant whose pin is saved) and `read` (a read-only Codex entry), and the
+grant failure of a raw Claude call `look` that exposes a misspelled tool. The journal was empty, so
+only `run.json` is checked in. Stack paths are scrubbed to `/fixture/...` and the file was formatted
+with Prettier; nothing else was edited. Its read-view digest was computed on the same unmodified
+main from this file.
 
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision

@@ -703,6 +703,14 @@ configuration/agent/escape/env controls, explicit inherited mode, plugins, enabl
 and Codex `webSearch: 'live'` are classified as exec access, and Codex additional directories as
 write access. Codex `webSearch: 'cached'`, which is also Codex's default, stays `read`.
 
+Claude Code drops a tool name it does not know without an error, so a misspelled built-in such as
+`WebSerch` leaves the role without the tool, and with `exec` access. `workflow validate` and
+`workflow execute` therefore log a warning for each such name in a roster entry or
+`defaults.claude.tools`, naming the workflow, its roles and the closest known tool. Names that start
+with `mcp__` are never reported. The name still counts as `exec`, and a newer Claude Code may add a
+tool that this build does not know, so it is a warning and not an error. Under `requireGrants`, a
+refusal that only such a name causes says so: check the spelling before you grant.
+
 ### The manifest and requiredGrants
 
 ```sh

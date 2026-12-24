@@ -1167,7 +1167,13 @@ export async function runWorkflow<
           }
         }
         if (kept) throw error;
-        throw new GrantRequiredError(error.profile, error.access, error.classOnly, true);
+        throw new GrantRequiredError(
+          error.profile,
+          error.access,
+          error.classOnly,
+          true,
+          error.unrecognizedTools,
+        );
       }
     }
     const matchedPolicy = new Set<number>();
@@ -4542,6 +4548,9 @@ function classifyRecoveryCause(
       profile: grant.profile,
       access: grant.access,
       ...(grant.classOnly ? { classOnly: true as const } : {}),
+      ...(grant.unrecognizedTools.length > 0
+        ? { unrecognizedTools: [...grant.unrecognizedTools] }
+        : {}),
     };
   if (
     found.some(
