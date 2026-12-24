@@ -154,11 +154,54 @@ export function parseFrontMatter(file: string, source: string): TemplateSource {
   return fail('is not closed by a --- line', 1);
 }
 
+/** What {@link refuseNull} throws, with the name of the template that prints the null. */
+class PrintedNull extends Error {
+  public readonly template: string;
+
+  public constructor(template: string) {
+    super(`${template} prints a null value`);
+    this.name = 'PrintedNull';
+    this.template = template;
+  }
+}
+
+/**
+ * The finalizer, called with each value a template prints. It refuses null and returns undefined
+ * for anything else, which makes the engine print its own text. Returning the value instead would
+ * print `1` for `1.0` and move step identity.
+ */
+function refuseNull(state: Minijinja.State, value?: unknown): undefined {
+  if (value === null) throw new PrintedNull(state.name);
+}
+
+/**
+ * The one added filter: `value | or_none` allows a null and gives `None` for it, or the fallback in
+ * `value | or_none("unknown")`. Any other value passes through, and an undefined one still fails
+ * when it is printed. A plain object is refused as the fallback, because keyword arguments arrive
+ * as one and would be printed.
+ */
+function orNone(value: unknown, ...fallbacks: readonly unknown[]): unknown {
+  const [fallback] = fallbacks;
+  const named =
+    typeof fallback === 'object' &&
+    fallback !== null &&
+    Object.getPrototypeOf(fallback) === Object.prototype;
+  if (fallbacks.length > 1 || named) {
+    const { TemplateError } = minijinja();
+    throw new TemplateError(
+      'or_none takes one fallback, by position and not a mapping, as in or_none("unknown")',
+      { kind: 'TooManyArguments' },
+    );
+  }
+  if (value !== null) return value;
+  return fallbacks.length === 0 ? 'None' : fallback;
+}
+
 /** The fixed environment of ADR 0064 section 1. */
 function configuredEnvironment(
   load: (name: string) => string | null,
 ): InstanceType<typeof Minijinja.Environment> {
-  const { Environment } = minijinja();
+  const { Environment, passState } = minijinja();
   const env = new Environment();
   env.undefinedBehavior = 'strict';
   // The binding has no autoEscape property; the callback decides for every template name.
@@ -167,7 +210,9 @@ function configuredEnvironment(
   env.lstripBlocks = true;
   env.keepTrailingNewline = false;
   env.fuel = FUEL;
-  // The only nondeterministic built-ins. The date-time module is never loaded, and no filter,
+  env.setFinalizer(passState(refuseNull));
+  env.addFilter('or_none', orNone);
+  // The only nondeterministic built-ins. The date-time module is never loaded, and no other filter,
   // global, function or Python compatibility is ever added.
   env.removeFilter('random');
   env.removeGlobal('randrange');
@@ -307,7 +352,9 @@ function field(value: unknown, key: string): unknown {
 
 /**
  * Unwrap an engine or loader failure: a {@link TemplateFileError} thrown by the loader arrives as
- * the engine error's `cause`, and keeps its own kind and message. @internal
+ * the engine error's `cause`, and keeps its own kind and message. A {@link PrintedNull} arrives the
+ * same way. For one inside an include, the engine's file and line are the includer's, so the
+ * message names the template that prints it. @internal
  */
 export function engineFailure(error: unknown): EngineFailure {
   const cause = field(error, 'cause');
@@ -319,10 +366,21 @@ export function engineFailure(error: unknown): EngineFailure {
   const message = error instanceof Error ? error.message : String(error);
   const name = field(error, 'templateName');
   const line = field(error, 'line');
+  const place = {
+    file: typeof name === 'string' ? name : null,
+    line: typeof line === 'number' ? line : null,
+  };
+  if (cause instanceof PrintedNull) {
+    const inside = cause.template === name ? '' : `renders ${cause.template}, which `;
+    return {
+      kind: 'PrintedNull',
+      message: `${inside}prints a null value; write {{ x | or_none }} to print None, {{ x | or_none("unknown") }} to print a fallback, or {% if x %} to leave it out`,
+      ...place,
+    };
+  }
   return {
     kind: typeof kind === 'string' ? kind : 'Error',
     message: message.split('\n')[0] ?? message,
-    file: typeof name === 'string' ? name : null,
-    line: typeof line === 'number' ? line : null,
+    ...place,
   };
 }

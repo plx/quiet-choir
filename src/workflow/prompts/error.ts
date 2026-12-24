@@ -10,7 +10,8 @@ export interface PromptErrorDetails {
    * What failed: a MiniJinja error kind passed through (`SyntaxError`, `UndefinedError`,
    * `TemplateNotFound`, `OutOfFuel`, `UnknownFilter`, `UnknownFunction`, ...), or one of
    * `InvalidDefinition` (a `definePrompts` argument), `InvalidParams` (the parameters failed their
-   * schema), `InvalidFrontMatter` or `TemplateRefused` (a template path outside the root).
+   * schema), `InvalidFrontMatter`, `TemplateRefused` (a template path outside the root) or
+   * `PrintedNull` (a template printed a null value without the `or_none` filter).
    */
   readonly kind: string;
   /** The 1-based line of the error in `file`, when the engine reports one. */

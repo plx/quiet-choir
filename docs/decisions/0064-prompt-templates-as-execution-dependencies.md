@@ -14,6 +14,11 @@
   matches, so its option silently takes another branch. When several entries share the file, the
   string must be a value for at least one of them. Fragments, filtered operands and names the
   closure binds are skipped.
+- Amended by #777 (§1, 24 December 2026): printing a null fails the render, like a missing value,
+  and the new filter `or_none` allows it. Before, a null printed the word `None` and nothing said
+  so. The check is a finalizer that throws on null and otherwise leaves the engine's own text, so no
+  other render changed. A null inside a printed list, or one that `join` or `~` turns into text,
+  still shows as `None`.
 
 ## Context
 
@@ -46,7 +51,8 @@ entry initializes synchronously, so rendering is a plain function call. Fixed en
 | `trimBlocks`, `lstripBlocks`    | `true`   | block tags leave no blank lines in prose                                         |
 | `keepTrailingNewline`           | `false`  | one spelling for the end of a prompt                                             |
 | `fuel`                          | bounded  | a runaway loop fails instead of hanging the loader                               |
-| custom globals and filters      | none     | a render is a pure function of its parameters                                    |
+| printing a null                 | error    | `None` in a prompt is nearly always a mistake; `or_none` allows it (#777)        |
+| custom globals and filters      | only one | `or_none` is pure, so a render stays a pure function of its parameters           |
 | `random`, `randrange`, `lipsum` | removed  | the only nondeterministic built-ins; nothing can read a clock or a random source |
 
 MiniJinja's built-in filters (`tojson`, `indent`, `trim`, `join`, `default`, ...) are available,
