@@ -31,7 +31,7 @@ describe('scripts/report-experiment.mjs', () => {
   it('states the largest cost first, and stops without a terminal', async ({ runs }) => {
     const result = await start([], runs.signal);
     expect(result.code).toBe(1);
-    expect(result.stdout).toContain('At most about $1.25');
+    expect(result.stdout).toContain('At most about $2.50');
     expect(result.stdout).toContain('Codex: 5 calls, each stopped after 3 minutes.');
     expect(result.stderr).toBe(
       'This experiment costs money, so it needs a person at a terminal.\n',

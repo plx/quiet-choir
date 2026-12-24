@@ -16,7 +16,8 @@ import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 
 export const callsPerProgram = 5;
-export const claudeDollarsPerCall = 0.25;
+/** As for a plain text call: a smaller limit could end a call before it shows whether the tool works. */
+export const claudeDollarsPerCall = 0.5;
 export const minutesPerCall = 3;
 /** The write-up's bar: 9 of 10 calls, so one miss of each ten. */
 const neededShare = 0.9;
