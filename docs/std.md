@@ -707,7 +707,9 @@ Every pattern in `std.patterns` is a function `pattern(ctx, options)` and keeps 
   bound `addDirs`) is not part of an item either, so a completed item is reused after a role
   changes, where a direct call to the changed agent would refuse to replay: change `version` when
   you change the agent that fills a slot. A single call's prompt, schema, placement and agent
-  configuration are part of its own step identity.
+  configuration are part of its own step identity. The pattern's own code is identified by a version
+  that changes with its behaviour, not by its source text, so a quiet-choir release that only
+  reformats a pattern keeps its completed items.
 - **`calls`.** `calls` (type `std.patterns.CallDefaults`, the bound call options without `prompt`
   and `onError`: `cwd`, `addDirs`, `worktree`, `retry`, `timeoutMs` and `idleTimeoutMs`) is spread
   into every agent call the pattern makes, before the pattern's own prompt, schema and error mode.
@@ -1795,8 +1797,8 @@ Schema: `TolerantPanelResult(answer?)`, with the panel's `schema`.
 
 Steps: `ctx.map(id, items, { concurrency, onError: 'return', version })`, so item `i` records
 `<id>/<i>/answer`. A failed vote is journaled, so a resume does not retry it into a different
-quorum. The map fingerprints the items and the mapper source but not the `prompt` function, the
-`schema` or the panelist's configuration: change `version` when you change any of them.
+quorum. The map fingerprints the items but not the `prompt` function, the `schema` or the panelist's
+configuration: change `version` when you change any of them.
 
 It checks its team before the map, as the other patterns do, so an unfilled `panelist` throws
 instead of being journaled as a failed answer for every item.

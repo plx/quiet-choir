@@ -60,8 +60,9 @@ Names are captured at invocation, before policy resolution or asynchronous work.
 prefixes compose explicit leaves; never allocate IDs from completion-order counters. Keep naming
 separate from cancellation ownership. Bound views preserve nested prefixes only inside their own
 binding, and never snapshot the current signal. Named-map keys are all validated before work starts;
-settled identity hashes original mapper source and resolved keys. Unscoped IDs retain their
-spelling; storage format 7 preserves replay contract 6. Agent identity now pins configuration
+settled identity hashes original mapper source and resolved keys. A mapper quiet-choir itself owns
+is identified by the internal `mapperVersion` constant in place of its source. Unscoped IDs retain
+their spelling; storage format 7 preserves replay contract 6. Agent identity now pins configuration
 isolation, so pre-isolation completed agent calls cannot be reused merely by accepting source
 changes. Flat format 6 migrates automatically; original format 1 verifies legacy identities during
 migration. Formats 2–5 stay read-only. See

@@ -289,6 +289,12 @@
   `config: { 'skills.config': [{ path, enabled: false }] }`. Under `'none'`, `config` no longer
   accepts `skills.include_instructions` or a whole `skills` table. The step identity is unchanged:
   completed `'none'` steps keep replaying, and only new live calls differ.
+- Keep runs of the `std.patterns` helpers resumable across quiet-choir releases that only reformat a
+  pattern (#663; amends ADRs 0008 and 0068). A pattern's settled map hashed its mapper's compiled
+  text, so any change to that text refused a run with completed items. Each mapper now has a version
+  constant, which changes only with its behaviour. A run started before this release that completed
+  items in such a pattern needs `--accept-code-change` once. Your own `ctx.map` calls, and those of
+  `std.flow`, are identified as before.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

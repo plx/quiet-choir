@@ -406,7 +406,7 @@ export async function mapReduce<T, P>(
   if (options.reduce?.trim() === '')
     throw new TypeError('mapReduce reduce must be nonblank when given.');
   const size = positiveInt('chunk', options.chunk ?? 20);
-  const map = settledMap<PromptRecord>(options);
+  const map = settledMap<PromptRecord>(options, 'std.map-reduce/1');
   const { task, schema, calls } = options;
   const items = options.items.slice();
   const keyOf =

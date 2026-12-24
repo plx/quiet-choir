@@ -219,6 +219,9 @@ interface PanelRun<O> {
   readonly calls: CallDefaults | undefined;
 }
 
+/** The version of the mapper {@link runPanel} gives the map its callers prepare. */
+const LENS_MAPPER = 'std.lens-panel/1';
+
 /**
  * Run a lens panel as the settled map `lens` in the current scope: one call `lens/<key>/<leaf>`
  * per lens, keyed by the lens key (made unique), each item carrying its rendered prompt.
@@ -279,7 +282,7 @@ export async function lensPanel<O>(
 ): Promise<LensPanelResult<O>> {
   const { reader } = LensTeam.from(options.team);
   const lenses = nonEmpty('lenses', options.lenses).slice();
-  const map = settledMap<PromptRecord>(options);
+  const map = settledMap<PromptRecord>(options, LENS_MAPPER);
   const task = options.task ?? 'Examine the subject below.';
   const custom = options.prompts?.read;
   const { subject } = options;
@@ -421,7 +424,7 @@ export async function vote(ctx: WorkflowContext, options: VoteOptions): Promise<
   const seats = positiveInt('seats', options.seats ?? 3);
   const rule = options.rule ?? 'majority';
   threshold(rule, seats);
-  const map = settledMap<PromptRecord>(options);
+  const map = settledMap<PromptRecord>(options, 'std.vote/1');
   const { question, calls } = options;
   const custom = options.prompts?.ballot;
   const records: PromptRecord[] = Array.from({ length: seats }, (_unused, seat) => ({
@@ -705,6 +708,9 @@ interface VerifyTally<T> {
   readonly failedVotes: number;
 }
 
+/** The version of the outer mapper {@link runVerify} gives the map its callers prepare. */
+const VERIFY_MAPPER = 'std.verify/1';
+
 /**
  * Verify entries as the settled map `item` in the current scope: item `k` runs its own settled map
  * `item/<k>/seat`, whose seat `n` records `item/<k>/seat/<n>/verdict`.
@@ -731,6 +737,7 @@ async function runVerify<T>(
         key: (seat) => seat.key,
         onError: 'return',
         version,
+        mapperVersion: 'std.verify.seat/1',
       },
       (seat) => skeptic.value('verdict', { ...calls, prompt: seat.prompt, schema: Refutation }),
     ),
@@ -797,7 +804,7 @@ export async function verify<T>(
   const rule = options.rule ?? 'majority';
   const items = options.items.slice();
   const entries = verifyEntries(items, seatCounts(items, options.seats, rule), options);
-  const map = settledMap<PanelRecord>(options);
+  const map = settledMap<PanelRecord>(options, VERIFY_MAPPER);
   const verdicts = await ctx.scope(options.id, () =>
     runVerify(ctx, skeptic, entries, rule, map, options.calls),
   );
@@ -1027,8 +1034,8 @@ export async function hunt(ctx: WorkflowContext, options: HuntOptions): Promise<
   const rule = options.rule ?? 'majority';
   const { seats } = options;
   if (typeof seats === 'number') seatCount(seats, rule);
-  const lensMap = settledMap<PromptRecord>(options);
-  const itemMap = settledMap<PanelRecord>(options);
+  const lensMap = settledMap<PromptRecord>(options, LENS_MAPPER);
+  const itemMap = settledMap<PanelRecord>(options, VERIFY_MAPPER);
   const { task } = options;
   const find =
     options.prompts?.find ??

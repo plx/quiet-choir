@@ -146,11 +146,11 @@ export interface TolerantPanelOptions<T, O = string> {
   /** A schema for each answer; omitted, answers are text. */
   readonly schema?: z.ZodType<O>;
   /**
-   * A revision for dependencies the items and the mapper source do not show, such as the `prompt`
-   * function or the `schema`, as `MapOptions.version` for `ctx.map`. Change it when such a
-   * dependency changes in a way that should not reuse the settled votes. The team's agent
-   * configuration is not part of a map item either, so a completed vote is reused after a role
-   * changes: change `version` when you change the agent that fills a slot.
+   * A revision for dependencies the items do not show, such as the `prompt` function or the
+   * `schema`, as `MapOptions.version` for `ctx.map`. Change it when such a dependency changes in a
+   * way that should not reuse the settled votes. The team's agent configuration is not part of a
+   * map item either, so a completed vote is reused after a role changes: change `version` when you
+   * change the agent that fills a slot.
    */
   readonly version?: string | undefined;
 }
@@ -188,8 +188,8 @@ export function TolerantPanelResult<O = string>(
  * calls run under `ctx.map(id, items, { concurrency, onError: 'return' })`, so each whole item
  * outcome, failure included, is journaled: a failed vote stays failed on resume instead of being
  * retried into a different quorum. Cancellation, configuration and checkpoint failures still
- * reject rather than becoming votes. The settled map fingerprints the items and the mapper source
- * but not the `prompt` function or the `schema`; set `version` to refuse replay after changing them.
+ * reject rather than becoming votes. The settled map fingerprints the items but not the `prompt`
+ * function or the `schema`; set `version` to refuse replay after changing them.
  *
  * @param ctx - The workflow context.
  * @param options - The map ID, the team, the items, the prompt, the map's concurrency and an
@@ -235,7 +235,7 @@ export async function tolerantPanel<T, O>(
 ): Promise<TolerantPanelResult<O | string>> {
   const { id, team, items, prompt, concurrency, schema, version } = options;
   // Check the slot before the map: inside the mapper, a missing agent would be saved as a failed
-  // answer. The mapper below is unchanged, so its fingerprinted source is too.
+  // answer.
   PanelTeam.from(team);
   const answer = (item: T, index: number): Promise<O | string> =>
     schema === undefined
@@ -244,7 +244,8 @@ export async function tolerantPanel<T, O>(
   const results: Settled<O | string, MapStepError>[] = await ctx.map(
     id,
     items,
-    { concurrency, onError: 'return', version },
+    // Bump `mapperVersion` when `answer` changes which step it records or what it returns.
+    { concurrency, onError: 'return', version, mapperVersion: 'std.tolerant-panel/1' },
     answer,
   );
   const answers = results.flatMap((result) => (result.ok ? [result.value] : []));

@@ -258,7 +258,7 @@ export async function critiqueRevise(
   const { brief, calls } = options;
   if (brief.trim() === '') throw new TypeError('critiqueRevise needs a nonblank brief.');
   const rounds = positiveInt('rounds', options.rounds ?? 2);
-  const fanOut = settledMap<PromptRecord>(options);
+  const fanOut = settledMap<PromptRecord>(options, 'std.critique-revise/1');
   const lenses =
     options.lenses === undefined
       ? null

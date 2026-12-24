@@ -6,12 +6,12 @@ lint would catch in a workflow must be caught here by review.
 
 ## Important here
 
-- An unannounced change to the emitted JavaScript of a pattern's settled-map mapper. A settled map
-  fingerprints its mapper's source text, so the change alters the identity of every run that uses
-  the pattern: a resume then refuses its committed items without explicit code acceptance. A "types
-  only" refactor must leave the built JavaScript byte-identical, and a PR that claims so should say
-  it compared the build output. A deliberate change is an identity change, with the decision and
-  `CHANGELOG.md` entry that requires.
+- A pattern's settled-map mapper that changes which steps it records or what it returns, while its
+  `std.<name>/<n>` constant stays the same. The map identifies its mapper by that constant and not
+  by its source (ADR 0008, #663), so a resumed run would mix items the old and the new mapper
+  computed. A mapper that runs a settled map of its own is bumped together with the inner one. A
+  bump is an identity change, with the decision and `CHANGELOG.md` entry that requires; a pure
+  refactor keeps the constant. `std.flow` passes the caller's mapper and sets none.
 - The durability lint's hazards in pattern code, which no tool checks here: a discarded effect
   promise (QC001); `Date.now()`, `Math.random()`, `performance.now()`, `crypto.randomUUID()`,
   `process.env` or a synchronous `fs` call outside a step (QC002); a durable call inside a step's

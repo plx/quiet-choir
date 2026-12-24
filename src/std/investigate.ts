@@ -322,7 +322,7 @@ export async function falsify(
   }
   const question = checkQuestion('falsify', options.question);
   const team = FalsifyTeam.from(options.team);
-  const map = settledMap<PromptRecord>(options);
+  const map = settledMap<PromptRecord>(options, 'std.falsify/1');
   const { id, calls } = options;
   const evidence = present(options.context);
   const custom = options.prompts;
@@ -692,7 +692,8 @@ export async function research(
   const angles = nonEmpty('angles', options.angles ?? researchAngles).slice();
   const reads = positiveInt('reads', options.reads ?? 6);
   const team = ResearchTeam.from(options.team);
-  const map = settledMap<PromptRecord>(options);
+  const scoutMap = settledMap<PromptRecord>(options, 'std.research.scout/1');
+  const readMap = settledMap<PromptRecord>(options, 'std.research.read/1');
   const { id, calls } = options;
   const background = present(options.context);
   const custom = options.prompts;
@@ -708,7 +709,7 @@ export async function research(
   }));
 
   return ctx.scope(id, async () => {
-    const scouted = await ctx.map('scout', scoutRecords, map, (record) =>
+    const scouted = await ctx.map('scout', scoutRecords, scoutMap, (record) =>
       team.scout.value('leads', { ...calls, prompt: record.prompt, schema: Leads }),
     );
     const lists: Lead[][] = [];
@@ -761,7 +762,7 @@ export async function research(
       ),
       ...placement(calls),
     }));
-    const read = await ctx.map('read', readRecords, map, (record) =>
+    const read = await ctx.map('read', readRecords, readMap, (record) =>
       team.reader.value('claims', { ...calls, prompt: record.prompt, schema: Claims }),
     );
     const sources: Lead[] = [];

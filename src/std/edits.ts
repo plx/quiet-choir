@@ -413,7 +413,7 @@ export async function isolatedEdits<T>(
       });
     }
   }
-  const map = settledMap<EditRecord>(options);
+  const map = settledMap<EditRecord>(options, 'std.isolated-edits/1');
   return ctx.scope(id, async () => {
     // The mapper's text is part of the map's identity, so its check for a captured change stays,
     // although the types now promise one. The cast that keeps the check typed is erased.

@@ -7,7 +7,8 @@ Checkpoint format 5 supersedes format 4 for execution. Amended by #146: map jour
 per-component digests, a refusal names the changed component, and explicit code acceptance accepts a
 mapper-only change. Amended by #339: `'settle'` is spelled `'return'`, `'drain'`/`'abort'` become
 the default and `cancelSiblings: true`, and a `'return'` map can cancel its own siblings. Amended by
-#599: a settled failure keeps the kind of the attempt behind a wrapped error.
+#599: a settled failure keeps the kind of the attempt behind a wrapped error. Amended by #663: a map
+quiet-choir itself owns identifies its mapper by a version constant.
 
 ## Context
 
@@ -162,3 +163,18 @@ wrapper's kind, because `cancelled` in a `cancelSiblings` map means that the map
 item, and a resume would then not see that the item failed.
 
 The saved shape does not change, and an outcome that is already saved replays with the kind it has.
+
+## Amendment: identify library-owned mappers by a version (#663)
+
+For a mapper that ships with quiet-choir, the source text is build output. A release that only
+reformatted a `quiet-choir/std` pattern refused to resume the runs that used it, although nothing
+about the pattern had changed.
+
+`ctx.map` now takes an internal `mapperVersion`. With it, the aggregate and the `mapper` component
+hash `{ version: mapperVersion }` in place of the source text. It is a separate field because
+`version` belongs to the caller of the pattern, and it is `@internal`, like `identity: 'version'` on
+steps ([ADR 0005](0005-step-identity-and-policy.md)) and `pollIdentityKey` on polls
+([ADR 0059](0059-keep-poll-callback-identity-as-loaded-source.md)). A bumped constant reads as a
+mapper-only change: it refuses a map with completed items unless code changes are accepted. A map
+without the field hashes exactly what it did before, so every journal of a caller's own mapper keeps
+matching.

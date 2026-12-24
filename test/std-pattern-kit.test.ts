@@ -100,7 +100,7 @@ describe('PromptRecord', () => {
       readonly prompt: string;
       readonly placement?: JsonValue;
     }>();
-    expectTypeOf(kit.settledMap<kit.PromptRecord>({}).key)
+    expectTypeOf(kit.settledMap<kit.PromptRecord>({}, 'test/1').key)
       .parameter(0)
       .toEqualTypeOf<kit.PromptRecord>();
   });
@@ -122,10 +122,15 @@ describe('PromptRecord', () => {
 
 describe('settledMap', () => {
   it('builds settled options keyed by record key, with the default concurrency', () => {
-    const options = kit.settledMap<{ key: string }>({ version: 'v1' });
-    expect(options).toMatchObject({ concurrency: 4, onError: 'return', version: 'v1' });
+    const options = kit.settledMap<{ key: string }>({ version: 'v1' }, 'test/1');
+    expect(options).toMatchObject({
+      concurrency: 4,
+      onError: 'return',
+      version: 'v1',
+      mapperVersion: 'test/1',
+    });
     expect(options.key?.({ key: 'k' }, 0)).toBe('k');
-    expect(() => kit.settledMap({ concurrency: 0 })).toThrow(
+    expect(() => kit.settledMap({ concurrency: 0 }, 'test/1')).toThrow(
       'concurrency must be a positive integer; got 0.',
     );
   });
@@ -144,7 +149,7 @@ describe('settledMap', () => {
         const results = await ctx.map(
           'lens',
           records,
-          kit.settledMap({ concurrency: 2 }),
+          kit.settledMap({ concurrency: 2 }, 'test/1'),
           (record) => agent.value('read', { prompt: record.prompt }),
         );
         expectTypeOf(results).toEqualTypeOf<Settled<string, MapStepError>[]>();
