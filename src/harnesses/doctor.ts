@@ -585,7 +585,7 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
         if (total > named.length) named.push(`${String(total - named.length)} more`);
         return {
           ok: true,
-          message: `Restricted mode skips user/project settings; omitted model/effort use remaining native defaults. Doctor does not read Claude authentication/settings secrets. ${total ? `Inherit-mode calls also load the instruction file${total === 1 ? '' : 's'} ${named.join(', ')}; restricted calls skip ${total === 1 ? 'it' : 'them'}. ` : ''}Inherit-mode calls also load skills and commands from their addDirs directories, which each run records.${detection.warnings.length ? ` ${detection.warnings.join(' ')}` : ''}`,
+          message: `Restricted mode skips user/project settings; omitted model/effort use remaining native defaults. Doctor does not read Claude authentication/settings secrets. ${total ? `Inherit-mode calls also load the instruction file${total === 1 ? '' : 's'} ${named.join(', ')}; restricted calls skip ${total === 1 ? 'it' : 'them'}. ` : ''}Inherit-mode calls also load skills, commands and agent definitions from their addDirs directories, which each run records.${detection.warnings.length ? ` ${detection.warnings.join(' ')}` : ''}`,
         };
       }
       const home = codexHome(options);

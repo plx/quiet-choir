@@ -729,7 +729,9 @@ it('names inherit-only Claude instruction files in the inherited-defaults check 
   const absent = check(await probeHarnessContracts(options));
   expect(absent).toContain('Restricted mode skips user/project settings');
   expect(absent).not.toContain('CLAUDE.md');
-  expect(absent).toContain('load skills and commands from their addDirs directories');
+  expect(absent).toContain(
+    'load skills, commands and agent definitions from their addDirs directories',
+  );
 
   const canary = 'DOCTOR_CLAUDE_MD_CANARY_5521';
   await writeFile(join(config, 'CLAUDE.md'), canary);

@@ -717,6 +717,16 @@ only `run.json` is checked in. Stack paths are scrubbed to `/fixture/...` and th
 with Prettier; nothing else was edited. Its read-view digest was computed on the same unmodified
 main from this file.
 
+`agent-definitions-checkpoint.json` was generated the same way at `d75d88c`, before the instruction
+source kind `agent-definition` (#883) extended the nested `harnesses` and `projectInstructions`
+shapes in revision 28. Its run ID is `revision-twenty-seven`, it carries `schemaRevision: 27`, and
+it ran the workflow of `instruction-sources-checkpoint.json`. The `projectInstructions` of its
+harness return the user source `/home/fixture/.claude/CLAUDE.md` (kind `claude-md`) and the project
+sources `/added/.claude/skills/one/SKILL.md` (`skill`) and `/added/.claude/commands/run.md`
+(`command`), each with the digest `e` repeated 64 times. The journal was empty, so only `run.json`
+is checked in. Stack paths are scrubbed to `/fixture/...` and the file was formatted with Prettier;
+its read-view digest was computed on the same unmodified source from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

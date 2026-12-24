@@ -609,7 +609,11 @@ in `capabilities` may carry `webSearch` (#781), present only when the role sets 
 cause in `recoveryCause` may carry `unrecognizedTools` (#780), the Claude tool names that alone made
 the access `exec`. Revision-26 records read, replay and resume unchanged, and their named grants
 keep their pins. A revision-26 build cannot read a record whose role sets `webSearch`
-(`run.incompatible`), and refuses to resume, fork or rewrite any revision-27 record.
+(`run.incompatible`), and refuses to resume, fork or rewrite any revision-27 record. Revision 28
+(#883) is nested-only: instruction sources in `harnesses` and `projectInstructions` gain the kind
+`agent-definition`, for the agent definitions that an inherit-mode Claude call can load. Revision-27
+records read and resume unchanged. A revision-27 build cannot read a record that holds such a source
+(`run.incompatible`), and refuses to rewrite any other revision-28 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

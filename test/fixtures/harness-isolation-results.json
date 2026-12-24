@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-24T03:17:02.805Z",
+  "capturedAt": "2026-12-24T03:32:50.497Z",
   "transport": "local fake APIs and dummy keys; no inference",
   "cases": [
     {
@@ -95,14 +95,53 @@
       "reachedOnly": []
     },
     {
+      "name": "claude-inherit-extensions",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "config/CLAUDE.md",
+        "config/agents/user.md",
+        "config/commands/same-command.md",
+        "config/commands/user-command.md",
+        "config/skills/same/SKILL.md",
+        "config/skills/user/SKILL.md",
+        "outside/.claude/agents/added.md",
+        "outside/.claude/commands/added-command.md",
+        "outside/.claude/skills/added-canary/SKILL.md",
+        "outside/.claude/skills/added/SKILL.md",
+        "project/.claude/agents/root.md",
+        "project/.claude/commands/root-command.md",
+        "project/.claude/skills/root/SKILL.md",
+        "project/CLAUDE.md",
+        "project/mid/.claude/agents/mid.md",
+        "project/mid/.claude/commands/mid-command.md",
+        "project/mid/.claude/skills/mid/SKILL.md",
+        "project/mid/pkg/.claude/agents/cwd.md",
+        "project/mid/pkg/.claude/agents/group/deep.md",
+        "project/mid/pkg/.claude/agents/same.md",
+        "project/mid/pkg/.claude/commands/cwd-command.md",
+        "project/mid/pkg/.claude/commands/group/deep.md",
+        "project/mid/pkg/.claude/skills/cwd/SKILL.md"
+      ],
+      "recordedOnly": [
+        "config/agents/same.md",
+        "project/mid/pkg/.claude/commands/same-command.md",
+        "project/mid/pkg/.claude/skills/same/SKILL.md"
+      ],
+      "reachedOnly": []
+    },
+    {
       "name": "claude-inherit-linked-worktree",
       "version": "2.1.357 (Claude Code)",
       "reached": [
         ".claude/CLAUDE.md",
         "config/CLAUDE.md",
         "config/projects/<root>-project/memory/MEMORY.md",
+        "project-tree/.claude/agents/tree.md",
         "project-tree/.claude/rules/tree.md",
-        "project-tree/CLAUDE.md"
+        "project-tree/CLAUDE.md",
+        "project/.claude/commands/main-command.md",
+        "project/.claude/skills/main/SKILL.md"
       ],
       "recordedOnly": [],
       "reachedOnly": []
@@ -114,6 +153,9 @@
         ".claude/CLAUDE.md",
         "config/CLAUDE.md",
         "config/projects/<root>-project/memory/MEMORY.md",
+        "project/.claude/commands/main-command.md",
+        "project/.claude/skills/main/SKILL.md",
+        "project/.claude/worktrees/one/.claude/agents/tree.md",
         "project/.claude/worktrees/one/.claude/rules/tree.md",
         "project/.claude/worktrees/one/CLAUDE.md",
         "project/CLAUDE.local.md"
@@ -140,34 +182,23 @@
       "reached": [
         ".claude/CLAUDE.md",
         "config/CLAUDE.md",
-        "config/agents/user.md",
-        "config/commands/user.md",
-        "config/skills/user-canary/SKILL.md",
         "outside/.claude/CLAUDE.md",
-        "outside/.claude/agents/added.md",
-        "outside/.claude/commands/added-command.md",
         "outside/.claude/rules/canary.md",
-        "outside/.claude/skills/added-canary/SKILL.md",
         "outside/CLAUDE.local.md",
         "outside/CLAUDE.md",
-        "project/.claude/agents/own.md",
         "project/.claude/output-styles/style.md",
-        "project/.claude/skills/own-canary/SKILL.md",
         "project/CLAUDE.md"
       ],
-      "recordedOnly": [],
+      "recordedOnly": [
+        "outside/.claude/commands/added-command.md",
+        "outside/.claude/skills/added-canary/SKILL.md"
+      ],
       "reachedOnly": [
-        "config/agents/user.md",
-        "config/commands/user.md",
-        "config/skills/user-canary/SKILL.md",
         "outside/.claude/CLAUDE.md",
-        "outside/.claude/agents/added.md",
         "outside/.claude/rules/canary.md",
         "outside/CLAUDE.local.md",
         "outside/CLAUDE.md",
-        "project/.claude/agents/own.md",
-        "project/.claude/output-styles/style.md",
-        "project/.claude/skills/own-canary/SKILL.md"
+        "project/.claude/output-styles/style.md"
       ]
     },
     {

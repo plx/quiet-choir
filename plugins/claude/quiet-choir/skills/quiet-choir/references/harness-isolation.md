@@ -36,12 +36,12 @@ worktree snapshotting runs outside the agent and does not require the agent to c
 
 `inherit` is an explicit trust decision. `cwd` selects project `.claude`/`.codex` inputs, and an
 inherit call also loads skills, commands and agent definitions from the `.claude` directory of each
-`addDirs` directory; the run records the skills and commands, as described below. Headless Claude
-skips the workspace trust dialog and can execute project hooks in never-trusted directories. Do not
-point inherited calls at untrusted checkouts. `tools: []` alone does not suppress inherited MCP or
-hooks. Custom providers normally stored in `config.toml` need explicit `config` or an inherited
-role. `harnessProfile` selects a native profile from the same skipped `config.toml`, so restricted
-mode rejects it; select `inherit` or configure the equivalent settings through `config`.
+`addDirs` directory; the run records them, as described below. Headless Claude skips the workspace
+trust dialog and can execute project hooks in never-trusted directories. Do not point inherited
+calls at untrusted checkouts. `tools: []` alone does not suppress inherited MCP or hooks. Custom
+providers normally stored in `config.toml` need explicit `config` or an inherited role.
+`harnessProfile` selects a native profile from the same skipped `config.toml`, so restricted mode
+rejects it; select `inherit` or configure the equivalent settings through `config`.
 
 Codex instruction boundary. Unlike restricted Claude, restricted Codex still loads instruction
 files. `--ignore-user-config` skips `config.toml` and `--ignore-rules` skips execpolicy rules, but
@@ -107,18 +107,28 @@ the rest. They stay outside step identity and replay. The rules were measured on
 - **Auto-memory** (kind `memory`, scope `user`): `projects/<project>/memory/MEMORY.md` in the
   configuration directory. `<project>` comes from the path of the main checkout, or of `cwd` outside
   Git. The files it names do not load.
-- **Added directories** (`scope: 'project'`): `.claude/skills/<name>/SKILL.md` (kind `skill`) and
-  every `.md` file below `.claude/commands/` (kind `command`) in each `addDirs` directory.
+- **Skills, commands and agent definitions**: `skills/<name>/SKILL.md` (kind `skill`, one level
+  deep) and every `.md` file below `commands/` (kind `command`) and `agents/` (kind
+  `agent-definition`). The user's are in the configuration directory (`scope: 'user'`). The
+  project's (`scope: 'project'`) are in `.claude` of `cwd` and of every directory above it up to the
+  Git root, or outside Git up to the filesystem root, but not of `HOME` or a directory above `HOME`.
+  When the root of a linked worktree has no `.claude/skills`, `.claude/commands` or
+  `.claude/agents`, Claude reads that directory of the main checkout instead. Each `addDirs`
+  directory adds the ones in its own `.claude` (`scope: 'project'`).
 
-At most 64 files each of rules, skills, commands and imports are listed per detection; a run warning
-counts the rest. For these files detection errs toward recording, so it also lists some that Claude
-skips:
+At most 64 files each of rules, skills, commands, agent definitions and imports are listed per scope
+and detection; a run warning counts the rest. For these files detection errs toward recording, so it
+also lists some that Claude skips:
 
 - a file named by an `@path` in code, in an HTML comment or in other text that Claude does not read
   as an import, because detection does not parse Markdown;
 - a rule whose `paths` value is not clearly a list of patterns;
 - imports of images and other file types that Claude does not read as text, files over 4 MiB, and
   skills with `disable-model-invocation`;
+- skills, commands and agent definitions that the call has no tool for: Claude lists skills and
+  commands only to a call with the `Skill` tool, and agent definitions only to one with the `Task`
+  tool. A prompt that starts with `/name` and the `agent` option load one without the tool;
+- a skill, command or agent definition that another one with the same name hides;
 - `~/.claude` files when `HOME` is above `cwd` and `CLAUDE_CONFIG_DIR` is set elsewhere (2.1.357
   skips them);
 - any `CLAUDE.md`, rule or import when `cwd` is below Claude's own temporary directory
@@ -126,11 +136,11 @@ skips:
 
 Other inputs of an `inherit` call are not detected and can load without a record:
 
-- the user's and the project's own skills and commands;
-- agent definitions of the user, the project and `addDirs` directories, a selected output style, and
-  what enabled plugins add;
-- `CLAUDE.md` and rule files of `addDirs` directories when a settings file turns them on (see
-  below);
+- what only a settings file turns on, because the run reads no Claude settings: the output style
+  that `outputStyle` selects, and `CLAUDE.md` and rule files of `addDirs` directories (see below);
+- `AGENTS.md` and `.claude/AGENTS.md` in `cwd` and the directories above it, which Claude loads when
+  none of these directories has a `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`;
+- what enabled plugins add;
 - imports from outside `cwd` that the user approved for the project, and managed policy files;
 - the auto-memory index when the project path is longer than 200 characters or a setting moves it.
 
@@ -138,11 +148,11 @@ The `claudeMdExcludes` setting is not read either, so files that it excludes are
 rule can also be missed when its frontmatter is invalid YAML in an unusual way.
 
 Added directories. Restricted Claude loads no `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`,
-`.claude/rules` file, `.claude/skills` skill or `.claude/commands` command from an `addDirs`
-directory: none reaches the request, and the skill and command are absent from the init listing.
-This holds for static `addDirs` and call-site `addDirs` alike, which are the same `--add-dir`
-argument. The directory only extends the file tools' reach. It is not a trust decision about its
-contents, so the run records nothing for it. Claude's native opt-in
+`.claude/rules` file, `.claude/skills` skill, `.claude/commands` command or `.claude/agents`
+definition from an `addDirs` directory: none reaches the request, and the skill and command are
+absent from the init listing. This holds for static `addDirs` and call-site `addDirs` alike, which
+are the same `--add-dir` argument. The directory only extends the file tools' reach. It is not a
+trust decision about its contents, so the run records nothing for it. Claude's native opt-in
 `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` (`1`, `true`, `yes` or `on`) is not blocked, only
 gated: with it, even restricted Claude loads the added directory's `CLAUDE.md`, `.claude/CLAUDE.md`
 and `.claude/rules` files, and an inherit call also its `CLAUDE.local.md`. A host-exported value is

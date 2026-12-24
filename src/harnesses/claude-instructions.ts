@@ -24,8 +24,12 @@ import { absent, Collector, kindOf, maxListed, userHomeOf } from './instruction-
  * - Auto-memory: projects/<project>/memory/MEMORY.md in the configuration directory, without its
  *   imports. <project> is the main checkout's path (cwd outside Git) with every character that is
  *   not a letter or digit replaced by a dash.
- * - From each --add-dir directory: .claude/skills/<name>/SKILL.md, one level deep, and every .md
- *   file below .claude/commands/.
+ * - Skills (skills/<name>/SKILL.md, one level deep), commands (every .md file below commands/) and
+ *   agent definitions (every .md file below agents/) from the configuration directory, from .claude
+ *   in each --add-dir directory, and from .claude in every directory from the Git root (outside Git,
+ *   the filesystem root) down to cwd, but not from the home directory or above it. When the root of
+ *   a linked worktree has no .claude/skills, .claude/commands or .claude/agents, Claude reads that
+ *   directory of the main checkout instead.
  *
  * A restricted call loads none of these. With CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD set in
  * the child environment, both modes load CLAUDE.md, .claude/CLAUDE.md and .claude/rules/ from each
@@ -41,18 +45,24 @@ import { absent, Collector, kindOf, maxListed, userHomeOf } from './instruction-
  * - Rules whose `paths` value is not clearly a list of patterns.
  * - Imports of file types Claude does not read as text, files over 4 MiB, files that the
  *   claudeMdExcludes setting excludes, and skills with disable-model-invocation.
+ * - Skills, commands and agent definitions that the call cannot use. Claude lists skills and commands
+ *   only to a call with the Skill tool, and agent definitions only to one with the Task tool, but a
+ *   prompt of `/name` and the `agent` option load one without the tool. Of two with the same name,
+ *   Claude lists one.
  * - Any file when cwd is below the CLI's own temporary directory, /tmp/claude-<uid>, where 2.1.357
  *   loads no CLAUDE.md, rule or import.
  *
  * Not modelled, so these can load without a record:
  *
- * - CLAUDE.md and rule files of --add-dir directories when the `env` block of a user or project
- *   settings file sets CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD for an inherit call.
+ * - What only a settings file turns on for an inherit call, because detection reads no settings: the
+ *   output style that `outputStyle` selects, and the CLAUDE.md and rule files of --add-dir
+ *   directories when its `env` block sets CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD.
+ * - AGENTS.md and .claude/AGENTS.md, which load from the directories of the project level when none of
+ *   them has a CLAUDE.md, .claude/CLAUDE.md or CLAUDE.local.md.
  * - Imports from outside cwd that the user approved for the project, and managed policy files.
  * - Auto-memory that a setting or variable moves, or whose project path is longer than 200
  *   characters (Claude shortens it with a hash).
- * - The skills and commands of the user and the project, agent definitions (those of --add-dir
- *   directories too), a selected output style, and what enabled plugins add.
+ * - What enabled plugins add.
  * - A rule whose frontmatter is invalid YAML in a way that `limitedToPaths` does not notice.
  *
  * Detection is a diagnostic, never part of step identity.
@@ -163,7 +173,7 @@ interface FileOptions {
   readonly scope: InstructionSource['scope'];
   readonly kind: InstructionSource['kind'];
   /** Noun for a file that counts against the listing cap; the CLAUDE.md files themselves do not. */
-  readonly counted?: 'rule' | 'skill' | 'command' | 'imported';
+  readonly counted?: 'rule' | 'skill' | 'command' | 'agent definition' | 'imported';
   /** Follow @imports; inside the working directory only, unless `anywhere`. */
   readonly imports?: 'cwd' | 'anywhere';
 }
@@ -174,6 +184,7 @@ class ClaudeScan {
   readonly #cwd: string;
   readonly #home: string;
   readonly #seen = new Set<string>();
+  /** Files found per scope and noun, listed or not. */
   readonly #counts = new Map<string, number>();
   #lookups = 0;
 
@@ -205,16 +216,17 @@ class ClaudeScan {
     )
       return true;
     this.#seen.add(real);
-    const count = counted === undefined ? 0 : (this.#counts.get(counted) ?? 0);
-    if (counted !== undefined && count >= maxListed) {
-      this.#counts.set(counted, count + 1);
+    const sort = counted === undefined ? undefined : `${scope} ${counted}`;
+    const count = sort === undefined ? 0 : (this.#counts.get(sort) ?? 0);
+    if (sort !== undefined && count >= maxListed) {
+      this.#counts.set(sort, count + 1);
       return true;
     }
     const file = await this.found.read(path, imports === undefined ? 0 : maxParsedCharacters);
     if (typeof file === 'string') return true;
     if (counted !== 'rule' || !limitedToPaths(file.head)) {
       this.found.sources.push({ scope, kind, path, sha256: file.sha256 });
-      if (counted !== undefined) this.#counts.set(counted, count + 1);
+      if (sort !== undefined) this.#counts.set(sort, count + 1);
     }
     if (imports !== undefined && hop < maxImportHops)
       for (const [, target = ''] of file.head.matchAll(importText))
@@ -279,9 +291,26 @@ class ClaudeScan {
     });
   }
 
-  /** The skills and commands of one added directory. */
-  public async skillsAndCommands(directory: string): Promise<void> {
-    const skills = join(directory, '.claude', 'skills');
+  /**
+   * The skills, commands and agent definitions of one configuration directory: the user's, or a
+   * `.claude` directory. Each of the three that is missing there comes from `fallback`, if given.
+   */
+  public async extensions(
+    scope: InstructionSource['scope'],
+    directory: string,
+    fallback?: string,
+  ): Promise<void> {
+    const root = async (name: string): Promise<string> => {
+      const path = join(directory, name);
+      try {
+        if (fallback !== undefined && (await kindOf(path)) === 'absent')
+          return join(fallback, name);
+      } catch {
+        // Listing the directory below reports the problem.
+      }
+      return path;
+    };
+    const skills = await root('skills');
     let names: string[] = [];
     try {
       names = (await readdir(skills)).sort();
@@ -289,20 +318,22 @@ class ClaudeScan {
       if (!absent(error)) this.found.fail(skills, error);
     }
     for (const name of names)
-      await this.#file(join(skills, name, 'SKILL.md'), {
-        scope: 'project',
-        kind: 'skill',
-        counted: 'skill',
-      });
-    for (const path of await this.found.markdown(join(directory, '.claude', 'commands'), 'command'))
-      await this.#file(path, { scope: 'project', kind: 'command', counted: 'command' });
+      await this.#file(join(skills, name, 'SKILL.md'), { scope, kind: 'skill', counted: 'skill' });
+    for (const path of await this.found.markdown(await root('commands'), 'command'))
+      await this.#file(path, { scope, kind: 'command', counted: 'command' });
+    for (const path of await this.found.markdown(await root('agents'), 'agent definition'))
+      await this.#file(path, { scope, kind: 'agent-definition', counted: 'agent definition' });
   }
 
   /**
    * The Git checkout that holds `cwd`: its root, and the main checkout's root, which differs for a
-   * linked worktree. Outside Git both are `cwd`.
+   * linked worktree. Outside Git both are `cwd`, and `git` is false.
    */
-  public async checkout(): Promise<{ readonly root: string; readonly main: string }> {
+  public async checkout(): Promise<{
+    readonly root: string;
+    readonly main: string;
+    readonly git: boolean;
+  }> {
     const text = async (path: string): Promise<string> => {
       const file = await this.found.read(path, 4096);
       return typeof file === 'string' ? '' : file.head.trim();
@@ -320,21 +351,21 @@ class ClaudeScan {
         const directory = /^gitdir:[ \t]*([^\r\n]+)/u.exec(await text(entry))?.[1];
         const git = directory === undefined ? undefined : resolve(root, directory);
         const common = git === undefined ? '' : await text(join(git, 'commondir'));
-        if (git === undefined || common === '') return { root, main: root };
+        if (git === undefined || common === '') return { root, main: root, git: true };
         const shared = await canonical(resolve(git, common));
-        return { root, main: basename(shared) === '.git' ? dirname(shared) : shared };
+        return { root, main: basename(shared) === '.git' ? dirname(shared) : shared, git: true };
       }
-      if (kind !== 'absent') return { root, main: root };
-      if (dirname(root) === root) return { root: this.#cwd, main: this.#cwd };
+      if (kind !== 'absent') return { root, main: root, git: true };
+      if (dirname(root) === root) return { root: this.#cwd, main: this.#cwd, git: false };
     }
   }
 
   /** Warn about everything that was counted or skipped rather than listed. */
   public finish(): void {
-    for (const [noun, count] of this.#counts)
+    for (const [sort, count] of this.#counts)
       if (count > maxListed)
         this.found.warnings.push(
-          `Claude may load ${String(count - maxListed)} more ${noun} file${count - maxListed === 1 ? '' : 's'} for ${this.#cwd} than the ${String(maxListed)} recorded.`,
+          `Claude may load ${String(count - maxListed)} more ${sort} file${count - maxListed === 1 ? '' : 's'} for ${this.#cwd} than the ${String(maxListed)} recorded.`,
         );
     if (this.#lookups > maxImportLookups)
       this.found.warnings.push(
@@ -362,7 +393,8 @@ export async function detectClaudeInstructionSources(options: ClaudeInstructionO
     const configDir = resolve(given, options.configDir);
     await scan.claudeMd('user', join(configDir, 'CLAUDE.md'), 'anywhere');
     await scan.rules('user', join(configDir, 'rules'), 'anywhere');
-    const { root, main } = await scan.checkout();
+    await scan.extensions('user', configDir);
+    const { root, main, git } = await scan.checkout();
     const userHome = await canonical(home);
     const directories = [cwd];
     for (let next = cwd; dirname(next) !== next; next = dirname(next))
@@ -373,7 +405,18 @@ export async function detectClaudeInstructionSources(options: ClaudeInstructionO
         local: true,
       });
     await scan.memory(configDir, main);
-    for (const directory of addDirs) await scan.skillsAndCommands(directory);
+    const levels: string[] = [];
+    for (let next = cwd; next !== userHome; next = dirname(next)) {
+      levels.unshift(next);
+      if (next === (git ? root : dirname(next))) break;
+    }
+    for (const directory of levels)
+      await scan.extensions(
+        'project',
+        join(directory, '.claude'),
+        directory === root && root !== main ? join(main, '.claude') : undefined,
+      );
+    for (const directory of addDirs) await scan.extensions('project', join(directory, '.claude'));
   }
   if (options.addedClaudeMd)
     for (const directory of addDirs)

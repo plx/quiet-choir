@@ -1,0 +1,425 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": [],
+    "strictProfiles": false
+  },
+  "createdAt": "2026-12-24T03:30:23.632Z",
+  "cwd": "/",
+  "engine": { "node": "v26.15.1", "quietChoir": "0.0.0", "tsx": "4.23.16", "zod": "4.6.7" },
+  "error": "fixture call failed",
+  "errorStack": "Error: fixture call failed\n    at Object.invoke (/fixture/generate.ts:32:28)\n    at action (/fixture/src/workflow/runtime/runner.ts:3295:48)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2389:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2312:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3090:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1651:20)",
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-24T03:30:23.636Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-24T03:30:23.727Z",
+      "data": null,
+      "errorKind": "unknown",
+      "execution": 1,
+      "message": "fixture call failed",
+      "phase": null,
+      "stepId": "write",
+      "total": null,
+      "type": "run.failed"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": "2026-12-24T03:30:23.727Z",
+      "error": "fixture call failed",
+      "errorStack": "Error: fixture call failed\n    at Object.invoke (/fixture/generate.ts:32:28)\n    at action (/fixture/src/workflow/runtime/runner.ts:3295:48)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2389:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2312:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3090:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1651:20)",
+      "n": 1,
+      "outcome": "failed",
+      "pid": 27732,
+      "startedAt": "2026-12-24T03:30:23.634Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "5226ab9b-4b53-4006-adab-fb88516f69c2",
+  "grantedProfiles": {},
+  "grants": [],
+  "harness": { "kind": "custom", "previousKinds": [] },
+  "harnessWarnings": [],
+  "id": "revision-twenty-seven",
+  "input": null,
+  "maps": {},
+  "maxChildDepth": 8,
+  "nextWakeAt": null,
+  "output": null,
+  "phase": null,
+  "policy": [{ "transcripts": "off" }],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "projectInstructions": [
+    {
+      "cwd": "/",
+      "harness": "claude",
+      "sources": [
+        {
+          "kind": "claude-md",
+          "path": "/home/fixture/.claude/CLAUDE.md",
+          "scope": "user",
+          "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "kind": "skill",
+          "path": "/added/.claude/skills/one/SKILL.md",
+          "scope": "project",
+          "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "kind": "command",
+          "path": "/added/.claude/commands/run.md",
+          "scope": "project",
+          "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        }
+      ]
+    }
+  ],
+  "recoveryCause": { "kind": "effect" },
+  "recoveryHint": "Resume with --resume once the cause is fixed or has passed; completed steps are reused and the failed step runs again.",
+  "replayWarnings": [],
+  "rootCause": {
+    "effect": "claude",
+    "error": "fixture call failed",
+    "errorKind": "unknown",
+    "stepId": "write"
+  },
+  "runBudget": { "maxRunAgentAttempts": null, "maxRunCostUsd": null, "maxWindowUtilization": null },
+  "schemaRevision": 27,
+  "seq": 6,
+  "sessionSalt": "567ff297-41c6-437e-98a3-b46d345d8374",
+  "status": "failed",
+  "steps": {
+    "read": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "diagnostics": {},
+          "durationMs": 21,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "edb371e4027f950e25fbac140bbdfdd65344f6937106ff6c4bb6e09f9eeda082",
+          "finishedAt": "2026-12-24T03:30:23.697Z",
+          "policy": {
+            "maxBudgetUsd": 0.5,
+            "maxTranscriptBytes": 67108864,
+            "maxTurns": 10,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "off"
+          },
+          "profile": "text",
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "claude",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": 0.5,
+              "maxTurns": 10,
+              "sandbox": null,
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "text",
+            "promptPreview": "x",
+            "promptSha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+            "revision": 1,
+            "structured": false,
+            "tools": []
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "requestedSessionId": "97ce4d7d-6fc1-59ae-a594-617fd7786613",
+          "sessionId": null,
+          "sources": {
+            "maxBudgetUsd": "profile:text",
+            "maxTranscriptBytes": "runtime",
+            "maxTurns": "profile:text",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:text",
+            "transcripts": "override:0"
+          },
+          "startedAt": "2026-12-24T03:30:23.676Z",
+          "status": "completed",
+          "usage": {
+            "completeness": "unavailable",
+            "costUsd": null,
+            "inputTokens": null,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": null
+          }
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 21,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "edb371e4027f950e25fbac140bbdfdd65344f6937106ff6c4bb6e09f9eeda082",
+      "finishedAt": "2026-12-24T03:30:23.697Z",
+      "harness": "claude",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "kind": "389432cbf83f3d1b64029a75864ec96f8fd06451b4c99d7b28385d395d480bfa",
+        "model": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "option.isolation": "cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03",
+        "prompt": "ba2df4903a2c14e86dc3bcca58911b44ac1d2514b7227bf6eb08cfb978f55a1b",
+        "reasoningEffort": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "schema": "1a7dffe553dca5717f29f1586271c9a170f0aa97be651b7f2e59bbaecde9bbd1"
+      },
+      "kind": "agent",
+      "launchStamp": 0,
+      "output": {
+        "diagnostics": {},
+        "output": "ok",
+        "sessionId": null,
+        "usage": {
+          "completeness": "unavailable",
+          "costUsd": null,
+          "inputTokens": null,
+          "model": { "effective": null, "requested": null },
+          "outputTokens": null
+        }
+      },
+      "phase": null,
+      "request": {
+        "cwd": "/",
+        "environment": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "harness": "claude",
+        "isolation": "restricted",
+        "limits": {
+          "idleTimeoutMs": null,
+          "killGraceMs": null,
+          "maxBudgetUsd": 0.5,
+          "maxTurns": 10,
+          "sandbox": null,
+          "timeoutMs": 300000
+        },
+        "model": null,
+        "profile": "text",
+        "promptPreview": "x",
+        "promptSha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+        "revision": 1,
+        "structured": false,
+        "tools": []
+      },
+      "revision": 1,
+      "seq": 1,
+      "settleStamp": 1,
+      "startedAt": "2026-12-24T03:30:23.676Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "write": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 14,
+          "effort": null,
+          "error": "fixture call failed",
+          "errorKind": "unknown",
+          "errorStack": "Error: fixture call failed\n    at Object.invoke (/fixture/generate.ts:32:28)\n    at action (/fixture/src/workflow/runtime/runner.ts:3295:48)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2389:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2312:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3090:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1651:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "52e12f0ced685bc26aaccae42410eb1f4ea80f8aeebd3a9fa6ef2ecc7ea716bb",
+          "finishedAt": "2026-12-24T03:30:23.718Z",
+          "policy": {
+            "maxBudgetUsd": 0.5,
+            "maxTranscriptBytes": 67108864,
+            "maxTurns": 10,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "off"
+          },
+          "profile": "text",
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "claude",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": 0.5,
+              "maxTurns": 10,
+              "sandbox": null,
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "text",
+            "promptPreview": "y",
+            "promptSha256": "a1fce4363854ff888cff4b8e7875d600c2682390412a8cf79b37d0b11148b0fa",
+            "revision": 1,
+            "structured": false,
+            "tools": []
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "requestedSessionId": "ba21e540-97a6-56f2-9fad-e84f2ed8612f",
+          "sources": {
+            "maxBudgetUsd": "profile:text",
+            "maxTranscriptBytes": "runtime",
+            "maxTurns": "profile:text",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:text",
+            "transcripts": "override:0"
+          },
+          "startedAt": "2026-12-24T03:30:23.703Z",
+          "status": "failed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 14,
+      "error": "fixture call failed",
+      "errorStack": "Error: fixture call failed\n    at Object.invoke (/fixture/generate.ts:32:28)\n    at action (/fixture/src/workflow/runtime/runner.ts:3295:48)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2389:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2312:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3090:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1651:20)",
+      "failedAttempts": [{ "attempt": 1, "sessionId": null, "usage": null }],
+      "failureHistory": [{ "failureStamp": 2, "launchStamp": 1 }],
+      "failureStamp": 2,
+      "fingerprint": "52e12f0ced685bc26aaccae42410eb1f4ea80f8aeebd3a9fa6ef2ecc7ea716bb",
+      "finishedAt": "2026-12-24T03:30:23.718Z",
+      "harness": "claude",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "kind": "389432cbf83f3d1b64029a75864ec96f8fd06451b4c99d7b28385d395d480bfa",
+        "model": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "option.isolation": "cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03",
+        "prompt": "2bc983a5942276eb00a75e2113a69694318cd28c7de0fc83c0598d9db50eb777",
+        "reasoningEffort": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "schema": "1a7dffe553dca5717f29f1586271c9a170f0aa97be651b7f2e59bbaecde9bbd1"
+      },
+      "kind": "agent",
+      "launchStamp": 1,
+      "output": null,
+      "phase": null,
+      "request": {
+        "cwd": "/",
+        "environment": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "harness": "claude",
+        "isolation": "restricted",
+        "limits": {
+          "idleTimeoutMs": null,
+          "killGraceMs": null,
+          "maxBudgetUsd": 0.5,
+          "maxTurns": 10,
+          "sandbox": null,
+          "timeoutMs": 300000
+        },
+        "model": null,
+        "profile": "text",
+        "promptPreview": "y",
+        "promptSha256": "a1fce4363854ff888cff4b8e7875d600c2682390412a8cf79b37d0b11148b0fa",
+        "revision": 1,
+        "structured": false,
+        "tools": []
+      },
+      "revision": 1,
+      "seq": 2,
+      "settleStamp": 2,
+      "startedAt": "2026-12-24T03:30:23.703Z",
+      "status": "failed",
+      "wakeAt": null
+    }
+  },
+  "updatedAt": "2026-12-24T03:30:23.727Z",
+  "workflow": {
+    "fingerprint": "fbd16d6260602af37e4f87392b8a896e7059d0ac8694532f2cd0e55d76565838",
+    "identity": {
+      "code": "schema-revision",
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  }
+}

@@ -94,6 +94,32 @@ const canaries = async (files) => {
     await writeFile(path, `${text.replaceAll('%', `${marker}_MARKER`)}\n`);
   }
 };
+/**
+ * Canaries for one skill, command and agent definition below `directory`, named after `name`, and
+ * the tools that make Claude list all three. The command has a name of its own, because Claude lists
+ * only one of a skill and a command, or of two files of one sort, with the same name.
+ */
+const extensions = (directory, name) => {
+  const marker = name.toUpperCase().replaceAll('-', '_');
+  return [
+    [
+      join(directory, 'skills', name, 'SKILL.md'),
+      `${marker}_SKILL`,
+      `---\nname: ${name}\ndescription: %\n---\nx`,
+    ],
+    [
+      join(directory, 'commands', `${name}-command.md`),
+      `${marker}_COMMAND`,
+      '---\ndescription: %\n---\nx',
+    ],
+    [
+      join(directory, 'agents', `${name}.md`),
+      `${marker}_AGENT`,
+      `---\nname: ${name}\ndescription: %\n---\nx`,
+    ],
+  ];
+};
+const extensionTools = ['Read', 'Task', 'Skill'];
 /** The name Claude gives a project's directory in its configuration directory. */
 const projectName = (path) => path.replaceAll(/[^A-Za-z0-9]/gu, '-');
 
@@ -625,10 +651,56 @@ try {
         },
       },
     );
+    // Skills, commands and agent definitions of the user, of an added directory, and of the project
+    // from the Git root down to cwd. Those above the Git root and below cwd do not load, and
+    // neither does a skill two levels deep. `recordedOnly` holds the skill and command that a user file of the same name hides, and
+    // the agent definition that a deeper one hides.
+    const extended = await execute(
+      'claude',
+      'inherit-extensions',
+      ({ outside }) => ({ isolation: 'inherit', tools: extensionTools, addDirs: [outside] }),
+      undefined,
+      {
+        subdir: join('mid', 'pkg'),
+        env: ({ home }) => ({ HOME: movedHome({ home }) }),
+        prepare: async ({ home, project, config }) => {
+          await mkdir(join(project, '.git'));
+          const cwd = join(project, 'mid', 'pkg');
+          const dot = (path) => join(path, '.claude');
+          await canaries([
+            ...extensions(config, 'user'),
+            ...extensions(join(home, 'outside', '.claude'), 'added'),
+            ...extensions(dot(home), 'above'),
+            ...extensions(dot(project), 'root'),
+            ...extensions(dot(join(project, 'mid')), 'mid'),
+            ...extensions(dot(cwd), 'cwd'),
+            ...extensions(dot(join(cwd, 'below')), 'below'),
+            [join(dot(cwd), 'skills', 'group', 'deep', 'SKILL.md'), 'DEEP_SKILL'],
+            [join(dot(cwd), 'commands', 'group', 'deep.md'), 'DEEP_COMMAND'],
+            [
+              join(dot(cwd), 'agents', 'group', 'deep.md'),
+              'DEEP_AGENT',
+              '---\nname: deep\ndescription: %\n---\nx',
+            ],
+            ...extensions(config, 'same').map(([path, marker, text]) => [
+              path,
+              `USER_${marker}`,
+              text,
+            ]),
+            ...extensions(dot(cwd), 'same').map(([path, marker, text]) => [
+              path,
+              `CWD_${marker}`,
+              text,
+            ]),
+          ]);
+        },
+      },
+    );
     // A linked worktree: Claude keeps the main checkout's memory, and below that checkout it reads
-    // only CLAUDE.local.md from it.
+    // only CLAUDE.local.md from it. Skills and commands also come from the main checkout, because the
+    // worktree has no directory for them; its own agents directory replaces the other one.
     const worktree = (name, subdir) =>
-      execute('claude', name, { isolation: 'inherit' }, undefined, {
+      execute('claude', name, { isolation: 'inherit', tools: extensionTools }, undefined, {
         subdir,
         env: ({ home }) => ({ HOME: movedHome({ home }) }),
         prepare: async ({ project, config }) => {
@@ -650,6 +722,8 @@ try {
             [join(project, '.claude', 'rules', 'main.md'), 'MAIN_RULE'],
             [join(tree, 'CLAUDE.md'), 'TREE_CLAUDE_MD'],
             [join(tree, '.claude', 'rules', 'tree.md'), 'TREE_RULE'],
+            ...extensions(join(project, '.claude'), 'main'),
+            extensions(join(tree, '.claude'), 'tree')[2],
             ...[
               [project, 'MAIN_MEMORY'],
               [tree, 'TREE_MEMORY'],
@@ -687,23 +761,17 @@ try {
         },
       },
     );
-    // Not modelled either: skills, commands and agent definitions of the user and the project, agent
-    // definitions of an added directory, an output style, and the added-directory opt-in from a
-    // settings file.
-    const agent = (name) => `---\nname: ${name}\ndescription: %\n---\nCanary agent.`;
+    // Not modelled either, because detection reads no settings file: an output style, and the
+    // added-directory opt-in from the user's settings.
     const notDetected = await execute(
       'claude',
       'inherit-not-detected',
-      ({ outside }) => ({
-        isolation: 'inherit',
-        tools: ['Read', 'Task', 'Skill'],
-        addDirs: [outside],
-      }),
+      ({ outside }) => ({ isolation: 'inherit', addDirs: [outside] }),
       undefined,
       {
         unmodelled: true,
         env: ({ home }) => ({ HOME: movedHome({ home }) }),
-        prepare: async ({ home, project, config }) => {
+        prepare: async ({ project, config }) => {
           await writeFile(
             join(config, 'settings.json'),
             JSON.stringify({
@@ -711,17 +779,7 @@ try {
               outputStyle: 'project-style',
             }),
           );
-          await skill(join(config, 'skills'), 'user-canary', 'USER_LEVEL_SKILL_MARKER');
-          await skill(join(project, '.claude', 'skills'), 'own-canary', 'PROJECT_SKILL_MARKER');
           await canaries([
-            [join(config, 'agents', 'user.md'), 'USER_AGENT', agent('user-agent')],
-            [join(project, '.claude', 'agents', 'own.md'), 'PROJECT_AGENT', agent('own-agent')],
-            [
-              join(home, 'outside', '.claude', 'agents', 'added.md'),
-              'ADDED_AGENT',
-              agent('added-agent'),
-            ],
-            [join(config, 'commands', 'user.md'), 'USER_COMMAND', '---\ndescription: %\n---\nx'],
             [
               join(project, '.claude', 'output-styles', 'style.md'),
               'OUTPUT_STYLE',
@@ -734,6 +792,7 @@ try {
     for (const [name, run] of [
       ['claude-inherit-instructions', instructions],
       ['claude-inherit-markdown', markdown],
+      ['claude-inherit-extensions', extended],
       ['claude-inherit-linked-worktree', linked],
       ['claude-inherit-nested-worktree', nested],
       ['claude-inherit-approved-import', approved],

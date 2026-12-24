@@ -154,10 +154,18 @@ export interface InstructionSource {
    * What the file is to the harness that loads it: `agents` for a plain AGENTS.md,
    * `agents-override` for an AGENTS.override.md that replaces it in its directory, `skill` for a
    * SKILL.md, `claude-md` for a CLAUDE.md or CLAUDE.local.md or a file imported from an instruction
-   * file, `rule` for a rule file, `command` for a command file and `memory` for a memory index.
+   * file, `rule` for a rule file, `command` for a command file, `memory` for a memory index and
+   * `agent-definition` for a file that defines a named agent.
    */
   readonly kind:
-    'agents' | 'agents-override' | 'skill' | 'claude-md' | 'rule' | 'command' | 'memory';
+    | 'agents'
+    | 'agents-override'
+    | 'skill'
+    | 'claude-md'
+    | 'rule'
+    | 'command'
+    | 'memory'
+    | 'agent-definition';
   /** Absolute path of the file. */
   readonly path: string;
   /** SHA-256 hex digest of the file bytes. */
