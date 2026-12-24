@@ -4,10 +4,11 @@ Status: accepted. Amended below, most recently by #759 (a merge into the checkou
 uncommitted changes to tracked files, so the Decision's "clean source checkout" describes the
 original rule), #771 (one base pin per commit, and no shared checkouts), #773 (what prepares a new
 checkout, once; [ADR 0073](0073-project-file-and-approval.md) adds the committed project file), #948
-(a reset moves no branch) and #961 (a reset covers the files inside submodules). Amended by #23 on
-2026-12-24: a resume captures the checkout that a dead or failed session left, without a reset, when
-the report of that session finishes its step. The ledger then also keeps the prepared names of a
-per-call checkout, and the tree that a read-only call must leave
+(a reset moves no branch), #961 (a reset covers the files inside submodules) and #967 (a checkout
+keeps its own `.git` file). Amended by #23 on 2026-12-24: a resume captures the checkout that a dead
+or failed session left, without a reset, when the report of that session finishes its step. The
+ledger then also keeps the prepared names of a per-call checkout, and the tree that a read-only call
+must leave
 ([ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)).
 
 ## Context
@@ -536,7 +537,7 @@ warning that the hook gets for other tracked files.
   directory decides, not its name. It counts as the submodule's own when it is the `.git` directory
   there, when it lies in `modules/` of the Git directory of the checkout above, where Git puts it,
   or when it is a linked worktree that names this `.git` file. Any other one is left alone, such as
-  a clone made with `--separate-git-dir`, and so is a directory behind a link.
+  a clone made with `--separate-git-dir`.
 - **A branch stays checked out** in a submodule that is at the recorded commit. The snapshot records
   that commit, and the reset to it moves nothing.
 - **A completed effect can lose work.** A snapshot holds only the commit of a submodule. Before, the
@@ -558,3 +559,20 @@ warning that the hook gets for other tracked files.
   Git's own listing is asked with settings that a user cannot override. Only `ignore` in the
   `.gitmodules` of a submodule can hide one below it, so submodules that have submodules are always
   opened.
+
+## Amendment: a checkout keeps its own `.git` file (#967, 2026-12-24)
+
+A linked worktree has a `.git` file, not a directory. When the user works in one and a hook, a
+command or an agent copies all of it into the checkout, that file comes along. Git commands in the
+checkout then use the `HEAD` and the index of the user's worktree. The runtime's reset detached the
+user's branch, and its capture replaced the user's index.
+
+The runtime now reads the file before its first Git command after anything else has worked in the
+checkout: after the copied files, the hook and `worktrees.setup`, before the reset, the capture and
+the removal. When the file names the registration of another checkout, the runtime finds the
+checkout's own registration and writes the file again, with a warning. This starts no process.
+
+It is not a failure, because the rest of the copy is usually what the author wanted, and nothing is
+lost. A `.git` directory in that place is a repository of its own, and a Git command there does not
+touch the user's; it is still refused as a checkout of another repository. What the hook or the
+agent itself does with Git after its copy cannot be prevented.

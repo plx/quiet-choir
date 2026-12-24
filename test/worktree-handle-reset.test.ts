@@ -1,7 +1,7 @@
 // The reset of a checkout that an earlier effect used: it moves no branch, leaves no submodule at
 // another commit (#948), and undoes what an effect did inside one (#961). Every other place where
 // the runtime moves HEAD or a ref is here too, with a branch that an agent or a command checked out.
-import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, vi } from 'vitest';
 import {
@@ -473,7 +473,9 @@ describe('work inside a submodule (#961)', () => {
       const [inner, source] = [join(directory, 'inner'), join(directory, 'source')];
       await at(inner, 'commit', '-q', '--allow-empty', '-m', 'second');
       await at(join(source, 'nested'), ...allow, 'pull', '-q');
-      await at(source, 'commit', '-q', '--all', '-m', 'second');
+      // Newer versions of Git add a submodule whose changes they are told to ignore only with --force.
+      await at(source, 'add', '--force', 'nested');
+      await at(source, 'commit', '-qm', 'second');
       const move =
         'git -C sub fetch -q --no-recurse-submodules; git -C sub checkout -q origin/main; git -C sub/nested log -1 --format=%s';
       await ctx.exec('move', { shell: move }, { worktree: tree });
@@ -542,6 +544,87 @@ describe('work inside a submodule (#961)', () => {
     await run(body, {}, { setup }, hooks, { runId: 'without' });
     expect(commands.length).toBeGreaterThan(0);
     expect(inside()).toBe(0);
+  });
+});
+
+describe('a copy of a whole linked worktree, with its `.git` file (#967)', () => {
+  let linked: string;
+  it.beforeEach(async () => {
+    linked = join(directory, 'linked');
+    await command('worktree', 'add', '-q', '-b', 'mine', linked);
+    await writeFile(join(linked, 'a.txt'), 'staged\n');
+    await at(linked, 'add', 'a.txt');
+    await writeFile(join(linked, 'a.txt'), 'open edit\n');
+  });
+  it.afterEach(async () => {
+    expect(await at(linked, 'status', '--porcelain', '--branch')).toBe('## mine\nMM a.txt');
+    expect(await at(linked, 'show', ':a.txt')).toBe('staged');
+    // The checkouts of the run could be removed.
+    expect(await command('worktree', 'list')).not.toContain('caches');
+  });
+  const copy = () => `cp -a '${linked}/.' .`;
+  const head = async (ctx: WorkflowContext, worktree: WorktreeHandle) =>
+    (
+      await ctx.exec('head', ['git', 'status', '--porcelain', '--branch'], {
+        worktree,
+        overflow: 'fail',
+      })
+    ).stdout;
+  const put = (source: string) =>
+    expect.stringMatching(
+      new RegExp(`^${source} replaced the \\.git file in .* with the one of ${linked}\\.`, 'u'),
+    ) as unknown;
+  const clean = '## HEAD (no branch)\n';
+  const more = { cwd: '' };
+
+  it.beforeEach(() => {
+    more.cwd = linked;
+  });
+
+  it('by the hook changes nothing in the original', async () => {
+    const { output, warnings } = await run(
+      async (ctx) => head(ctx, await ctx.worktree('tree')),
+      {},
+      {},
+      { 'worktree.created': copy() },
+      more,
+    );
+    expect(output).toBe(clean);
+    expect(warnings).toContainEqual(put('Step tree: the hook worktree\\.created'));
+  });
+
+  it('by `worktrees.setup` changes nothing in the original', async () => {
+    const { warnings } = await run(
+      async (ctx) => head(ctx, await ctx.worktree('tree')),
+      {},
+      { setup: ({ path }) => cp(linked, path, { recursive: true, force: true }) },
+      {},
+      more,
+    );
+    expect(warnings).toContainEqual(put('Step head: worktrees\\.setup'));
+  });
+
+  it('by a step or an agent is captured in the checkout, and changes nothing in the original', async () => {
+    const { output, warnings } = await run(
+      async (ctx) => {
+        const tree = await ctx.worktree('tree');
+        await ctx.exec(
+          'one',
+          { shell: `${copy()}; exit 1` },
+          { worktree: tree, onError: 'return' },
+        );
+        const between = await head(ctx, tree);
+        const { worktree } = await ctx.claude.text('agent', { prompt: 'x', worktree: true });
+        return { between, files: worktree.files };
+      },
+      { agent: (cwd) => cp(linked, cwd, { recursive: true, force: true }) },
+      {},
+      {},
+      more,
+    );
+    expect(output).toEqual({ between: clean, files: [{ path: 'a.txt', status: 'modified' }] });
+    expect(warnings).toContainEqual(put('An earlier step'));
+    expect(warnings).toContainEqual(put('Step agent'));
   });
 });
 

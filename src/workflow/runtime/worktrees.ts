@@ -38,6 +38,7 @@ import {
   isUnlinked,
   lostRegistration,
   lstatIfPresent,
+  repairGitFile,
   repairWorktreeRegistrations,
 } from './worktree-recovery.js';
 import { acquireWorktreeAdminLock, worktreeAdminLockPath } from './worktree-admin-lock.js';
@@ -746,6 +747,12 @@ export class RunWorktrees {
         if (this.settings.files === 'auto')
           await administer(await this.adminKey(ledger, invocation), invocation.signal, copy);
         else await copy();
+        await this.keepGitFile(
+          ledger,
+          cache.path,
+          `Step ${context.stepId}: the command that copies ignored files (${files.name})`,
+          invocation,
+        );
         present = await this.restoreTracked(
           context,
           cache.path,
@@ -762,6 +769,12 @@ export class RunWorktrees {
           command,
           checkout,
           await this.adminKey(ledger, invocation),
+          invocation,
+        );
+        await this.keepGitFile(
+          ledger,
+          cache.path,
+          `Step ${context.stepId}: the hook worktree.created`,
           invocation,
         );
         present = await this.restoreTracked(
@@ -800,6 +813,13 @@ export class RunWorktrees {
     }
     if (setup !== undefined || prepared === undefined) {
       await setup?.(context);
+      if (setup)
+        await this.keepGitFile(
+          ledger,
+          cache.path,
+          `Step ${context.stepId}: worktrees.setup`,
+          invocation,
+        );
       if (!captures) return new Set();
       prepared = await listed(await status());
     }
@@ -807,6 +827,23 @@ export class RunWorktrees {
     delete cache.preparing;
     await this.save();
     return new Set(prepared);
+  }
+
+  /**
+   * Put the checkout's own `.git` file back before the next Git command there, with a warning, when
+   * `source` replaced it. See {@link repairGitFile}.
+   */
+  private async keepGitFile(
+    ledger: WorktreeLedger,
+    path: string,
+    source: string,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    const other = await repairGitFile(path, await this.adminKey(ledger, invocation));
+    if (other !== undefined)
+      this.warn(
+        `${source} replaced the .git file in the worktree checkout ${path} with the one of ${other}. The runtime put it back, because Git commands in the checkout would change that other one. Leave .git out of the copy.`,
+      );
   }
 
   /** Put the index entries that match `pathspecs` back to their state in `start`. */
@@ -1184,7 +1221,7 @@ export class RunWorktrees {
     } catch (cause) {
       if (cause instanceof CheckpointError || invocation.signal.aborted) throw cause;
       throw new ConfigurationError(
-        `${source[0]?.toUpperCase() ?? ''}${source.slice(1)} ${did} in the new checkout ${path}, and the runtime could not restore the starting commit, so the step did not start: ${causeText(cause).replace(/\.$/u, '')}. What prepares a checkout may only add files that Git ignores or does not track. Change the command and resume.`,
+        `${source[0]?.toUpperCase() ?? ''}${source.slice(1)} ${did(names)} in the new checkout ${path}, and the runtime could not restore the starting commit, so the step did not start: ${causeText(cause).replace(/\.$/u, '')}. What prepares a checkout may only add files that Git ignores or does not track. Change the command and resume.`,
         { cause },
       );
     }
@@ -1564,6 +1601,7 @@ export class RunWorktrees {
         git.run(ledger.repo, ['worktree', 'add', ...force, '--detach', path, base], invocation),
       );
     } else {
+      await this.keepGitFile(ledger, path, 'An earlier step', invocation);
       if (!(await this.belongs(ledger, path, invocation)))
         throw new Error('Worktree cache no longer belongs to the recorded repository.');
       await this.resetCache(cache, base, invocation);
@@ -1923,6 +1961,7 @@ export class RunWorktrees {
         // and registered under the same owner, but does not inherit the already-aborted scope.
         const capture = { ...invocation, signal: new AbortController().signal };
         const git = this.driver();
+        await this.keepGitFile(ledger, path, `Step ${id}`, capture);
         const left = await this.stage(ledger, path, start, prepared, capture);
         if (expected !== undefined) {
           // Against the index, not HEAD, so a commit that the agent made counts as well.
@@ -2134,6 +2173,8 @@ export class RunWorktrees {
         // of a missing one. The second --force is for the lock.
         const killed = creationWasKilled(cache, registration);
         if (killed) await deleteOwnedCache(ledger, this.record.id, cache);
+        // Git refuses to remove a checkout whose `.git` file names another one.
+        else await repairGitFile(cache.path, key);
         const force = killed ? ['--force', '--force'] : ['--force'];
         const remove = (): Promise<unknown> =>
           administerBounded(key, () =>

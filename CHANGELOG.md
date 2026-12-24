@@ -2,6 +2,10 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Keep a checkout's own `.git` file (#967; amends ADR 0022). When a hook, a command or an agent
+  copied a whole linked worktree into the checkout, its `.git` file came along, and the runtime's
+  next Git command there detached the user's branch and replaced their index. The runtime now puts
+  the file back first, with a warning.
 - Undo what a failed step did inside a submodule before the next step on a handle (#961; amends ADR
   0022). Changed and new files in a submodule stayed, so the next step found half of a failed one.
   The reset of a `ctx.worktree` handle now covers every submodule with a checkout of its own there,

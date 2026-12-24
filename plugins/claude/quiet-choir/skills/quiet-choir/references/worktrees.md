@@ -289,6 +289,10 @@ progress there is safe when an effect, the hook or `worktrees.setup` links its d
 removes such a link. Only `worktrees.setup` can keep a submodule linked, because it runs again
 before every effect; a hook that links one gets a warning, and the directory is empty again.
 
+When you work in a linked worktree yourself, a copy of all of it brings its `.git` file along, and
+Git commands in the checkout then change your own `HEAD` and index. The runtime puts the checkout's
+file back before it runs Git there, with a warning. Leave `.git` out of such a copy.
+
 The reset also covers the files inside each submodule that has a checkout in the handle, at any
 depth, by the same rules: tracked files go back, new files go, and ignored files and what the hook
 left there stay. **A snapshot holds only the commit of a submodule**, not its files. So an effect
