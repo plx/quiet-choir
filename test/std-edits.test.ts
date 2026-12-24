@@ -317,6 +317,28 @@ describe('isolatedEdits', () => {
     expect(outcome(result).merge).not.toHaveProperty('base');
   }, 20_000);
 
+  it('returns a merge that from publishes exactly, once the pinned base is added', async () => {
+    const result = await runWorkflow(
+      workflow('publish-edits', async (ctx) => {
+        const { merge } = await edits.isolatedEdits(ctx, {
+          id: 'edits',
+          team: { editor: ctx.claude.bind({}) },
+          items: [jobA],
+          key: (job) => job.id,
+          task: () => 'Edit.',
+          merge: { onto: base },
+        });
+        if (merge === null) throw new Error('Nothing merged');
+        return ctx.merge('publish', [], { from: { ...merge, base }, target: 'checkout' });
+      }),
+      { ...options(editor([jobA])), input: null },
+    );
+    const head = (await git('rev-parse', 'HEAD')).trim();
+    expect(result.output).toMatchObject({ base, commit: head });
+    expect((await git('rev-parse', `${head}^`)).trim()).toBe(base);
+    expect(await show(head, 'src/a/a.txt')).toBe('A\n');
+  }, 20_000);
+
   it('passes on an onto without a value, which ctx.merge refuses, instead of dropping it', async () => {
     const merge = { onto: undefined } as unknown as edits.EditMergeOptions;
     await expect(

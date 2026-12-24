@@ -197,7 +197,8 @@ export const EditViolation: z.ZodType<EditViolation> = z.strictObject({
 /**
  * The outcome of `ctx.merge`, the runtime's `MergeResult`, as {@link IsolatedEditsResult} carries
  * it: the last clean integration commit, the merged input commits, and the conflicting ones with
- * their paths. The runtime's `base` is left out: this schema is released, and it is strict.
+ * their paths. The runtime's `base` is left out: this schema is released, and it is strict. To pass
+ * the result to `ctx.merge` as `from`, pin `merge.onto` and add that commit as `base`.
  */
 export type MergeResult = Omit<RuntimeMergeResult, 'base'>;
 /** The schema of a {@link MergeResult}. */

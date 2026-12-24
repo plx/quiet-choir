@@ -1663,11 +1663,17 @@ default merge skips and reports a conflicting change and publishes a run-owned r
 another strategy, a branch or the checkout as the target, or a commit message. Failures, violations
 and conflicts are logged.
 
+To verify the merge before it reaches the checkout, keep the default target, pin `merge.onto` to a
+full commit ID, and publish exactly that commit afterwards. The result's `merge` has no `base`, so
+add it: `ctx.merge('publish', [], { from: { ...edits.merge, base }, target: 'checkout' })`, once
+`edits.merge` is not null. See
+[publishing exactly what was verified](worktrees.md#publish-exactly-what-was-verified).
+
 Result: `status` (`'complete'` when every edit succeeded, stayed within its paths and merged
 cleanly; an unchanged item does not count against it, and a violation or conflict degrades it as a
 failed edit does), `commit` (the merge's commit, or null when nothing merged), `merge` (the
-`MergeResult`, or null when no merge ran), `merged` and `conflicts` (item keys), `changes`
-(`EditChange`: `key`, `files`, `summary`), `violations` (`EditViolation`: `key`, `files`),
+`MergeResult` without its `base`, or null when no merge ran), `merged` and `conflicts` (item keys),
+`changes` (`EditChange`: `key`, `files`, `summary`), `violations` (`EditViolation`: `key`, `files`),
 `unchanged` and `failed` (item keys), and `failures` (failed edit calls). Schema:
 `IsolatedEditsResult`.
 

@@ -419,8 +419,8 @@ describe('the options', () => {
   const target = 'checkout';
   it.each<[string, readonly WorktreeChange[], object, string]>([
     ['a short onto', [], { onto: 'abc1234' }, 'onto must be a full commit ID'],
-    ['an onto from an old result', [], { onto: undefined }, 'before results kept their base'],
-    ['a from without a base', [], { from: old, target }, 'from.base is missing'],
+    ['an onto from an old result', [], { onto: undefined }, 'older merge results and std'],
+    ['a from without a base', [], { from: old, target }, 'from.base is missing; older'],
     ['an undefined from', [], { from: undefined, target }, 'expected object'],
     ['from with changes', [change], { from, target }, 'pass no changes'],
     ['from with onto', [], { from, target, onto: from.base }, 'it takes no onto'],

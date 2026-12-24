@@ -193,7 +193,7 @@ export const mergeResultIdentitySchema = z.object({
 /** A merge result, whose `base` is absent when it was recorded before #768. @internal */
 export const mergeResultSchema = mergeResultIdentitySchema.extend({ base: oid.exactOptional() });
 
-const unrecordedBase = 'a merge recorded before results kept their base has none';
+const missingBase = 'older merge results and std.patterns results have no base';
 /** @internal */
 export const mergeOptionsSchema = z
   .strictObject({
@@ -203,11 +203,11 @@ export const mergeOptionsSchema = z
     commit: mergeCommitSchema.optional(),
     // Exact, so that a missing `base` passed here never runs an unpinned merge instead.
     onto: z
-      .string(`onto must be a full commit ID; ${unrecordedBase}`)
+      .string(`onto must be a full commit ID; ${missingBase}`)
       .regex(oidPattern, 'onto must be a full commit ID')
       .exactOptional(),
     from: mergeResultIdentitySchema
-      .extend({ base: z.string(`from.base is missing; ${unrecordedBase}`).regex(oidPattern) })
+      .extend({ base: z.string(`from.base is missing; ${missingBase}`).regex(oidPattern) })
       .exactOptional(),
     onError: z.enum(['throw', 'return']).optional(),
   })

@@ -335,7 +335,8 @@ and publish with different commit messages, or to integrate on a ref from a comm
 left. Both refuse a moved target with the reason `target-moved`, also on a resume after another
 refusal, and both enter the step identity. A merge without them keeps its identity. A result
 recorded without `base` cannot be published this way: the options are rejected before the step is
-recorded.
+recorded. The `merge` of a `std.patterns.isolatedEdits` result has no `base` either: pin
+`merge.onto` in its options, and pass that commit as `base` in `from`.
 
 ### Open a PR from an isolated change
 
