@@ -583,9 +583,10 @@ Git would read it as an option, so text from data cannot change the command. `gi
   repository sets), the author name as recorded (no mailmap), the strict ISO 8601 author date and
   the subject. The fields are NUL-separated, so any name or subject parses exactly. It throws
   `Unexpected git log output (<id>)` for a record that does not parse.
-- `committedArtifact(ctx, path, content)` records the fixed IDs `document`, `write` and `publish`
-  (below) and returns a `Receipt`: the absolute target under `ctx.cwd`, the content's SHA-256 and
-  byte length, and `previousSha256: null`.
+- `committedArtifact(ctx, path, content, options?)` records the fixed IDs `document`, `write` and
+  `publish` (below) and returns a `Receipt`: the absolute target under `ctx.cwd`, the content's
+  SHA-256 and byte length, and `previousSha256`, the hash of the committed file it found, or null
+  when it created the file. Options `CommittedArtifactOptions`: `ifMatch` and `onError`.
 
 `check` passes when the exit code is in `okExitCodes` (default `[0]`; `'any'` passes every exit).
 Its `output` is the end of stdout followed by stderr from the whole capture, at most 4000
@@ -606,13 +607,32 @@ whole path segments, return `.` for the directory itself, and throw a `TypeError
 absolute path or one that leaves the repository. The result holds functions, so it is not JSON: pass
 `prefix` or `root`, not the object, to a step's `input` or a workflow's output.
 
-`committedArtifact` publishes a new file through a managed checkout: it creates the worktree
-`document`, writes `content` to `path` in the local step `write` (identified by the constant
-`committed-artifact/1`, the path and the content, not the callback text), and merges it into the
-workflow checkout as `publish` (`target: 'checkout'`, `onConflict: 'fail'`). It throws before any
-effect for a path that is not repository-relative; the step refuses a parent that resolves outside
-the checkout and a file that exists; the merge throws on a conflict. The IDs are fixed, so wrap a
-second call in `ctx.scope` or call it on `ctx.within(prefix)`.
+`committedArtifact` publishes a file through a managed checkout: it creates the worktree `document`,
+writes `content` to `path` in the local step `write` (identified by the constant
+`committed-artifact/1`, the path, the content and a given `ifMatch`, not the callback text), and
+merges it into the workflow checkout as `publish` (`target: 'checkout'`, `onConflict: 'fail'`). It
+throws before any effect for a path that is not repository-relative; the step refuses a parent that
+resolves outside the checkout; the merge throws on a conflict and on a checkout with uncommitted
+changes. The IDs are fixed, so wrap a second call in `ctx.scope` or call it on `ctx.within(prefix)`.
+
+- **`ifMatch`.** Null, the default, only creates the file: an existing one is refused, also when it
+  already holds `content`. A SHA-256, such as the `sha256` of an earlier receipt, replaces the
+  committed file that has this hash. A missing file, another hash
+  (`Artifact <path> has sha256 <x>, not the expected <y>`) and a symbolic link are refused before
+  the merge, so the workflow checkout does not change. As with `ctx.writeFile`, a file that already
+  holds `content` succeeds whatever hash you pass, and no commit is made.
+- **`onError: 'return'`.** A failed write or merge is saved and returned as `Settled`, so the
+  workflow can branch on it. A resume returns the same failure without running Git, also after the
+  file or the uncommitted change that caused it is gone. A worktree that cannot be created still
+  throws.
+
+```ts
+const saved = await std.exec.committedArtifact(ctx, 'docs/prd.md', text, {
+  ifMatch: input.previousSha256, // null for a first version
+  onError: 'return',
+});
+if (!saved.ok) return { status: 'not-published', reason: saved.error.message };
+```
 
 ```ts
 await std.exec.assertClean(ctx, 'clean');

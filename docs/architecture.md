@@ -40,8 +40,9 @@ definitions to a particular agent harness.
   `std/patterns.ts` re-exports the pattern modules. `committedArtifact`'s write step is
   version-identified (`committed-artifact/1`) through the step definition's internal `identity`
   field, as the built-in helpers are, so its identity does not follow the library's callback text.
-  The durability lint does not read std, so its patterns follow the lint's rules by convention and
-  by test.
+  The mappers of the patterns' settled maps are identified the same way, through the internal
+  `mapperVersion` of `ctx.map`. The durability lint does not read std, so its patterns follow the
+  lint's rules by convention and by test.
 - `src/application/` contains framework-independent execution contracts and small executors.
 - `src/workflow/` contains workflow-specific plans, results, analysis, and executors.
 - `src/workflow/runtime/` defines the typed workflow API and local checkpoint/replay engine.

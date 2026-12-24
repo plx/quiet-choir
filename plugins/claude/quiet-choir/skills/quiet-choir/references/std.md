@@ -218,6 +218,11 @@ quote is not in the source. It ignores case, quotation marks, Markdown marks and
 the parts around `...` in order, and needs at least three words (`minWords`). A match proves that
 the words are there, not that they support the claim: an excerpt that drops a "not" still matches.
 
+`std.exec.committedArtifact(ctx, path, content, { ifMatch, onError })` commits a file to the
+workflow checkout. Without `ifMatch` it only creates one; with the SHA-256 of the committed version
+it replaces that version and refuses any other. `onError: 'return'` gives a refusal, a conflict or a
+checkout with uncommitted changes back as a saved `Settled` result.
+
 The Git range helpers refuse a range that is empty, starts with `-` or contains NUL before running
 anything. A Git read never returns partial output: past `maxOutputBytes` (default 1 MiB) its step
 fails with kind `output-limit`, and a resume with a larger cap reads again. The error of a failed

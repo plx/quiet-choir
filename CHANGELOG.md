@@ -289,6 +289,13 @@
   `config: { 'skills.config': [{ path, enabled: false }] }`. Under `'none'`, `config` no longer
   accepts `skills.include_instructions` or a whole `skills` table. The step identity is unchanged:
   completed `'none'` steps keep replaying, and only new live calls differ.
+- Let `std.exec.committedArtifact` replace a known version and return its failures (#789).
+  `ifMatch: <sha256>` replaces the committed file with that hash and refuses a missing file, another
+  version or a symbolic link before the checkout changes. `onError: 'return'` saves a failed write
+  or merge and returns it as `Settled`. Without options the step keeps its identity, so completed
+  writes still replay. An existing file is now refused with
+  `Artifact <path> already exists at HEAD; pass ifMatch to replace it`, which replaces an `EEXIST`
+  message that showed a private worktree path.
 - Add `std.text.findQuote(source, quote)` and `std.text.plain(text)` (#788), so code can decide
   whether an agent's quote occurs in its source. The match ignores case, quotation marks, Markdown
   marks and line breaks, takes the parts around an ellipsis in order, needs at least three words by

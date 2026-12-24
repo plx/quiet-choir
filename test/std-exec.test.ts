@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, expectTypeOf, it } from 'vitest';
 import {
   NodeProcessRunner,
   defineWorkflow,
@@ -16,9 +16,11 @@ import {
   ExecError,
   type ExecOptions,
   type Harness,
+  type Settled,
   type WorkflowContext,
   type WorkflowDefinition,
   type ProcessRunner,
+  type WriteFileResult,
 } from '../src/index.js';
 import * as std from '../src/std/index.js';
 import { digest } from '../src/workflow/runtime/json.js';
@@ -249,7 +251,9 @@ it('committedArtifact refuses an existing file and a parent that escapes the che
     await std.exec.committedArtifact(ctx, 'exists.md', 'new\n');
     return null;
   });
-  await expect(runWorkflow(existing, options('existing'))).rejects.toThrow(/EEXIST/u);
+  await expect(runWorkflow(existing, options('existing'))).rejects.toThrow(
+    'Artifact exists.md already exists at HEAD; pass ifMatch to replace it',
+  );
   expect(await readFile(join(repo, 'exists.md'), 'utf8')).toBe('old\n');
   const escaping = workflow(z.null(), async (ctx) => {
     await std.exec.committedArtifact(ctx, 'link/x.md', 'x');
@@ -297,3 +301,167 @@ it('committedArtifact replays after a tail failure without writing again', async
   expect(result.steps['notes/publish']?.attempts).toBe(1);
   expect(await readFile(join(repo, 'notes.md'), 'utf8')).toBe('once\n');
 });
+
+const hash = (content: string): string => createHash('sha256').update(content).digest('hex');
+const head = async (): Promise<string> => (await git('rev-parse', 'HEAD')).trim();
+
+/** Publish `content` to `path`, then fail once after the body, so a resume replays the outcome. */
+function publishOnce(
+  path: string,
+  content: string,
+  artifact?: std.exec.CommittedArtifactOptions,
+): WorkflowDefinition<null, unknown> {
+  return workflow(z.unknown(), async (ctx) => {
+    const outcome = await std.exec.committedArtifact(ctx, path, content, artifact);
+    await ctx.step('tail', {
+      input: null,
+      schema: z.null(),
+      run({ attempt }) {
+        if (attempt === 1) throw new Error('Injected tail failure');
+        return null;
+      },
+    });
+    return outcome;
+  });
+}
+
+it.each([undefined, {}, { ifMatch: null }, { ifMatch: undefined, onError: 'throw' as const }])(
+  'committedArtifact keeps the identity of a write without a baseline (%j)',
+  async (artifact) => {
+    const publish = workflow(z.unknown(), (ctx) =>
+      std.exec.committedArtifact(ctx, 'notes.md', 'once\n', artifact),
+    );
+    await runWorkflow(publish, options('identity'));
+    const write = (await readRun(options('identity'))).steps['write'];
+    // Recorded with the helper as it was before `ifMatch` and `onError` existed (#789), so writes
+    // completed by then still replay. `cwd` and `worktree` name temporary paths.
+    expect(write?.identity).toMatchObject({
+      input: 'ac1c73a2f2f2c80c0baf4887d57ca63ddab20f50944f9453785843a3223690eb',
+      onError: 'a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f',
+      schema: '199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2',
+      version: 'caaa0e72519502405f124a8df379dfc74e5ce5a6e42f8236ab0b08b80a38faa3',
+    });
+    expect(Object.keys(write?.identity ?? {}).sort()).toEqual(
+      ['cwd', 'input', 'kind', 'onError', 'schema', 'version', 'worktree'].sort(),
+    );
+  },
+);
+
+it('committedArtifact replaces the committed version that ifMatch names', async () => {
+  const publish = publishOnce('exists.md', 'new\n', { ifMatch: hash('old\n') });
+  await expect(runWorkflow(publish, options('replace'))).rejects.toThrow('Injected tail failure');
+  expect(await readFile(join(repo, 'exists.md'), 'utf8')).toBe('new\n');
+  expect(await git('show', 'HEAD:exists.md')).toBe('new\n');
+  expect(await git('status', '--porcelain')).toBe('');
+  const published = await head();
+  // The replay keeps the baseline it found; it does not read the new file as another version.
+  const result = await runWorkflow(publish, { ...options('replace'), resume: true });
+  expect(result.output).toEqual({
+    path: join(repo, 'exists.md'),
+    sha256: hash('new\n'),
+    bytes: 4,
+    previousSha256: hash('old\n'),
+  });
+  expect(result.steps['write']?.attempts).toBe(1);
+  expect(await head()).toBe(published);
+});
+
+it('committedArtifact with ifMatch accepts content that is already committed, as writeFile does', async () => {
+  const before = await head();
+  const publish = workflow(z.unknown(), (ctx) =>
+    std.exec.committedArtifact(ctx, 'exists.md', 'old\n', { ifMatch: hash('older\n') }),
+  );
+  const result = await runWorkflow(publish, options('present'));
+  expect(result.output).toMatchObject({ sha256: hash('old\n'), previousSha256: hash('old\n') });
+  expect(await head()).toBe(before);
+});
+
+it.each([
+  [
+    'another version',
+    'exists.md',
+    `Artifact exists.md has sha256 ${hash('old\n')}, not the expected ${hash('x')}`,
+  ],
+  [
+    'a missing file',
+    'docs/absent.md',
+    `Artifact docs/absent.md is missing, not the expected sha256 ${hash('x')}`,
+  ],
+  ['a symbolic link', 'link', 'Artifact link is not a regular file'],
+])(
+  'committedArtifact with ifMatch refuses %s and leaves the checkout alone',
+  async (_name, path, message) => {
+    const before = await head();
+    const publish = workflow(z.unknown(), (ctx) =>
+      std.exec.committedArtifact(ctx, path, 'new\n', { ifMatch: hash('x') }),
+    );
+    await expect(runWorkflow(publish, options('mismatch'))).rejects.toThrow(message);
+    expect(await head()).toBe(before);
+    expect(await git('status', '--porcelain')).toBe('');
+    expect(await readFile(join(repo, 'exists.md'), 'utf8')).toBe('old\n');
+  },
+);
+
+it.each(['', 'old', hash('x').toUpperCase(), `${hash('x')}\n`])(
+  'committedArtifact refuses %j as ifMatch before any effect',
+  async (ifMatch) => {
+    const publish = workflow(z.unknown(), (ctx) =>
+      std.exec.committedArtifact(ctx, 'exists.md', 'new\n', { ifMatch, onError: 'return' }),
+    );
+    const run = options('bad-baseline');
+    await expect(runWorkflow(publish, run)).rejects.toThrow(
+      'ifMatch must be null or a SHA-256 of 64 lowercase hexadecimal characters',
+    );
+    expect((await readRun(run)).steps).toEqual({});
+  },
+);
+
+it("committedArtifact returns the receipt or the saved failure with onError: 'return'", async () => {
+  const publish = workflow(z.unknown(), async (ctx) => {
+    const settled = await std.exec.committedArtifact(ctx, 'notes.md', 'a', { onError: 'return' });
+    expectTypeOf(settled).toEqualTypeOf<Settled<WriteFileResult>>();
+    const thrown = await ctx.scope('again', () =>
+      std.exec.committedArtifact(ctx, 'more.md', 'b', { ifMatch: null }),
+    );
+    expectTypeOf(thrown).toEqualTypeOf<WriteFileResult>();
+    return [settled, thrown.previousSha256];
+  });
+  expect((await runWorkflow(publish, options('settled'))).output).toEqual([
+    {
+      ok: true,
+      value: { path: join(repo, 'notes.md'), sha256: hash('a'), bytes: 1, previousSha256: null },
+    },
+    null,
+  ]);
+});
+
+it.each([
+  ['an existing file', {}, 'exists.md', /^Artifact exists\.md already exists at HEAD/u],
+  ['another version', { ifMatch: hash('x') }, 'exists.md', /^Artifact exists\.md has sha256/u],
+  ['a dirty checkout', {}, 'notes.md', /uncommitted|clean|dirty/iu],
+] as const)(
+  "committedArtifact settles %s with onError: 'return', and a resume replays it without Git",
+  async (_name, artifact, path, message) => {
+    if (path === 'notes.md') await writeFile(join(repo, 'exists.md'), 'edited\n');
+    const publish = publishOnce(path, 'new\n', { ...artifact, onError: 'return' });
+    await expect(runWorkflow(publish, options('settle'))).rejects.toThrow('Injected tail failure');
+    // The cause goes away, and the saved failure stays the answer.
+    await git('checkout', '--quiet', '--', '.');
+    await git('rm', '--quiet', 'exists.md');
+    await git('commit', '--quiet', '-m', 'remove');
+    const removed = await head();
+    const processRunner: ProcessRunner = {
+      run(request) {
+        throw new Error(`Unexpected command: ${JSON.stringify(request)}`);
+      },
+    };
+    const result = await runWorkflow(publish, {
+      ...options('settle'),
+      processRunner,
+      resume: true,
+    });
+    expect(result.output).toMatchObject({ ok: false, error: { attempts: 1 } });
+    expect((result.output as { error: { message: string } }).error.message).toMatch(message);
+    expect(await head()).toBe(removed);
+  },
+);
