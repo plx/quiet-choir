@@ -197,7 +197,7 @@ describe('std result schemas', () => {
       'investigate.ResearchResult': '8f67104206b1196c',
       'investigate.TestedHypothesis': '8709d9e612b378d0',
       'lenses.LensSchema': '62a7795cb2b65fb1',
-      'panels.HuntResult': 'd54cc2996a291816',
+      'panels.HuntResult': 'cfc371ffa3647dc6',
       'panels.LensAnswer(Findings)': '1e2ba1b9924b61bb',
       'panels.LensPanelResult(Findings)': 'ac730fc95e5d220b',
       'panels.Verified(Finding)': 'ebf1cfe593d79309',

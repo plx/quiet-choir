@@ -110,6 +110,12 @@
   `workflow cancel` stopped does not count, and `attemptHistory[].endedBy` says why it ended. **To
   get past the limit in a run that already has three failed sessions of a step, change the step or
   pass the flag.**
+- End `std.patterns.hunt` after a round in which every finder failed, and give `maxCalls` the
+  default 80 (#23; amends ADR 0068). A hunt whose finders all failed for one reason ran all its
+  rounds, and a hunt without `maxCalls` had no limit at all. `ended` has the new value
+  `'finders-failed'`. **Pass a larger `maxCalls` for a longer hunt.** A workflow whose `output` is
+  `HuntResult` has a changed output schema, so an unfinished run of it needs `--accept-code-change`
+  to resume.
 - Say what to change first after an agent step failed in a way that a new session would repeat
   (#23). `recoveryHint` and `next` offered a plain `resume`. They now name the prompt, the schema or
   the limit, or the flag when a plain resume would be refused. `error.details` of a failure that a

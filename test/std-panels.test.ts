@@ -791,6 +791,39 @@ describe('hunt', () => {
     });
   });
 
+  it('ends after a round in which every finder failed, and not after one where some did', async () => {
+    const down = new Error('offline');
+    const all = hunters({ '0/a': [f1], '1/c': down, '1/d': down });
+    const result = await replayAfterTail(search(), null, all, root);
+    const output = result.output as unknown as panels.HuntResult;
+    roundTrip(panels.HuntResult, output);
+    expect(output).toMatchObject({
+      findings: [f1],
+      rounds: 2,
+      failedFinders: 2,
+      ended: 'finders-failed',
+      status: 'degraded',
+    });
+    expect(all.ids().filter((id) => id.endsWith('/find'))).toHaveLength(4);
+    expect(logs(result)).toEqual([
+      ['Every finder of round 1 failed; the hunt ends.', { round: 1 }],
+    ]);
+    const some = await run(search({ rounds: 2 }), hunters({ '0/a': down }), 'some');
+    expect(some.output).toMatchObject({ rounds: 2, failedFinders: 1, ended: 'round-limit' });
+  });
+
+  it('admits 80 calls unless told otherwise', async () => {
+    const many = Array.from({ length: 30 }, (_, index) =>
+      finding(`Bug ${String(index)}`, 'low', `src/${String(index)}.ts`),
+    );
+    const harness = hunters({ '0/a': many.slice(0, 20), '0/b': many.slice(20) });
+    const result = await run(search({ seats: 3 }), harness);
+    // Two finders, and three seats for as many findings as fit.
+    expect(result.output).toMatchObject({ callsAdmitted: 80, ended: 'call-limit', rounds: 1 });
+    const { unverified } = result.output as unknown as panels.HuntResult;
+    expect(unverified).toHaveLength(4);
+  });
+
   it('admits calls up to maxCalls, logs what it leaves out and ends at the call limit', async () => {
     const harness = hunters({ '0/a': [f3, f1], '0/b': [f2] });
     const result = await replayAfterTail(

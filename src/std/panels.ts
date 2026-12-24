@@ -842,6 +842,9 @@ export interface HuntPrompts extends VerifyPrompts {
     ((lens: Lens, subject: string, known: readonly Finding[]) => string | Prompt) | undefined;
 }
 
+/** The `maxCalls` of a hunt that sets none. */
+const DEFAULT_HUNT_CALLS = 80;
+
 /** Options of {@link hunt}. */
 export interface HuntOptions {
   /** The scope for every step this pattern records. */
@@ -875,7 +878,7 @@ export interface HuntOptions {
   /** How many upholding seats confirm a finding; defaults to `'majority'`. */
   readonly rule?: Rule | undefined;
   /**
-   * The most agent calls to admit, finders and skeptic seats together; unlimited when omitted.
+   * The most agent calls to admit, finders and skeptic seats together; defaults to 80.
    * Lenses and findings the cap leaves out are logged with `ctx.log`, the skipped findings are
    * returned in `unverified`, and the hunt ends with `ended: 'call-limit'`.
    */
@@ -907,7 +910,7 @@ export interface HuntResult {
   readonly refuted: Verified<Finding>[];
   /** The findings whose missing seats left the vote open, most severe first. */
   readonly undecided: Verified<Finding>[];
-  /** New findings the call cap left unverified, most severe first; empty without `maxCalls`. */
+  /** New findings the call cap left unverified, most severe first. */
   readonly unverified: Finding[];
   /** How many rounds ran. */
   readonly rounds: number;
@@ -921,9 +924,10 @@ export interface HuntResult {
   readonly callsAdmitted: number;
   /**
    * Why the hunt stopped: `'dry'` after `patience` consecutive dry rounds with every lens run,
-   * `'round-limit'` after `rounds` rounds, or `'call-limit'` when `maxCalls` left work out.
+   * `'round-limit'` after `rounds` rounds, `'call-limit'` when `maxCalls` left work out, or
+   * `'finders-failed'` after a round in which every finder failed.
    */
-  readonly ended: 'dry' | 'round-limit' | 'call-limit';
+  readonly ended: 'dry' | 'round-limit' | 'call-limit' | 'finders-failed';
   /** How many finder and skeptic calls failed: `failedFinders + failedVotes`. */
   readonly failures: number;
   /**
@@ -945,7 +949,7 @@ export const HuntResult: z.ZodType<HuntResult> = z.strictObject({
   failedFinders: Count,
   failedVotes: Count,
   callsAdmitted: Count,
-  ended: z.enum(['dry', 'round-limit', 'call-limit']),
+  ended: z.enum(['dry', 'round-limit', 'call-limit', 'finders-failed']),
   failures: Count,
   status: Health,
 });
@@ -1005,8 +1009,9 @@ function severest(verdicts: readonly Verified<Finding>[]): Verified<Finding>[] {
  *
  * A round is dry when it adds no new finding and no finder failed. The hunt stops after `patience`
  * consecutive dry rounds, but never before every lens of the pool has run once (a dry window says
- * nothing about the lenses it did not run); after `rounds` rounds; or when `maxCalls` cannot admit
- * the next round's lenses or a new finding's seats. The loop follows `std.flow.untilDry` but runs
+ * nothing about the lenses it did not run); after `rounds` rounds; when `maxCalls` cannot admit the
+ * next round's lenses or a new finding's seats; or after a round in which every finder failed,
+ * because the next round would most likely fail for the same reason. The loop follows `std.flow.untilDry` but runs
  * its own rounds, so the call cap can end it early. Failed finders and seats are journaled, so a
  * resume replays the same rounds without new calls.
  *
@@ -1031,8 +1036,7 @@ export async function hunt(ctx: WorkflowContext, options: HuntOptions): Promise<
   const perRound = positiveInt('perRound', options.perRound ?? 3);
   const rounds = positiveInt('rounds', options.rounds ?? 4);
   const patience = positiveInt('patience', options.patience ?? 2);
-  const maxCalls =
-    options.maxCalls === undefined ? Infinity : positiveInt('maxCalls', options.maxCalls);
+  const maxCalls = positiveInt('maxCalls', options.maxCalls ?? DEFAULT_HUNT_CALLS);
   const rule = options.rule ?? 'majority';
   const { seats } = options;
   if (typeof seats === 'number') seatCount(seats, rule);
@@ -1057,6 +1061,7 @@ export async function hunt(ctx: WorkflowContext, options: HuntOptions): Promise<
     let failedFinders = 0;
     let callsAdmitted = 0;
     let limited = false;
+    let blind = false;
     const dry = (): boolean => streak >= patience && ranLenses.size === pool.length;
     while (ran < rounds && !dry()) {
       const n = ran;
@@ -1124,13 +1129,15 @@ export async function hunt(ctx: WorkflowContext, options: HuntOptions): Promise<
       if (round.failed > 0) {
         failedFinders += round.failed;
         streak = 0;
+        blind = round.failed === picked.length;
       } else if (round.added.length === 0) {
         dryRounds += 1;
         streak += 1;
       } else {
         streak = 0;
       }
-      if (limited) break;
+      if (blind) ctx.log(`Every finder of round ${String(n)} failed; the hunt ends.`, { round: n });
+      if (limited || blind) break;
     }
     const failedVotes = verdicts.reduce((sum, tallied) => sum + tallied.failedVotes, 0);
     const confirmed = severest(verdicts.flatMap((tallied) => tallied.confirmed));
@@ -1145,7 +1152,7 @@ export async function hunt(ctx: WorkflowContext, options: HuntOptions): Promise<
       failedFinders,
       failedVotes,
       callsAdmitted,
-      ended: limited ? 'call-limit' : dry() ? 'dry' : 'round-limit',
+      ended: blind ? 'finders-failed' : limited ? 'call-limit' : dry() ? 'dry' : 'round-limit',
       failures: failedFinders + failedVotes,
       status: statusOf(failedFinders + failedVotes),
     };
