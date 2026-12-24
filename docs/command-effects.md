@@ -240,10 +240,11 @@ await ctx.step('suite', {
 ```
 
 When the limit passes, `context.signal` aborts, which also stops the running commands. The attempt
-fails with kind `timeout` once the callback has ended, also when the callback returned a value.
-`retry` and `onError` then work as for any failure. A callback that ignores its signal is not
-abandoned: it could still work while the next attempt starts, so the runtime waits for it. Nothing
-can stop synchronous work such as `execFileSync` either; its attempt fails once that work has ended.
+fails with kind `timeout` once the callback has ended, also when the callback returned a value. Only
+a configuration error stays what it is, because `onError: 'return'` must not save it. `retry` and
+`onError` then work as for any failure. A callback that ignores its signal is not abandoned: it
+could still work while the next attempt starts, so the runtime waits for it. Nothing can stop
+synchronous work such as `execFileSync` either; its attempt fails once that work has ended.
 
 `workflow tick` lets a callback with a limit finish [after its deadline](waits.md#the-deadline), as
 it does a command, and stops one without. So give a long callback a limit when tick may run it. The

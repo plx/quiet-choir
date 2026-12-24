@@ -123,12 +123,10 @@ export function classifyAttemptFailure(input: AttemptFailureInput): AttemptFailu
   const { agent, sessionsSpent, windowSpent } = input;
   const scoped = aborted && !checkpointProblem;
   const kind = scoped ? 'cancelled' : errorKind(cause);
-  const configuration = cause instanceof ConfigurationError;
-  const authoring = cause instanceof PromptError;
-  const markFatal = configuration || authoring;
-  const infrastructure = checkpointProblem || configuration;
+  const markFatal = isAuthorsFailure(cause);
+  const infrastructure = checkpointProblem || cause instanceof ConfigurationError;
   // fatal deliberately reads errorKind(cause), not the scope-adjusted kind.
-  const fatal = scoped || errorKind(cause) === 'cancelled' || infrastructure || authoring;
+  const fatal = scoped || errorKind(cause) === 'cancelled' || infrastructure || markFatal;
   const goesOn = !fatal && !sessionsSpent;
   const suspend = goesOn && windowSpent && kind === 'rate-limit';
   const retry = goesOn && !suspend && attempt < maxAttempts && retries(retryOn, kind, agent);
@@ -146,6 +144,15 @@ export function classifyAttemptFailure(input: AttemptFailureInput): AttemptFailu
     settle,
     suspend,
   };
+}
+
+/**
+ * Whether an attempt failed over its configuration or its prompt. Only a correction by the author
+ * helps, so such a failure is never retried or settled, whatever else happened to the attempt.
+ * @internal
+ */
+export function isAuthorsFailure(cause: unknown): boolean {
+  return cause instanceof ConfigurationError || cause instanceof PromptError;
 }
 
 function retries(

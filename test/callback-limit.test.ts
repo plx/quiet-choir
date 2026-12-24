@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, vi } from 'vitest';
 
 import {
+  ConfigurationError,
   defineWorkflow,
   readRun,
   WorkflowRunError,
@@ -97,6 +98,38 @@ describe('the time limit of a callback', () => {
       ]);
     },
   );
+
+  it('does not hide a configuration failure whose cleanup took too long', async ({
+    stateDir,
+    runs,
+  }) => {
+    let calls = 0;
+    const definition = workflow(
+      (ctx) =>
+        ctx.step('slow', {
+          ...step(async () => {
+            calls++;
+            try {
+              throw new ConfigurationError('No package registry is configured.');
+            } finally {
+              await delay(LIMIT * 3);
+            }
+          }),
+          timeoutMs: LIMIT,
+          retry: { maxAttempts: 2, delayMs: 1 },
+          onError: 'return',
+        }),
+      z.json() as never,
+    );
+    await expect(runs.run(definition, options(stateDir))).rejects.toThrow('No package registry');
+    expect(calls).toBe(1);
+    // Not saved as an outcome, so a resume runs the step again once this is corrected.
+    expect((await readRun(options(stateDir))).steps['slow']).toMatchObject({
+      status: 'failed',
+      output: null,
+      attemptHistory: [{ errorKind: 'configuration' }],
+    });
+  });
 
   it('is new for each attempt, and follows retry and onError as any timeout does', async ({
     stateDir,
