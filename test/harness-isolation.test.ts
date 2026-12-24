@@ -303,6 +303,8 @@ it('warns on resumed host variable name changes without fingerprinting credentia
     stateDir: join(directory, 'runs'),
     cwd: directory,
     harness,
+    // Two equal failures would otherwise end the step before its third session.
+    maxStepAgentAttempts: null,
   };
   await expect(runWorkflow(workflow, { ...options, input: null })).rejects.toThrow('retry');
   vi.stubEnv('ANTHROPIC_API_KEY', 'credential-two');

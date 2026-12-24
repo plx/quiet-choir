@@ -16,6 +16,7 @@ import {
   spellingAdvice,
   type RecoveryCause,
 } from '../runtime/recovery-hint.js';
+import { failedStepAdvice, type StepAdvice } from '../runtime/step-sessions.js';
 import type { RunRecord } from '../runtime/store.js';
 
 // The runtime builds its own refusal commands, so these live there; they stay importable here.
@@ -79,11 +80,53 @@ function canFork(run: RunRecord | null | undefined): boolean {
 }
 
 /**
+ * The entries for an agent step whose failure needs a change first. When a resume without a change
+ * is refused, one entry has the flag that starts another session anyway; it is the only entry when
+ * the cause lies outside the step, because nothing else would admit the session.
+ */
+function stepNext(
+  run: RunRecord,
+  advice: StepAdvice,
+  stateDir: string,
+  launcher: CommandLauncher | undefined,
+): NextCommand[] {
+  const { change, errorKind, newCount, refusal, stepId } = advice;
+  const failed = errorKind === null ? '' : ` It failed with kind ${errorKind}.`;
+  const command = (why: string, ...flags: string[]): NextCommand => ({
+    why: `${why} Completed steps are reused.`,
+    argv: resume(launcher, run, run.id, stateDir, ...flags),
+  });
+  if (refusal === undefined)
+    return [
+      command(
+        `${change} first, then resume.${failed} A new session would probably fail the same way.`,
+        '--accept-code-change',
+      ),
+    ];
+  const higher = ['--max-step-agent-attempts', String(refusal.nextLimit)];
+  return newCount
+    ? [
+        command(
+          `${change} first, then resume.${failed} Without a change this resume is refused.`,
+          '--accept-code-change',
+        ),
+        command(`Start another session of ${stepId} without a change.`, ...higher),
+      ]
+    : [
+        command(
+          `${change} first, then resume.${failed} The step has no session left, so this raises its limit.`,
+          ...higher,
+        ),
+      ];
+}
+
+/**
  * A failed run's follow-ups, chosen by its saved {@link RecoveryCause} as the recovery hint is
  * ([ADR 0006](../../../docs/decisions/0006-code-change-recovery.md)). A plain resume would repeat a
  * grant, divergence, settled-map or run-budget failure, so those causes get the grant, fork or cap
- * that the hint names instead. Every other cause, and a record saved before the cause was (schema
- * revision 10), keeps the plain resume. A legacy (format 1) run gets no fork entry.
+ * that the hint names instead. An agent step that would probably fail the same way, or that has no
+ * session left, gets {@link stepNext}. Every other cause, and a record saved before the cause was
+ * (schema revision 10), keeps the plain resume. A legacy (format 1) run gets no fork entry.
  */
 function failedNext(
   run: RunRecord,
@@ -96,6 +139,8 @@ function failedNext(
     canFork(run)
       ? [{ why, argv: fork(launcher, launchSource(run, entrypoint), run.id, stateDir) }]
       : [];
+  const advice = failedStepAdvice(run, cause);
+  if (advice) return stepNext(run, advice, stateDir, launcher);
   switch (cause?.kind) {
     case 'grant':
       // Only under requireGrants, which the record keeps (saved before the body starts, and by a

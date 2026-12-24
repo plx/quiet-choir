@@ -23,6 +23,7 @@ export default class WorkflowResume extends WorkflowCommand {
     readonly 'max-run-cost-usd': string | undefined;
     readonly 'max-run-agent-attempts': string | undefined;
     readonly 'max-window-utilization': string | undefined;
+    readonly 'max-step-agent-attempts': string | undefined;
     readonly 'state-dir': string | undefined;
     readonly json: boolean | undefined;
     readonly full: boolean | undefined;
@@ -122,6 +123,7 @@ export default class WorkflowResume extends WorkflowCommand {
         flags['max-run-cost-usd'],
         flags['max-run-agent-attempts'],
         flags['max-window-utilization'],
+        flags['max-step-agent-attempts'],
       );
       harness = await readHarnessSelection(
         flags.harness ?? 'cli',

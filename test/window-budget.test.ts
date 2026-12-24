@@ -13,6 +13,7 @@ import {
   CliHarness,
   defineWorkflow,
   FanOutError,
+  HarnessError,
   readRun,
   RunBudgetExceededError,
   runWorkflow,
@@ -273,6 +274,7 @@ describe('the gate in a run', () => {
       maxRunCostUsd: null,
       maxRunAgentAttempts: null,
       maxWindowUtilization: 0.5,
+      maxStepAgentAttempts: 3,
     });
     const stop = {
       stepId: 'two',
@@ -550,6 +552,151 @@ describe('the gate in a run', () => {
       }
     },
   );
+
+  describe('an attempt that hits the spent window', () => {
+    /** Fails `hit` with a 429 that carries `report`, until `open` says that the window is. */
+    const spent = (report: RateLimitDiagnostics, costUsd = 4) => {
+      const calls: string[] = [];
+      let start: () => void = () => undefined;
+      // The first `hit` fails only once `later` runs, so the refusal never comes before it.
+      const later = new Promise<void>((resolve) => {
+        start = resolve;
+      });
+      const agent = {
+        calls,
+        open: false,
+        report,
+        async invoke(request: Parameters<Harness['invoke']>[0]) {
+          const { prompt } = request.options;
+          calls.push(prompt);
+          if (prompt === 'later') start();
+          if (prompt !== 'hit' || agent.open) return { text: 'ok', sessionId: null };
+          await later;
+          throw new HarnessError({
+            harness: 'claude',
+            kind: 'rate-limit',
+            exit: { code: 1, signal: null },
+            failure: null,
+            reason: 'usage limit',
+            stderr: '',
+            stdout: '',
+            usage: { inputTokens: 1, outputTokens: 1, costUsd },
+            diagnostics: { rateLimit: agent.report },
+          });
+        },
+      };
+      return agent;
+    };
+    // `later` is recorded after `hit` failed, and completes while the run drains.
+    const beside = (onError: 'throw' | 'return') =>
+      defineWorkflow({
+        ...base,
+        output: z.unknown(),
+        async run(ctx) {
+          const [hit] = await Promise.all([
+            ctx.claude.text('hit', { prompt: 'hit', onError }),
+            ctx.codex.text('later', { prompt: 'later' }),
+          ]);
+          return hit;
+        },
+      });
+
+    it.each(['throw', 'return'] as const)(
+      'suspends the run at once under onError %s, and the call is made again after the reset',
+      async (onError) => {
+        const stateDir = await directory();
+        const agent = spent(reportAt(1));
+        const clock = clockAt(wake - hour);
+        const options = { stateDir, runId: 'hit', harness: agent, clock };
+        const result = await runWorkflow(beside(onError), {
+          ...options,
+          input: null,
+          maxWindowUtilization: 0.9,
+        });
+        expect(result).toMatchObject({
+          status: 'suspended',
+          nextWakeAt: wake,
+          error: null,
+          budgetStop: { stepId: 'hit', metric: 'maxWindowUtilization', observed: 1, limit: 0.9 },
+        });
+        // The attempt failed, but the body never saw it: nothing is saved as the step's outcome.
+        expect(result.steps['hit']).toMatchObject({
+          status: 'cancelled',
+          attempts: 1,
+          attemptHistory: [{ status: 'failed', errorKind: 'rate-limit' }],
+        });
+        expect(result.steps['hit']).not.toHaveProperty('settledError');
+        expect(result.steps['later']?.status).toBe('completed');
+        agent.open = true;
+        clock.at = wake;
+        const done = await runWorkflow(beside(onError), {
+          ...options,
+          resume: true,
+          strictReplay: true,
+        });
+        // No healed-step warning either, which strict replay would stop at.
+        expect(done).toMatchObject({ status: 'completed', replayWarnings: [] });
+        expect(agent.calls.toSorted()).toEqual(['hit', 'hit', 'later']);
+      },
+    );
+
+    it.each([
+      ['the reset is unknown', reportAt(1, null), 0.9],
+      ['the window has room', reportAt(0.8), 0.9],
+      ['no gate is set', reportAt(1), null],
+    ] as const)('fails the run when %s', async (_name, report, cap) => {
+      const stateDir = await directory();
+      const failure: unknown = await runWorkflow(beside('throw'), {
+        stateDir,
+        runId: 'hit',
+        input: null,
+        harness: spent(report),
+        clock: clockAt(wake - hour),
+        maxWindowUtilization: cap,
+      }).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(WorkflowRunError);
+      expect((failure as WorkflowRunError).cause).toBeInstanceOf(HarnessError);
+      expect((failure as WorkflowRunError).run.steps['hit']?.status).toBe('failed');
+    });
+
+    it('fails with the third session that hits it, instead of waiting for a refused fourth', async () => {
+      const stateDir = await directory();
+      const agent = spent(reportAt(1));
+      const clock = clockAt(wake - hour);
+      const options = {
+        stateDir,
+        runId: 'loop',
+        harness: agent,
+        clock,
+        maxWindowUtilization: 0.9,
+      };
+      const outcomes: string[] = [];
+      for (let n = 0; n < 4; n++) {
+        const outcome = await runWorkflow(beside('throw'), {
+          ...options,
+          ...(n === 0 ? { input: null } : { resume: true }),
+        }).then(
+          (run) => run.status,
+          () => 'failed',
+        );
+        outcomes.push(outcome);
+        // Each session reports the window that was open to it as spent.
+        clock.at += 1;
+        if (n < 3) agent.calls.length = 0;
+        const steps = (await readRun({ stateDir, runId: 'loop' })).steps;
+        for (const attempt of steps['hit']?.attemptHistory ?? [])
+          expect(attempt.errorKind).toBe('rate-limit');
+        // Tick would resume at the reset; the report of an earlier window no longer closes the gate.
+        clock.at = wake + n * hour;
+        agent.report = reportAt(1, T + (n + 1) * 3600);
+      }
+      expect(outcomes).toEqual(['suspended', 'suspended', 'failed', 'failed']);
+      expect(agent.calls).toEqual([]);
+      const record = await readRun({ stateDir, runId: 'loop' });
+      expect(record.steps['hit']?.attempts).toBe(3);
+      expect(record.budgetStop).toMatchObject({ metric: 'maxStepAgentAttempts', observed: 3 });
+    });
+  });
 
   it('counts a committed report while its on-failure transcript discard is still pending', async () => {
     const stateDir = await directory();

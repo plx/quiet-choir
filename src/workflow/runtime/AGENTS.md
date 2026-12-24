@@ -35,14 +35,16 @@ failures never become fallback values. Configuration failures are a missing harn
 adapter, plus a `ConfigurationError` thrown by an adapter or worktree isolation for validation that
 fails before launch. A `PromptError` (ADR 0064) is fatal the same way, but is not infrastructure. A
 failure of a kind in `throwOn` is not settled either: it is an ordinary failure that a resume runs
-again. `namesErrorKind` in `step-error.ts` is the one match for `retry.on` and for the `throwOn` of
-calls, maps and child frames. Retry filtering remains policy; retain every attempt's diagnostics. Do
-not infer handling from JavaScript error identity/cause chains. `attempt-failure.ts` is the single
-place these attempt rules are encoded. It also returns the attempt's `failureOrigin`, a recorded
-fact for fixture export that no retry, settlement, replay or reuse rule may read. Every failed
-attempt gets one, `other` when nothing more is known; take it from the error's class or the site
-that raised it (`commandFailure` marks a rejection in `executeCommand`), never from a message, name
-or stack. Text is read only for attempts saved before the field, in `loader/fixtures.ts`. See
+again. Neither is a rate limit that closed the run's window gate until a known reset: the run
+suspends, and the body never sees the failure. `namesErrorKind` in `step-error.ts` is the one match
+for `retry.on` and for the `throwOn` of calls, maps and child frames. Retry filtering remains
+policy; retain every attempt's diagnostics. Do not infer handling from JavaScript error
+identity/cause chains. `attempt-failure.ts` is the single place these attempt rules are encoded. It
+also returns the attempt's `failureOrigin`, a recorded fact for fixture export that no retry,
+settlement, replay or reuse rule may read. Every failed attempt gets one, `other` when nothing more
+is known; take it from the error's class or the site that raised it (`commandFailure` marks a
+rejection in `executeCommand`), never from a message, name or stack. Text is read only for attempts
+saved before the field, in `loader/fixtures.ts`. See
 [ADR 0007](../../../docs/decisions/0007-durable-failure-outcomes.md).
 
 Settled maps require explicit journal IDs. Each committed item owns its leaf and nested-map IDs;
@@ -219,7 +221,10 @@ Usage normalization is runtime validation, separate from the frozen usage identi
 custom JSON extras and raw provider evidence; unknown measurements are never free work. Sum attempt
 history once, exclude fork reuse, and flag legacy fallback. Budget refusals latch per execution and
 wait for admitted agent outcomes before rejecting; never abort paid siblings or settle the stop as
-workflow data. Resume marks prior running agent attempts interrupted. See
+workflow data. Resume marks prior running agent attempts interrupted. `step-sessions.ts` is the
+single place that decides how many sessions one agent step may start and what to advise after its
+failure. It reads only the step's saved attempts, so a new way to end a session must say in
+`endedBy` when the session itself is not to blame. See
 [ADR 0025](../../../docs/decisions/0025-attempt-usage-and-run-budgets.md).
 
 Inline children own frame records and operation scopes, not cached bodies or separate runs. Keep

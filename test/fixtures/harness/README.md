@@ -28,6 +28,11 @@ whose text differs; `--refresh` never rewrites these two. The other three messag
 the type `usage_limit_reached` (a closed plan window) and `insufficient_quota` (#906). The start of
 both messages is the same on 0.157.1 and 0.160.0.
 
+`claude-structured-retries` holds what Claude Code 2.1.358 prints when the local fake API answers
+with an invalid structured answer every time and the turn limit leaves room (#23): after the fifth
+wrong answer it gives up with `error_max_structured_output_retries`, and exits 1. `harness-stream/`
+has the same case as a stream.
+
 `claude-overloaded-500.json` and `claude-overloaded-529.json` are synthetic, not CLI captures: each
 copies the `claude-api-error` envelope below and changes only `api_error_status` (500 or 529) and
 the result text, which ends in `(synthetic)` so the files stay recognizable. They supply the

@@ -1,0 +1,266 @@
+// The limit on the sessions of one agent step (#23), as a pure table over saved attempts.
+import { describe, expect, it } from 'vitest';
+import type { AttemptRecord } from '../src/index.js';
+import {
+  DEFAULT_STEP_AGENT_ATTEMPTS,
+  describeStepSessions,
+  stepAgentAttemptLimit,
+  stepSessionRefusal,
+  stepSessions,
+  type SessionDefinition,
+} from '../src/workflow/runtime/step-sessions.js';
+
+const definition: SessionDefinition = {
+  fingerprint: 'a',
+  requestedModel: null,
+  effort: null,
+  policy: {
+    retry: { maxAttempts: 1, delayMs: 100 },
+    maxTurns: 10,
+    maxBudgetUsd: 0.5,
+    timeoutMs: 300_000,
+    maxRetainedBytes: 1000,
+  },
+};
+
+function usage(costUsd: number | null, outputTokens: number | null = null) {
+  return { inputTokens: null, outputTokens, costUsd };
+}
+
+let number = 0;
+/** A failed attempt whose message no other attempt repeats, unless `changes` says otherwise. */
+function attempt(changes: Partial<AttemptRecord> = {}): AttemptRecord {
+  number++;
+  return {
+    ...definition,
+    sources: {},
+    attempt: number,
+    startedAt: '2026-12-24T00:00:00.000Z',
+    finishedAt: '2026-12-24T00:01:00.000Z',
+    status: 'failed',
+    errorKind: 'process',
+    error: `failure ${'x'.repeat(number)}`,
+    usage: usage(1),
+    ...changes,
+  };
+}
+
+const refusal = (
+  history: readonly AttemptRecord[],
+  next: Partial<SessionDefinition> = {},
+  limit: number | null = DEFAULT_STEP_AGENT_ATTEMPTS,
+) => stepSessionRefusal(history, { ...definition, ...next }, limit);
+
+const policy = (changes: Partial<SessionDefinition['policy']>): SessionDefinition['policy'] => ({
+  ...definition.policy,
+  ...changes,
+});
+
+describe('the number of sessions', () => {
+  it('admits three and refuses the fourth', () => {
+    expect(refusal([])).toBeUndefined();
+    expect(refusal([attempt(), attempt()])).toBeUndefined();
+    expect(refusal([attempt(), attempt(), attempt()])).toMatchObject({
+      reason: 'limit',
+      limit: 3,
+      nextLimit: 4,
+      sessions: { count: 3, costUsd: 3, unknownCosts: 0, repeated: null },
+    });
+  });
+
+  it('uses 3 for a record without a limit, and null for off', () => {
+    expect(stepAgentAttemptLimit(undefined)).toBe(3);
+    expect(stepAgentAttemptLimit({})).toBe(3);
+    expect(stepAgentAttemptLimit({ maxStepAgentAttempts: 7 })).toBe(7);
+    expect(stepAgentAttemptLimit({ maxStepAgentAttempts: null })).toBeNull();
+    const same = attempt({ error: 'same' });
+    expect(refusal([same, same, same, same], {}, null)).toBeUndefined();
+  });
+
+  it('lets an explicit retry.maxAttempts above the limit win, and refuses after it', () => {
+    const next = { policy: policy({ retry: { maxAttempts: 5, delayMs: 1 } }) };
+    const four = [attempt(), attempt(), attempt(), attempt()];
+    expect(refusal(four, next)).toBeUndefined();
+    expect(refusal([...four, attempt()], next)).toMatchObject({ limit: 5, nextLimit: 6 });
+  });
+
+  const three = (changes: Partial<AttemptRecord>) => [1, 2, 3].map(() => attempt(changes));
+  it.each<[string, Partial<AttemptRecord>]>([
+    ['no agent ran', { endedBy: 'no-session' }],
+    ['the run was cancelled', { endedBy: 'cancellation', status: 'cancelled' }],
+    ['another step failed', { endedBy: 'other-failure', status: 'cancelled' }],
+    ['an old record does not say why it was cancelled', { status: 'cancelled' }],
+    ['a rate limit came before any cost', { errorKind: 'rate-limit', usage: usage(0, 0) }],
+    ['a rate limit came without a report', { errorKind: 'rate-limit', usage: null }],
+    [
+      'an overload came before the first item of a harness without prices',
+      {
+        errorKind: 'overloaded',
+        usage: usage(null),
+        diagnostics: { toolUses: 0, finishedItems: 0 },
+      },
+    ],
+  ])('does not count an attempt when %s', (_name, changes) => {
+    expect(refusal(three(changes))).toBeUndefined();
+    expect(stepSessions(three(changes), definition).count).toBe(0);
+  });
+
+  it.each<[string, Partial<AttemptRecord>, string]>([
+    ['a rate limit after some cost', { errorKind: 'rate-limit' }, 'rate-limit'],
+    [
+      'a rate limit after a finished item',
+      { errorKind: 'rate-limit', usage: usage(null), diagnostics: { finishedItems: 1 } },
+      'rate-limit',
+    ],
+    [
+      'a session that a deadline stopped',
+      { endedBy: 'interruption', status: 'cancelled', errorKind: 'cancelled', usage: null },
+      'interrupted',
+    ],
+    [
+      'a session whose runner died',
+      { status: 'interrupted', errorKind: undefined, usage: null } as never,
+      'interrupted',
+    ],
+    ['a timeout of unknown cost', { errorKind: 'timeout', usage: null }, 'timeout'],
+  ])('counts %s', (_name, changes, end) => {
+    expect(refusal(three(changes))?.sessions).toMatchObject({ count: 3, ends: [end, end, end] });
+  });
+
+  it.each<[string, Partial<SessionDefinition>]>([
+    ['prompt or schema', { fingerprint: 'b' }],
+    ['model', { requestedModel: 'other' }],
+    ['effort', { effort: 'high' }],
+  ])('starts a new count for another %s', (_name, next) => {
+    const spent = three({});
+    expect(refusal(spent, next)).toBeUndefined();
+    // Going back to the old definition does not make its sessions disappear.
+    expect(refusal([...spent, attempt(next)])).toMatchObject({ sessions: { count: 3 } });
+  });
+
+  it.each([
+    ['turn-limit', 'maxTurns', 20],
+    ['budget-limit', 'maxBudgetUsd', 1],
+    ['timeout', 'timeoutMs', 600_000],
+    ['output-limit', 'maxRetainedBytes', 2000],
+  ] as const)(
+    'starts a new count when a %s failure is followed by a higher %s',
+    (kind, field, to) => {
+      const spent = three({ errorKind: kind });
+      const raised = { policy: policy({ [field]: to }) };
+      expect(refusal(spent)).toBeDefined();
+      expect(refusal(spent, raised)).toBeUndefined();
+      // The new count holds for the attempts that follow it.
+      const next = attempt({ errorKind: kind, ...raised });
+      expect(stepSessions([...spent, next], { ...definition, ...raised }).count).toBe(1);
+    },
+  );
+
+  it('keeps the count when the raised limit is not the one that ended the last session', () => {
+    expect(
+      refusal(three({ errorKind: 'turn-limit' }), { policy: policy({ timeoutMs: 600_000 }) }),
+    ).toBeDefined();
+    expect(
+      refusal(three({ errorKind: 'turn-limit' }), { policy: policy({ maxTurns: 5 }) }),
+    ).toBeDefined();
+  });
+});
+
+describe('two equal failures in a row', () => {
+  const issues = (...list: [path: (string | number)[], message: string][]) => ({
+    errorKind: 'schema' as const,
+    error: 'does not matter',
+    validationIssues: list.map(([path, message]) => ({ code: 'custom', path, message })),
+  });
+
+  it('refuses a third session, and names a limit that admits it', () => {
+    const first = attempt(issues([['items', 0, 'id'], 'T9 should be numbered T1']));
+    const second = attempt({
+      ...issues([['items', 3, 'id'], 'T4 should be numbered T2']),
+      usage: usage(8.4),
+    });
+    const refused = refusal([first, second]);
+    expect(refused).toMatchObject({
+      reason: 'repeated',
+      nextLimit: 4,
+      sessions: { count: 2, repeated: 'items.*.id: T# should be numbered T#' },
+    });
+    expect(refused && describeStepSessions('plan', refused)).toBe(
+      'Step plan failed twice in the same way (items.*.id: T# should be numbered T#). 2 sessions, $9.40.',
+    );
+    expect(refusal([first, second], {}, 4)).toBeUndefined();
+  });
+
+  it('compares the broken rules as a set', () => {
+    const one = issues([['a', 0], 'too short'], [['b'], 'missing']);
+    const more = issues([['b'], 'missing'], [['a', 1], 'too short'], [['a', 2], 'too short']);
+    expect(refusal([attempt(one), attempt(more)])?.sessions.repeated).toBe(
+      'a.*: too short and 1 more',
+    );
+    expect(refusal([attempt(one), attempt(issues([['b'], 'missing']))])).toBeUndefined();
+  });
+
+  it('ignores numbers, IDs and paths in other messages', () => {
+    const error = (id: string, ms: number) => ({
+      errorKind: 'timeout' as const,
+      error: `claude timed out after ${String(ms)}ms in /tmp/${id}/out (session ${id})`,
+    });
+    const refused = refusal([
+      attempt(error('0b8d6b0a-3c5e-4f0e-9d3b-0d9b1c1f2a3b', 300_000)),
+      attempt(error('9c1f2a3b-7d3b-4f0e-8d3b-1b8d6b0a3c5e', 299_998)),
+    ]);
+    expect(refused?.sessions.repeated).toBe(
+      'timeout: claude timed out after #ms in <path> (session <id>)',
+    );
+    expect(
+      refusal([attempt({ error: 'exit 1' }), attempt({ error: 'exit 1', errorKind: 'protocol' })]),
+    ).toBeUndefined();
+  });
+
+  it('looks past attempts that say nothing about the step, and only within one count', () => {
+    const failed = { error: 'same' };
+    const between: Partial<AttemptRecord>[] = [
+      { errorKind: 'rate-limit' },
+      { errorKind: 'overloaded' },
+      { endedBy: 'interruption', status: 'cancelled', errorKind: 'cancelled' },
+      { endedBy: 'other-failure', status: 'cancelled', errorKind: 'cancelled' },
+    ];
+    for (const changes of between)
+      expect(
+        refusal([attempt(failed), attempt({ ...changes, error: 'busy' }), attempt(failed)])
+          ?.sessions.repeated,
+      ).toBe('process: same');
+    // Two rate limits in a row are not a repeated failure of the step.
+    const busy = { errorKind: 'rate-limit' as const, error: 'busy' };
+    expect(refusal([attempt(busy), attempt(busy)])).toBeUndefined();
+    expect(refusal([attempt(failed), attempt(), attempt({ ...failed, fingerprint: 'b' })])).toBe(
+      undefined,
+    );
+    const turns = { errorKind: 'turn-limit' as const, error: 'out of turns' };
+    expect(
+      refusal([attempt(turns), attempt({ ...turns, policy: policy({ maxTurns: 20 }) })], {
+        policy: policy({ maxTurns: 20 }),
+      }),
+    ).toBeUndefined();
+  });
+
+  it('names a limit above the default when the count is spent too', () => {
+    const same = { error: 'same' };
+    expect(refusal([attempt(same), attempt(same)], {}, 2)).toMatchObject({
+      reason: 'limit',
+      nextLimit: 4,
+    });
+  });
+});
+
+it('says what the sessions cost, as far as it is known', () => {
+  const text = (costs: (number | null)[]) => {
+    const refused = refusal(costs.map((value) => attempt({ usage: usage(value) })));
+    return refused && describeStepSessions('plan', refused);
+  };
+  expect(text([7.5, 7.5, 7.5])).toBe(
+    'Step plan has had 3 sessions ($22.50): process, process, process. Not starting another.',
+  );
+  expect(text([null, null, null])).toContain('3 sessions (cost unknown)');
+  expect(text([7.5, null, null])).toContain('3 sessions ($7.50 and 2 of unknown cost)');
+});

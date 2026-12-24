@@ -236,6 +236,9 @@ export class HarnessError extends Error {
   }
 }
 
+/** The Claude result subtype of a session that gave up on structured output. @internal */
+export const structuredRetriesSubtype = 'error_max_structured_output_retries';
+
 function protocolErrorKind(failure: ProtocolFailure | null): ErrorKind {
   if (failure === null) return 'protocol';
   if (failure.apiStatus === 429) return 'rate-limit';
@@ -250,5 +253,7 @@ function protocolErrorKind(failure: ProtocolFailure | null): ErrorKind {
   if (reasons.includes('error_max_turns') || reasons.includes('max_turns')) return 'turn-limit';
   if (reasons.includes('error_max_budget_usd') || reasons.includes('budget_exhausted'))
     return 'budget-limit';
+  // Claude checked its answers against the JSON Schema itself, and gave up after several wrong ones.
+  if (reasons.includes(structuredRetriesSubtype)) return 'schema';
   return 'unknown';
 }

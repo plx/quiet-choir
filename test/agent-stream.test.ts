@@ -544,7 +544,7 @@ it.for(['on', 'on-failure', 'off'] as const)(
           await ctx.codex.value('a/../../x', {
             prompt: 'respond',
             schema: z.object({ answer: z.string() }),
-            retry: { maxAttempts: 2, delayMs: 0 },
+            retry: { maxAttempts: 2, delayMs: 0, on: ['schema'] },
           })
         ).answer;
       },
@@ -610,7 +610,7 @@ it('reports the monotonic attempt duration on agent.finished for failed and comp
         await ctx.codex.value('timed', {
           prompt: 'respond',
           schema: z.object({ answer: z.string() }),
-          retry: { maxAttempts: 2, delayMs: 0 },
+          retry: { maxAttempts: 2, delayMs: 0, on: ['schema'] },
         })
       ).answer;
     },

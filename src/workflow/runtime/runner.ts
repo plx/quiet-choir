@@ -11,6 +11,7 @@ import {
   observeBudget,
   RunBudget,
   RunBudgetExceededError,
+  codexCostNotice,
   runBudgetFlag,
   runBudgetSchema,
   type RunBudgetPolicy,
@@ -235,9 +236,18 @@ import {
   fileStepError,
   stepError,
   errorKind,
+  failedBeforeSession,
   rootCauseKind,
   throwOnProblem,
+  type AttemptEnd,
 } from './step-error.js';
+import {
+  failedStepAdvice,
+  stepAgentAttemptLimit,
+  stepSessionRefusal,
+  type SessionDefinition,
+} from './step-sessions.js';
+import { readRateLimit } from './rate-limit.js';
 import { mergeRefusalFields } from './merge-refusal.js';
 import { stepEventError } from './step-event-error.js';
 import {
@@ -326,7 +336,10 @@ export type WorkflowEvent = {
   readonly durationMs?: number | null;
   /** Extensible bounded native evidence on agent.finished. */
   readonly diagnostics?: AgentDiagnostics;
-  /** The step's warnings (such as `no-tool-use`) on a completed agent.finished, when any. */
+  /**
+   * The step's warnings (such as `no-tool-use`) on a completed agent.finished, when any, and on
+   * run.started what the run's cost cap does not cover.
+   */
   readonly warnings?: readonly string[];
   /**
    * The prompt name on agent.finished when the call's `prompt` was a rendered `Prompt`, as in the
@@ -492,6 +505,14 @@ export interface RunOptions extends WorkflowCodeOptions {
    * suspends until the window resets, or fails when the reset is unknown (ADR 0053).
    */
   readonly maxWindowUtilization?: number | null;
+  /**
+   * Sticky limit on the sessions one agent step may start with an unchanged definition, over all
+   * executions; default 3, null switches it off. A call's `retry.maxAttempts` above it wins. While
+   * the limit is 3 or less, two equal failures in a row stop the step too. A step without a session
+   * left fails the run before it spends anything. A changed prompt, schema, model or effort starts a
+   * new count, and so does raising the limit that ended the last session (ADR 0025).
+   */
+  readonly maxStepAgentAttempts?: number | null;
   /**
    * Runtime-owned checkout cache and dependency provisioning policy. Each field that is not
    * undefined replaces the same field of the root definition's `worktrees`.
@@ -1018,6 +1039,9 @@ export async function runWorkflow<
     ...(options.maxWindowUtilization === undefined
       ? {}
       : { maxWindowUtilization: options.maxWindowUtilization }),
+    ...(options.maxStepAgentAttempts === undefined
+      ? {}
+      : { maxStepAgentAttempts: options.maxStepAgentAttempts }),
   });
   const incomingChildDepth = z
     .number()
@@ -1403,6 +1427,7 @@ export async function runWorkflow<
     const runBudget: RunBudgetPolicy = {
       ...mergedBudget,
       maxWindowUtilization: mergedBudget.maxWindowUtilization ?? null,
+      maxStepAgentAttempts: stepAgentAttemptLimit(mergedBudget),
     };
     const maxChildDepth =
       incomingChildDepth ?? (options.policyReset ? undefined : existing?.maxChildDepth) ?? 8;
@@ -1532,6 +1557,10 @@ export async function runWorkflow<
     record.runBudget = runBudget;
     record.maxChildDepth = maxChildDepth;
     delete record.budgetStop;
+    const stepLimit = stepAgentAttemptLimit(runBudget);
+    // The step whose failure ended the previous execution, if one did: a step that failed there
+    // without ending it was handled by the workflow.
+    const priorRootStep = existing?.rootCause?.stepId ?? null;
     for (const step of Object.values(record.steps))
       for (const attempt of step.attemptHistory ?? []) {
         // Legacy entries follow the kind they ran under; an ambiguous one is left untouched.
@@ -1773,6 +1802,8 @@ export async function runWorkflow<
       );
     }
     const inEffect = new AsyncLocalStorage<true | 'poll'>();
+    // Agent attempts whose harness was called; the others never had a session.
+    const sessionsStarted = new WeakSet<AttemptRecord>();
     let closed = false;
     let observationsClosed = false;
     const notify = (event: WorkflowEvent): void => {
@@ -1882,16 +1913,38 @@ export async function runWorkflow<
       }
     };
 
+    /** Say once per execution that the run's cost cap does not count Codex sessions. */
+    function noteCodexCost(): void {
+      if (runBudget.maxRunCostUsd === null || record.harnessWarnings?.includes(codexCostNotice))
+        return;
+      record.harnessWarnings = [...(record.harnessWarnings ?? []), codexCostNotice];
+    }
+
+    /** Reject with the latched run-budget stop once every admitted agent attempt has settled. */
+    function refuseAgent(): Promise<never> {
+      origins.markFatal(budget.error);
+      return budget.refuse();
+    }
+
+    /** Why the attempt whose scope `signal` belongs to was stopped (`AttemptRecord.endedBy`). */
+    function scopeEnd(signal: AbortSignal): AttemptEnd {
+      const reason: unknown = signal.reason;
+      if (
+        options.signal?.aborted !== true ||
+        !(reason instanceof CancelledError) ||
+        !Object.is(reason.cause, options.signal.reason)
+      )
+        return 'other-failure';
+      return options.signal.reason instanceof RunInterruptedError ? 'interruption' : 'cancellation';
+    }
+
     async function budgetAdmission(
       id: string,
       step: StepRecord,
       harness: string,
       signal: AbortSignal,
     ): Promise<{ permit: AgentPermit; finish: () => void }> {
-      const refuse = (): Promise<never> => {
-        origins.markFatal(budget.error);
-        return budget.refuse();
-      };
+      const refuse = refuseAgent;
       if (budget.check(id, harness)) return refuse();
       const admission = limiter.acquire(harness, AbortSignal.any([signal, budget.signal]));
       emitAdmission('agent.queued', id, step, harness, 0);
@@ -2271,6 +2324,7 @@ export async function runWorkflow<
       };
       await beforeLive(id, step);
       const agent = kind === 'agent';
+      const session: SessionDefinition = { ...execution, fingerprint: stepFingerprint };
       for (let attempt = 1; ; attempt++) {
         signal.throwIfAborted();
         // Captured before budget admission: a saturated limiter's queue wait is part of the
@@ -2278,12 +2332,20 @@ export async function runWorkflow<
         const attemptStartedAt = new Date().toISOString();
         const attemptStarted = performance.now();
         let admitted: Awaited<ReturnType<typeof budgetAdmission>> | undefined;
+        // Ends this attempt's share of the active attempts that a run-budget refusal waits for.
+        let finished: (() => void) | undefined;
         try {
-          // A redefined step is admitted under the harness it is about to run, not the prior one.
-          admitted =
-            observedRequest && budget.enabled
-              ? await budgetAdmission(id, step, observedRequest.harness, signal)
-              : undefined;
+          if (observedRequest) {
+            // Before admission: the step's own attempts decide this, and nothing can add to them.
+            const spent = stepSessionRefusal(step.attemptHistory, session, stepLimit);
+            if (spent) budget.refuseStep(id, spent, failedBefore && priorRootStep !== id);
+            if (budget.error) await refuseAgent();
+            // A redefined step is admitted under the harness it is about to run, not the prior one.
+            if (budget.enabled)
+              admitted = await budgetAdmission(id, step, observedRequest.harness, signal);
+            finished = admitted?.finish ?? budget.enter(id);
+            if (observedRequest.harness === 'codex') noteCodexCost();
+          }
         } catch (cause) {
           // A queued first attempt leaves no record; a queued retry must not stay 'failed'.
           if (
@@ -2556,55 +2618,8 @@ export async function runWorkflow<
                 recordTranscript();
               }
               lease?.failed();
-              // ADR 0007 rules live in attempt-failure.ts; this runs after the transcript-close block,
-              // which may have replaced cause with a storage failure.
-              const classification = classifyAttemptFailure({
-                cause,
-                aborted: signal.aborted,
-                checkpointProblem: checkpointProblems.includes(cause as CheckpointError),
-                retryOn: execution.policy.retry.on,
-                attempt,
-                maxAttempts,
-                onError,
-                throwOn,
-              });
-              const error = classification.scoped ? cancellationError(signal, cause) : cause;
-              origins.remember(error, id, effectLabel);
-              const outcome = stepError(error, step.attempts);
-              // A settled command also keeps its process fields and parsed JSON, a settled file
-              // effect its reason, and a settled merge why it was refused. It is the saved copy, so
-              // that this run and a resume return the same key order. A value that cannot be saved
-              // throws here, before the step changes: no reader accepts a settled step without it.
-              const settledError = classification.settle
-                ? (jsonValue(
-                    kind === 'exec'
-                      ? execStepError(error, step.attempts, around.ran)
-                      : kind === 'read-file' || kind === 'write-file'
-                        ? fileStepError(error, step.attempts)
-                        : kind === 'merge'
-                          ? { ...outcome, ...mergeRefusalFields(error) }
-                          : outcome,
-                    `Step "${id}" settled error`,
-                  ) as unknown as StepRecord['settledError'])
-                : undefined;
-              step.status = classification.status;
-              if (error instanceof CancelledError) step.cancelledBy = error.cancelledBy;
-              step.error = outcome.message;
-              step.errorStack = errorStack(error);
-              attemptRecord.errorStack = step.errorStack;
-              attemptRecord.errorKind = outcome.kind;
-              attemptRecord.failureOrigin = classification.origin;
-              attemptRecord.status = classification.status;
-              step.finishedAt = attemptRecord.finishedAt = new Date().toISOString();
-              step.durationMs = attemptRecord.durationMs = Math.max(
-                0,
-                Math.round(performance.now() - attemptStarted),
-              );
-              attemptRecord.error = step.error;
-              if (cause instanceof ExecError) {
-                step.execError = structuredClone(cause.diagnostics);
-                attemptRecord.execError = structuredClone(cause.diagnostics);
-              }
+              // What the attempt kept, before it is classified: whether an agent step may start
+              // another session depends on it.
               const evidence = harnessEvidence(cause);
               if (agent && cause instanceof z.ZodError)
                 attemptRecord.validationIssues = jsonValue(cause.issues) as JsonValue[];
@@ -2634,6 +2649,86 @@ export async function runWorkflow<
                 recordTranscript();
               }
               if (agent) {
+                const endedBy =
+                  !sessionsStarted.has(attemptRecord) || failedBeforeSession(cause)
+                    ? 'no-session'
+                    : signal.aborted && !checkpointProblems.includes(cause as CheckpointError)
+                      ? scopeEnd(signal)
+                      : undefined;
+                if (endedBy !== undefined) attemptRecord.endedBy = endedBy;
+              }
+              const spentWindow = agent
+                ? budget.spentWindow(readRateLimit(attemptRecord.diagnostics))
+                : undefined;
+              // ADR 0007 rules live in attempt-failure.ts; this runs after the transcript-close block,
+              // which may have replaced cause with a storage failure.
+              const classification = classifyAttemptFailure({
+                cause,
+                aborted: signal.aborted,
+                checkpointProblem: checkpointProblems.includes(cause as CheckpointError),
+                retryOn: execution.policy.retry.on,
+                attempt,
+                maxAttempts,
+                onError,
+                throwOn,
+                agent,
+                sessionsSpent:
+                  agent &&
+                  stepSessionRefusal(
+                    [
+                      ...(step.attemptHistory ?? []).slice(0, -1),
+                      {
+                        ...attemptRecord,
+                        status: 'failed',
+                        errorKind: errorKind(cause),
+                        error: message(cause),
+                      },
+                    ],
+                    session,
+                    stepLimit,
+                  ) !== undefined,
+                windowSpent: spentWindow !== undefined,
+              });
+              const error = classification.scoped ? cancellationError(signal, cause) : cause;
+              origins.remember(error, id, effectLabel);
+              const outcome = stepError(error, step.attempts);
+              // A settled command also keeps its process fields and parsed JSON, a settled file
+              // effect its reason, and a settled merge why it was refused. It is the saved copy, so
+              // that this run and a resume return the same key order. A value that cannot be saved
+              // throws here, before the step changes: no reader accepts a settled step without it.
+              const settledError = classification.settle
+                ? (jsonValue(
+                    kind === 'exec'
+                      ? execStepError(error, step.attempts, around.ran)
+                      : kind === 'read-file' || kind === 'write-file'
+                        ? fileStepError(error, step.attempts)
+                        : kind === 'merge'
+                          ? { ...outcome, ...mergeRefusalFields(error) }
+                          : outcome,
+                    `Step "${id}" settled error`,
+                  ) as unknown as StepRecord['settledError'])
+                : undefined;
+              // The body does not see a failure that the run waits out, so the step counts as stopped,
+              // not as failed: its later success heals nothing.
+              step.status = classification.suspend ? 'cancelled' : classification.status;
+              if (error instanceof CancelledError) step.cancelledBy = error.cancelledBy;
+              step.error = outcome.message;
+              step.errorStack = errorStack(error);
+              attemptRecord.errorStack = step.errorStack;
+              attemptRecord.errorKind = outcome.kind;
+              attemptRecord.failureOrigin = classification.origin;
+              attemptRecord.status = classification.status;
+              step.finishedAt = attemptRecord.finishedAt = new Date().toISOString();
+              step.durationMs = attemptRecord.durationMs = Math.max(
+                0,
+                Math.round(performance.now() - attemptStarted),
+              );
+              attemptRecord.error = step.error;
+              if (cause instanceof ExecError) {
+                step.execError = structuredClone(cause.diagnostics);
+                attemptRecord.execError = structuredClone(cause.diagnostics);
+              }
+              if (agent) {
                 (step.failedAttempts ??= []).push({
                   attempt: step.attempts,
                   sessionId: attemptRecord.sessionId ?? null,
@@ -2659,7 +2754,7 @@ export async function runWorkflow<
                 emit('step.settled', id, step, errorDetail(step));
                 return replay(step);
               }
-              if (!classification.retry) {
+              if (!classification.retry && !classification.suspend) {
                 // Terminal: stamped before the save that persists the status. A failure saved
                 // between retries carries no new stamp, so a crash in backoff stays conservative.
                 const stamp = settle(step);
@@ -2674,9 +2769,18 @@ export async function runWorkflow<
                     errorKind: attemptRecord.errorKind ?? null,
                   });
               }
-              if (!classification.retry || signal.reason instanceof CheckpointError) throw error;
+              if (
+                !(classification.retry || classification.suspend) ||
+                signal.reason instanceof CheckpointError
+              )
+                throw error;
               // The admission release follows the backoff; the gate counts the report now.
               if (admitted) budget.observe(id);
+              if (classification.suspend && spentWindow && observedRequest) {
+                // The next turn of the loop delivers the stop, once this attempt is released.
+                budget.closeWindow(id, observedRequest.harness, spentWindow);
+                continue;
+              }
               const retryAt = clockNow(clock) + Math.min(30_000, delayMs * 2 ** (attempt - 1));
               // The next attempt gets its own checkout, so this one need not outlast the delay.
               if (lease && outcomeSaved) await lease.retire();
@@ -2813,7 +2917,7 @@ export async function runWorkflow<
           }
         } finally {
           admitted?.permit.release();
-          admitted?.finish();
+          finished?.();
         }
       }
     }
@@ -3481,6 +3585,7 @@ export async function runWorkflow<
                     model: request.options.model ?? null,
                     cliVersion,
                   });
+                  sessionsStarted.add(attempt);
                   response = await liveAdapter
                     .invoke(liveRequest, invocation)
                     .catch((error: unknown) => {
@@ -4420,8 +4525,21 @@ export async function runWorkflow<
     record.rootCause = null;
     delete record.interruptedBy;
     const started = observations.lifecycle('run.started');
+    // Said again on every execution, because the cap can come and go. A raw Codex call says it later.
+    if (record.harnessWarnings?.includes(codexCostNotice))
+      record.harnessWarnings = record.harnessWarnings.filter((text) => text !== codexCostNotice);
+    const usesCodex =
+      Object.values(capabilities.profiles).some((role) => role.harness === 'codex') ||
+      Object.values(record.steps).some((step) => step.harness === 'codex');
+    if (usesCodex) noteCodexCost();
     await save();
-    notify({ ...started, message: 'Run started.', attempt: 0, runId: record.id });
+    notify({
+      ...started,
+      message: 'Run started.',
+      attempt: 0,
+      runId: record.id,
+      ...(record.harnessWarnings?.includes(codexCostNotice) ? { warnings: [codexCostNotice] } : {}),
+    });
     const quiet = activity.quiet(
       () => questions.shouldSuspend,
       () => questions.scan(),
@@ -4674,12 +4792,15 @@ export async function runWorkflow<
       // the message text. The latched budget stop counts even when a sibling failure rejected
       // first and the refusal came while draining.
       const origin = origins.find(error);
+      const cause = classifyRecoveryCause(
+        [origin.error, error, budget.error],
+        record,
+        rememberedError(origin),
+      );
+      const advice = failedStepAdvice(record, cause);
       saveRecovery(record, {
-        cause: classifyRecoveryCause(
-          [origin.error, error, budget.error],
-          record,
-          rememberedError(origin),
-        ),
+        cause,
+        ...(advice === undefined ? {} : { step: advice }),
         rehearsal: options.rehearsal !== undefined,
         recordedWork: hasRecordedWork(record),
         allTerminal: hasTerminalOutcomes(record),

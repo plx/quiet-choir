@@ -63,6 +63,7 @@ const scenarios = tools
         'claude-text-success',
         'claude-structured-success',
         'claude-turn-limit',
+        'claude-structured-retries',
         'claude-api-error',
         'codex-text-success',
         'codex-structured-success',
@@ -358,7 +359,8 @@ try {
               tools: [],
               allowedTools: [],
               model: 'haiku',
-              maxTurns: 2,
+              // Claude gives up on structured output after five wrong answers.
+              maxTurns: name === 'claude-structured-retries' ? 20 : 2,
               maxBudgetUsd: 0.05,
               mcpServers: {},
               strictMcpConfig: true,
@@ -416,6 +418,8 @@ try {
         'No request reached the isolated local API',
       );
       if (name === 'claude-turn-limit') assert.equal(parsed.failure.subtype, 'error_max_turns');
+      if (name === 'claude-structured-retries')
+        assert.equal(parsed.failure.subtype, 'error_max_structured_output_retries');
       if (name === 'codex-invalid-schema') assert.match(result.stdout, /invalid_json_schema/u);
       const kind = success
         ? undefined
@@ -479,9 +483,11 @@ try {
                   failureText ??
                   (name === 'claude-turn-limit'
                     ? 'Reached maximum number of turns'
-                    : name === 'claude-api-error'
-                      ? 'Contract fixture API error'
-                      : 'Invalid schema for response_format'),
+                    : name === 'claude-structured-retries'
+                      ? 'Failed to provide valid structured output'
+                      : name === 'claude-api-error'
+                        ? 'Contract fixture API error'
+                        : 'Invalid schema for response_format'),
                 terminalReason: parsed.failure.terminalReason,
                 apiStatus: parsed.failure.apiStatus,
                 kind,

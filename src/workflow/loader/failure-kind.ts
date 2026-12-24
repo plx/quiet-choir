@@ -56,6 +56,21 @@ export function rootCauseSummary(
   return { stepId: cause.stepId, error: cause.error, errorKind: rootCauseErrorKind(run) };
 }
 
+/**
+ * What a failure document says about the run cap that refused an agent step: the cap, the step, what
+ * was compared and the limit. Empty when no cap ended the run. @internal
+ */
+export function budgetStopDetails(run: Pick<RunRecord, 'budgetStop' | 'recoveryCause'>): {
+  readonly metric?: string;
+  readonly stepId?: string;
+  readonly observed?: number;
+  readonly limit?: number;
+} {
+  if (run.recoveryCause?.kind !== 'budget' || !run.budgetStop) return {};
+  const { metric, stepId, observed, limit } = run.budgetStop;
+  return { metric, stepId, observed, limit };
+}
+
 /** The failure-document pair for a kind: `retryable` means membership in the transient set. @internal */
 export function failureKind(kind: ErrorKind | null): {
   readonly errorKind: ErrorKind | null;

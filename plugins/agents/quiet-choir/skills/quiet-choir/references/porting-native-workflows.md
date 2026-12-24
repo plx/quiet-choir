@@ -171,8 +171,8 @@ A reached cap refuses new attempts, lets admitted ones finish, and fails the run
 `RunBudgetExceededError`. The body cannot catch it, and `onError: 'return'` does not settle it. To
 continue, resume the same run with a higher cap, such as
 `workflow resume hunt-1 --state-dir "$QC_RUNS" --max-run-agent-attempts 16 --json`: completed rounds
-replay without new spend. Unknown and Codex costs are not priced, and active calls can overshoot the
-cost cap, so pair it with the attempt cap.
+replay without new spend. An unreported cost counts as the call's own `maxBudgetUsd`, Codex costs do
+not count at all, and active calls can overshoot the cost cap, so pair it with the attempt cap.
 
 ## Porting the reference workflows
 

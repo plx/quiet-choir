@@ -279,15 +279,18 @@ For transient retries, use one step ID with `retry` rather than a loop of throwi
 calls. `retry.on` limits retries to listed error kinds; `'transient'` stands for `rate-limit`,
 `overloaded`, `timeout`, and `idle-timeout`, and can be combined with other kinds. Omit `on` to
 retry all effect failures except cancellation, configuration, checkpoint-write, and
-`invalid-request` failures (list `invalid-request` explicitly to retry it), or use `[]` to retry
-none. `transient` is only a filter: saved failures and attempts never have that kind. `declined`, an
-agent that said it cannot do the task, is never retried. Harness process failures (`process`,
-including any CLI launch failure such as a missing or non-executable binary), `authentication`, and
-`permission` are ordinary effect failures: they are settled under `onError: 'return'`, and
-`retry.on` should exclude them, except `permission` for an isolated call that
-[only reads](worktrees.md#calls-that-only-read). It is execution policy and can be changed on
-resume. Each attempt retains its error and category. Every agent retry starts a fresh session;
-previous filesystem edits remain.
+`invalid-request` failures. An agent call then also leaves out what a new session would most likely
+repeat: `schema`, `turn-limit`, `budget-limit`, `output-limit`, `permission` and `authentication`.
+List a kind to retry it, or use `[]` to retry none. Two equal failures in a row, or three sessions
+of one step, end the retries of an agent call
+([limit the sessions of one step](usage-budgets.md#limit-the-sessions-of-one-step)). `transient` is
+only a filter: saved failures and attempts never have that kind. `declined`, an agent that said it
+cannot do the task, is never retried. Harness process failures (`process`, including any CLI launch
+failure such as a missing or non-executable binary), `authentication`, and `permission` are ordinary
+effect failures: they are settled under `onError: 'return'`, and `retry.on` should exclude them,
+except `permission` for an isolated call that [only reads](worktrees.md#calls-that-only-read). It is
+execution policy and can be changed on resume. Each attempt retains its error and category. Every
+agent retry starts a fresh session; previous filesystem edits remain.
 
 Kinds include `timeout`, `idle-timeout` (no output for `idleTimeoutMs`), `rate-limit`, `overloaded`,
 `invalid-request`, `schema`, `no-report`, `declined`, `authentication`, `permission`, `turn-limit`,
@@ -297,18 +300,20 @@ inside it (a missing harness or process adapter, a worktree base that does not r
 reaching a local step with a `worktree` that no stub replaces). It appears on the attempt, if any,
 and on the run's `rootCause`. It is never retried or settled, and `retry.on: ['configuration']` is
 accepted but matches nothing. HTTP 400/404/422 is `invalid-request` (an unknown model, an invalid
-effort or option) and 500/502/503/529 is `overloaded`. Classification uses structured protocol
-metadata, process codes, or error types. Codex prints an HTTP failure only as text. Its adapter
-reads the status from the start of Codex's own messages (`unexpected status 401 ...`,
-`exceeded retry limit, last status: 429 ...`), and classifies `rate limit exceeded` errors,
-reconnect notices and a used-up plan window (`You’ve hit your usage limit ...`) as `rate-limit`, and
-the fixed sentences for HTTP 500 and for a model at capacity as `overloaded`. Other messages are
-never guessed: a dropped stream, a spent quota and, on newer Codex versions, an unknown model are
-`unknown`. Custom adapters can set `HarnessErrorDetails.kind`, or `ProtocolFailure.kind` from their
-protocol parser; the first wins over the second, which wins over the HTTP status; an adapter kind of
-`configuration` is classified `unknown`, since that kind is reserved for a `ConfigurationError`.
-Broadly typed options with a dynamic `onError` produce a union result; preserve the literal mode (or
-explicitly use `onError: 'throw'`) to narrow it.
+effort or option) and 500/502/503/529 is `overloaded`. Claude's own give-up after several wrong
+structured answers is `schema`, like an answer that breaks the Zod schema, and the attempt keeps the
+last refused answer. Classification uses structured protocol metadata, process codes, or error
+types. Codex prints an HTTP failure only as text. Its adapter reads the status from the start of
+Codex's own messages (`unexpected status 401 ...`, `exceeded retry limit, last status: 429 ...`),
+and classifies `rate limit exceeded` errors, reconnect notices and a used-up plan window
+(`You’ve hit your usage limit ...`) as `rate-limit`, and the fixed sentences for HTTP 500 and for a
+model at capacity as `overloaded`. Other messages are never guessed: a dropped stream, a spent quota
+and, on newer Codex versions, an unknown model are `unknown`. Custom adapters can set
+`HarnessErrorDetails.kind`, or `ProtocolFailure.kind` from their protocol parser; the first wins
+over the second, which wins over the HTTP status; an adapter kind of `configuration` is classified
+`unknown`, since that kind is reserved for a `ConfigurationError`. Broadly typed options with a
+dynamic `onError` produce a union result; preserve the literal mode (or explicitly use
+`onError: 'throw'`) to narrow it.
 
 Do not use `Promise.race` or `Promise.any` over durable operations. Replay timing can pick a
 different winner, and the runner drains losing work instead of cancelling it. Use an agent's

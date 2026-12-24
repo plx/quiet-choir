@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import {
+  defineRoster,
   defineWorkflow,
   readRun,
   runWorkflow,
@@ -10,8 +11,10 @@ import {
   RunBudgetExceededError,
   z,
   type Harness,
+  type WorkflowEvent,
 } from '../src/index.js';
 import { parseRunBudget } from '../src/cli/run-budget.js';
+import { codexCostNotice } from '../src/workflow/runtime/run-budget.js';
 
 const directories: string[] = [];
 async function directory() {
@@ -200,7 +203,8 @@ it('counts retries and refuses the next retry without altering failed-attempt ev
       harness: {
         invoke() {
           calls++;
-          throw new Error('native failed');
+          // Different failures: two equal ones would end the retries before the run's cap does.
+          throw new Error(calls === 1 ? 'native failed' : 'native failed again');
         },
       },
     }),
@@ -512,4 +516,98 @@ it.each(['-1', '1.5', 'abc'])('rejects --max-window-utilization %s with the flag
   expect(() => parseRunBudget(undefined, undefined, value)).toThrow(
     '--max-window-utilization must be a number from 0 to 1 or off.',
   );
+});
+
+/** Ends Claude sessions as `end` says; Codex always answers, without a cost. */
+function pricedHarness(end: () => unknown): Harness {
+  return {
+    invoke: async (request) => {
+      const result = request.harness === 'codex' ? {} : await end();
+      if (result instanceof Error) throw result;
+      return { text: 'ok', sessionId: null };
+    },
+  };
+}
+
+it('counts a session of unknown cost as its own cap, and still reports the cost as unknown', async () => {
+  const stateDir = await directory();
+  const harness = pricedHarness(() => Object.assign(new Error('slow'), { code: 'ETIMEDOUT' }));
+  const definition = defineWorkflow({
+    ...base,
+    async run(ctx) {
+      for (const id of ['one', 'two', 'three', 'four'])
+        await ctx.claude.text(id, { prompt: id, maxBudgetUsd: 2, onError: 'return' });
+      return null;
+    },
+  });
+  const error: unknown = await runWorkflow(definition, {
+    stateDir,
+    runId: 'unknown',
+    input: null,
+    harness,
+    maxRunCostUsd: 5,
+  }).catch((cause: unknown) => cause);
+  expect(String(error)).toContain(
+    'maxRunCostUsd limit 5 reached (6 recorded, 6 of it assumed for unreported costs)',
+  );
+  const saved = await readRun({ stateDir, runId: 'unknown' });
+  expect(Object.keys(saved.steps).sort()).toEqual(['one', 'three', 'two']);
+  expect(saved.budgetStop).toMatchObject({ stepId: 'four', observed: 6, assumedCostUsd: 6 });
+  expect(summarizeUsage(saved)).toMatchObject({ costUsd: null, unknownCostAttempts: 3 });
+});
+
+it('assumes no cost for a Claude session that never started, nor for Codex', async () => {
+  const stateDir = await directory();
+  const harness = pricedHarness(() =>
+    Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT', phase: 'spawn' }),
+  );
+  const definition = defineWorkflow({
+    ...base,
+    async run(ctx) {
+      for (const id of ['one', 'two'])
+        await ctx.claude.text(id, { prompt: id, maxBudgetUsd: 2, onError: 'return' });
+      await ctx.codex.text('codex', { prompt: 'x' });
+      await ctx.codex.text('again', { prompt: 'x' });
+      return null;
+    },
+  });
+  const run = await runWorkflow(definition, {
+    stateDir,
+    runId: 'free',
+    input: null,
+    harness,
+    maxRunCostUsd: 1,
+  });
+  expect(run.status).toBe('completed');
+  // The cap cannot see Codex, so the run says so once.
+  expect(run.harnessWarnings).toEqual([codexCostNotice]);
+});
+
+it('says at the start that a cost cap does not count the Codex roles of the roster', async () => {
+  const stateDir = await directory();
+  const definition = defineWorkflow({
+    ...base,
+    roster: defineRoster({
+      Coder: { harness: 'codex', sandbox: 'read-only' },
+    }),
+    async run() {
+      await Promise.resolve();
+      return null;
+    },
+  });
+  const started = async (runId: string, maxRunCostUsd?: number) => {
+    const events: WorkflowEvent[] = [];
+    await runWorkflow(definition, {
+      stateDir,
+      runId,
+      input: null,
+      ...(maxRunCostUsd === undefined ? {} : { maxRunCostUsd }),
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+    return events.find((event) => event.type === 'run.started')?.warnings;
+  };
+  expect(await started('capped', 5)).toEqual([codexCostNotice]);
+  expect(await started('uncapped')).toBeUndefined();
 });

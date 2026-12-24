@@ -108,7 +108,14 @@ describe('captured exit-1 failures', () => {
           return (await client.text('agent', { prompt: 'fixture' })).output;
         },
       });
-      const options = { runId: 'capture', stateDir: directory, input: null, harness };
+      const options = {
+        runId: 'capture',
+        stateDir: directory,
+        input: null,
+        harness,
+        // Two equal failures in a row would end the step before the last resume.
+        maxStepAgentAttempts: null,
+      };
       for (const resume of [false, true]) {
         const failure: unknown = await runWorkflow(definition, { ...options, resume }).catch(
           (error: unknown) => error,
@@ -322,4 +329,86 @@ it('prefers turn.failed and unwraps nested API errors without trusting reconnect
         'Codex output ended without turn.completed; the call may have been interrupted.; notices: Reconnecting... 1/3',
     },
   });
+});
+
+it('saves the answer that Claude refused last, and does not retry it unless told to', async () => {
+  const { stdout } = z
+    .object({ stdout: z.string() })
+    .parse(
+      JSON.parse(
+        await readFile(
+          new URL('./fixtures/harness-stream/claude-structured-retries.json', import.meta.url),
+          'utf8',
+        ),
+      ),
+    );
+  const { directory, binary } = await binaryFor(stdout);
+  const run = async (runId: string, on?: readonly ['schema']) => {
+    const definition = defineWorkflow({
+      name: 'structured-retries',
+      version: '1',
+      input: z.null(),
+      output: z.null(),
+      async run(ctx) {
+        await ctx.claude.value('agent', {
+          prompt: 'fixture',
+          schema: z.object({ answer: z.string() }),
+          retry: { maxAttempts: 2, delayMs: 0, ...(on === undefined ? {} : { on }) },
+        });
+        return null;
+      },
+    });
+    const options = { runId, stateDir: directory, input: null };
+    const harness = new CliHarness({ claudeBinary: binary });
+    await expect(runWorkflow(definition, { ...options, harness })).rejects.toThrow(
+      '/answer: must be string',
+    );
+    return (await readRun(options)).steps['agent']?.attemptHistory ?? [];
+  };
+  const [only, ...others] = await run('once');
+  expect(others).toEqual([]);
+  expect(only).toMatchObject({ errorKind: 'schema', response: '{"answer":42}' });
+  expect(only?.usage?.costUsd).toBeGreaterThan(0);
+  expect(await run('twice', ['schema'])).toHaveLength(2);
+});
+
+it('tells a Codex rate limit before any work from one after a finished item', async () => {
+  const line = (event: object) => `${JSON.stringify(event)}\n`;
+  const finished = (type: string) =>
+    line({ type: 'item.completed', item: { id: type, type, text: 'x', message: 'x' } });
+  const limited =
+    line({ type: 'thread.started', thread_id: 't' }) +
+    // Codex reports a notice of its own as an item too.
+    finished('error');
+  const failed = line({ type: 'turn.failed', error: { message: 'Rate limit exceeded (fake)' } });
+  const sessions = async (stdout: string) => {
+    const { directory, binary } = await binaryFor(stdout);
+    const definition = defineWorkflow({
+      name: 'codex-limit',
+      version: '1',
+      input: z.null(),
+      output: z.null(),
+      async run(ctx) {
+        await ctx.codex.text('agent', { prompt: 'fixture' });
+        return null;
+      },
+    });
+    const options = { runId: 'limit', stateDir: directory };
+    const harness = new CliHarness({ codexBinary: binary });
+    for (let n = 0; n < 4; n++)
+      await expect(
+        runWorkflow(definition, {
+          ...options,
+          harness,
+          ...(n === 0 ? { input: null } : { resume: true }),
+        }),
+      ).rejects.toThrow();
+    return (await readRun(options)).steps['agent']?.attemptHistory ?? [];
+  };
+  const before = await sessions(limited + failed);
+  expect(before).toHaveLength(4);
+  expect(before[0]).toMatchObject({ errorKind: 'rate-limit', diagnostics: { finishedItems: 0 } });
+  const after = await sessions(limited + finished('reasoning') + failed);
+  expect(after).toHaveLength(3);
+  expect(after[0]).toMatchObject({ diagnostics: { finishedItems: 1, toolUses: 0 } });
 });

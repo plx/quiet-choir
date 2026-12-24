@@ -6,6 +6,7 @@
   [0029](0029-persist-interruptions-as-resumable-suspensions.md) (run-level suspension),
   [0020](0020-durable-waits-and-tick.md) (tick) and [0052](0052-run-record-schema-revision.md)
   (schema revision)
+- Amended by #23 on 2026-12-24: an attempt that hits the used-up window suspends the run too
 
 ## Context
 
@@ -111,3 +112,22 @@ or resumed record. A revision-1 build refuses to rewrite a revision-2 record, by
   reservation; in-flight calls may push a window past the cap, as they can overshoot the cost cap.
 - Reports with resets in the past are ignored by the injectable runtime clock, so tests and tick
   agree on expiry.
+
+## Amendment: the attempt that hits the window (#23)
+
+2026-12-24. The gate acted only when another attempt was about to start. If a run's only attempt hit
+the used-up window, the run ended `failed`, and tick never resumes a failed run. This was listed
+above as out of scope, because the reset of a rejected call was not known. It is known when the
+attempt carries a window report.
+
+An agent attempt that fails with `rate-limit`, and whose own report has a window at or above the cap
+with a known reset, now closes the gate itself. The run suspends until the reset, and the step runs
+again then. The failure does not reach the workflow: `onError: 'return'` does not save it, and
+`retry` does not repeat it before the reset. The step is recorded as `cancelled` with the failed
+attempt in its history, so its later success is no healed failure. Without the gate, with an unknown
+reset or with a window below the cap, nothing changes.
+
+Alone, this would let a run pay for one full session per window without an end. The limit on the
+sessions of one step
+([ADR 0025](0025-attempt-usage-and-run-budgets.md#amendment-a-limit-on-the-sessions-of-one-step-23))
+closes that: the third session that did some work fails the run instead of suspending it.

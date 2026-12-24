@@ -171,8 +171,9 @@ saved sleeps replay; unfinished old sleep records retain the previous blocking p
 A run can also suspend with no pending wait: the `--max-window-utilization` gate refuses a new agent
 call while the latest subscription window is at or above the cap and, when the window's reset is
 known, saves `suspended` with `nextWakeAt` at that reset (or an earlier wait deadline) and the
-reason in `budgetStop`. Tick resumes it after the reset. It suspends even under `--wait-mode block`;
-see [the window gate](usage-budgets.md#gate-on-the-windows).
+reason in `budgetStop`. A call that hits the used-up window suspends the run in the same way. Tick
+resumes it after the reset. It suspends even under `--wait-mode block`; see
+[the window gate](usage-budgets.md#gate-on-the-windows).
 
 `workflow pending --json` includes general waits with kind=wait, deadline, nextCheckAt, checks,
 note, lastError (latest tolerated error or null), command (a command poll's command or null), and an
@@ -234,9 +235,9 @@ left untouched and reported as skipped `deadline`, and --watch ends there. Insid
 still reads records (terminal runs observed, not-due runs not due) but checks no locks, orphans or
 sources, so a due run is `deadline` with its nextWakeAt; after the timeout it reads no more, and
 each unreported run is `deadline` with a message and no nextWakeAt. Size --timeout for the longest
-step one tick should finish; a longer agent call is interrupted and restarted each tick. No process
-runs after tick exits. For periodic operation, install a user-authorized cron or launchd task using
-absolute paths and a working PATH, for example:
+step one tick should finish; a longer agent call is interrupted and restarted by the next tick, and
+after three such sessions the run fails. No process runs after tick exits. For periodic operation,
+install a user-authorized cron or launchd task using absolute paths and a working PATH, for example:
 
 ```cron
 * * * * * cd /absolute/project && /absolute/node /absolute/quiet-choir/bin/run.js workflow tick --state-dir /absolute/state --json >> /absolute/tick.log 2>&1

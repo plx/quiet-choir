@@ -1,5 +1,6 @@
 import type { ProtocolFailure } from '../harness-kit.js';
 import type { AgentUsage, ErrorKind, HarnessResponse } from '../harness-kit.js';
+import { structuredRetriesSubtype } from '../workflow/runtime/harness-error.js';
 import { claudeUsage, codexUsage } from './usage.js';
 
 /** Protocol classification, evaluated independently of the process exit code. */
@@ -188,6 +189,38 @@ function classifyClaudeResult(
   });
 }
 
+/** Most characters kept of a refused answer; the runtime saves at most 256 KiB of one. */
+const maxRefusedAnswer = 300_000;
+
+/**
+ * The last answer that Claude Code's own schema check refused, as JSON text. The answers of a
+ * structured call go through a synthetic `StructuredOutput` tool, whose error result refuses one.
+ */
+class RefusedAnswer {
+  #id: unknown;
+  #text: string | null = null;
+
+  public get text(): string | null {
+    return this.#text;
+  }
+  public feed(data: Record<string, unknown>): void {
+    if (data['type'] !== 'assistant' && data['type'] !== 'user') return;
+    const content = record(data['message'])?.['content'];
+    for (const item of Array.isArray(content) ? content : []) {
+      const block = record(item);
+      if (block?.['type'] === 'tool_use' && block['name'] === 'StructuredOutput') {
+        this.#id = block['id'];
+        this.#text = JSON.stringify(block['input'] ?? null).slice(0, maxRefusedAnswer);
+      } else if (
+        block?.['type'] === 'tool_result' &&
+        block['tool_use_id'] === this.#id &&
+        block['is_error'] !== true
+      )
+        this.#text = null;
+    }
+  }
+}
+
 /** Classify buffered Claude stdout: one terminal envelope, or stream-json lines with one. */
 export function parseClaude(
   stdout: string,
@@ -217,6 +250,8 @@ export class ClaudeProtocol {
   #sessionId: string | null = null;
   #usage: AgentUsage | null = null;
   #text: string | null = null;
+  // Has its own bound, so it is not part of retainedBytes: evidence must not fail a valid call.
+  readonly #refused = new RefusedAnswer();
 
   public constructor(structured: boolean, requested: string | null = null) {
     this.#structured = structured;
@@ -245,10 +280,16 @@ export class ClaudeProtocol {
   public feed(data: Record<string, unknown>): void {
     if (typeof data['type'] !== 'string') throw new Error('Claude event is missing its type.');
     this.#sessionId ??= string(data['session_id']);
+    if (this.#structured) this.#refused.feed(data);
     if (data['type'] !== 'result') return;
     this.#usage = claudeUsage(data, this.#requested);
     this.#outcome = classifyClaudeResult(data, this.#structured, this.#usage);
     this.#text = this.#outcome.kind === 'success' ? null : string(data['result']);
+    if (
+      this.#outcome.kind === 'failure' &&
+      this.#outcome.failure.subtype === structuredRetriesSubtype
+    )
+      this.#text ??= this.#refused.text;
   }
   /**
    * The terminal outcome. `stderr`, when given, lets a failure without a kind be classified from

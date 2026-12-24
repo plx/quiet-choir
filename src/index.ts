@@ -148,6 +148,7 @@ export type {
   FailedAttempt,
   AttemptRecord,
   AttemptReport,
+  AttemptEnd,
   FailureOrigin,
   StepRedefinition,
   ReadRunOptions,

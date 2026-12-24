@@ -97,6 +97,37 @@
   When that does not show it, as for a fragment with a `block` of its own, the message says so and
   gives the most likely reason. `kind`, `file` and `line` of the `PromptError` do not change, and
   neither does any rendered text.
+- Limit an agent step to three sessions, and stop it after two equal failures in a row (#23; amends
+  ADR 0006, 0007, 0025 and 0053). Nothing counted how often one step had failed: every resume paid
+  for a full session again, and the advice after each was to resume. An unchanged step now starts at
+  most three sessions over all retries, resumes, ticks and crashes of a run, and only two when both
+  fail in the same way. Then the run fails before another session starts, and the message says what
+  the sessions cost, how they ended and what to change. A changed prompt, schema, model or effort
+  starts a new count, and so does raising the limit that ended the last session.
+  `--max-step-agent-attempts N` or `off` (`RunOptions.maxStepAgentAttempts`) changes the limit and
+  is saved with the run; above 3, equal failures no longer stop a step. `retry.maxAttempts` above
+  the limit wins, but equal failures end the retries. A session that another step's failure or
+  `workflow cancel` stopped does not count, and `attemptHistory[].endedBy` says why it ended. **To
+  get past the limit in a run that already has three failed sessions of a step, change the step or
+  pass the flag.**
+- Say what to change first after an agent step failed in a way that a new session would repeat
+  (#23). `recoveryHint` and `next` offered a plain `resume`. They now name the prompt, the schema or
+  the limit, or the flag when a plain resume would be refused. `error.details` of a failure that a
+  run cap caused also has `metric`, `stepId`, `observed` and `limit`.
+- Do not retry an agent call by default when a new session would most likely fail the same way
+  (#23). `retry` without `on` no longer repeats `schema`, `turn-limit`, `budget-limit`,
+  `output-limit`, `permission` and `authentication` for agent calls. **Name a kind in `retry.on` to
+  keep retrying it.** Commands, steps and decisions keep their default.
+- Class Claude's own give-up on structured output as `schema` instead of `unknown` (#23), and save
+  the last answer that it refused on the attempt. `retry.on: ['schema']` now covers it.
+- Count a session without a reported cost toward `--max-run-cost-usd` as its own `maxBudgetUsd`
+  (#23). A session that hit its time limit or was interrupted counted as free. Reports keep saying
+  that the cost is unknown, and `budgetStop.assumedCostUsd` says how much was assumed. Codex has no
+  price, so a run with a cost cap warns that its Codex sessions are not counted.
+- Suspend at once when an agent call hits a used-up usage window, `--max-window-utilization` is set
+  and the reset is known (#23). If it was the run's only attempt, the run ended `failed`, and tick
+  never resumes such a run. The call is made again after the reset, also with `onError: 'return'`.
+  These runs use record schema revision 32.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that

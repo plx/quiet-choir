@@ -153,12 +153,14 @@ quiet-choir workflow resume review --max-run-cost-usd 10 --max-run-agent-attempt
 ```
 
 Embedded runs use `RunOptions.maxRunCostUsd`, `maxRunAgentAttempts` and `maxWindowUtilization` (the
-[subscription-window gate](#gate-new-attempts-on-the-windows)). All three default to unlimited, are
-saved as `runBudget`, and stay outside identity. Omission on resume or tick retains the saved cap;
-`--max-run-cost-usd off` / `--max-run-agent-attempts off` / `--max-window-utilization off` (embedded
-null) clears one cap. `execute --policy-reset` clears all three along with other sticky rules. Zero
-allows replay/local work but no new agent attempts (for the window gate: none while any live window
-is reported). A fork starts with its own caps and excludes reused source spend.
+[subscription-window gate](#gate-new-attempts-on-the-windows)). All three default to unlimited. A
+fourth limit, [the sessions of one step](#limit-the-sessions-of-one-step), is on by default. All of
+them are saved as `runBudget` and stay outside identity. Omission on resume or tick retains the
+saved cap; `--max-run-cost-usd off` / `--max-run-agent-attempts off` /
+`--max-window-utilization off` (embedded null) clears one cap. `execute --policy-reset` clears the
+three and restores the default of the fourth, along with other sticky rules. Zero allows
+replay/local work but no new agent attempts (for the window gate: none while any live window is
+reported). A fork starts with its own caps and excludes reused source spend.
 
 Admission compares recorded reported cost and cumulative admitted attempts before adding an attempt.
 With any cap enabled, the runtime reserves a limiter slot before the durable attempt setup,
@@ -179,11 +181,74 @@ gate suspends it until the window resets when the reset is known. Resume with a 
 completed effects and continues; it does not reset cumulative spend or attempts. A failed run's
 saved `recoveryHint` names the flag of the cap that stopped it.
 
-This is an after-completion gate, not a hard billing ceiling. In-flight calls can overshoot, unknown
-cost is not priced, and Codex reports no cost here. Pair the cost gate with the attempt cap and
-concurrency limits. Per-call Claude limits help bound ordinary overshoot, but are also native
-estimates rather than transaction limits. Every attempt still needs ordinary timeout/cancellation
-handling, including custom harnesses which must settle on abort.
+This is an after-completion gate, not a hard billing ceiling, and in-flight calls can overshoot. A
+session that ended without a reported cost, such as one that hit its time limit, counts as its own
+`maxBudgetUsd`, because the most expensive failures report nothing. An attempt in which no agent ran
+adds nothing. The refusal and `budgetStop.assumedCostUsd` say how much of the total is assumed, and
+the reports keep calling such a cost unknown. Codex has neither a cost nor a `maxBudgetUsd`, so its
+sessions add nothing. A run with a cost cap warns about that when it starts, if its roster has a
+Codex role, or else at the first Codex call. Pair the cost gate with the attempt cap and concurrency
+limits. Per-call Claude limits help bound ordinary overshoot, but are also native estimates rather
+than transaction limits. Every attempt still needs ordinary timeout/cancellation handling, including
+custom harnesses which must settle on abort.
+
+## Limit the sessions of one step
+
+An agent step gets at most 3 sessions with an unchanged definition, over the whole life of the run.
+A session is one attempt in which an agent ran. Retries, resumes, ticks and crashes count together.
+When a step has no session left, the run fails before the step starts another one:
+
+```text
+Step plan has had 3 sessions ($22.50): schema, schema, schema. Not starting another. Change the prompt or schema of plan, or pass --max-step-agent-attempts 4.
+```
+
+`--max-step-agent-attempts N` on `execute`, `start` and `resume` (embedded
+`RunOptions.maxStepAgentAttempts`) sets the limit, and `off` (null) removes it. It is saved with the
+run like the other caps, so later resumes and ticks keep it. It is a run-budget stop like them: a
+`catch`, `onError: 'return'` or a settled map cannot hide it, running agents finish first, and tick
+leaves the failed run alone.
+
+**What starts a new count:** a changed prompt, schema, model or effort, or a higher value of the
+limit that ended the last session, such as `maxTurns` after a `turn-limit` failure. A new run or a
+fork starts at zero.
+
+**What does not count:**
+
+- An attempt in which no agent ran: the program did not start, its checkout could not be prepared,
+  or the attempt was stopped while it waited for its turn.
+- A rate limit or an overload before the agent did any work, so before any reported cost. Codex
+  reports none, so there it is before the first finished item (`diagnostics.finishedItems`).
+- A session that ended because another step failed, or because the run was cancelled with
+  `workflow cancel` or by the embedding application.
+
+Everything else counts. That includes a rate limit in the middle of a session, a session that Ctrl-C
+or tick's deadline stopped, and one whose runner died. Each attempt records what stopped it from
+outside in `attemptHistory[].endedBy`: `no-session`, `interruption`, `cancellation` or
+`other-failure`.
+
+**`retry.maxAttempts` above the limit wins**, because the author asked for it. After such a call has
+used all its attempts, the first plain resume is refused.
+
+**Two equal failures in a row stop a step earlier.** The third session does not start, whether a
+retry, a resume or tick would start it. A retry then ends with the step's own failure, which
+`onError: 'return'` saves; a later launch of the step is refused:
+
+```text
+Step plan failed twice in the same way (items.*.id: should be numbered). 2 sessions, $9.40. Change the prompt or schema of plan, or pass --max-step-agent-attempts 4.
+```
+
+Two `schema` failures are equal when the same rules are broken at the same places, whatever the list
+positions and numbers are. Other failures are equal when their kind and message are, without
+numbers, IDs and paths. Rate limits, overloads and stopped sessions are passed over. This rule is
+off while the limit is above 3 or `off`, because that asks for more sessions than a step normally
+gets.
+
+After any failure that a plain resume would not get past, `recoveryHint` and `next` name the change
+or the flag ([next commands](cli-contract.md#next-commands)). If the cause is outside the workflow,
+such as an expired login, the run cannot see that you fixed it: resume with the flag.
+
+A workflow that catches the failure and goes on makes the call again at every resume, so it reaches
+the limit too. `onError: 'return'` saves the failure instead.
 
 ## Subscription rate-limit windows
 
@@ -241,7 +306,7 @@ throwing call then fails the run, and `workflow resume` makes it again once the 
 call or map with `onError: 'return'` saves the failure for good, unless it sets
 `throwOn: ['rate-limit', 'overloaded']`
 ([ADR 0007](decisions/0007-durable-failure-outcomes.md#amendment-failures-that-must-not-be-saved-799)).
-The gate below stops a run before that.
+With the gate below, the run waits for the window instead.
 
 ### Gate new attempts on the windows
 
@@ -259,6 +324,12 @@ or above the cap. The evaluation rules:
   consulted.
 - Once any admission is refused, the stop latches for every harness, as for the other caps: queued
   admissions are cancelled, admitted attempts finish, and the refused step gets no record.
+
+An attempt that itself fails with `rate-limit` and reports a window at or above the cap closes the
+gate at once, when the window's reset is known: the run waits for the reset and then makes the call
+again. The failure is neither saved by `onError: 'return'` nor thrown to the workflow. The step
+counts such a session if the agent did any work, so after three of them the run fails instead of
+waiting again.
 
 When every exceeded window has a known reset, the run then ends `suspended` instead of failing, with
 `nextWakeAt` at the latest such reset (`resetsAt * 1000`), or at an earlier wait deadline the run

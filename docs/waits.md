@@ -329,9 +329,10 @@ A run can also suspend without a pending wait. The sticky `--max-window-utilizat
 new agent attempt while the harness's latest subscription window is at or above the cap; when the
 window's reset is known, the run drains like any refusal and then saves `suspended` with
 `nextWakeAt` at that reset (or at an earlier deadline or poll of a wait it also has), keeping the
-reason in `budgetStop`. The CLI exits 75 and the suspended document carries `nextWakeAt`, so tick
-resumes the run once the window has reset. The gate suspends even under `--wait-mode block`: a reset
-can be days away and a blocked process cannot be resumed by tick. See
+reason in `budgetStop`. An attempt that hits the used-up window suspends the run in the same way.
+The CLI exits 75 and the suspended document carries `nextWakeAt`, so tick resumes the run once the
+window has reset. The gate suspends even under `--wait-mode block`: a reset can be days away and a
+blocked process cannot be resumed by tick. See
 [the window gate](usage-and-budgets.md#gate-new-attempts-on-the-windows) and
 [ADR 0053](decisions/0053-window-utilization-gate-suspends-until-reset.md).
 
@@ -478,6 +479,8 @@ earlier `--watch` pass reported keeps that entry. So past `--timeout` the scan a
 in progress, not a read of every remaining run. Exit codes are unchanged. `--watch` ends when the
 margin starts instead of idling until the timeout. Size the timeout for the longest step you expect
 a tick to finish: a longer agent call is interrupted at the deadline and restarted by the next tick.
+After three interrupted sessions of the same step the run fails instead
+([the limit per step](usage-and-budgets.md#limit-the-sessions-of-one-step)).
 
 `workflow pending --json` returns legacy question projections and general waits distinguished by
 `kind: "wait"`, including deadline, next check, count, last note, `lastError` (the latest tolerated

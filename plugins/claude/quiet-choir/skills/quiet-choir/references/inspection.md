@@ -447,9 +447,10 @@ known spend occurred; requested aliases are not assumed effective.
 A run stopped by `RunBudgetExceededError` remains failed even if its body caught the refusal.
 `budgetStop` identifies the refused effect and limit; that refusal created no new attempt. Inspect
 known/unknown totals, then resume with a chosen higher `--max-run-cost-usd`,
-`--max-run-agent-attempts` or `--max-window-utilization`. A window-gate stop with a known reset
-leaves the run `suspended` with `nextWakeAt` at the reset instead; tick resumes it then. Omission
-retains saved caps; `off` clears one. Completed work replays. See
+`--max-run-agent-attempts` or `--max-window-utilization`. For `maxStepAgentAttempts`, first change
+what the message names ([one step](usage-budgets.md#limit-the-sessions-of-one-step)). A window-gate
+stop with a known reset leaves the run `suspended` with `nextWakeAt` at the reset instead; tick
+resumes it then. Omission retains saved caps; `off` clears one. Completed work replays. See
 [usage and budgets](usage-budgets.md) for provider semantics, drain behavior and cost overshoot.
 
 Both synchronous observer throws and observer promise rejections are handled, and `readRun` shares

@@ -65,6 +65,26 @@ export const failureOriginSchema = z.enum([
   'other',
 ] satisfies readonly FailureOrigin[]);
 
+/**
+ * What ended an agent attempt when it was not the session's own result or failure. The step limit
+ * reads it (`step-sessions.ts`): only an interrupted session counts against its step.
+ *
+ * - `no-session`: no agent ran, because the program did not start, its checkout could not be
+ *   prepared, or the attempt was stopped while it waited for its turn.
+ * - `interruption`: a signal or tick's deadline stopped the run, which can be resumed.
+ * - `cancellation`: `workflow cancel` or the embedding application cancelled the run.
+ * - `other-failure`: the failure of another step, or of the run itself, stopped the session.
+ */
+export type AttemptEnd = 'no-session' | 'interruption' | 'cancellation' | 'other-failure';
+
+/** Validation for a saved {@link AttemptEnd}. @internal */
+export const attemptEndSchema = z.enum([
+  'no-session',
+  'interruption',
+  'cancellation',
+  'other-failure',
+] satisfies readonly AttemptEnd[]);
+
 const fileFailureReasonSchema = z.enum([
   'missing',
   'exists',
@@ -183,16 +203,32 @@ export function errorKind(error: unknown): ErrorKind {
     if (code === outputLimitCode) return 'output-limit';
     if (code === pollNoteInvalidCode) return 'schema';
     if (code === worktreeReadViolationCode) return 'permission';
-    // Node names the call that failed, such as `spawn git`: a missing file is no process failure.
-    if (
-      (code === 'ENOENT' || code === 'EPIPE') &&
-      'syscall' in error &&
-      typeof error.syscall === 'string' &&
-      error.syscall.startsWith('spawn')
-    )
-      return 'process';
+    if (isSpawnFailure(error)) return 'process';
   }
   return 'unknown';
+}
+
+/**
+ * Whether Node could not start a process. It names the call that failed, such as `spawn git`: a
+ * missing file is no process failure.
+ */
+function isSpawnFailure(error: Error): boolean {
+  const code = 'code' in error ? error.code : undefined;
+  return (
+    (code === 'ENOENT' || code === 'EPIPE') &&
+    'syscall' in error &&
+    typeof error.syscall === 'string' &&
+    error.syscall.startsWith('spawn')
+  );
+}
+
+/**
+ * Whether an agent call failed before its program started: an adapter's own check refused it, or the
+ * program could not be started. @internal
+ */
+export function failedBeforeSession(error: unknown): boolean {
+  if (error instanceof ConfigurationError || isLaunchFailure(error)) return true;
+  return error instanceof Error && isSpawnFailure(error);
 }
 
 /**

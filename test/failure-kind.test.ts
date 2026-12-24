@@ -4,6 +4,7 @@ import { errorKind } from '../src/workflow/runtime/step-error.js';
 import { workflowErrorDocument } from '../src/cli/workflow-errors.js';
 import {
   attemptErrorKind,
+  budgetStopDetails,
   failureKind,
   rootCauseErrorKind,
   rootCauseSummary,
@@ -155,4 +156,25 @@ describe('workflowErrorDocument failure kinds', () => {
       ],
     });
   });
+});
+
+it('names the cap that refused a step only when the cap ended the run', () => {
+  const stop = {
+    stepId: 'plan',
+    metric: 'maxStepAgentAttempts',
+    limit: 3,
+    observed: 3,
+    at: '2026-12-24T00:00:00.000Z',
+  } as const;
+  const flag = '--max-step-agent-attempts';
+  expect(budgetStopDetails({ budgetStop: stop, recoveryCause: { kind: 'budget', flag } })).toEqual({
+    metric: 'maxStepAgentAttempts',
+    stepId: 'plan',
+    observed: 3,
+    limit: 3,
+  });
+  expect(budgetStopDetails({ budgetStop: stop, recoveryCause: { kind: 'divergence' } })).toEqual(
+    {},
+  );
+  expect(budgetStopDetails({ recoveryCause: { kind: 'effect' } })).toEqual({});
 });

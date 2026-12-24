@@ -84,6 +84,7 @@ export default class WorkflowExecute extends WorkflowCommand {
         flags['max-run-cost-usd'],
         flags['max-run-agent-attempts'],
         flags['max-window-utilization'],
+        flags['max-step-agent-attempts'],
       );
       killGraceMs = parseKillGraceMs(flags['kill-grace-ms']);
       harness = await readHarnessSelection(

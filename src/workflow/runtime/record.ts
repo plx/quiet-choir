@@ -60,12 +60,14 @@ import { dropZodOnlyFormat } from './schema.js';
 import { RunRefusedError } from './run-errors.js';
 import {
   errorKindSchema,
+  attemptEndSchema,
   failureOriginSchema,
   retryOnSchema,
   stepErrorSchema,
+  type AttemptEnd,
   type FailureOrigin,
 } from './step-error.js';
-export type { FailureOrigin } from './step-error.js';
+export type { AttemptEnd, FailureOrigin } from './step-error.js';
 import type { MapStepError, RootCause } from './fan-out.js';
 import type { RecoveryCause } from './recovery-hint.js';
 import type { StepIdentity } from './identity.js';
@@ -157,6 +159,12 @@ export interface AttemptRecord extends AttemptPolicy {
    * message and stack.
    */
   failureOrigin?: FailureOrigin;
+  /**
+   * What ended this agent attempt when it was not the session itself, such as a tick's deadline or
+   * another step's failure. Absent on a session that ended with its own result or failure, and on
+   * attempts saved before schema revision 32.
+   */
+  endedBy?: AttemptEnd;
 }
 
 /** Earlier identity of an unfinished effect that was explicitly redefined. */
@@ -856,6 +864,8 @@ const stepSchema = z
             errorKind: errorKindSchema.optional(),
             // Revision 22 (#831): the origin of the attempt's error.
             failureOrigin: failureOriginSchema.optional(),
+            // Revision 33 (#23): what ended an agent attempt from outside its session.
+            endedBy: attemptEndSchema.optional(),
             policy: executionPolicySchema.extend({
               retry: z.object({
                 maxAttempts: z.number().int().positive(),
@@ -1019,13 +1029,20 @@ const recordFieldsSchema = z.object({
   budgetStop: z
     .object({
       stepId: z.string(),
-      metric: z.enum(['maxRunCostUsd', 'maxRunAgentAttempts', 'maxWindowUtilization']),
+      metric: z.enum([
+        'maxRunCostUsd',
+        'maxRunAgentAttempts',
+        'maxWindowUtilization',
+        'maxStepAgentAttempts',
+      ]),
       limit: z.number().nonnegative(),
       observed: z.number().nonnegative(),
       at: z.iso.datetime(),
       harness: z.string().optional(),
       window: z.string().optional(),
       resetsAt: z.number().nonnegative().nullable().optional(),
+      // Revision 33 (#23).
+      assumedCostUsd: z.number().nonnegative().optional(),
     })
     .optional(),
   staleRecovery: z
@@ -1483,9 +1500,12 @@ export function withProjectInstructions(
  * Revision 32 (#24) changed only nested shapes: the optional `report` of attempt history entries in
  * `steps`, and the error kinds `no-report` and `declined`, whose schema `steps`, `maps`, `children`,
  * `events` and `rootCause` share.
+ * Revision 33 (#23) changed only nested shapes: `runBudget.maxStepAgentAttempts`, that metric and the
+ * optional `assumedCostUsd` of `budgetStop`, and the optional `endedBy` of an agent attempt in
+ * `steps`.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 32;
+export const SUPPORTED_SCHEMA_REVISION = 33;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or
