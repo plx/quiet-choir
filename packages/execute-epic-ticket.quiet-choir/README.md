@@ -258,6 +258,13 @@ without a `ticket` or an unknown `until` fails before the run starts.
   roster allows. The roster limits can be raised on resume with `--profile Surgeon.maxTurns=…`, or
   with `'*.maxTurns=…'` when the run has a `toolchain`.
 - The landing child keeps merge-down's own limitations; its README lists them.
+- Under `--require-grants` the landing child is refused when it starts, after the ticket has been
+  planned and implemented ([#873](https://github.com/plx/quiet-choir/issues/873)). Pass
+  `"until":"pr"` with `--require-grants --grant exec`, then land the PR with the
+  [merge-down package](../merge-down.quiet-choir/README.md) under the same flags. Parent roster
+  entries for the child's roles would not be enough: under `--require-grants` a child's agent with a
+  shell may not be given a directory at the call (`addDirs`), and every merge-down agent gets its
+  state directory that way.
 
 ## Rehearsal
 
