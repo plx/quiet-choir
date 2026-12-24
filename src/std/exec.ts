@@ -354,6 +354,13 @@ export async function status(
   return output.split('\n').filter((line) => line !== '');
 }
 
+/**
+ * Git arguments that turn rename detection off, also in submodules, which `--no-renames` would not.
+ * It reads file contents, and in a partial clone Git would fetch them, even in a dry run. Whether a
+ * tree is clean does not depend on it, so {@link assertClean} keeps this out of its step's input.
+ */
+const NO_RENAMES: readonly string[] = ['-c', 'status.renames=false'];
+
 /** Options of {@link assertClean}: `ctx.exec` options, and what counts as a change. */
 export interface AssertCleanOptions extends Omit<
   ExecOptions,
@@ -374,9 +381,10 @@ export interface AssertCleanOptions extends Omit<
 
 /**
  * Require a clean working tree: no staged, unstaged or untracked change, as {@link status} lists
- * them. Unlike the other helpers it is one local step, `id`, that fails when the tree is not clean,
- * so nothing is saved and a resume checks again: clean the tree and resume the same run. A check
- * that passed is saved, and replays as passed after later steps change the tree.
+ * them, but with a rename as a deletion and an addition. Unlike the other helpers it is one local
+ * step, `id`, that fails when the tree is not clean, so nothing is saved and a resume checks again:
+ * clean the tree and resume the same run. A check that passed is saved, and replays as passed after
+ * later steps change the tree.
  *
  * Use it before the first agent call of a workflow that merges into the checkout at its end, with
  * `allowUntracked: true` for the rule of `ctx.merge`.
@@ -387,9 +395,10 @@ export interface AssertCleanOptions extends Omit<
  *
  * The step's identity is a versioned constant with the Git arguments, `cwd` and the environment
  * options (`env`, `inheritEnv`, `passEnv` and `scrubEnv`, each only when set), not the callback
- * text. The command only reads and takes no optional locks, so a `--dry-run` rehearsal runs it for
- * real and stops where the real run would. Pass `live: false`, or stub the step with
- * `--stub-steps`, to rehearse from a changed checkout.
+ * text. The command takes no optional locks and does not detect renames, which in a partial clone
+ * would fetch file contents. So a `--dry-run` rehearsal runs it for real and stops where the real
+ * run would. Pass `live: false`, or stub the step with `--stub-steps`, to rehearse from a changed
+ * checkout.
  *
  * @param ctx - The workflow context.
  * @param id - The step ID.
@@ -419,7 +428,12 @@ export async function assertClean(
       // A caller can still widen `options` to `ExecOptions`. A failed or cut read must not pass.
       const forced = { okExitCodes: [0], onError: 'throw', overflow: 'fail' } as const;
       const labels = meta === undefined ? {} : { meta };
-      const { stdout } = await exec(['git', ...args], { ...command, live, ...labels, ...forced });
+      const { stdout } = await exec(['git', ...NO_RENAMES, ...args], {
+        ...command,
+        live,
+        ...labels,
+        ...forced,
+      });
       const lines = stdout.split('\n').filter((line) => line !== '');
       if (lines.length > 0) throw new Error(dirtyTree(id, lines, allowUntracked));
       return null;

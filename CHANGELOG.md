@@ -33,11 +33,13 @@
   that can hold the output, and `synthesizeOutput` takes that section as an optional third argument.
 - Check the real working tree with `std.exec.assertClean` in a dry run (#929; amends ADR 0016). The
   check passed on a changed checkout there, because its `git status` got empty output, and only the
-  real run stopped. A dry run now fails at the step and names the paths. An exec fixture for the
-  step no longer answers it in a dry run. To rehearse from a changed checkout, pass `live: false` or
-  add `--stub-steps clean`. The `context.exec` of a step callback takes `live: true` too, as a poll
-  observer's does, except in a step with a `worktree`. `PollExecOptions` is gone: use
-  `StepExecOptions`, which now has the same fields.
+  real run stopped. A dry run now fails at the step and names the paths. The check runs without
+  rename detection, which can fetch file contents in a partial clone, so it lists a staged rename as
+  a deletion and an addition. An exec fixture for the step no longer answers it in a dry run. To
+  rehearse from a changed checkout, pass `live: false` or add `--stub-steps clean`. The
+  `context.exec` of a step callback takes `live: true` too, as a poll observer's does, except in a
+  step with a `worktree`. `PollExecOptions` is gone: use `StepExecOptions`, which now has the same
+  fields.
 - Keep a file that matches `worktrees.captureExclude` out of the snapshot also when the agent staged
   or committed it (#925; amends ADR 0022). The patterns applied only to what the runtime staged, so
   an agent that ran `git add -A && git commit` put its `debug.log` into the change. Such a file now

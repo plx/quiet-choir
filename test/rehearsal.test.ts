@@ -10,7 +10,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import childProcess from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -2286,6 +2286,8 @@ export default defineWorkflow({
     );
     const status = [
       'git',
+      '-c',
+      'status.renames=false',
       '--no-optional-locks',
       'status',
       '--porcelain=v1',
@@ -2302,6 +2304,49 @@ export default defineWorkflow({
     expect(unread.result.run.status).toBe('completed');
     expect(unread.commands).toEqual([]);
     expect(unread.rehearsal.commands).toMatchObject([{ ...entry, outputSource: 'synthesized' }]);
+  });
+
+  it('fetches nothing for std.exec.assertClean in a partial clone, or in a submodule that is one', async () => {
+    const git = (cwd: string, ...args: string[]) =>
+      childProcess.execFileSync(
+        'git',
+        ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'protocol.file.allow=always', ...args],
+        { cwd, stdio: 'pipe' },
+      );
+    const objects = async (repository: string) =>
+      (await readdir(join(repository, '.git', 'objects'), { recursive: true })).sort();
+    const before = new Map<string, string[]>();
+    const checked = `async run(ctx) {
+      await assertClean(ctx, 'clean', { allowUntracked: true, cwd: 'clone' });
+      return null;
+    },`;
+    const partial = async (root: string) => {
+      const [upstream, clone] = [join(root, 'upstream'), join(root, 'clone')];
+      const url = pathToFileURL(upstream).href;
+      await mkdir(join(upstream, 'docs'), { recursive: true });
+      const text = Array.from({ length: 40 }, (_, line) => `line ${String(line)}\n`).join('');
+      await writeFile(join(upstream, 'docs', 'a.md'), text);
+      git(upstream, 'init', '--quiet');
+      git(upstream, 'config', 'uploadpack.allowFilter', 'true');
+      git(upstream, 'add', 'docs');
+      git(upstream, 'commit', '--quiet', '-m', 'one');
+      git(upstream, 'mv', 'docs', 'pages');
+      await writeFile(join(upstream, 'pages', 'a.md'), `${text}more\n`);
+      git(upstream, 'commit', '--quiet', '-am', 'two');
+      git(root, 'clone', '--quiet', '--filter=blob:none', url, clone);
+      git(clone, 'clone', '--quiet', '--filter=blob:none', url, 'sub');
+      git(clone, 'submodule', '--quiet', 'add', url, './sub');
+      // The index now renames a file whose old content was never fetched.
+      for (const repository of [clone, join(clone, 'sub')]) {
+        git(repository, 'reset', '--quiet', '--soft', 'HEAD~1');
+        before.set(repository, await objects(repository));
+      }
+    };
+    await expect(rehearse(true, checked, undefined, partial)).rejects.toThrow(
+      '4 changed paths: A  .gitmodules; D  docs/a.md; A  pages/a.md; AM sub. ',
+    );
+    expect(before.size).toBe(2);
+    for (const [repository, listed] of before) expect(await objects(repository)).toEqual(listed);
   });
 
   it('runs a body command with live: true for real, so the fan-out has the real size (#793)', async () => {

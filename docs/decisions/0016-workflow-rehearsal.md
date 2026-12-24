@@ -703,10 +703,15 @@ real run stopped. That is the kind of rehearsal this record rules out.
   `--stub-steps` the callback does not run, and then none of its commands do, live or not.
 - **A step with a `worktree` refuses it,** as `ctx.exec` does, because a dry run has no checkout for
   the command. It is refused in a real run too, so that the two agree.
-- **`assertClean` is live by default,** the one helper that is. Its command is fixed, only reads and
-  takes no optional lock, and an empty answer is never the right one. An exec fixture does not
-  answer it in a dry run, as for every live command. `live: false` or `--stub-steps` is the way to
-  rehearse from a changed checkout. With a `worktree` it is not live.
+- **`assertClean` is live by default,** the one helper that is. Its command is fixed and takes no
+  optional lock, and an empty answer is never the right one. It runs with rename detection off: that
+  reads the contents of renamed files, and in a partial clone, or in a submodule that is one, Git
+  would fetch and store the missing ones. An exec fixture does not answer it in a dry run, as for
+  every live command. `live: false` or `--stub-steps` is the way to rehearse from a changed
+  checkout. With a `worktree` it is not live.
+- **A live command is the exception to "a dry run creates no repository objects".** That rule holds
+  for the Git commands of the runtime, which go through its own drivers. A live command goes to the
+  real runner, and its author answers for what it writes or fetches.
 
 ## Amendment: outputs of local steps in the fixture file (#917)
 

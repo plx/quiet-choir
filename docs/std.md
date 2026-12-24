@@ -586,10 +586,10 @@ Git would read it as an option, so text from data cannot change the command. `gi
   `git --no-optional-locks status --porcelain=v1 --untracked-files=all` and returns the status lines
   (`XY path`, or `XY orig -> path` for a staged rename), without ignored files; empty when the tree
   is clean.
-- `assertClean(ctx, id, options?)` runs the `status` command in one local step `id` and fails it
-  with `Expected a clean working tree (<id>): ...`, listing up to ten changed paths, unless the tree
-  is clean, also in a dry run. `allowUntracked: true` (`AssertCleanOptions`) accepts untracked
-  files.
+- `assertClean(ctx, id, options?)` runs the `status` command in one local step `id`, with rename
+  detection off, and fails it with `Expected a clean working tree (<id>): ...`, listing up to ten
+  changed paths, unless the tree is clean, also in a dry run. `allowUntracked: true`
+  (`AssertCleanOptions`) accepts untracked files.
 - `diff(ctx, id, range?, options?)` records
   `git diff --no-color --no-ext-diff --no-relative [range] --` and returns the diff, with paths
   relative to the repository root. Output past `maxOutputBytes` (default 1 MiB) throws instead of
@@ -640,7 +640,7 @@ A dry run checks the real tree too, so it stops where the real run would. An exe
 answer the command then. To rehearse from a changed checkout, pass `live: false`, which gives the
 command empty output or the answer of an exec fixture, or stub the step with `--stub-steps`. With a
 `worktree`, the check is a local step in a checkout that a dry run does not make: it is not live,
-`live: true` is refused, and `--stub-steps` has to match it.
+`live: true` is refused, and the step has to be stubbed.
 
 `toRoot` turns a path relative to the directory into a repository-relative one, resolving `.` and
 `..`. `toCwd` does the reverse, and returns null for a path outside the directory. Both compare

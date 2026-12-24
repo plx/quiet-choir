@@ -51,14 +51,17 @@ observer, and a command poll accept it. A command with a `worktree` refuses it, 
 that has one, because a dry run makes no checkout to run it in. You declare that the command only
 reads: nothing checks it. A Git subcommand is not read-only by its name. `git diff` and `git log`
 write a file with `--output`, `git grep -O` starts a program, and `git diff` and `git show` run the
-text converters that the repository's configuration names. Never build a live command's argv from
-data you have not checked. A live command always runs for real in a dry run: a matching exec rule
-does not answer it, is not counted for it, and is reported as stale. Without `--dry-run`, `live`
-changes nothing, so an exec rule answers the command as usual. It is not part of the step's
-identity. A step or poll that `--stub-steps` replaces runs no command, live or not.
+text converters that the repository's configuration names. In a partial clone, any command that
+needs file contents Git has not fetched, such as `git diff`, fetches and stores them. Never build a
+live command's argv from data you have not checked. A live command always runs for real in a dry
+run: a matching exec rule does not answer it, is not counted for it, and is reported as stale.
+Without `--dry-run`, `live` changes nothing, so an exec rule answers the command as usual. It is not
+part of the step's identity. A step or poll that `--stub-steps` replaces runs no command, live or
+not.
 
 `std.exec.assertClean` is live by default, so a dry run stops at a changed checkout as the real run
-does. To rehearse from one, pass `live: false`, or stub the step: `--stub-steps clean`.
+does. It turns rename detection off, because in a partial clone that makes `git status` fetch file
+contents. To rehearse from one, pass `live: false`, or stub the step: `--stub-steps clean`.
 
 ## Fixtures
 
@@ -621,12 +624,13 @@ populated submodule on Git older than 2.44; a merge target's `git check-ref-form
 and the `git ls-files --stage -z` index listing that finds submodules; and a merge preview's
 merge-driver and filter configuration reads, its `git merge-base --is-ancestor`, and the
 `git diff-tree` and `git ls-files --others` that find untracked files in its way) and a merge
-preview's quarantined commands, so a dry-run never creates refs, worktrees, cache directories,
-repository objects or lock files. An unresolvable base, a repository with no committed `HEAD`, or an
-isolated `cwd` outside the repository fails with the configuration error a real run reports. Outside
-a Git working tree, or when Git cannot run, a placeholder of forty zeros stands in for the base,
-with a warning that the real run fails. A dry-run resume of an interrupted real attempt reuses its
-recorded base.
+preview's quarantined commands, so in a dry-run the runtime never creates refs, worktrees, cache
+directories, repository objects or lock files. A [live command](#live-commands) is the exception: it
+reaches the real runner, and what it writes or fetches is up to you. An unresolvable base, a
+repository with no committed `HEAD`, or an isolated `cwd` outside the repository fails with the
+configuration error a real run reports. Outside a Git working tree, or when Git cannot run, a
+placeholder of forty zeros stands in for the base, with a warning that the real run fails. A dry-run
+resume of an interrupted real attempt reuses its recorded base.
 
 Before the run has a worktree ledger, the first effect with a `worktree`, `ctx.worktree` or merge
 makes the checks a real run makes when it creates one: Git older than 2.38 and a cache root inside

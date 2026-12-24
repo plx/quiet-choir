@@ -584,6 +584,8 @@ describe('Git queries', () => {
     await run(z.null(), check);
     expect(runner.commands.at(-1)).toEqual([
       'git',
+      '-c',
+      'status.renames=false',
       '--no-optional-locks',
       'status',
       '--porcelain=v1',

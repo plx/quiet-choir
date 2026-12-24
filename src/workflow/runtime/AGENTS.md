@@ -190,8 +190,10 @@ Git 2.44+ honors `GIT_NO_LAZY_FETCH`, a merge preview in a partial clone on olde
 before any input lookup, and so is a rehearsal `status` read (the ledger's dirty-source check or a
 `checkout` target's check) instead of running it, which is also refused on older Git with an
 populated submodule (an index gitlink whose `<path>/.git` exists), since `status` (unlike
-`merge-tree`) recurses into submodules; `RunWorktrees` refuses every command under rehearsal. The
-accepted-replay probe has no process runner at all, so its merges are placeholders. See
+`merge-tree`) recurses into submodules; `RunWorktrees` refuses every command under rehearsal. A
+command declared `live: true` goes to the real runner instead of these drivers, so a helper must not
+declare one that writes or fetches. The accepted-replay probe has no process runner at all, so its
+merges are placeholders. See
 [ADR 0022](../../../docs/decisions/0022-runtime-owned-worktree-isolation.md).
 
 Identity hashes the frozen `mergeResultIdentitySchema`: a new merge result field goes only into
