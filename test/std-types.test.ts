@@ -13,6 +13,7 @@ import {
   type WriteFileResult,
 } from '../src/index.js';
 import * as types from '../src/std/types.js';
+import { worktreeChangeSchema } from '../src/workflow/runtime/worktree-schema.js';
 
 /**
  * Exports that use a pattern, a format, a tuple or an array root, and so are input-side only.
@@ -28,6 +29,13 @@ const inputOnly = new Set([
   'Commit',
   'Criteria',
 ]);
+
+/** `T` with every array and property readonly, as the runtime's interfaces declare theirs. */
+type Frozen<T> = T extends readonly (infer Item)[]
+  ? readonly Frozen<Item>[]
+  : T extends object
+    ? { readonly [Key in keyof T]: Frozen<T[Key]> }
+    : T;
 
 /** Every exported schema, by export name. */
 const schemas: [string, z.ZodType][] = [];
@@ -488,7 +496,20 @@ describe('input-side primitives', () => {
     expect(
       valid(types.WorktreeChange, { ...change, files: [{ path: 'a', status: 'copied' }] }),
     ).toBe(false);
-    expectTypeOf<types.WorktreeChange>().toEqualTypeOf<WorktreeChange>();
+  });
+
+  // The std schema is annotated with the runtime's interface, so its own inferred type cannot show a
+  // difference. The runtime's schema is not annotated: it is compared with both.
+  it('WorktreeChange has the fields and statuses of the schema the runtime validates with', () => {
+    /** The JSON Schema without descriptions and without the spelling of a pattern. */
+    const shape = (schema: z.ZodType): unknown =>
+      JSON.parse(
+        JSON.stringify(z.toJSONSchema(schema), (key, value: unknown) =>
+          key === 'description' || key === 'pattern' ? undefined : value,
+        ),
+      );
+    expect(shape(types.WorktreeChange)).toEqual(shape(worktreeChangeSchema));
+    expectTypeOf<Frozen<z.infer<typeof worktreeChangeSchema>>>().toEqualTypeOf<WorktreeChange>();
   });
 
   it('Commit validates one commit as std.exec.log returns it', () => {
