@@ -102,6 +102,7 @@
     "test": "vitest run",
     "test:cli": "node --test test/cli-smoke-runner.test.mjs && node scripts/run-cli-smokes.mjs",
     "test:coverage": "vitest run --coverage",
+    "test:durations": "node --import tsx scripts/update-test-durations.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc --project tsconfig.json && tsc --project packages/merge-down.quiet-choir/tsconfig.json && tsc --project packages/execute-epic-ticket.quiet-choir/tsconfig.json && tsc --project packages/epic-burndown.quiet-choir/tsconfig.json",
     "cycles:check": "node scripts/check-import-cycles.mjs && node --test test/import-cycles.test.mjs",

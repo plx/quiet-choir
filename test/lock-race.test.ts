@@ -1,27 +1,20 @@
 import { fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { lstat, mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { hostname, tmpdir } from 'node:os';
+import { lstat, mkdir, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { expect } from 'vitest';
 import { isErrno } from '../src/workflow/runtime/lock.js';
 import { lockRun } from '../src/workflow/runtime/store.js';
 import { processIdentity } from '../src/processes/identity.js';
 import { OrphanProcessesError } from '../src/workflow/runtime/process-registry.js';
 import { openFileOwnedRun } from '../src/workflow/runtime/run-store.js';
 import { cappedHang } from './setup/hang.js';
+import { it } from './setup/state-dir.js';
 
 // Locks are published and retired by rename (ADR 0030), so no process may ever see a lock directory
 // without a complete owner.json. Separate processes race here, not one event loop.
-let stateDir: string;
-beforeEach(async () => {
-  stateDir = await mkdtemp(join(tmpdir(), 'quiet-choir-lock-race-'));
-});
-afterEach(async () => {
-  await rm(stateDir, { recursive: true, force: true });
-});
-
 const children = 4;
 const cycles = 50;
 
@@ -78,14 +71,18 @@ async function observe(path: string): Promise<Observation> {
 it(
   'never exposes a lock without a readable owner.json to 200 racing acquire/release cycles',
   { timeout: 15_000 },
-  async () => {
+  async ({ stateDir, runs }) => {
     const childPath = fileURLToPath(new URL('./lock-race-child.mjs', import.meta.url));
     const paths = [join(stateDir, 'race', 'lock'), join(stateDir, 'race.json.lock')];
     const results = Array.from({ length: children }, () => {
-      const child = fork(childPath, [stateDir, 'race', String(cycles)], {
-        execArgv: ['--import', 'tsx'],
-        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      });
+      const child = runs.child(
+        fork(childPath, [stateDir, 'race', String(cycles)], {
+          execArgv: ['--import', 'tsx'],
+          stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+          signal: runs.signal,
+          killSignal: 'SIGKILL',
+        }),
+      );
       let stderr = '';
       let acquired = 0;
       child.stderr?.on('data', (chunk) => {
@@ -108,6 +105,8 @@ it(
     const exited = Promise.all(results).finally(() => {
       racing.running = false;
     });
+    // A timeout kills the children while the loop below is still looking; `await exited` reports it.
+    exited.catch(() => undefined);
     const violations: string[] = [];
     let owned = 0;
     while (racing.running)
@@ -128,7 +127,9 @@ it(
   },
 );
 
-it('releaseOwner gives up only the primary lock and keeps writers out until the guard goes', async () => {
+it('releaseOwner gives up only the primary lock and keeps writers out until the guard goes', async ({
+  stateDir,
+}) => {
   const primary = join(stateDir, 'held', 'lock');
   const guard = join(stateDir, 'held.json.lock');
   const lock = await lockRun(stateDir, 'held');
@@ -148,7 +149,9 @@ it('releaseOwner gives up only the primary lock and keeps writers out until the 
   expect(await readdir(stateDir)).toEqual(['.gitignore']);
 });
 
-it('removes the run directory it created for an absent run, and keeps one with content', async () => {
+it('removes the run directory it created for an absent run, and keeps one with content', async ({
+  stateDir,
+}) => {
   const directory = join(stateDir, 'gone');
   await (
     await lockRun(stateDir, 'gone')
@@ -171,12 +174,12 @@ it('removes the run directory it created for an absent run, and keeps one with c
   expect(await readdir(stateDir)).toEqual(['.gitignore']);
 });
 
-it.each([
+it.for([
   ['dead', { pid: 2_000_000_000, host: hostname(), token: 'stale', osStartTime: null }],
   ['released', { pid: process.pid, host: hostname(), token: 'stale', released: true }],
 ] as const)(
   'reclaimStale: false refuses a %s owner without touching its lock; the default reclaims it',
-  async (_state, owner) => {
+  async ([, owner], { stateDir }) => {
     const primary = join(stateDir, 'held', 'lock');
     const guard = join(stateDir, 'held.json.lock');
     for (const lock of [guard, primary]) {
@@ -206,7 +209,7 @@ it.each([
 
 it.skipIf(process.platform === 'win32')(
   'releaseOwner refuses live children once, and the full release then frees only the guard',
-  async () => {
+  async ({ stateDir }) => {
     const child = spawn(process.execPath, ['-e', cappedHang], {
       detached: true,
       stdio: 'ignore',

@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
 import { testInvocation } from './harness-invocation.js';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, vi } from 'vitest';
 import {
   probeHarnessContracts,
   readInheritedCodexConfig,
@@ -16,6 +15,7 @@ import { doctorVerdictLine } from '../src/application/doctor.js';
 import { setCommandLauncher } from '../src/cli/launcher.js';
 import ConfigurationDoctor from '../src/commands/configuration/doctor.js';
 import * as invocations from '../src/harnesses/invocation.js';
+import { it as cliIt, type CapturedCommand, type CliCapture } from './setup/cli-capture.js';
 import { cappedHang } from './setup/hang.js';
 
 // Passes through to the real adapter, so one test can edit the argv the doctor receives.
@@ -24,15 +24,16 @@ vi.mock('../src/harnesses/invocation.js', async (importOriginal) => {
   return { ...actual, prepareInvocation: vi.fn(actual.prepareInvocation) };
 });
 
-let directory: string;
-beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'choir-doctor-test-'));
+const it = cliIt.extend<{
+  /** Holds the fake executables, their call log and the Codex home. */
+  directory: string;
+}>({
+  directory: async ({ stateDir }, use) => {
+    await use(stateDir);
+  },
 });
-afterEach(async () => {
-  process.exitCode = undefined;
-  vi.restoreAllMocks();
+afterEach(() => {
   vi.unstubAllEnvs();
-  await rm(directory, { recursive: true, force: true });
 });
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const codexHelp =
@@ -51,7 +52,11 @@ const codexNotices = [
   'Warning: -c/--config for web_search is deprecated. Use --web-search <MODE>.',
   'Warning: -c/--config for model_reasoning_effort is deprecated. Use --effort <LEVEL>.',
 ].join('\n');
-async function binary(provider: 'claude' | 'codex', mode = 'ok'): Promise<string> {
+async function binary(
+  directory: string,
+  provider: 'claude' | 'codex',
+  mode = 'ok',
+): Promise<string> {
   const fixture = JSON.parse(
     await readFile(
       join(
@@ -114,15 +119,17 @@ process.stdout.write(out);process.exit(1);
   return path;
 }
 
-it('runs five checks per harness using full adapter argv and proves zero inference before cleanup', async () => {
+it('runs five checks per harness using full adapter argv and proves zero inference before cleanup', async ({
+  directory,
+}) => {
   await writeFile(
     join(directory, 'config.toml'),
     'model="configured-model"\nmodel_reasoning_effort="xhigh"\n',
   );
   await writeFile(join(directory, 'auth.json'), 'private-auth-copy', { mode: 0o600 });
   const report = await probeHarnessContracts({
-    claudeBinary: await binary('claude'),
-    codexBinary: await binary('codex'),
+    claudeBinary: await binary(directory, 'claude'),
+    codexBinary: await binary(directory, 'codex'),
     codexHome: directory,
   });
   expect(report.ok, JSON.stringify(report.checks)).toBe(true);
@@ -190,20 +197,20 @@ it('runs five checks per harness using full adapter argv and proves zero inferen
   expect(JSON.stringify(report)).not.toContain('private-auth-copy');
 });
 
-it.each(['auth', 'cost', 'tokens', 'cache', 'unknown', 'warning'])(
+it.for(['auth', 'cost', 'tokens', 'cache', 'unknown', 'warning'])(
   'fails the exact-argv check for %s',
-  async (mode) => {
+  async (mode, { directory }) => {
     const report = await probeHarnessContracts({
       harness: 'claude',
-      claudeBinary: await binary('claude', mode),
+      claudeBinary: await binary(directory, 'claude', mode),
     });
     expect(report.ok).toBe(false);
     expect(report.checks.find((check) => check.check === 'argv')?.ok).toBe(false);
     expect(report.zeroInference).toBe(mode === 'warning');
   },
 );
-it.each(['claude', 'codex'] as const)('detects %s enum drift', async (provider) => {
-  const path = await binary(provider, 'enums');
+it.for(['claude', 'codex'] as const)('detects %s enum drift', async (provider, { directory }) => {
+  const path = await binary(directory, provider, 'enums');
   const report = await probeHarnessContracts({
     harness: provider,
     claudeBinary: path,
@@ -213,31 +220,32 @@ it.each(['claude', 'codex'] as const)('detects %s enum drift', async (provider) 
   expect(report.checks.find((check) => check.check === 'enums')?.ok).toBe(false);
   expect(report.ok).toBe(false);
 });
-it('detects hidden flag drift', async () => {
+it('detects hidden flag drift', async ({ directory }) => {
   const report = await probeHarnessContracts({
     harness: 'claude',
-    claudeBinary: await binary('claude', 'hidden'),
+    claudeBinary: await binary(directory, 'claude', 'hidden'),
   });
   expect(report.checks.find((check) => check.check === 'hidden-flags')?.ok).toBe(false);
 });
-const callsLog = async (): Promise<string> => readFile(join(directory, 'calls'), 'utf8');
+const callsLog = async (directory: string): Promise<string> =>
+  readFile(join(directory, 'calls'), 'utf8');
 const probeArgv = { claude: '--json-schema', codex: '--output-schema' } as const;
 const version = (report: DoctorReport) => report.checks.find((check) => check.check === 'version');
 const argv = (report: DoctorReport) => report.checks.find((check) => check.check === 'argv');
-const probeOptions = async (provider: 'claude' | 'codex', mode: string) => ({
+const probeOptions = async (directory: string, provider: 'claude' | 'codex', mode: string) => ({
   harness: provider,
-  claudeBinary: await binary('claude', mode),
-  codexBinary: await binary('codex', mode),
+  claudeBinary: await binary(directory, 'claude', mode),
+  codexBinary: await binary(directory, 'codex', mode),
   codexHome: directory,
 });
-it.each(['claude', 'codex'] as const)(
+it.for(['claude', 'codex'] as const)(
   'warns for an untested %s patch version, still runs the argv probe and stays usable',
-  async (provider) => {
-    const report = await probeHarnessContracts(await probeOptions(provider, 'patch'));
+  async (provider, { directory }) => {
+    const report = await probeHarnessContracts(await probeOptions(directory, provider, 'patch'));
     expect(version(report)).toMatchObject({ status: 'warn', ok: true });
     expect(version(report)?.message).toContain('untested patch version');
     expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
-    expect(await callsLog()).toContain(probeArgv[provider]);
+    expect(await callsLog(directory)).toContain(probeArgv[provider]);
     expect(report).toMatchObject({
       ok: true,
       zeroInference: true,
@@ -247,11 +255,11 @@ it.each(['claude', 'codex'] as const)(
     expect(report.harnesses[provider]?.version).toBe(untestedPatch(provider));
   },
 );
-it.each(['claude', 'codex'] as const)(
+it.for(['claude', 'codex'] as const)(
   'fails an untested %s patch version under strict and keeps the probe result',
-  async (provider) => {
+  async (provider, { directory }) => {
     const report = await probeHarnessContracts({
-      ...(await probeOptions(provider, 'patch')),
+      ...(await probeOptions(directory, provider, 'patch')),
       strict: true,
     });
     expect(version(report)).toMatchObject({ status: 'fail', ok: false });
@@ -261,29 +269,34 @@ it.each(['claude', 'codex'] as const)(
     expect(report.zeroInference).toBe(true);
   },
 );
-it.each([
+it.for([
   ['version', 'outside the tested range'],
   ['garbage', 'unparseable or prerelease version'],
-] as const)('blocks a %s mismatch but still runs the argv probe', async (mode, phrase) => {
-  const report = await probeHarnessContracts(await probeOptions('codex', mode));
-  expect(version(report)).toMatchObject({ status: 'fail', ok: false });
-  expect(version(report)?.message).toContain(phrase);
-  expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
-  expect(await callsLog()).toContain('--output-schema');
-  expect(report).toMatchObject({ ok: false, verdict: 'blocked', zeroInference: true });
-});
+] as const)(
+  'blocks a %s mismatch but still runs the argv probe',
+  async ([mode, phrase], { directory }) => {
+    const report = await probeHarnessContracts(await probeOptions(directory, 'codex', mode));
+    expect(version(report)).toMatchObject({ status: 'fail', ok: false });
+    expect(version(report)?.message).toContain(phrase);
+    expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
+    expect(await callsLog(directory)).toContain('--output-schema');
+    expect(report).toMatchObject({ ok: false, verdict: 'blocked', zeroInference: true });
+  },
+);
 const enums = (report: DoctorReport) => report.checks.find((check) => check.check === 'enums');
-it('passes the Codex invalid-effort rejection and compares the reported effort values', async () => {
-  const report = await probeHarnessContracts(await probeOptions('codex', 'ok'));
+it('passes the Codex invalid-effort rejection and compares the reported effort values', async ({
+  directory,
+}) => {
+  const report = await probeHarnessContracts(await probeOptions(directory, 'codex', 'ok'));
   expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
   expect(argv(report)?.message).toContain('(invalid effort)');
   expect(enums(report)).toMatchObject({ status: 'pass', ok: true });
   expect(report).toMatchObject({ ok: true, zeroInference: true, verdict: 'ok' });
 });
-it.each(['model-first', 'model-bare', 'model-envelope', 'model-code'])(
+it.for(['model-first', 'model-bare', 'model-envelope', 'model-code'])(
   'accepts a %s rejection of the sentinel model and warns that effort values are unverified',
-  async (mode) => {
-    const report = await probeHarnessContracts(await probeOptions('codex', mode));
+  async (mode, { directory }) => {
+    const report = await probeHarnessContracts(await probeOptions(directory, 'codex', mode));
     expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
     expect(argv(report)?.message).toContain('(sentinel model)');
     expect(enums(report)).toMatchObject({ status: 'warn', ok: true });
@@ -298,10 +311,10 @@ it.each(['model-first', 'model-bare', 'model-envelope', 'model-code'])(
     ]);
   },
 );
-it.each(['model-chatgpt', 'model-chatgpt-envelope'])(
+it.for(['model-chatgpt', 'model-chatgpt-envelope'])(
   'accepts a %s refusal of the sentinel model and names the ChatGPT-account sign-in',
-  async (mode) => {
-    const report = await probeHarnessContracts(await probeOptions('codex', mode));
+  async (mode, { directory }) => {
+    const report = await probeHarnessContracts(await probeOptions(directory, 'codex', mode));
     expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
     expect(argv(report)?.message).toContain('(sentinel model; ChatGPT-account sign-in)');
     expect(enums(report)).toMatchObject({ status: 'warn', ok: true });
@@ -313,17 +326,17 @@ it.each(['model-chatgpt', 'model-chatgpt-envelope'])(
     });
   },
 );
-it.each(['model-chatgpt-other', 'model-chatgpt-401', 'model-chatgpt+tokens'])(
+it.for(['model-chatgpt-other', 'model-chatgpt-401', 'model-chatgpt+tokens'])(
   'fails a ChatGPT-account refusal that does not prove a free rejection (%s)',
-  async (mode) => {
-    const report = await probeHarnessContracts(await probeOptions('codex', mode));
+  async (mode, { directory }) => {
+    const report = await probeHarnessContracts(await probeOptions(directory, 'codex', mode));
     expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
     expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
   },
 );
-it('fails unverified Codex effort values under strict', async () => {
+it('fails unverified Codex effort values under strict', async ({ directory }) => {
   const report = await probeHarnessContracts({
-    ...(await probeOptions('codex', 'model-first')),
+    ...(await probeOptions(directory, 'codex', 'model-first')),
     strict: true,
   });
   expect(argv(report)?.status).toBe('pass');
@@ -331,10 +344,10 @@ it('fails unverified Codex effort values under strict', async () => {
   expect(enums(report)?.message).toContain('--strict treats unverified effort values');
   expect(report).toMatchObject({ ok: false, zeroInference: true, verdict: 'blocked' });
 });
-it.each(['model-other', 'model-bare-other'])(
+it.for(['model-other', 'model-bare-other'])(
   'fails a Codex model rejection that names a different model (%s)',
-  async (mode) => {
-    const report = await probeHarnessContracts(await probeOptions('codex', mode));
+  async (mode, { directory }) => {
+    const report = await probeHarnessContracts(await probeOptions(directory, 'codex', mode));
     expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
     expect(argv(report)?.message).toContain(
       'Expected zero-cost 400 invalid effort or 400/404 unknown sentinel model',
@@ -343,43 +356,54 @@ it.each(['model-other', 'model-bare-other'])(
     expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
   },
 );
-it.each(['model-echo', 'model-bare-echo'])(
+it.for(['model-echo', 'model-bare-echo'])(
   'fails a Codex rejection that only echoes the sentinel model (%s)',
-  async (mode) => {
-    const report = await probeHarnessContracts(await probeOptions('codex', mode));
+  async (mode, { directory }) => {
+    const report = await probeHarnessContracts(await probeOptions(directory, 'codex', mode));
     expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
     expect(enums(report)?.status).toBe('fail');
     expect(report.warnings).toEqual([]);
     expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
   },
 );
-it('fails a Codex envelope that echoes the sentinel model under a different error code', async () => {
-  const report = await probeHarnessContracts(await probeOptions('codex', 'model-echo-code'));
+it('fails a Codex envelope that echoes the sentinel model under a different error code', async ({
+  directory,
+}) => {
+  const report = await probeHarnessContracts(
+    await probeOptions(directory, 'codex', 'model-echo-code'),
+  );
   expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
   expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
 });
-it.each([
+it.for([
   ['ok', 'tokens'],
   ['ok', 'output'],
   ['model-first', 'tokens'],
   ['model-first', 'output'],
   ['model-envelope', 'tokens'],
-])('fails zero inference for a Codex %s rejection that reports %s', async (mode, spend) => {
-  const report = await probeHarnessContracts(await probeOptions('codex', `${mode}+${spend}`));
-  expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
-  expect(report).toMatchObject({ ok: false, zeroInference: false });
-});
-it('rejects invalid Codex config with a redacted error before spawning the argv probe', async () => {
+] as const)(
+  'fails zero inference for a Codex %s rejection that reports %s',
+  async ([mode, spend], { directory }) => {
+    const report = await probeHarnessContracts(
+      await probeOptions(directory, 'codex', `${mode}+${spend}`),
+    );
+    expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
+    expect(report).toMatchObject({ ok: false, zeroInference: false });
+  },
+);
+it('rejects invalid Codex config with a redacted error before spawning the argv probe', async ({
+  directory,
+}) => {
   const secret = 'sk-secret-doctor-preflight';
   await writeFile(join(directory, 'config.toml'), `experimental_bearer_token = "${secret}`);
-  const report = await probeHarnessContracts(await probeOptions('codex', 'ok'));
+  const report = await probeHarnessContracts(await probeOptions(directory, 'codex', 'ok'));
   expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
   expect(argv(report)?.message).toContain('Invalid TOML in Codex configuration');
   expect(JSON.stringify(report)).not.toContain(secret);
   expect(report.checks.map((check) => check.message).join('\n')).not.toContain(secret);
-  expect(await callsLog()).not.toContain('--output-schema');
+  expect(await callsLog(directory)).not.toContain('--output-schema');
 });
-it.each([
+it.for([
   {
     argument: 'model',
     drop: (args: string[]) => args.splice(args.indexOf('--model'), 2),
@@ -392,56 +416,73 @@ it.each([
         1,
       ),
   },
-])('probes nothing when the Codex adapter drops its $argument argument', async (row) => {
-  const actual = await vi.importActual<typeof invocations>('../src/harnesses/invocation.js');
-  vi.mocked(invocations.prepareInvocation).mockImplementationOnce(async (...request) => {
-    const invocation = await actual.prepareInvocation(...request);
-    expect(row.drop(invocation.args).join(' ')).toMatch(/model/u);
-    return invocation;
-  });
-  const report = await probeHarnessContracts(await probeOptions('codex', 'ok'));
-  expect(argv(report)).toMatchObject({
-    status: 'fail',
-    ok: false,
-    message: `Doctor could not locate the adapter ${row.argument} argument.`,
-  });
-  // The other checks still report, and no call that could reach inference was made.
-  expect(report.checks.map(({ check }) => check).sort()).toEqual([
-    'argv',
-    'enums',
-    'hidden-flags',
-    'inherited-defaults',
-    'version',
-  ]);
-  expect(version(report)).toMatchObject({ status: 'pass', ok: true });
-  expect(await callsLog()).not.toContain('--output-schema');
-  expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
-});
-it('fails the Codex argv check on a stderr warning but keeps zero inference', async () => {
-  const report = await probeHarnessContracts(await probeOptions('codex', 'model-first+warning'));
+])(
+  'probes nothing when the Codex adapter drops its $argument argument',
+  async (row, { directory }) => {
+    const actual = await vi.importActual<typeof invocations>('../src/harnesses/invocation.js');
+    vi.mocked(invocations.prepareInvocation).mockImplementationOnce(async (...request) => {
+      const invocation = await actual.prepareInvocation(...request);
+      expect(row.drop(invocation.args).join(' ')).toMatch(/model/u);
+      return invocation;
+    });
+    const report = await probeHarnessContracts(await probeOptions(directory, 'codex', 'ok'));
+    expect(argv(report)).toMatchObject({
+      status: 'fail',
+      ok: false,
+      message: `Doctor could not locate the adapter ${row.argument} argument.`,
+    });
+    // The other checks still report, and no call that could reach inference was made.
+    expect(report.checks.map(({ check }) => check).sort()).toEqual([
+      'argv',
+      'enums',
+      'hidden-flags',
+      'inherited-defaults',
+      'version',
+    ]);
+    expect(version(report)).toMatchObject({ status: 'pass', ok: true });
+    expect(await callsLog(directory)).not.toContain('--output-schema');
+    expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
+  },
+);
+it('fails the Codex argv check on a stderr warning but keeps zero inference', async ({
+  directory,
+}) => {
+  const report = await probeHarnessContracts(
+    await probeOptions(directory, 'codex', 'model-first+warning'),
+  );
   expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
   expect(report.zeroInference).toBe(true);
 });
-it('passes the Codex argv check despite the stderr notices of a working installation', async () => {
-  const report = await probeHarnessContracts(await probeOptions('codex', 'model-bare+notices'));
+it('passes the Codex argv check despite the stderr notices of a working installation', async ({
+  directory,
+}) => {
+  const report = await probeHarnessContracts(
+    await probeOptions(directory, 'codex', 'model-bare+notices'),
+  );
   expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
   expect(argv(report)?.message).not.toMatch(/warning/iu);
-  const other = await probeHarnessContracts(await probeOptions('codex', 'ok+notices+warning'));
+  const other = await probeHarnessContracts(
+    await probeOptions(directory, 'codex', 'ok+notices+warning'),
+  );
   expect(argv(other)).toMatchObject({ status: 'fail', ok: false });
   expect(argv(other)?.message).toContain('process/stderr warning: Warning: unknown value ignored');
   expect(argv(other)?.message).not.toContain('deprecated');
 });
-it('passes the Codex argv check when disabling plugins leaves no process group member', async () => {
+it('passes the Codex argv check when disabling plugins leaves no process group member', async ({
+  directory,
+}) => {
   // plugin-sync emulates codex-cli 0.160.0: a detached-in-group curated-plugin sync outlives the
   // leader unless the plugins feature is off.
-  const report = await probeHarnessContracts(await probeOptions('codex', 'plugin-sync'));
+  const report = await probeHarnessContracts(await probeOptions(directory, 'codex', 'plugin-sync'));
   expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
   expect(argv(report)?.message).not.toContain('Reaping');
   expect(report.zeroInference).toBe(true);
 });
-it('fails the Codex argv check on a leftover process group member but keeps zero inference', async () => {
+it('fails the Codex argv check on a leftover process group member but keeps zero inference', async ({
+  directory,
+}) => {
   const report = await probeHarnessContracts({
-    ...(await probeOptions('codex', 'linger')),
+    ...(await probeOptions(directory, 'codex', 'linger')),
     killGraceMs: 200,
   });
   expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
@@ -450,16 +491,16 @@ it('fails the Codex argv check on a leftover process group member but keeps zero
   );
   expect(report.zeroInference).toBe(true);
 });
-it('blocks an argv probe failure and still reports the probe check', async () => {
-  const report = await probeHarnessContracts(await probeOptions('claude', 'auth'));
+it('blocks an argv probe failure and still reports the probe check', async ({ directory }) => {
+  const report = await probeHarnessContracts(await probeOptions(directory, 'claude', 'auth'));
   expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
   expect(report).toMatchObject({ ok: false, verdict: 'blocked' });
-  expect(await callsLog()).toContain('--json-schema');
+  expect(await callsLog(directory)).toContain('--json-schema');
 });
-it('retains an earlier cost failure across a later zero-cost provider', async () => {
+it('retains an earlier cost failure across a later zero-cost provider', async ({ directory }) => {
   const report = await probeHarnessContracts({
-    claudeBinary: await binary('claude', 'cost'),
-    codexBinary: await binary('codex'),
+    claudeBinary: await binary(directory, 'claude', 'cost'),
+    codexBinary: await binary(directory, 'codex'),
     codexHome: directory,
   });
   expect(report.zeroInference).toBe(false);
@@ -467,7 +508,9 @@ it('retains an earlier cost failure across a later zero-cost provider', async ()
     report.checks.find((check) => check.harness === 'codex' && check.check === 'argv')?.ok,
   ).toBe(true);
 });
-it('bounds missing executables, timeouts, invalid deadlines, and cancellation', async () => {
+it('bounds missing executables, timeouts, invalid deadlines, and cancellation', async ({
+  directory,
+}) => {
   const missing = await probeHarnessContracts({
     harness: 'codex',
     codexBinary: join(directory, 'missing'),
@@ -482,7 +525,7 @@ it('bounds missing executables, timeouts, invalid deadlines, and cancellation', 
   expect(argv(missing)?.message).toContain('did not answer --version');
   const timeout = await probeHarnessContracts({
     harness: 'codex',
-    codexBinary: await binary('codex', 'hang'),
+    codexBinary: await binary(directory, 'codex', 'hang'),
     codexHome: directory,
     timeoutMs: 40,
   });
@@ -494,7 +537,9 @@ it('bounds missing executables, timeouts, invalid deadlines, and cancellation', 
   ).rejects.toThrow('stop');
 });
 
-it('reads TOML strings, comments, native profiles, and legacy profile precedence without leaking other values', async () => {
+it('reads TOML strings, comments, native profiles, and legacy profile precedence without leaking other values', async ({
+  directory,
+}) => {
   await writeFile(
     join(directory, 'config.toml'),
     `model = 'base#model' # comment\nmodel_reasoning_effort="low"\nprofile="review"\nsecret="never-print"\n[profiles.review]\nmodel="legacy-model"\nmodel_reasoning_effort="max"\n`,
@@ -526,14 +571,16 @@ it('reads TOML strings, comments, native profiles, and legacy profile precedence
     effort: null,
   });
 });
-it('exports version discovery with nonfatal diagnostics and cancellation', async () => {
+it('exports version discovery with nonfatal diagnostics and cancellation', async ({
+  directory,
+}) => {
   const request = {
     harness: 'codex' as const,
     cwd: directory,
     options: { prompt: '' },
     outputSchema: null,
   };
-  const harness = new CliHarness({ codexBinary: await binary('codex') });
+  const harness = new CliHarness({ codexBinary: await binary(directory, 'codex') });
   expect(
     await harness.metadata(request, testInvocation(new AbortController().signal)),
   ).toMatchObject({
@@ -550,34 +597,23 @@ it('exports version discovery with nonfatal diagnostics and cancellation', async
   ).rejects.toThrow('cancelled');
 });
 async function runDoctor(
+  directory: string,
+  cli: CliCapture,
   provider: 'claude' | 'codex',
   mode: string,
   extra: readonly string[] = [],
-): Promise<{ lines: string[]; error: unknown }> {
-  const lines: string[] = [];
-  vi.spyOn(console, 'log').mockImplementation((value) => {
-    lines.push(String(value));
-  });
-  let error: unknown;
-  try {
-    await ConfigurationDoctor.run(
-      [
-        '--harness',
-        provider,
-        `--${provider}-binary`,
-        await binary(provider, mode),
-        '--codex-home',
-        directory,
-        ...extra,
-      ],
-      { root: projectRoot },
-    );
-  } catch (caught) {
-    error = caught;
-  }
-  return { lines, error };
+): Promise<CapturedCommand> {
+  return cli.run(ConfigurationDoctor, [
+    '--harness',
+    provider,
+    `--${provider}-binary`,
+    await binary(directory, provider, mode),
+    '--codex-home',
+    directory,
+    ...extra,
+  ]);
 }
-it.each([
+it.for([
   ['ok', [], 'ok', 'ok'],
   ['warning', [], 'blocked', 'fail'],
   ['patch', [], 'usable-with-warnings', 'ok'],
@@ -587,9 +623,9 @@ it.each([
   ['auth', [], 'blocked', 'fail'],
 ] as const)(
   'prints machine-readable doctor JSON and exits nonzero only when blocked (%s %j)',
-  async (mode, extra, verdict, outcome) => {
-    const { lines, error } = await runDoctor('claude', mode, ['--json', ...extra]);
-    const report = JSON.parse(lines.join('')) as DoctorReport;
+  async ([mode, extra, verdict, outcome], { directory, cli }) => {
+    const { stdout, error } = await runDoctor(directory, cli, 'claude', mode, ['--json', ...extra]);
+    const report = JSON.parse(stdout) as DoctorReport;
     expect(report.verdict).toBe(verdict);
     expect(report.ok).toBe(outcome === 'ok');
     expect(report.warnings).toHaveLength(verdict === 'usable-with-warnings' ? 1 : 0);
@@ -598,7 +634,10 @@ it.each([
     else expect(error).toMatchObject({ oclif: { exit: 1 } });
   },
 );
-it('names the launcher of this invocation in the blocked verdict line', async () => {
+it('names the launcher of this invocation in the blocked verdict line', async ({
+  directory,
+  cli,
+}) => {
   const report = { verdict: 'blocked', checks: [], harnesses: {} } as const;
   expect(doctorVerdictLine(report, ['/opt/node', '/checkout with space/bin/run.js'])).toBe(
     "blocked: fix the FAIL checks above, then rerun `/opt/node '/checkout with space/bin/run.js' configuration doctor`",
@@ -607,15 +646,15 @@ it('names the launcher of this invocation in the blocked verdict line', async ()
   // The command passes on the launcher that `launchCli` recorded.
   setCommandLauncher(['/opt/node', '/checkout/bin/run.js']);
   try {
-    const { lines } = await runDoctor('claude', 'auth');
-    expect(lines.join('\n').split('\n').at(-1)).toBe(
+    const { stdout } = await runDoctor(directory, cli, 'claude', 'auth');
+    expect(stdout.split('\n').at(-1)).toBe(
       'blocked: fix the FAIL checks above, then rerun `/opt/node /checkout/bin/run.js configuration doctor`',
     );
   } finally {
     setCommandLauncher(undefined);
   }
 });
-it.each([
+it.for([
   ['ok', [], /^ok$/u, undefined],
   [
     'patch',
@@ -645,9 +684,9 @@ it.each([
   ],
 ] as const)(
   'ends text output with the verdict line and next command (%s %j)',
-  async (mode, extra, last, exit) => {
-    const { lines, error } = await runDoctor('codex', mode, extra);
-    const output = lines.join('\n').split('\n');
+  async ([mode, extra, last, exit], { directory, cli }) => {
+    const { stdout, error } = await runDoctor(directory, cli, 'codex', mode, extra);
+    const output = stdout.split('\n');
     expect(output.at(-1)).toMatch(last);
     expect(output.slice(0, -1)).toHaveLength(5);
     expect(output[0]).toMatch(/^(PASS|WARN|FAIL) codex version: /u);
@@ -666,24 +705,26 @@ it.each([
 
 it.skipIf(process.platform === 'win32')(
   'rejects native process cleanup warnings during contract discovery',
-  async () => {
+  async ({ directory }) => {
     const report = await probeHarnessContracts({
       harness: 'claude',
-      claudeBinary: await binary('claude', 'cleanup'),
+      claudeBinary: await binary(directory, 'claude', 'cleanup'),
     });
     expect(report.ok).toBe(false);
     expect(report.checks[0]?.message).toContain('process warnings');
   },
 );
 
-it('names user-level Codex instruction files in the inherited-defaults check without leaking contents', async () => {
+it('names user-level Codex instruction files in the inherited-defaults check without leaking contents', async ({
+  directory,
+}) => {
   const home = join(directory, 'codex-home');
   await mkdir(home);
   // Keep the real ~/.agents/skills out of the user-level sources.
   vi.stubEnv('HOME', join(directory, 'user-home'));
   const options = {
     harness: 'codex',
-    codexBinary: await binary('codex'),
+    codexBinary: await binary(directory, 'codex'),
     codexHome: home,
   } as const;
   const check = (report: DoctorReport) =>
@@ -714,7 +755,9 @@ it('names user-level Codex instruction files in the inherited-defaults check wit
   expect(JSON.stringify(present)).not.toContain(canary);
 });
 
-it('names inherit-only Claude instruction files in the inherited-defaults check without leaking contents', async () => {
+it('names inherit-only Claude instruction files in the inherited-defaults check without leaking contents', async ({
+  directory,
+}) => {
   const config = join(directory, 'claude-config');
   await mkdir(config);
   vi.stubEnv('CLAUDE_CONFIG_DIR', config);
@@ -722,7 +765,11 @@ it('names inherit-only Claude instruction files in the inherited-defaults check 
   vi.stubEnv('HOME', join(directory, 'user-home'));
   const cwd = join(directory, 'claude-project');
   await mkdir(join(cwd, '.claude', 'rules'), { recursive: true });
-  const options = { harness: 'claude', claudeBinary: await binary('claude'), cwd } as const;
+  const options = {
+    harness: 'claude',
+    claudeBinary: await binary(directory, 'claude'),
+    cwd,
+  } as const;
   const check = (report: DoctorReport) =>
     report.checks.find((entry) => entry.check === 'inherited-defaults')?.message ?? '';
 
@@ -751,13 +798,19 @@ it('names inherit-only Claude instruction files in the inherited-defaults check 
   expect(many).toContain('), 1 more; restricted calls skip them.');
 });
 
-it('names CLAUDE.md files and only counts skills, commands and agent definitions of Claude', async () => {
+it('names CLAUDE.md files and only counts skills, commands and agent definitions of Claude', async ({
+  directory,
+}) => {
   const config = join(directory, 'claude-config');
   vi.stubEnv('CLAUDE_CONFIG_DIR', config);
   vi.stubEnv('HOME', join(directory, 'user-home'));
   const cwd = join(directory, 'claude-project');
   await mkdir(cwd);
-  const options = { harness: 'claude', claudeBinary: await binary('claude'), cwd } as const;
+  const options = {
+    harness: 'claude',
+    claudeBinary: await binary(directory, 'claude'),
+    cwd,
+  } as const;
   const message = async () =>
     (await probeHarnessContracts(options)).checks.find(
       (entry) => entry.check === 'inherited-defaults',

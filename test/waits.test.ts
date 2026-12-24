@@ -1,16 +1,15 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, vi } from 'vitest';
 import {
   defineWorkflow,
   ExecError,
   NodeProcessRunner,
   readRun,
-  runWorkflow,
+  type runWorkflow,
   writeAnswer,
   listPending,
   RunInterruptedError,
@@ -40,6 +39,7 @@ import { pollIdentityKey } from '../src/workflow/runtime/poll-identity.js';
 import type { WaitSources } from '../src/workflow/runtime/wait-model.js';
 import type { RunRecord } from '../src/workflow/runtime/store.js';
 import { cappedHang } from './setup/hang.js';
+import { it } from './setup/state-dir.js';
 
 class Clock implements WorkflowClock {
   public time = 1_800_000_000_000;
@@ -63,15 +63,11 @@ class Clock implements WorkflowClock {
     });
   }
 }
-let stateDir: string;
-beforeEach(async () => {
-  stateDir = await mkdtemp(join(tmpdir(), 'choir-waits-'));
-});
-afterEach(async () => {
-  await rm(stateDir, { recursive: true, force: true });
-});
 
-it('records now once and replays it after a tail failure despite a changed clock', async () => {
+it('records now once and replays it after a tail failure despite a changed clock', async ({
+  stateDir,
+  runs,
+}) => {
   const clock = new Clock();
   let fail = true;
   const definition = defineWorkflow({
@@ -87,14 +83,17 @@ it('records now once and replays it after a tail failure despite a changed clock
   });
   const options = { stateDir, runId: 'now', input: null, clock };
   const first = clock.time;
-  await expect(runWorkflow(definition, options)).rejects.toThrow('tail');
+  await expect(runs.run(definition, options)).rejects.toThrow('tail');
   clock.time += 100_000;
   fail = false;
-  expect((await runWorkflow(definition, { ...options, resume: true })).output).toBe(first);
+  expect((await runs.run(definition, { ...options, resume: true })).output).toBe(first);
   expect((await readRun(options)).steps['anchor']?.attempts).toBe(1);
 });
 
-it('parks a long timeout after a sibling completes and retains its original deadline on resume', async () => {
+it('parks a long timeout after a sibling completes and retains its original deadline on resume', async ({
+  stateDir,
+  runs,
+}) => {
   const clock = new Clock();
   let calls = 0;
   const definition = defineWorkflow({
@@ -118,19 +117,22 @@ it('parks a long timeout after a sibling completes and retains its original dead
     },
   });
   const options = { stateDir, runId: 'park', input: null, clock };
-  const first = await runWorkflow(definition, options);
+  const first = await runs.run(definition, options);
   expect(first.status).toBe('suspended');
   expect(calls).toBe(1);
   expect(first.nextWakeAt).toBe(clock.time + 10_000);
   expect(first.steps['ready']?.wait?.checks).toBe(0);
   clock.time += 11_000;
-  const second = await runWorkflow(definition, { ...options, resume: true });
+  const second = await runs.run(definition, { ...options, resume: true });
   expect(second.output).toEqual({ wait: { by: 'deadline', at: clock.time, note: null }, value: 1 });
   expect(calls).toBe(1);
   expect(second.steps['ready']?.attempts).toBe(1);
 });
 
-it('keeps one bounded wait record across hundreds of nonterminal observations', async () => {
+it('keeps one bounded wait record across hundreds of nonterminal observations', async ({
+  stateDir,
+  runs,
+}) => {
   const sizes: number[] = [];
   for (const count of [10, 200]) {
     const clock = new Clock(true);
@@ -155,7 +157,7 @@ it('keeps one bounded wait record across hundreds of nonterminal observations', 
         }),
     });
     const id = `n${String(count)}`;
-    const run = await runWorkflow(definition, {
+    const run = await runs.run(definition, {
       stateDir,
       runId: id,
       input: null,
@@ -171,9 +173,9 @@ it('keeps one bounded wait record across hundreds of nonterminal observations', 
   expect(Math.abs((sizes[1] ?? 0) - (sizes[0] ?? 0))).toBeLessThan(100);
 });
 
-it.each(['signal', 'late-signal', 'late-poll'] as const)(
+it.for(['signal', 'late-signal', 'late-poll'] as const)(
   'resolves %s using recorded source precedence',
-  async (mode) => {
+  async (mode, { stateDir, runs }) => {
     const clock = new Clock();
     const opened = clock.time;
     let ready = false,
@@ -208,7 +210,7 @@ it.each(['signal', 'late-signal', 'late-poll'] as const)(
       },
     });
     const options = { stateDir, runId: mode, input: null, clock };
-    expect((await runWorkflow(definition, options)).status).toBe('suspended');
+    expect((await runs.run(definition, options)).status).toBe('suspended');
     expect(observed).toBe(1);
     const pending = (await listPending({ stateDir }))[0];
     expect(pending).toMatchObject({
@@ -232,7 +234,7 @@ it.each(['signal', 'late-signal', 'late-poll'] as const)(
     }
     ready = mode !== 'late-signal';
     clock.time = opened + 11_000;
-    const run = await runWorkflow(definition, { ...options, resume: true });
+    const run = await runs.run(definition, { ...options, resume: true });
     expect(run.output).toMatchObject({
       by: mode === 'signal' ? 'signal' : mode === 'late-poll' ? 'poll' : 'deadline',
     });
@@ -242,7 +244,10 @@ it.each(['signal', 'late-signal', 'late-poll'] as const)(
   },
 );
 
-it('quarantines a signal delivered after the deadline while the clock is still before it', async () => {
+it('quarantines a signal delivered after the deadline while the clock is still before it', async ({
+  stateDir,
+  runs,
+}) => {
   const clock = new Clock();
   const opened = clock.time;
   const definition = defineWorkflow({
@@ -257,7 +262,7 @@ it('quarantines a signal delivered after the deadline while the clock is still b
       }),
   });
   const options = { stateDir, runId: 'late-signal-live', input: null, clock };
-  expect((await runWorkflow(definition, options)).status).toBe('suspended');
+  expect((await runs.run(definition, options)).status).toBe('suspended');
   const answer = await writeAnswer({
     ...options,
     stepId: 'gate',
@@ -270,7 +275,7 @@ it('quarantines a signal delivered after the deadline while the clock is still b
   // The clock is still well before the deadline: a naive check would leave the file in place
   // and `due()` would keep waking the run every tick until the deadline finally passes.
   clock.time = opened + 500;
-  const run = await runWorkflow(definition, { ...options, resume: true });
+  const run = await runs.run(definition, { ...options, resume: true });
   expect(run.status).toBe('suspended');
   const step = run.steps['gate'];
   expect(step?.status).toBe('waiting');
@@ -284,11 +289,14 @@ it('quarantines a signal delivered after the deadline while the clock is still b
   expect(siblings.some((name) => name.includes('.rejected.'))).toBe(true);
   // Once the deadline passes, the run resolves by deadline as before.
   clock.time = opened + 11_000;
-  const resolved = await runWorkflow(definition, { ...options, resume: true });
+  const resolved = await runs.run(definition, { ...options, resume: true });
   expect(resolved.output).toMatchObject({ by: 'deadline' });
 });
 
-it('fails deadline drift on resume and keeps a pinned sleepUntil through interruption', async () => {
+it('fails deadline drift on resume and keeps a pinned sleepUntil through interruption', async ({
+  stateDir,
+  runs,
+}) => {
   const clock = new Clock();
   const pinned = clock.time + 60_000;
   const definition = defineWorkflow({
@@ -299,14 +307,14 @@ it('fails deadline drift on resume and keeps a pinned sleepUntil through interru
     run: (ctx) => ctx.sleepUntil('until', pinned),
   });
   const options = { stateDir, runId: 'until', input: null, clock };
-  expect((await runWorkflow(definition, options)).status).toBe('suspended');
+  expect((await runs.run(definition, options)).status).toBe('suspended');
   const controller = new AbortController();
   controller.abort(new Error('interrupt'));
   await expect(
-    runWorkflow(definition, { ...options, resume: true, signal: controller.signal }),
+    runs.run(definition, { ...options, resume: true, signal: controller.signal }),
   ).rejects.toThrow();
   clock.time = pinned + 100;
-  expect((await runWorkflow(definition, { ...options, resume: true })).output).toBeNull();
+  expect((await runs.run(definition, { ...options, resume: true })).output).toBeNull();
   expect((await readRun(options)).steps['until']?.wait?.deadline).toBe(pinned);
   let deadline = clock.time + 60_000;
   const drifting = defineWorkflow({
@@ -316,9 +324,9 @@ it('fails deadline drift on resume and keeps a pinned sleepUntil through interru
     output: z.unknown(),
     run: (ctx) => ctx.wait('bad', { deadline }),
   });
-  expect((await runWorkflow(drifting, { ...options, runId: 'drift' })).status).toBe('suspended');
+  expect((await runs.run(drifting, { ...options, runId: 'drift' })).status).toBe('suspended');
   deadline++;
-  await expect(runWorkflow(drifting, { ...options, runId: 'drift', resume: true })).rejects.toThrow(
+  await expect(runs.run(drifting, { ...options, runId: 'drift', resume: true })).rejects.toThrow(
     'wait changed',
   );
 });
@@ -354,7 +362,10 @@ describe('internal helper poll identity', () => {
     );
   });
 
-  it('keeps a waiting helper poll resumable after its observer source changes', async () => {
+  it('keeps a waiting helper poll resumable after its observer source changes', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const helper = { helper: 'test.helper', version: 1 };
     const definition = (observe: PollSource<number>['observe'], version = 1) =>
@@ -372,13 +383,13 @@ describe('internal helper poll identity', () => {
           }),
       });
     const options = { stateDir, runId: 'helper-identity', input: null, clock };
-    expect((await runWorkflow(definition(observeA), options)).status).toBe('suspended');
-    expect((await runWorkflow(definition(observeB), { ...options, resume: true })).status).toBe(
+    expect((await runs.run(definition(observeA), options)).status).toBe('suspended');
+    expect((await runs.run(definition(observeB), { ...options, resume: true })).status).toBe(
       'suspended',
     );
-    await expect(
-      runWorkflow(definition(observeA, 2), { ...options, resume: true }),
-    ).rejects.toThrow('wait changed');
+    await expect(runs.run(definition(observeA, 2), { ...options, resume: true })).rejects.toThrow(
+      'wait changed',
+    );
   });
 });
 
@@ -433,13 +444,11 @@ describe('poll callback source in wait identity', () => {
     expect(digestOf(minified)).toBe(digestOf(printing('return async () => ({ done: false })')));
   });
 
-  it('names the printed source text when it is the only change', async () => {
+  it('names the printed source text when it is the only change', async ({ stateDir, runs }) => {
     const clock = new Clock();
     const options = { stateDir, runId: 'printing', input: null, clock };
-    expect((await runWorkflow(definition(minified), options)).status).toBe('suspended');
-    const message = await messageOf(
-      runWorkflow(definition(unminified), { ...options, resume: true }),
-    );
+    expect((await runs.run(definition(minified), options)).status).toBe('suspended');
+    const message = await messageOf(runs.run(definition(unminified), { ...options, resume: true }));
     // The original sentence is untouched, and the hint follows it.
     expect(message).toContain(sentence);
     expect(message).toContain(hint);
@@ -448,12 +457,12 @@ describe('poll callback source in wait identity', () => {
     expect(message).not.toContain('--');
   });
 
-  it('gives no hint when a real edit or another field changed too', async () => {
+  it('gives no hint when a real edit or another field changed too', async ({ stateDir, runs }) => {
     const clock = new Clock();
     const options = { stateDir, runId: 'edit', input: null, clock };
-    expect((await runWorkflow(definition(minified), options)).status).toBe('suspended');
+    expect((await runs.run(definition(minified), options)).status).toBe('suspended');
     const resume = (observe: PollSource<number>['observe'], input?: JsonValue) =>
-      messageOf(runWorkflow(definition(observe, input), { ...options, resume: true }));
+      messageOf(runs.run(definition(observe, input), { ...options, resume: true }));
     // The input and the callback text both changed, so the callback is not the only cause.
     for (const message of [
       await resume(unminified, { pr: 8 }),
@@ -467,7 +476,10 @@ describe('poll callback source in wait identity', () => {
     expect(await resume(edited)).toContain(sentence);
   });
 
-  it('gives no hint when a built-in helper poll changes its identity version', async () => {
+  it('gives no hint when a built-in helper poll changes its identity version', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const options = { stateDir, runId: 'helper-version', input: null, clock };
     const helperDefinition = (version: number) =>
@@ -488,28 +500,34 @@ describe('poll callback source in wait identity', () => {
             },
           }),
       });
-    expect((await runWorkflow(helperDefinition(1), options)).status).toBe('suspended');
-    const message = await messageOf(runWorkflow(helperDefinition(2), { ...options, resume: true }));
+    expect((await runs.run(helperDefinition(1), options)).status).toBe('suspended');
+    const message = await messageOf(runs.run(helperDefinition(2), { ...options, resume: true }));
     expect(message).toContain(sentence);
     expect(message).not.toContain(hint);
   });
 
-  it('keeps the plain message for a changed deadline on a plain wait', async () => {
+  it('keeps the plain message for a changed deadline on a plain wait', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const options = { stateDir, runId: 'deadline', input: null, clock };
     const deadline = clock.time + 60_000;
-    expect((await runWorkflow(definition(minified, null, deadline), options)).status).toBe(
+    expect((await runs.run(definition(minified, null, deadline), options)).status).toBe(
       'suspended',
     );
     const message = await messageOf(
-      runWorkflow(definition(minified, null, deadline + 1), { ...options, resume: true }),
+      runs.run(definition(minified, null, deadline + 1), { ...options, resume: true }),
     );
     expect(message).toContain(sentence);
     expect(message).not.toContain(hint);
   });
 });
 
-it('drains active siblings after body failure even with a blocked wait inside a map', async () => {
+it('drains active siblings after body failure even with a blocked wait inside a map', async ({
+  stateDir,
+  runs,
+}) => {
   const clock = new Clock();
   let finished = false;
   const definition = defineWorkflow({
@@ -543,13 +561,16 @@ it('drains active siblings after body failure even with a blocked wait inside a 
     },
   });
   await expect(
-    runWorkflow(definition, { stateDir, runId: 'drain', input: null, clock, waitMode: 'block' }),
+    runs.run(definition, { stateDir, runId: 'drain', input: null, clock, waitMode: 'block' }),
   ).rejects.toThrow('initiating failure');
   expect(finished).toBe(true);
   expect((await readRun({ stateDir, runId: 'drain' })).steps['sibling']?.status).toBe('completed');
 });
 
-it('rejects nested context operations in poll observers before their actions run', async () => {
+it('rejects nested context operations in poll observers before their actions run', async ({
+  stateDir,
+  runs,
+}) => {
   let calls = 0;
   const definition = defineWorkflow({
     name: 'nested',
@@ -575,13 +596,16 @@ it('rejects nested context operations in poll observers before their actions run
         },
       }),
   });
-  await expect(runWorkflow(definition, { stateDir, runId: 'nested', input: null })).rejects.toThrow(
+  await expect(runs.run(definition, { stateDir, runId: 'nested', input: null })).rejects.toThrow(
     'Nested durable',
   );
   expect(calls).toBe(0);
 });
 
-it('rejects ctx.log and ctx.phase called from inside a poll observer', async () => {
+it('rejects ctx.log and ctx.phase called from inside a poll observer', async ({
+  stateDir,
+  runs,
+}) => {
   const withLog = defineWorkflow({
     name: 'poll-log',
     version: '1',
@@ -599,7 +623,7 @@ it('rejects ctx.log and ctx.phase called from inside a poll observer', async () 
         },
       }),
   });
-  await expect(runWorkflow(withLog, { stateDir, runId: 'poll-log', input: null })).rejects.toThrow(
+  await expect(runs.run(withLog, { stateDir, runId: 'poll-log', input: null })).rejects.toThrow(
     'Poll observers cannot call context operations.',
   );
 
@@ -620,12 +644,15 @@ it('rejects ctx.log and ctx.phase called from inside a poll observer', async () 
         },
       }),
   });
-  await expect(
-    runWorkflow(withPhase, { stateDir, runId: 'poll-phase', input: null }),
-  ).rejects.toThrow('Poll observers cannot call context operations.');
+  await expect(runs.run(withPhase, { stateDir, runId: 'poll-phase', input: null })).rejects.toThrow(
+    'Poll observers cannot call context operations.',
+  );
 });
 
-it('fails the whole run rather than settle a poll observer context-operation violation', async () => {
+it('fails the whole run rather than settle a poll observer context-operation violation', async ({
+  stateDir,
+  runs,
+}) => {
   const definition = defineWorkflow({
     name: 'poll-log-settled-map',
     version: '1',
@@ -646,11 +673,14 @@ it('fails the whole run rather than settle a poll observer context-operation vio
       ),
   });
   await expect(
-    runWorkflow(definition, { stateDir, runId: 'poll-log-settled-map', input: null }),
+    runs.run(definition, { stateDir, runId: 'poll-log-settled-map', input: null }),
   ).rejects.toThrow('Poll observers cannot call context operations.');
 });
 
-it('owns missing poll time bounds even when a JavaScript caller drops the rejected promise', async () => {
+it('owns missing poll time bounds even when a JavaScript caller drops the rejected promise', async ({
+  stateDir,
+  runs,
+}) => {
   const definition = defineWorkflow({
     name: 'invalid-poll',
     version: '1',
@@ -666,15 +696,16 @@ it('owns missing poll time bounds even when a JavaScript caller drops the reject
       return Promise.resolve(null);
     },
   });
-  await expect(
-    runWorkflow(definition, { stateDir, runId: 'invalid', input: null }),
-  ).rejects.toThrow(
+  await expect(runs.run(definition, { stateDir, runId: 'invalid', input: null })).rejects.toThrow(
     'Unawaited workflow operation "invalid" failed: Poll requires timeoutMs or deadline.',
   );
   expect((await readRun({ stateDir, runId: 'invalid' })).steps).toEqual({});
 });
 
-it('keeps fractional sleeps compatible and stores each convenience call as one wait', async () => {
+it('keeps fractional sleeps compatible and stores each convenience call as one wait', async ({
+  stateDir,
+  runs,
+}) => {
   const clock = new Clock(true);
   const definition = defineWorkflow({
     name: 'helpers',
@@ -694,7 +725,7 @@ it('keeps fractional sleeps compatible and stores each convenience call as one w
       return null;
     },
   });
-  const run = await runWorkflow(definition, { stateDir, runId: 'helpers', input: null, clock });
+  const run = await runs.run(definition, { stateDir, runId: 'helpers', input: null, clock });
   expect(run.status).toBe('completed');
   expect(Object.keys(run.steps)).toEqual(['fraction', 'absolute', 'poll']);
   expect(
@@ -704,7 +735,10 @@ it('keeps fractional sleeps compatible and stores each convenience call as one w
   expect(run.steps['fraction']?.wait?.deadline).toBe(1_800_000_000_001);
 });
 
-it('lets a rehearsal stub replace a poll observer with a schema-checked terminal value', async () => {
+it('lets a rehearsal stub replace a poll observer with a schema-checked terminal value', async ({
+  stateDir,
+  runs,
+}) => {
   let observed = 0;
   const stubbed: string[] = [];
   const schemas: string[] = [];
@@ -736,7 +770,7 @@ it('lets a rehearsal stub replace a poll observer with a schema-checked terminal
       }),
     }),
   });
-  const run = await runWorkflow(definition, {
+  const run = await runs.run(definition, {
     stateDir,
     runId: 'stubbed-poll',
     input: null,
@@ -781,7 +815,10 @@ describe('rehearsed poll checks', () => {
     });
   }
 
-  it('completes a nonterminal-then-terminal poll in one rehearsal, deterministically', async () => {
+  it('completes a nonterminal-then-terminal poll in one rehearsal, deterministically', async ({
+    stateDir,
+    runs,
+  }) => {
     // The manual clock's sleep never resolves, so no pump wake or real interval can help.
     for (let index = 0; index < 20; index++) {
       const clock = new Clock();
@@ -798,7 +835,7 @@ describe('rehearsed poll checks', () => {
         },
         { every: 1, timeoutMs: 60_000 },
       );
-      const run = await runWorkflow(definition, {
+      const run = await runs.run(definition, {
         stateDir,
         runId: `rehearsed-${String(index)}`,
         input: null,
@@ -815,7 +852,7 @@ describe('rehearsed poll checks', () => {
 
   it.for(['suspend', 'block'] as const)(
     'stops a never-terminal poll after five checks with one limit report (%s mode)',
-    async (waitMode) => {
+    async (waitMode, { stateDir, runs }) => {
       const clock = new Clock();
       let calls = 0;
       const limits: { waitId: string; checks: number }[] = [];
@@ -826,7 +863,7 @@ describe('rehearsed poll checks', () => {
         },
         { every: 1, timeoutMs: 60_000 },
       );
-      const run = await runWorkflow(definition, {
+      const run = await runs.run(definition, {
         stateDir,
         runId: `limit-${waitMode}`,
         input: null,
@@ -852,11 +889,11 @@ describe('rehearsed poll checks', () => {
     ['automatic', true],
   ] as const)(
     'neither races nor spins at the limit with the %s clock',
-    async ([name, automatic]) => {
+    async ([name, automatic], { stateDir, runs }) => {
       const clock = automatic === undefined ? {} : { clock: new Clock(automatic) };
       for (let index = 0; index < 10; index++) {
         let calls = 0;
-        const twice = await runWorkflow(
+        const twice = await runs.run(
           pollWorkflow(
             (context) =>
               Promise.resolve(
@@ -877,7 +914,7 @@ describe('rehearsed poll checks', () => {
         );
         expect(twice.output).toMatchObject({ by: 'poll', value: 'green', checks: 2 });
         // A parked exhausted poll leaves no pump rescanning it, so the run suspends promptly.
-        const never = await runWorkflow(
+        const never = await runs.run(
           pollWorkflow(
             () => {
               calls++;
@@ -900,7 +937,10 @@ describe('rehearsed poll checks', () => {
     },
   );
 
-  it('tells a built-in observer how far a rehearsed check is ahead of the real time', async () => {
+  it('tells a built-in observer how far a rehearsed check is ahead of the real time', async ({
+    stateDir,
+    runs,
+  }) => {
     const offsets: (number | undefined)[] = [];
     const definition = pollWorkflow(
       (context) => {
@@ -912,7 +952,7 @@ describe('rehearsed poll checks', () => {
       { every: 20, timeoutMs: 60_000 },
     );
     // The manual clock stands still, so each check's offset is its whole virtual time.
-    await runWorkflow(definition, {
+    await runs.run(definition, {
       stateDir,
       runId: 'offset-rehearsed',
       input: null,
@@ -923,7 +963,7 @@ describe('rehearsed poll checks', () => {
     expect(offsets).toEqual([undefined, 20, 40, 60]);
     // A live check carries nothing, whichever clock runs it.
     offsets.length = 0;
-    await runWorkflow(definition, {
+    await runs.run(definition, {
       stateDir,
       runId: 'offset-live',
       input: null,
@@ -933,7 +973,10 @@ describe('rehearsed poll checks', () => {
     expect(offsets).toEqual([undefined, undefined, undefined, undefined]);
   });
 
-  it('resolves by deadline when the deadline falls within the rehearsed checks', async () => {
+  it('resolves by deadline when the deadline falls within the rehearsed checks', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const started = clock.time;
     let calls = 0;
@@ -945,7 +988,7 @@ describe('rehearsed poll checks', () => {
       },
       { every: 30_000, timeoutMs: 45_000 },
     );
-    const run = await runWorkflow(definition, {
+    const run = await runs.run(definition, {
       stateDir,
       runId: 'rehearsed-deadline',
       input: null,
@@ -967,7 +1010,7 @@ describe('rehearsed poll checks', () => {
 
   it.for(['rehearsal', 'live'] as const)(
     'resolves a hanging final check by deadline, not observeTimeoutMs (%s)',
-    async (mode) => {
+    async (mode, { stateDir, runs }) => {
       // The second check falls at the deadline; its observer hangs until aborted. A live run
       // reaches that check in real time, so the deadline has passed when observeTimeoutMs fires; a
       // rehearsal reaches it at once and must measure the deadline on its virtual clock.
@@ -991,7 +1034,7 @@ describe('rehearsed poll checks', () => {
         { every: 500, timeoutMs: 500, observeTimeoutMs: 30 },
       );
       const started = Date.now();
-      const run = await runWorkflow(definition, {
+      const run = await runs.run(definition, {
         stateDir,
         runId: `hanging-final-${mode}`,
         input: null,
@@ -1007,7 +1050,10 @@ describe('rehearsed poll checks', () => {
     },
   );
 
-  it('stamps a deadline reached during a rehearsed observation at the deadline', async () => {
+  it('stamps a deadline reached during a rehearsed observation at the deadline', async ({
+    stateDir,
+    runs,
+  }) => {
     // The automatic clock advances through the limit timer's sleep, so the hanging second check
     // (virtual 30 s) crosses the 45 s deadline after 15 s of observation.
     const clock = new Clock(true);
@@ -1029,7 +1075,7 @@ describe('rehearsed poll checks', () => {
       },
       { every: 30_000, timeoutMs: 45_000, observeTimeoutMs: 120_000 },
     );
-    const run = await runWorkflow(definition, {
+    const run = await runs.run(definition, {
       stateDir,
       runId: 'hanging-deadline-at',
       input: null,
@@ -1044,7 +1090,10 @@ describe('rehearsed poll checks', () => {
     expect(at).toBeGreaterThanOrEqual(started + 45_000);
   });
 
-  it('counts elapsed rehearsed observation time on the virtual clock', async () => {
+  it('counts elapsed rehearsed observation time on the virtual clock', async ({
+    stateDir,
+    runs,
+  }) => {
     // Every observation takes 2 s on the injected clock. Check 1 runs at +0 s and ends at +2 s, so
     // check 2 falls at +32 s and ends at +34 s, and check 3 falls at +64 s and ends at +66 s.
     const clock = new Clock();
@@ -1060,7 +1109,7 @@ describe('rehearsed poll checks', () => {
       },
       { every: 30_000, timeoutMs: 600_000 },
     );
-    const run = await runWorkflow(definition, {
+    const run = await runs.run(definition, {
       stateDir,
       runId: 'elapsed-observation',
       input: null,
@@ -1072,7 +1121,10 @@ describe('rehearsed poll checks', () => {
     expect(run.output).toEqual({ by: 'poll', value: 'green', at: started + 66_000, checks: 3 });
   });
 
-  it('tolerates an observer error and completes on the next rehearsed check', async () => {
+  it('tolerates an observer error and completes on the next rehearsed check', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     let calls = 0;
     const definition = pollWorkflow(
@@ -1084,7 +1136,7 @@ describe('rehearsed poll checks', () => {
       },
       { every: 1, timeoutMs: 60_000, onError: { tolerate: 1 } },
     );
-    const run = await runWorkflow(definition, {
+    const run = await runs.run(definition, {
       stateDir,
       runId: 'rehearsed-tolerate',
       input: null,
@@ -1099,7 +1151,10 @@ describe('rehearsed poll checks', () => {
     ]);
   });
 
-  it('keeps live timing: without rehearsal a nonterminal first check suspends after one check', async () => {
+  it('keeps live timing: without rehearsal a nonterminal first check suspends after one check', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const started = clock.time;
     let calls = 0;
@@ -1110,7 +1165,7 @@ describe('rehearsed poll checks', () => {
       },
       { every: 60_000, timeoutMs: 600_000 },
     );
-    const run = await runWorkflow(definition, {
+    const run = await runs.run(definition, {
       stateDir,
       runId: 'live-timing',
       input: null,
@@ -1153,7 +1208,10 @@ function rejectOnAbort(signal: AbortSignal): Promise<{ done: true; value: null }
   });
 }
 
-it('aborts a pending observation at the wait deadline and keeps the last note', async () => {
+it('aborts a pending observation at the wait deadline and keeps the last note', async ({
+  stateDir,
+  runs,
+}) => {
   let checks = 0;
   let captured: AbortSignal | undefined;
   const definition = defineWorkflow({
@@ -1179,7 +1237,7 @@ it('aborts a pending observation at the wait deadline and keeps the last note', 
   let run: Awaited<ReturnType<typeof runWorkflow>> | undefined;
   const unhandled = await unhandledDuring(async () => {
     const started = Date.now();
-    run = await runWorkflow(definition, { stateDir, runId: 'deadline-abort', input: null });
+    run = await runs.run(definition, { stateDir, runId: 'deadline-abort', input: null });
     elapsed = Date.now() - started;
   });
   const deadline = run?.steps['ready']?.wait?.deadline ?? Number.POSITIVE_INFINITY;
@@ -1196,7 +1254,7 @@ it(
   'abandons an observer that ignores its aborted signal after a bounded grace with a run warning',
   // measured: 2.3 s alone, 2.4 s in the full coverage run (300 ms deadline + fixed 2 s grace)
   { timeout: 10_000 },
-  async () => {
+  async ({ stateDir, runs }) => {
     let checks = 0;
     const definition = defineWorkflow({
       name: 'abandon',
@@ -1220,7 +1278,7 @@ it(
     let run: Awaited<ReturnType<typeof runWorkflow>> | undefined;
     const unhandled = await unhandledDuring(async () => {
       const started = Date.now();
-      run = await runWorkflow(definition, options);
+      run = await runs.run(definition, options);
       elapsed = Date.now() - started;
     });
     const warning =
@@ -1231,19 +1289,19 @@ it(
     expect(run?.warnings).toEqual([warning]);
     expect((await readRun(options)).waitWarnings).toEqual([warning]);
     expect(unhandled).toEqual([]);
-    const replayed = await runWorkflow(definition, { ...options, resume: true });
+    const replayed = await runs.run(definition, { ...options, resume: true });
     expect(replayed.warnings).toEqual([warning]);
   },
 );
 
-it.each([
+it.for([
   ['a plain abort', new Error('stop'), 'cancelled'],
   ['a RunInterruptedError', new RunInterruptedError('Worker shutting down.'), 'suspended'],
 ] as const)(
   'interrupting a run with a signal-ignoring observer returns within the grace (%s)',
   // measured: 2.1 s alone, 2.1 s in the full coverage run (the fixed 2 s observer grace)
   { timeout: 10_000 },
-  async (_name, reason, status) => {
+  async ([, reason, status], { stateDir, runs }) => {
     let checks = 0;
     let entered!: () => void;
     const hung = new Promise<void>((resolve) => {
@@ -1271,7 +1329,7 @@ it.each([
     });
     const controller = new AbortController();
     const options = { stateDir, runId: `interrupt-${status}`, input: null };
-    const running = runWorkflow(definition, { ...options, signal: controller.signal });
+    const running = runs.run(definition, { ...options, signal: controller.signal });
     await hung;
     const started = Date.now();
     controller.abort(reason);
@@ -1301,7 +1359,7 @@ function latch(): { reached: Promise<void>; reach: () => void } {
 it(
   'a body failure aborts an in-flight first poll observation instead of waiting for observeTimeoutMs',
   { timeout: 10_000 },
-  async () => {
+  async ({ stateDir, runs }) => {
     let failing = true;
     let siblingAborted: boolean | undefined;
     let captured: AbortSignal | undefined;
@@ -1352,7 +1410,7 @@ it(
     });
     const options = { stateDir, runId: 'drain-first-observation', input: null };
     const started = Date.now();
-    await expect(runWorkflow(definition, options)).rejects.toThrow('initiating failure');
+    await expect(runs.run(definition, options)).rejects.toThrow('initiating failure');
     expect(Date.now() - started).toBeLessThan(1500);
     expect(captured?.aborted).toBe(true);
     expect(siblingAborted).toBe(false);
@@ -1369,7 +1427,7 @@ it(
     expect(wait?.wait?.nextCheckAt).toBeLessThanOrEqual(Date.now());
     expect(saved.waitWarnings).toBeUndefined();
     failing = false;
-    const resumed = await runWorkflow(definition, { ...options, resume: true });
+    const resumed = await runs.run(definition, { ...options, resume: true });
     expect(resumed.status).toBe('completed');
     expect(resumed.output).toMatchObject({ by: 'poll', value: null, checks: 2 });
   },
@@ -1378,7 +1436,7 @@ it(
 it(
   'a body failure aborts a later poll observation inside a map item',
   { timeout: 10_000 },
-  async () => {
+  async ({ stateDir, runs }) => {
     let checks = 0;
     let captured: AbortSignal | undefined;
     const entered = latch();
@@ -1417,7 +1475,7 @@ it(
       },
     });
     const options = { stateDir, runId: 'drain-map-observation', input: null };
-    const running = runWorkflow(definition, options);
+    const running = runs.run(definition, options);
     await entered.reached;
     const started = Date.now();
     await expect(running).rejects.toThrow('initiating failure');
@@ -1439,7 +1497,7 @@ it(
   'a body failure abandons a signal-ignoring poll observer after the grace',
   // measured: 2.0 s alone (the fixed 2 s observer grace)
   { timeout: 10_000 },
-  async () => {
+  async ({ stateDir, runs }) => {
     const entered = latch();
     const definition = defineWorkflow({
       name: 'drain-hung-observer',
@@ -1470,7 +1528,7 @@ it(
         ]),
     });
     const options = { stateDir, runId: 'drain-hung-observer', input: null };
-    const running = runWorkflow(definition, options);
+    const running = runs.run(definition, options);
     await entered.reached;
     const started = Date.now();
     await expect(running).rejects.toThrow('initiating failure');
@@ -1485,7 +1543,10 @@ it(
   },
 );
 
-it('fails a wait whose observation exceeds observeTimeoutMs before the deadline', async () => {
+it('fails a wait whose observation exceeds observeTimeoutMs before the deadline', async ({
+  stateDir,
+  runs,
+}) => {
   let captured: AbortSignal | undefined;
   const definition = defineWorkflow({
     name: 'observe-timeout',
@@ -1507,7 +1568,7 @@ it('fails a wait whose observation exceeds observeTimeoutMs before the deadline'
   });
   const options = { stateDir, runId: 'observe-timeout', input: null };
   const started = Date.now();
-  await expect(runWorkflow(definition, options)).rejects.toThrow(
+  await expect(runs.run(definition, options)).rejects.toThrow(
     'Wait ready: poll observation did not settle within observeTimeoutMs (200ms).',
   );
   expect(Date.now() - started).toBeLessThan(2000);
@@ -1518,7 +1579,10 @@ it('fails a wait whose observation exceeds observeTimeoutMs before the deadline'
   expect(saved.waitWarnings).toBeUndefined();
 });
 
-it('bounds the final check after a missed deadline and then resolves by deadline', async () => {
+it('bounds the final check after a missed deadline and then resolves by deadline', async ({
+  stateDir,
+  runs,
+}) => {
   let captured: AbortSignal | undefined;
   const definition = defineWorkflow({
     name: 'final-check',
@@ -1539,7 +1603,7 @@ it('bounds the final check after a missed deadline and then resolves by deadline
       }),
   });
   const started = Date.now();
-  const run = await runWorkflow(definition, {
+  const run = await runs.run(definition, {
     stateDir,
     runId: 'final-check',
     input: started - 1000,
@@ -1550,7 +1614,7 @@ it('bounds the final check after a missed deadline and then resolves by deadline
   expect(Date.now() - started).toBeLessThan(2000);
 });
 
-it('keeps observeTimeoutMs out of wait identity and validates it', async () => {
+it('keeps observeTimeoutMs out of wait identity and validates it', async ({ stateDir, runs }) => {
   const clock = new Clock();
   let ready = false;
   const definition = (observeTimeoutMs: number) =>
@@ -1570,7 +1634,7 @@ it('keeps observeTimeoutMs out of wait identity and validates it', async () => {
         }),
     });
   const options = { stateDir, runId: 'observe-policy', input: null, clock };
-  const first = await runWorkflow(definition(1_000), options);
+  const first = await runs.run(definition(1_000), options);
   expect(first.status).toBe('suspended');
   const request = first.steps['ready']?.wait?.request.poll;
   expect(Object.keys(request ?? {}).sort()).toEqual(['every', 'input', 'observe', 'schema']);
@@ -1580,12 +1644,12 @@ it('keeps observeTimeoutMs out of wait identity and validates it', async () => {
   const fingerprint = first.steps['ready']?.fingerprint;
   clock.time += 31_000;
   ready = true;
-  const resumed = await runWorkflow(definition(5_000), { ...options, resume: true });
+  const resumed = await runs.run(definition(5_000), { ...options, resume: true });
   expect(resumed.output).toMatchObject({ by: 'poll', value: null, checks: 2 });
   expect(resumed.steps['ready']?.fingerprint).toBe(fingerprint);
   for (const [index, invalid] of [0, 1.5].entries())
     await expect(
-      runWorkflow(definition(invalid), { ...options, runId: `invalid-${String(index)}` }),
+      runs.run(definition(invalid), { ...options, runId: `invalid-${String(index)}` }),
     ).rejects.toThrow('Poll observeTimeoutMs must be a positive integer.');
 });
 
@@ -1682,7 +1746,10 @@ describe('noteSchema', () => {
     return (error as WorkflowRunError).cause as Error;
   };
 
-  it('shows the next check the parsed note and persists it without unknown keys', async () => {
+  it('shows the next check the parsed note and persists it without unknown keys', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const seen: unknown[] = [];
     const definition = notePoll(
@@ -1698,22 +1765,25 @@ describe('noteSchema', () => {
       { noteSchema: seenSchema },
     );
     const options = { stateDir, runId: 'note-parsed', input: null, clock };
-    expect((await runWorkflow(definition, options)).status).toBe('suspended');
+    expect((await runs.run(definition, options)).status).toBe('suspended');
     expect((await readRun(options)).steps['ready']?.wait?.note).toEqual({ seen: 1 });
     clock.time += 31_000;
-    const done = await runWorkflow(definition, { ...options, resume: true });
+    const done = await runs.run(definition, { ...options, resume: true });
     expect(done.output).toMatchObject({ by: 'poll', checks: 2 });
     expect(seen).toEqual([null, { seen: 1 }]);
   });
 
-  it('fails a returned note that does not match with a coded error, and never tolerates it', async () => {
+  it('fails a returned note that does not match with a coded error, and never tolerates it', async ({
+    stateDir,
+    runs,
+  }) => {
     const definition = notePoll(
       'note-returned',
       () => Promise.resolve({ done: false, note: { seen: 'yes' } }),
       { noteSchema: seenSchema, onError: { tolerate: 3 } },
     );
     const options = { stateDir, runId: 'note-returned', input: null };
-    const error = await failure(runWorkflow(definition, options));
+    const error = await failure(runs.run(definition, options));
     expect(error.message).toContain(
       'Wait ready: the note returned by observe does not match noteSchema:',
     );
@@ -1726,11 +1796,14 @@ describe('noteSchema', () => {
     expect(saved.steps['ready']?.wait?.lastError).toBeUndefined();
   });
 
-  it('fails a saved note that a changed schema rejects, before the observer runs', async () => {
+  it('fails a saved note that a changed schema rejects, before the observer runs', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const options = { stateDir, runId: 'note-saved', input: null, clock };
     const first = notePoll('note-saved', () => Promise.resolve({ done: false, note: { n: 1 } }));
-    expect((await runWorkflow(first, options)).status).toBe('suspended');
+    expect((await runs.run(first, options)).status).toBe('suspended');
     clock.time += 31_000;
     let calls = 0;
     const second = notePoll(
@@ -1741,7 +1814,7 @@ describe('noteSchema', () => {
       },
       { noteSchema: seenSchema, onError: { tolerate: 3 } },
     );
-    const error = await failure(runWorkflow(second, { ...options, resume: true }));
+    const error = await failure(runs.run(second, { ...options, resume: true }));
     expect(error.message).toContain(
       'Wait ready: the saved note from an earlier check does not match noteSchema:',
     );
@@ -1789,36 +1862,36 @@ describe('noteSchema', () => {
           }),
       });
 
-    it('fails the wait when parsing a returned note calls ctx.step', async () => {
+    it('fails the wait when parsing a returned note calls ctx.step', async ({ stateDir, runs }) => {
       const ran = { count: 0 };
       const options = { stateDir, runId: 'note-nest-returned', input: null };
-      await expect(
-        runWorkflow(nestingPoll('note-nest-returned', true, ran), options),
-      ).rejects.toThrow('Nested durable');
+      await expect(runs.run(nestingPoll('note-nest-returned', true, ran), options)).rejects.toThrow(
+        'Nested durable',
+      );
       expect(ran.count).toBe(0);
       expect((await readRun(options)).steps['inner']).toBeUndefined();
     });
 
-    it('fails the wait when parsing a saved note calls ctx.step', async () => {
+    it('fails the wait when parsing a saved note calls ctx.step', async ({ stateDir, runs }) => {
       const clock = new Clock();
       const ran = { count: 0 };
       const options = { stateDir, runId: 'note-nest-saved', input: null, clock };
       const first = nestingPoll('note-nest-saved', false, ran);
-      expect((await runWorkflow(first, options)).status).toBe('suspended');
+      expect((await runs.run(first, options)).status).toBe('suspended');
       clock.time += 31_000;
       await expect(
-        runWorkflow(nestingPoll('note-nest-saved', true, ran), { ...options, resume: true }),
+        runs.run(nestingPoll('note-nest-saved', true, ran), { ...options, resume: true }),
       ).rejects.toThrow('Nested durable');
       expect(ran.count).toBe(0);
       expect((await readRun(options)).steps['inner']).toBeUndefined();
     });
   });
 
-  it('lets a catch(null) schema reset an incompatible saved note', async () => {
+  it('lets a catch(null) schema reset an incompatible saved note', async ({ stateDir, runs }) => {
     const clock = new Clock();
     const options = { stateDir, runId: 'note-reset', input: null, clock };
     const first = notePoll('note-reset', () => Promise.resolve({ done: false, note: { n: 1 } }));
-    expect((await runWorkflow(first, options)).status).toBe('suspended');
+    expect((await runs.run(first, options)).status).toBe('suspended');
     clock.time += 31_000;
     const seen: unknown[] = [];
     const second = notePoll(
@@ -1829,12 +1902,12 @@ describe('noteSchema', () => {
       },
       { noteSchema: seenSchema.nullable().catch(null) },
     );
-    const done = await runWorkflow(second, { ...options, resume: true });
+    const done = await runs.run(second, { ...options, resume: true });
     expect(done.output).toMatchObject({ by: 'poll', checks: 2 });
     expect(seen).toEqual([null]);
   });
 
-  it('never passes a null or absent note to the schema', async () => {
+  it('never passes a null or absent note to the schema', async ({ stateDir, runs }) => {
     const clock = new Clock();
     const parsed: unknown[] = [];
     const recording = seenSchema.nullable().transform((note) => {
@@ -1855,34 +1928,40 @@ describe('noteSchema', () => {
     );
     const options = { stateDir, runId: 'note-null', input: null, clock };
     for (const resume of [false, true, true]) {
-      await runWorkflow(definition, { ...options, resume });
+      await runs.run(definition, { ...options, resume });
       clock.time += 31_000;
     }
     expect(parsed).toEqual([]);
   });
 
-  it('rejects a noteSchema that is not a Zod schema when the wait opens', async () => {
+  it('rejects a noteSchema that is not a Zod schema when the wait opens', async ({
+    stateDir,
+    runs,
+  }) => {
     const definition = notePoll('note-invalid', () => Promise.resolve({ done: false }), {
       noteSchema: { parse: () => null } as unknown as z.ZodType<JsonValue>,
     });
     await expect(
-      runWorkflow(definition, { stateDir, runId: 'note-invalid', input: null }),
+      runs.run(definition, { stateDir, runId: 'note-invalid', input: null }),
     ).rejects.toThrow('Poll noteSchema must be a Zod schema.');
   });
 
-  it('keeps noteSchema out of the persisted request and wait identity', async () => {
+  it('keeps noteSchema out of the persisted request and wait identity', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const options = { stateDir, runId: 'note-identity', input: null, clock };
     const observe = (): Promise<Check> => Promise.resolve({ done: false, note: { seen: 1 } });
-    const first = await runWorkflow(notePoll('note-identity', observe), options);
+    const first = await runs.run(notePoll('note-identity', observe), options);
     const request = first.steps['ready']?.wait?.request.poll;
     expect(Object.keys(request ?? {}).sort()).toEqual(['every', 'input', 'observe', 'schema']);
     const fingerprint = first.steps['ready']?.fingerprint;
     clock.time += 31_000;
-    const resumed = await runWorkflow(
-      notePoll('note-identity', observe, { noteSchema: seenSchema }),
-      { ...options, resume: true },
-    );
+    const resumed = await runs.run(notePoll('note-identity', observe, { noteSchema: seenSchema }), {
+      ...options,
+      resume: true,
+    });
     expect(resumed.status).toBe('suspended');
     expect(resumed.steps['ready']?.fingerprint).toBe(fingerprint);
     expect(resumed.steps['ready']?.wait?.request.poll).toEqual(request);
@@ -1893,7 +1972,10 @@ describe('noteSchema', () => {
 });
 
 /** A bare RunQuestions over an in-memory record, for close() paths the runner rarely reaches. */
-function bareQuestions(save: () => Promise<void>): {
+function bareQuestions(
+  stateDir: string,
+  save: () => Promise<void>,
+): {
   questions: RunQuestions;
   warnings: string[];
   record: RunRecord;
@@ -1923,8 +2005,8 @@ it(
   'close() aborts an in-flight observation and abandons it after the grace',
   // measured: 2.0 s alone, 2.0 s in the full coverage run (the fixed 2 s observer grace)
   { timeout: 10_000 },
-  async () => {
-    const { questions, warnings, record } = bareQuestions(() => Promise.resolve());
+  async ({ stateDir }) => {
+    const { questions, warnings, record } = bareQuestions(stateDir, () => Promise.resolve());
     let entered!: () => void;
     const hung = new Promise<void>((resolve) => {
       entered = resolve;
@@ -1963,8 +2045,8 @@ it(
   },
 );
 
-it('drain() aborts an in-flight observation and records nothing for it', async () => {
-  const { questions, warnings, record } = bareQuestions(() => Promise.resolve());
+it('drain() aborts an in-flight observation and records nothing for it', async ({ stateDir }) => {
+  const { questions, warnings, record } = bareQuestions(stateDir, () => Promise.resolve());
   const entered = latch();
   let captured: AbortSignal | undefined;
   const registered = questions.wait(
@@ -2002,11 +2084,13 @@ it('drain() aborts an in-flight observation and records nothing for it', async (
   expect(step?.wait?.checks).toBe(1);
 });
 
-it('starts no observation and counts no check once the drain begins mid-scan', async () => {
+it('starts no observation and counts no check once the drain begins mid-scan', async ({
+  stateDir,
+}) => {
   let saves = 0;
   let observed = 0;
   // The second save records the rejected answer below, while the scan is inside its signal read.
-  const { questions, record } = bareQuestions(() => {
+  const { questions, record } = bareQuestions(stateDir, () => {
     if (++saves === 2) questions.drain();
     return Promise.resolve();
   });
@@ -2045,13 +2129,13 @@ it(
   'close() abandons a scan stalled outside the observer after a backstop',
   // measured: 2.3 s alone, 2.3 s in the full coverage run (2 s grace + 250 ms close margin)
   { timeout: 10_000 },
-  async () => {
+  async ({ stateDir }) => {
     let saves = 0;
     let stalled!: () => void;
     const stall = new Promise<void>((resolve) => {
       stalled = resolve;
     });
-    const { questions, warnings } = bareQuestions(() => {
+    const { questions, warnings } = bareQuestions(stateDir, () => {
       // The first save opens the wait; the second, recording progress, never settles.
       if (++saves === 1) return Promise.resolve();
       stalled();
@@ -2113,7 +2197,10 @@ function tolerated(record: RunRecord): RunEvent[] {
   return (record.events ?? []).filter((event) => event.type === 'wait.tolerated');
 }
 
-it('tolerates a single observation error, shows it in pending and clears it on success', async () => {
+it('tolerates a single observation error, shows it in pending and clears it on success', async ({
+  stateDir,
+  runs,
+}) => {
   const clock = new Clock();
   const opened = clock.time;
   let calls = 0;
@@ -2128,9 +2215,9 @@ it('tolerates a single observation error, shows it in pending and clears it on s
     { onError: { tolerate: 3 } },
   );
   const options = { stateDir, runId: 'tolerate-once', input: null, clock };
-  expect((await runWorkflow(definition, options)).status).toBe('suspended');
+  expect((await runs.run(definition, options)).status).toBe('suspended');
   clock.time += 31_000;
-  const second = await runWorkflow(definition, { ...options, resume: true });
+  const second = await runs.run(definition, { ...options, resume: true });
   expect(second.status).toBe('suspended');
   const failedAt = clock.time;
   // The pending projection is what `workflow pending --json` prints.
@@ -2154,14 +2241,17 @@ it('tolerates a single observation error, shows it in pending and clears it on s
     at: failedAt,
   });
   clock.time += 31_000;
-  const done = await runWorkflow(definition, { ...options, resume: true });
+  const done = await runs.run(definition, { ...options, resume: true });
   expect(done.output).toMatchObject({ by: 'poll', value: 'ok', checks: 3 });
   expect(done.steps['ready']?.wait).not.toHaveProperty('lastError');
   expect(done.steps['ready']?.error).toBeNull();
   expect(calls).toBe(3);
 });
 
-it('fails with the error after the tolerated count, even across a suspension', async () => {
+it('fails with the error after the tolerated count, even across a suspension', async ({
+  stateDir,
+  runs,
+}) => {
   // In one blocked run.
   let calls = 0;
   const failing = policyPoll(
@@ -2172,7 +2262,7 @@ it('fails with the error after the tolerated count, even across a suspension', a
   const blocked = { stateDir, runId: 'tolerate-exceeded', input: null, clock: new Clock(true) };
   const live: WorkflowEvent[] = [];
   await expect(
-    runWorkflow(failing, {
+    runs.run(failing, {
       ...blocked,
       waitMode: 'block',
       onEvent: (event) => {
@@ -2227,23 +2317,24 @@ it('fails with the error after the tolerated count, even across a suspension', a
     { onError: { tolerate: 3 } },
   );
   const options = { stateDir, runId: 'tolerate-resumed', input: null, clock };
-  expect((await runWorkflow(definition, options)).status).toBe('suspended');
+  expect((await runs.run(definition, options)).status).toBe('suspended');
   for (const consecutive of [2, 3]) {
     clock.time += 31_000;
-    expect((await runWorkflow(definition, { ...options, resume: true })).status).toBe('suspended');
+    expect((await runs.run(definition, { ...options, resume: true })).status).toBe('suspended');
     expect((await readRun(options)).steps['ready']?.wait?.lastError).toMatchObject({
       message: `HTTP 503 #${String(consecutive)}`,
       consecutive,
     });
   }
   clock.time += 31_000;
-  await expect(runWorkflow(definition, { ...options, resume: true })).rejects.toThrow(
-    'HTTP 503 #4',
-  );
+  await expect(runs.run(definition, { ...options, resume: true })).rejects.toThrow('HTTP 503 #4');
   expect(count).toBe(4);
 });
 
-it('fails at once when classify says fatal, throws, or returns something else', async () => {
+it('fails at once when classify says fatal, throws, or returns something else', async ({
+  stateDir,
+  runs,
+}) => {
   const cases = [
     ['fatal', () => 'fatal' as const, 'HTTP 404'],
     [
@@ -2270,9 +2361,7 @@ it('fails at once when classify says fatal, throws, or returns something else', 
       { onError: { tolerate: 3, classify }, every: 1 },
     );
     const options = { stateDir, runId: `classify-${name}`, input: null, clock: new Clock(true) };
-    await expect(runWorkflow(definition, { ...options, waitMode: 'block' })).rejects.toThrow(
-      message,
-    );
+    await expect(runs.run(definition, { ...options, waitMode: 'block' })).rejects.toThrow(message);
     expect(calls).toBe(1);
     const saved = await readRun(options);
     expect(saved.steps['ready']?.wait).not.toHaveProperty('lastError');
@@ -2280,52 +2369,58 @@ it('fails at once when classify says fatal, throws, or returns something else', 
   }
 });
 
-it.each([
+it.for([
   ['a plain abort', new Error('stop'), 'cancelled'],
   ['a RunInterruptedError', new RunInterruptedError('Worker shutting down.'), 'suspended'],
-] as const)('never tolerates a run-signal abort (%s)', async (_name, reason, status) => {
-  let entered!: () => void;
-  const inFlight = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  let classified = 0;
-  const definition = policyPoll(
-    'abort-not-tolerated',
-    ({ signal }) => {
-      entered();
-      return rejectOnAbort(signal) as Promise<never>;
-    },
-    {
-      onError: {
-        tolerate: 3,
-        classify: () => {
-          classified++;
-          return 'transient';
+] as const)(
+  'never tolerates a run-signal abort (%s)',
+  async ([, reason, status], { stateDir, runs }) => {
+    let entered!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let classified = 0;
+    const definition = policyPoll(
+      'abort-not-tolerated',
+      ({ signal }) => {
+        entered();
+        return rejectOnAbort(signal) as Promise<never>;
+      },
+      {
+        onError: {
+          tolerate: 3,
+          classify: () => {
+            classified++;
+            return 'transient';
+          },
         },
       },
-    },
-  );
-  const controller = new AbortController();
-  const options = { stateDir, runId: `abort-${status}`, input: null, clock: new Clock() };
-  const running = runWorkflow(definition, { ...options, signal: controller.signal });
-  await inFlight;
-  controller.abort(reason);
-  await expect(running).rejects.toThrow();
-  const saved = await readRun(options);
-  expect(saved.status).toBe(status);
-  expect(classified).toBe(0);
-  expect(saved.steps['ready']?.wait).not.toHaveProperty('lastError');
-  expect(saved.steps['ready']?.wait?.checks).toBe(1);
-  expect(tolerated(saved)).toEqual([]);
-});
+    );
+    const controller = new AbortController();
+    const options = { stateDir, runId: `abort-${status}`, input: null, clock: new Clock() };
+    const running = runs.run(definition, { ...options, signal: controller.signal });
+    await inFlight;
+    controller.abort(reason);
+    await expect(running).rejects.toThrow();
+    const saved = await readRun(options);
+    expect(saved.status).toBe(status);
+    expect(classified).toBe(0);
+    expect(saved.steps['ready']?.wait).not.toHaveProperty('lastError');
+    expect(saved.steps['ready']?.wait?.checks).toBe(1);
+    expect(tolerated(saved)).toEqual([]);
+  },
+);
 
-it('schedules the next check from retryAfterMs, falls back to spacing on null, and validates it', async () => {
+it('schedules the next check from retryAfterMs, falls back to spacing on null, and validates it', async ({
+  stateDir,
+  runs,
+}) => {
   const opened = new Clock().time;
   const pendingAfter = async (runId: string, retryAfterMs: () => number | null) => {
     const definition = policyPoll(runId, () => Promise.reject(new Error('rate limited')), {
       onError: { tolerate: 3, retryAfterMs },
     });
-    return runWorkflow(definition, { stateDir, runId, input: null, clock: new Clock() });
+    return runs.run(definition, { stateDir, runId, input: null, clock: new Clock() });
   };
   const delayed = await pendingAfter('retry-delayed', () => 12_345);
   expect(delayed.status).toBe('suspended');
@@ -2343,7 +2438,10 @@ it('schedules the next check from retryAfterMs, falls back to spacing on null, a
   expect(tolerated(delayed)).toHaveLength(1);
 });
 
-it('tolerates an observeTimeoutMs expiry, which classify sees by its code', async () => {
+it('tolerates an observeTimeoutMs expiry, which classify sees by its code', async ({
+  stateDir,
+  runs,
+}) => {
   let calls = 0;
   const codes: unknown[] = [];
   const definition = defineWorkflow({
@@ -2370,13 +2468,16 @@ it('tolerates an observeTimeoutMs expiry, which classify sees by its code', asyn
       }),
   });
   const options = { stateDir, runId: 'observe-timeout-tolerated', input: null };
-  const run = await runWorkflow(definition, options);
+  const run = await runs.run(definition, options);
   expect(run.output).toMatchObject({ by: 'poll', value: null, checks: 2 });
   expect(codes).toEqual(['QUIET_CHOIR_POLL_OBSERVE_TIMEOUT']);
   expect(run.warnings).toBeUndefined();
 });
 
-it('keeps the deadline and identity through tolerated errors and a changed onError', async () => {
+it('keeps the deadline and identity through tolerated errors and a changed onError', async ({
+  stateDir,
+  runs,
+}) => {
   const clock = new Clock();
   let calls = 0;
   const definition = (onError: PollErrorPolicy) =>
@@ -2389,16 +2490,16 @@ it('keeps the deadline and identity through tolerated errors and a changed onErr
       { onError },
     );
   const options = { stateDir, runId: 'policy-identity', input: null, clock };
-  const first = await runWorkflow(definition({ tolerate: 3 }), options);
+  const first = await runs.run(definition({ tolerate: 3 }), options);
   const { deadline } = first.steps['ready']?.wait ?? {};
   const fingerprint = first.steps['ready']?.fingerprint;
   clock.time += 31_000;
-  const tolerated = await runWorkflow(definition({ tolerate: 3 }), { ...options, resume: true });
+  const tolerated = await runs.run(definition({ tolerate: 3 }), { ...options, resume: true });
   expect(tolerated.status).toBe('suspended');
   expect(tolerated.steps['ready']?.wait?.deadline).toBe(deadline);
   expect(tolerated.steps['ready']?.fingerprint).toBe(fingerprint);
   clock.time += 31_000;
-  const changed = await runWorkflow(
+  const changed = await runs.run(
     definition({ tolerate: 5, classify: () => 'transient', retryAfterMs: () => null }),
     { ...options, resume: true },
   );
@@ -2413,12 +2514,12 @@ it('keeps the deadline and identity through tolerated errors and a changed onErr
   expect(steps).not.toContain('tolerate');
   // A tolerated error on the final check after a missed deadline still resolves by deadline.
   clock.time += 600_000;
-  const late = await runWorkflow(definition({ tolerate: 5 }), { ...options, resume: true });
+  const late = await runs.run(definition({ tolerate: 5 }), { ...options, resume: true });
   expect(late.output).toEqual({ by: 'deadline', at: clock.time, note: { n: 1 } });
   expect(late.steps['ready']?.wait?.checks).toBe(4);
 });
 
-it('lets the deadline win over an observer that always fails', async () => {
+it('lets the deadline win over an observer that always fails', async ({ stateDir, runs }) => {
   let calls = 0;
   const definition = policyPoll(
     'deadline-wins',
@@ -2428,7 +2529,7 @@ it('lets the deadline win over an observer that always fails', async () => {
     },
     { onError: { tolerate: 100 }, every: 100, timeoutMs: 1_000 },
   );
-  const run = await runWorkflow(definition, {
+  const run = await runs.run(definition, {
     stateDir,
     runId: 'deadline-wins',
     input: null,
@@ -2441,7 +2542,10 @@ it('lets the deadline win over an observer that always fails', async () => {
   expect(run.steps['ready']?.wait?.lastError?.consecutive).toBe(calls);
 });
 
-it('passes the persisted previous note and check count to each observation', async () => {
+it('passes the persisted previous note and check count to each observation', async ({
+  stateDir,
+  runs,
+}) => {
   const clock = new Clock();
   const seen: PollContext['previous'][] = [];
   const mutations: boolean[] = [];
@@ -2466,11 +2570,11 @@ it('passes the persisted previous note and check count to each observation', asy
     { onError: { tolerate: 1 } },
   );
   const options = { stateDir, runId: 'previous', input: null, clock };
-  const first = await runWorkflow(definition, options);
+  const first = await runs.run(definition, options);
   const openedAt = first.steps['ready']?.wait?.openedAt;
   expect(seen).toEqual([{ note: null, checks: 0, openedAt }]);
   clock.time += 31_000;
-  const done = await runWorkflow(definition, { ...options, resume: true });
+  const done = await runs.run(definition, { ...options, resume: true });
   expect(done.output).toMatchObject({ by: 'poll', checks: 2 });
   expect(seen[1]).toEqual({ note: { n: 1, nested: { k: 1 } }, checks: 1, openedAt });
   expect(Object.isFrozen(seen[1])).toBe(true);
@@ -2483,14 +2587,17 @@ it('passes the persisted previous note and check count to each observation', asy
     { onError: { tolerate: 3 } },
   );
   await expect(
-    runWorkflow(oversized, { stateDir, runId: 'oversized', input: null, clock }),
+    runs.run(oversized, { stateDir, runId: 'oversized', input: null, clock }),
   ).rejects.toThrow('Poll note exceeds 16 KiB');
 });
 
 /** An observation that always fails, typed to fit any poll. */
 const rejectFlaky = (): Promise<never> => Promise.reject(new Error('flaky'));
 
-it('never tolerates authoring errors, and guards classify and retryAfterMs like observers', async () => {
+it('never tolerates authoring errors, and guards classify and retryAfterMs like observers', async ({
+  stateDir,
+  runs,
+}) => {
   const onError = { tolerate: 3 };
   interface Options {
     stateDir: string;
@@ -2502,7 +2609,7 @@ it('never tolerates authoring errors, and guards classify and retryAfterMs like 
     [
       'log',
       (options) =>
-        runWorkflow(
+        runs.run(
           defineWorkflow({
             name: 'log',
             version: '1',
@@ -2528,7 +2635,7 @@ it('never tolerates authoring errors, and guards classify and retryAfterMs like 
     [
       'nested',
       (options) =>
-        runWorkflow(
+        runs.run(
           defineWorkflow({
             name: 'nested',
             version: '1',
@@ -2554,7 +2661,7 @@ it('never tolerates authoring errors, and guards classify and retryAfterMs like 
     [
       'shape',
       (options) =>
-        runWorkflow(
+        runs.run(
           policyPoll('shape', () => Promise.resolve(42 as never), { onError }),
           options,
         ),
@@ -2563,7 +2670,7 @@ it('never tolerates authoring errors, and guards classify and retryAfterMs like 
     [
       'schema',
       (options) =>
-        runWorkflow(
+        runs.run(
           policyPoll('schema', () => Promise.resolve({ done: true, value: 'nope' }), { onError }),
           options,
         ),
@@ -2573,7 +2680,7 @@ it('never tolerates authoring errors, and guards classify and retryAfterMs like 
       (hook): [string, (options: Options) => Promise<unknown>, string] => [
         hook,
         (options) =>
-          runWorkflow(
+          runs.run(
             defineWorkflow({
               name: hook,
               version: '1',
@@ -2623,7 +2730,10 @@ describe('wait.tolerated run events', () => {
     };
   }
 
-  it('records one event per tolerated error, live and persisted, restarting the count after a success', async () => {
+  it('records one event per tolerated error, live and persisted, restarting the count after a success', async ({
+    stateDir,
+    runs,
+  }) => {
     const outcomes = ['fail', 'fail', 'note', 'fail', 'done'] as const;
     let calls = 0;
     const definition = policyPoll(
@@ -2638,7 +2748,7 @@ describe('wait.tolerated run events', () => {
     );
     const { live, onEvent } = collector();
     const options = { stateDir, runId: 'tolerated-events', input: null, clock: new Clock(true) };
-    const run = await runWorkflow(definition, { ...options, waitMode: 'block', onEvent });
+    const run = await runs.run(definition, { ...options, waitMode: 'block', onEvent });
     expect(run.output).toMatchObject({ by: 'poll', value: 'ok', checks: 5 });
     const expected = [
       [1, 'HTTP 502 #1'],
@@ -2668,7 +2778,10 @@ describe('wait.tolerated run events', () => {
     expect(order.lastIndexOf('wait.tolerated')).toBeLessThan(order.indexOf('step.completed'));
   });
 
-  it('stamps the event with the time lastError records, not a fresh clock read', async () => {
+  it('stamps the event with the time lastError records, not a fresh clock read', async ({
+    stateDir,
+    runs,
+  }) => {
     // Every read advances the clock, so a second read for the event would differ from lastError.at.
     class TickingClock extends Clock {
       public override now(): number {
@@ -2687,7 +2800,7 @@ describe('wait.tolerated run events', () => {
     );
     const { live, onEvent } = collector();
     const options = { stateDir, runId: 'tolerated-at', input: null, clock: new TickingClock() };
-    expect((await runWorkflow(definition, { ...options, onEvent })).status).toBe('suspended');
+    expect((await runs.run(definition, { ...options, onEvent })).status).toBe('suspended');
     const saved = await readRun(options);
     const lastError = saved.steps['ready']?.wait?.lastError;
     expect(lastError?.message).toBe('HTTP 502');
@@ -2698,16 +2811,19 @@ describe('wait.tolerated run events', () => {
     expect(liveTolerated[0]?.at).toBe(persisted?.at);
   });
 
-  it('records nothing for a poll without onError', async () => {
+  it('records nothing for a poll without onError', async ({ stateDir, runs }) => {
     const definition = policyPoll('untolerated', () => Promise.reject(new Error('HTTP 502')));
     const { live, onEvent } = collector();
     const options = { stateDir, runId: 'untolerated', input: null, clock: new Clock() };
-    await expect(runWorkflow(definition, { ...options, onEvent })).rejects.toThrow('HTTP 502');
+    await expect(runs.run(definition, { ...options, onEvent })).rejects.toThrow('HTTP 502');
     expect(tolerated(await readRun(options))).toEqual([]);
     expect(live.some((event) => event.type === 'wait.tolerated')).toBe(false);
   });
 
-  it('records nothing for an observation aborted by the failure drain', async () => {
+  it('records nothing for an observation aborted by the failure drain', async ({
+    stateDir,
+    runs,
+  }) => {
     const entered = latch();
     const definition = defineWorkflow({
       name: 'drain-tolerated',
@@ -2741,7 +2857,7 @@ describe('wait.tolerated run events', () => {
     });
     const { live, onEvent } = collector();
     const options = { stateDir, runId: 'drain-tolerated', input: null };
-    await expect(runWorkflow(definition, { ...options, onEvent })).rejects.toThrow(
+    await expect(runs.run(definition, { ...options, onEvent })).rejects.toThrow(
       'initiating failure',
     );
     const saved = await readRun(options);
@@ -2750,7 +2866,10 @@ describe('wait.tolerated run events', () => {
     expect(live.some((event) => event.type === 'wait.tolerated')).toBe(false);
   });
 
-  it('commits and notifies the event before step.completed when a signal wins the same check', async () => {
+  it('commits and notifies the event before step.completed when a signal wins the same check', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const options = { stateDir, runId: 'tolerated-signal', input: null, clock };
     const definition = defineWorkflow({
@@ -2775,7 +2894,7 @@ describe('wait.tolerated run events', () => {
         }),
     });
     const { live, onEvent } = collector();
-    const run = await runWorkflow(definition, { ...options, onEvent });
+    const run = await runs.run(definition, { ...options, onEvent });
     expect(run.output).toMatchObject({ by: 'signal', value: 'go' });
     expect(run.steps['gate']?.wait?.lastError).toMatchObject({ consecutive: 1 });
     expect(tolerated(run)).toEqual([
@@ -2792,7 +2911,10 @@ describe('wait.tolerated run events', () => {
     expect(lines.indexOf('wait.tolerated')).toBeLessThan(lines.indexOf('step.completed'));
   });
 
-  it('commits and notifies the event before step.completed when the deadline wins the same check', async () => {
+  it('commits and notifies the event before step.completed when the deadline wins the same check', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const opened = clock.time;
     const definition = policyPoll(
@@ -2806,7 +2928,7 @@ describe('wait.tolerated run events', () => {
     );
     const { live, onEvent } = collector();
     const options = { stateDir, runId: 'tolerated-deadline', input: null, clock };
-    const run = await runWorkflow(definition, { ...options, onEvent });
+    const run = await runs.run(definition, { ...options, onEvent });
     expect(run.output).toMatchObject({ by: 'deadline' });
     expect(tolerated(run)).toEqual([
       expect.objectContaining({
@@ -2827,7 +2949,10 @@ describe('wait.tolerated run events', () => {
     expect(lines.indexOf('wait.tolerated')).toBeLessThan(lines.indexOf('step.completed'));
   });
 
-  it('carries an error code such as the observeTimeoutMs expiry, and cuts a long message', async () => {
+  it('carries an error code such as the observeTimeoutMs expiry, and cuts a long message', async ({
+    stateDir,
+    runs,
+  }) => {
     let calls = 0;
     const long = 'x'.repeat(5_000);
     const definition = defineWorkflow({
@@ -2852,7 +2977,7 @@ describe('wait.tolerated run events', () => {
         }),
     });
     const { live, onEvent } = collector();
-    const run = await runWorkflow(definition, {
+    const run = await runs.run(definition, {
       stateDir,
       runId: 'tolerated-code',
       input: null,
@@ -2871,13 +2996,16 @@ describe('wait.tolerated run events', () => {
     expect(live.filter((event) => event.type === 'wait.tolerated')).toHaveLength(2);
   });
 
-  it('keeps the message at 4096 in lastError while the event cuts it to 1024', async () => {
+  it('keeps the message at 4096 in lastError while the event cuts it to 1024', async ({
+    stateDir,
+    runs,
+  }) => {
     const definition = policyPoll(
       'tolerated-long',
       () => Promise.reject(new Error('y'.repeat(5_000))),
       { onError: { tolerate: 3 } },
     );
-    const run = await runWorkflow(definition, {
+    const run = await runs.run(definition, {
       stateDir,
       runId: 'tolerated-long',
       input: null,
@@ -2888,7 +3016,10 @@ describe('wait.tolerated run events', () => {
     expect(tolerated(run)[0]?.message).toHaveLength(1024);
   });
 
-  it('neither duplicates nor reorders the event across suspend, resume and a completed re-run', async () => {
+  it('neither duplicates nor reorders the event across suspend, resume and a completed re-run', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     let calls = 0;
     const definition = policyPoll(
@@ -2901,7 +3032,7 @@ describe('wait.tolerated run events', () => {
     );
     const options = { stateDir, runId: 'tolerated-resume', input: null, clock };
     const first = collector();
-    expect((await runWorkflow(definition, { ...options, onEvent: first.onEvent })).status).toBe(
+    expect((await runs.run(definition, { ...options, onEvent: first.onEvent })).status).toBe(
       'suspended',
     );
     expect(first.live.filter((event) => event.type === 'wait.tolerated')).toHaveLength(1);
@@ -2909,7 +3040,7 @@ describe('wait.tolerated run events', () => {
     expect(suspended).toHaveLength(1);
     clock.time += 31_000;
     const second = collector();
-    const done = await runWorkflow(definition, {
+    const done = await runs.run(definition, {
       ...options,
       resume: true,
       onEvent: second.onEvent,
@@ -2922,7 +3053,7 @@ describe('wait.tolerated run events', () => {
     // Re-reading the completed run leaves the record's events unchanged.
     const snapshot = await readFile(join(stateDir, 'tolerated-resume', 'run.json'), 'utf8');
     const third = collector();
-    const again = await runWorkflow(definition, {
+    const again = await runs.run(definition, {
       ...options,
       resume: true,
       onEvent: third.onEvent,
@@ -2943,7 +3074,7 @@ describe('wait.tolerated run events', () => {
   });
 });
 
-it('validates onError', async () => {
+it('validates onError', async ({ stateDir, runs }) => {
   const invalid: [unknown, string][] = [
     [null, 'Poll onError must be an object.'],
     [3, 'Poll onError must be an object.'],
@@ -2963,7 +3094,7 @@ it('validates onError', async () => {
       },
     );
     await expect(
-      runWorkflow(definition, {
+      runs.run(definition, {
         stateDir,
         runId: `invalid-on-error-${String(index)}`,
         input: null,
@@ -3181,7 +3312,7 @@ describe('command polls', () => {
       output: z.unknown(),
       run: (ctx) => ctx.poll('ci', { input: null, schema: z.number(), ...settings }),
     });
-  const run = (runId: string, extra: Record<string, unknown> = {}) => ({
+  const run = (stateDir: string, runId: string, extra: Record<string, unknown> = {}) => ({
     stateDir,
     cwd: stateDir,
     runId,
@@ -3190,7 +3321,10 @@ describe('command polls', () => {
     ...extra,
   });
 
-  it('completes by poll once done says so and counts every observation', async () => {
+  it('completes by poll once done says so and counts every observation', async ({
+    stateDir,
+    runs,
+  }) => {
     const file = join(stateDir, 'count');
     const previous: number[] = [];
     const definition = commandPoll('command-poll', {
@@ -3205,7 +3339,7 @@ describe('command polls', () => {
           : { done: false, note: { seen: output.n } };
       },
     });
-    const result = await runWorkflow(definition, run('command-poll', { waitMode: 'block' }));
+    const result = await runs.run(definition, run(stateDir, 'command-poll', { waitMode: 'block' }));
     expect(result.output).toMatchObject({ by: 'poll', value: 3, checks: 3 });
     expect(await readFile(file, 'utf8')).toBe('3');
     expect(previous).toEqual([0, 1, 2]);
@@ -3213,7 +3347,10 @@ describe('command polls', () => {
     expect(wait).toMatchObject({ checks: 3, note: { seen: 2 } });
   });
 
-  it('fails with a bounded ExecError for a failing exit, truncated output or a schema mismatch', async () => {
+  it('fails with a bounded ExecError for a failing exit, truncated output or a schema mismatch', async ({
+    stateDir,
+    runs,
+  }) => {
     const cases: [string, Command, Record<string, unknown>, string][] = [
       [
         'exit',
@@ -3240,7 +3377,9 @@ describe('command polls', () => {
         commandOptions,
         done: (output) => ({ done: true, value: output.n }),
       });
-      const error = await runWorkflow(definition, run(runId)).catch((caught: unknown) => caught);
+      const error = await runs
+        .run(definition, run(stateDir, runId))
+        .catch((caught: unknown) => caught);
       // The run error wraps the wait's failure, which is the command's own ExecError.
       expect(error, runId).toBeInstanceOf(WorkflowRunError);
       const failure = (error as WorkflowRunError).cause as ExecError;
@@ -3257,7 +3396,10 @@ describe('command polls', () => {
     }
   });
 
-  it('tolerates a failing check under onError, classified by its exit code', async () => {
+  it('tolerates a failing check under onError, classified by its exit code', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const file = join(stateDir, 'count');
     const classified: unknown[] = [];
@@ -3275,19 +3417,21 @@ describe('command polls', () => {
       },
       done: (output) => (output.ready ? { done: true, value: output.n } : { done: false }),
     });
-    const options = run('command-tolerate', { clock });
-    expect((await runWorkflow(definition, options)).status).toBe('suspended');
+    const options = run(stateDir, 'command-tolerate', { clock });
+    expect((await runs.run(definition, options)).status).toBe('suspended');
     expect(classified).toEqual([7]);
     const failed = (await readRun(options)).steps['ci']?.wait;
     expect(failed).toMatchObject({ checks: 1, lastError: { consecutive: 1 } });
     expect(failed?.lastError?.message).toContain('Command exited with 7.');
     clock.time += 31_000;
-    const done = await runWorkflow(definition, { ...options, resume: true });
+    const done = await runs.run(definition, { ...options, resume: true });
     expect(done.output).toMatchObject({ by: 'poll', value: 2, checks: 2 });
     expect(done.steps['ci']?.wait).not.toHaveProperty('lastError');
   });
 
-  it('records the command, its output schema and the done digest in the wait request', async () => {
+  it('records the command, its output schema and the done digest in the wait request', async ({
+    stateDir,
+  }) => {
     // A wait source's done takes unknown output; ctx.poll infers it from output instead.
     const done = (output: unknown) =>
       (output as { state: string }).state === 'green'
@@ -3377,7 +3521,10 @@ describe('command polls', () => {
     );
   });
 
-  it('refuses a changed command, output or done under the same ID, but not changed policy', async () => {
+  it('refuses a changed command, output or done under the same ID, but not changed policy', async ({
+    stateDir,
+    runs,
+  }) => {
     const clock = new Clock();
     const file = join(stateDir, 'count');
     const base = {
@@ -3388,10 +3535,10 @@ describe('command polls', () => {
       done: (output: z.infer<typeof counted>) =>
         output.ready ? { done: true as const, value: output.n } : { done: false as const },
     };
-    const options = run('command-identity', { clock });
-    expect((await runWorkflow(commandPoll('identity', base), options)).status).toBe('suspended');
+    const options = run(stateDir, 'command-identity', { clock });
+    expect((await runs.run(commandPoll('identity', base), options)).status).toBe('suspended');
     const resume = (changes: Record<string, unknown>) =>
-      runWorkflow(commandPoll('identity', { ...base, ...changes }), { ...options, resume: true });
+      runs.run(commandPoll('identity', { ...base, ...changes }), { ...options, resume: true });
     for (const policy of [
       { live: true },
       { observeTimeoutMs: 5_000 },
@@ -3411,7 +3558,7 @@ describe('command polls', () => {
     expect(await readFile(file, 'utf8')).toBe('1');
   });
 
-  it('names a changed done text, and only that, in the refusal', async () => {
+  it('names a changed done text, and only that, in the refusal', async ({ stateDir, runs }) => {
     const clock = new Clock();
     const file = join(stateDir, 'count');
     const base = {
@@ -3426,13 +3573,13 @@ describe('command polls', () => {
       (new Function(source) as () => Settings['done'])();
     const minified = printing('return () => ({ done: false })');
     const unminified = printing('return () => {\n  return { done: false };\n}');
-    const options = run('command-hint', { clock });
-    expect(
-      (await runWorkflow(commandPoll('hint', { ...base, done: minified }), options)).status,
-    ).toBe('suspended');
+    const options = run(stateDir, 'command-hint', { clock });
+    expect((await runs.run(commandPoll('hint', { ...base, done: minified }), options)).status).toBe(
+      'suspended',
+    );
     const resume = async (changes: Record<string, unknown>): Promise<string> => {
       try {
-        await runWorkflow(commandPoll('hint', { ...base, done: minified, ...changes }), {
+        await runs.run(commandPoll('hint', { ...base, done: minified, ...changes }), {
           ...options,
           resume: true,
         });
@@ -3459,7 +3606,7 @@ describe('command polls', () => {
     }
   });
 
-  it('rejects a malformed command poll when the wait opens', async () => {
+  it('rejects a malformed command poll when the wait opens', async ({ stateDir, runs }) => {
     const valid = {
       every: 1,
       timeoutMs: 60_000,
@@ -3487,13 +3634,13 @@ describe('command polls', () => {
     for (const [index, [changes, message]] of cases.entries()) {
       const runId = `invalid-${String(index)}`;
       await expect(
-        runWorkflow(commandPoll(runId, { ...valid, ...changes }), run(runId)),
+        runs.run(commandPoll(runId, { ...valid, ...changes }), run(stateDir, runId)),
         message,
       ).rejects.toThrow(message);
     }
   });
 
-  it('applies noteSchema to the notes done returns', async () => {
+  it('applies noteSchema to the notes done returns', async ({ stateDir, runs }) => {
     const definition = commandPoll('command-note', {
       every: 1,
       timeoutMs: 60_000,
@@ -3502,7 +3649,7 @@ describe('command polls', () => {
       noteSchema: z.object({ green: z.boolean() }),
       done: (output) => ({ done: false, note: { green: output.n } as unknown as JsonValue }),
     });
-    const error = await runWorkflow(definition, run('command-note')).then(
+    const error = await runs.run(definition, run(stateDir, 'command-note')).then(
       () => undefined,
       (rejection: unknown) => rejection,
     );
@@ -3514,7 +3661,10 @@ describe('command polls', () => {
     expect(cause.code).toBe('QUIET_CHOIR_POLL_NOTE_INVALID');
   });
 
-  it('runs done under the observer guard, so it cannot call context operations', async () => {
+  it('runs done under the observer guard, so it cannot call context operations', async ({
+    stateDir,
+    runs,
+  }) => {
     const definition = defineWorkflow({
       name: 'done-guard',
       version: '1',
@@ -3534,12 +3684,15 @@ describe('command polls', () => {
           },
         }),
     });
-    await expect(runWorkflow(definition, run('done-guard'))).rejects.toThrow(
+    await expect(runs.run(definition, run(stateDir, 'done-guard'))).rejects.toThrow(
       'Poll observers cannot call context operations.',
     );
   });
 
-  it('kills the running command when the run signal aborts, like ctx.exec', async () => {
+  it('kills the running command when the run signal aborts, like ctx.exec', async ({
+    stateDir,
+    runs,
+  }) => {
     const pidFile = join(stateDir, 'pid');
     const controller = new AbortController();
     const definition = commandPoll('command-abort', {
@@ -3551,10 +3704,9 @@ describe('command polls', () => {
       output: counted,
       done: (output) => ({ done: true, value: output.n }),
     });
-    const running = runWorkflow(
-      definition,
-      run('command-abort', { signal: controller.signal }),
-    ).catch((error: unknown) => error);
+    const running = runs
+      .run(definition, run(stateDir, 'command-abort', { signal: controller.signal }))
+      .catch((error: unknown) => error);
     await vi.waitFor(
       () => {
         if (!existsSync(pidFile)) throw new Error('command not started');

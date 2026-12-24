@@ -1,57 +1,22 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inspect } from 'node:util';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 import WorkflowAnswer from '../src/commands/workflow/answer.js';
 import WorkflowExecute from '../src/commands/workflow/execute.js';
 import WorkflowInspect from '../src/commands/workflow/inspect.js';
 import WorkflowResume from '../src/commands/workflow/resume.js';
-import { defineWorkflow, resolveStateDir, runWorkflow, z } from '../src/index.js';
+import { defineWorkflow, resolveStateDir, z } from '../src/index.js';
 import { workflowFailure } from '../src/workflow/loader/failure.js';
 import type { RehearsalReport } from '../src/workflow/loader/rehearsal.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import type { RunRecord } from '../src/workflow/runtime/store.js';
+import { it, type CliCapture, type RunnableCommand } from './setup/cli-capture.js';
+import type { RunScope } from './setup/state-dir.js';
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const temporaryDirectories: string[] = [];
-
-interface RunnableCommand {
-  run(argv: string[], options: { root: string }): Promise<unknown>;
-}
-
-async function captureCommand(command: RunnableCommand, argv: string[] = []) {
-  const standardOutput: string[] = [];
-  vi.spyOn(console, 'log').mockImplementation((message?: unknown) => {
-    standardOutput.push(typeof message === 'string' ? message : inspect(message));
-  });
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  let error: unknown;
-  try {
-    await command.run(argv, { root: projectRoot });
-  } catch (caught: unknown) {
-    error = caught;
-  }
-  return { error, stdout: standardOutput.join('\n') };
-}
-
-afterEach(async () => {
-  process.exitCode = undefined;
-  await Promise.all(
-    temporaryDirectories
-      .splice(0)
-      .map((directory) => rm(directory, { force: true, recursive: true })),
-  );
-});
-
-async function temporaryDirectory(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'quiet-choir-run-result-'));
-  temporaryDirectories.push(directory);
-  return directory;
-}
 
 const runRecord = {
   formatVersion: 1,
@@ -100,8 +65,7 @@ interface Invocation {
   readonly command: RunnableCommand;
 }
 
-async function invocations(): Promise<Invocation[]> {
-  const stateDir = await temporaryDirectory();
+async function invocations(stateDir: string): Promise<Invocation[]> {
   const file = join(stateDir, 'workflow.ts');
   await writeFile(file, 'export default {};\n');
   const state = ['--state-dir', stateDir];
@@ -141,13 +105,13 @@ describe.each(outcomes)('run commands, %s', (outcome) => {
   const exitCode = { success: 0, suspension: 75, failure: 1 }[outcome];
   const record = { success: runRecord, suspension: suspendedRun, failure: failedRun }[outcome];
 
-  it.each(['execute', 'resume', 'answer --resume'])(
+  it.for(['execute', 'resume', 'answer --resume'])(
     '%s prints a typed compact document by default',
-    async (name) => {
-      const invocation = (await invocations()).find((item) => item.name === name);
+    async (name, { stateDir, cli }) => {
+      const invocation = (await invocations(stateDir)).find((item) => item.name === name);
       if (!invocation) throw new Error(name);
       mockOutcome(outcome);
-      const output = await captureCommand(invocation.command, await invocation.argv([]));
+      const output = await cli.run(invocation.command, await invocation.argv([]));
       const document = JSON.parse(output.stdout) as Record<string, unknown>;
       expect(typeof document['kind']).toBe('string');
       expect(typeof document['ok']).toBe('boolean');
@@ -187,18 +151,18 @@ describe.each(outcomes)('run commands, %s', (outcome) => {
     },
   );
 
-  it.each(['execute', 'resume', 'answer --resume'])(
+  it.for(['execute', 'resume', 'answer --resume'])(
     '%s prints the whole record with --full',
-    async (name) => {
-      const invocation = (await invocations()).find((item) => item.name === name);
+    async (name, { stateDir, cli }) => {
+      const invocation = (await invocations(stateDir)).find((item) => item.name === name);
       if (!invocation) throw new Error(name);
       mockOutcome(outcome);
-      const output = await captureCommand(invocation.command, await invocation.argv(['--full']));
+      const output = await cli.run(invocation.command, await invocation.argv(['--full']));
       const document = JSON.parse(output.stdout) as Record<string, unknown>;
-      const stateDir = resolveStateDir({ runId: 'test-run', stateDir: invocation.stateDir });
+      const resolved = resolveStateDir({ runId: 'test-run', stateDir: invocation.stateDir });
       if (outcome === 'success') {
         // Exactly the record plus the state directory: no kind or ok is added.
-        expect(document).toEqual({ ...record, stateDir });
+        expect(document).toEqual({ ...record, stateDir: resolved });
         expect(document).not.toHaveProperty('kind');
         expect(document).not.toHaveProperty('ok');
       } else {
@@ -214,21 +178,17 @@ describe.each(outcomes)('run commands, %s', (outcome) => {
 });
 
 describe('run warnings', () => {
-  it.each(['execute', 'resume', 'answer --resume'])(
+  it.for(['execute', 'resume', 'answer --resume'])(
     '%s prints the warnings of a completed run on stderr (#508)',
-    async (name) => {
-      const invocation = (await invocations()).find((item) => item.name === name);
+    async (name, { stateDir, cli }) => {
+      const invocation = (await invocations(stateDir)).find((item) => item.name === name);
       if (!invocation) throw new Error(name);
       const warnings = ['Exec fixture rules 0 matched no command.', 'Another warning.'];
       mockOutcome('success', { run: { ...runRecord, warnings } });
-      const written: string[] = [];
-      vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
-        written.push(String(chunk));
-        return true;
+      const output = await cli.run(invocation.command, await invocation.argv([]), {
+        streams: true,
       });
-      const output = await captureCommand(invocation.command, await invocation.argv([]));
-      const errors = vi.mocked(console.error).mock.calls.map((call) => String(call[0]));
-      const lines = [...written, ...errors].join('\n').split('\n');
+      const lines = output.stderrWrites.join('').split('\n');
       expect(lines.filter((line) => line.startsWith('Warning: '))).toEqual(
         warnings.map((warning) => `Warning: ${warning}`),
       );
@@ -237,8 +197,8 @@ describe('run warnings', () => {
   );
 });
 
-async function executeInvocation(): Promise<Invocation> {
-  const found = (await invocations()).find((item) => item.name === 'execute');
+async function executeInvocation(stateDir: string): Promise<Invocation> {
+  const found = (await invocations(stateDir)).find((item) => item.name === 'execute');
   if (!found) throw new Error('execute');
   return found;
 }
@@ -255,10 +215,10 @@ describe('dry-run documents', () => {
     nominalClaudeCeilingUsd: 0,
   } as unknown as RehearsalReport;
 
-  it('keeps run in a rehearsal success', async () => {
-    const execute = await executeInvocation();
+  it('keeps run in a rehearsal success', async ({ stateDir, cli }) => {
+    const execute = await executeInvocation(stateDir);
     mockOutcome('success', { rehearsal });
-    const output = await captureCommand(execute.command, await execute.argv(['--dry-run']));
+    const output = await cli.run(execute.command, await execute.argv(['--dry-run']));
     expect(JSON.parse(output.stdout)).toMatchObject({
       kind: 'workflow.rehearsal',
       ok: true,
@@ -266,10 +226,10 @@ describe('dry-run documents', () => {
     });
   });
 
-  it('keeps run in a rehearsal suspension', async () => {
-    const execute = await executeInvocation();
+  it('keeps run in a rehearsal suspension', async ({ stateDir, cli }) => {
+    const execute = await executeInvocation(stateDir);
     mockOutcome('suspension', { rehearsal });
-    const output = await captureCommand(execute.command, await execute.argv(['--dry-run']));
+    const output = await cli.run(execute.command, await execute.argv(['--dry-run']));
     const document = JSON.parse(output.stdout) as Record<string, unknown>;
     expect(document).toMatchObject({
       kind: 'workflow.run.suspended',
@@ -280,8 +240,8 @@ describe('dry-run documents', () => {
     expect(document).not.toHaveProperty('summary');
   });
 
-  it('counts decisions in the stderr summary when any ran', async () => {
-    const execute = await executeInvocation();
+  it('counts decisions in the stderr summary when any ran', async ({ stateDir, cli }) => {
+    const execute = await executeInvocation(stateDir);
     const decision = { stepId: 'ask', attempt: 1, provider: 'p', model: null, error: null };
     mockOutcome('success', {
       rehearsal: {
@@ -292,24 +252,20 @@ describe('dry-run documents', () => {
         ],
       } as RehearsalReport,
     });
-    const written: string[] = [];
-    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
-      written.push(String(chunk));
-      return true;
+    const { stderrWrites } = await cli.run(execute.command, await execute.argv(['--dry-run']), {
+      streams: true,
     });
-    await captureCommand(execute.command, await execute.argv(['--dry-run']));
-    const errors = vi.mocked(console.error).mock.calls.map((call) => String(call[0]));
-    expect([...written, ...errors].join('\n')).toMatch(
+    expect(stderrWrites.join('')).toMatch(
       /Rehearsal: 0 calls;.*; 2 decisions \(1 synthesized\)\./u,
     );
   });
 
-  it('keeps run in a failure that carries a rehearsal', async () => {
-    const execute = await executeInvocation();
+  it('keeps run in a failure that carries a rehearsal', async ({ stateDir, cli }) => {
+    const execute = await executeInvocation(stateDir);
     vi.spyOn(WorkflowExecutor.prototype, 'execute').mockResolvedValue(
       workflowFailure('workflow.failed', 'boom', { run: failedRun, rehearsal }),
     );
-    const output = await captureCommand(execute.command, await execute.argv(['--dry-run']));
+    const output = await cli.run(execute.command, await execute.argv(['--dry-run']));
     const document = JSON.parse(output.stdout) as Record<string, unknown>;
     expect(document).toMatchObject({
       run: { id: 'test-run' },
@@ -320,8 +276,7 @@ describe('dry-run documents', () => {
 });
 
 describe('other commands', () => {
-  it('keep the whole run in their failure documents', async () => {
-    const stateDir = await temporaryDirectory();
+  it('keep the whole run in their failure documents', async ({ stateDir, cli }) => {
     vi.spyOn(WorkflowExecutor.prototype, 'execute').mockResolvedValue(
       workflowFailure('run.not_found', 'Run does not exist.', {
         run: failedRun,
@@ -329,12 +284,7 @@ describe('other commands', () => {
         stateDir,
       }),
     );
-    const output = await captureCommand(WorkflowInspect, [
-      'test-run',
-      '--state-dir',
-      stateDir,
-      '--json',
-    ]);
+    const output = await cli.run(WorkflowInspect, ['test-run', '--state-dir', stateDir, '--json']);
     const document = JSON.parse(output.stdout) as Record<string, unknown>;
     expect(document['run']).toEqual(failedRun);
     expect(document).not.toHaveProperty('summary');
@@ -342,7 +292,7 @@ describe('other commands', () => {
 });
 
 describe('answer.invalid on a run with many steps', () => {
-  async function savedRun(stateDir: string) {
+  async function savedRun(stateDir: string, runs: RunScope) {
     const definition = defineWorkflow({
       name: 'many',
       version: '1',
@@ -358,13 +308,12 @@ describe('answer.invalid on a run with many steps', () => {
         return 60;
       },
     });
-    return runWorkflow(definition, { stateDir, runId: 'many', input: null, harness: {} as never });
+    return runs.run(definition, { stateDir, runId: 'many', input: null, harness: {} as never });
   }
 
-  async function invalid(flags: string[]) {
-    const stateDir = await temporaryDirectory();
-    const saved = await savedRun(stateDir);
-    const output = await captureCommand(WorkflowAnswer, [
+  async function invalid(stateDir: string, runs: RunScope, cli: CliCapture, flags: string[]) {
+    const saved = await savedRun(stateDir, runs);
+    const output = await cli.run(WorkflowAnswer, [
       'many',
       'gate',
       '--json',
@@ -376,8 +325,8 @@ describe('answer.invalid on a run with many steps', () => {
     return { saved, output, document: JSON.parse(output.stdout) as Record<string, unknown> };
   }
 
-  it('is a small document with a summary and no run', async () => {
-    const { saved, output, document } = await invalid([]);
+  it('is a small document with a summary and no run', async ({ stateDir, runs, cli }) => {
+    const { saved, output, document } = await invalid(stateDir, runs, cli, []);
     expect(Buffer.byteLength(JSON.stringify(saved))).toBeGreaterThan(20_000);
     expect(Buffer.byteLength(output.stdout)).toBeLessThan(4096);
     expect(document).toMatchObject({
@@ -389,8 +338,8 @@ describe('answer.invalid on a run with many steps', () => {
     expect(document).not.toHaveProperty('run');
   });
 
-  it('restores the run with --full', async () => {
-    const { document } = await invalid(['--full']);
+  it('restores the run with --full', async ({ stateDir, runs, cli }) => {
+    const { document } = await invalid(stateDir, runs, cli, ['--full']);
     expect(document).toMatchObject({ error: { code: 'answer.invalid' }, run: { id: 'many' } });
     expect(document).not.toHaveProperty('summary');
   });

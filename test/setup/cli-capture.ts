@@ -20,6 +20,15 @@ export interface RunnableCommand {
   run(argv: string[], options: { root: string }): Promise<unknown>;
 }
 
+/** Options for one {@link CliCapture.run} call. */
+export interface CaptureOptions {
+  /**
+   * Also capture `process.stdout.write` and `process.stderr.write` for this call, for a command that
+   * writes raw lines instead of using the console.
+   */
+  readonly streams?: boolean;
+}
+
 /** What one {@link CliCapture.run} call observed. */
 export interface CapturedCommand {
   /** The error the command threw (for example an oclif `ExitError`), or `undefined`. */
@@ -28,6 +37,13 @@ export interface CapturedCommand {
   readonly stderr: string;
   /** Everything the command passed to `console.log`, joined with newlines. */
   readonly stdout: string;
+  /**
+   * The writes to standard output, in order: each `console.log` message with its newline and, with
+   * {@link CaptureOptions.streams}, each chunk passed to `process.stdout.write`.
+   */
+  readonly stdoutWrites: readonly string[];
+  /** The same for `console.error` and `process.stderr.write`. */
+  readonly stderrWrites: readonly string[];
   /** `process.exitCode` as the command left it; it is reset to `undefined` before and after. */
   readonly exitCode: string | number | null | undefined;
 }
@@ -38,7 +54,11 @@ export interface CliCapture {
    * Run `command` with `argv` from the project root and capture its console output and exit code.
    * Rejects after the test has ended and while another call from this handle is in flight.
    */
-  run(command: RunnableCommand, argv?: string[]): Promise<CapturedCommand>;
+  run(
+    command: RunnableCommand,
+    argv?: string[],
+    options?: CaptureOptions,
+  ): Promise<CapturedCommand>;
 }
 
 /** A {@link CliCapture} plus the teardown half the fixture drives. */
@@ -52,21 +72,59 @@ function render(message: unknown): string {
   return typeof message === 'string' ? message : inspect(message);
 }
 
+type WriteCallback = (error?: Error | null) => void;
+
+/**
+ * Send the chunks written to `stream` into `into` instead, until the spy is restored. Like a real
+ * stream, it calls a write's callback after `write` has returned.
+ */
+function captureWrites(stream: NodeJS.WriteStream, into: string[]) {
+  return vi
+    .spyOn(stream, 'write')
+    .mockImplementation(
+      (
+        chunk: string | Uint8Array,
+        encodingOrCallback?: BufferEncoding | WriteCallback,
+        callback?: WriteCallback,
+      ) => {
+        into.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+        const done = typeof encodingOrCallback === 'function' ? encodingOrCallback : callback;
+        if (done) process.nextTick(done);
+        return true;
+      },
+    );
+}
+
 function createCliCapture(): ManagedCliCapture {
   let closed = false;
   let busy = false;
   let inFlight: Promise<void> | undefined;
 
-  async function invoke(command: RunnableCommand, argv: string[]): Promise<CapturedCommand> {
+  async function invoke(
+    command: RunnableCommand,
+    argv: string[],
+    { streams = false }: CaptureOptions,
+  ): Promise<CapturedCommand> {
     const standardOutput: string[] = [];
     const standardError: string[] = [];
+    const stdoutWrites: string[] = [];
+    const stderrWrites: string[] = [];
     process.exitCode = undefined;
-    const log = vi.spyOn(console, 'log').mockImplementation((message?: unknown) => {
-      standardOutput.push(render(message));
-    });
-    const error = vi.spyOn(console, 'error').mockImplementation((message?: unknown) => {
-      standardError.push(render(message));
-    });
+    const spies = [
+      vi.spyOn(console, 'log').mockImplementation((message?: unknown) => {
+        const line = render(message);
+        standardOutput.push(line);
+        stdoutWrites.push(`${line}\n`);
+      }),
+      vi.spyOn(console, 'error').mockImplementation((message?: unknown) => {
+        const line = render(message);
+        standardError.push(line);
+        stderrWrites.push(`${line}\n`);
+      }),
+      ...(streams
+        ? [captureWrites(process.stdout, stdoutWrites), captureWrites(process.stderr, stderrWrites)]
+        : []),
+    ];
     let caught: unknown;
     let exitCode: CapturedCommand['exitCode'];
     try {
@@ -74,8 +132,7 @@ function createCliCapture(): ManagedCliCapture {
     } catch (thrown: unknown) {
       caught = thrown;
     } finally {
-      log.mockRestore();
-      error.mockRestore();
+      for (const spy of spies) spy.mockRestore();
       exitCode = process.exitCode;
       process.exitCode = undefined;
       // Cleared before `run`'s promise settles, so an awaiting caller can run the next command.
@@ -85,13 +142,15 @@ function createCliCapture(): ManagedCliCapture {
       error: caught,
       exitCode,
       stderr: standardError.join('\n'),
+      stderrWrites,
       stdout: standardOutput.join('\n'),
+      stdoutWrites,
     };
   }
 
   return {
     capture: {
-      run(command, argv = []) {
+      run(command, argv = [], options = {}) {
         if (closed) {
           return Promise.reject(
             new Error(
@@ -105,7 +164,7 @@ function createCliCapture(): ManagedCliCapture {
           );
         }
         busy = true;
-        const call = invoke(command, argv);
+        const call = invoke(command, argv, options);
         inFlight = call.then(
           () => undefined,
           () => undefined,

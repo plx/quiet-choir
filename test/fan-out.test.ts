@@ -1,10 +1,9 @@
 import { ReplaySkippedError, RunInterruptedError, WorkflowRunError } from '../src/index.js';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
 
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, vi } from 'vitest';
 import {
   CancelledError,
   CheckpointError,
@@ -12,7 +11,6 @@ import {
   defineWorkflow,
   checkResume,
   readRun,
-  runWorkflow,
   writeAnswer,
   z,
   type FanOutFailure,
@@ -27,9 +25,9 @@ import { ConfigurationError } from '../src/workflow/runtime/configuration-error.
 import { errorKind, rootCauseKind } from '../src/workflow/runtime/step-error.js';
 import { EventLineMemory, formatEventLine } from '../src/workflow/loader/events.js';
 import type { EventLine } from '../src/workflow/loader/event-line.js';
+import { it } from './setup/state-dir.js';
 
-let stateDir: string;
-const options = () => ({ stateDir, runId: 'fanout', input: null });
+const options = (stateDir: string) => ({ stateDir, runId: 'fanout', input: null });
 const workflow = (run: (ctx: WorkflowContext) => Promise<unknown>) =>
   defineWorkflow({ name: 'fanout', version: '1', input: z.null(), output: z.unknown(), run });
 function deferred() {
@@ -39,17 +37,11 @@ function deferred() {
   });
   return { promise, resolve };
 }
-beforeEach(async () => {
-  stateDir = await mkdtemp(join(tmpdir(), 'choir-fanout-'));
-});
-afterEach(async () => {
-  await rm(stateDir, { recursive: true, force: true });
-});
 
-it.each(['drain', 'cancelSiblings', 'return'] as const)(
+it.for(['drain', 'cancelSiblings', 'return'] as const)(
   'recovers outside a %s map without aborting the run signal',
-  async (policy) => {
-    const result = await runWorkflow(
+  async (policy, { stateDir, runs }) => {
+    const result = await runs.run(
       workflow(async (ctx) => {
         const runSignal = ctx.signal;
         try {
@@ -79,14 +71,17 @@ it.each(['drain', 'cancelSiblings', 'return'] as const)(
         expect(ctx.signal.aborted).toBe(false);
         return ctx.step('after', { input: null, schema: z.string(), run: () => 'continued' });
       }),
-      options(),
+      options(stateDir),
     );
     expect(result.output).toBe('continued');
     expect(result.rootCause).toBeNull();
   },
 );
 
-it('drains by default, stops scheduling promptly, and replays finished siblings on resume', async () => {
+it('drains by default, stops scheduling promptly, and replays finished siblings on resume', async ({
+  stateDir,
+  runs,
+}) => {
   let broken = true;
   const started = deferred();
   const failed = deferred();
@@ -112,12 +107,14 @@ it('drains by default, stops scheduling promptly, and replays finished siblings 
       }),
     ),
   );
-  const error: unknown = await runWorkflow(definition, {
-    ...options(),
-    onEvent: (event) => {
-      if (event.type === 'step.failed') failed.resolve();
-    },
-  }).catch((error: unknown) => error);
+  const error: unknown = await runs
+    .run(definition, {
+      ...options(stateDir),
+      onEvent: (event) => {
+        if (event.type === 'step.failed') failed.resolve();
+      },
+    })
+    .catch((error: unknown) => error);
   expect(error).toBeInstanceOf(WorkflowRunError);
   if (!(error instanceof WorkflowRunError)) throw error;
   expect(error.stepId).toBe('item/0/run');
@@ -127,7 +124,7 @@ it('drains by default, stops scheduling promptly, and replays finished siblings 
     failures: [{ index: 0, stepId: 'item/0/run' }],
     unscheduled: [2, 3],
   });
-  const first = await readRun(options());
+  const first = await readRun(options(stateDir));
   expect(first.steps['item/1/run']?.status).toBe('completed');
   expect(first.rootCause).toEqual({
     stepId: 'item/0/run',
@@ -136,17 +133,20 @@ it('drains by default, stops scheduling promptly, and replays finished siblings 
     effect: 'step',
   });
   broken = false;
-  expect((await runWorkflow(definition, { ...options(), resume: true })).output).toEqual([
+  expect((await runs.run(definition, { ...options(stateDir), resume: true })).output).toEqual([
     0, 1, 2, 3,
   ]);
   expect(work.mock.calls.map(([index]) => index)).toEqual([0, 1, 0, 2, 3]);
-  expect((await readRun(options())).rootCause).toBeNull();
+  expect((await readRun(options(stateDir))).rootCause).toBeNull();
 });
 
-it('limits cancelSiblings to its subtree and identifies cancelled siblings separately from the cause', async () => {
+it('limits cancelSiblings to its subtree and identifies cancelled siblings separately from the cause', async ({
+  stateDir,
+  runs,
+}) => {
   const started = deferred();
   const rootFailure = new Error('A/0 failed');
-  const result = await runWorkflow(
+  const result = await runs.run(
     workflow((ctx) =>
       ctx.map('branch', ['A', 'B'], { concurrency: 2, key: (branch) => branch }, async (branch) => {
         if (branch === 'B')
@@ -186,7 +186,7 @@ it('limits cancelSiblings to its subtree and identifies cancelled siblings separ
         return 'A recovered';
       }),
     ),
-    options(),
+    options(stateDir),
   );
   expect(result.output).toEqual(['A recovered', 'B survived']);
   expect(result.steps['branch/A/inner/0/run']).toMatchObject({
@@ -201,7 +201,10 @@ it('limits cancelSiblings to its subtree and identifies cancelled siblings separ
   expect(result.steps['branch/B/run']?.status).toBe('completed');
 });
 
-it('keeps a validated result returned after scope abort and replays it on resume', async () => {
+it('keeps a validated result returned after scope abort and replays it on resume', async ({
+  stateDir,
+  runs,
+}) => {
   let broken = true;
   const started = deferred();
   const late = vi.fn(async (signal: AbortSignal) => {
@@ -238,22 +241,25 @@ it('keeps a validated result returned after scope abort and replays it on resume
       });
     }),
   );
-  await expect(runWorkflow(definition, options())).rejects.toThrow('root failure');
-  expect((await readRun(options())).steps['items/1/late']).toMatchObject({
+  await expect(runs.run(definition, options(stateDir))).rejects.toThrow('root failure');
+  expect((await readRun(options(stateDir))).steps['items/1/late']).toMatchObject({
     status: 'completed',
     output: 'saved despite abort',
   });
   broken = false;
-  expect((await runWorkflow(definition, { ...options(), resume: true })).output).toEqual([
+  expect((await runs.run(definition, { ...options(stateDir), resume: true })).output).toEqual([
     'healed',
     'saved despite abort',
   ]);
   expect(late).toHaveBeenCalledTimes(1);
 });
 
-it('drains Promise.all siblings without a signal and records the actual root cause', async () => {
+it('drains Promise.all siblings without a signal and records the actual root cause', async ({
+  stateDir,
+  runs,
+}) => {
   const started = deferred();
-  const result = runWorkflow(
+  const result = runs.run(
     workflow(async (ctx) => {
       await Promise.all([
         ctx.step('failure', {
@@ -277,17 +283,20 @@ it('drains Promise.all siblings without a signal and records the actual root cau
       ]);
       return null;
     }),
-    options(),
+    options(stateDir),
   );
   await expect(result).rejects.toThrow('first cause');
-  expect(await readRun(options())).toMatchObject({
+  expect(await readRun(options(stateDir))).toMatchObject({
     status: 'failed',
     rootCause: { stepId: 'failure', error: 'first cause', errorKind: 'unknown' },
     steps: { writer: { status: 'completed', output: 'finished' } },
   });
 });
 
-it('refuses new launches after a body rejection while started effects checkpoint', async () => {
+it('refuses new launches after a body rejection while started effects checkpoint', async ({
+  stateDir,
+  runs,
+}) => {
   let broken = true;
   const started = deferred();
   const reported = deferred();
@@ -318,14 +327,14 @@ it('refuses new launches after a body rejection while started effects checkpoint
     return 'done';
   });
   await expect(
-    runWorkflow(definition, {
-      ...options(),
+    runs.run(definition, {
+      ...options(stateDir),
       onEvent(event) {
         if (event.type === 'step.failed' && event.stepId === 'failure') reported.resolve();
       },
     }),
   ).rejects.toThrow('first cause');
-  const saved = await readRun(options());
+  const saved = await readRun(options(stateDir));
   expect(saved).toMatchObject({
     status: 'failed',
     rootCause: { stepId: 'failure', error: 'first cause', errorKind: 'unknown' },
@@ -335,13 +344,16 @@ it('refuses new launches after a body rejection while started effects checkpoint
   expect(saved.steps['items/0/b']).toBeUndefined();
   expect(second).not.toHaveBeenCalled();
   broken = false;
-  const resumed = await runWorkflow(definition, { ...options(), resume: true });
+  const resumed = await runs.run(definition, { ...options(stateDir), resume: true });
   expect(resumed.output).toBe('done');
   expect(first).toHaveBeenCalledTimes(1);
   expect(second).toHaveBeenCalledTimes(1);
 });
 
-it('journals all settled mapper outcomes, including body errors, and replays an identical array', async () => {
+it('journals all settled mapper outcomes, including body errors, and replays an identical array', async ({
+  stateDir,
+  runs,
+}) => {
   let broken = true;
   const called: number[] = [];
   const tail = vi.fn(() => 'summary');
@@ -368,9 +380,9 @@ it('journals all settled mapper outcomes, including body errors, and replays an 
     if (broken) throw new Error('tail failed');
     return output;
   });
-  await expect(runWorkflow(definition, options())).rejects.toThrow('tail failed');
-  const before = (await readRun(options())).maps?.['reviewers'];
-  expect((await checkResume(definition, options())).refinalizable).toBe(true);
+  await expect(runs.run(definition, options(stateDir))).rejects.toThrow('tail failed');
+  const before = (await readRun(options(stateDir))).maps?.['reviewers'];
+  expect((await checkResume(definition, options(stateDir))).refinalizable).toBe(true);
   expect(before?.items.map((item) => item.outcome)).toEqual([
     {
       ok: false,
@@ -388,8 +400,8 @@ it('journals all settled mapper outcomes, including body errors, and replays an 
     { ok: true, value: 'success' },
   ]);
   broken = false;
-  const result = await runWorkflow(definition, {
-    ...options(),
+  const result = await runs.run(definition, {
+    ...options(stateDir),
     resume: true,
     policy: [{ match: 'reviewers/*/item', retry: { maxAttempts: 2 } }],
   });
@@ -401,7 +413,10 @@ it('journals all settled mapper outcomes, including body errors, and replays an 
   expect(result.rootCause).toBeNull();
 });
 
-it('tracks and replays nested map journals and drains detached successful descendants before committing an item', async () => {
+it('tracks and replays nested map journals and drains detached successful descendants before committing an item', async ({
+  stateDir,
+  runs,
+}) => {
   let tail = true;
   const effect = vi.fn(async () => {
     await delay(10);
@@ -417,21 +432,21 @@ it('tracks and replays nested map journals and drains detached successful descen
     if (tail) throw new Error('tail');
     return result;
   });
-  await expect(runWorkflow(definition, options())).rejects.toThrow('tail');
-  const saved = await readRun(options());
+  await expect(runs.run(definition, options(stateDir))).rejects.toThrow('tail');
+  const saved = await readRun(options(stateDir));
   expect(saved.maps?.['outer']?.items[0]).toMatchObject({
     status: 'completed',
     steps: ['outer/0/inner/0/detached'],
     maps: ['outer/0/inner'],
   });
   tail = false;
-  await runWorkflow(definition, { ...options(), resume: true });
+  await runs.run(definition, { ...options(stateDir), resume: true });
   expect(effect).toHaveBeenCalledTimes(1);
 });
 
-it.each([false, true])(
+it.for([false, true])(
   'resumes an interrupted return map without rerunning committed items (cancelSiblings: %s)',
-  async (cancelSiblings) => {
+  async (cancelSiblings, { stateDir, runs }) => {
     const controller = new AbortController();
     const entered = deferred();
     let broken = true;
@@ -457,12 +472,12 @@ it.each([false, true])(
         },
       ),
     );
-    const pending = runWorkflow(definition, { ...options(), signal: controller.signal });
+    const pending = runs.run(definition, { ...options(stateDir), signal: controller.signal });
     const rejected = expect(pending).rejects.toThrow('Workflow interrupted.');
-    await entered.promise;
+    await Promise.race([entered.promise, rejected]);
     controller.abort(new Error('Workflow interrupted.'));
     await rejected;
-    const first = await readRun(options());
+    const first = await readRun(options(stateDir));
     expect(first).toMatchObject({
       status: 'cancelled',
       rootCause: { stepId: null, error: 'Workflow interrupted.', errorKind: null },
@@ -473,7 +488,7 @@ it.each([false, true])(
       'running',
     ]);
     broken = false;
-    expect((await runWorkflow(definition, { ...options(), resume: true })).output).toEqual([
+    expect((await runs.run(definition, { ...options(stateDir), resume: true })).output).toEqual([
       { ok: true, value: 0 },
       { ok: true, value: 1 },
     ]);
@@ -481,7 +496,10 @@ it.each([false, true])(
   },
 );
 
-it('retains completed work from a signal-ignoring callback after a run interrupt', async () => {
+it('retains completed work from a signal-ignoring callback after a run interrupt', async ({
+  stateDir,
+  runs,
+}) => {
   const controller = new AbortController();
   const started = deferred();
   const callback = vi.fn(async () => {
@@ -492,21 +510,23 @@ it('retains completed work from a signal-ignoring callback after a run interrupt
   const definition = workflow((ctx) =>
     ctx.step('late', { input: null, schema: z.string(), run: callback }),
   );
-  const pending = runWorkflow(definition, { ...options(), signal: controller.signal });
+  const pending = runs.run(definition, { ...options(stateDir), signal: controller.signal });
   const rejected = expect(pending).rejects.toThrow('Workflow interrupted.');
-  await started.promise;
+  await Promise.race([started.promise, rejected]);
   controller.abort(new Error('Workflow interrupted.'));
   await rejected;
-  expect(await readRun(options())).toMatchObject({
+  expect(await readRun(options(stateDir))).toMatchObject({
     status: 'cancelled',
     rootCause: { stepId: null, error: 'Workflow interrupted.', errorKind: null },
     steps: { late: { status: 'completed', output: 'committed' } },
   });
-  expect((await runWorkflow(definition, { ...options(), resume: true })).output).toBe('committed');
+  expect((await runs.run(definition, { ...options(stateDir), resume: true })).output).toBe(
+    'committed',
+  );
   expect(callback).toHaveBeenCalledTimes(1);
 });
 
-it('does not cache an item that ignored a failed operation', async () => {
+it('does not cache an item that ignored a failed operation', async ({ stateDir, runs }) => {
   const definition = workflow((ctx) =>
     ctx.map('items', [0], { concurrency: 1, onError: 'return' }, () => {
       void ctx.step('ignored', {
@@ -520,15 +540,15 @@ it('does not cache an item that ignored a failed operation', async () => {
     }),
   );
   for (const resume of [false, true])
-    await expect(runWorkflow(definition, { ...options(), resume })).rejects.toThrow(
+    await expect(runs.run(definition, { ...options(stateDir), resume })).rejects.toThrow(
       'Unawaited workflow operation',
     );
-  expect((await readRun(options())).maps?.['items']?.items[0]?.status).toBe('running');
+  expect((await readRun(options(stateDir))).maps?.['items']?.items[0]?.status).toBe('running');
 });
 
-it.each([false, true])(
+it.for([false, true])(
   'detects a skipped settled map before a later live step (strictReplay: %s)',
-  async (strictReplay) => {
+  async (strictReplay, { stateDir, runs }) => {
     let branch = true;
     let tail = true;
     const effect = vi.fn(() => 'published');
@@ -541,8 +561,8 @@ it.each([false, true])(
       if (tail) throw new Error('tail');
       return ctx.step('publish', { input: null, schema: z.string(), run: effect });
     });
-    await expect(runWorkflow(definition, options())).rejects.toThrow('tail');
-    expect((await readRun(options())).maps?.['reviews']).toMatchObject({
+    await expect(runs.run(definition, options(stateDir))).rejects.toThrow('tail');
+    expect((await readRun(options(stateDir))).maps?.['reviews']).toMatchObject({
       seq: 1,
       status: 'completed',
     });
@@ -550,8 +570,8 @@ it.each([false, true])(
     tail = false;
     const warnings: { message?: string; skippedStepIds?: readonly string[] }[] = [];
     await expect(
-      runWorkflow(definition, {
-        ...options(),
+      runs.run(definition, {
+        ...options(stateDir),
         resume: true,
         strictReplay,
         onEvent(event) {
@@ -565,7 +585,7 @@ it.each([false, true])(
     expect(warnings).toHaveLength(1);
     expect(warnings[0]?.skippedStepIds).toEqual([]);
     expect(warnings[0]?.message).toContain('earlier committed settled maps (reviews)');
-    const saved = await readRun(options());
+    const saved = await readRun(options(stateDir));
     expect(saved.replayWarnings).toEqual([warnings[0]?.message]);
     // Same source, different path: the hint blames a body-computed value, not a code change.
     for (const phrase of ['ctx.now', 'ctx.step', 'strictReplay: true'])
@@ -581,7 +601,10 @@ it.each([false, true])(
   },
 );
 
-it('refuses an accepted resume that skips a settled map without changing the run', async () => {
+it('refuses an accepted resume that skips a settled map without changing the run', async ({
+  stateDir,
+  runs,
+}) => {
   let branch = true;
   const definition = workflow(async (ctx) => {
     if (branch)
@@ -590,7 +613,7 @@ it('refuses an accepted resume that skips a settled map without changing the run
       );
     return ctx.step('publish', { input: null, schema: z.string(), run: () => 'published' });
   });
-  expect((await runWorkflow(definition, options())).status).toBe('completed');
+  expect((await runs.run(definition, options(stateDir))).status).toBe('completed');
   const files = async (): Promise<Record<string, string>> => {
     const directory = join(stateDir, 'fanout');
     const names = (await readdir(directory, { recursive: true, withFileTypes: true }))
@@ -601,14 +624,16 @@ it('refuses an accepted resume that skips a settled map without changing the run
       await Promise.all(names.map(async (name) => [name, await readFile(name, 'utf8')] as const)),
     );
   };
-  const before = { record: await readRun(options()), files: await files() };
+  const before = { record: await readRun(options(stateDir)), files: await files() };
   branch = false;
-  const rejected: unknown = await runWorkflow(definition, {
-    ...options(),
-    resume: true,
-    fingerprint: 'code-2',
-    acceptCodeChange: true,
-  }).catch((error: unknown) => error);
+  const rejected: unknown = await runs
+    .run(definition, {
+      ...options(stateDir),
+      resume: true,
+      fingerprint: 'code-2',
+      acceptCodeChange: true,
+    })
+    .catch((error: unknown) => error);
   expect(rejected).toBeInstanceOf(ReplaySkippedError);
   expect(rejected).not.toBeInstanceOf(WorkflowRunError);
   expect(rejected).toMatchObject({ kind: 'maps', skipped: ['reviews'], healed: [] });
@@ -616,17 +641,22 @@ it('refuses an accepted resume that skips a settled map without changing the run
   expect((rejected as Error).message).toContain(
     'Replay skipped settled maps (reviews); workflow control flow changed. The accepted replay was refused before run fanout was changed.',
   );
-  const after = await readRun(options());
+  const after = await readRun(options(stateDir));
   expect(after.status).toBe('completed');
   expect(after.workflow.fingerprint).toBe(before.record.workflow.fingerprint);
   expect(after.output).toEqual(before.record.output);
   expect(after.codeChanges).toEqual(before.record.codeChanges);
   expect(await files()).toEqual(before.files);
   // The saved outcome is still served to a plain resume.
-  expect((await runWorkflow(definition, { ...options(), resume: true })).output).toBe('published');
+  expect((await runs.run(definition, { ...options(stateDir), resume: true })).output).toBe(
+    'published',
+  );
 });
 
-it('keeps empty-map identity and path checks, and allows concurrency changes', async () => {
+it('keeps empty-map identity and path checks, and allows concurrency changes', async ({
+  stateDir,
+  runs,
+}) => {
   let skip = false;
   let changed = false;
   let concurrency = 1;
@@ -638,23 +668,26 @@ it('keeps empty-map identity and path checks, and allows concurrency changes', a
     if (tail) throw new Error('tail');
     return 'done';
   });
-  await expect(runWorkflow(definition, options())).rejects.toThrow('tail');
+  await expect(runs.run(definition, options(stateDir))).rejects.toThrow('tail');
   changed = true;
-  await expect(runWorkflow(definition, { ...options(), resume: true })).rejects.toThrow(
+  await expect(runs.run(definition, { ...options(stateDir), resume: true })).rejects.toThrow(
     'Settled map empty changed after an item completed (changed: items, keys)',
   );
   changed = false;
   skip = true;
   tail = false;
-  await expect(runWorkflow(definition, { ...options(), resume: true })).rejects.toThrow(
+  await expect(runs.run(definition, { ...options(stateDir), resume: true })).rejects.toThrow(
     'Replay skipped settled maps',
   );
   skip = false;
   concurrency = 5;
-  expect((await runWorkflow(definition, { ...options(), resume: true })).output).toBe('done');
+  expect((await runs.run(definition, { ...options(stateDir), resume: true })).output).toBe('done');
 });
 
-it('processes the settled-map snapshot when the caller mutates items during the initial save', async () => {
+it('processes the settled-map snapshot when the caller mutates items during the initial save', async ({
+  stateDir,
+  runs,
+}) => {
   const seen: unknown[] = [];
   const definition = workflow(async (ctx) => {
     const second = { n: 1 };
@@ -669,18 +702,21 @@ it('processes the settled-map snapshot when the caller mutates items during the 
     items.push({ n: 2 });
     return pending;
   });
-  const result = await runWorkflow(definition, options());
+  const result = await runs.run(definition, options(stateDir));
   expect(seen).toEqual([{ n: 0 }, { n: 1 }]);
   expect(result.output).toEqual([
     { ok: true, value: 0 },
     { ok: true, value: 1 },
   ]);
-  const journal = (await readRun(options())).maps?.['items'];
+  const journal = (await readRun(options(stateDir))).maps?.['items'];
   expect(journal?.items.map((item) => item.status)).toEqual(['completed', 'completed']);
   expect(journal?.status).toBe('completed');
 });
 
-it('schedules only the elements present when an ordinary map starts', async () => {
+it('schedules only the elements present when an ordinary map starts', async ({
+  stateDir,
+  runs,
+}) => {
   const seen: unknown[] = [];
   const first = { n: 0 };
   const definition = workflow(async (ctx) => {
@@ -693,13 +729,16 @@ it('schedules only the elements present when an ordinary map starts', async () =
     items.push({ n: 1 });
     return pending;
   });
-  const result = await runWorkflow(definition, options());
+  const result = await runs.run(definition, options(stateDir));
   expect(result.output).toEqual([0]);
   expect(seen).toEqual([first]);
   expect(seen[0]).toBe(first);
 });
 
-it('rejects invalid or duplicate map identities and settings before invoking affected mappers', async () => {
+it('rejects invalid or duplicate map identities and settings before invoking affected mappers', async ({
+  stateDir,
+  runs,
+}) => {
   const mapper = vi.fn(() => Promise.resolve('value'));
   for (const [index, [id, settings, message]] of (
     [
@@ -713,56 +752,62 @@ it('rejects invalid or duplicate map identities and settings before invoking aff
     ] as const
   ).entries()) {
     await expect(
-      runWorkflow(
+      runs.run(
         workflow((ctx) => ctx.map(id, [0], settings as never, mapper)),
-        { ...options(), runId: `invalid-${String(index)}` },
+        { ...options(stateDir), runId: `invalid-${String(index)}` },
       ),
     ).rejects.toThrow(message);
   }
   expect(mapper).not.toHaveBeenCalled();
   await expect(
-    runWorkflow(
+    runs.run(
       workflow(async (ctx) => {
         await ctx.map('duplicate', [], { concurrency: 1, onError: 'return' }, mapper);
         return ctx.map('duplicate', [0], { concurrency: 1, onError: 'return' }, mapper);
       }),
-      options(),
+      options(stateDir),
     ),
   ).rejects.toThrow('Duplicate settled map ID');
   expect(mapper).not.toHaveBeenCalled();
 });
 
-it('rejects null nested map options as an authoring error instead of journaling it', async () => {
+it('rejects null nested map options as an authoring error instead of journaling it', async ({
+  stateDir,
+  runs,
+}) => {
   const mapper = vi.fn(() => Promise.resolve('value'));
   await expect(
-    runWorkflow(
+    runs.run(
       workflow((ctx) =>
         ctx.map('outer', [0], { concurrency: 1, onError: 'return' }, () =>
           ctx.map('inner', [0], null as never, mapper),
         ),
       ),
-      options(),
+      options(stateDir),
     ),
   ).rejects.toThrow('Map options must be an object.');
   expect(mapper).not.toHaveBeenCalled();
-  expect((await readRun(options())).maps?.['outer']?.items[0]?.status).toBe('running');
+  expect((await readRun(options(stateDir))).maps?.['outer']?.items[0]?.status).toBe('running');
 });
 
-it('does not convert nested validation errors into saved fallback values', async () => {
+it('does not convert nested validation errors into saved fallback values', async ({
+  stateDir,
+  runs,
+}) => {
   await expect(
-    runWorkflow(
+    runs.run(
       workflow((ctx) =>
         ctx.map('outer', [0], { concurrency: 1, onError: 'return' }, () =>
           ctx.map('inner', [0], { concurrency: 0 }, () => Promise.resolve(null)),
         ),
       ),
-      options(),
+      options(stateDir),
     ),
   ).rejects.toThrow('positive integer');
-  expect((await readRun(options())).maps?.['outer']?.items[0]?.status).toBe('running');
+  expect((await readRun(options(stateDir))).maps?.['outer']?.items[0]?.status).toBe('running');
 });
 
-it('rejects authoring failures wrapped by nested draining maps', async () => {
+it('rejects authoring failures wrapped by nested draining maps', async ({ stateDir, runs }) => {
   const definition = workflow((ctx) =>
     ctx.map('outer', [0], { concurrency: 1, onError: 'return' }, () =>
       ctx.map('inner', [0], { concurrency: 1 }, () =>
@@ -770,25 +815,33 @@ it('rejects authoring failures wrapped by nested draining maps', async () => {
       ),
     ),
   );
-  await expect(runWorkflow(definition, options())).rejects.toThrow('Invalid step ID');
-  expect((await readRun(options())).maps?.['outer']?.items[0]?.status).toBe('running');
+  await expect(runs.run(definition, options(stateDir))).rejects.toThrow('Invalid step ID');
+  expect((await readRun(options(stateDir))).maps?.['outer']?.items[0]?.status).toBe('running');
 });
 
-it('rejects a missing harness inside a settled map instead of journaling it', async () => {
+it('rejects a missing harness inside a settled map instead of journaling it', async ({
+  stateDir,
+  runs,
+}) => {
   const definition = workflow((ctx) =>
     ctx.map('items', [0], { concurrency: 1, onError: 'return' }, () =>
       ctx.claude.text('ask', { prompt: 'p' }),
     ),
   );
-  await expect(runWorkflow(definition, options())).rejects.toThrow('No harness adapter configured');
-  const saved = await readRun(options());
+  await expect(runs.run(definition, options(stateDir))).rejects.toThrow(
+    'No harness adapter configured',
+  );
+  const saved = await readRun(options(stateDir));
   expect(saved.maps?.['items']?.items[0]?.status).toBe('running');
   // The live attempt and the root cause agree with a refusal before an attempt (#514).
   expect(saved.steps['items/0/ask']?.attemptHistory?.at(-1)?.errorKind).toBe('configuration');
   expect(saved.rootCause).toMatchObject({ stepId: 'items/0/ask', errorKind: 'configuration' });
 });
 
-it('journals a domain error that reuses the CheckpointError class as a settled outcome', async () => {
+it('journals a domain error that reuses the CheckpointError class as a settled outcome', async ({
+  stateDir,
+  runs,
+}) => {
   const definition = workflow((ctx) =>
     ctx.map('items', [0], { concurrency: 1, onError: 'return' }, () =>
       ctx.step('domain', {
@@ -800,7 +853,7 @@ it('journals a domain error that reuses the CheckpointError class as a settled o
       }),
     ),
   );
-  const result = await runWorkflow(definition, options());
+  const result = await runs.run(definition, options(stateDir));
   expect(result.output).toEqual([
     {
       ok: false,
@@ -809,7 +862,7 @@ it('journals a domain error that reuses the CheckpointError class as a settled o
   ]);
 });
 
-it.each([
+it.for([
   // A mapper that wraps the error in the settled map itself: the settled error is the attempt's.
   ['direct', 'timeout', true, { message: 'slow', kind: 'timeout' }],
   ['nested', 'timeout', false, { message: 'slow', kind: 'timeout' }],
@@ -820,7 +873,7 @@ it.each([
   ['nested', 'abort', true, { message: 'wrapper', kind: 'unknown' }],
 ] as const)(
   'settles a %s %s failure (wrapped: %s) with the kind of its attempt',
-  async (shape, failure, wrap, expected) => {
+  async ([shape, failure, wrap, expected], { stateDir, runs }) => {
     const step = async (ctx: WorkflowContext) => {
       try {
         return await ctx.step('run', {
@@ -846,25 +899,25 @@ it.each([
       return settled;
     });
     const stepId = shape === 'direct' ? 'outer/0/run' : 'outer/0/inner/0/run';
-    await expect(runWorkflow(definition, options())).rejects.toThrow('tail');
-    const saved = await readRun(options());
+    await expect(runs.run(definition, options(stateDir))).rejects.toThrow('tail');
+    const saved = await readRun(options(stateDir));
     expect(saved.steps[stepId]?.attemptHistory?.at(-1)?.errorKind).toBe(
       failure === 'abort' ? 'cancelled' : 'timeout',
     );
     broken = false;
-    expect((await runWorkflow(definition, { ...options(), resume: true })).output).toEqual([
+    expect((await runs.run(definition, { ...options(stateDir), resume: true })).output).toEqual([
       { ok: false, error: { ...expected, attempts: 1, stepId } },
     ]);
   },
 );
 
-it.each([
+it.for([
   ['direct', false],
   ['nested', false],
   ['nested', true],
 ] as const)(
   "rejects on a callback's own AbortError in a %s step instead of settling it (cancelSiblings: %s, #878)",
-  async (shape, cancelSiblings) => {
+  async ([shape, cancelSiblings], { stateDir, runs }) => {
     let broken = true;
     const mapped: number[] = [];
     const definition = workflow((ctx) =>
@@ -884,8 +937,8 @@ it.each([
           : ctx.map('inner', [0], { concurrency: 1 }, step);
       }),
     );
-    await expect(runWorkflow(definition, options())).rejects.toThrow('stopped');
-    const saved = await readRun(options());
+    await expect(runs.run(definition, options(stateDir))).rejects.toThrow('stopped');
+    const saved = await readRun(options(stateDir));
     const stepId = shape === 'direct' ? 'outer/0/run' : 'outer/0/inner/0/run';
     expect(saved.rootCause).toMatchObject({ stepId, errorKind: 'cancelled' });
     // Neither the item nor, in a cancelSiblings map, its sibling is saved as cancelled.
@@ -894,7 +947,7 @@ it.each([
       expect.objectContaining({ status: 'running', outcome: null }),
     ]);
     broken = false;
-    expect((await runWorkflow(definition, { ...options(), resume: true })).output).toEqual([
+    expect((await runs.run(definition, { ...options(stateDir), resume: true })).output).toEqual([
       { ok: true, value: [0] },
       { ok: true, value: [1] },
     ]);
@@ -902,7 +955,10 @@ it.each([
   },
 );
 
-it("replays the cancelled outcome that an older build saved for a callback's own AbortError", async () => {
+it("replays the cancelled outcome that an older build saved for a callback's own AbortError", async ({
+  stateDir,
+  runs,
+}) => {
   let broken = true;
   const mapper = vi.fn();
   const definition = workflow(async (ctx) => {
@@ -921,28 +977,36 @@ it("replays the cancelled outcome that an older build saved for a callback's own
     if (broken) throw new Error('tail');
     return settled;
   });
-  await expect(runWorkflow(definition, options())).rejects.toThrow('tail');
+  await expect(runs.run(definition, options(stateDir))).rejects.toThrow('tail');
   const outcome = {
     ok: false,
     error: { message: 'stopped', kind: 'cancelled', attempts: 1, stepId: 'outer/0/inner/0/run' },
   };
-  const saved = await readRun(options());
+  const saved = await readRun(options(stateDir));
   Object.assign(saved.maps?.['outer']?.items[0] ?? {}, { outcome });
   await writeFile(join(stateDir, 'fanout', 'run.json'), JSON.stringify(saved));
   broken = false;
-  expect((await runWorkflow(definition, { ...options(), resume: true })).output).toEqual([outcome]);
+  expect((await runs.run(definition, { ...options(stateDir), resume: true })).output).toEqual([
+    outcome,
+  ]);
   expect(mapper).toHaveBeenCalledTimes(1);
 });
 
-it('rejects non-JSON mapper outputs instead of committing a fallback', async () => {
+it('rejects non-JSON mapper outputs instead of committing a fallback', async ({
+  stateDir,
+  runs,
+}) => {
   const definition = workflow((ctx) =>
     ctx.map('items', [0], { concurrency: 1, onError: 'return' }, () => Promise.resolve(undefined)),
   );
-  await expect(runWorkflow(definition, options())).rejects.toThrow('JSON');
-  expect((await readRun(options())).maps?.['items']?.items[0]?.status).toBe('running');
+  await expect(runs.run(definition, options(stateDir))).rejects.toThrow('JSON');
+  expect((await readRun(options(stateDir))).maps?.['items']?.items[0]?.status).toBe('running');
 });
 
-it('forks into fresh map outcomes while reusing eligible source leaves', async () => {
+it('forks into fresh map outcomes while reusing eligible source leaves', async ({
+  stateDir,
+  runs,
+}) => {
   let broken = true;
   const body = vi.fn(() => {
     if (broken) throw new Error('body failed');
@@ -954,10 +1018,10 @@ it('forks into fresh map outcomes while reusing eligible source leaves', async (
       index === 0 ? body() : ctx.step('leaf', { input: null, schema: z.string(), run: leaf }),
     ),
   );
-  const original = await runWorkflow(definition, options());
+  const original = await runs.run(definition, options(stateDir));
   broken = false;
-  const result = await runWorkflow(definition, {
-    ...options(),
+  const result = await runs.run(definition, {
+    ...options(stateDir),
     runId: 'fork',
     forkFrom: { runId: 'fanout' },
   });
@@ -968,10 +1032,13 @@ it('forks into fresh map outcomes while reusing eligible source leaves', async (
   expect(body).toHaveBeenCalledTimes(2);
   expect(leaf).toHaveBeenCalledTimes(1);
   expect(result.steps['items/1/leaf']?.reusedFrom?.runId).toBe('fanout');
-  expect(await readRun(options())).toEqual(original);
+  expect(await readRun(options(stateDir))).toEqual(original);
 });
 
-it('records cancellation during retry backoff without overwriting the failed attempt', async () => {
+it('records cancellation during retry backoff without overwriting the failed attempt', async ({
+  stateDir,
+  runs,
+}) => {
   const failed = deferred();
   const retried = vi.fn(() => {
     throw new Error('transient failure');
@@ -997,15 +1064,15 @@ it('records cancellation during retry backoff without overwriting the failed att
     ),
   );
   await expect(
-    runWorkflow(definition, {
-      ...options(),
+    runs.run(definition, {
+      ...options(stateDir),
       onEvent(event) {
         events.push(`${event.type}:${event.stepId ?? ''}`);
         if (event.type === 'step.failed' && event.stepId === 'items/1/backoff') failed.resolve();
       },
     }),
   ).rejects.toThrow('primary cause');
-  const record = await readRun(options());
+  const record = await readRun(options(stateDir));
   expect(record.rootCause).toEqual({
     stepId: 'items/0/primary',
     error: 'primary cause',
@@ -1023,7 +1090,10 @@ it('records cancellation during retry backoff without overwriting the failed att
   expect(retried).toHaveBeenCalledTimes(1);
 });
 
-it("records the root step's classified kind when a map failure surfaces through FanOutError", async () => {
+it("records the root step's classified kind when a map failure surfaces through FanOutError", async ({
+  stateDir,
+  runs,
+}) => {
   const slow = Object.assign(new Error('slow'), { code: 'ETIMEDOUT' });
   const definition = workflow((ctx) =>
     ctx.map('item', [0, 1], { concurrency: 2 }, (index) =>
@@ -1038,11 +1108,13 @@ it("records the root step's classified kind when a map failure surfaces through 
       }),
     ),
   );
-  const error: unknown = await runWorkflow(definition, options()).catch((cause: unknown) => cause);
+  const error: unknown = await runs
+    .run(definition, options(stateDir))
+    .catch((cause: unknown) => cause);
   expect(error).toBeInstanceOf(WorkflowRunError);
   if (!(error instanceof WorkflowRunError)) throw error;
   expect(error.cause).toBeInstanceOf(FanOutError);
-  const saved = await readRun(options());
+  const saved = await readRun(options(stateDir));
   // The effect label survives the FanOutError wrapper.
   expect(saved.rootCause).toEqual({
     stepId: 'item/0/run',
@@ -1053,7 +1125,10 @@ it("records the root step's classified kind when a map failure surfaces through 
   expect(saved.steps['item/0/run']?.attemptHistory?.at(-1)?.errorKind).toBe('timeout');
 });
 
-it("records the leaf's classified kind when a nested map failure surfaces through FanOutError", async () => {
+it("records the leaf's classified kind when a nested map failure surfaces through FanOutError", async ({
+  stateDir,
+  runs,
+}) => {
   const events: WorkflowEvent[] = [];
   const definition = workflow((ctx) =>
     ctx.map('outer', [0], { concurrency: 1 }, () =>
@@ -1070,16 +1145,18 @@ it("records the leaf's classified kind when a nested map failure surfaces throug
       ),
     ),
   );
-  const error: unknown = await runWorkflow(definition, {
-    ...options(),
-    onEvent: (event) => {
-      events.push(event);
-    },
-  }).catch((cause: unknown) => cause);
+  const error: unknown = await runs
+    .run(definition, {
+      ...options(stateDir),
+      onEvent: (event) => {
+        events.push(event);
+      },
+    })
+    .catch((cause: unknown) => cause);
   expect(error).toBeInstanceOf(WorkflowRunError);
   if (!(error instanceof WorkflowRunError)) throw error;
   expect(error.cause).toBeInstanceOf(FanOutError);
-  const saved = await readRun(options());
+  const saved = await readRun(options(stateDir));
   // The kind is the leaf's, not the inner map's FanOutError (#476).
   expect(saved.rootCause).toEqual({
     stepId: 'outer/0/inner/0/run',
@@ -1100,7 +1177,10 @@ it("records the leaf's classified kind when a nested map failure surfaces throug
   ]);
 });
 
-it('saves a run interrupted inside a nested map as cancelled, as it does for a single map', async () => {
+it('saves a run interrupted inside a nested map as cancelled, as it does for a single map', async ({
+  stateDir,
+  runs,
+}) => {
   const controller = new AbortController();
   let started = 0;
   const definition = workflow((ctx) =>
@@ -1120,19 +1200,24 @@ it('saves a run interrupted inside a nested map as cancelled, as it does for a s
       ),
     ),
   );
-  const error: unknown = await runWorkflow(definition, {
-    ...options(),
-    signal: controller.signal,
-  }).catch((cause: unknown) => cause);
+  const error: unknown = await runs
+    .run(definition, {
+      ...options(stateDir),
+      signal: controller.signal,
+    })
+    .catch((cause: unknown) => cause);
   expect(error).toBeInstanceOf(WorkflowRunError);
-  const saved = await readRun(options());
+  const saved = await readRun(options(stateDir));
   // The interruption check now sees the leaf's cancellation through the inner FanOutError (#476);
   // before, the run was saved as failed with "Workflow cancelled." as its root cause.
   expect(saved.status).toBe('cancelled');
   expect(saved.rootCause).toEqual({ stepId: null, error: 'stop', errorKind: null, effect: null });
 });
 
-it("fails, not suspends, a run whose sibling nested map only saw the interruption of another's real failure", async () => {
+it("fails, not suspends, a run whose sibling nested map only saw the interruption of another's real failure", async ({
+  stateDir,
+  runs,
+}) => {
   const controller = new AbortController();
   const definition = workflow((ctx) =>
     ctx.map('outer', [0, 1], { concurrency: 2 }, (outer) =>
@@ -1165,16 +1250,18 @@ it("fails, not suspends, a run whose sibling nested map only saw the interruptio
       ),
     ),
   );
-  const error: unknown = await runWorkflow(definition, {
-    ...options(),
-    signal: controller.signal,
-  }).catch((cause: unknown) => cause);
+  const error: unknown = await runs
+    .run(definition, {
+      ...options(stateDir),
+      signal: controller.signal,
+    })
+    .catch((cause: unknown) => cause);
   expect(error).toBeInstanceOf(WorkflowRunError);
   if (!(error instanceof WorkflowRunError)) throw error;
   expect(error.cause).toBeInstanceOf(FanOutError);
   if (!(error.cause instanceof FanOutError)) throw error.cause;
   expect(error.cause.failures.map((failure) => failure.index)).toEqual([0, 1]);
-  const saved = await readRun(options());
+  const saved = await readRun(options(stateDir));
   expect(saved.status).toBe('failed');
   expect(saved.rootCause).toEqual({
     stepId: 'outer/1/inner/0/run',
@@ -1190,9 +1277,9 @@ const abortErrors: [string, () => Error][] = [
   ['coded ABORT_ERR', () => Object.assign(new Error('aborted'), { code: 'ABORT_ERR' })],
 ];
 
-it.each(abortErrors)(
+it.for(abortErrors)(
   "fails, not suspends, an interrupted run whose first nested leaf threw a %s before another's real failure",
-  async (_, abortError) => {
+  async ([, abortError], { stateDir, runs }) => {
     const controller = new AbortController();
     const definition = workflow((ctx) =>
       ctx.map('outer', [0], { concurrency: 1 }, () =>
@@ -1220,12 +1307,14 @@ it.each(abortErrors)(
         ),
       ),
     );
-    const error: unknown = await runWorkflow(definition, {
-      ...options(),
-      signal: controller.signal,
-    }).catch((cause: unknown) => cause);
+    const error: unknown = await runs
+      .run(definition, {
+        ...options(stateDir),
+        signal: controller.signal,
+      })
+      .catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(WorkflowRunError);
-    const saved = await readRun(options());
+    const saved = await readRun(options(stateDir));
     // The root-cause search passes over the leaf the runner classifies as cancelled, so the
     // interruption check sees the real failure and does not leave a failed run resumable.
     expect(saved.status).toBe('failed');
@@ -1238,7 +1327,10 @@ it.each(abortErrors)(
   },
 );
 
-it("settles a return-mode item whose body threw a nested map's failure with the leaf's kind", async () => {
+it("settles a return-mode item whose body threw a nested map's failure with the leaf's kind", async ({
+  stateDir,
+  runs,
+}) => {
   const definition = workflow((ctx) =>
     ctx.map('outer', [0], { concurrency: 1, onError: 'return' }, () =>
       ctx.map('inner', [0], { concurrency: 1 }, () =>
@@ -1253,24 +1345,26 @@ it("settles a return-mode item whose body threw a nested map's failure with the 
       ),
     ),
   );
-  const result = await runWorkflow(definition, options());
+  const result = await runs.run(definition, options(stateDir));
   // The item settles with the leaf's kind, not the inner map's FanOutError's unknown (#476).
   const settled = {
     ok: false,
     error: { message: 'slow', kind: 'timeout', attempts: 1, stepId: 'outer/0/inner/0/run' },
   };
   expect(result.output).toEqual([settled]);
-  const saved = await readRun(options());
+  const saved = await readRun(options(stateDir));
   expect(saved.maps?.['outer']?.items[0]?.outcome).toEqual(settled);
 });
 
-it('records a null kind for a failure of the workflow body itself', async () => {
-  const error: unknown = await runWorkflow(
-    workflow(() => Promise.reject(new Error('body bug'))),
-    options(),
-  ).catch((cause: unknown) => cause);
+it('records a null kind for a failure of the workflow body itself', async ({ stateDir, runs }) => {
+  const error: unknown = await runs
+    .run(
+      workflow(() => Promise.reject(new Error('body bug'))),
+      options(stateDir),
+    )
+    .catch((cause: unknown) => cause);
   expect(error).toBeInstanceOf(WorkflowRunError);
-  const saved = await readRun(options());
+  const saved = await readRun(options(stateDir));
   expect(saved.rootCause).toEqual({
     stepId: null,
     error: 'body bug',
@@ -1289,7 +1383,10 @@ const cancelledBy = (stepId: string | null, attempts: number, by: string | null)
   },
 });
 
-it('returns cancelled entries for return + cancelSiblings while work outside the map completes', async () => {
+it('returns cancelled entries for return + cancelSiblings while work outside the map completes', async ({
+  stateDir,
+  runs,
+}) => {
   const started = deferred();
   const cancelled = deferred();
   const calls: number[] = [];
@@ -1361,8 +1458,8 @@ it('returns cancelled entries for return + cancelSiblings while work outside the
     cancelledBy(null, 0, 'x/0/fail'),
     cancelledBy(null, 0, 'x/0/fail'),
   ];
-  const first = await runWorkflow(definition, {
-    ...options(),
+  const first = await runs.run(definition, {
+    ...options(stateDir),
     onEvent(event) {
       if (event.type === 'step.cancelled' && event.stepId === 'x/1/slow') cancelled.resolve();
     },
@@ -1381,7 +1478,7 @@ it('returns cancelled entries for return + cancelSiblings while work outside the
   expect(journal?.items.map((item) => item.outcome)).toEqual(expected);
   expect(journal?.items.map((item) => item.steps)).toEqual([['x/0/fail'], ['x/1/slow'], [], []]);
   // The journal holds cancellation only as this map's own unstarted or cancelled-leaf outcome.
-  const saved = await readRun(options());
+  const saved = await readRun(options(stateDir));
   expect(() => {
     validateRunRecord(saved);
   }).not.toThrow();
@@ -1392,15 +1489,18 @@ it('returns cancelled entries for return + cancelSiblings while work outside the
   expect(() => {
     validateRunRecord(forged);
   }).toThrow('Invalid settled map journal');
-  await writeAnswer({ ...options(), stepId: 'gate', value: true });
-  const resumed = await runWorkflow(definition, { ...options(), resume: true });
+  await writeAnswer({ ...options(stateDir), stepId: 'gate', value: true });
+  const resumed = await runs.run(definition, { ...options(stateDir), resume: true });
   expect(resumed.status).toBe('completed');
   expect(resumed.rootCause).toBeNull();
   expect(resumed.output).toEqual(expected);
   expect(calls).toEqual([0, 1]);
 });
 
-it('commits a sibling that resolves after its own map cancelled it and never blames the initiator', async () => {
+it('commits a sibling that resolves after its own map cancelled it and never blames the initiator', async ({
+  stateDir,
+  runs,
+}) => {
   const late = deferred();
   const waiting = deferred();
   const definition = workflow((ctx) =>
@@ -1455,7 +1555,7 @@ it('commits a sibling that resolves after its own map cancelled it and never bla
       },
     ),
   );
-  const result = await runWorkflow(definition, options());
+  const result = await runs.run(definition, options(stateDir));
   expect(result.status).toBe('completed');
   expect(result.output).toEqual([
     {
@@ -1469,7 +1569,10 @@ it('commits a sibling that resolves after its own map cancelled it and never bla
   expect(result.steps['x/1/late']).toMatchObject({ status: 'completed', output: 'kept' });
 });
 
-it('cancels siblings in throw mode with policy abort and reports unscheduled indexes', async () => {
+it('cancels siblings in throw mode with policy abort and reports unscheduled indexes', async ({
+  stateDir,
+  runs,
+}) => {
   const started = deferred();
   const later = vi.fn(() => Promise.resolve('never'));
   const definition = workflow((ctx) =>
@@ -1490,7 +1593,9 @@ it('cancels siblings in throw mode with policy abort and reports unscheduled ind
       });
     }),
   );
-  const error: unknown = await runWorkflow(definition, options()).catch((cause: unknown) => cause);
+  const error: unknown = await runs
+    .run(definition, options(stateDir))
+    .catch((cause: unknown) => cause);
   expect(error).toBeInstanceOf(WorkflowRunError);
   if (!(error instanceof WorkflowRunError)) throw error;
   expect(error.cause).toBeInstanceOf(FanOutError);
@@ -1500,17 +1605,19 @@ it('cancels siblings in throw mode with policy abort and reports unscheduled ind
   expect(error.cause.failures[1]?.error).toBeInstanceOf(CancelledError);
   expect(error.cause.unscheduled).toEqual([2, 3]);
   expect(later).not.toHaveBeenCalled();
-  expect((await readRun(options())).steps['x/1/slow']?.status).toBe('cancelled');
+  expect((await readRun(options(stateDir))).steps['x/1/slow']?.status).toBe('cancelled');
 });
 
-it.each(['drain', 'abort'])(
+it.for(['drain', 'abort'])(
   "rejects onError '%s' at runtime, naming 'throw', 'return' and cancelSiblings",
-  async (onError) => {
+  async (onError, { stateDir, runs }) => {
     const mapper = vi.fn(() => Promise.resolve(null));
-    const error: unknown = await runWorkflow(
-      workflow((ctx) => ctx.map('items', [0], { concurrency: 1, onError } as never, mapper)),
-      options(),
-    ).catch((cause: unknown) => cause);
+    const error: unknown = await runs
+      .run(
+        workflow((ctx) => ctx.map('items', [0], { concurrency: 1, onError } as never, mapper)),
+        options(stateDir),
+      )
+      .catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(Error);
     const message = error instanceof Error ? error.message : '';
     expect(message).toMatch(/'throw'/);
@@ -1520,18 +1627,24 @@ it.each(['drain', 'abort'])(
   },
 );
 
-it('rejects a positional call made at runtime with the removal message', async () => {
+it('rejects a positional call made at runtime with the removal message', async ({
+  stateDir,
+  runs,
+}) => {
   const mapper = vi.fn(() => Promise.resolve(null));
   await expect(
-    runWorkflow(
+    runs.run(
       workflow((ctx) => ctx.map([0] as never, 1 as never, mapper as never, undefined as never)),
-      options(),
+      options(stateDir),
     ),
   ).rejects.toThrow('ctx.map(id, items, { concurrency }, mapper)');
   expect(mapper).not.toHaveBeenCalled();
 });
 
-it("journals 'settle' and 'return' identically, so a 'settle' journal replays after the edit", async () => {
+it("journals 'settle' and 'return' identically, so a 'settle' journal replays after the edit", async ({
+  stateDir,
+  runs,
+}) => {
   const called = vi.fn();
   const definition = (onError: 'return') =>
     workflow(async (ctx) => {
@@ -1551,7 +1664,7 @@ it("journals 'settle' and 'return' identically, so a 'settle' journal replays af
     });
   const settle = definition('settle' as never);
   const run = (runId: string, workflowDefinition = settle, extra = {}) =>
-    runWorkflow(workflowDefinition, { ...options(), runId, fingerprint: 'settle', ...extra });
+    runs.run(workflowDefinition, { ...options(stateDir), runId, fingerprint: 'settle', ...extra });
   const settled = await run('settle');
   const returned = await run('return', definition('return'));
   expect(settled.status).toBe('suspended');
@@ -1574,7 +1687,7 @@ it("journals 'settle' and 'return' identically, so a 'settle' journal replays af
   called.mockClear();
   // Unchanged source: the 'settle' journal replays and the run parks on its question again.
   expect((await run('settle', settle, { resume: true })).status).toBe('suspended');
-  await writeAnswer({ ...options(), runId: 'settle', stepId: 'gate', value: true });
+  await writeAnswer({ ...options(stateDir), runId: 'settle', stepId: 'gate', value: true });
   // Edited source: 'return' with a new source fingerprint still reuses the committed items.
   const edited = await run('settle', definition('return'), {
     resume: true,
@@ -1586,13 +1699,13 @@ it("journals 'settle' and 'return' identically, so a 'settle' journal replays af
   expect(called).not.toHaveBeenCalled();
 });
 
-it.each([
+it.for([
   ['the mapper body', null],
   // Saved as `cancelled`, this failure would not be seen as the one that cancelled the rest (#878).
   ["a mapper that wrapped a step's own AbortError", 'x/0/stop'],
 ] as const)(
   'aborts a resumed return + cancelSiblings map before scheduling after a committed failure of %s',
-  async (_name, stepId) => {
+  async ([, stepId], { stateDir, runs }) => {
     const interrupt = new AbortController();
     let first = true;
     const calls: number[] = [];
@@ -1634,9 +1747,9 @@ it.each([
       ),
     );
     await expect(
-      runWorkflow(definition, { ...options(), signal: interrupt.signal }),
+      runs.run(definition, { ...options(stateDir), signal: interrupt.signal }),
     ).rejects.toThrow('Workflow interrupted.');
-    const interrupted = await readRun(options());
+    const interrupted = await readRun(options(stateDir));
     expect(interrupted.status).toBe('cancelled');
     expect(interrupted.maps?.['x']?.items.map((item) => item.status)).toEqual([
       'completed',
@@ -1644,7 +1757,7 @@ it.each([
     ]);
     expect(calls).toEqual([0, 1]);
     first = false;
-    const resumed = await runWorkflow(definition, { ...options(), resume: true });
+    const resumed = await runs.run(definition, { ...options(stateDir), resume: true });
     expect(resumed.status).toBe('completed');
     expect(resumed.output).toEqual([
       { ok: false, error: { message: 'item 0 failed', kind: 'unknown', attempts: 1, stepId } },

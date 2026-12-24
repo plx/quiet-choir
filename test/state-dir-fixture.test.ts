@@ -176,6 +176,64 @@ it('killed that child and waited for its exit before removing its directory', ()
   expect(existsSync(childTimeout.directory)).toBe(false);
 });
 
+const lateRun: { errors: string[]; directory: string; error?: unknown } = {
+  errors: [],
+  directory: '',
+};
+it.fails(
+  'times out in a body that starts another run after its first one is cancelled',
+  async ({ stateDir, runs, onTestFailed }) => {
+    lateRun.directory = stateDir;
+    captureErrors(onTestFailed, lateRun.errors);
+    const start = (runId: string) =>
+      runs.run(writer(), { stateDir, runId, input: join(stateDir, 'out.txt') });
+    await start('first').catch(() => undefined);
+    const second = start('second');
+    // Awaited late on purpose: an unhandled refusal would fail the whole Vitest run by now.
+    await runs.track(delay(20));
+    lateRun.error = await second.catch((error: unknown) => error);
+  },
+  500,
+);
+
+it('refused that second run, so its directory was removed without a teardown error', () => {
+  expect(lateRun.errors).toHaveLength(1);
+  expect(lateRun.errors[0]).toMatch(/^Test timed out in 500ms/u);
+  expect(lateRun.error).toMatchObject({
+    message: expect.stringMatching(/^runs\.run called after its test ended/u) as unknown,
+  });
+  expect(existsSync(lateRun.directory)).toBe(false);
+});
+
+const lateWork: { errors: string[]; directory: string; directoryExisted?: boolean } = {
+  errors: [],
+  directory: '',
+};
+it.fails(
+  'times out in a body that tracks more work after its run is cancelled',
+  async ({ stateDir, runs, onTestFailed }) => {
+    lateWork.directory = stateDir;
+    captureErrors(onTestFailed, lateWork.errors);
+    await runs
+      .run(writer(), { stateDir, runId: 'first', input: join(stateDir, 'out.txt') })
+      .catch(() => undefined);
+    // Long enough that a teardown which waits only for the work it first saw has finished.
+    await runs.track(
+      delay(100).then(() => {
+        lateWork.directoryExisted = existsSync(stateDir);
+      }),
+    );
+  },
+  500,
+);
+
+it('waited for that work too before removing its directory', () => {
+  expect(lateWork.errors).toHaveLength(1);
+  expect(lateWork.errors[0]).toMatch(/^Test timed out in 500ms/u);
+  expect(lateWork.directoryExisted).toBe(true);
+  expect(existsSync(lateWork.directory)).toBe(false);
+});
+
 const unawaited: { directory: string; settled?: Settled } = { directory: '' };
 it('returns while a run it did not await is still writing', async ({ stateDir, runs }) => {
   unawaited.directory = stateDir;

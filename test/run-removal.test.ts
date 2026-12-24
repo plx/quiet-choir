@@ -7,7 +7,6 @@ import {
   cp,
   lstat,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   realpath,
@@ -17,10 +16,10 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { hostname, tmpdir } from 'node:os';
+import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 import { z } from 'zod';
 
 import { ThresholdLogger } from '../src/application/execution.js';
@@ -54,6 +53,7 @@ import { runBytes } from '../src/workflow/runtime/run-size.js';
 import { cleanupAdminWait } from '../src/workflow/runtime/worktrees.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
 import { testInvocation } from './harness-invocation.js';
+import { it } from './setup/state-dir.js';
 import { holdAdminLock } from './worktree-admin-holder.js';
 import { cappedHang } from './setup/hang.js';
 
@@ -64,8 +64,8 @@ let root: string;
 let stateDir: string;
 const children: ChildProcess[] = [];
 
-beforeEach(async () => {
-  root = await realpath(await mkdtemp(join(tmpdir(), 'quiet-choir-rm-')));
+it.beforeEach(({ cwd }) => {
+  root = cwd;
   stateDir = join(root, 'runs');
   vi.stubEnv('XDG_STATE_HOME', join(root, 'xdg'));
 });
@@ -82,7 +82,6 @@ afterEach(async () => {
       }
       await exited;
     }
-  await rm(root, { recursive: true, force: true });
 });
 
 interface RmFlags {
@@ -1687,9 +1686,11 @@ describe('workflow rm worktree caches', { timeout: 10_000 }, () => {
     await onlyIgnoreFileLeft();
   });
 
-  it('stops before deleting the run when Git cannot remove a cache, naming it', async () => {
+  it('stops before deleting the run when Git cannot remove a cache, naming it', async ({
+    runs,
+  }) => {
     const blocked = await runWithCache('blocked');
-    const holder = holdAdminLock(await realpath(join(repo, '.git')), 'forever');
+    const holder = holdAdminLock(runs, await realpath(join(repo, '.git')), 'forever');
     await holder.held;
     const original = cleanupAdminWait.ms;
     cleanupAdminWait.ms = 200;

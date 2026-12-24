@@ -53,20 +53,16 @@ and `--concurrency N` after `--` to iterate on a subset (`npm run test:cli -- wo
 exact name, such as `cli-smoke`, selects only that smoke); a failing smoke prints the tail of its
 output and keeps its state directory. The Vitest suite has a similar guard
 (`test/setup/state-guard.ts`). CI runs the suite once, on Node 26 with V8 coverage, in three shard
-jobs (`vitest --shard`, files assigned by path hash), each saving a Vitest blob report with its own
-thresholds turned off; the coverage-gate job merges the blobs (`vitest --merge-reports --coverage`)
-and is the only CI step that enforces the `vitest.config.ts` thresholds (locally,
-`npm run test:coverage` and `npm run check` still enforce them). Coverage slows the in-process
-TypeScript compiles of the tick, loader, launch-policy and lint suites about 2.5x, not subprocesses:
-coverage-v8 collects precise coverage through the inspector in the Vitest workers and never
-instruments spawned children (it sets no `NODE_V8_COVERAGE`). On `74bf584` the unsharded Node 24 job
-took 13m57s (Vitest 819 s, `test/tick.test.ts` alone 527 s) against 5m48s without coverage on
-Node 26. A shared program cache in every compile-heavy suite (see below) cut the local Node 24
-coverage run from 268 s to 134 s and `test/tick.test.ts` from 226 s to 98 s. On that change's CI run
-the three shard jobs took 2m17s to 4m22s, and they have a 15-minute limit; the first shard start to
-the end of coverage-gate (about 20 s, limit 10) took 4m43s. `test/tick.test.ts` is the slowest file
-and bounds its shard, so keep new compile-heavy tests on the suite's cache rather than adding
-shards.
+jobs ([Coverage shards](#coverage-shards)), each saving a Vitest blob report with its own thresholds
+turned off; the coverage-gate job merges the blobs (`vitest --merge-reports --coverage`) and is the
+only CI step that enforces the `vitest.config.ts` thresholds (locally, `npm run test:coverage` and
+`npm run check` still enforce them). Coverage slows the in-process TypeScript compiles of the tick,
+loader, launch-policy and lint suites about 2.5x, not subprocesses: coverage-v8 collects precise
+coverage through the inspector in the Vitest workers and never instruments spawned children (it sets
+no `NODE_V8_COVERAGE`). On `74bf584` the unsharded Node 24 job took 13m57s (Vitest 819 s,
+`test/tick.test.ts` alone 527 s) against 5m48s without coverage on Node 26. A shared program cache
+in every compile-heavy suite (see below) cut the local Node 24 coverage run from 268 s to 134 s and
+`test/tick.test.ts` from 226 s to 98 s, so keep new compile-heavy tests on the suite's cache.
 
 Cookbook changes must update `examples/patterns/` and the corresponding named fences in both
 physical skill copies. `skills:check` enforces source equality and the 30-line workflow limit;
@@ -327,6 +323,36 @@ runners of `workflow start` in process groups of their own, so they survive a te
 smoke that is killed before its cleanup runs (#692). Code that waits inside a Vitest worker needs no
 cap: when the main Vitest process dies, Vitest 5's watchdog kills the workers.
 
+## Coverage shards
+
+`vitest --shard=i/n` splits the test files by recorded duration, not by Vitest's hash of the path
+(#483). `test/setup/duration-sequencer.ts`, set in `vitest.config.ts`, schedules the files, longest
+first, over the workers of all shards, using the milliseconds in `test/setup/test-durations.json`.
+The split depends only on the test files, their recorded durations and the shard count, so every
+shard job computes the same one and each test file runs in exactly one shard. A file without a
+recorded duration, such as a new one, counts as the median.
+
+One file runs on one worker, so no shard ends before its slowest file. In December 2026 the nine
+workers of three shards each had about 240 s of tests, and the slowest file took 237 s.
+`test/duration-sequencer.test.ts` fails when the recorded durations put the slowest shard 15% above
+the mean. If one file is the cause, split it, as `test/workflow-package-commands.test.ts` was split
+from `test/workflow-package-cli.test.ts`.
+
+Refresh the durations when the shard jobs drift apart, or after adding a slow file:
+
+```sh
+npm run test:durations                 # medians of the last five green runs on main
+npm run test:durations -- 51477528213  # of these CI runs instead
+```
+
+The command needs an authenticated `gh`. It reads the per-file times that the shard jobs print, and
+fails if a log lists fewer files than its own summary counts. It replaces every entry, and leaves
+out a file that none of the runs has.
+
+When you rename or split a slow file, edit its entries by hand. After a split, the median of five
+runs still gives the original file its old time until three of them ran the split. Until then,
+refresh only from CI runs made after the split, by passing their ids.
+
 ## Per-test state directories
 
 A test that starts a run or forks a process that writes into a state directory should take its
@@ -337,14 +363,19 @@ parsing that destructuring, so `(context) => …` gets none. Parameterised cases
 `it.for(cases)(name, async (value, { stateDir, runs }) => …)`, because `it.each` passes no fixtures;
 `it.for` takes a raised timeout as `{ timeout }` before the handler.
 
-- `stateDir` is a fresh `mkdtemp` directory per test, named after the test file.
+- `stateDir` is a fresh `mkdtemp` directory per test, named after the test file. `cwd` is its
+  canonical path, for a test that also needs a working directory; keep the runs in a subdirectory of
+  it, such as `join(cwd, 'state')`.
 - `runs.run` is `runWorkflow` with `runs.signal` combined into `options.signal`. That signal aborts
   when the test times out or is cancelled (`TestContext.signal`) and when teardown starts. Every
   `runWorkflow` call that writes into the directory goes through it, including runs the test does
-  not await.
+  not await. It refuses a call made after that signal aborts, because the body of a timed-out test
+  keeps running and would start another run in a directory that is being removed.
 - `runs.child(child)` records a child process; create it with
-  `{ signal: runs.signal, killSignal: 'SIGKILL' }` so a timeout kills it. `runs.track(promise)`
-  records any other work.
+  `{ signal: runs.signal, killSignal: 'SIGKILL' }` so a timeout kills it. A killed child also emits
+  an `AbortError`, so give a promise that rejects on it a handler before the test awaits something
+  else. `runs.track(promise)` records any other work, such as an executor's `execute(plan)`; pass
+  `runs.signal` to that work too.
 
 At teardown, `runs` aborts its signal, then waits for every tracked run and child to settle, and
 only then is `stateDir` removed, without retries. Before the fixture, a timed-out run kept writing
@@ -355,9 +386,22 @@ the directory in place rather than removing it under a live writer. `test/state-
 forces timeouts with an in-process run and with a child process, and checks that only the timeout is
 reported and that the directory is removed after the writer settles.
 
-The journal suite uses the fixture. The other suites still keep a module-level directory and move to
-the fixture incrementally; any suite that forks writers or can leave a run unawaited is a good next
-candidate.
+A new suite that starts runs or forks processes uses the fixture. A suite can also build its own
+fixtures on it: `codex-home` and `worktree-admin-lock` extend `it` with the paths they need. In a
+suite whose helpers read module-level variables, `it.beforeEach(({ cwd }) => { root = cwd; })` at
+least keeps the directory until the test's tracked children have exited, as `worktrees` and
+`run-removal` do for `holdAdminLock`.
+
+Many older suites, those two included, still share module-level variables between their tests. A
+test that times out there can leave work running in a directory that is being removed, or write into
+the next test's directory. The suites that start processes or run real commands are the most
+exposed, such as `start`, `std-exec`, `std-exec-git`, `process-lifecycle`, `process-stream` and
+`harness`. Move a suite when you next rework it.
+
+To check a suite, run it with a timeout that most of its tests miss:
+`npx vitest run test/<suite>.test.ts --testTimeout=40`. Every failed test should report its own
+timeout, and no other test should fail. A timed-out test can still add an ENOTEMPTY of its own when
+its body was writing without a run, for example through `lockRun`.
 
 ## CLI command capture
 
@@ -375,11 +419,16 @@ CLI adapter tests take their capture from the `cli` fixture in `test/setup/cli-c
 `it` from that module (it extends the state-directory `it`, so `stateDir` and `runs` remain
 available) and destructure it: `async ({ cli }) => …`, or `async (value, { cli }) => …` with
 `it.for`. `cli.run(Command, argv)` runs one command class from the project root and returns its
-`error`, `stdout`, `stderr` and `exitCode`.
+`error`, `stdout`, `stderr` and `exitCode`. No test file sets its own console spies to capture a
+command.
 
 - Each call installs and restores its own console spies, and resets `process.exitCode` before the
   command runs and again after reading it. Assert on the result's `exitCode`; never read or assign
   `process.exitCode` in these tests.
+- `stdout` and `stderr` hold what the command passed to the console. For a command that writes raw
+  lines, such as `workflow events`, pass `{ streams: true }` as the third argument: that call also
+  captures `process.stdout.write` and `process.stderr.write`, and `stdoutWrites` and `stderrWrites`
+  keep raw writes and console lines in the order they were made.
 - A second `cli.run` while one is in flight from the same test is refused.
 - At teardown the handle is closed, so a timed-out body's later `cli.run` is refused, and the call
   in flight is awaited, while that test's mocks are still installed, before the next test starts.
@@ -389,9 +438,7 @@ available) and destructure it: `async ({ cli }) => …`, or `async (value, { cli
 A stale body can still run code between its awaits that does not go through `cli.run`, such as a
 `vi.spyOn` on an executor prototype after an `await` on `mkdtemp`, so keep the slow work in a test
 inside `cli.run` and keep timeouts measured. `test/cli-capture-fixture.test.ts` forces a timeout
-with a fake command and checks the drain, the refusal and the next test's clean state. Other suites
-with a local console-spy capture helper (`run-result-cli`, `pending-cli`, `run-prune`,
-`events-follow`, `doctor`) can move to the fixture incrementally.
+with a fake command and checks the drain, the refusal and the next test's clean state.
 
 ## Harness protocol captures
 

@@ -1,6 +1,8 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import type { RunScope } from './setup/state-dir.js';
+
 /** A separate process holding a repository's worktree administration lock. */
 export interface AdminLockHolder {
   readonly child: ChildProcess;
@@ -11,12 +13,26 @@ export interface AdminLockHolder {
   readonly exited: Promise<{ code: number | null; signal: string | null; stderr: string }>;
 }
 
-/** Fork test/worktree-admin-holder-child.mjs; `hold` is milliseconds or `forever` (until killed). */
-export function holdAdminLock(commonGitDir: string, hold: number | 'forever'): AdminLockHolder {
-  const child = fork(
-    fileURLToPath(new URL('./worktree-admin-holder-child.mjs', import.meta.url)),
-    [commonGitDir, String(hold)],
-    { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'ignore', 'pipe', 'ipc'] },
+/**
+ * Fork test/worktree-admin-holder-child.mjs; `hold` is milliseconds or `forever` (until killed).
+ * `runs` kills it when the test times out or ends, and waits for its exit.
+ */
+export function holdAdminLock(
+  runs: RunScope,
+  commonGitDir: string,
+  hold: number | 'forever',
+): AdminLockHolder {
+  const child = runs.child(
+    fork(
+      fileURLToPath(new URL('./worktree-admin-holder-child.mjs', import.meta.url)),
+      [commonGitDir, String(hold)],
+      {
+        execArgv: ['--import', 'tsx'],
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+        signal: runs.signal,
+        killSignal: 'SIGKILL',
+      },
+    ),
   );
   let stderr = '';
   child.stderr?.on('data', (chunk) => {
@@ -24,7 +40,10 @@ export function holdAdminLock(commonGitDir: string, hold: number | 'forever'): A
   });
   const exited = new Promise<{ code: number | null; signal: string | null; stderr: string }>(
     (resolve, reject) => {
-      child.once('error', reject);
+      // A child that `runs` killed emits an error too, and then exits.
+      child.once('error', (error) => {
+        if (child.pid === undefined) reject(error);
+      });
       child.once('exit', (code, signal) => {
         resolve({ code, signal, stderr });
       });
@@ -42,7 +61,7 @@ export function holdAdminLock(commonGitDir: string, hold: number | 'forever'): A
             `Lock holder exited (${String(code ?? signal)}) before reporting ${key}: ${output}`,
           ),
         );
-      });
+      }, reject);
     });
   const held = report('held'),
     released = report('released');

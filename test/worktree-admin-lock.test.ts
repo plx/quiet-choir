@@ -1,20 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  realpath,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import type * as fs from 'node:fs/promises';
-import { hostname, tmpdir } from 'node:os';
+import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
 import { ProcessSupervisor } from '../src/processes/supervisor.js';
 import type { ProcessRunner } from '../src/workflow/runtime/exec-model.js';
 import type { HarnessProcess } from '../src/workflow/runtime/model.js';
@@ -27,6 +17,7 @@ import {
   unlockWorktreeAdminLock,
   worktreeAdminLockPath,
 } from '../src/workflow/runtime/worktree-admin-lock.js';
+import { it as stateDirIt, type RunScope } from './setup/state-dir.js';
 import { holdAdminLock } from './worktree-admin-holder.js';
 
 /** A one-shot hook run just before a matching rename, which then proceeds for real. */
@@ -71,18 +62,27 @@ function beforeRename(from: string, suffix: string, before: () => unknown): void
   };
 }
 
-let common: string, lockPath: string;
-beforeEach(async () => {
-  common = await realpath(await mkdtemp(join(tmpdir(), 'choir-admin-lock-')));
-  lockPath = worktreeAdminLockPath(common);
+const it = stateDirIt.extend<{
+  /** The common Git directory of a repository; only its path matters here. */
+  common: string;
+  /** Where the administration lock of `common` lives. */
+  lockPath: string;
+}>({
+  common: async ({ cwd }, use) => {
+    await use(cwd);
+  },
+  lockPath: async ({ common }, use) => {
+    const path = worktreeAdminLockPath(common);
+    await use(path);
+    // Some tests take these permissions away, and then the directory could not be removed.
+    await chmod(dirname(path), 0o700).catch(() => undefined);
+    await chmod(path, 0o700).catch(() => undefined);
+  },
 });
-afterEach(async () => {
+afterEach(() => {
   renameHook.current = undefined;
   openHook.current = undefined;
   vi.restoreAllMocks();
-  await chmod(dirname(lockPath), 0o700).catch(() => undefined);
-  await chmod(lockPath, 0o700).catch(() => undefined);
-  await rm(common, { recursive: true, force: true });
 });
 
 const signal = new AbortController().signal;
@@ -94,6 +94,7 @@ function deadPid(): number {
 
 /** Write a lock directory as another owner left it, without publishing through the lock module. */
 async function plant(
+  lockPath: string,
   owner: { pid: number; host?: string; token?: string; released?: boolean } | string,
   recovery?: { pid: number; host?: string; token?: string },
 ): Promise<void> {
@@ -112,7 +113,7 @@ async function plant(
 }
 
 /** The lock's current `owner.json`, parsed. */
-async function ownerJson(): Promise<Record<string, unknown>> {
+async function ownerJson(lockPath: string): Promise<Record<string, unknown>> {
   return JSON.parse(await readFile(join(lockPath, 'owner.json'), 'utf8')) as Record<
     string,
     unknown
@@ -120,29 +121,35 @@ async function ownerJson(): Promise<Record<string, unknown>> {
 }
 
 /** Fail the next retire of the lock (its rename to a tombstone) with an errno-coded EIO. */
-function failNextRetire(): void {
+function failNextRetire(lockPath: string): void {
   beforeRename(lockPath, '.gone', () => {
     throw Object.assign(new Error('EIO: injected i/o error, rename'), { code: 'EIO' });
   });
 }
 
 /** Another process acquires and releases the lock, without this one acquiring it again. */
-async function anotherProcessAcquires(): Promise<void> {
-  const holder = holdAdminLock(common, 0);
+async function anotherProcessAcquires(common: string, runs: RunScope): Promise<void> {
+  const holder = holdAdminLock(runs, common, 0);
   await holder.held;
   expect(await holder.exited).toMatchObject({ code: 0 });
 }
 
 /** The lock's directory holds nothing: no lock, no publish directory, no tombstone. */
-async function expectNoResidue(): Promise<void> {
+async function expectNoResidue(lockPath: string): Promise<void> {
   expect(await readdir(dirname(lockPath))).toEqual([]);
 }
 
-it('places the lock in a private quiet-choir directory of the common Git dir', () => {
+it('places the lock in a private quiet-choir directory of the common Git dir', ({
+  common,
+  lockPath,
+}) => {
   expect(lockPath).toBe(join(common, 'quiet-choir', 'worktree-admin.lock'));
 });
 
-it('acquires and releases without leaving a lock or strays, and tolerates a repeated release', async () => {
+it('acquires and releases without leaving a lock or strays, and tolerates a repeated release', async ({
+  common,
+  lockPath,
+}) => {
   const release = await acquireWorktreeAdminLock(common, { signal });
   const owner = JSON.parse(await readFile(join(lockPath, 'owner.json'), 'utf8')) as {
     pid: number;
@@ -151,45 +158,52 @@ it('acquires and releases without leaving a lock or strays, and tolerates a repe
   expect(owner).toMatchObject({ pid: process.pid, host: hostname() });
   await release();
   await release();
-  await expectNoResidue();
+  await expectNoResidue(lockPath);
 });
 
-it('recovers a dead owner automatically', async () => {
-  await plant({ pid: deadPid() });
+it('recovers a dead owner automatically', async ({ common, lockPath }) => {
+  await plant(lockPath, { pid: deadPid() });
   const release = await acquireWorktreeAdminLock(common, { signal });
   await release();
-  await expectNoResidue();
+  await expectNoResidue(lockPath);
 });
 
-it('reclaims the recovery marker of a dead recoverer', async () => {
-  await plant({ pid: deadPid() }, { pid: deadPid() });
+it('reclaims the recovery marker of a dead recoverer', async ({ common, lockPath }) => {
+  await plant(lockPath, { pid: deadPid() }, { pid: deadPid() });
   const release = await acquireWorktreeAdminLock(common, { signal });
   await release();
-  await expectNoResidue();
+  await expectNoResidue(lockPath);
 });
 
-it('takes over an empty lock directory left by an older build', async () => {
+it('takes over an empty lock directory left by an older build', async ({ common, lockPath }) => {
   await mkdir(lockPath, { recursive: true });
   const release = await acquireWorktreeAdminLock(common, { signal });
   await release();
-  await expectNoResidue();
+  await expectNoResidue(lockPath);
 });
 
-it('reclaims a lock this process leaked instead of waiting for itself', async () => {
+it('reclaims a lock this process leaked instead of waiting for itself', async ({
+  common,
+  lockPath,
+}) => {
   // Owned by this live PID under a token no acquire in this process holds.
-  await plant({ pid: process.pid });
+  await plant(lockPath, { pid: process.pid });
   const release = await acquireWorktreeAdminLock(common, { signal, stuckAfterMs: 0 });
   await release();
-  await expectNoResidue();
+  await expectNoResidue(lockPath);
 });
 
-it('hands a lock whose release fails to recovery so another process acquires it', async () => {
+it('hands a lock whose release fails to recovery so another process acquires it', async ({
+  common,
+  lockPath,
+  runs,
+}) => {
   const release = await acquireWorktreeAdminLock(common, { signal });
-  const { token } = await ownerJson();
-  failNextRetire();
+  const { token } = await ownerJson(lockPath);
+  failNextRetire(lockPath);
   await expect(release()).rejects.toMatchObject({ code: 'EIO' });
   // The verified lock now names this live process as released, with no temporary file left.
-  expect(await ownerJson()).toMatchObject({
+  expect(await ownerJson(lockPath)).toMatchObject({
     pid: process.pid,
     host: hostname(),
     token,
@@ -199,11 +213,14 @@ it('hands a lock whose release fails to recovery so another process acquires it'
   expect(await inspectWorktreeAdminLock(common)).toMatchObject({
     owner: { pid: process.pid, token, state: 'released' },
   });
-  await anotherProcessAcquires();
-  await expectNoResidue();
+  await anotherProcessAcquires(common, runs);
+  await expectNoResidue(lockPath);
 });
 
-it('never hands off a lock that a failed retire left to another owner', async () => {
+it('never hands off a lock that a failed retire left to another owner', async ({
+  common,
+  lockPath,
+}) => {
   const release = await acquireWorktreeAdminLock(common, { signal });
   const replacement = JSON.stringify({
     pid: process.ppid,
@@ -228,9 +245,9 @@ const handOffTemporary = /^owner\.[0-9a-f-]{36}\.tmp$/u;
 
 it.for(['the temporary file', 'the rename'] as const)(
   'never marks released a lock that replaced this one just before the hand-off creates %s',
-  async (point) => {
+  async (point, { common, lockPath }) => {
     const release = await acquireWorktreeAdminLock(common, { signal });
-    const mine = await ownerJson();
+    const mine = await ownerJson(lockPath);
     const third = { pid: process.ppid, host: hostname(), token: randomUUID(), osStartTime: null };
     const failure = Object.assign(new Error('EIO: injected i/o error, rename'), { code: 'EIO' });
     const tombstone = `${lockPath}.gone`;
@@ -268,24 +285,24 @@ const modesUnenforced = process.platform === 'win32' || process.getuid?.() === 0
 
 it.skipIf(modesUnenforced)(
   'never hangs a later acquire in another process after a release fails',
-  async () => {
+  async ({ common, lockPath, runs }) => {
     const release = await acquireWorktreeAdminLock(common, { signal });
-    const { token } = await ownerJson();
+    const { token } = await ownerJson(lockPath);
     // The retire rename needs a writable parent; without it the lock stays behind.
     await chmod(dirname(lockPath), 0o500);
     await expect(release()).rejects.toMatchObject({ code: 'EACCES' });
     // The hand-off renames only inside the lock directory, whose mode is its own.
-    expect(await ownerJson()).toMatchObject({ pid: process.pid, token, released: true });
+    expect(await ownerJson(lockPath)).toMatchObject({ pid: process.pid, token, released: true });
     await chmod(dirname(lockPath), 0o700);
     expect(await readdir(dirname(lockPath))).toEqual(['worktree-admin.lock']);
-    await anotherProcessAcquires();
-    await expectNoResidue();
+    await anotherProcessAcquires(common, runs);
+    await expectNoResidue(lockPath);
   },
 );
 
 it.skipIf(modesUnenforced)(
   'falls back to recovering its own leaked lock when the hand-off also fails',
-  async () => {
+  async ({ common, lockPath }) => {
     const release = await acquireWorktreeAdminLock(common, { signal });
     const before = await readFile(join(lockPath, 'owner.json'), 'utf8');
     // Neither the retire nor the hand-off's temporary file can be written.
@@ -309,22 +326,29 @@ it.skipIf(modesUnenforced)(
     // Only this process knows the token is no longer held, so its own next acquire recovers it.
     const again = await acquireWorktreeAdminLock(common, { signal, stuckAfterMs: 0 });
     await again();
-    await expectNoResidue();
+    await expectNoResidue(lockPath);
   },
 );
 
-it('waits for a live holder in another process, then acquires', async () => {
-  const holder = holdAdminLock(common, 300);
+it('waits for a live holder in another process, then acquires', async ({
+  common,
+  lockPath,
+  runs,
+}) => {
+  const holder = holdAdminLock(runs, common, 300);
   await holder.held;
   const release = await acquireWorktreeAdminLock(common, { signal });
   const acquired = Date.now();
   expect(acquired).toBeGreaterThanOrEqual(await holder.released);
   await release();
   expect((await holder.exited).code).toBe(0);
-  await expectNoResidue();
+  await expectNoResidue(lockPath);
 });
 
-it('rejects with the abort reason while waiting and leaves the holder untouched', async () => {
+it('rejects with the abort reason while waiting and leaves the holder untouched', async ({
+  common,
+  lockPath,
+}) => {
   // The parent of this test process is alive for the whole test.
   const owner = JSON.stringify({
     pid: process.ppid,
@@ -332,7 +356,7 @@ it('rejects with the abort reason while waiting and leaves the holder untouched'
     token: randomUUID(),
     osStartTime: null,
   });
-  await plant(owner);
+  await plant(lockPath, owner);
   const controller = new AbortController();
   const reason = new Error('stop waiting');
   setTimeout(() => {
@@ -347,7 +371,11 @@ it('rejects with the abort reason while waiting and leaves the holder untouched'
 });
 
 /** The stuck refusal's message: it names the unlock command and never a manual removal. */
-async function stuckMessage(stuckAfterMs: number): Promise<string> {
+async function stuckMessage(
+  common: string,
+  lockPath: string,
+  stuckAfterMs: number,
+): Promise<string> {
   const error = await acquireWorktreeAdminLock(common, { signal, stuckAfterMs }).then(
     () => undefined,
     (cause: unknown) => cause,
@@ -358,10 +386,13 @@ async function stuckMessage(stuckAfterMs: number): Promise<string> {
   return text;
 }
 
-it('refuses a remote owner after the stuck deadline, naming the lock, host and unlock command', async () => {
-  await plant({ pid: 4242, host: 'elsewhere.invalid' });
+it('refuses a remote owner after the stuck deadline, naming the lock, host and unlock command', async ({
+  common,
+  lockPath,
+}) => {
+  await plant(lockPath, { pid: 4242, host: 'elsewhere.invalid' });
   const started = Date.now();
-  const text = await stuckMessage(100);
+  const text = await stuckMessage(common, lockPath, 100);
   expect(text).toContain(lockPath);
   expect(text).toContain('PID 4242 on elsewhere.invalid, another host');
   expect(text).toContain(
@@ -371,24 +402,33 @@ it('refuses a remote owner after the stuck deadline, naming the lock, host and u
   expect(await readdir(dirname(lockPath))).toEqual(['worktree-admin.lock']);
 });
 
-it('refuses unreadable ownership metadata after the stuck deadline, naming the unlock command', async () => {
-  await plant('{ torn');
-  const text = await stuckMessage(50);
+it('refuses unreadable ownership metadata after the stuck deadline, naming the unlock command', async ({
+  common,
+  lockPath,
+}) => {
+  await plant(lockPath, '{ torn');
+  const text = await stuckMessage(common, lockPath, 50);
   expect(text).toContain(
     `${lockPath} is held by an owner whose metadata is incomplete or unreadable`,
   );
   expect(text).toContain(`clear it with quiet-choir workflow unlock --worktree-admin ${common}.`);
 });
 
-it('refuses a dead owner whose recoverer is on another host after the stuck deadline', async () => {
-  await plant({ pid: deadPid() }, { pid: 4343, host: 'elsewhere.invalid' });
-  const text = await stuckMessage(50);
+it('refuses a dead owner whose recoverer is on another host after the stuck deadline', async ({
+  common,
+  lockPath,
+}) => {
+  await plant(lockPath, { pid: deadPid() }, { pid: 4343, host: 'elsewhere.invalid' });
+  const text = await stuckMessage(common, lockPath, 50);
   expect(text).toContain('recoverer PID 4343 on elsewhere.invalid, another host');
   expect(text).toContain(`workflow unlock --worktree-admin ${common} --force-remote.`);
   expect(await readdir(lockPath)).toEqual(['owner.json', 'recovery.json']);
 });
 
-it('tells the operator to wait for or stop a local holder of unknown liveness before unlocking', async () => {
+it('tells the operator to wait for or stop a local holder of unknown liveness before unlocking', async ({
+  common,
+  lockPath,
+}) => {
   const pid = deadPid();
   // kill(pid, 0) fails with EPERM: some process exists under that PID.
   const kill = process.kill.bind(process);
@@ -396,8 +436,8 @@ it('tells the operator to wait for or stop a local holder of unknown liveness be
     if (target === pid) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
     return kill(target, sig);
   });
-  await plant({ pid });
-  const text = await stuckMessage(50);
+  await plant(lockPath, { pid });
+  const text = await stuckMessage(common, lockPath, 50);
   expect(text).toContain(
     `PID ${String(pid)} on ${hostname()}, whose liveness cannot be determined`,
   );
@@ -407,7 +447,10 @@ it('tells the operator to wait for or stop a local holder of unknown liveness be
   expect(text).not.toContain('--force-remote');
 });
 
-it('refuses to release a lock whose owner changed, and a later acquire still never hangs', async () => {
+it('refuses to release a lock whose owner changed, and a later acquire still never hangs', async ({
+  common,
+  lockPath,
+}) => {
   const release = await acquireWorktreeAdminLock(common, { signal });
   const replaced = { pid: process.pid, host: hostname(), token: randomUUID(), osStartTime: null };
   await writeFile(join(lockPath, 'owner.json'), JSON.stringify(replaced));
@@ -416,12 +459,12 @@ it('refuses to release a lock whose owner changed, and a later acquire still nev
   // The replacement names this process under a token it does not hold, so it is reclaimed.
   const again = await acquireWorktreeAdminLock(common, { signal, stuckAfterMs: 0 });
   await again();
-  await expectNoResidue();
+  await expectNoResidue(lockPath);
 });
 
-it('waits for a live recoverer without a stuck deadline', async () => {
+it('waits for a live recoverer without a stuck deadline', async ({ common, lockPath }) => {
   // A dead owner whose lock the (live) parent of this test process is recovering.
-  await plant({ pid: deadPid() }, { pid: process.ppid });
+  await plant(lockPath, { pid: deadPid() }, { pid: process.ppid });
   const controller = new AbortController();
   const reason = new Error('stop waiting');
   setTimeout(() => {
@@ -434,7 +477,10 @@ it('waits for a live recoverer without a stuck deadline', async () => {
 });
 
 /** An unlock refusal's error, asserting it is a worktree.locked refusal that names the command. */
-async function refusal(forceRemote = false): Promise<WorktreeAdminLockRefusedError> {
+async function refusal(
+  common: string,
+  forceRemote = false,
+): Promise<WorktreeAdminLockRefusedError> {
   const error = await unlockWorktreeAdminLock({ commonGitDir: common, forceRemote }).then(
     () => undefined,
     (cause: unknown) => cause,
@@ -446,12 +492,16 @@ async function refusal(forceRemote = false): Promise<WorktreeAdminLockRefusedErr
 }
 
 describe('inspectWorktreeAdminLock', () => {
-  it('reports nothing when the lock is not held', async () => {
+  it('reports nothing when the lock is not held', async ({ common }) => {
     expect(await inspectWorktreeAdminLock(common)).toBeUndefined();
   });
 
-  it('reports a live holder in another process with its token and acquisition time', async () => {
-    const holder = holdAdminLock(common, 'forever');
+  it('reports a live holder in another process with its token and acquisition time', async ({
+    common,
+    lockPath,
+    runs,
+  }) => {
+    const holder = holdAdminLock(runs, common, 'forever');
     try {
       await holder.held;
       const view = await inspectWorktreeAdminLock(common);
@@ -473,7 +523,7 @@ describe('inspectWorktreeAdminLock', () => {
       });
       expect(new Date(view?.owner?.acquiredAt ?? '').toISOString()).toBe(view?.owner?.acquiredAt);
       // Unlock refuses the live holder and leaves the lock in place.
-      const refused = await refusal(true);
+      const refused = await refusal(common, true);
       expect(refused.details).toMatchObject({
         lockPath,
         commonGitDir: common,
@@ -492,23 +542,26 @@ describe('inspectWorktreeAdminLock', () => {
     ['dead', () => ({ pid: deadPid() })],
     ['released', () => ({ pid: process.pid, released: true })],
     ['remote', () => ({ pid: 4242, host: 'elsewhere.invalid' })],
-  ] as const)('reports a %s owner', async ([state, owner]) => {
-    await plant(owner());
+  ] as const)('reports a %s owner', async ([state, owner], { common, lockPath }) => {
+    await plant(lockPath, owner());
     expect(await inspectWorktreeAdminLock(common)).toMatchObject({
       owner: { state },
       recovery: null,
     });
   });
 
-  it('reports unreadable ownership metadata as a warning with no owner', async () => {
-    await plant('{ torn');
+  it('reports unreadable ownership metadata as a warning with no owner', async ({
+    common,
+    lockPath,
+  }) => {
+    await plant(lockPath, '{ torn');
     const view = await inspectWorktreeAdminLock(common);
     expect(view).toMatchObject({ owner: null, recovery: null });
     expect(view?.warning).toMatch(/^owner\.json: /u);
   });
 
-  it('reports a dead owner with a remote recoverer', async () => {
-    await plant({ pid: deadPid() }, { pid: 4343, host: 'elsewhere.invalid' });
+  it('reports a dead owner with a remote recoverer', async ({ common, lockPath }) => {
+    await plant(lockPath, { pid: deadPid() }, { pid: 4343, host: 'elsewhere.invalid' });
     expect(await inspectWorktreeAdminLock(common)).toMatchObject({
       owner: { state: 'dead' },
       recovery: { pid: 4343, host: 'elsewhere.invalid', state: 'remote' },
@@ -517,7 +570,7 @@ describe('inspectWorktreeAdminLock', () => {
 });
 
 describe('unlockWorktreeAdminLock', () => {
-  it('returns no lock when none is held', async () => {
+  it('returns no lock when none is held', async ({ common, lockPath }) => {
     expect(await unlockWorktreeAdminLock({ commonGitDir: common })).toEqual({
       commonGitDir: common,
       lockPath,
@@ -525,9 +578,12 @@ describe('unlockWorktreeAdminLock', () => {
     });
   });
 
-  it('removes a dead owner and its dead recoverer without residue', async () => {
+  it('removes a dead owner and its dead recoverer without residue', async ({
+    common,
+    lockPath,
+  }) => {
     const pid = deadPid();
-    await plant({ pid }, { pid });
+    await plant(lockPath, { pid }, { pid });
     expect(await unlockWorktreeAdminLock({ commonGitDir: common })).toEqual({
       commonGitDir: common,
       lockPath,
@@ -538,54 +594,60 @@ describe('unlockWorktreeAdminLock', () => {
         action: 'removed',
       },
     });
-    await expectNoResidue();
+    await expectNoResidue(lockPath);
   });
 
-  it('removes a released owner', async () => {
-    await plant({ pid: process.pid, released: true });
+  it('removes a released owner', async ({ common, lockPath }) => {
+    await plant(lockPath, { pid: process.pid, released: true });
     expect((await unlockWorktreeAdminLock({ commonGitDir: common })).lock).toMatchObject({
       owner: { pid: process.pid, state: 'released' },
       action: 'removed',
     });
-    await expectNoResidue();
+    await expectNoResidue(lockPath);
   });
 
-  it('clears a lock handed to recovery by a failed release', async () => {
+  it('clears a lock handed to recovery by a failed release', async ({ common, lockPath }) => {
     const release = await acquireWorktreeAdminLock(common, { signal });
-    failNextRetire();
+    failNextRetire(lockPath);
     await expect(release()).rejects.toMatchObject({ code: 'EIO' });
     expect((await unlockWorktreeAdminLock({ commonGitDir: common })).lock).toMatchObject({
       owner: { pid: process.pid, host: hostname(), state: 'released' },
       action: 'removed',
     });
-    await expectNoResidue();
+    await expectNoResidue(lockPath);
   });
 
-  it('removes unreadable ownership metadata with a warning', async () => {
-    await plant('{ torn');
+  it('removes unreadable ownership metadata with a warning', async ({ common, lockPath }) => {
+    await plant(lockPath, '{ torn');
     const { lock } = await unlockWorktreeAdminLock({ commonGitDir: common });
     expect(lock).toMatchObject({ owner: null, recovery: null, action: 'removed' });
     expect(lock?.warning).toMatch(/^owner\.json: /u);
-    await expectNoResidue();
+    await expectNoResidue(lockPath);
   });
 
-  it('refuses a local owner of unknown liveness even with forceRemote', async () => {
+  it('refuses a local owner of unknown liveness even with forceRemote', async ({
+    common,
+    lockPath,
+  }) => {
     const pid = deadPid();
     const kill = process.kill.bind(process);
     vi.spyOn(process, 'kill').mockImplementation((target, sig) => {
       if (target === pid) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
       return kill(target, sig);
     });
-    await plant({ pid });
-    const refused = await refusal(true);
+    await plant(lockPath, { pid });
+    const refused = await refusal(common, true);
     expect(refused.message).toContain('is unverifiable; unlock never stops a process');
     expect(refused.details).toMatchObject({ role: 'owner', pid, state: 'unknown' });
     expect(await readdir(lockPath)).toEqual(['owner.json']);
   });
 
-  it('refuses a remote owner without forceRemote, naming --force-remote, and removes it with it', async () => {
-    await plant({ pid: deadPid(), host: 'elsewhere.invalid' });
-    const refused = await refusal();
+  it('refuses a remote owner without forceRemote, naming --force-remote, and removes it with it', async ({
+    common,
+    lockPath,
+  }) => {
+    await plant(lockPath, { pid: deadPid(), host: 'elsewhere.invalid' });
+    const refused = await refusal(common);
     expect(refused.message).toContain(
       `rerun with quiet-choir workflow unlock --worktree-admin ${common} --force-remote.`,
     );
@@ -606,18 +668,24 @@ describe('unlockWorktreeAdminLock', () => {
     expect(
       (await unlockWorktreeAdminLock({ commonGitDir: common, forceRemote: true })).lock,
     ).toMatchObject({ owner: { host: 'elsewhere.invalid', state: 'dead' }, action: 'removed' });
-    await expectNoResidue();
+    await expectNoResidue(lockPath);
   });
 
-  it('refuses a remote recoverer over a dead owner without forceRemote', async () => {
-    await plant({ pid: deadPid() }, { pid: deadPid(), host: 'elsewhere.invalid' });
-    const refused = await refusal();
+  it('refuses a remote recoverer over a dead owner without forceRemote', async ({
+    common,
+    lockPath,
+  }) => {
+    await plant(lockPath, { pid: deadPid() }, { pid: deadPid(), host: 'elsewhere.invalid' });
+    const refused = await refusal(common);
     expect(refused.details).toMatchObject({ role: 'recovery', state: 'remote' });
     expect(await readdir(lockPath)).toEqual(['owner.json', 'recovery.json']);
   });
 
-  it('names the plain command, behind the given launcher, for a live local holder', async () => {
-    await plant({ pid: process.ppid });
+  it('names the plain command, behind the given launcher, for a live local holder', async ({
+    common,
+    lockPath,
+  }) => {
+    await plant(lockPath, { pid: process.ppid });
     const error = await unlockWorktreeAdminLock({
       commonGitDir: common,
       commandLauncher: ['node', '/abs/bin/run.js'],
@@ -633,8 +701,10 @@ describe('unlockWorktreeAdminLock', () => {
     });
   });
 
-  it('refuses with changed and keeps the new lock when the owner changes before removal', async () => {
-    await plant({ pid: deadPid() });
+  it('refuses with changed and keeps the new lock when the owner changes before removal', async ({
+    lockPath,
+  }) => {
+    await plant(lockPath, { pid: deadPid() });
     const observed = await observeUnlock('worktree-admin', lockPath, null);
     const replacement = JSON.stringify({
       pid: process.pid,
@@ -650,17 +720,20 @@ describe('unlockWorktreeAdminLock', () => {
     expect(await readFile(join(lockPath, 'owner.json'), 'utf8')).toBe(replacement);
   });
 
-  it('removes a dead owner whose recovery marker is unreadable, with a warning', async () => {
-    await plant({ pid: deadPid() });
+  it('removes a dead owner whose recovery marker is unreadable, with a warning', async ({
+    common,
+    lockPath,
+  }) => {
+    await plant(lockPath, { pid: deadPid() });
     await writeFile(join(lockPath, 'recovery.json'), '{ torn');
     const { lock } = await unlockWorktreeAdminLock({ commonGitDir: common });
     expect(lock).toMatchObject({ owner: { state: 'dead' }, recovery: null, action: 'removed' });
     expect(lock?.warning).toMatch(/^recovery\.json: /u);
-    await expectNoResidue();
+    await expectNoResidue(lockPath);
   });
 
-  it('defers to a live recoverer that claimed the lock after observation', async () => {
-    await plant({ pid: deadPid() });
+  it('defers to a live recoverer that claimed the lock after observation', async ({ lockPath }) => {
+    await plant(lockPath, { pid: deadPid() });
     const observed = await observeUnlock('worktree-admin', lockPath, null);
     if (observed === undefined) throw new Error('The planted lock was not observed.');
     // The (live) parent of this test process claims recovery before unlock does.
@@ -677,9 +750,12 @@ describe('unlockWorktreeAdminLock', () => {
     expect(await readFile(join(lockPath, 'recovery.json'), 'utf8')).toBe(claim);
   });
 
-  it('holds the recovery claim while it retires, so a concurrent recoverer cannot take the lock', async () => {
+  it('holds the recovery claim while it retires, so a concurrent recoverer cannot take the lock', async ({
+    common,
+    lockPath,
+  }) => {
     const pid = deadPid();
-    await plant({ pid });
+    await plant(lockPath, { pid });
     const controller = new AbortController();
     const reason = new Error('stop waiting');
     let contender: Promise<unknown> | undefined;
@@ -710,12 +786,15 @@ describe('unlockWorktreeAdminLock', () => {
       action: 'removed',
     });
     expect(await contender).toBe(reason);
-    await expectNoResidue();
+    await expectNoResidue(lockPath);
   });
 
-  it('refuses with worktree.locked, never removed, when the lock is replaced before its claim', async () => {
+  it('refuses with worktree.locked, never removed, when the lock is replaced before its claim', async ({
+    common,
+    lockPath,
+  }) => {
     const pid = deadPid();
-    await plant({ pid }, { pid });
+    await plant(lockPath, { pid }, { pid });
     const replacement = JSON.stringify({
       pid: process.ppid,
       host: hostname(),
@@ -756,7 +835,7 @@ describe('resolveCommonGitDir', () => {
   };
 
   /** A runner that spawns a fake child, which `during` observes while it runs. */
-  function runnerWith(during: () => void): ProcessRunner {
+  function runnerWith(common: string, during: () => void): ProcessRunner {
     return {
       run: async (_request, invocation) => {
         const registration = await invocation.trackProcess(child);
@@ -774,7 +853,7 @@ describe('resolveCommonGitDir', () => {
     };
   }
 
-  it('registers the rev-parse child with a supervisor until it is reaped', async () => {
+  it('registers the rev-parse child with a supervisor until it is reaped', async ({ common }) => {
     const supervisor = new ProcessSupervisor();
     const track = vi.spyOn(supervisor, 'track');
     const forget = vi.fn();
@@ -784,7 +863,7 @@ describe('resolveCommonGitDir', () => {
     });
     const resolved = await resolveCommonGitDir(
       common,
-      runnerWith(() => {
+      runnerWith(common, () => {
         expect(track).toHaveBeenCalledOnce();
         expect(forget).not.toHaveBeenCalled();
       }),
@@ -795,21 +874,24 @@ describe('resolveCommonGitDir', () => {
     expect(forget).toHaveBeenCalledOnce();
   });
 
-  it('runs without a supervisor', async () => {
+  it('runs without a supervisor', async ({ common }) => {
     expect(
       await resolveCommonGitDir(
         common,
-        runnerWith(() => undefined),
+        runnerWith(common, () => undefined),
         new AbortController().signal,
       ),
     ).toBe(common);
   });
 });
 
-it('reports a displaced live lock that could not be put back, and keeps it from the sweep', async () => {
+it('reports a displaced live lock that could not be put back, and keeps it from the sweep', async ({
+  common,
+  lockPath,
+}) => {
   const live = { pid: process.pid, host: hostname(), token: randomUUID(), osStartTime: null };
   const third = { ...live, token: randomUUID() };
-  await plant({ pid: deadPid() });
+  await plant(lockPath, { pid: deadPid() });
   // Another recoverer replaces the dead owner's lock with a live one just before this retire, and a
   // third owner publishes before the rename back.
   beforeRename(lockPath, '.gone', async () => {
