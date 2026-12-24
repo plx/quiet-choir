@@ -53,20 +53,16 @@ and `--concurrency N` after `--` to iterate on a subset (`npm run test:cli -- wo
 exact name, such as `cli-smoke`, selects only that smoke); a failing smoke prints the tail of its
 output and keeps its state directory. The Vitest suite has a similar guard
 (`test/setup/state-guard.ts`). CI runs the suite once, on Node 26 with V8 coverage, in three shard
-jobs (`vitest --shard`, files assigned by path hash), each saving a Vitest blob report with its own
-thresholds turned off; the coverage-gate job merges the blobs (`vitest --merge-reports --coverage`)
-and is the only CI step that enforces the `vitest.config.ts` thresholds (locally,
-`npm run test:coverage` and `npm run check` still enforce them). Coverage slows the in-process
-TypeScript compiles of the tick, loader, launch-policy and lint suites about 2.5x, not subprocesses:
-coverage-v8 collects precise coverage through the inspector in the Vitest workers and never
-instruments spawned children (it sets no `NODE_V8_COVERAGE`). On `74bf584` the unsharded Node 24 job
-took 13m57s (Vitest 819 s, `test/tick.test.ts` alone 527 s) against 5m48s without coverage on
-Node 26. A shared program cache in every compile-heavy suite (see below) cut the local Node 24
-coverage run from 268 s to 134 s and `test/tick.test.ts` from 226 s to 98 s. On that change's CI run
-the three shard jobs took 2m17s to 4m22s, and they have a 15-minute limit; the first shard start to
-the end of coverage-gate (about 20 s, limit 10) took 4m43s. `test/tick.test.ts` is the slowest file
-and bounds its shard, so keep new compile-heavy tests on the suite's cache rather than adding
-shards.
+jobs ([Coverage shards](#coverage-shards)), each saving a Vitest blob report with its own thresholds
+turned off; the coverage-gate job merges the blobs (`vitest --merge-reports --coverage`) and is the
+only CI step that enforces the `vitest.config.ts` thresholds (locally, `npm run test:coverage` and
+`npm run check` still enforce them). Coverage slows the in-process TypeScript compiles of the tick,
+loader, launch-policy and lint suites about 2.5x, not subprocesses: coverage-v8 collects precise
+coverage through the inspector in the Vitest workers and never instruments spawned children (it sets
+no `NODE_V8_COVERAGE`). On `74bf584` the unsharded Node 24 job took 13m57s (Vitest 819 s,
+`test/tick.test.ts` alone 527 s) against 5m48s without coverage on Node 26. A shared program cache
+in every compile-heavy suite (see below) cut the local Node 24 coverage run from 268 s to 134 s and
+`test/tick.test.ts` from 226 s to 98 s, so keep new compile-heavy tests on the suite's cache.
 
 Cookbook changes must update `examples/patterns/` and the corresponding named fences in both
 physical skill copies. `skills:check` enforces source equality and the 30-line workflow limit;
@@ -326,6 +322,32 @@ leads a process group starts with `groupCap`. quiet-choir starts commands, harne
 runners of `workflow start` in process groups of their own, so they survive a test worker or a CLI
 smoke that is killed before its cleanup runs (#692). Code that waits inside a Vitest worker needs no
 cap: when the main Vitest process dies, Vitest 5's watchdog kills the workers.
+
+## Coverage shards
+
+`vitest --shard=i/n` splits the test files by recorded duration, not by Vitest's hash of the path
+(#483). `test/setup/duration-sequencer.ts`, set in `vitest.config.ts`, schedules the files, longest
+first, over the workers of all shards, using the milliseconds in `test/setup/test-durations.json`.
+The split depends only on the test files, their recorded durations and the shard count, so every
+shard job computes the same one and each test file runs in exactly one shard. A file without a
+recorded duration, such as a new one, counts as the median.
+
+One file runs on one worker, so no shard ends before its slowest file. The nine workers of three
+shards each had about 220 s of tests in December 2026. Split a file that takes longer than that, as
+`test/workflow-package-commands.test.ts` was split from `test/workflow-package-cli.test.ts`.
+`test/duration-sequencer.test.ts` fails when the recorded durations put the slowest shard 15% above
+the mean.
+
+Refresh the durations when the shard jobs drift apart, or after adding a slow file:
+
+```sh
+npm run test:durations                 # medians of the last five green runs on main
+npm run test:durations -- 51477528213  # of these CI runs instead
+```
+
+The command needs an authenticated `gh`. It reads the per-file times that the shard jobs print, and
+fails if a log lists fewer files than its own summary counts. A file that no run has yet stays out,
+so when you rename or split a slow file, edit its entry by hand until main has run it.
 
 ## Per-test state directories
 
