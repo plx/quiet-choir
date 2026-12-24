@@ -14,7 +14,9 @@ export default defineConfig({
     coverage: {
       exclude: ['src/**/*.d.ts'],
       include: ['src/**/*.ts'],
-      provider: 'v8',
+      // V8 coverage that converts repeated loads of a module once (CONTRIBUTING.md, "Coverage shards").
+      provider: 'custom',
+      customProviderModule: 'test/setup/coverage-provider.ts',
       reporter: ['text', 'json-summary', 'lcov'],
       reportOnFailure: true,
       thresholds: {

@@ -147,9 +147,10 @@ jobs:
   coverage:
     name: Tests / Node.js 26 coverage (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    # measured: with files assigned by path hash, the slowest shard took 465 to 622 s on the last six
-    # main runs before #483 and the fastest 243 to 330 s. The recorded durations estimate about 240 s
-    # of tests for each shard, plus about a minute of setup. Measure again before lowering this.
+    # measured: in the two CI runs before #909 the slowest shard job took 512 and 510 s. Of that, 166
+    # and 168 s was Vitest converting coverage after the last test file, which now takes seconds (a
+    # local measurement). The recorded durations estimate 274 to 310 s of tests for each shard, and
+    # setup takes about 15 s. Measure again before lowering this.
     timeout-minutes: 15
 
     strategy:
