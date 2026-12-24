@@ -239,6 +239,8 @@ export default defineWorkflow({
     });
     const SYNC = synced;
     let reviewHead = SYNC.newHead;
+    // The summary line of the PR's own diff: empty when it changes nothing.
+    let ownStat = SYNC.stat;
     record.rebase = {
       status: SYNC.status,
       forkSource: SYNC.forkSource,
@@ -347,11 +349,19 @@ export default defineWorkflow({
           `rebase kept ${String(verified.value.ownCommits)} of ${String(SYNC.originalCommits)} commits (some became empty); check the history`,
         );
       reviewHead = verified.value.head;
+      ownStat = verified.value.stat;
       Object.assign(record.rebase, {
         resolutions: resolution.value.resolutions,
         concerns: resolution.value.concerns,
       });
     }
+    // Nobody can review a change of nothing: the Codex review refuses it, and so does every resume. A
+    // dependency PR still gets its review, which can close it.
+    if (kind === 'change' && ownStat === '')
+      return blocked(
+        'rebase',
+        `the PR changes nothing against origin/${DEF}, which may have its commits already; close it, or push what is missing`,
+      );
     const rebase = {
       status: SYNC.status,
       upstreamDelta: SYNC.upstreamDelta ?? '',

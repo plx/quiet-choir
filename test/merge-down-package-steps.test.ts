@@ -25,6 +25,7 @@ import {
 } from '../src/index.js';
 import { github, type GithubClient } from '../src/integrations/github.js';
 import { shimGit } from './git-shim.js';
+import { it as scoped } from './setup/state-dir.js';
 
 // The package imports `quiet-choir`, which resolves to dist/, and npm run check typechecks and
 // tests before it builds. So the import maps to src/ here, and the modules load by a computed
@@ -365,10 +366,16 @@ describe('sync of a PR into the default branch', () => {
       stdio: 'pipe',
     }).trim();
 
-  /** Sync PR 1, whose branch `feature` is one commit behind main and has no recorded fork point. */
-  async function synced(retargeted: boolean): Promise<unknown> {
-    const origin = join(real, 'origin');
-    const main = join(real, 'main');
+  /**
+   * Sync PR 1, whose branch `feature` is one commit behind main and has no recorded fork point. With
+   * `landed`, main has the change of `feature` too.
+   */
+  async function synced(
+    retargeted: boolean,
+    { landed = false, dir = real, run: start = runWorkflow } = {},
+  ): Promise<unknown> {
+    const origin = join(dir, 'origin');
+    const main = join(dir, 'main');
     await repository(origin);
     git(origin, 'checkout', '-q', '-b', 'feature');
     await writeFile(join(origin, 'feature.txt'), 'feature\n');
@@ -378,12 +385,13 @@ describe('sync of a PR into the default branch', () => {
     await writeFile(join(origin, 'later.txt'), 'later\n');
     git(origin, 'add', '.');
     git(origin, 'commit', '-q', '-m', 'later');
-    git(real, 'clone', '-q', origin, main);
+    if (landed) git(origin, 'cherry-pick', 'feature');
+    git(dir, 'clone', '-q', origin, main);
     git(main, 'config', 'user.name', 't');
     git(main, 'config', 'user.email', 't@example.com');
-    const root = join(real, 'root');
+    const root = join(dir, 'root');
     const stateDir = join(root, 'state');
-    const run = await runWorkflow(
+    const run = await start(
       definition((ctx) =>
         sync(ctx, 'sync', {
           pr: 1,
@@ -402,7 +410,7 @@ describe('sync of a PR into the default branch', () => {
           retargeted,
         }),
       ),
-      { ...setup(), cwd: main },
+      { ...setup(), cwd: main, stateDir: join(dir, 'runs') },
     );
     return run.output;
   }
@@ -419,6 +427,16 @@ describe('sync of a PR into the default branch', () => {
       status: 'rebased',
       forkSource: 'merge-base',
       ownCommits: 1,
+    });
+  });
+
+  // The workflow blocks at `rebase` on the empty summary line (rehearsal merge-down/already-landed).
+  scoped('says when main has the change of the PR already', async ({ runs, cwd }) => {
+    expect(await synced(false, { landed: true, dir: cwd, run: runs.run })).toMatchObject({
+      status: 'rebased',
+      originalCommits: 1,
+      ownCommits: 0,
+      stat: '',
     });
   });
 

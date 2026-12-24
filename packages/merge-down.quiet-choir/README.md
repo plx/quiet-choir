@@ -175,8 +175,9 @@ It is asked once more for the numbers it left out; when some are still missing, 
 review that cannot be read, or that is not complete and lists nothing, is a failed review and never
 a clean one: `notes` says that the run went on without it, and after a failed first review the
 gate's first round reviews the head again. An incomplete review with findings gates on them, and
-`notes` says that it was not complete. A head that changes nothing against `origin/<default>` has
-nothing to review and stops the run.
+`notes` says that it was not complete. A PR that changes nothing against `origin/<default>`, for
+example because its commits are there already, has nothing to review: it is `blocked` at `rebase`
+before any review starts. A dependency PR still gets its own review, which can close it.
 
 A red CI run is judged by CI, not by the fixer. When the gate has nothing else to do, it first
 re-runs the failed jobs once. Otherwise the failure goes to the fixer with the round's threads, and
@@ -347,28 +348,33 @@ whose failed jobs were already re-run: the gate still waits, records the flake a
 `land-red-ci` (a CodeQL check that settles without alerts and green CI at the gate, but the
 land-time wait sees red: blocked at `land`, no merge), `land-required-check` (a required check that
 the gate and the land-time wait see green is missing from the land guards' rollup: blocked at
-`land`, no merge), `fork-head` (a PR whose head is in a fork: blocked at `prepare` before any git
-command or push), `land-retry` (the first merge attempt passes its guards but its PUT fails; the
-retry rereads them, finds a new unanswered thread and blocks at `land` without a second PUT),
-`multi-issue` (a PR that closes three issues of its repository and one of another: reviewed against
-its own three, of which land confirms two and leaves the one whose closing reference is gone by the
-merge), `multi-issue-keep-open` (the review finds one of them unfinished: blocked at `review` before
-any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed and whose body names an issue
-that does not exist: no CI wait or rollup read, merged without a linked issue and with the note that
-CI was not consulted), `ci-ignore-codex-limit` (the same PR with `maxCodexRounds: 1`: the fix of a
-finding from the last Codex round is noted as gated on the local check suite only), `toolchain`
-(`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer run as `Reviewer` and
-`Mechanic` and get its shell rules and guidance and no npm ones), `rate-limited-review` (the
-reviewer's usage window is used up: the run fails at `review` instead of ending `blocked`, and its
-resume ends as `stop-at-fix` does), `rate-limited-codex` (the Codex window is used up: the run fails
-at the Codex review, and its resume reviews the head and ends as `clean-land` does),
-`incomplete-codex-review` (`clean-land`, but the first Codex review is not complete and lists
-nothing: it is noted as failed, and round 1 reviews the head again), and `codex-triage-retry`
-(`clean-land` with two Codex findings, of which the first triage answers one: it is asked again for
-the other). Every agent call and command is answered by its fixtures (`"commands": "fixture"`), no
-rule may go unused, no command may fail except the simulations a case lists in `failures`, and a
-case's `order` lists steps that must start in that order (the retarget before the push). It runs in
-`npm run check` and in the Package rehearsals CI job.
+`land`, no merge), `already-landed` (the rebase drops the PR's only commit, because `main` has it:
+blocked at `rebase` before any agent call), `fork-head` (a PR whose head is in a fork: blocked at
+`prepare` before any git command or push), `land-retry` (the first merge attempt passes its guards
+but its PUT fails; the retry rereads them, finds a new unanswered thread and blocks at `land`
+without a second PUT), `multi-issue` (a PR that closes three issues of its repository and one of
+another: reviewed against its own three, of which land confirms two and leaves the one whose closing
+reference is gone by the merge), `multi-issue-keep-open` (the review finds one of them unfinished:
+blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed
+and whose body names an issue that does not exist: no CI wait or rollup read, merged without a
+linked issue and with the note that CI was not consulted), `ci-ignore-codex-limit` (the same PR with
+`maxCodexRounds: 1`: the fix of a finding from the last Codex round is noted as gated on the local
+check suite only), `toolchain` (`fix-round`'s fixtures with a `toolchain` input: the reviewer and
+the fixer run as `Reviewer` and `Mechanic` and get its shell rules and guidance and no npm ones),
+`rate-limited-review` (the reviewer's usage window is used up: the run fails at `review` instead of
+ending `blocked`, and its resume ends as `stop-at-fix` does), `rate-limited-codex` (the Codex window
+is used up: the run fails at the Codex review, and its resume reviews the head and ends as
+`clean-land` does), `incomplete-codex-review` (`clean-land`, but the first Codex review is not
+complete and lists nothing: it is noted as failed, and round 1 reviews the head again), and
+`codex-triage-retry` (`clean-land` with two Codex findings, of which the first triage answers one:
+it is asked again for the other). Every agent call and command is answered by its fixtures
+(`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case
+lists in `failures`, and a case's `order` lists steps that must start in that order (the retarget
+before the push). It runs in `npm run check` and in the Package rehearsals CI job.
+
+The script starts the runs in a throwaway repository, where the made-up heads of the fixtures are
+real commits: a dry run looks up the head of the local Codex review with Git. Start a rehearsal of
+your own from fixtures in a repository that has the head commit, or outside any repository.
 
 ## Measurements
 

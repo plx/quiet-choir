@@ -95,7 +95,8 @@ function readReview(
  * Review head `sha` against `origin/<base>`, as the step `codex/<label>/<sha>/<model>/<effort>`. A
  * failure is returned in `error`, and the gate goes on without the review, except for a used-up usage
  * window and an overloaded provider: they only say "not now", so they stop the run, and a resume
- * reviews the head again (#920). A head that changes nothing stops the run as well.
+ * reviews the head again (#920). A head that changes nothing stops the run for good, so the workflow
+ * blocks such a PR before.
  */
 export async function localCodexReview(
   ctx: WorkflowContext,
