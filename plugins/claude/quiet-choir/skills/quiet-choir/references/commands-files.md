@@ -239,7 +239,7 @@ is outside cwd. Every other path failure belongs to the effect. A parent that is
 (`ENOTDIR`), a symlink loop (`ELOOP`) and an unreadable directory (`EACCES`) have reason `io`. A
 dangling symlink, as the file or as a parent, has reason `not-regular`; it is never replaced. The
 effect never opens a path that does not resolve, because it may lead outside cwd, and each retry
-resolves it again.
+resolves it again. A retry whose link now leads to another path keeps the first failure.
 
 A step's identity holds the resolved path, or the path as written while it does not resolve. The two
 are the same without a symlink, so a saved outcome replays whether or not the path resolves today.

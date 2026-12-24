@@ -124,7 +124,8 @@ export async function fileTarget(
     attempt: async (signal, work) => {
       try {
         if (first.error !== undefined) {
-          const again = await resolveFile(cwd, path, allowOutsideCwd);
+          // No containment check: only the path in the identity is used, and it has passed one.
+          const again = await resolveFile(cwd, path, true);
           if (again.error !== undefined) throw again.error;
           if (again.path !== first.path) throw first.error;
         }

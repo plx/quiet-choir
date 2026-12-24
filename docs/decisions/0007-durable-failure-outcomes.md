@@ -412,7 +412,8 @@ cwd and a symlink target outside cwd are still refused before any step. Choices:
   resolve do not change.
 - **An unresolved path is never opened.** What is behind a broken link may be outside cwd. An
   attempt resolves the path again, so a retry can succeed, but it uses the result only when it is
-  the path in the identity.
+  the path in the identity. When the path now leads elsewhere, inside or outside cwd, the first
+  failure stays.
 - **`io` for a file parent, not `missing`.** `missing` reads as "free to create", and a path under a
   regular file is not. A dangling symlink is `not-regular`.
 - **A completed step keeps its outcome.** Behind a symlink that broke later, the lexical path does

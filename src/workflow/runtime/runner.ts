@@ -200,7 +200,7 @@ import { OperationTracker } from './tracking.js';
 import { optionData, validateAgentOptions } from './options.js';
 import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
-import { CancelledError, FailureOrigins } from './fan-out.js';
+import { CancelledError, FailureOrigins, rememberedError } from './fan-out.js';
 import { createMap, settledMapChange } from './map.js';
 import { ExecutionScopes } from './scopes.js';
 import { NameScopes } from './names.js';
@@ -4403,8 +4403,13 @@ export async function runWorkflow<
       // ADR 0006: the hint and the saved cause that selects `next` follow the typed cause, never
       // the message text. The latched budget stop counts even when a sibling failure rejected
       // first and the refusal came while draining.
+      const origin = origins.find(error);
       saveRecovery(record, {
-        cause: classifyRecoveryCause([origins.find(error).error, error, budget.error], record),
+        cause: classifyRecoveryCause(
+          [origin.error, error, budget.error],
+          record,
+          rememberedError(origin),
+        ),
         rehearsal: options.rehearsal !== undefined,
         recordedWork: hasRecordedWork(record),
         allTerminal: hasTerminalOutcomes(record),
@@ -4480,9 +4485,15 @@ export async function runWorkflow<
  * resolves), then authoring. A run-budget stop outranks the last three because a plain resume or a
  * fix to the workflow would hit the same cap again. The failure path also passes the current
  * execution's latched budget stop, so it counts even when it is not in the thrown error's chain (a
- * sibling failure rejected first and the cap refused a draining call).
+ * sibling failure rejected first and the cap refused a draining call). `rootError` is the error the
+ * root cause's effect raised: only that one says whether the root cause is a file effect's failure,
+ * because the chains also hold the failures of siblings.
  */
-function classifyRecoveryCause(errors: readonly unknown[], record: RunRecord): RecoveryCause {
+function classifyRecoveryCause(
+  errors: readonly unknown[],
+  record: RunRecord,
+  rootError?: unknown,
+): RecoveryCause {
   const seen = new Set<unknown>();
   const found: Error[] = [];
   const visit = (error: unknown): void => {
@@ -4520,8 +4531,7 @@ function classifyRecoveryCause(errors: readonly unknown[], record: RunRecord): R
   const stepId = record.rootCause?.stepId;
   if (
     stepId != null &&
-    (record.steps[stepId]?.status === 'failed' ||
-      found.some((error) => error instanceof FileEffectError))
+    (record.steps[stepId]?.status === 'failed' || rootError instanceof FileEffectError)
   )
     return { kind: 'effect' };
   return { kind: 'authoring' };

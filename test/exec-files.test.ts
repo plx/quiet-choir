@@ -1747,6 +1747,20 @@ describe('file paths that do not resolve (#756)', () => {
     }
   });
 
+  it('do not hide that a sibling in the same map needs a code change', async () => {
+    const workflow = definition((ctx) =>
+      ctx.map('items', ['../x', 'none.md'], { concurrency: 2 }, (path) =>
+        ctx.readFile('read', path),
+      ),
+    );
+    await expect(runWorkflow(workflow, setup())).rejects.toThrow('File path escapes cwd');
+    const record = await readRun(setup());
+    expect(record.steps['items/1/read']).toMatchObject({ status: 'failed' });
+    expect(record.rootCause?.stepId).toBe('items/0/read');
+    expect(record.recoveryCause).toEqual({ kind: 'authoring' });
+    expect(record.recoveryHint).toContain('--accept-code-change');
+  });
+
   it('resolve the path again on a retry, and use it only when it is the one in the identity', async () => {
     const retry = async (runId: string, path: string, repair: () => void) => {
       const run = runWorkflow(
@@ -1777,6 +1791,27 @@ describe('file paths that do not resolve (#756)', () => {
         symlinkSync('target.md', join(cwd, 'dangling'));
       }),
     ).toMatchObject({ ok: false, error: { reason: 'not-regular', attempts: 2 } });
+    // The target that appeared is outside cwd. The failure still says what kept the path from use.
+    await rm(join(cwd, 'dangling'));
+    await symlink(outside(), join(cwd, 'dangling'));
+    try {
+      expect(
+        await retry('outside', 'dangling', () => {
+          writeFileSync(outside(), 'secret');
+        }),
+      ).toEqual({
+        ok: false,
+        error: {
+          message: 'Dangling file symlinks are unsupported.',
+          kind: 'unknown',
+          attempts: 2,
+          reason: 'not-regular',
+          path: 'dangling',
+        },
+      });
+    } finally {
+      await rm(outside());
+    }
   });
 
   it('replay a completed read, or say that its path is broken, never that the step changed', async () => {
@@ -1804,6 +1839,30 @@ describe('file paths that do not resolve (#756)', () => {
     await mkdir(join(cwd, 'docs'));
     const resumed = await runWorkflow(workflow, { ...setup(), resume: true });
     expect(resumed.output).toEqual(['saved', 'saved']);
+  });
+
+  it('stay the cause when the mapper wraps the broken path of a completed read', async () => {
+    await mkdir(join(cwd, 'docs'));
+    await writeFile(join(cwd, 'docs/a.md'), 'saved');
+    await symlink('docs', join(cwd, 'link'));
+    let broken = true;
+    const workflow = definition((ctx) =>
+      ctx.map('items', ['link/a.md'], { concurrency: 1 }, async (path) => {
+        const file = await ctx.readFile('read', path).catch((cause: unknown) => {
+          throw new Error('mapper', { cause });
+        });
+        if (broken) throw new Error('tail');
+        return file.content;
+      }),
+    );
+    await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
+    broken = false;
+    await rm(join(cwd, 'docs'), { recursive: true });
+    await expect(runWorkflow(workflow, { ...setup(), resume: true })).rejects.toThrow('mapper');
+    const refused = await readRun(setup());
+    expect(refused.steps['items/0/read']?.status).toBe('completed');
+    expect(refused.rootCause).toMatchObject({ stepId: 'items/0/read', error: 'mapper' });
+    expect(refused.recoveryCause).toEqual({ kind: 'effect' });
   });
 });
 
