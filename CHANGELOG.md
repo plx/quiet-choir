@@ -208,6 +208,8 @@
   exec rules and decision entries that matched nothing, in the result's `warnings` and on stderr.
   Before, only `--dry-run` did, so a mistyped exec rule went unnoticed while the real command ran.
   After a resume, the rules for steps replayed from a checkpoint are listed too.
+  `workflow answer --resume` now prints the warnings of a completed run on stderr, as `execute` and
+  `resume` do; before, only its JSON result had them.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

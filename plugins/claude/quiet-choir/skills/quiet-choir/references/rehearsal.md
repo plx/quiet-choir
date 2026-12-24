@@ -76,8 +76,9 @@ for temporary state, immediate sleeps, and synthesis of unmatched calls regardle
 
 A run under `--harness fixture` that completes warns, on stderr and in the result's `warnings`,
 about exec rules, decision entries and agent rules it never used, by their index in their own file.
-Usage is counted per process, so after a resume the rules for steps replayed from a checkpoint are
-listed too. A failed or suspended run warns about none. A dry run lists them in its report.
+A run that `tick` completes does not report them. Usage is counted per process, so after a resume
+the rules for steps replayed from a checkpoint are listed too. A failed or suspended run warns about
+none. A dry run lists them in its report.
 
 Export successful agent outputs, command results and decisions from a completed run without
 importing its workflow or acquiring its lock:

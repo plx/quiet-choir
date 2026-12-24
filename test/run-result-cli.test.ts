@@ -213,6 +213,30 @@ describe.each(outcomes)('run commands, %s', (outcome) => {
   );
 });
 
+describe('run warnings', () => {
+  it.each(['execute', 'resume', 'answer --resume'])(
+    '%s prints the warnings of a completed run on stderr (#508)',
+    async (name) => {
+      const invocation = (await invocations()).find((item) => item.name === name);
+      if (!invocation) throw new Error(name);
+      const warnings = ['Exec fixture rules 0 matched no command.', 'Another warning.'];
+      mockOutcome('success', { run: { ...runRecord, warnings } });
+      const written: string[] = [];
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
+        written.push(String(chunk));
+        return true;
+      });
+      const output = await captureCommand(invocation.command, await invocation.argv([]));
+      const errors = vi.mocked(console.error).mock.calls.map((call) => String(call[0]));
+      const lines = [...written, ...errors].join('\n').split('\n');
+      expect(lines.filter((line) => line.startsWith('Warning: '))).toEqual(
+        warnings.map((warning) => `Warning: ${warning}`),
+      );
+      expect(JSON.parse(output.stdout)).toMatchObject({ status: 'completed', warnings });
+    },
+  );
+});
+
 async function executeInvocation(): Promise<Invocation> {
   const found = (await invocations()).find((item) => item.name === 'execute');
   if (!found) throw new Error('execute');

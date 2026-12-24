@@ -136,6 +136,7 @@ export default class WorkflowAnswer extends WorkflowCommand {
         this.suspended(result.run);
         return;
       }
+      for (const warning of result.run.warnings ?? []) this.logToStderr(`Warning: ${warning}`);
       this.outputSavedCompletion(
         this.runResult(result.run, stateDir),
         `Run ${result.run.id} ${result.run.status}.`,
