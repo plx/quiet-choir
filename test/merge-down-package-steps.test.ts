@@ -262,6 +262,20 @@ describe('runCheck', () => {
     });
     await expect(readFile(ran, 'utf8')).rejects.toThrow();
   });
+
+  it('keeps its step identity, apart from the ticket package’s check (#685)', async () => {
+    // Nothing can be made below /dev/null, so the step settles as a failed check at once.
+    const input = { workdir: '/dev/null/worktree', dir: '/dev/null/state', label: 'check-0' };
+    const run = await runWorkflow(
+      definition((ctx) => runCheck(ctx, 'check', { ...input, pr: 1, command: 'npm run check' })),
+      { ...setup(), cwd: '/' },
+    );
+    expect(run.output).toMatchObject({ passed: false, head: null, failedStep: null });
+    // Another value would make a resume refuse every completed check. The version gives a new one.
+    expect(run.steps['check']?.fingerprint).toBe(
+      '8d88b5256ff4055d83e651a08c9874a59407b619bd5a27fd0ece330b1ac1fe04',
+    );
+  });
 });
 
 describe('ownedAgent', () => {

@@ -63,38 +63,47 @@ export function dependencyStamp(workdir: string): Promise<string | null> {
   return readText(join(workdir, 'node_modules', STAMP));
 }
 
-/** The input of {@link runCheck}. */
-export interface CheckInput {
+/** Where and what {@link checkSuite} runs. A package adds whose worktree it is, such as a PR. */
+export interface SuiteInput {
   readonly workdir: string;
-  readonly pr: number;
   readonly dir: string;
   readonly label: string;
   readonly command: string;
 }
 
-/** The failed step of a check that refused a worktree another PR's run took over. */
+/** A package's own part of {@link checkSuite}. */
+export interface SuiteOwner {
+  /** The step's version; each package has its own. */
+  readonly version: string;
+  /** Why the worktree is not the run's own, from the ref it has checked out (null when detached). */
+  readonly foreign: (ref: string | null) => string | null;
+}
+
+/** The failed step of a check that refused a worktree of another run. */
 export const FOREIGN_WORKTREE = 'foreign worktree';
 
 /**
  * Run the check suite (`command`, default `npm run check`) at the worktree's HEAD, with its output
  * in `<dir>/<label>.log` and the last 40 lines in `<label>.excerpt.txt` when it fails. A worktree
- * not on PR `pr`'s local branch belongs to another run, and fails as `foreign worktree` with the
- * refusal in `error`, running nothing. The suite certifies a clean HEAD only: a worktree with
- * uncommitted or untracked changes fails as `dirty
- * worktree` without running it (the log and excerpt list the changes), a HEAD that moved while the
- * suite ran fails as `HEAD moved`, and a worktree the install or the suite left dirty fails as `dirty
- * worktree` too (the excerpt lists the changes, then the suite's last 40 lines). Under load (1-minute load above the core count) Vitest is
- * capped at 4 workers. A step failure, such as a command that cannot start, settles as a failed
- * check with its message in `error`.
+ * that `foreign` refuses belongs to another run, and fails as `foreign worktree` with the refusal in
+ * `error`, running nothing. The suite certifies a clean HEAD only: a worktree with uncommitted or
+ * untracked changes fails as `dirty worktree` without running it (the log and excerpt list the
+ * changes), a HEAD that moved while the suite ran fails as `HEAD moved`, and a worktree the install
+ * or the suite left dirty fails as `dirty worktree` too (the excerpt lists the changes, then the
+ * suite's last 40 lines). Under load (1-minute load above the core count) Vitest is capped at 4
+ * workers. A step failure, such as a command that cannot start, settles as a failed check with its
+ * message in `error`. All of `input`, with what the package added to it, is the step's input. The
+ * execute-epic-ticket package runs its checks with it too.
  */
-export async function runCheck(
+export async function checkSuite(
   ctx: WorkflowContext,
   id: string,
-  input: CheckInput,
+  input: SuiteInput,
+  owner: SuiteOwner,
 ): Promise<CheckResult> {
   const settled: Settled<CheckResult> = await ctx.step(id, {
     identity: 'version',
-    version: 'merge-down.check/4',
+    version: owner.version,
     input: { ...input },
     schema: Check,
     onError: 'return',
@@ -106,7 +115,7 @@ export async function runCheck(
       const started = performance.now();
       const seconds = (): number => Math.round((performance.now() - started) / 1000);
       const head = await git(context, W, ['rev-parse', 'HEAD']);
-      const foreign = foreignWorktree(await checkedOut(context, W), input.pr);
+      const foreign = owner.foreign(await checkedOut(context, W));
       if (foreign !== null)
         return {
           passed: false,
@@ -179,7 +188,7 @@ export async function runCheck(
       // Grouped so every part of a compound command logs; the newline ends a trailing comment.
       const suite = await run(
         context,
-        ['bash', '-c', `{ ${input.command}\n} > "$1" 2>&1`, 'merge-down-check', log],
+        ['bash', '-c', `{ ${input.command}\n} > "$1" 2>&1`, 'check-suite', log],
         {
           cwd: W,
           env: {
@@ -232,4 +241,16 @@ export async function runCheck(
     excerptFile: null,
     error: settled.error.message,
   };
+}
+
+/** {@link checkSuite} in a PR's worktree, which must be on the local branch of `pr`. */
+export function runCheck(
+  ctx: WorkflowContext,
+  id: string,
+  input: SuiteInput & { readonly pr: number },
+): Promise<CheckResult> {
+  return checkSuite(ctx, id, input, {
+    version: 'merge-down.check/4',
+    foreign: (ref) => foreignWorktree(ref, input.pr),
+  });
 }
