@@ -384,6 +384,61 @@ export default defineWorkflow({ name: 'parent', version: '1', input: z.null(), o
       }
     },
   );
+
+  it('lists definitions with different compiler options as uncached checks do (#393)', async () => {
+    const root = await project();
+    const model = JSON.stringify(join(repository, 'src/workflow/runtime/model.js'));
+    // The declarations keep the engine's own source out of these compiles.
+    await writeFile(join(root, 'engine.mjs'), `export * from ${model}; export * from 'zod';`);
+    await writeFile(
+      join(root, 'engine.d.mts'),
+      'export declare const defineWorkflow: (definition: object) => unknown; export declare const z: any;',
+    );
+    const definition = (name: string, engine: string, extra = '') =>
+      `import {defineWorkflow,z} from '${engine}';\n${extra}\nexport default defineWorkflow({name:'${name}',version:'1',input:z.null(),output:z.null(),run:async()=>null});`;
+    // Only the options of loose/tsconfig.json accept the untyped parameter. Both definitions that
+    // import the file must get its diagnostics under their own options.
+    await writeFile(join(root, 'shared.ts'), 'export function same(value) { return value; }');
+    await mkdir(join(root, 'loose'));
+    await writeFile(
+      join(root, 'loose/tsconfig.json'),
+      '{"compilerOptions":{"module":"NodeNext","skipLibCheck":true,"strict":false}}',
+    );
+    await writeFile(
+      join(root, 'loose/b.workflow.ts'),
+      definition('b', '../engine.mjs', "export * from '../shared.js';"),
+    );
+    await writeFile(join(root, 'z.workflow.ts'), definition('z', './engine.mjs'));
+    const list = (cache?: TypecheckProgramCache) =>
+      new WorkflowExecutor({
+        logger: new ThresholdLogger('silent', () => undefined),
+        ...(cache === undefined ? {} : { typecheckCache: cache }),
+      }).execute({ kind: 'workflow.list-defs', directories: [root], refresh: true });
+    // Passed as the command's cache, it keeps nothing from one definition to the next.
+    const uncached = new TypecheckProgramCache();
+    vi.spyOn(uncached, 'check').mockImplementation((request) =>
+      new TypecheckProgramCache().check(request),
+    );
+
+    const listed = await list();
+    expect(listed).toMatchObject({
+      ok: true,
+      definitions: ['b', 'z'].map((name) => ({ workflow: { name } })),
+    });
+    expect(listed).toEqual(await list(uncached));
+
+    await writeFile(
+      join(root, 'z.workflow.ts'),
+      definition('z', './engine.mjs', "export * from './shared.js';"),
+    );
+    const refused = await list();
+    expect(refused).toMatchObject({
+      ok: false,
+      code: 'load.typecheck',
+      diagnostics: [{ code: 7006, filePath: join(root, 'shared.ts') }],
+    });
+    expect(refused).toEqual(await list(uncached));
+  });
 });
 
 const engineIndex = JSON.stringify(join(repository, 'src/index.js'));
