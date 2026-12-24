@@ -82,12 +82,13 @@ not produce another line. Use `--summary` for compact status snapshots. Intermed
 polls can be missed: this is an inspection loop, not a durable event stream.
 
 Watch ends with a final snapshot and exits 0 for completed, 1 for failed, 75 for suspended, 130 for
-cancelled, or 3 for stale. A run interrupted by a first signal or a tick deadline is saved as a
-resumable suspension, so its watcher ends as suspended with exit 75, and the summary's
-`interruptedBy` (text: `Interrupted at …`) names the reason. It emits no extra error document merely
-because the observed run failed. A missing or unreadable run uses the ordinary JSON error contract.
-Interrupting the watcher exits 130 with an error document after any prior snapshots, and leaves the
-observed workflow running. Non-watching inspection exits 0 for every readable status.
+cancelled, or 3 for stale. A run that a first signal interrupted, or that
+[tick's deadline](waits.md#the-deadline) kept from its next step, is saved as a resumable
+suspension, so its watcher ends as suspended with exit 75, and the summary's `interruptedBy` (text:
+`Interrupted at …`) names the reason. It emits no extra error document merely because the observed
+run failed. A missing or unreadable run uses the ordinary JSON error contract. Interrupting the
+watcher exits 130 with an error document after any prior snapshots, and leaves the observed workflow
+running. Non-watching inspection exits 0 for every readable status.
 
 Watch has no time bound unless asked. `--timeout DURATION` (an `ms`, `s`, `m` or `h` suffix) stops a
 watch whose run is still running that long after the first successful read: it exits 79 with a

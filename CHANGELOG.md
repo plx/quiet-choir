@@ -237,6 +237,20 @@
   has that commit, or outside any repository. A run started before this change starts its local
   review again when it resumes. The review reads `AGENTS.md` and not the Codex configuration of the
   user.
+- Let running agent calls and commands finish at the deadline of `workflow tick` (#23; amends ADR
+  0020 and ADR 0029). Tick stopped a session that ran at its `--timeout`, and the next tick started
+  it again from the beginning, so a session longer than `--timeout` was paid for without end. After
+  `--timeout` tick now starts nothing new, waits for running agent calls and `ctx.exec` commands
+  within their own time limits, and saves the run, so that the next tick goes on with the following
+  step. A run whose last step finished completes. `ctx.step` callbacks have no time limit and are
+  still interrupted. What to change: the command can now take longer than `--timeout`, up to the
+  longest limit of a call, which is 2 hours in the packages here. A cron line needs no change,
+  because overlapping ticks skip the busy run. An agent that ran tick in its shell should use
+  `workflow start --resume` instead. Tick says so on stderr at the deadline, and its `resumed` entry
+  has `pastDeadline: { durationMs, steps }`. SIGTERM, Ctrl-C and `workflow cancel` still stop
+  running work, also after the deadline. An embedder gets the same behaviour with the new
+  `RunOptions.drainSignal`. A child workflow with `onError: 'return'` whose body caught the
+  interruption no longer has the value it then returned saved as its result.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that

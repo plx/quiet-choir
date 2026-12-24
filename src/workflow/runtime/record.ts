@@ -161,8 +161,8 @@ export interface AttemptRecord extends AttemptPolicy {
    */
   failureOrigin?: FailureOrigin;
   /**
-   * What ended this agent attempt when it was not the session itself, such as a tick's deadline or
-   * another step's failure. A new attempt has `no-session` until its harness is called, so a crash
+   * What ended this agent attempt when it was not the session itself, such as Ctrl-C or another
+   * step's failure. A new attempt has `no-session` until its harness is called, so a crash
    * before that leaves it. Absent on a session that ended with its own result or failure, and on
    * attempts saved before schema revision 33.
    */

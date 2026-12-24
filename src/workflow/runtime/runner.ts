@@ -244,8 +244,9 @@ import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
 import { CancelledError, FailureOrigins, errorMessage, rememberedError } from './fan-out.js';
 import { createMap, settledMapChange } from './map.js';
+import { failedByDrain } from './settled-outcome.js';
 import { settledTemplateWarnings } from './settled-templates.js';
-import { ExecutionScopes } from './scopes.js';
+import { attemptSignal, ExecutionScopes } from './scopes.js';
 import { NameScopes } from './names.js';
 import { bindContext, type DecideCall } from './context.js';
 import { bindAgent, bindRole, roleOf, type BindHooks } from './bound-agent.js';
@@ -787,6 +788,17 @@ export interface RunOptions extends WorkflowCodeOptions {
   };
   /** Cancellation signal, forwarded to all active effects. */
   readonly signal?: AbortSignal;
+  /**
+   * Stop starting work without stopping what runs, as `workflow tick` does at its deadline. Once it
+   * aborts, no effect, map or wait starts and no failed attempt is retried. Agent calls and commands
+   * whose process has started finish within their own time limits and are saved as usual. A `ctx.step`
+   * callback has no time limit, so its signal aborts, as does `ctx.signal`. Questions and waits stay
+   * parked. When nothing of the run was left out, the run ends as it would have. Otherwise, unless
+   * the body fails on a step, the reason decides how it is saved, as for `signal`: abort with a
+   * {@link RunInterruptedError} for a `suspended` run that is due at once. `signal` still stops
+   * everything, also during a drain.
+   */
+  readonly drainSignal?: AbortSignal;
   /** Create a new run, reusing completed effects from an immutable source snapshot. */
   readonly forkFrom?: ForkOptions;
   /**
@@ -1178,7 +1190,19 @@ export async function runWorkflow<
   };
   options.signal?.addEventListener('abort', abort, { once: true });
   if (options.signal?.aborted) abort();
-  const { signal } = controller;
+  // What a cancellation aborts. A drain aborts only `signal`, which stands for starting new work.
+  const { signal: running } = controller;
+  const draining = new AbortController();
+  const drain = (): void => {
+    draining.abort(new CancelledError(null, options.drainSignal?.reason));
+  };
+  options.drainSignal?.addEventListener('abort', drain, { once: true });
+  if (options.drainSignal?.aborted) drain();
+  const signal =
+    options.drainSignal === undefined ? running : AbortSignal.any([running, draining.signal]);
+  /** Why the caller stopped the run, if it did; `signal` can follow a drain and outranks it. */
+  const callerStop = (): { readonly reason: unknown } | undefined =>
+    [options.signal, options.drainSignal].find((candidate) => candidate?.aborted);
   const checkpointProblems: CheckpointError[] = [];
   let savedFailure: RunRecord | undefined;
   async function executeOwned(): Promise<WorkflowResult<TOutput>> {
@@ -1809,7 +1833,7 @@ export async function runWorkflow<
     }
     const used = new Set<string>();
     const operations = new OperationTracker();
-    const scopes = new ExecutionScopes(signal);
+    const scopes = new ExecutionScopes({ signal, running });
     const names = new NameScopes();
     const origins = new FailureOrigins((error) => errorKind(error) === 'cancelled');
     // A bound agent's bind and call validation errors are authoring errors, as a raw call's are,
@@ -1852,10 +1876,11 @@ export async function runWorkflow<
         id,
         async () => {
           try {
-            if (closed) throw new Error('Workflow is closed; await all workflow operations.');
+            assertOpen();
             if (effectOperation) validateStepId(id, names.describe(id));
             return await work();
           } catch (error) {
+            if (signal.aborted && errorKind(error) === 'cancelled') scopes.markUnfinished();
             if (
               effectOperation &&
               origins.find(error).stepId === null &&
@@ -1878,6 +1903,16 @@ export async function runWorkflow<
     const inEffect = new AsyncLocalStorage<true | 'poll'>();
     let closed = false;
     let observationsClosed = false;
+    /**
+     * Refuse an operation of a body that has ended. When its scope was stopped too, the refusal is a
+     * cancellation: the stop, and not the author, is why the operation comes too late.
+     */
+    function assertOpen(): void {
+      if (!closed) return;
+      scopes.markUnfinished();
+      scopes.signal.throwIfAborted();
+      throw new Error('Workflow is closed; await all workflow operations.');
+    }
     const notify = (event: WorkflowEvent): void => {
       try {
         void Promise.resolve(options.onEvent?.(structuredClone(event))).catch(() => {
@@ -2104,7 +2139,7 @@ export async function runWorkflow<
       worktreePolicy,
       save,
       processInvocation,
-      signal,
+      running,
       options.rehearsal !== undefined,
       preparation,
     );
@@ -2165,7 +2200,7 @@ export async function runWorkflow<
       const observedPhase = spec.phase === undefined ? observations.phase : spec.phase;
       // Key presence, not undefined: a plain-JS step without input must still fail jsonValue().
       const dependencies = 'dependencies' in spec ? spec.dependencies : null;
-      const signal = scopes.signal;
+      const { signal, running } = scopes;
       const labels = spec.meta ?? local?.meta;
       const meta =
         labels === undefined
@@ -2181,7 +2216,7 @@ export async function runWorkflow<
                 canonical: false,
               }) as T,
             );
-      if (closed) throw new Error('Workflow is closed; await all workflow operations.');
+      assertOpen();
       if (inEffect.getStore())
         throw new Error(
           "Nested durable steps are unsupported; compose steps in the workflow body, or run a non-durable command with the callback's context.exec.",
@@ -2434,7 +2469,7 @@ export async function runWorkflow<
             attempt === 1 ||
             !signal.aborted ||
             cause instanceof RunBudgetExceededError ||
-            signal.reason instanceof CheckpointError
+            running.reason instanceof CheckpointError
           )
             throw cause;
           const cancelled = cancellationError(signal, cause);
@@ -2563,6 +2598,7 @@ export async function runWorkflow<
             };
           };
           const releases: (() => void)[] = [];
+          const stop = attemptSignal({ signal, running });
           try {
             try {
               signal.throwIfAborted();
@@ -2586,7 +2622,7 @@ export async function runWorkflow<
                         ? meta['integration'].slice(0, 100) || 'local'
                         : 'local';
                   },
-                  signal,
+                  signal: stop.signal,
                   cwd,
                   idempotencyKey: `${record.id}/${id}`,
                   attempt: step.attempts,
@@ -2636,7 +2672,7 @@ export async function runWorkflow<
                   owner: { kind: 'step', id },
                   cwd: actionCwd,
                   attempt: step.attempts,
-                  signal,
+                  signal: stop.signal,
                   isolated: lease !== undefined,
                   active: () => !closed,
                 });
@@ -2651,6 +2687,7 @@ export async function runWorkflow<
                     },
                     transcript,
                     admitted?.permit,
+                    stop.keepRunning,
                   );
                   if (kind === 'exec') around.ran = true;
                   return value;
@@ -2735,8 +2772,8 @@ export async function runWorkflow<
               // The run stopped while this attempt waited for an agent slot.
               const refusal = agent && cause === budget.error ? budget.error : undefined;
               if (agent && failedBeforeSession(cause)) attemptRecord.endedBy = 'no-session';
-              else if (agent && signal.aborted && !checkpointProblem)
-                attemptRecord.endedBy ??= scopeEnd(signal);
+              else if (agent && stop.signal.aborted && !checkpointProblem)
+                attemptRecord.endedBy ??= scopeEnd(stop.signal);
               const spentWindow = agent
                 ? budget.spentWindow(readRateLimit(attemptRecord.diagnostics))
                 : undefined;
@@ -2744,7 +2781,7 @@ export async function runWorkflow<
               // which may have replaced cause with a storage failure.
               const classification = classifyAttemptFailure({
                 cause,
-                aborted: signal.aborted || refusal !== undefined,
+                aborted: stop.signal.aborted || refusal !== undefined,
                 checkpointProblem,
                 retryOn: execution.policy.retry.on,
                 attempt,
@@ -2771,9 +2808,9 @@ export async function runWorkflow<
               });
               const error = !classification.scoped
                 ? cause
-                : refusal && !signal.aborted
+                : refusal && !stop.signal.aborted
                   ? new CancelledError(refusal.stop.stepId, cause)
-                  : cancellationError(signal, cause);
+                  : cancellationError(stop.signal, cause);
               origins.remember(error, id, effectLabel);
               const outcome = stepError(error, step.attempts);
               // A settled command also keeps its process fields and parsed JSON, a settled file
@@ -2854,10 +2891,10 @@ export async function runWorkflow<
                   });
               }
               // The next turn of the loop delivers the stop, once this attempt is released.
-              if (refusal && !signal.aborted) continue;
+              if (refusal && !stop.signal.aborted) continue;
               if (
                 !(classification.retry || classification.suspend) ||
-                signal.reason instanceof CheckpointError
+                running.reason instanceof CheckpointError
               )
                 throw error;
               // The admission release follows the backoff; the gate counts the report now.
@@ -2873,7 +2910,7 @@ export async function runWorkflow<
               try {
                 await waitUntil(retryAt, signal, clock);
               } catch (cause) {
-                if (signal.reason instanceof CheckpointError) throw error;
+                if (running.reason instanceof CheckpointError) throw error;
                 if (errorKind(cause) !== 'cancelled') throw cause;
                 const cancelled = cancellationError(signal, cause);
                 origins.remember(cancelled, id, effectLabel);
@@ -2997,6 +3034,7 @@ export async function runWorkflow<
               }) as T,
             );
           } finally {
+            stop.dispose();
             lease?.release();
             for (const release of releases.reverse()) release();
             if (lease && outcomeSaved) await lease.retire();
@@ -3128,9 +3166,10 @@ export async function runWorkflow<
           kind: 'exec',
           schema: outputSchema,
           execution,
-          action: (context) => {
+          action: (context, _step, _attempt, _release, _transcript, _permit, keepRunning) => {
             if (isolation !== undefined && options.rehearsal !== undefined && !options.execRunner)
               throw new ConfigurationError(unansweredCommandMessage(id));
+            keepRunning();
             return executeCommand<T>(
               commandRunner(live),
               processRequest(
@@ -3506,7 +3545,15 @@ export async function runWorkflow<
             dependencies: jsonValue(request, `Step "${id}" agent request`),
             schema: resultSchema,
             execution,
-            action: async (context, step, attempt, _release, transcript, reservedPermit) => {
+            action: async (
+              context,
+              step,
+              attempt,
+              _release,
+              transcript,
+              reservedPermit,
+              keepRunning,
+            ) => {
               // A missing adapter rejects as ConfigurationError: never settled or retried.
               const liveAdapter = adapter ?? registry.adapter(registration);
               const reviewCwd = isolation === undefined ? request.cwd : context.cwd;
@@ -3746,8 +3793,9 @@ export async function runWorkflow<
                   if (answersWithoutProgram(liveAdapter)) attempt.simulated = true;
                   try {
                     await save();
-                    context.signal.throwIfAborted();
                     if (!reservedPermit && budget.error) throw budget.error;
+                    // Last, with nothing to wait for before the program starts.
+                    keepRunning();
                   } catch (error) {
                     attempt.endedBy = 'no-session';
                     throw error;
@@ -4058,12 +4106,12 @@ export async function runWorkflow<
 
     function scopeEntry<T>(action: () => T): T {
       try {
-        if (closed) throw new Error('Workflow is closed; await all workflow operations.');
+        assertOpen();
         if (inEffect.getStore())
           throw new Error('Do not nest workflow operations inside a local effect callback.');
         return action();
       } catch (error) {
-        origins.markFatal(error);
+        if (!(error instanceof CancelledError)) origins.markFatal(error);
         throw error;
       }
     }
@@ -4076,7 +4124,7 @@ export async function runWorkflow<
           throw new Error('Workflow is closed; await all workflow operations.');
         return action();
       } catch (error) {
-        origins.markFatal(error);
+        if (!(error instanceof CancelledError)) origins.markFatal(error);
         throw error;
       }
     }
@@ -4090,7 +4138,7 @@ export async function runWorkflow<
       if (typeof bodyOrOptions === 'function') {
         // Validate before launch; errors from the body itself stay ordinary item failures.
         const info = observe(() => {
-          if (closed) throw new Error('Workflow is closed; await all workflow operations.');
+          assertOpen();
           return observations.checkPhase(title, options);
         });
         return launch(`phase: ${title}`, null, () => observations.scoped(info, bodyOrOptions));
@@ -4209,6 +4257,16 @@ export async function runWorkflow<
         controller.abort(error);
       },
     });
+    // A drain rejects no wait: it stops the checks, and the run suspends once nothing else runs.
+    if (draining.signal.aborted) questions.drain();
+    else
+      draining.signal.addEventListener(
+        'abort',
+        () => {
+          questions.drain();
+        },
+        { once: true },
+      );
     const supportsInbox = options.store === undefined || options.store.stateDir !== undefined;
     const ask = <T>(leaf: string, options: AskOptions<T>): Promise<T> => {
       const id = names.qualify(leaf);
@@ -4224,6 +4282,7 @@ export async function runWorkflow<
             throw new Error(
               'This RunStore has no filesystem inbox. Durable questions require FileRunStore or a store implementing the same stateDir protocol.',
             );
+          scopes.signal.throwIfAborted();
           if (used.has(id)) throw duplicateStepId(id, names.describe(id));
           if (record.children?.[id])
             throw new Error(`Question ${id} collides with a recorded child frame.`);
@@ -4233,7 +4292,7 @@ export async function runWorkflow<
             id,
             options,
             observations.phase?.title ?? null,
-            scopes.signal,
+            scopes.running,
           );
           operations.changed();
           return registered.answer;
@@ -4259,6 +4318,7 @@ export async function runWorkflow<
           validate?.();
           if (sources.signal && !supportsInbox)
             throw new Error('Signal waits require a RunStore with the filesystem inbox protocol.');
+          scopes.signal.throwIfAborted();
           if (used.has(id)) throw duplicateStepId(id, names.describe(id));
           if (record.children?.[id])
             throw new Error(`Wait ${id} collides with a recorded child frame.`);
@@ -4268,7 +4328,7 @@ export async function runWorkflow<
             id,
             sources,
             observations.phase?.title ?? null,
-            scopes.signal,
+            scopes.running,
           );
           operations.changed();
           return project(await registered.answer);
@@ -4647,6 +4707,8 @@ export async function runWorkflow<
       },
       runId: record.id,
       get signal() {
+        // The body can act on it once a drain aborts it, and nothing would show that afterwards.
+        scopes.markUnfinished();
         return scopes.signal;
       },
       id: stepId,
@@ -4792,7 +4854,7 @@ export async function runWorkflow<
           await observations.flush();
           // No effect remains to await discovery, so any unsettled request is abandoned.
           await drainDiscovery();
-          signal.throwIfAborted();
+          scopes.throwIfStopped();
           if (!options.rehearsal) await worktrees.cleanup(false);
           record.status = 'suspended';
           children.finish('suspended');
@@ -4832,7 +4894,7 @@ export async function runWorkflow<
       operations.assertObserved();
       closed = true;
       await drainDiscovery();
-      signal.throwIfAborted();
+      scopes.throwIfStopped();
       children.assertVisited();
       children.cancelUnawaited('Root workflow completed without awaiting this child frame.');
       const missingMaps = Object.keys(maps).filter(
@@ -4902,14 +4964,14 @@ export async function runWorkflow<
       };
     } catch (caught) {
       closed = true;
-      const interrupted =
-        options.signal?.aborted === true &&
-        (errorKind(caught) === 'cancelled' ||
-          errorKind(origins.find(caught).error) === 'cancelled');
-      const error: unknown = interrupted ? options.signal.reason : caught;
-      record.rootCause = interrupted
-        ? { stepId: null, error: message(error), errorKind: null, effect: null }
-        : origins.root(error, rootCauseKind);
+      const cancelled =
+        errorKind(caught) === 'cancelled' || errorKind(origins.find(caught).error) === 'cancelled';
+      // After a drain, a body can also have replaced a refusal by an error of its own.
+      let interruption =
+        cancelled || failedByDrain(caught, scopes.root, origins) ? callerStop() : undefined;
+      record.rootCause = interruption
+        ? { stepId: null, error: message(interruption.reason), errorKind: null, effect: null }
+        : origins.root(caught, rootCauseKind);
       // Body failures stop new launches but preserve in-flight work. Only explicit cancellation
       // or checkpoint failure aborts a scope; draining here sends operations no signal. The one
       // exception is a read-only poll observation: questions.drain() aborts it, and it reruns on
@@ -4921,9 +4983,21 @@ export async function runWorkflow<
       observationsClosed = true;
       await observations.flush().catch(() => undefined);
       if (!options.rehearsal) await worktrees.cleanup(false).catch(() => undefined);
+      // A drain can wait long for a running session, and a signal or a cancel may stop it meanwhile.
+      if (interruption) {
+        interruption = callerStop() ?? interruption;
+        record.rootCause = {
+          stepId: null,
+          error: message(interruption.reason),
+          errorKind: null,
+          effect: null,
+        };
+      }
+      const interrupted = interruption !== undefined;
+      const error: unknown = interruption ? interruption.reason : caught;
       // A marked external interruption (a CLI signal or tick's deadline) is not a failure: save a
       // resumable suspension that is due now. It keeps staleRecovery, since it shows no progress.
-      if (interrupted && options.signal.reason instanceof RunInterruptedError) {
+      if (interrupted && error instanceof RunInterruptedError) {
         // After questions.close(): the question pump would otherwise rewrite the wake time.
         recordHonoredAbort(record, error, clockNow(clock));
         children.finish('suspended');
@@ -4950,7 +5024,7 @@ export async function runWorkflow<
         budgetError &&
         wakeAt !== null &&
         !interrupted &&
-        !signal.aborted &&
+        !running.aborted &&
         checkpointProblems.length === 0 &&
         origins.onlyFrom(caught, budgetError)
       ) {
@@ -5037,6 +5111,7 @@ export async function runWorkflow<
     outcome = { ok: false, error };
   }
   options.signal?.removeEventListener('abort', abort);
+  options.drainSignal?.removeEventListener('abort', drain);
   try {
     await storage.release();
   } catch (cause) {

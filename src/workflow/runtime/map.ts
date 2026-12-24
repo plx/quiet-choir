@@ -8,7 +8,7 @@ import {
   type FailureOrigins,
   type MapStepError,
 } from './fan-out.js';
-import type { ExecutionScopes } from './scopes.js';
+import { isStopped, type ExecutionScopes, type MapperScope, type ScopeSignals } from './scopes.js';
 import type { NameScopes } from './names.js';
 import {
   decideSettledMapReplay,
@@ -18,6 +18,7 @@ import {
 import type { OperationTracker } from './tracking.js';
 import { SettledMapChangedError, isMapperOnlyChange } from './run-errors.js';
 import {
+  failedByDrain,
   ownedRecords,
   settledCopy,
   settledFailure,
@@ -223,11 +224,18 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         }
         // Only this map's controller aborts for cancelSiblings; the parent scope is never cancelled.
         const controller = new AbortController();
-        const parentSignal = scopes.signal;
-        const mapSignal = AbortSignal.any([parentSignal, controller.signal]);
+        const parent: ScopeSignals = { signal: scopes.signal, running: scopes.running };
+        const mapSignal = AbortSignal.any([parent.signal, controller.signal]);
+        const mapSignals: ScopeSignals = {
+          signal: mapSignal,
+          running:
+            parent.running === parent.signal
+              ? mapSignal
+              : AbortSignal.any([parent.running, controller.signal]),
+        };
         mapSignal.throwIfAborted();
         // The settled scope flag follows the journal, not cancelSiblings.
-        const mapScope = scopes.create(mapSignal, { settled: mode === 'return' });
+        const mapScope = scopes.create(mapSignals, { settled: mode === 'return' });
         let journal: MapRecord | undefined;
         if (mode === 'return') {
           if (
@@ -368,7 +376,10 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         const saved = journal;
         // In return mode, cancelSiblings may abort only the map's controller; work still drains
         // and journals until the parent scope itself is cancelled.
-        const scopeSignal = mode === 'return' ? parentSignal : mapSignal;
+        const outer = mode === 'return' ? parent : mapSignals;
+        const throwIfStopped = ({ unfinished }: MapperScope): void => {
+          if (isStopped({ ...outer, unfinished })) outer.signal.throwIfAborted();
+        };
         const results: (U | Settled<U, MapStepError>)[] = new Array<U | Settled<U, MapStepError>>(
           snapshot.length,
         );
@@ -394,10 +405,15 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
           }
           for (const id of owned.children ?? []) replayChild(id);
         };
-        const fail = (index: number, error: unknown): void => {
+        const fail = (index: number, error: unknown, itemScope: MapperScope): void => {
           const origin = origins.find(error);
           failures.push({ index, stepId: origin.stepId, error });
-          if (cancelSiblings && failures.length === 1)
+          // An item that a drain stopped is no reason to stop a sibling's running session.
+          if (
+            cancelSiblings &&
+            !controller.signal.aborted &&
+            !failedByDrain(error, itemScope, origins)
+          )
             controller.abort(new CancelledError(origin.stepId, error, 'map'));
         };
         await scopes.run(mapScope, () =>
@@ -405,10 +421,13 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
             Array.from({ length: Math.min(concurrency, snapshot.length) }, async () => {
               // In a return map, only an item failure that throwOn names is in failures.
               while (fatal === undefined && failures.length === 0) {
-                if (scopeSignal.aborted) break;
+                if (next >= snapshot.length) return;
+                if (outer.signal.aborted) {
+                  mapScope.unfinished = true;
+                  break;
+                }
                 const index = next++;
-                if (index >= snapshot.length) return;
-                const itemScope = scopes.create(mapSignal, {
+                const itemScope = scopes.create(mapSignals, {
                   item: itemPaths[index]?.item ?? null,
                 });
                 await scopes.run(itemScope, () =>
@@ -441,7 +460,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                         results[index] = settledCopy(item.outcome) as Settled<U, MapStepError>;
                         return;
                       }
-                      if (saved && item && controller.signal.aborted && !parentSignal.aborted) {
+                      if (saved && item && controller.signal.aborted && !parent.signal.aborted) {
                         // This map's own cancellation came before the item started in this execution.
                         // Zero attempts means never started, so an item with claimed work has one.
                         const records = owned();
@@ -474,7 +493,8 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                       } catch (error) {
                         rejected = { error };
                       }
-                      if (mode === 'throw' && rejected !== undefined) fail(index, rejected.error);
+                      if (mode === 'throw' && rejected !== undefined)
+                        fail(index, rejected.error, itemScope);
                       // Own and drain the mapper's launched descendants before journaling its result.
                       await operations.drain(itemScope);
                       try {
@@ -485,7 +505,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                       }
                       if (rejected !== undefined) throw rejected.error;
                       // A valid result resolved after this map's own abort still commits (ADR 0008).
-                      scopeSignal.throwIfAborted();
+                      throwIfStopped(itemScope);
                       if (saved && item) {
                         item.outcome = { ok: true, value: jsonData(output) };
                         item.status = 'completed';
@@ -493,9 +513,13 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                         await save();
                         results[index] = structuredClone(item.outcome) as Settled<U, MapStepError>;
                       } else results[index] = output as U;
-                    } catch (error) {
+                    } catch (caught) {
+                      const error: unknown =
+                        mode === 'return' && failedByDrain(caught, itemScope, origins)
+                          ? parent.signal.reason
+                          : caught;
                       const facts = {
-                        parentAborted: parentSignal.aborted,
+                        parentAborted: parent.running.aborted,
                         // Only this map's own cancelSiblings cancellation becomes item data.
                         ownCancellation: controller.signal.aborted,
                         checkpointFailure: isCheckpointFailure(error),
@@ -517,7 +541,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                           : settled && namesErrorKind(throwOn, settled.outcome.error.kind);
                       if (settled && thrown) {
                         firstFailure ??= 'thrown';
-                        fail(index, error);
+                        fail(index, error, itemScope);
                       } else if (saved && item?.status === 'running' && settled) {
                         firstFailure ??= 'saved';
                         item.outcome = settled.outcome;
@@ -536,7 +560,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                           );
                       } else if (mode === 'return') fatal ??= { error };
                       else if (!failures.some((failure) => failure.index === index))
-                        fail(index, error);
+                        fail(index, error, itemScope);
                     }
                   }),
                 );
@@ -551,7 +575,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
             failures,
             Array.from({ length: Math.max(0, snapshot.length - next) }, (_, index) => next + index),
           );
-        scopeSignal.throwIfAborted();
+        throwIfStopped(mapScope);
         if (saved) {
           saved.status = 'completed';
           await save();

@@ -7,7 +7,7 @@ import {
   type HarnessSelection,
 } from '../../workflow/loader/harness-selection.js';
 import { resolveStateDir } from '../../workflow/runtime/paths.js';
-import { parseDuration } from '../../cli/duration.js';
+import { formatElapsed, parseDuration } from '../../cli/duration.js';
 
 interface TickFlags {
   readonly 'notify-command': string | undefined;
@@ -41,7 +41,8 @@ export default class WorkflowTick extends WorkflowCommand {
     }),
     watch: Flags.boolean({ description: 'Wait for deadlines or inbox deliveries until timeout' }),
     timeout: Flags.string({
-      description: 'Maximum invocation duration, e.g. 540s, 9m, or 250ms',
+      description:
+        'When to stop starting work, e.g. 540s, 9m, or 250ms; agent calls and commands that run then finish within their own time limits, so tick can take longer',
       default: '540s',
     }),
     'claim-margin': Flags.string({
@@ -133,9 +134,13 @@ export default class WorkflowTick extends WorkflowCommand {
       [
         `Resumed ${String(result.resumed.length)}; skipped ${String(result.skipped.length)}; observed ${String(result.observed)}.`,
         ...result.resumed.map(
-          ({ runId, outcome, message, nextWakeAt }) =>
+          ({ runId, outcome, message, nextWakeAt, pastDeadline }) =>
             `${runId}: ${outcome}${message === undefined ? '' : `: ${message}`}${
               nextWakeAt == null ? '' : ` (next wake ${new Date(nextWakeAt).toISOString()})`
+            }${
+              pastDeadline === undefined
+                ? ''
+                : `; ran ${formatElapsed(pastDeadline.durationMs)} past --timeout to let ${pastDeadline.steps.join(', ')} finish`
             }`,
         ),
         ...result.skipped.map(

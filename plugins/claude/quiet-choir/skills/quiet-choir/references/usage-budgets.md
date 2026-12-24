@@ -148,9 +148,10 @@ the step is a run-budget stop, which a `catch` or a settled map cannot hide.
 
 Not counted: an attempt in which no agent ran, also because it still waited for its turn, a rate
 limit, overload or refused login before any work, and a session that another step's failure or
-`workflow cancel` stopped. Counted: everything else, also a session that Ctrl-C or tick's deadline
-stopped. `attemptHistory[].endedBy` says what stopped an attempt from outside. A workflow that
-catches a failure and goes on repeats the call at every resume and reaches the limit too; use
+`workflow cancel` stopped. Counted: everything else, also a session that Ctrl-C stopped. Tick's
+deadline stops none: a running session finishes, and one that still waited does not start.
+`attemptHistory[].endedBy` says what stopped an attempt from outside. A workflow that catches a
+failure and goes on repeats the call at every resume and reaches the limit too; use
 `onError: 'return'`.
 
 ## Subscription rate-limit windows

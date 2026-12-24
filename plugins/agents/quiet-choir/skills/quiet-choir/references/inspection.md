@@ -395,11 +395,12 @@ message matching. `WorkflowRunError` names the root step/kind and exposes `runId
 `run`, and original `cause`; `-v` prints the saved stack. A map's initiating step stays `failed`; an
 interrupted sibling is `cancelled`, with a distinct cancellation message and `cancelledBy` set to
 the initiating step ID (null for a mapper-body failure or run interrupt). First
-Ctrl-C/SIGTERM/SIGHUP, or tick's --timeout, records run status `suspended` with
-`interruptedBy: { reason, at }` (such as `Workflow interrupted by SIGINT.`) and no root cause; an
-explicit cancellation records `cancelled` with root cause `{ stepId: null, error }`. Completed or
-handled failures leave `rootCause` null when the run completes. Resolved, validated actions still
-save success after abort.
+Ctrl-C/SIGTERM/SIGHUP records run status `suspended` with `interruptedBy: { reason, at }` (such as
+`Workflow interrupted by SIGINT.`) and no root cause. Tick's --timeout does so only for a run that
+it kept from its next step; otherwise the run ends
+[as its last calls did](waits.md#operate-a-parked-run). An explicit cancellation records `cancelled`
+with root cause `{ stepId: null, error }`. Completed or handled failures leave `rootCause` null when
+the run completes. Resolved, validated actions still save success after abort.
 
 `maps[id]` contains settled-map identity, status, and ordered item journals. Each committed item
 stores `{ ok, value/error }` and its owned step/nested-map IDs. Those outcomes replay as a unit; a

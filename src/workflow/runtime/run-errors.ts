@@ -179,7 +179,8 @@ export class WorkflowInputError extends Error {
  * rather than a deliberate cancel. When a run's `RunOptions.signal` aborts with this reason and the
  * abort interrupts the run, the runner drains in-flight work and saves a resumable `suspended`
  * checkpoint with `nextWakeAt` set to now and an `interruptedBy` note, then still rejects with
- * {@link WorkflowRunError}. Any other abort reason saves `cancelled`.
+ * {@link WorkflowRunError}. Any other abort reason saves `cancelled`. `RunOptions.drainSignal` takes
+ * the same reason, and lets running agent calls and commands finish first.
  *
  * @example
  * ```ts

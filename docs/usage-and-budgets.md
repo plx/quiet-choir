@@ -225,9 +225,10 @@ fork starts at zero.
   `workflow cancel` or by the embedding application.
 
 Everything else counts. That includes a rate limit in the middle of a session, a session that Ctrl-C
-or tick's deadline stopped, and one whose runner died. Each attempt records what stopped it from
-outside in `attemptHistory[].endedBy`: `no-session`, `interruption`, `cancellation` or
-`other-failure`. A new attempt has `no-session` until its agent starts.
+stopped, and one whose runner died. The deadline of `workflow tick` stops no session: a running one
+finishes and counts as it ends, and one that still waited does not start. Each attempt records what
+stopped it from outside in `attemptHistory[].endedBy`: `no-session`, `interruption`, `cancellation`
+or `other-failure`. A new attempt has `no-session` until its agent starts.
 
 **`retry.maxAttempts` above the limit wins**, because the author asked for it. After such a call has
 used all its attempts, the first plain resume is refused.

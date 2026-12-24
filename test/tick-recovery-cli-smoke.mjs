@@ -45,8 +45,8 @@ function killed(...args) {
   const result = command(...args);
   assert.equal(result.signal, 'SIGKILL', result.stderr || result.stdout);
 }
-async function until(condition, what) {
-  const deadline = Date.now() + 30_000;
+async function until(condition, what, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
   while (!condition()) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`);
     await delay(25);
@@ -261,13 +261,14 @@ export default defineWorkflow({ name: 'held', version: '1',
     '--full',
   );
   await delay(Math.max(0, parked.run.nextWakeAt - Date.now() + 100));
+  // The timeout must leave room to import the workflow and start the step.
   const timedOut = document(
     75,
     'tick',
     '--run',
     'T',
     '--timeout',
-    '5s',
+    '10s',
     '--claim-margin',
     '0ms',
     '--json',
@@ -285,8 +286,68 @@ export default defineWorkflow({ name: 'held', version: '1',
   const afterTimeout = document(0, 'tick', '--run', 'T', '--json');
   assert.deepEqual(afterTimeout.resumed, [{ runId: 'T', outcome: 'completed' }]);
   assert.equal(readFileSync(marker('T', 'before'), 'utf8'), 'before\n');
+
+  // Part 5: a command that runs at tick's --timeout finishes, and the next tick goes on after it.
+  const suiteFile = join(root, 'suite.mts');
+  const hold = `const fs = require('node:fs');
+${lifetimeCap}
+fs.appendFileSync(${JSON.stringify(marker('U', 'started'))}, 'started;');
+setInterval(() => { if (fs.existsSync(${JSON.stringify(marker('U', 'gate'))})) process.exit(0); }, 25);`;
+  writeFileSync(
+    suiteFile,
+    `import { defineWorkflow, z } from ${dist};
+export default defineWorkflow({ name: 'suite', version: '1', input: z.object({}), output: z.string(),
+  async run(ctx) {
+    await ctx.sleep('nap', 1500);
+    await ctx.exec('suite', [process.execPath, '-e', ${JSON.stringify(hold)}]);
+    return ctx.step('report', { input: null, schema: z.string(), run: () => 'reported' });
+  } });`,
+  );
+  const napping = document(75, 'execute', suiteFile, '--run-id', 'U', '--json', '--full');
+  await delay(Math.max(0, napping.run.nextWakeAt - Date.now() + 100));
+  // A tick whose timeout passes before the command has started refuses it; try again with more time.
+  let longOut = '';
+  for (let seconds = 5; longOut === ''; seconds *= 2) {
+    assert.ok(seconds <= 80, 'The command never started before the tick deadline.');
+    const long = spawn(
+      process.execPath,
+      cliArgs(['tick', '--run', 'U', '--timeout', `${String(seconds)}s`, '--claim-margin', '0ms']),
+      { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    let out = '';
+    let err = '';
+    long.stdout.setEncoding('utf8').on('data', (chunk) => {
+      out += chunk;
+    });
+    long.stderr.setEncoding('utf8').on('data', (chunk) => {
+      err += chunk;
+    });
+    const exit = once(long, 'close');
+    const exited = () => long.exitCode !== null;
+    await until(
+      () => err.includes('Tick timeout reached while run U was active.') || exited(),
+      'the tick deadline',
+      seconds * 1000 + 30_000,
+    );
+    await until(() => existsSync(marker('U', 'started')) || exited(), 'the command or the end');
+    const started = existsSync(marker('U', 'started'));
+    if (started) {
+      assert.ok(!exited(), err || out);
+      writeFileSync(marker('U', 'gate'), 'go');
+    }
+    const [code] = await exit;
+    assert.equal(code, 75, err || out);
+    if (started) longOut = out;
+  }
+  assert.match(
+    longOut,
+    /^U: suspended: Tick timeout reached\. \(next wake [^)]+\); ran [0-9]+m?s past --timeout to let suite finish$/mu,
+  );
+  const afterSuite = document(0, 'tick', '--run', 'U', '--json');
+  assert.deepEqual(afterSuite.resumed, [{ runId: 'U', outcome: 'completed' }]);
+  assert.equal(readFileSync(marker('U', 'started'), 'utf8'), 'started;');
   console.log(
-    'Tick recovery CLI: a SIGKILLed tick is recovered by the next tick, a crash loop stops at the persisted cap until an explicit resume, and signal or tick-timeout interruptions resume on the next tick.',
+    'Tick recovery CLI: a SIGKILLed tick is recovered by the next tick, a crash loop stops at the persisted cap until an explicit resume, signal or tick-timeout interruptions resume on the next tick, and a command that runs at the timeout finishes.',
   );
 } finally {
   rmSync(root, { recursive: true, force: true });

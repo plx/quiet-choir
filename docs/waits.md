@@ -344,11 +344,11 @@ quiet-choir workflow tick --state-dir /absolute/state --run review-1 --watch --t
 
 Tick reads checkpoints before importing any source. It resumes suspended runs whose `nextWakeAt` has
 arrived or whose open signal has an inbox delivery, including runs interrupted by a signal or a tick
-deadline (see [interruptions](#interruptions-and-the-claim-margin)), and recovers `running` runs
-whose owner is gone. It checks saved source bytes before import, claims the ordinary writer lock,
-and rechecks readiness and source bytes under ownership. Concurrent ticks cannot both import and
-launch the same due run. The normal replay compatibility checks still apply. Changed source reports
-`incompatible` without modifying the checkpoint; use explicit
+deadline (see [the deadline](#the-deadline)), and recovers `running` runs whose owner is gone. It
+checks saved source bytes before import, claims the ordinary writer lock, and rechecks readiness and
+source bytes under ownership. Concurrent ticks cannot both import and launch the same due run. The
+normal replay compatibility checks still apply. Changed source reports `incompatible` without
+modifying the checkpoint; use explicit
 [code-change recovery](decisions/0006-code-change-recovery.md).
 
 Before claiming a run, tick classifies both of its locks (the current lock and the legacy guard). A
@@ -406,56 +406,113 @@ resume started, with outcome `completed`, `suspended` (plus `nextWakeAt`, and a 
 interruption caused it), `interrupted` (with a `message`: the deadline fired after tick claimed a
 stale `running` run but before the runtime reopened it, so the run stays `running` with no owner,
 keeps the stale-recovery count tick saved, and the next tick recovers it as stale), `failed`,
-`cancelled` (only for a run saved as `cancelled`) or `incompatible` (each with a `message`).
-`skipped` has `{ runId, reason }` entries for runs left alone: `not due`, `no longer due` and
-`deadline` (with `nextWakeAt`), `locked`, and `orphans`, `crash-loop`, `incompatible`, `unreadable`
-or `cancelled` (with a `message`). A `locked` entry has a `message` only when tick moved a live
-owner's lock aside and could not put it back; it names where that lock is kept, and tick leaves the
-run alone for the rest of the invocation. `cancelled` means tick saved a stale or due run as
-cancelled because a forced `workflow cancel` had killed its owner before it saved, and either the
-run's cancel request names the dead lock tick retired, or an earlier tick accepted that request but
-could not save the run ([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). A
-`deadline` entry for a run tick never read, because the timeout had already fired, has a `message`
-instead of `nextWakeAt`. `observed` counts runs that were already completed, failed or cancelled.
-Each run appears in at most one entry; a later resume of the same run during `--watch` replaces its
-entry. Without `--run`, each scan visits runs in ascending run-ID order (by character code, so
-uppercase sorts before lowercase), whatever order the file system lists them in; `--max-runs N`
-therefore resumes the first N due runs in that order. It bounds executed resumes across the
-invocation; refusals before import do not count. With `--run`, exit is 0 when the run completed (in
-this tick or earlier), 75 when it is still pending (not due, suspended again, interrupted by the
-deadline or reported `interrupted`, locked, blocked by orphans, or skipped for the deadline), and 1
-when it failed, was cancelled (including a `cancelled` skip), or is crash-looping, incompatible or
-unreadable. `--watch` stops retrying a crash-looping run. Without `--run`, individual run outcomes
-do not change exit 0. Command errors retain the [CLI error contract](cli-contract.md).
+`cancelled` (only for a run saved as `cancelled`) or `incompatible` (each with a `message`). A
+`resumed` entry also has `pastDeadline: { durationMs, steps }` when tick ran past its deadline to
+let steps of the run finish: how long, and which steps. `skipped` has `{ runId, reason }` entries
+for runs left alone: `not due`, `no longer due` and `deadline` (with `nextWakeAt`), `locked`, and
+`orphans`, `crash-loop`, `incompatible`, `unreadable` or `cancelled` (with a `message`). A `locked`
+entry has a `message` only when tick moved a live owner's lock aside and could not put it back; it
+names where that lock is kept, and tick leaves the run alone for the rest of the invocation.
+`cancelled` means tick saved a stale or due run as cancelled because a forced `workflow cancel` had
+killed its owner before it saved, and either the run's cancel request names the dead lock tick
+retired, or an earlier tick accepted that request but could not save the run
+([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). A `deadline` entry for a
+run tick never read, because the timeout had already fired, has a `message` instead of `nextWakeAt`.
+`observed` counts runs that were already completed, failed or cancelled. Each run appears in at most
+one entry; a later resume of the same run during `--watch` replaces its entry. Without `--run`, each
+scan visits runs in ascending run-ID order (by character code, so uppercase sorts before lowercase),
+whatever order the file system lists them in; `--max-runs N` therefore resumes the first N due runs
+in that order. It bounds executed resumes across the invocation; refusals before import do not
+count. With `--run`, exit is 0 when the run completed (in this tick or earlier), 75 when it is still
+pending (not due, suspended again, interrupted by the deadline or reported `interrupted`, locked,
+blocked by orphans, or skipped for the deadline), and 1 when it failed, was cancelled (including a
+`cancelled` skip), or is crash-looping, incompatible or unreadable. `--watch` stops retrying a
+crash-looping run. Without `--run`, individual run outcomes do not change exit 0. Command errors
+retain the [CLI error contract](cli-contract.md).
 
 `--watch` waits for the next due time or an inbox filesystem event, with a one-second fallback scan
-for missed events. `--timeout` defaults to 540s and accepts ms/s/m/h; it bounds the whole
-invocation. Interruption asks active work to drain, so an uncooperative local callback can delay
-exit. Watch is a bounded local process; nothing starts automatically after it exits. Install cron or
-launchd if periodic ticking is desired, supplying absolute paths and a suitable executable PATH. For
-example:
+for missed events. `--timeout` defaults to 540s and accepts ms/s/m/h. It says when tick
+[stops starting work](#the-deadline), not when the command ends. Watch is a bounded local process;
+nothing starts automatically after it exits. Install cron or launchd if periodic ticking is desired,
+supplying absolute paths and a suitable executable PATH. For example:
 
 ```cron
 * * * * * cd /absolute/project && /absolute/node /absolute/quiet-choir/bin/run.js workflow tick --state-dir /absolute/state --json >> /absolute/tick.log 2>&1
 ```
 
+### The deadline
+
+When `--timeout` has passed, tick starts nothing new. What then happens to the run that it is
+resuming depends on what runs:
+
+- **Agent calls and commands (`ctx.exec`) finish.** Their own time limits bound them, and their
+  results are saved as usual, with usage, transcript and worktree changes. So a session that is
+  longer than `--timeout` is paid for once, and not again by every tick.
+- **A call or a command that has not started does not start.** That covers one that waits for an
+  [agent slot](agent-concurrency.md), one whose worktree is still being prepared, and the next
+  attempt of a failed one.
+- **A `ctx.step` callback is interrupted**, with the commands it runs through `context.exec`,
+  because a callback has no time limit. The same holds for `ctx.decide`, file effects and merges.
+  The next tick runs them again, under the usual at-least-once contract. A callback that ignores its
+  signal delays the end of the command.
+- **Questions and waits stay parked.** Nothing checks them any more.
+
+Then the run is saved:
+
+- A run that was kept from its next step is `suspended` with `nextWakeAt` set to now and
+  `interruptedBy: { reason: 'Tick timeout reached.', at }`. The next tick goes on with that step and
+  replays the finished ones from the checkpoint. This also holds when the workflow body caught the
+  refusal of that step and returned a value or threw an error of its own.
+- A run that only waits is suspended until its wait is due.
+- A run whose last step finished is `completed`. One whose call failed is `failed`, and tick never
+  resumes it.
+
+So the command can take longer than `--timeout`, by up to the time limit of the longest call or
+command: 5 minutes by default, and up to 2 hours in the packages of this repository. Tick logs this
+to stderr when the deadline passes, and the result says it afterwards:
+
+```json
+{
+  "resumed": [
+    {
+      "runId": "review-1",
+      "outcome": "suspended",
+      "nextWakeAt": 1798185600000,
+      "message": "Tick timeout reached.",
+      "pastDeadline": { "durationMs": 1384000, "steps": ["implement"] }
+    }
+  ]
+}
+```
+
+The text output adds `ran 23m04s past --timeout to let implement finish`. The other due runs of a
+batch wait until then, and this tick reports them as skipped `deadline`. Under cron the next ticks
+overlap with it: they skip the busy run as `locked` and resume the others.
+
+An agent that runs tick in its shell should keep this in mind. Such a shell stops waiting for a
+command after some minutes and may stop the command later, which interrupts the session after all.
+Use [`workflow start --resume`](cli-contract.md#workflow-start) there: it returns at once, and the
+run goes on in its own process.
+
+A `ctx.step` callback or a worktree `setup` that takes longer than the whole `--timeout` is started
+again by every tick. Give tick a longer `--timeout`, run a long command as `ctx.exec` instead of
+inside a callback, or resume the run with `workflow start --resume`.
+
 ### Interruptions and the claim margin
 
-When tick's `--timeout` fires, it interrupts in-flight resumes with a marked
-`RunInterruptedError('Tick timeout reached.')`. A first SIGINT, SIGTERM or SIGHUP to `execute`,
-`resume` or `tick` does the same with `Workflow interrupted by SIGTERM.` and similar. The runtime
-drains active work as for any interrupt, then saves the run as `suspended` with `nextWakeAt` set to
-now and `interruptedBy: { reason, at }`, and `execute`/`resume` still exit 130. Tick reports the
-resume as `suspended` with the reason as its `message` (exit 75 with `--run`). Because the run is
-due at once, the next tick resumes it and completed steps replay from the checkpoint; only the
-interrupted effects run again, under the usual at-least-once contract. `inspect` shows the run as
-`suspended` with an `Interrupted at …` line, and `inspect --watch` ends with exit 75. A run
-interrupted while it was parking a long sleep or a question-only wait is also due at once: the next
-tick imports it and it parks again, at the cost of one extra import. A new execution clears
-`interruptedBy`. Explicit or workflow-scoped cancellation (a `CancelledError`, or an embedder abort
-with any other reason) still saves `cancelled`, and a failure saves `failed`; tick never retries
-either. Embedders opt in by aborting `RunOptions.signal` with a `RunInterruptedError`. See
-[ADR 0029](decisions/0029-persist-interruptions-as-resumable-suspensions.md).
+A first SIGINT, SIGTERM or SIGHUP to `execute`, `resume` or `tick` stops running agent calls and
+commands too, also when the deadline has already passed. The runtime drains the active work and
+saves the run in the same way, with a reason such as `Workflow interrupted by SIGTERM.`, and
+`execute`/`resume` still exit 130. The next tick repeats the interrupted effects. `inspect` shows
+the run as `suspended` with an `Interrupted at …` line, and `inspect --watch` ends with exit 75. A
+run that a signal interrupted while it was parking a long sleep or a question-only wait is also due
+at once: the next tick imports it and it parks again, at the cost of one extra import. A new
+execution clears `interruptedBy`. Explicit or workflow-scoped cancellation (a `CancelledError`, or
+an embedder abort with any other reason) still saves `cancelled`, and a failure saves `failed`; tick
+never retries either. A signal differs from the deadline in one case: a body that throws an error of
+its own instead of the refusal of its next step ends `failed`. Embedders opt in by aborting
+`RunOptions.signal` with a `RunInterruptedError`, or `RunOptions.drainSignal` to stop as tick does
+at its deadline. See [ADR 0029](decisions/0029-persist-interruptions-as-resumable-suspensions.md).
 
 If the deadline fires after tick saved the stale-recovery count for a `running` run but before the
 runtime reopened it, nothing was saved as `suspended`: tick reports the resume as `interrupted`
@@ -465,22 +522,19 @@ interruption that shows no progress. A resume interrupted while the saved record
 is reported `failed`.
 
 `--claim-margin` stops tick from claiming a new run once less than the margin of its `--timeout`
-remains, so a resume is not started only to be interrupted at once. It accepts the same ms/s/m/h
-syntax, defaults to 10% of `--timeout` (54s for the default 540s), must be smaller than `--timeout`,
-and `0ms` disables it. A ready run seen inside the margin is left untouched and reported as skipped
-`deadline` with its `nextWakeAt`; the next tick picks it up. Inside the margin tick still reads each
-run's record, so terminal runs are still `observed`, not-due runs `not due` and unreadable record
-revisions `incompatible`, but it checks no locks, orphan processes, crash-loop count or workflow
-sources: a due or stale run that a full scan would report `locked`, `orphans`, `crash-loop` or
-`incompatible` (changed sources) is reported `deadline` (75 with `--run`), and the next tick
-classifies it. Once the timeout has fired, tick reads no more records: each run not yet reported is
-skipped `deadline` with a message saying tick did not read it and no `nextWakeAt`, while a run an
-earlier `--watch` pass reported keeps that entry. So past `--timeout` the scan adds at most the read
-in progress, not a read of every remaining run. Exit codes are unchanged. `--watch` ends when the
-margin starts instead of idling until the timeout. Size the timeout for the longest step you expect
-a tick to finish: a longer agent call is interrupted at the deadline and restarted by the next tick.
-After three interrupted sessions of the same step the run fails instead
-([the limit per step](usage-and-budgets.md#limit-the-sessions-of-one-step)).
+remains, so a resume is not started only to be stopped before its next step. It accepts the same
+ms/s/m/h syntax, defaults to 10% of `--timeout` (54s for the default 540s), must be smaller than
+`--timeout`, and `0ms` disables it. A ready run seen inside the margin is left untouched and
+reported as skipped `deadline` with its `nextWakeAt`; the next tick picks it up. Inside the margin
+tick still reads each run's record, so terminal runs are still `observed`, not-due runs `not due`
+and unreadable record revisions `incompatible`, but it checks no locks, orphan processes, crash-loop
+count or workflow sources: a due or stale run that a full scan would report `locked`, `orphans`,
+`crash-loop` or `incompatible` (changed sources) is reported `deadline` (75 with `--run`), and the
+next tick classifies it. Once the timeout has fired, tick reads no more records: each run not yet
+reported is skipped `deadline` with a message saying tick did not read it and no `nextWakeAt`, while
+a run an earlier `--watch` pass reported keeps that entry. So past `--timeout` the scan adds at most
+the read in progress, not a read of every remaining run. Exit codes are unchanged. `--watch` ends
+when the margin starts instead of idling until the timeout.
 
 `workflow pending --json` returns legacy question projections and general waits distinguished by
 `kind: "wait"`, including deadline, next check, count, last note, `lastError` (the latest tolerated

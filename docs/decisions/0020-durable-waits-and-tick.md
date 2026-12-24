@@ -57,9 +57,10 @@ with the completed-step baseline. Three consecutive recoveries without a new com
 automatic recovery until an explicit resume; a clean suspension or completion removes the counter.
 Only tick writes it, under ownership; the stale status itself stays derived.
 
-Tick's deadline interrupts in-flight resumes into resumable suspensions that are due at once, and a
-claim margin (default 10% of the timeout) stops new claims near the deadline, reporting ready runs
-as skipped `deadline`. See [ADR 0029](0029-persist-interruptions-as-resumable-suspensions.md).
+At its deadline tick starts nothing new, lets running agent calls and commands finish, and saves a
+run that has a next step as a resumable suspension that is due at once (#23, 2026-12-24). A claim
+margin (default 10% of the timeout) stops new claims near the deadline, reporting ready runs as
+skipped `deadline`. See [ADR 0029](0029-persist-interruptions-as-resumable-suspensions.md).
 
 A poll may instead declare its check as a command (#151): each observation runs it through the
 observation's non-durable `context.exec.json`, owned by the wait, and a pure

@@ -668,9 +668,9 @@ When an agent step ended the run, the hint and `next` now depend on that step's 
   If the cause lies outside the step, only the second entry is given, because no change of the step
   starts a new count.
 
-A suspended or stale run can hold a step without a session left too, such as one that tick's
-deadline stopped three times. Its `next` gives the entries of the last case instead of a plain
-resume (`resumeAdvice`).
+A suspended or stale run can hold a step without a session left too, such as one whose runner died
+three times. Its `next` gives the entries of the last case instead of a plain resume
+(`resumeAdvice`).
 
 The entries are computed from the record when they are shown, so `recoveryCause` keeps its kinds. A
 refusal has the cause `budget` with the new flag. The advice after it follows `budgetStop`, which

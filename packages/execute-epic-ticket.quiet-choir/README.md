@@ -57,7 +57,12 @@ node bin/run.js workflow execute packages/execute-epic-ticket.quiet-choir \
 - Leave `ticket` out to take the survey's pick; pass it to work on one ticket.
 - `--wait-mode block` keeps the landing child's CI and review waits in the process. Without it a
   long wait suspends the run, and `node bin/run.js workflow resume <run-id>` (or `workflow tick`)
-  continues it.
+  continues it. Tick starts nothing new after its `--timeout` (default 9 minutes), but it lets a
+  running session finish, so one tick can take up to 2 hours. It stops the check suite, which runs
+  in a step callback, and starts it again: give tick a `--timeout` longer than the suite. An agent
+  that would run tick in its shell should use
+  `node bin/run.js workflow start --resume --run-id <run-id>`, which returns at once and has no such
+  limit.
 - After an interruption, `node bin/run.js workflow resume <run-id>` restarts the body and reuses
   every completed effect: the survey, agent calls, the check suite, the push, the PR and, inside the
   `land/` frame, every completed effect of the child. The survey is frozen within a run, which pins
