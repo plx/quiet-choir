@@ -342,11 +342,13 @@ as cancelled saves `kind: 'cancelled'` with its cancelled step's ID; an unstarte
 `kind: 'cancelled'`, `attempts: 0` and a null `stepId`. A resume that finds a committed failure
 cancels unfinished items before scheduling them. If such an item had completed work before the
 interruption, it saves `attempts: 1` instead, and its outcome owns that work, so the replay check
-does not report it as skipped. An item that fails with a kind in the map's `throwOn` saves nothing:
-the map stops, keeps the outcomes it has and rejects, and a resume runs the items without one. With
-`cancelSiblings`, the first failure decides for the other items: after a `throwOn` failure none of
-their failures is saved, and after a saved one all are, whatever their kind. Ignored child-operation
-failures prevent the item from committing.
+does not report it as skipped. A step that several items share, through a view bound outside the
+map, belongs to the item that launched it. Once that item is saved, a resume refuses a later call of
+the step with `Duplicate step ID`, so run a shared step before the map. An item that fails with a
+kind in the map's `throwOn` saves nothing: the map stops, keeps the outcomes it has and rejects, and
+a resume runs the items without one. With `cancelSiblings`, the first failure decides for the other
+items: after a `throwOn` failure none of their failures is saved, and after a saved one all are,
+whatever their kind. Ignored child-operation failures prevent the item from committing.
 
 Named-map identity includes item inputs, resolved keys, original mapper source, optional version,
 and cwd; it excludes concurrency, `onError`, `throwOn` and `cancelSiblings`, so a journal recorded

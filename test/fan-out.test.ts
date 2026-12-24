@@ -2089,6 +2089,52 @@ describe('completed work of a cancelled item without the item in its ID (#939)',
     },
   );
 
+  it.for(['saved', 'cancelled'] as const)(
+    'refuses a later call of a shared step on a resume once the item that launched it is %s',
+    async (outcome, { stateDir, runs }) => {
+      const interrupt = new AbortController();
+      let resuming = false;
+      let blocked = 0;
+      const definition = workflow(async (ctx) => {
+        const view = ctx.within('v');
+        let shared: Promise<number> | undefined;
+        const setup = () => (shared ??= view.now('setup'));
+        await ctx.map(
+          'x',
+          [0, 1, 2],
+          { concurrency: resuming ? 1 : 2, onError: 'return', cancelSiblings: true },
+          async (item) => {
+            if (item === 0 && resuming) throw new Error('item failed');
+            if (item === 1) await setup();
+            // Item 2 then starts, and blocks, after this outcome is saved.
+            if (item === 1 && outcome === 'saved') return null;
+            const { signal } = ctx;
+            return new Promise<null>((_resolve, reject) => {
+              signal.addEventListener('abort', () => {
+                reject(signal.reason as Error);
+              });
+              blocked += 1;
+              if (blocked === 2) interrupt.abort(new Error('Workflow interrupted.'));
+            });
+          },
+        );
+        return setup();
+      });
+      await expect(
+        runs.run(definition, { ...options(stateDir), signal: interrupt.signal }),
+      ).rejects.toThrow('Workflow interrupted.');
+      const item = (await readRun(options(stateDir))).maps?.['x']?.items[1];
+      expect(item).toMatchObject(
+        outcome === 'saved' ? { status: 'completed', steps: ['v/setup'] } : { status: 'running' },
+      );
+
+      resuming = true;
+      await expect(runs.run(definition, { ...options(stateDir), resume: true })).rejects.toThrow(
+        'Duplicate step ID: "v/setup"',
+      );
+    },
+  );
+
   it('saves the launching items with work, and with a step only when its ID does not say them', async ({
     stateDir,
     runs,

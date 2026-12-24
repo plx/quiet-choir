@@ -342,6 +342,11 @@ claimed any more.
   starts.
 - **`mapItems` keeps its meaning.** Fork reuse and the healed check read it to tell which steps are
   independent, so a step launched through an outside view still counts as outside the map there.
+- **A shared step belongs to the item that launched it.** Items can share a step through an outside
+  view, such as a setup step whose promise the body keeps. Once the item that launched it is saved
+  or cancelled, a later call of that step in a resume is refused with `Duplicate step ID`, as for
+  the work of any saved item. Before this change, such a call still worked after a cancelled item.
+  Run a shared step before the map.
 - **Older records.** Work without the field is found by the #919 rule. A run that was interrupted
   with one of the two kinds before this change is still refused and needs a fork.
 - **Not identity.** The field is in no fingerprint. It is revision 35 of the record schema.

@@ -8,6 +8,11 @@
   map, and a child frame with a long ID that ran no step. Steps, settled maps and child frames now
   record which items launched them (`launchItems`, record schema revision 35). Older records resume
   as before. A run that was interrupted with such work before this change still needs a fork.
+  record which items launched them (`launchItems`, record schema revision 33). Older records resume
+  as before. A run that was interrupted with such work before this change still needs a fork. A step
+  that several items share through such a view belongs to the item that launched it, now also when
+  that item is cancelled: a resume refuses a later call of it with `Duplicate step ID`, so run a
+  shared step before the map.
 - Send the original request again when a decision transport changed its own (#937). Every attempt of
   `ctx.decide` got the same `state`, `questions` and `body.state` objects, so what a custom provider
   changed in them reached the next attempt, and a change of the questions reached the check of the
