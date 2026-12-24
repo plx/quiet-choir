@@ -10,9 +10,10 @@ the default and `cancelSiblings: true`, and a `'return'` map can cancel its own 
 #599: a settled failure keeps the kind of the attempt behind a wrapped error. Amended by #663: a map
 quiet-choir itself owns identifies its mapper by a version constant. Amended by #878: a step
 callback's own `AbortError` never becomes `cancelled` item data. Amended by #799 on 2026-12-24: a
-`'return'` map does not save an item failure of a kind in `throwOn`. Amended by #758: an accepted
-edit to a prompt template keeps committed items, and warns. Amended by #919 on 2026-12-24: an item
-that its map cancels claims the work it completed before an interruption.
+`'return'` map does not save an item failure of a kind in `throwOn`. Amended by #791 on 2026-12-24:
+a map gets no count of items that must succeed. Amended by #758: an accepted edit to a prompt
+template keeps committed items, and warns. Amended by #919 on 2026-12-24: an item that its map
+cancels claims the work it completed before an interruption.
 
 ## Context
 
@@ -226,7 +227,7 @@ that is likely to fail for the same reason.
 - **Forks** start fresh journals, as before.
 
 This covers an outage. It does not cover many items that fail for lasting reasons: a map still has
-no floor for how many items must succeed (#791).
+no floor for how many items must succeed (#791; see the amendment at the end).
 
 ## Amendment: an accepted template edit keeps committed items, and warns (#758, 2026-12-24)
 
@@ -292,3 +293,29 @@ still means an item without completed work.
 
 The saved shape does not change. An item that an older build already saved without its steps keeps
 that outcome, so such a run needs a fork.
+
+## Amendment: no count of items that must succeed, for now (#791, 2026-12-24)
+
+#791 asked for a floor: when too few items of a `'return'` map succeed, the map fails and a resume
+runs the failed items again. The option was designed and tried as `minOk: n`, and it is not built.
+
+The reported failure was an outage that failed every item. The kind of the failure is the better
+tool for that, because it needs no count and also works in the middle of a map. `throwOn` covers a
+used-up window and an overloaded provider, and an expired login has joined it
+([ADR 0007](0007-durable-failure-outcomes.md#amendment-an-expired-or-missing-login-791)). In a trial
+of 18 cases of the std patterns in which every call was refused with HTTP 401, all 18 completed
+without an answer when `authentication` was not listed, 7 with a floor of one, and none once it was.
+
+- **What stays open.** Many items fail, and the kind does not say why: a lost connection
+  (`unknown`), a program that dies without output (`protocol`), or every item at its deadline
+  (`timeout`). Listing such a kind in `throwOn` makes one crashed item fail the run. Until a run is
+  lost this way, the answer is a fork with `--reuse matching`, which asks only the failed items.
+- **No floor inside std.** A floor of one in the shared settled map would tolerate nothing in a map
+  with one item, such as a `mapReduce` with one chunk. A call that always fails would then fail
+  every resume, and the caller could not change it.
+- **What waiting costs.** Nothing. A floor changes no saved record and is no part of a map's
+  identity, so it can be added at any time.
+
+The design is kept in the closing comment of [#791](https://github.com/plx/quiet-choir/issues/791):
+held failures, the early stop, what a crash and a resume do, and the rules for short lists and
+nested maps.
