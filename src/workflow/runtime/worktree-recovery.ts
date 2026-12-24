@@ -143,8 +143,9 @@ export async function lostRegistration(
   );
 }
 
-// A removed or only partially created metadata directory is validation, not a filesystem crash:
-// surface it the same way as every other pre-launch registration check.
+// A path below a file, a symlink loop, or a directory that disappears between two checks is
+// validation, not a filesystem crash: surface it the same way as every other pre-launch
+// registration check.
 const missingMetadataCodes = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
 
 /** `lstat`, or undefined when nothing is there. A path below a file or a symlink loop is refused. */
