@@ -943,6 +943,56 @@ describe('requireGrants opt-in on entries (#577)', () => {
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
+  it('asks for the grant at a call that a prompt classes above its entry (#886)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const definition = (access: (options: { prompt?: string }) => 'read' | 'exec') => {
+      const vault = defineHarness({
+        name: 'vault',
+        revision: 1,
+        options: z.object({ prompt: z.string().min(1) }),
+        capabilities: { structuredOutput: 'native' },
+        access,
+      });
+      return defineWorkflow({
+        ...base,
+        requireGrants: true,
+        harnesses: [vault],
+        roster: defineRoster({ Look: { harness: 'vault' } }, { harnesses: [vault] }),
+        async run(ctx) {
+          await ctx.roster.Look.text('deploy', { prompt: 'deploy' });
+          return (await ctx.roster.Look.text('look', { prompt })).output;
+        },
+      });
+    };
+    const look = vi
+      .fn<HarnessAdapter['invoke']>()
+      .mockResolvedValueOnce(reply)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(reply);
+    const options = { stateDir, runId, input: null, adapters: { vault: { invoke: look } } };
+    // These are the pins of a build that classed every role exec.
+    await expect(
+      runs.run(
+        definition(() => 'exec'),
+        { ...options, grants: ['text', 'Look'] },
+      ),
+    ).rejects.toThrow('offline');
+    const byPrompt = definition((call) => (call.prompt === 'deploy' ? 'exec' : 'read'));
+    // No role needs a grant, so the body starts. The old pin does not cover the elevated call, also
+    // when its step is complete.
+    await expect(runs.run(byPrompt, { ...options, resume: true })).rejects.toThrow(
+      'Step deploy: Role Look requires exec access. Retry with --grant Look, --grant exec, or --grant all.',
+    );
+    expect(look).toHaveBeenCalledTimes(2);
+    const resumed = await runs.run(byPrompt, { ...options, resume: true, grants: ['Look'] });
+    expect(resumed.status).toBe('completed');
+    expect(resumed.capabilities?.requiredGrants).toEqual([]);
+    // Only the call that failed runs again.
+    expect(look).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps the run-level flag across resumes and does not pass it to a fork', async ({
     stateDir,
     runs,
