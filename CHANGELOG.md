@@ -160,6 +160,11 @@
   `workflow inspect` shows each value and its source. With a fixture harness only flags and
   `RunOptions` count. The merge-down, execute-epic-ticket and epic-burndown packages ask for neither
   step. The new fields are record schema revision 34.
+- Answer `no-go` from `std.patterns.gate` when a check did not run (#791; amends ADR 0068). A failed
+  assessor call made the decision `conditional-go`, also when no check ran at all. The dimension is
+  still listed in `failed`, and a dimension the assessor answered with `cannot-check` still gives
+  `conditional-go`. The steps do not change, so a run that resumes after its gate decides again from
+  the saved answers. To ask the failed assessors again, fork the run with `--reuse matching`.
 - Fail the run, resumably, on an expired or missing login instead of saving it as the final failure
   (#791; amends ADR 0007 and 0068). `authentication` joins `rate-limit` and `overloaded` in the
   `throwOn` list of every pattern of `quiet-choir/std`, of `std.flow.waves` and `std.flow.each`, and

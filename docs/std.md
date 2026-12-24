@@ -1724,7 +1724,7 @@ and the default skeptic prompt names `refuted: true`. Each dimension gets a disp
 | `undecided`    | A reported blocker whose failed seats left the vote open | `no-go` (fails closed) |
 | `downgraded`   | A reported blocker the panel refuted                     | `conditional-go`       |
 | `cannot-check` | The assessor could not assess the dimension              | `conditional-go`       |
-| `failed`       | The assessor call failed                                 | `conditional-go`       |
+| `failed`       | The assessor call failed, so nothing was checked         | `no-go` (fails closed) |
 
 Result: `decision`, `assessments` (`GateDimension`: `key`, `lens`, `assessment` or null, `challenge`
 (a `GateChallenge`: the panel's `outcome`, `upheld`, `against`, `missing`, `seats` and `reasons`) or
@@ -1741,7 +1741,9 @@ Steps: the settled map `<id>/dimension`, so dimension `k` records `<id>/dimensio
 map.
 
 Fails the run: an unfilled slot, empty `dimensions`, an invalid `seats` or `concurrency`, or a rule
-invalid for `seats`, before any effect. Journaled as data: failed assessors and seats.
+invalid for `seats`, before any effect. Journaled as data: failed assessors and seats. A resume
+decides the same way; `workflow execute --fork-from RUN --reuse matching` keeps the answers and asks
+the failed ones again.
 
 Recipe: [std-release-gate](../examples/patterns/std-release-gate.workflow.ts).
 

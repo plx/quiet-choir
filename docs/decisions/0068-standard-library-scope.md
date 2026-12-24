@@ -11,8 +11,8 @@
   below.
 - Amended by #766 on 2026-12-24: `std.flow.untilApproved` is the review and revise loop for typed
   drafts and the caller's own calls; see the amendment below.
-- Amended by #791 on 2026-12-24: nor an `authentication` failure, and the list is public; see the
-  last section.
+- Amended by #791 on 2026-12-24: nor an `authentication` failure, the list is public, and `gate`
+  answers `no-go` when a check did not run; see the last section.
 - Issue: #588 (the first modules; #802 built the rest)
 - Builds on: [0063](0063-bound-agents-and-typed-rosters.md) §3 (entries to spread),
   [0065](0065-workflow-packages.md) (packages) and [0067](0067-teams-as-typed-slots.md) §3 (patterns
@@ -227,7 +227,7 @@ The new value changes the JSON Schema of `HuntResult` on purpose. A workflow tha
 `output` has a new output schema, so an unfinished run of it needs `--accept-code-change`. The step
 IDs, the prompts and the mapper versions stay the same, and a finished hunt replays.
 
-## Amendment: an expired login, and a public list (#791)
+## Amendment: an expired login, a public list and a gate without an answer (#791)
 
 - **`authentication` joins the list.** An expired login fails every call after it, often in the
   middle of a panel. The rest of the panel then became missing votes, for good. The reason is the
@@ -236,3 +236,8 @@ IDs, the prompts and the mapper versions stay the same, and a finished hunt repl
   any workflow that imports std set it on their own calls and maps, instead of a copy that a later
   kind would miss. It lives here and not in the core, because which failures say nothing about the
   work is an opinion, and the core has none.
+- **`gate` answers `no-go` when a check did not run.** A failed assessor call made the decision only
+  `conditional-go`, so a gate whose six checks all crashed still let the subject through on
+  conditions. A gate fails closed, which already held for a missing skeptic. A dimension that the
+  assessor answered with `cannot-check` stays `conditional-go`: the check ran, and its summary names
+  the condition.

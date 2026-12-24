@@ -814,9 +814,9 @@ export default defineWorkflow({
 (`std.lenses.release` by default; `<id>/dimension/<key>/assess`, a `types.Assessment`), then gives
 each reported blocker to `seats` skeptics (default 1; `<id>/blocker/<key>/seat/<n>/verdict`). A
 refuted blocker is downgraded to a concern. The decision is `no-go` for a confirmed or undecided
-blocker, `conditional-go` for a concern, a downgrade, a dimension that could not be checked or a
-failed assessor, and `go` otherwise. The recipe shows the range as `std.exec.log` rendered by
-`std.text.commits` and a `std.exec.diffStat`.
+blocker or a failed assessor call (the dimension was not checked), `conditional-go` for a concern, a
+downgrade or a dimension the assessor could not check, and `go` otherwise. The recipe shows the
+range as `std.exec.log` rendered by `std.text.commits` and a `std.exec.diffStat`.
 
 <!-- skills-check: example pattern-std-release-gate -->
 
