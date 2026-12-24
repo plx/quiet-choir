@@ -208,13 +208,15 @@ const draft = primary.ok
   : await ctx.codex.value('fallback', { prompt: 'Write the fallback draft.' });
 ```
 
-Every effect that can fail takes `onError: 'return'`. `value`, `text`, `object`, `ctx.step`,
-`ctx.readFile`, `ctx.writeFile` and `ctx.merge` return `Settled<T>` in this mode:
-`{ ok: true, value }` or `{ ok: false, error: { message, kind, attempts } }`. `ctx.exec` and
-`ctx.exec.json` return `Settled<T, ExecStepError>`, whose error adds the exit `code`, `signal`,
-whether the command `started`, output heads and tails and, for `exec.json`, the bounded `parsed`
-stdout (see [commands and files](commands-files.md)). `ctx.workflow` returns
-`Settled<O, MapStepError>` and saves the child frame's outcome, so resume skips the child body (see
+Every effect that can fail takes `onError: 'return'`. `value`, `text`, `object`, `ctx.step` and
+`ctx.merge` return `Settled<T>` in this mode: `{ ok: true, value }` or
+`{ ok: false, error: { message, kind, attempts } }`. `ctx.readFile` and `ctx.writeFile` return
+`Settled<T, FileStepError>`, whose error adds a `reason` such as `missing` or `changed`, the `path`
+and, after a failed `ifMatch`, `foundSha256`. `ctx.exec` and `ctx.exec.json` return
+`Settled<T, ExecStepError>`, whose error adds the exit `code`, `signal`, whether the command
+`started`, output heads and tails and, for `exec.json`, the bounded `parsed` stdout (see
+[commands and files](commands-files.md)). `ctx.workflow` returns `Settled<O, MapStepError>` and
+saves the child frame's outcome, so resume skips the child body (see
 [child workflows](child-workflows.md)). The success value retains its normal type; `text`/`object`
 values include `output`, `sessionId`, and `usage`, while `value` returns only output. The final
 failure, after applicable retries, is saved as `settled-failed`. Replay returns that exact failure
@@ -237,14 +239,15 @@ const votes = results.flatMap((result) => (result.ok ? [result.value] : []));
 ```
 
 A settled map runs all items and journals the ordered `Settled<U, MapStepError>[]`. Errors contain
-`message`, `kind`, `attempts`, and `stepId` (null for a mapper-body failure). Add
-`cancelSiblings: true` to stop after the first failure instead: the rest return `kind: 'cancelled'`
-entries (`attempts: 0` and a null `stepId` for items that never started). Run cancellation,
-checkpoint errors, configuration errors, and authoring guards still reject. The full map ID names
-the journal; items prefix explicit leaves with the map ID and key/index. Resume skips committed
-mappers and returns their exact saved outcomes, including ordinary thrown body errors and caught
-fallback results. Incomplete items execute again. Do not use this to hide ignored operation
-failures: every launched child must still be awaited.
+`message`, `kind`, `attempts`, and `stepId` (null for a mapper-body failure). `kind` is the failing
+effect's, also when the mapper of a nested map wrapped its error. Add `cancelSiblings: true` to stop
+after the first failure instead: the rest return `kind: 'cancelled'` entries (`attempts: 0` and a
+null `stepId` for items that never started). Run cancellation, checkpoint errors, configuration
+errors, and authoring guards still reject. The full map ID names the journal; items prefix explicit
+leaves with the map ID and key/index. Resume skips committed mappers and returns their exact saved
+outcomes, including ordinary thrown body errors and caught fallback results. Incomplete items
+execute again. Do not use this to hide ignored operation failures: every launched child must still
+be awaited.
 
 Map inputs/results must be lossless JSON. Every map schedules the items present when it is called;
 settled mappers receive JSON copies of that snapshot. Identity hashes item inputs, resolved keys,
@@ -273,18 +276,19 @@ previous filesystem edits remain.
 Kinds include `timeout`, `idle-timeout` (no output for `idleTimeoutMs`), `rate-limit`, `overloaded`,
 `invalid-request`, `schema`, `authentication`, `permission`, `turn-limit`, `budget-limit`,
 `output-limit`, `process`, `protocol`, `configuration`, `cancelled`, and `unknown`. `configuration`
-appears only on a run's `rootCause`, for a configuration refusal raised before the effect's attempt
-(a dry-run refusing a Git worktree effect, a missing grant); it is never retried or settled, and
-`retry.on: ['configuration']` matches nothing. HTTP 400/404/422 is `invalid-request` (an unknown
-model, an invalid effort or option) and 500/502/503/529 is `overloaded`. Classification uses
-structured protocol metadata, process codes, or error types. The Codex adapter's protocol layer also
-classifies Codex's own `rate limit exceeded` terminal errors and reconnect notices as `rate-limit`;
-plain messages from other errors are still never guessed. Custom adapters can set
-`HarnessErrorDetails.kind`, or `ProtocolFailure.kind` from their protocol parser; the first wins
-over the second, which wins over the HTTP status; an adapter kind of `configuration` is classified
-`unknown`, since that kind is reserved for refusals before an attempt. Broadly typed options with a
-dynamic `onError` produce a union result; preserve the literal mode (or explicitly use
-`onError: 'throw'`) to narrow it.
+is a `ConfigurationError`, raised before the effect's attempt (a dry-run refusing a Git worktree
+effect, a missing grant) or inside it (a missing harness or process adapter, a worktree base that
+does not resolve). It appears on the attempt, if any, and on the run's `rootCause`. It is never
+retried or settled, and `retry.on: ['configuration']` is accepted but matches nothing. HTTP
+400/404/422 is `invalid-request` (an unknown model, an invalid effort or option) and 500/502/503/529
+is `overloaded`. Classification uses structured protocol metadata, process codes, or error types.
+The Codex adapter's protocol layer also classifies Codex's own `rate limit exceeded` terminal errors
+and reconnect notices as `rate-limit`; plain messages from other errors are still never guessed.
+Custom adapters can set `HarnessErrorDetails.kind`, or `ProtocolFailure.kind` from their protocol
+parser; the first wins over the second, which wins over the HTTP status; an adapter kind of
+`configuration` is classified `unknown`, since that kind is reserved for a `ConfigurationError`.
+Broadly typed options with a dynamic `onError` produce a union result; preserve the literal mode (or
+explicitly use `onError: 'throw'`) to narrow it.
 
 Do not use `Promise.race` or `Promise.any` over durable operations. Replay timing can pick a
 different winner, and the runner drains losing work instead of cancelling it. Use an agent's

@@ -210,10 +210,11 @@ attempt totals may be low, because of legacy checkpoints or attempts with unknow
 (`errorKind` is null for a body failure and for a record from before the kind was stored without an
 attempt to read it from) or null, and `warnings` the run's warnings, de-duplicated and capped at 20
 followed by a note that says how many more exist. `errorKind` is `configuration`, which is never
-retryable, for a configuration refusal raised before the root effect's attempt, such as a dry-run
-refusing a Git worktree effect or a missing grant; the same kind fills the `workflow list` row's
-`errorKind` and the `workflow.failed` document's `error.details`. Records written before schema
-revision 14 keep the `unknown` they recorded for such a refusal.
+retryable, for a configuration failure of the root effect: a refusal before its attempt, such as a
+dry-run refusing a Git worktree effect or a missing grant, or a failure inside it, such as a missing
+harness adapter. The same kind fills the `workflow list` row's `errorKind` and the `workflow.failed`
+document's `error.details`. Older records keep the `unknown` they recorded: for a refusal, those
+from before schema revision 14, and for a failure inside an attempt, those from before #514.
 
 A suspension (exit 75) returns
 `{kind:"workflow.run.suspended", ok:true, exitCode:75, runId, stateDir, pending, resumeCommand, nextWakeAt, summary}`,
@@ -540,18 +541,19 @@ in-memory run record. Failures retain the usual error document and exits, adding
 Temporary state has already been removed on normal exit; dry-run never overwrites the
 requested/default state directory. `workflow fixtures ID --json` returns version-1 fixture JSON from
 a completed run: its agent outputs, settled agent failures and agent failures the workflow absorbed
-(a body `try/catch` or a settled map item) as `error` rules with their recorded `kind` when it is
-not `unknown`, and its completed command results as `exec` rules with environment and stdin digests
-only. Settled and absorbed command failures that a command result reproduces (an exit code outside
-`okExitCodes` or an `exec.json` schema failure) become `exec` rules with their exit `code` and
-recorded output; other command failures become `exec` rules with `error`, their `kind` unless it is
-`process`, and their exit code, signal, output and `started` in `diagnostics`. Commands that step
-callbacks and poll observers ran through `context.exec` become `exec` rules keyed by the parent's
-ID, from a step's latest attempt or a poll's terminal check, with `call` only when the parent ran
-more than one matching command. `ctx.decide` steps become `decisions` entries: completed ones with
-their answers, settled and absorbed failures as `error` entries, except a configuration failure,
-which gets none. `"commands": "fixture"` is set when the run has at least one completed or failed
-command, or any recorded inner command. See [workflow rehearsal](rehearsal.md).
+(a body `try/catch` or a settled map item) as `error` rules with their recorded `kind`, except
+`unknown`, `cancelled` and `configuration`, and its completed command results as `exec` rules with
+environment and stdin digests only. Settled and absorbed command failures that a command result
+reproduces (an exit code outside `okExitCodes` or an `exec.json` schema failure) become `exec` rules
+with their exit `code` and recorded output; other command failures become `exec` rules with `error`,
+their `kind` unless it is `process`, and their exit code, signal, output and `started` in
+`diagnostics`. Commands that step callbacks and poll observers ran through `context.exec` become
+`exec` rules keyed by the parent's ID, from a step's latest attempt or a poll's terminal check, with
+`call` only when the parent ran more than one matching command. `ctx.decide` steps become
+`decisions` entries: completed ones with their answers, settled and absorbed failures as `error`
+entries, except a configuration failure, which gets none. `"commands": "fixture"` is set when the
+run has at least one completed or failed command, or any recorded inner command. See
+[workflow rehearsal](rehearsal.md).
 
 Failures have these fields:
 
@@ -560,7 +562,7 @@ Failures have these fields:
 | `kind`, `ok`, `exitCode`      | `"workflow.error"`, `false`, and the process exit code                                                                                                                                                                                                                            |
 | `error.code`, `error.message` | Stable code and diagnostic naming the root effect when available                                                                                                                                                                                                                  |
 | `error.stepId`                | Root failing effect, or null for a body failure or interruption; never an aborted sibling                                                                                                                                                                                         |
-| `error.details`               | Structured context: lock PID/host, schema issues, input source/position, compatibility comparison, or available run IDs; `{errorKind, retryable}` for `workflow.failed`, the root cause's kind (`configuration` for a refusal before the effect's attempt)                        |
+| `error.details`               | Structured context: lock PID/host, schema issues, input source/position, compatibility comparison, or available run IDs; `{errorKind, retryable}` for `workflow.failed`, the root cause's kind (`configuration` for a configuration failure)                                      |
 | `runId`, `stateDir`           | Requested/generated ID and absolute storage directory when known; otherwise null                                                                                                                                                                                                  |
 | `status`                      | Actual saved checkpoint status, or null when unavailable                                                                                                                                                                                                                          |
 | `summary`                     | execute, resume and answer without `--full`, and inspect with `--summary`: the compact run result, or null when unavailable                                                                                                                                                       |

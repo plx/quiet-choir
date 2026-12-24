@@ -113,6 +113,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '22': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 23 (#760) changed only nested shapes of failed commands, so it repeats 22.
   '23': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 24 (#755, #515) changed only nested shapes of failures and events, so it repeats 23.
+  '24': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -175,6 +177,9 @@ const revisionTwentyTwoReadDigest =
 // digest(fixturesFromRun(readRun(...))) of the same fixture, computed on the same unmodified main.
 const revisionTwentyTwoExportDigest =
   '9153326f98b72ee482d83397973b5aed4fbb821d33fc55c05403f131bbbfaa17';
+// digest(readRun(...)) of the installed revision-twenty-three fixture, computed on unmodified main a4fd4a2.
+const revisionTwentyThreeReadDigest =
+  '2d7aff703c64c3eae8cdf22c2f08447b0353984c2203ffe624552ad3830200d9';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -215,6 +220,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.6.7',
     run: '37e2d96b2429443c1fb52883310b63956284fa7694057c17997955a7329dd6b4',
     steps: '0f113295e0cb0c2f8256d6cb0ae2e6d861733012222d9b9bb5338c2e5a27d1fb',
+  },
+  '24': {
+    zod: '4.6.7',
+    run: 'cb9b56071b92a2a5e6cb3fbba4becb89c93ccf29582b6a06ffc56fe7e0a433e7',
+    steps: 'b416e0721efb7d55d9a2385fb77a557809c6f26e9e5c8f3979569a99e74bb273',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -1883,7 +1893,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(23);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(24);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -3538,6 +3548,201 @@ describe('revision-twenty-two records (failed commands before started and heads,
       { stdoutHead: 'x'.repeat(1025) },
     ]) {
       await edit({ ...added, ...bad });
+      await expect(readRun({ stateDir, runId })).rejects.toThrow();
+    }
+  });
+});
+
+describe('revision-twenty-three records (settled file failures before reasons, #755)', () => {
+  const runId = 'revision-twenty-three';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/revision-twenty-three-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  const ran: string[] = [];
+  const execRunner: ProcessRunner = {
+    run: ({ command }) => {
+      ran.push(Array.isArray(command) ? String(command[1]) : '');
+      return Promise.reject(
+        new ExecError('fixture-tool exceeded its 300ms deadline.', 'timeout', {
+          code: null,
+          signal: 'SIGTERM',
+          stdout: '',
+          stderr: '',
+          truncated: false,
+          durationMs: 327,
+        }),
+      );
+    },
+  };
+  let stage: 'refused' | 'tail' | 'done';
+  beforeEach(() => {
+    ran.length = 0;
+    stage = 'done';
+  });
+  // The generating run's definitions: every identity is versioned or callback-free, so a test
+  // transformer cannot change it.
+  const child = defineWorkflow({
+    name: 'schema-revision-child',
+    version: '1',
+    input: z.null(),
+    output: z.null(),
+    async run(ctx) {
+      await ctx.map('items', [0], { concurrency: 1 }, async () => {
+        try {
+          await ctx.exec('slow', ['fixture-tool', 'slow']);
+        } catch (error) {
+          throw new Error('wrapper', { cause: error });
+        }
+      });
+      return null;
+    },
+  });
+  const absent = 'quiet-choir-fixture/none.md';
+  const failingFiles = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.record(z.string(), z.json()),
+    children: [child],
+    async run(ctx) {
+      await ctx.now('prepare');
+      const back = { onError: 'return' } as const;
+      const settled = async (call: Promise<{ ok: boolean; error?: unknown }>) =>
+        ((await call).error ?? null) as JsonValue;
+      const output = {
+        missing: await settled(ctx.readFile('missing', absent, back)),
+        directory: await settled(ctx.readFile('directory', '.', back)),
+        baseline: await settled(
+          ctx.writeFile('baseline', absent, 'new', { ...back, ifMatch: '0'.repeat(64) }),
+        ),
+        frame: await settled(ctx.workflow('frame', child, null, back)),
+      };
+      if (stage === 'refused')
+        await ctx.claude.text('edit', {
+          prompt: 'x',
+          tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write'],
+        });
+      if (stage === 'tail') throw new Error('fixture tail');
+      return output;
+    },
+  });
+  const files = ['missing', 'directory', 'baseline'];
+  const runFailedLines = (record: RunRecord): unknown[] =>
+    recordEventLines(record, null, 'all')
+      .lines.map((line) => JSON.parse(line) as { ev: string })
+      .filter((line) => line.ev === 'run.failed');
+
+  it('read exactly as on main', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(23);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(revisionTwentyThreeReadDigest);
+  });
+
+  it('follow as on main: the refusal before a later resume has no error kind (#515)', async () => {
+    await install();
+    const [refused, last] = runFailedLines(await readRun({ stateDir, runId }));
+    expect(refused).toMatchObject({ step: 'edit' });
+    expect(refused).not.toHaveProperty('errorKind');
+    expect(refused).not.toHaveProperty('retryable');
+    expect(last).toMatchObject({ msg: 'fixture tail' });
+  });
+
+  it('resume with every settled failure replayed as saved, without a reason', async () => {
+    await install();
+    const original = await readRun({ stateDir, runId });
+    const resumed = await runWorkflow(failingFiles, {
+      ...options,
+      stateDir,
+      runId,
+      resume: true,
+      execRunner,
+    });
+    expect(ran).toEqual([]);
+    expect(resumed.output).toEqual({
+      missing: {
+        message: "ENOENT: no such file or directory, open '/quiet-choir-fixture/none.md'",
+        kind: 'process',
+        attempts: 1,
+      },
+      directory: { message: 'File effects require a regular file.', kind: 'unknown', attempts: 1 },
+      baseline: {
+        message: 'File ifMatch failed: current content does not match the expected baseline.',
+        kind: 'unknown',
+        attempts: 1,
+      },
+      frame: { message: 'wrapper', kind: 'unknown', attempts: 1, stepId: 'frame/items/0/slow' },
+    });
+    const saved = await readRun({ stateDir, runId });
+    expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
+    expect(saved.steps).toEqual(original.steps);
+    expect(saved.children).toEqual(original.children);
+  });
+
+  it('resume into the same refusal, whose event keeps its kind beside the old one (#515)', async () => {
+    await install();
+    stage = 'refused';
+    const resume = { ...options, stateDir, runId, resume: true, execRunner } as const;
+    await expect(runWorkflow(failingFiles, resume)).rejects.toThrow('--grant write');
+    stage = 'tail';
+    await expect(runWorkflow(failingFiles, resume)).rejects.toThrow('fixture tail');
+    const record = await readRun({ stateDir, runId });
+    const refusals = record.events?.filter((event) => event.stepId === 'edit') ?? [];
+    expect(refusals.map((event) => event.errorKind)).toEqual([undefined, 'configuration']);
+    const lines = runFailedLines(record);
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).not.toHaveProperty('errorKind');
+    expect(lines[2]).toMatchObject({ step: 'edit', errorKind: 'configuration', retryable: false });
+    await editSnapshot(runId, (raw) => {
+      for (const event of raw['events'] as Record<string, unknown>[]) event['errorKind'] = 'other';
+    });
+    await expect(readRun({ stateDir, runId })).rejects.toThrow();
+  });
+
+  it('fork with every settled file failure copied as saved', async () => {
+    await install();
+    const source = await readRun({ stateDir, runId });
+    const fork = await runWorkflow(failingFiles, {
+      ...options,
+      stateDir,
+      runId: 'fork',
+      input: null,
+      forkFrom: { runId, reuse: 'matching' },
+      execRunner,
+    });
+    for (const id of files) {
+      expect(fork.steps[id]?.reusedFrom, id).toMatchObject({ runId });
+      expect(fork.steps[id]?.settledError, id).toEqual(source.steps[id]?.settledError);
+    }
+  });
+
+  it('validate the reason a newer record adds, and keep it through a read', async () => {
+    await install();
+    const edit = (fields: object) =>
+      editSnapshot(runId, (raw) => {
+        raw['schemaRevision'] = SUPPORTED_SCHEMA_REVISION;
+        const step = (raw['steps'] as Record<string, Record<string, object>>)['missing'];
+        if (step === undefined) throw new Error('fixture has no missing step');
+        Object.assign(step['settledError'] ?? {}, fields);
+      });
+    for (const added of [
+      { reason: 'missing', path: 'docs/none.md', foundSha256: null },
+      { reason: 'changed', path: 'docs/none.md', foundSha256: '0'.repeat(64) },
+    ]) {
+      await edit(added);
+      expect((await readRun({ stateDir, runId })).steps['missing']?.settledError).toMatchObject(
+        added,
+      );
+    }
+    for (const bad of [{ reason: 'gone' }, { path: 1 }, { foundSha256: 'abc' }]) {
+      await edit({ reason: 'missing', path: 'docs/none.md', foundSha256: null, ...bad });
       await expect(readRun({ stateDir, runId })).rejects.toThrow();
     }
   });

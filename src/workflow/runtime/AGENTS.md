@@ -151,10 +151,13 @@ is export-only: it rides on existing saves and is never an identity, replay or r
 capture is bounded head/tail unless the caller refuses it (`overflow: 'fail'`, policy); structured
 output must reject truncation. What a failed command keeps is built once, in the `ExecError`
 constructor, and turned into a settled failure only by `execStepError` in `step-error.ts`. It
-describes the command, never the runtime's Git around it (`failureAroundCommand`). File receipts
-contain hashes, not write content; reads remain memoized snapshots. Conditional rename is
-optimistic, not protection from unrelated writers. Guard bodies have terminal journaled outcomes so
-an already replayed restore cannot be followed by a rerun mutation. See
+describes the command, never the runtime's Git around it (`failureAroundCommand`). A file failure
+gets its reason where `files.ts` refuses the file, and `fileStepError` settles it; its message has
+the path as the workflow passed it, not the resolved one. A path that does not resolve is the
+effect's failure: the lexical path is its identity, and it is never opened, because it may lead
+outside cwd. File receipts contain hashes, not write content; reads remain memoized snapshots.
+Conditional rename is optimistic, not protection from unrelated writers. Guard bodies have terminal
+journaled outcomes so an already replayed restore cannot be followed by a rerun mutation. See
 [ADR 0021](../../../docs/decisions/0021-durable-commands-and-files.md).
 
 Worktree isolation belongs above harness adapters and uses ProcessRunner for tracked Git commands.

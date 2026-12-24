@@ -783,9 +783,9 @@ it('rejects a missing harness inside a settled map instead of journaling it', as
   await expect(runWorkflow(definition, options())).rejects.toThrow('No harness adapter configured');
   const saved = await readRun(options());
   expect(saved.maps?.['items']?.items[0]?.status).toBe('running');
-  // The live attempt recorded the missing adapter, so neither kind becomes configuration (#311).
-  expect(saved.steps['items/0/ask']?.attemptHistory?.at(-1)?.errorKind).toBe('unknown');
-  expect(saved.rootCause).toMatchObject({ stepId: 'items/0/ask', errorKind: 'unknown' });
+  // The live attempt and the root cause agree with a refusal before an attempt (#514).
+  expect(saved.steps['items/0/ask']?.attemptHistory?.at(-1)?.errorKind).toBe('configuration');
+  expect(saved.rootCause).toMatchObject({ stepId: 'items/0/ask', errorKind: 'configuration' });
 });
 
 it('journals a domain error that reuses the CheckpointError class as a settled outcome', async () => {
@@ -808,6 +808,55 @@ it('journals a domain error that reuses the CheckpointError class as a settled o
     },
   ]);
 });
+
+it.each([
+  // A mapper that wraps the error in the settled map itself: the settled error is the attempt's.
+  ['direct', 'timeout', true, { message: 'slow', kind: 'timeout' }],
+  ['nested', 'timeout', false, { message: 'slow', kind: 'timeout' }],
+  // Wrapped inside a nested map, only the message is the wrapper's (#599).
+  ['nested', 'timeout', true, { message: 'wrapper', kind: 'timeout' }],
+  // A callback's own AbortError, wrapped, is a failure of the item, not a cancellation by the map.
+  ['nested', 'abort', true, { message: 'wrapper', kind: 'unknown' }],
+  ['nested', 'abort', false, { message: 'slow', kind: 'cancelled' }],
+] as const)(
+  'settles a %s %s failure (wrapped: %s) with the kind of its attempt',
+  async (shape, failure, wrap, expected) => {
+    const step = async (ctx: WorkflowContext) => {
+      try {
+        return await ctx.step('run', {
+          input: null,
+          schema: z.null(),
+          run() {
+            const error = new Error('slow');
+            if (failure === 'abort') error.name = 'AbortError';
+            else Object.assign(error, { code: 'ETIMEDOUT' });
+            throw error;
+          },
+        });
+      } catch (error) {
+        throw wrap ? new Error('wrapper', { cause: error }) : error;
+      }
+    };
+    let broken = true;
+    const definition = workflow(async (ctx) => {
+      const settled = await ctx.map('outer', [0], { concurrency: 1, onError: 'return' }, () =>
+        shape === 'direct' ? step(ctx) : ctx.map('inner', [0], { concurrency: 1 }, () => step(ctx)),
+      );
+      if (broken) throw new Error('tail');
+      return settled;
+    });
+    const stepId = shape === 'direct' ? 'outer/0/run' : 'outer/0/inner/0/run';
+    await expect(runWorkflow(definition, options())).rejects.toThrow('tail');
+    const saved = await readRun(options());
+    expect(saved.steps[stepId]?.attemptHistory?.at(-1)?.errorKind).toBe(
+      failure === 'abort' ? 'cancelled' : 'timeout',
+    );
+    broken = false;
+    expect((await runWorkflow(definition, { ...options(), resume: true })).output).toEqual([
+      { ok: false, error: { ...expected, attempts: 1, stepId } },
+    ]);
+  },
+);
 
 it('rejects non-JSON mapper outputs instead of committing a fallback', async () => {
   const definition = workflow((ctx) =>
@@ -1525,13 +1574,13 @@ describe('FailureOrigins root-cause kinds (#311)', () => {
     });
   });
 
-  it('keeps unknown for a configuration error an attempt remembered', () => {
+  it('classifies a configuration error an attempt remembered as configuration too (#514)', () => {
     const origins = new FailureOrigins();
     const error = new ConfigurationError('No harness adapter configured for codex.');
     origins.remember(error, 'edit', 'codex');
     expect(origins.root(error, rootCauseKind)).toMatchObject({
       stepId: 'edit',
-      errorKind: 'unknown',
+      errorKind: 'configuration',
       effect: 'codex',
     });
   });

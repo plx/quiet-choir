@@ -1024,7 +1024,10 @@ describe('inner command records (#317)', () => {
   it('records a runner rejection as an error and drops the record on an attempt without commands', async () => {
     let attempts = 0;
     const runner: ProcessRunner = {
-      run: () => Promise.reject(Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })),
+      run: () =>
+        Promise.reject(
+          Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT', syscall: 'spawn gh' }),
+        ),
     };
     const run = (runId: string, onSettled?: (attempt: number) => Promise<void> | void) =>
       runWorkflow(

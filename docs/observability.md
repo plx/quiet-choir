@@ -158,7 +158,7 @@ tail -n +1 -F /abs/review-42.events.jsonl | grep --line-buffered '"ev":"step.fai
 | `ev`        | Event type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `step`      | Full step ID; on `run.failed`, the root effect when known; on `wait.tolerated`, the wait ID                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `attempt`   | Persisted attempt count, on `step.failed` and `step.settled` only                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `errorKind` | The recorded failure kind, on `step.failed` and on `run.failed` that names a root effect (`step`); null on `step.failed` when the attempt recorded none. On `run.failed` it is `configuration` for a configuration refusal raised before the effect's attempt. Absent on every other line                                                                                                                                                                                                                       |
+| `errorKind` | The recorded failure kind, on `step.failed` and on `run.failed` that names a root effect (`step`); null on `step.failed` when the attempt recorded none. It is `configuration` for a `ConfigurationError`, raised before the effect's attempt or inside it. Absent on every other line                                                                                                                                                                                                                          |
 | `retryable` | Whether `errorKind` is a transient kind (`rate-limit`, `overloaded`, `timeout`, `idle-timeout`), as in failure documents; present exactly when `errorKind` is. It does not promise that the runtime retries the step                                                                                                                                                                                                                                                                                            |
 | `harness`   | The event's harness, or the one last seen on an agent event for this step in this process                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `ms`        | Step events: time since the step's latest start in this process. Terminal run events: time since this execution's `run.started`. Omitted when no start was seen in this process                                                                                                                                                                                                                                                                                                                                 |
@@ -260,13 +260,13 @@ started without `--events`. It reads the run record with the code-free reader `i
 imports the workflow, and derives each line from what the record keeps:
 
 - **Run events.** Every run lifecycle, `phase` and `log` entry of the record's event list becomes
-  one line. `run.failed` carries its root step and error message, and, for a root step, the pair:
-  the latest execution reads `rootCause`; an earlier execution, whose `rootCause` a later resume may
-  have replaced, takes the kind of the root step's last failed attempt recorded in that execution,
-  and writes no pair when the record has no such attempt. That is the kind the live line carried:
-  `rootCause.errorKind` classifies the root step's remembered error, the one its last failed attempt
-  recorded, also through nested maps and mapper wrappers, while a refusal raised before any attempt
-  (such as `configuration`) leaves no attempt, so no pair.
+  one line. `run.failed` carries its root step and error message, and, for a root step, the pair of
+  the live line: the entry keeps the kind itself. An entry saved before schema revision 24 does not.
+  For it the latest execution reads `rootCause`; an earlier execution, whose `rootCause` a later
+  resume may have replaced, takes the kind of the root step's last failed attempt recorded in that
+  execution, which is the kind the live line carried, also through nested maps and mapper wrappers.
+  A refusal raised before any attempt (such as a missing grant) left no attempt, so its line then
+  has no pair.
 - **Tolerated poll errors.** Each tolerated poll error is a `wait.tolerated` entry in the same event
   list, saved with the wait's `lastError`, so it becomes one line in order before the wait settles.
   It shares the 500-entry cap below with phase and log entries.
@@ -395,22 +395,25 @@ awaited.
 
 `rootCause` is `{ stepId, error, errorKind, effect }`: `errorKind` is the classified kind of the
 root effect's failure, null for a body failure, and absent in records from before the field. A
-configuration refusal raised before the effect's attempt, so with no attempt to classify it (a
-dry-run refusing a Git worktree effect, a missing grant, or another `ConfigurationError`, including
-one wrapped by the agent request preparation), is `configuration`; it is never transient, and no
-attempt records it, so a configuration failure inside an attempt (a missing adapter) stays
-`unknown`, with `failureOrigin: 'configuration'` on the attempt. Records from before revision 14
-keep the `unknown` they recorded for such a refusal. `effect` is the root step's call-site effect
-kind (the harness name for an agent call, otherwise the step kind such as `step`, `exec` or
-`read-file`), recorded even when the failure came before the step had a record; it is null for a
-body failure or interruption and absent in older records. It uses error identity and cause chains,
-not message matching. It attributes diagnostics; it never decides durable error handling. Explicitly
-cancelled siblings keep `status: 'cancelled'`, while valid late callback results still commit as
-completed. Run interrupts have no root effect; a marked interruption saves no `rootCause` or `error`
-at all, only `interruptedBy`. `WorkflowRunError` exposes `runId`, `stepId`, saved `run`, and
-original `cause`, with a message such as `Step word/1 (claude) failed: …`; the kind comes from the
-step record, then `rootCause.effect`. `-v` on execute or inspect prints the stored stack/cause
-chain.
+`ConfigurationError` is `configuration`, which is never transient. That covers a refusal raised
+before the effect's attempt (a dry-run refusing a Git worktree effect, a missing grant), also when
+the agent request preparation wrapped it, and a failure inside an attempt (a missing adapter, a
+worktree base that does not resolve), whose attempt records the same kind. Inside an attempt, an
+error that only wraps a `ConfigurationError` is an ordinary failure and keeps its own kind. Records
+keep the `unknown` that older builds recorded: for a refusal, builds before revision 14, and for a
+failure inside an attempt, builds before #514. `effect` is the root step's call-site effect kind
+(the harness name for an agent call, otherwise the step kind such as `step`, `exec` or `read-file`),
+recorded even when the failure came before the step had a record; it is null for a body failure or
+interruption and absent in older records. It uses error identity and cause chains, not message
+matching. It attributes diagnostics; it never decides durable error handling. A failure that a
+settled map item or child frame saved instead has the `kind` and `stepId` that `rootCause` would
+have, except that a step's own `AbortError` behind a mapper's error keeps the kind of the mapper's
+error. Explicitly cancelled siblings keep `status: 'cancelled'`, while valid late callback results
+still commit as completed. Run interrupts have no root effect; a marked interruption saves no
+`rootCause` or `error` at all, only `interruptedBy`. `WorkflowRunError` exposes `runId`, `stepId`,
+saved `run`, and original `cause`, with a message such as `Step word/1 (claude) failed: …`; the kind
+comes from the step record, then `rootCause.effect`. `-v` on execute or inspect prints the stored
+stack/cause chain.
 
 Usage totals come from exported `summarizeUsage(run)`: one entry per local agent attempt, including
 failed and interrupted work, with replay counted once and fork reuse excluded. Text includes

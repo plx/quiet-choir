@@ -17,6 +17,7 @@ import {
   type ErrorMode,
   type ExecResult,
   type ExecStepError,
+  type FileStepError,
   type Harness,
   type HarnessRequest,
   type JsonValue,
@@ -29,7 +30,7 @@ import {
   type WorkflowEvent,
   type WriteFileResult,
 } from '../src/index.js';
-import { errorKind } from '../src/workflow/runtime/step-error.js';
+import { errorKind, stepErrorSchema } from '../src/workflow/runtime/step-error.js';
 import { cappedHang } from './setup/hang.js';
 
 let stateDir: string;
@@ -531,14 +532,20 @@ it('types settled exec, exec.json, readFile and writeFile results by error mode'
       Promise<{ passed: boolean }>
     >();
     expectTypeOf(ctx.readFile('r', 'f', { onError: 'return' })).toEqualTypeOf<
-      Promise<Settled<ReadFileResult>>
+      Promise<Settled<ReadFileResult, FileStepError>>
+    >();
+    expectTypeOf(ctx.readFile('r', 'f', { onError: mode })).toEqualTypeOf<
+      Promise<ReadFileResult | Settled<ReadFileResult, FileStepError>>
     >();
     expectTypeOf(ctx.readFile('r', 'f')).toEqualTypeOf<Promise<ReadFileResult>>();
     expectTypeOf(ctx.readFile('r', 'f', { maxBytes: 4, onError: 'throw' })).toEqualTypeOf<
       Promise<ReadFileResult>
     >();
     expectTypeOf(ctx.writeFile('w', 'f', 'c', { onError: 'return' })).toEqualTypeOf<
-      Promise<Settled<WriteFileResult>>
+      Promise<Settled<WriteFileResult, FileStepError>>
+    >();
+    expectTypeOf(ctx.writeFile('w', 'f', 'c', { onError: mode })).toEqualTypeOf<
+      Promise<WriteFileResult | Settled<WriteFileResult, FileStepError>>
     >();
     expectTypeOf(ctx.writeFile('w', 'f', 'c')).toEqualTypeOf<Promise<WriteFileResult>>();
     expectTypeOf(ctx.writeFile('w', 'f', 'c', { ifMatch: null, onError: 'throw' })).toEqualTypeOf<
@@ -554,6 +561,13 @@ it('types settled exec, exec.json, readFile and writeFile results by error mode'
     void ctx.writeFile('w', 'f', 'c', { onError: 'abort' });
   };
   expect(check).toBeTypeOf('function');
+});
+
+it('validates exactly the file failure reasons that the public type names (#755)', () => {
+  expectTypeOf<NonNullable<z.output<typeof stepErrorSchema>['reason']>>().toEqualTypeOf<
+    NonNullable<FileStepError['reason']>
+  >();
+  expect(stepErrorSchema.shape.reason.safeParse('gone').success).toBe(false);
 });
 
 it('types settled child frames and merges by error mode (#170)', () => {
@@ -676,7 +690,19 @@ it('classifies structured errors without guessing from message text', () => {
   expect(errorKind(Object.assign(new Error('limit'), { code: 'QUIET_CHOIR_OUTPUT_LIMIT' }))).toBe(
     'output-limit',
   );
-  expect(errorKind(Object.assign(new Error('missing'), { code: 'ENOENT' }))).toBe('process');
+  // Node names the failed call: only a missing executable is a process failure, not a missing file.
+  for (const code of ['ENOENT', 'EPIPE'])
+    for (const [syscall, kind] of [
+      ['spawn tool', 'process'],
+      ['spawnSync tool', 'process'],
+      ['open', 'unknown'],
+      ['write', 'unknown'],
+      [undefined, 'unknown'],
+    ] as const)
+      expect(
+        errorKind(Object.assign(new Error('failed'), { code, ...(syscall && { syscall }) })),
+        `${code} ${String(syscall)}`,
+      ).toBe(kind);
   expect(errorKind(Object.assign(new Error('denied'), { code: 'EACCES' }))).toBe('unknown');
   expect(errorKind(Object.assign(new Error('denied'), { code: 'EACCES', phase: 'spawn' }))).toBe(
     'process',
@@ -855,8 +881,25 @@ it('rejects a missing harness instead of settling it as a failed outcome', async
     settled.push(first);
     return first.ok ? first.value.output : 'failed';
   });
-  await expect(runWorkflow(definition, options())).rejects.toThrow('No harness adapter configured');
-  expect((await readRun(options())).steps['x']?.status).toBe('failed');
+  const events: [string, unknown][] = [];
+  await expect(
+    runWorkflow(definition, {
+      ...options(),
+      onEvent: ({ type, errorKind: kind }) => {
+        if (kind !== undefined) events.push([type, kind]);
+      },
+    }),
+  ).rejects.toThrow('No harness adapter configured');
+  const failed = await readRun(options());
+  expect(failed.steps['x']?.status).toBe('failed');
+  expect(failed.steps['x']?.attemptHistory).toMatchObject([
+    { errorKind: 'configuration', failureOrigin: 'configuration' },
+  ]);
+  expect(failed.rootCause).toMatchObject({ stepId: 'x', errorKind: 'configuration' });
+  expect(events).toEqual([
+    ['step.failed', 'configuration'],
+    ['run.failed', 'configuration'],
+  ]);
   const harness: Harness = { invoke: () => Promise.resolve(reply) };
   const result = await runWorkflow(definition, { ...options(), harness, resume: true });
   expect(settled.at(-1)).toMatchObject({ ok: true });

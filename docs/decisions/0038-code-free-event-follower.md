@@ -35,6 +35,12 @@
   map's `FanOutError`) and mapper wrappers (the message stays the wrapper's, the kind the
   attempt's). A refusal raised before any attempt, such as a `configuration` root cause, has no
   attempt in that execution, so the follower writes no pair.
+- Amended by #515: a `run.failed` entry that names a root effect keeps its `errorKind`, copied from
+  `rootCause` when the runner records the entry (record schema revision 24, ADR 0052), and the
+  follower reads it first. A refusal raised before any attempt therefore keeps its pair after a
+  resume replaced `rootCause`. The rules of #280 and #476 apply only to entries without the field,
+  which older builds saved. `retryable` is not stored, because it follows from the kind. The field
+  is not part of an entry's identity.
 
 ## Context
 

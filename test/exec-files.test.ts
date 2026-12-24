@@ -1,15 +1,19 @@
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import {
   chmod,
+  mkdir,
   mkdtemp,
   readFile,
   readdir,
+  readlink,
   realpath,
   rm,
   symlink,
   writeFile,
   stat,
 } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,6 +37,7 @@ import { inspectRun } from '../src/workflow/loader/inspection.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
 import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
 import { OutputCapture } from '../src/processes/capture.js';
+import { FileEffectError, fileFailure } from '../src/workflow/runtime/file-error.js';
 import { fileDigest } from '../src/workflow/runtime/files.js';
 import { enableRealStorageSync } from './setup/durable-sync.js';
 import { cappedHang } from './setup/hang.js';
@@ -1314,8 +1319,18 @@ it.each(['fsync', 'conflict'] as const)(
           'replacement',
           { ifMatch: fileDigest('original') },
           new AbortController().signal,
+          'label/file',
         ),
-      ).rejects.toThrow(failure === 'fsync' ? 'injected sync failure' : 'baseline changed');
+      ).rejects.toMatchObject(
+        failure === 'fsync'
+          ? { message: 'injected sync failure' }
+          : {
+              message: `File ifMatch failed before publication: baseline changed; label/file has sha256 ${fileDigest('concurrent writer')}, not the expected ${fileDigest('original')}.`,
+              reason: 'changed',
+              path: 'label/file',
+              foundSha256: fileDigest('concurrent writer'),
+            },
+      );
     } finally {
       vi.restoreAllMocks();
       syncBuiltinESMExports();
@@ -1326,6 +1341,59 @@ it.each(['fsync', 'conflict'] as const)(
     expect(await readdir(cwd)).toEqual(['file']);
   },
 );
+
+it('names a racing creator when an exclusive publication finds the file', async () => {
+  const fs = (await import('node:fs/promises')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { replaceFile } = await import('../src/workflow/runtime/files.js');
+  const path = join(cwd, 'file');
+  const originalLink = fs.link;
+  vi.spyOn(fs, 'link').mockImplementation(async (...args) => {
+    await fs.writeFile(path, 'concurrent writer');
+    return originalLink(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await expect(
+      replaceFile(path, 'replacement', { ifMatch: null }, new AbortController().signal, 'file'),
+    ).rejects.toMatchObject({
+      message: `File ifMatch failed before publication: baseline changed; file already exists (sha256 ${fileDigest('concurrent writer')}); ifMatch: null creates only a missing file.`,
+      reason: 'exists',
+      foundSha256: fileDigest('concurrent writer'),
+      code: 'EEXIST',
+    });
+  } finally {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  }
+  expect(await readFile(path, 'utf8')).toBe('concurrent writer');
+  expect(await readdir(cwd)).toEqual(['file']);
+});
+
+it('names a filesystem failure by its code and the workflow path, and leaves an abort alone', () => {
+  const { signal } = new AbortController();
+  const errno = (code: string) =>
+    Object.assign(new Error(`${code}: open '/private/root/a.md'`), { code, syscall: 'open' });
+  for (const [verb, code, reason, message] of [
+    ['read', 'ENOENT', 'missing', 'ENOENT: cannot read a.md; the file does not exist.'],
+    // A write creates a missing file, so this is a directory that vanished under it.
+    ['write', 'ENOENT', 'io', 'ENOENT: cannot write a.md.'],
+    ['read', 'EACCES', 'io', 'EACCES: cannot read a.md.'],
+  ] as const) {
+    const cause = errno(code);
+    const failure = fileFailure(verb, 'a.md', cause, signal);
+    expect(failure).toBeInstanceOf(FileEffectError);
+    expect(failure).toMatchObject({ reason, path: 'a.md', message, code, cause });
+    expect(failure).not.toHaveProperty('foundSha256');
+  }
+  const other = new Error('not a filesystem call');
+  expect(fileFailure('read', 'a.md', other, signal)).toBe(other);
+  const refused = new FileEffectError('not-regular', 'a.md', 'refused');
+  expect(refused).not.toHaveProperty('code');
+  expect(fileFailure('read', 'a.md', refused, signal)).toBe(refused);
+  const aborted = errno('EIO');
+  expect(fileFailure('read', 'a.md', aborted, AbortSignal.abort(aborted))).toBe(aborted);
+});
 
 it('resumes a failed guard restore without rerunning its journaled body', async () => {
   let bodies = 0;
@@ -1537,6 +1605,264 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
       unknown: ['absent', 'absent'],
       ran: [true, true],
     });
+  });
+});
+
+describe('file paths that do not resolve (#756)', () => {
+  /** `README.md` is a file, `loop` links to itself, and both dangling links lead outside cwd. */
+  const outside = () => `${cwd}-outside`;
+  beforeEach(async () => {
+    await writeFile(join(cwd, 'README.md'), 'readme');
+    await symlink('loop', join(cwd, 'loop'));
+    await symlink(outside(), join(cwd, 'dangling'));
+  });
+  const cases = [
+    ['README.md/x.md', 'io', 'ENOTDIR'],
+    ['loop', 'io', 'ELOOP'],
+    ['loop/x.md', 'io', 'ELOOP'],
+    ['dangling', 'not-regular', null],
+    ['dangling/x.md', 'not-regular', null],
+  ] as const;
+
+  it.each(['read', 'write'] as const)(
+    'settle a %s with its reason and replay it on resume',
+    async (verb) => {
+      let broken = true;
+      const workflow = definition(async (ctx) => {
+        const results = [];
+        for (const [path] of cases) {
+          const result =
+            verb === 'read'
+              ? await ctx.readFile(path, path, { onError: 'return' })
+              : await ctx.writeFile(path, path, 'new', { ifMatch: null, onError: 'return' });
+          results.push(result.ok ? null : result.error);
+        }
+        if (broken) throw new Error('tail');
+        return results;
+      });
+      const failures = cases.map(([path, reason, code]) => ({
+        message:
+          code === null
+            ? 'Dangling file symlinks are unsupported.'
+            : `${code}: cannot ${verb} ${path}.`,
+        kind: 'unknown',
+        attempts: 1,
+        reason,
+        path,
+      }));
+      await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
+      const saved = await readRun(setup());
+      expect(cases.map(([path]) => saved.steps[path]?.settledError)).toEqual(failures);
+      // Nothing was opened or created through the links, and none was replaced.
+      await expect(stat(outside())).rejects.toThrow('ENOENT');
+      expect(await readlink(join(cwd, 'dangling'))).toBe(outside());
+      expect(await readFile(join(cwd, 'README.md'), 'utf8')).toBe('readme');
+      // A repaired path without a link has the same identity, so its failure still replays.
+      await rm(join(cwd, 'README.md'));
+      await mkdir(join(cwd, 'README.md'));
+      await writeFile(join(cwd, 'README.md/x.md'), 'now readable');
+      broken = false;
+      const resumed = await runWorkflow(workflow, { ...setup(), resume: true });
+      expect(resumed.output).toEqual(failures);
+    },
+  );
+
+  // Root bypasses directory permission checks.
+  it.skipIf(process.getuid?.() === 0)('settle a path under an unreadable directory', async () => {
+    await mkdir(join(cwd, 'locked'), { mode: 0o000 });
+    const run = await runWorkflow(
+      definition((ctx) => ctx.readFile('read', 'locked/x.md', { onError: 'return' })),
+      setup(),
+    );
+    expect(run.output).toMatchObject({
+      error: { reason: 'io', message: 'EACCES: cannot read locked/x.md.' },
+    });
+  });
+
+  it.each([
+    [
+      'a file parent',
+      'README.md/x.md',
+      async () => {
+        await rm(join(cwd, 'README.md'));
+        await mkdir(join(cwd, 'README.md'));
+        await writeFile(join(cwd, 'README.md/x.md'), 'repaired');
+      },
+      false,
+    ],
+    [
+      'a dangling symlink',
+      'dangling',
+      async () => {
+        await rm(join(cwd, 'dangling'));
+        await writeFile(join(cwd, 'target.md'), 'repaired');
+        await symlink('target.md', join(cwd, 'dangling'));
+      },
+      true,
+    ],
+  ] as const)(
+    'fail the step, not the workflow, for %s, and a plain resume runs the repaired path',
+    async (_, path, repair, redefined) => {
+      const workflow = definition(async (ctx) => {
+        await ctx.now('before');
+        return (await ctx.readFile('read', path)).content;
+      });
+      await expect(runWorkflow(workflow, setup())).rejects.toThrow(
+        path === 'dangling' ? 'Dangling' : 'ENOTDIR',
+      );
+      const failed = await readRun(setup());
+      expect(failed.steps['read']).toMatchObject({ status: 'failed', attempts: 1 });
+      expect(failed.rootCause).toMatchObject({ stepId: 'read', errorKind: 'unknown' });
+      expect(failed.recoveryCause).toEqual({ kind: 'effect' });
+      expect(failed.recoveryHint).toContain('Resume with --resume once the cause is fixed');
+      await repair();
+      const events: string[] = [];
+      const resumed = await runWorkflow(workflow, {
+        ...setup(),
+        resume: true,
+        onEvent: ({ type, stepId }) => {
+          if (stepId === 'read') events.push(type);
+        },
+      });
+      expect(resumed.output).toBe('repaired');
+      // The path behind the link is another identity than the unresolved one.
+      expect(events.includes('step.redefined')).toBe(redefined);
+    },
+  );
+
+  it('reject invalid options and paths outside cwd before the effect', async () => {
+    await symlink(tmpdir(), join(cwd, 'outside-link'));
+    const back = { onError: 'return' } as const;
+    const calls: Record<string, (ctx: WorkflowContext) => Promise<unknown>> = {
+      nul: (ctx) => ctx.readFile('step', 'a\0b', back),
+      lexical: (ctx) => ctx.readFile('step', '../x', back),
+      link: (ctx) => ctx.writeFile('step', 'outside-link/x', 'new', back),
+      options: (ctx) => ctx.readFile('step', 'README.md', { ...back, maxBytes: 0 }),
+    };
+    for (const [runId, call] of Object.entries(calls)) {
+      await expect(runWorkflow(definition(call), { ...setup(), runId }), runId).rejects.toThrow();
+      const record = await readRun({ ...setup(), runId });
+      expect(record.steps, runId).toEqual({});
+      expect(record.recoveryCause, runId).toEqual({ kind: 'authoring' });
+    }
+  });
+
+  it('do not hide that a sibling in the same map needs a code change', async () => {
+    const workflow = definition((ctx) =>
+      ctx.map('items', ['../x', 'none.md'], { concurrency: 2 }, (path) =>
+        ctx.readFile('read', path),
+      ),
+    );
+    await expect(runWorkflow(workflow, setup())).rejects.toThrow('File path escapes cwd');
+    const record = await readRun(setup());
+    expect(record.steps['items/1/read']).toMatchObject({ status: 'failed' });
+    expect(record.rootCause?.stepId).toBe('items/0/read');
+    expect(record.recoveryCause).toEqual({ kind: 'authoring' });
+    expect(record.recoveryHint).toContain('--accept-code-change');
+  });
+
+  it('resolve the path again on a retry, and use it only when it is the one in the identity', async () => {
+    const retry = async (runId: string, path: string, repair: () => void) => {
+      const run = runWorkflow(
+        definition((ctx) => ctx.readFile('read', path, { onError: 'return' })),
+        {
+          ...setup(),
+          runId,
+          policy: [{ kind: 'step', match: 'read', retry: { maxAttempts: 2, delayMs: 0 } }],
+          onEvent: ({ type }) => {
+            if (type === 'step.failed') repair();
+          },
+        },
+      );
+      return (await run).output;
+    };
+    expect(
+      await retry('same', 'README.md/x.md', () => {
+        rmSync(join(cwd, 'README.md'));
+        mkdirSync(join(cwd, 'README.md'));
+        writeFileSync(join(cwd, 'README.md/x.md'), 'repaired');
+      }),
+    ).toMatchObject({ ok: true, value: { content: 'repaired' } });
+    // The repaired link leads to another path, so this run does not read it.
+    expect(
+      await retry('other', 'dangling', () => {
+        rmSync(join(cwd, 'dangling'));
+        writeFileSync(join(cwd, 'target.md'), 'repaired');
+        symlinkSync('target.md', join(cwd, 'dangling'));
+      }),
+    ).toMatchObject({ ok: false, error: { reason: 'not-regular', attempts: 2 } });
+    // The target that appeared is outside cwd. The failure still says what kept the path from use.
+    await rm(join(cwd, 'dangling'));
+    await symlink(outside(), join(cwd, 'dangling'));
+    try {
+      expect(
+        await retry('outside', 'dangling', () => {
+          writeFileSync(outside(), 'secret');
+        }),
+      ).toEqual({
+        ok: false,
+        error: {
+          message: 'Dangling file symlinks are unsupported.',
+          kind: 'unknown',
+          attempts: 2,
+          reason: 'not-regular',
+          path: 'dangling',
+        },
+      });
+    } finally {
+      await rm(outside());
+    }
+  });
+
+  it('replay a completed read, or say that its path is broken, never that the step changed', async () => {
+    await mkdir(join(cwd, 'docs'));
+    await writeFile(join(cwd, 'docs/a.md'), 'saved');
+    await symlink('docs', join(cwd, 'link'));
+    let broken = true;
+    const workflow = definition(async (ctx) => {
+      const direct = await ctx.readFile('direct', 'docs/a.md');
+      const linked = await ctx.readFile('linked', 'link/a.md');
+      if (broken) throw new Error('tail');
+      return [direct.content, linked.content];
+    });
+    await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
+    broken = false;
+    await rm(join(cwd, 'docs'), { recursive: true });
+    // `docs/a.md` still has the path it recorded; `link/a.md` recorded the one behind the link.
+    await expect(runWorkflow(workflow, { ...setup(), resume: true })).rejects.toThrow(
+      'Step linked (read-file) failed: Dangling file symlinks are unsupported.',
+    );
+    const refused = await readRun(setup());
+    expect(refused.steps['linked']?.status).toBe('completed');
+    expect(refused.recoveryCause).toEqual({ kind: 'effect' });
+    expect(refused.recoveryHint).not.toContain('--accept-code-change');
+    await mkdir(join(cwd, 'docs'));
+    const resumed = await runWorkflow(workflow, { ...setup(), resume: true });
+    expect(resumed.output).toEqual(['saved', 'saved']);
+  });
+
+  it('stay the cause when the mapper wraps the broken path of a completed read', async () => {
+    await mkdir(join(cwd, 'docs'));
+    await writeFile(join(cwd, 'docs/a.md'), 'saved');
+    await symlink('docs', join(cwd, 'link'));
+    let broken = true;
+    const workflow = definition((ctx) =>
+      ctx.map('items', ['link/a.md'], { concurrency: 1 }, async (path) => {
+        const file = await ctx.readFile('read', path).catch((cause: unknown) => {
+          throw new Error('mapper', { cause });
+        });
+        if (broken) throw new Error('tail');
+        return file.content;
+      }),
+    );
+    await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
+    broken = false;
+    await rm(join(cwd, 'docs'), { recursive: true });
+    await expect(runWorkflow(workflow, { ...setup(), resume: true })).rejects.toThrow('mapper');
+    const refused = await readRun(setup());
+    expect(refused.steps['items/0/read']?.status).toBe('completed');
+    expect(refused.rootCause).toMatchObject({ stepId: 'items/0/read', error: 'mapper' });
+    expect(refused.recoveryCause).toEqual({ kind: 'effect' });
   });
 });
 
@@ -1821,15 +2147,22 @@ describe("settled commands and files (onError: 'return')", () => {
 
   it('rejects a missing process adapter without settling, then runs the command live on resume', async () => {
     const workflow = definition(async (ctx) => {
-      const result = await ctx.exec('one', ['fake'], { onError: 'return' });
+      const result = await ctx.exec('one', ['fake'], {
+        onError: 'return',
+        // Accepted, but a configuration failure is fatal before the filter is read (#514).
+        retry: { maxAttempts: 3, delayMs: 0, on: ['configuration'] },
+      });
       return result.ok ? result.value.stdout : 'settled';
     });
     const error: unknown = await runWorkflow(workflow, setup()).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(WorkflowRunError);
     expect((error as WorkflowRunError).cause).toBeInstanceOf(ConfigurationError);
-    const step = (await readRun(setup())).steps['one'];
+    const failed = await readRun(setup());
+    const step = failed.steps['one'];
     expect(step?.status).toBe('failed');
     expect(step?.settledError).toBeUndefined();
+    expect(step?.attemptHistory?.map((attempt) => attempt.errorKind)).toEqual(['configuration']);
+    expect(failed.rootCause).toMatchObject({ stepId: 'one', errorKind: 'configuration' });
     const run = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
     const resumed = await runWorkflow(workflow, {
       ...setup(),
@@ -1897,6 +2230,137 @@ describe("settled commands and files (onError: 'return')", () => {
     expect(resumed.output).toMatchObject({ write: 'unknown' });
     expect((resumed.output as { read: string }).read).toContain('snapshot limit');
     expect(await readFile(join(cwd, 'target'), 'utf8')).toBe('expected');
+  });
+
+  it('settles each file failure with its own reason and replays it after the files change (#755)', async () => {
+    await writeFile(join(cwd, 'big'), '12345');
+    await writeFile(join(cwd, 'binary'), Buffer.from([0xff, 0xfe]));
+    await writeFile(join(cwd, 'target'), 'present');
+    const present = fileDigest('present');
+    const expected = fileDigest('expected');
+    let broken = true;
+    const workflow = definition(async (ctx) => {
+      const back = { onError: 'return' } as const;
+      const settled = {
+        missing: await ctx.readFile('missing', 'docs/none.md', back),
+        directory: await ctx.readFile('directory', '.', back),
+        big: await ctx.readFile('big', 'big', { ...back, maxBytes: 4 }),
+        binary: await ctx.readFile('binary', 'binary', back),
+        create: await ctx.writeFile('create', 'target', 'new', { ...back, ifMatch: null }),
+        stale: await ctx.writeFile('stale', 'target', 'new', { ...back, ifMatch: expected }),
+        gone: await ctx.writeFile('gone', 'docs/none.md', 'new', { ...back, ifMatch: expected }),
+        over: await ctx.writeFile('over', '.', 'new', back),
+      };
+      if (broken) throw new Error('tail');
+      return Object.fromEntries(
+        Object.entries(settled).map(([name, result]) => [name, result.ok ? null : result.error]),
+      );
+    });
+    const failure = (reason: string, path: string, message: string, fields: object = {}) => ({
+      message,
+      kind: 'unknown',
+      attempts: 1,
+      reason,
+      path,
+      ...fields,
+    });
+    const failures = {
+      missing: failure(
+        'missing',
+        'docs/none.md',
+        'ENOENT: cannot read docs/none.md; the file does not exist.',
+      ),
+      directory: failure('not-regular', '.', 'File effects require a regular file.'),
+      big: failure('too-large', 'big', 'File exceeds its 4-byte snapshot limit.'),
+      binary: failure(
+        'not-utf8',
+        'binary',
+        'File is not valid UTF-8; use a local callback for binary content.',
+      ),
+      create: failure(
+        'exists',
+        'target',
+        `File ifMatch failed: target already exists (sha256 ${present}); ifMatch: null creates only a missing file.`,
+        { foundSha256: present },
+      ),
+      stale: failure(
+        'changed',
+        'target',
+        `File ifMatch failed: target has sha256 ${present}, not the expected ${expected}.`,
+        { foundSha256: present },
+      ),
+      gone: failure(
+        'missing',
+        'docs/none.md',
+        `File ifMatch failed: docs/none.md is missing; ifMatch expected sha256 ${expected}.`,
+        { foundSha256: null },
+      ),
+      over: failure('not-regular', '.', 'File effects require a regular file.'),
+    };
+    await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
+    const saved = (await readRun(setup())).steps;
+    for (const [id, error] of Object.entries(failures))
+      expect(saved[id], id).toMatchObject({ status: 'settled-failed', settledError: error });
+    await expect(stat(join(cwd, 'docs'))).rejects.toThrow('ENOENT');
+    // Every effect would now end otherwise; the settled reasons still replay.
+    await mkdir(join(cwd, 'docs'));
+    await writeFile(join(cwd, 'docs/none.md'), 'expected');
+    await writeFile(join(cwd, 'big'), '1');
+    await writeFile(join(cwd, 'binary'), 'text');
+    await rm(join(cwd, 'target'));
+    broken = false;
+    expect((await runWorkflow(workflow, { ...setup(), resume: true })).output).toEqual(failures);
+  });
+
+  // Windows has no socket files.
+  it.skipIf(process.platform === 'win32')(
+    'settles a socket, which cannot even be opened, as not-regular (#755)',
+    async () => {
+      const server = createServer();
+      await new Promise<void>((resolve) => server.listen(join(cwd, 's.sock'), resolve));
+      try {
+        const run = await runWorkflow(
+          definition(async (ctx) => [
+            await ctx.readFile('read', 's.sock', { onError: 'return' }),
+            await ctx.writeFile('write', 's.sock', 'new', { ifMatch: null, onError: 'return' }),
+          ]),
+          setup(),
+        );
+        const failure = {
+          ok: false,
+          error: {
+            message: 'File effects require a regular file.',
+            kind: 'unknown',
+            attempts: 1,
+            reason: 'not-regular',
+            path: 's.sock',
+          },
+        };
+        expect(run.output).toEqual([failure, failure]);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    },
+  );
+
+  it('does not retry a missing file as a failed command, and rethrows its reason (#755)', async () => {
+    let caught: unknown;
+    const workflow = definition(async (ctx) => {
+      await ctx.readFile('read', 'none.md').catch((error: unknown) => {
+        caught = error;
+      });
+      return null;
+    });
+    await runWorkflow(workflow, {
+      ...setup(),
+      policy: [
+        { kind: 'step', match: 'read', retry: { maxAttempts: 3, delayMs: 0, on: ['process'] } },
+      ],
+    });
+    expect(caught).toMatchObject({ reason: 'missing', path: 'none.md', code: 'ENOENT' });
+    const step = (await readRun(setup())).steps['read'];
+    expect(step?.attemptHistory?.map((attempt) => attempt.errorKind)).toEqual(['unknown']);
+    expect(step?.error).not.toContain(cwd);
   });
 
   it.each(['exec', 'readFile', 'writeFile'] as const)(

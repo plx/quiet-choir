@@ -72,6 +72,7 @@ const fields = {
   onError: 'throw' as const,
   isolation: { value: {}, cwd: '/repo' },
   rehearsalSynthesized: true,
+  unresolvedPath: new Error('ENOTDIR'),
 };
 
 /** The least each kind can be constructed from. */
@@ -167,8 +168,14 @@ it('pins what each kind requires and allows, and refuses every other field', () 
       required: { dependencies: JsonInput; local: StepDefinition<null> };
       optional: 'onError' | 'isolation' | 'rehearsalSynthesized';
     };
-    'read-file': { required: { identity: StepIdentity }; optional: 'onError' };
-    'write-file': { required: { identity: StepIdentity }; optional: 'onError' };
+    'read-file': {
+      required: { identity: StepIdentity };
+      optional: 'onError' | 'unresolvedPath';
+    };
+    'write-file': {
+      required: { identity: StepIdentity };
+      optional: 'onError' | 'unresolvedPath';
+    };
     merge: {
       required: { dependencies: JsonInput };
       optional: 'onError' | 'rehearsalSynthesized';

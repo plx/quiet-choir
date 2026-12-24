@@ -64,12 +64,14 @@ import type {
 } from './worktree-model.js';
 import type {
   ReadFileOptions,
+  FileStepError,
   ReadFileResult,
   WriteFileResult,
   WriteFileOptions,
 } from './file-model.js';
+import { FileEffectError } from './file-error.js';
 import {
-  filePath,
+  fileTarget,
   fileDigest,
   snapshotFile,
   replaceFile,
@@ -198,14 +200,14 @@ import { OperationTracker } from './tracking.js';
 import { optionData, validateAgentOptions } from './options.js';
 import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
-import { CancelledError, FailureOrigins } from './fan-out.js';
+import { CancelledError, FailureOrigins, rememberedError } from './fan-out.js';
 import { createMap, settledMapChange } from './map.js';
 import { ExecutionScopes } from './scopes.js';
 import { NameScopes } from './names.js';
 import { bindContext, type DecideCall } from './context.js';
 import { bindAgent, bindRole, roleOf, type BindHooks } from './bound-agent.js';
 import { rosterReader } from './roster.js';
-import { execStepError, stepError, errorKind, rootCauseKind } from './step-error.js';
+import { execStepError, fileStepError, stepError, errorKind, rootCauseKind } from './step-error.js';
 import { stepEventError } from './step-event-error.js';
 import {
   ConfigurationError,
@@ -2025,6 +2027,7 @@ export async function runWorkflow<
         rehearsal: options.rehearsal !== undefined,
         isolated: isolation !== undefined,
         rehearsalSynthesized: spec.rehearsalSynthesized === true,
+        unresolvedPath: spec.unresolvedPath,
         strictHealedDivergence: strictHealedDivergence !== undefined,
       };
       const decision = decideReplay(replayInput);
@@ -2050,6 +2053,7 @@ export async function runWorkflow<
       }
       if (outcome.kind === 'refuse') {
         const { refusal } = outcome;
+        if (refusal.reason === 'path-unresolved') throw refusal.error;
         if (refusal.reason !== 'strict-healed-divergence')
           throw refusal.reason === 'rehearsal-git'
             ? new ConfigurationError(replayRefusalMessage(id, refusal))
@@ -2504,9 +2508,14 @@ export async function runWorkflow<
               if (classification.markFatal) origins.markFatal(error);
               if (classification.settle) {
                 step.status = 'settled-failed';
-                // A settled command also keeps its process fields and parsed JSON.
+                // A settled command also keeps its process fields and parsed JSON, and a settled
+                // file effect its reason.
                 step.settledError =
-                  kind === 'exec' ? execStepError(error, step.attempts, around.ran) : outcome;
+                  kind === 'exec'
+                    ? execStepError(error, step.attempts, around.ran)
+                    : kind === 'read-file' || kind === 'write-file'
+                      ? fileStepError(error, step.attempts)
+                      : outcome;
                 settle(step);
                 if (!(await trySave())) throw error;
                 emit('step.settled', id, step, errorDetail(step));
@@ -3797,12 +3806,12 @@ export async function runWorkflow<
         leaf: string,
         path: string,
         settings?: ReadFileOptions & { readonly onError?: TMode | undefined },
-      ): Promise<EffectResult<ReadFileResult, TMode>> => {
+      ): Promise<EffectResult<ReadFileResult, TMode, FileStepError>> => {
         const id = names.qualify(leaf);
         const phase = observations.phase;
         return launch(id, 'read-file', async () => {
           const checked = readFileOptionsSchema.parse(settings ?? {});
-          const target = await filePath(cwd, path, checked.allowOutsideCwd);
+          const target = await fileTarget('read', cwd, path, checked.allowOutsideCwd);
           const onError = checked.onError as TMode | undefined;
           return effect<ReadFileResult, TMode>({
             id,
@@ -3813,17 +3822,20 @@ export async function runWorkflow<
               const stub = options.rehearsal?.localStep?.(id, schemaJson(readFileResultSchema));
               return stub
                 ? readFileResultSchema.parse(stub.output)
-                : snapshotFile(target, checked.maxBytes ?? 1_048_576, context.signal);
+                : target.attempt(context.signal, (resolved) =>
+                    snapshotFile(resolved, checked.maxBytes ?? 1_048_576, context.signal, path),
+                  );
             },
             identity: stepIdentity({
               kind: 'read-file',
-              path: target,
+              path: target.path,
               schema: schemaJson(readFileResultSchema),
               // Only 'return' enters identity, so existing reads keep their fingerprints.
               ...(onError === 'return' ? { onError } : {}),
             }),
             phase,
             ...(onError === undefined ? {} : { onError }),
+            ...(target.unresolved === undefined ? {} : { unresolvedPath: target.unresolved }),
           });
         });
       }) as WorkflowContext['readFile'],
@@ -3832,7 +3844,7 @@ export async function runWorkflow<
         path: string,
         content: string,
         settings?: WriteFileOptions & { readonly onError?: TMode | undefined },
-      ): Promise<EffectResult<WriteFileResult, TMode>> => {
+      ): Promise<EffectResult<WriteFileResult, TMode, FileStepError>> => {
         const id = names.qualify(leaf);
         const phase = observations.phase;
         return launch(id, 'write-file', async () => {
@@ -3840,7 +3852,7 @@ export async function runWorkflow<
             settings ?? {},
           );
           if (typeof content !== 'string') throw new Error('File content must be a string.');
-          const target = await filePath(cwd, path, checked.allowOutsideCwd);
+          const target = await fileTarget('write', cwd, path, checked.allowOutsideCwd);
           const onError = checkedOnError as TMode | undefined;
           return effect<WriteFileResult, TMode>({
             id,
@@ -3851,11 +3863,19 @@ export async function runWorkflow<
               const stub = options.rehearsal?.localStep?.(id, schemaJson(writeFileResultSchema));
               return stub
                 ? writeFileResultSchema.parse(stub.output)
-                : replaceFile(target, content, checked as WriteFileOptions, context.signal);
+                : target.attempt(context.signal, (resolved) =>
+                    replaceFile(
+                      resolved,
+                      content,
+                      checked as WriteFileOptions,
+                      context.signal,
+                      path,
+                    ),
+                  );
             },
             identity: stepIdentity({
               kind: 'write-file',
-              path: target,
+              path: target.path,
               sha256: fileDigest(content),
               ifMatch: checked.ifMatch ?? null,
               createOnly: checked.ifMatch === null,
@@ -3865,6 +3885,7 @@ export async function runWorkflow<
             }),
             phase,
             ...(onError === undefined ? {} : { onError }),
+            ...(target.unresolved === undefined ? {} : { unresolvedPath: target.unresolved }),
           });
         });
       }) as WorkflowContext['writeFile'],
@@ -4382,8 +4403,13 @@ export async function runWorkflow<
       // ADR 0006: the hint and the saved cause that selects `next` follow the typed cause, never
       // the message text. The latched budget stop counts even when a sibling failure rejected
       // first and the refusal came while draining.
+      const origin = origins.find(error);
       saveRecovery(record, {
-        cause: classifyRecoveryCause([origins.find(error).error, error, budget.error], record),
+        cause: classifyRecoveryCause(
+          [origin.error, error, budget.error],
+          record,
+          rememberedError(origin),
+        ),
         rehearsal: options.rehearsal !== undefined,
         recordedWork: hasRecordedWork(record),
         allTerminal: hasTerminalOutcomes(record),
@@ -4403,10 +4429,6 @@ export async function runWorkflow<
           message: record.error,
           attempt: 0,
           runId: record.id,
-          // The root effect's recorded kind; a body failure names no effect and carries none.
-          ...(failed.type === 'run.failed' && record.rootCause.stepId !== null
-            ? { errorKind: record.rootCause.errorKind ?? null }
-            : {}),
         });
       }
       throw error;
@@ -4459,12 +4481,19 @@ export async function runWorkflow<
  * Classify a failure for recovery advice from error classes and the saved record, never from
  * message text. It searches the given errors' cause chains and aggregate members, and the first
  * matching rule wins: grant, divergence, settled map change, other configuration, run-budget stop,
- * cancelled run, recorded effect failure, then authoring. A run-budget stop outranks the last
- * three because a plain resume or a fix to the workflow would hit the same cap again. The failure
- * path also passes the current execution's latched budget stop, so it counts even when it is not in
- * the thrown error's chain (a sibling failure rejected first and the cap refused a draining call).
+ * cancelled run, effect failure (recorded, or a completed file effect whose path no longer
+ * resolves), then authoring. A run-budget stop outranks the last three because a plain resume or a
+ * fix to the workflow would hit the same cap again. The failure path also passes the current
+ * execution's latched budget stop, so it counts even when it is not in the thrown error's chain (a
+ * sibling failure rejected first and the cap refused a draining call). `rootError` is the error the
+ * root cause's effect raised: only that one says whether the root cause is a file effect's failure,
+ * because the chains also hold the failures of siblings.
  */
-function classifyRecoveryCause(errors: readonly unknown[], record: RunRecord): RecoveryCause {
+function classifyRecoveryCause(
+  errors: readonly unknown[],
+  record: RunRecord,
+  rootError?: unknown,
+): RecoveryCause {
   const seen = new Set<unknown>();
   const found: Error[] = [];
   const visit = (error: unknown): void => {
@@ -4500,6 +4529,10 @@ function classifyRecoveryCause(errors: readonly unknown[], record: RunRecord): R
   if (budget) return { kind: 'budget', flag: runBudgetFlag(budget.stop.metric) };
   if (record.status === 'cancelled') return { kind: 'cancelled' };
   const stepId = record.rootCause?.stepId;
-  if (stepId != null && record.steps[stepId]?.status === 'failed') return { kind: 'effect' };
+  if (
+    stepId != null &&
+    (record.steps[stepId]?.status === 'failed' || rootError instanceof FileEffectError)
+  )
+    return { kind: 'effect' };
   return { kind: 'authoring' };
 }

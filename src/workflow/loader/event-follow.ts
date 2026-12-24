@@ -103,17 +103,21 @@ function runMessage(record: RunRecord, event: RunEvent): string | undefined {
 
 /**
  * The recorded kind a `run.failed` event's line carries, or undefined (the pair is omitted) when
- * the event names no root effect or the record cannot supply it. The latest execution reads the
- * run's root cause, as the live event did. An earlier execution's root cause may have been
- * overwritten or cleared by a later resume, so it takes the kind of the root step's last failed
- * attempt recorded in that execution. That equals the live line's kind: `rootCause.errorKind`
- * classifies the remembered root error, the same error that step's last failed attempt recorded,
- * also through nested maps and mapper wrappers. A refusal raised before any attempt (such as a
- * `configuration` root cause) has no attempt in that execution, so no pair is written.
+ * the event names no root effect or the record cannot supply it. Since schema revision 24 the event
+ * itself holds the kind of its live line.
+ *
+ * For an older event, the latest execution reads the run's root cause, as the live event did. An
+ * earlier execution's root cause may have been overwritten or cleared by a later resume, so it takes
+ * the kind of the root step's last failed attempt recorded in that execution. That equals the live
+ * line's kind: `rootCause.errorKind` classifies the remembered root error, the same error that
+ * step's last failed attempt recorded, also through nested maps and mapper wrappers. A refusal
+ * raised before any attempt (such as a missing grant) has no attempt in that execution, so no pair
+ * is written.
  */
 function runFailedKind(record: RunRecord, event: RunEvent): ErrorKind | null | undefined {
   const stepId = event.stepId;
   if (event.type !== 'run.failed' || stepId === null) return undefined;
+  if (event.errorKind !== undefined) return event.errorKind;
   const latest = record.executions?.at(-1)?.n;
   if (event.execution === latest && record.rootCause?.stepId === stepId)
     return rootCauseErrorKind(record);

@@ -21,6 +21,7 @@ import type { MergeOptions, MergeResult, WorktreePolicy } from './worktree-model
 import type { WorktreeChange, WorktreeHandle, WorktreeCreateOptions } from './worktree-model.js';
 import type {
   ReadFileOptions,
+  FileStepError,
   ReadFileResult,
   WriteFileOptions,
   WriteFileResult,
@@ -77,10 +78,10 @@ export type JsonInput =
  * the provider rejected as malformed (HTTP 400/404/422, an unknown model or an invalid option);
  * `overloaded` is a provider-side failure (HTTP 500/502/503/529). `idle-timeout` is an agent
  * attempt that produced no output for its `idleTimeoutMs`, distinct from the wall-clock `timeout`.
- * `configuration` is a configuration refusal raised before an effect's attempt, such as a dry-run
- * refusing a Git worktree effect or a missing access grant. It is never retried or settled and
- * appears only on a run's root cause: a configuration failure inside an attempt, and an adapter or
- * fixture error that claims this kind, are classified `unknown`.
+ * `configuration` is a `ConfigurationError`, raised before an effect's attempt, such as a missing
+ * access grant, or inside it, such as a missing harness adapter. It is never retried or settled, so
+ * it appears on attempts and on a run's root cause but never on a settled failure, and `retry.on`
+ * accepts it without effect. Another error that claims this kind is classified `unknown`.
  */
 export type ErrorKind =
   | 'timeout'
@@ -130,7 +131,7 @@ export type ErrorMode = 'throw' | 'return';
 
 /**
  * Return type selected by an effect's error mode. `TError` is the saved failure shape of a settled
- * result: {@link StepError} by default, `ExecStepError` for commands.
+ * result: {@link StepError} by default, `ExecStepError` for commands, `FileStepError` for files.
  */
 export type EffectResult<T, TMode extends ErrorMode, TError = StepError> = TMode extends 'return'
   ? Settled<T, TError>
@@ -995,37 +996,37 @@ export interface WorkflowContext<
   /**
    * Atomically publish UTF-8 content and save a hash-only receipt. Creates missing parent
    * directories. With `onError: 'return'`, a failure such as an `ifMatch` conflict is saved and
-   * replayed as a settled result.
+   * replayed as a settled result, whose `reason` says what went wrong.
    */
   writeFile(
     id: string,
     path: string,
     content: string,
     options: WriteFileOptions & { readonly onError: 'return' },
-  ): Promise<Settled<WriteFileResult>>;
+  ): Promise<Settled<WriteFileResult, FileStepError>>;
   /** Publish UTF-8 content with an inferred or dynamic error mode. */
   writeFile<TMode extends ErrorMode = 'throw'>(
     id: string,
     path: string,
     content: string,
     options?: WriteFileOptions & { readonly onError?: TMode | undefined },
-  ): Promise<EffectResult<WriteFileResult, TMode>>;
+  ): Promise<EffectResult<WriteFileResult, TMode, FileStepError>>;
   /**
    * Save a size-capped UTF-8 snapshot; later reads with this ID replay it. With
-   * `onError: 'return'`, a failure such as an oversized file is saved and replayed as a settled
-   * result.
+   * `onError: 'return'`, a failure such as a missing file is saved and replayed as a settled
+   * result, whose `reason` says what went wrong.
    */
   readFile(
     id: string,
     path: string,
     options: ReadFileOptions & { readonly onError: 'return' },
-  ): Promise<Settled<ReadFileResult>>;
+  ): Promise<Settled<ReadFileResult, FileStepError>>;
   /** Save a snapshot with an inferred or dynamic error mode. */
   readFile<TMode extends ErrorMode = 'throw'>(
     id: string,
     path: string,
     options?: ReadFileOptions & { readonly onError?: TMode | undefined },
-  ): Promise<EffectResult<ReadFileResult, TMode>>;
+  ): Promise<EffectResult<ReadFileResult, TMode, FileStepError>>;
   /** Record the current clock once and replay it as a stable deadline anchor. */
   now(id: string): Promise<number>;
   /**

@@ -205,18 +205,51 @@ fsync. File effects accept regular files only, not devices, FIFOs, or directorie
 
 `ifMatch: null` creates exclusively. A SHA-256 requires that baseline, checked again immediately
 before publication. If the desired bytes are already present, either form succeeds without writing.
-`previousSha256` is the hash observed on that attempt, so an idempotent retry can report the desired
-hash rather than the original baseline. A hash check plus rename is an **optimistic check**, not an
-atomic content transaction against unrelated writers. It does not replace worktree isolation or
-coordination. Paths, including existing symlink targets and missing-file parents, resolve against
-cwd; `allowOutsideCwd: true` is required to escape it on both reads and writes. This is a path
-guard, not a sandbox against hostile processes racing directory replacements.
+An `ifMatch` failure names the path as the workflow passed it and what it found there: an existing
+file and its SHA-256, a missing file, or content with another SHA-256. `previousSha256` is the hash
+observed on that attempt, so an idempotent retry can report the desired hash rather than the
+original baseline. A hash check plus rename is an **optimistic check**, not an atomic content
+transaction against unrelated writers. It does not replace worktree isolation or coordination.
+Paths, including existing symlink targets and missing-file parents, resolve against cwd;
+`allowOutsideCwd: true` is required to escape it on both reads and writes. This is a path guard, not
+a sandbox against hostile processes racing directory replacements.
 
-Both file effects accept `onError: 'return'` and then return `Settled<ReadFileResult>` or
-`Settled<WriteFileResult>`. An oversized snapshot, an `ifMatch` conflict, or another final failure
-is saved with `message`, `kind`, and `attempts` and replays on resume even after the file changes.
-Invalid options and paths outside cwd still reject before the effect starts. Like commands, only
+Both file effects accept `onError: 'return'` and then return
+`Settled<ReadFileResult, FileStepError>` or `Settled<WriteFileResult, FileStepError>`. The final
+failure is saved with `message`, `kind`, `attempts`, the `path` as the workflow passed it, and a
+`reason` to branch on:
+
+| `reason`      | Meaning                                                                         |
+| ------------- | ------------------------------------------------------------------------------- |
+| `missing`     | The file to read does not exist, or a SHA-256 `ifMatch` found no file.          |
+| `exists`      | `ifMatch: null` found a file.                                                   |
+| `changed`     | A SHA-256 `ifMatch` found other content.                                        |
+| `not-regular` | The path is a directory, a device or another non-regular file.                  |
+| `too-large`   | The file exceeds `maxBytes`.                                                    |
+| `not-utf8`    | The file is not valid UTF-8.                                                    |
+| `io`          | Any other filesystem error, such as `EACCES`; the message starts with its code. |
+
+After a failed `ifMatch`, `foundSha256` is the SHA-256 of the content found, or null for a missing
+file. A file failure never has the command kind `process`, so `retry.on: ['process']` does not retry
+it: its kind is `unknown`, or `timeout` when the filesystem itself timed out. A thrown failure has
+the same `reason`, `path` and `foundSha256`, and the errno `code` when there was one.
+
+A settled failure replays on resume even after the file changes. One saved before schema revision 24
+replays as it was: without `reason`, and with kind `process` for a missing file. Like commands, only
 `onError: 'return'` enters identity.
+
+Four things reject before the effect starts, whatever `onError` says, and record no step: invalid
+options or content, an empty path or one with a NUL, a path outside cwd, and a symlink whose target
+is outside cwd. Every other path failure belongs to the effect. A parent that is a regular file
+(`ENOTDIR`), a symlink loop (`ELOOP`) and an unreadable directory (`EACCES`) have reason `io`. A
+dangling symlink, as the file or as a parent, has reason `not-regular`; it is never replaced. The
+effect never opens a path that does not resolve, because it may lead outside cwd, and each retry
+resolves it again. A retry whose link now leads to another path keeps the first failure.
+
+A step's identity holds the resolved path, or the path as written while it does not resolve. The two
+are the same without a symlink, so a saved outcome replays whether or not the path resolves today.
+With a symlink they differ: a settled failure is refused as changed once the link is repaired, and a
+completed step whose link broke fails the run with the path's failure until the link is repaired.
 
 ## Guarding a mutation
 

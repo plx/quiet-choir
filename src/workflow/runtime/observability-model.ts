@@ -1,4 +1,4 @@
-import type { JsonValue } from './model.js';
+import type { ErrorKind, JsonValue } from './model.js';
 import type { EnvironmentSummary } from './agent-environment-model.js';
 import type { HarnessIsolation } from './agent-isolation.js';
 
@@ -127,6 +127,12 @@ export interface RunEvent {
   readonly data: JsonValue;
   /** Root effect on run failure, or the wait ID for `wait.tolerated`; null for other notifications. */
   readonly stepId: string | null;
+  /**
+   * The root cause's failure kind, on a `run.failed` entry that names a root effect. Unlike the
+   * run's `rootCause`, it outlives a later resume. Absent on every other entry and on entries saved
+   * before schema revision 24.
+   */
+  readonly errorKind?: ErrorKind | null;
 }
 
 export type { UsageSummary } from './usage-model.js';

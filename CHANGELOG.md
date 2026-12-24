@@ -121,6 +121,40 @@
   of ending `blocked`. execute-epic-ticket ticks and extends the epic checklist with `issue.edit`,
   so it reads the body again, instead of overwriting it, when someone else edited it meanwhile. An
   unfinished run of either package needs `--accept-code-change` to resume.
+- Settle a wrapped failure with the kind of its attempt (#599; amends ADRs 0007 and 0008). When a
+  mapper inside a nested map wrapped an effect's error, the outer `onError: 'return'` map item or
+  child frame saved kind `unknown`, although the attempt and `rootCause` said, for example,
+  `timeout`. It now saves the attempt's kind; the message is still the wrapper's. Outcomes that are
+  already saved replay as they are.
+- Keep the error kind of a refused execution in `workflow events` after a resume (#515; amends ADR
+  0038). A run refused before any attempt, such as for a missing grant, wrote `errorKind` and
+  `retryable` on its live `run.failed` line, but the line replayed from the record lost both once a
+  resume replaced `rootCause`. A `run.failed` entry that names a root effect now keeps `errorKind`
+  in the record (`RunEvent`, record schema revision 24), so `inspect --json` shows it too. Entries
+  saved before are read as they were.
+- Record kind `configuration` for a configuration failure inside an attempt (#514; amends ADR 0007).
+  A missing harness adapter, a command without a process runner or a worktree base that does not
+  resolve recorded `unknown` on the attempt, on `rootCause` and in events, although a refusal before
+  an attempt already said `configuration`. Such a failure is still never retried or settled:
+  `retry.on` accepts `configuration` and matches nothing. An adapter or fixture that claims the kind
+  is still `unknown`. Saved records keep the kind they have.
+- Let `ctx.readFile` and `ctx.writeFile` settle a path that does not resolve (#756; amends ADRs 0007
+  and 0021). A parent that is a regular file, a symlink loop, an unreadable directory or a dangling
+  symlink rejected the run even with `onError: 'return'`, recorded no step, and suggested
+  `--accept-code-change`. It is now the step's failure, with reason `io`, or `not-regular` for a
+  dangling symlink. Without `onError: 'return'` the hint is a plain resume. A completed step whose
+  symlink broke later fails the run the same way instead of asking for a fork, and one without a
+  symlink replays. Invalid options and paths or symlink targets outside cwd still reject before the
+  effect. Identities of paths that resolve do not change.
+- Say why a settled `ctx.readFile` or `ctx.writeFile` failed (#755; amends ADRs 0007 and 0021). Its
+  error, a `FileStepError`, gains `reason` (`missing`, `exists`, `changed`, `not-regular`,
+  `too-large`, `not-utf8` or `io`), the `path` as the workflow passed it and, after a failed
+  `ifMatch`, `foundSha256`. Messages no longer hold the absolute path: a missing file now reads
+  `ENOENT: cannot read docs/a.md; the file does not exist.`, and an `ifMatch` failure names the path
+  and what it found. **Behavior change:** a missing file is kind `unknown`, not `process`, so
+  `retry.on: ['process']` no longer retries it. The same holds for any other `ENOENT` or `EPIPE`
+  error that did not come from starting a process, such as one from `node:fs` in a step callback.
+  Record schema revision 24; failures saved before replay as they were.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

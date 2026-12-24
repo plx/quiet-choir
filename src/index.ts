@@ -356,6 +356,8 @@ export type {
 } from './workflow/runtime/exec-model.js';
 
 export type {
+  FileFailureReason,
+  FileStepError,
   ReadFileOptions,
   ReadFileResult,
   WriteFileOptions,

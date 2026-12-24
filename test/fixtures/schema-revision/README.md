@@ -645,6 +645,29 @@ and the file was formatted with Prettier; nothing else was edited. Its read-view
 fixture file it exports, both pinned in `test/record-schema-revision.test.ts`, were computed on the
 same unmodified main from this file.
 
+`revision-twenty-three-checkpoint.json` was generated the same way at origin/main `a4fd4a2`, before
+settled file failures gained `reason`, `path` and `foundSha256` (#755) and `run.failed` events
+gained `errorKind` (#515) in revision 24. Its run ID is `revision-twenty-three`. It ran the
+definition that the `revision-twenty-three` tests in `test/record-schema-revision.test.ts` still run
+(`failingFiles` there), twice, with `requireGrants` and an `execRunner` that answers every command
+with a timeout, so no process was spawned and no harness was invoked. The first execution was
+refused at the ungranted call `edit`, before an attempt; the second was a resume whose body threw
+`fixture tail` instead, which replaced the saved root cause.
+
+It carries `schemaRevision: 23` and none of the new fields. Its steps are the completed `ctx.now`
+effect `prepare`, three settled file failures and one command:
+
+- `missing`: a read of `/quiet-choir-fixture/none.md`, which must not exist, with kind `process` and
+  Node's own message.
+- `directory`: a read of `/`.
+- `baseline`: a write of the missing file that expects a SHA-256, so nothing was written.
+- `frame/items/0/slow`: a command that timed out in a map whose mapper wrapped the error, inside the
+  settled child frame `frame`, whose saved kind is `unknown` (#599).
+
+The journal was empty, so only `run.json` is checked in. Stack paths are scrubbed to `/fixture/...`
+and the file was formatted with Prettier; nothing else was edited. Its read-view digest, pinned in
+`test/record-schema-revision.test.ts`, was computed on the same unmodified main from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.
