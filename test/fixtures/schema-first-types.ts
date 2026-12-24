@@ -2,8 +2,15 @@
 // Compiled by both the repository's TypeScript 7 and the CLI's packaged TypeScript 6.
 import {
   defineHarness,
+  defineRoster,
   defineWorkflow,
   z,
+  type Agent,
+  type AgentClient,
+  type BindExcess,
+  type BindOptions,
+  type BoundCallOptions,
+  type ClaudeOptions,
   type DeadlineOutcome,
   type ErrorMode,
   type PollContext,
@@ -61,6 +68,59 @@ export const boundAny = defineWorkflow({
     await agent.text('wrong', { prompt: 'x', cwd: 1 });
     await agent.text('text', { prompt: 'x' });
     return agent.value('value', { prompt: 'x', cwd: 'docs' });
+  },
+});
+
+/** Generic helpers over `bind` compile, for a raw client and for a bound agent (#926). */
+export function bindClaude<const B extends BindOptions<ClaudeOptions>>(
+  client: AgentClient<ClaudeOptions>,
+  options: B & BindExcess<B, ClaudeOptions>,
+): unknown {
+  return client.bind(options);
+}
+export function rebind<const B extends BindOptions<BoundCallOptions> & object>(
+  agent: Agent,
+  options: B & BindExcess<B, BoundCallOptions>,
+): Agent {
+  return agent.bind(options);
+}
+
+export const boundExcess = defineWorkflow({
+  name: 'bound-excess',
+  version: '1',
+  input: z.null(),
+  output: z.null(),
+  roster: defineRoster({ Reviewer: { harness: 'claude', tools: ['Read'] } }),
+  async run(ctx) {
+    const { Reviewer } = ctx.roster;
+    const agent: Agent = ctx.claude.bind({ model: 'opus' });
+    const quiet: Agent<{ structuredOutput: 'none' }> = agent;
+    // A variable that holds only unknown keys, whose type shares none with the options (#926).
+    const unknownOnly = { allowedTools: ['Read'], model: 'x' };
+    // @ts-expect-error A bound agent binds only the both-sides keys again.
+    agent.bind(unknownOnly);
+    // @ts-expect-error Nor does a text-only one.
+    quiet.bind(unknownOnly);
+    // @ts-expect-error Nor does a helper with the constraint that bind has.
+    rebind(agent, unknownOnly);
+    const denied = { allowedTools: ['Read'], disallowedTools: [] };
+    // @ts-expect-error A Claude entry's agent adds allowed rules and nothing else.
+    Reviewer.bind(denied);
+    const misspelled = { modle: 'opus' };
+    // @ts-expect-error A raw client refuses a misspelled option in a variable too.
+    ctx.claude.bind(misspelled);
+    const mixed = { addDirs: ['docs'], model: 'x' };
+    // @ts-expect-error One known key does not admit an unknown one.
+    agent.bind(mixed);
+
+    const known = { addDirs: ['docs'], timeoutMs: 1 };
+    const none = {};
+    keep(agent.bind(known), quiet.bind(known), Reviewer.bind(known), rebind(agent, known));
+    keep(agent.bind(none), Reviewer.bind(none), ctx.claude.bind(none), agent.bind({}));
+    keep(Reviewer.bind({ allowedTools: ['Read(docs/**)'], timeoutMs: 1 }));
+    const options = { model: 'opus', tools: ['Read'] };
+    keep(ctx.claude.bind(options), bindClaude(ctx.claude, options));
+    return null;
   },
 });
 

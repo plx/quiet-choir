@@ -696,6 +696,11 @@ export type BindOptions<O> = O extends unknown
  * The keys of `B` that no member of {@link BindOptions} `<O>` declares, as `never` properties. A
  * generic `bind` parameter is not checked for excess properties, so this restores the check: a
  * per-call-only or unknown key fails typecheck as it would against `BindOptions<O>` itself.
+ *
+ * The check needs the `B` that was passed. Every key of `BindOptions<O>` is optional, and TypeScript
+ * infers no `B` from a variable that shares no key with such a type: it takes `BindOptions<O>`
+ * instead, which has no excess key. So `bind` constrains `B` by `BindOptions<O> & object`, which is
+ * no longer a type of only optional keys (#926). Constrain a generic helper over `bind` the same way.
  */
 export type BindExcess<B, O> = Readonly<
   Record<Exclude<keyof B, O extends unknown ? keyof Omit<O, PerCallOnlyKey> : never>, never>
@@ -797,7 +802,7 @@ export interface AgentClient<TOptions extends AgentOptions> {
    * before any step is claimed when it passes a key outside {@link BoundCallOptions} (and Codex
    * `images`).
    */
-  bind<const B extends BindOptions<TOptions>>(
+  bind<const B extends BindOptions<TOptions> & object>(
     options: B & BindExcess<B, TOptions>,
   ): AgentClient<BoundOptionsOf<SelectBranch<TOptions, B>, B>>;
   /** Return only the structured output; checkpoint the same result and metadata as object(). */

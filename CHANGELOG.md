@@ -72,6 +72,11 @@
   message that is already saved replays as it was. Code that parsed the JSON out of `error.message`
   has to change. An agent attempt and a decision keep the raw issues in `validationIssues`. A local
   step, `ctx.exec.json` and the input or output of a child keep only the lines.
+- Refuse at typecheck a `bind` variable that holds only unknown keys (#926).
+  `const extra = { model: 'x' }; agent.bind(extra)` typechecked and threw a `TypeError` at run time,
+  although one with a known key beside it was refused. This applies to `ctx.claude`, `ctx.codex`,
+  `ctx.agent(name)`, bound agents and roster agents. To give a generic helper over `bind` the same
+  check, constrain its parameter by `BindOptions<O> & object`; other helpers still compile.
 - Report a captured command stream that is put straight into text (#932; amends ADR 0041).
   `` `Diff:\n${result.stdout}` `` compiles, but a stream longer than its cap is an object, so the
   prompt said `[object Object]`. The new durability rule QC007 reports a template literal, `+` or
