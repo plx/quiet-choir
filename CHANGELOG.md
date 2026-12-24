@@ -116,6 +116,14 @@
   `'finders-failed'`. **Pass a larger `maxCalls` for a longer hunt.** A workflow whose `output` is
   `HuntResult` has a changed output schema, so an unfinished run of it needs `--accept-code-change`
   to resume.
+- Tell the second implementer session of `merge-down` and `execute-epic-ticket` why the first one
+  failed, and start none after a used-up turn or budget limit (#23). The second session knew only
+  that an earlier one ended without a report. Its prompt now has the kind and the text of the
+  failure, and so has the reason of a `blocked` run. After a used-up limit, `merge-down` ends
+  `blocked`, and `execute-epic-ticket` hands the ticket to the surgeon at once, for at most $40
+  instead of $55. The prompt of a first session is unchanged, so an unfinished run of an older
+  package resumes with `--accept-code-change`. If its second session is already finished, fork the
+  run instead.
 - Say what to change first after an agent step failed in a way that a new session would repeat
   (#23). `recoveryHint` and `next` offered a plain `resume`. They now name the prompt, the schema or
   the limit, or the flag when a plain resume would be refused. `error.details` of a failure that a

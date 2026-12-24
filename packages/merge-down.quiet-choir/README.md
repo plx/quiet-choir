@@ -130,6 +130,11 @@ a failed step attempt (`<agent step>-owner`) in the run record. Restart a blocke
 | Land    | no agent                                                                              | CI re-read at landing (a fresh wait on the gated head); the `land/merge` step rereads the guards (open, head, base, CI, unanswered threads, open alerts) and merges at the gated SHA with `mergeMethod`; the issue closed or reopened, children read, the local branch deleted. |
 | Report  | `Scribe` sonnet / medium                                                              | Drafts the issue summary and headline; the workflow posts the comment.                                                                                                                                                                                                          |
 
+A fixer that ends without a report gets one more session. Its prompt says how the first one failed,
+such as the rule that the report broke, and to keep what the first one committed. A fixer that used
+up its turns or its budget is not repeated, because the second session would have the same limit:
+the run ends `blocked`, and the reason names the limit.
+
 Every mechanical step is a durable effect that costs no model call. There is no Clerk or Copyist and
 no verified relay: no nonces, FNV hashes or saved `last/` outputs. GitHub reads, waits and writes go
 through `quiet-choir/github`; git and the check suite run as versioned `ctx.step` callbacks
@@ -315,9 +320,11 @@ told the CI state at the merge), `fix-round` (a stacked PR retargeted before the
 thread fixed with a commit and replied to, a review finding filed under a new follow-up epic and
 listed in its checklist, a gate whose first view of the PR still shows the replaced head, a new
 thread that only the gate's refresh read after CI sees triaged, merged in round 2), `stop-at-fix`
-(`until: fix`, with the planned `Addressed in` reply), `dependabot-close` (a Dependabot PR that
-stays open after its closing comment and is closed by the workflow), `dirty-fix` (the fixer leaves
-uncommitted edits, so its check fails as `dirty worktree` and the surgeon's repair is checked
+(`until: fix`, with the planned `Addressed in` reply), `implementer-retry` (the fixer's report
+breaks its schema, and the second session is told which rule), `implementer-turn-limit` (the fixer
+uses up its turns: blocked at `fix` without a second session), `dependabot-close` (a Dependabot PR
+that stays open after its closing comment and is closed by the workflow), `dirty-fix` (the fixer
+leaves uncommitted edits, so its check fails as `dirty worktree` and the surgeon's repair is checked
 instead), `dirty-resolve` (`until: fix`; the rebase conflicts, the resolver leaves an untracked
 scratch file, `check-0` fails as `dirty worktree`, and the fixer deletes it), `blocked-gate` (red
 CI, a rerun that fails again, `maxCiRepairs: 0`), `unsynced-head` (a rebased head is pushed, but the

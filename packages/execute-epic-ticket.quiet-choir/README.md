@@ -134,6 +134,12 @@ ticket branch is repeated as merge-down's is too, when GitHub answers it with a 
 | Land      | [`merge-down-pr`](../merge-down.quiet-choir/README.md), with its tiers | `ctx.workflow('land', mergeDownPr, input)`: review against the ticket, thread triage and fixes, the CI and review gate, the merge (`mergeDown.mergeMethod`, squash by default) and the issue summary, in the `land/` frame.                                                                                                                                                                                                                                                                                                  |
 | Report    | no agent                                                               | Tick the ticket's checklist line, append the ledger line, and survey again for `remaining` and `next`.                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
+An implementer that ends without a report gets one more session. Its prompt says how the first one
+failed and to keep what the first one committed. If the second one fails too, the surgeon takes over
+from the mechanic, and is told the same. A mechanic that used up its turns or its budget is not
+repeated, because the second session would have the same limit: the surgeon gets the ticket at once.
+A surgeon that did ends the run `blocked`.
+
 Every mechanical step is a durable effect that costs no model call. There is no Clerk, Copyist or
 Recopyist and no verified relay. GitHub reads, waits and writes go through `quiet-choir/github`, and
 the only package step beside it is the local ledger (`lib/github.ts`). Git and the check suite run
@@ -289,20 +295,21 @@ checklist), `obsolete-closed` (the skeptic agrees; close and tick), `needs-decis
 ensure and add the label), `split` (two slices filed, the second depending on the first and finding
 the epic full, the checklist insert and the split marker), `epic-done`, `stalled`, `task-list` (an
 epic with no sub-issues: its checklist's issues are read, and one is closed and one held),
-`mixed-epic` (a ticket of another epic that only the checklist names is picked, beside a deleted one
-and a pull request), `unreadable-outside` (a dependency that 404s counts as open, and an unrelated
-ready ticket is still picked), `conventions` (with `branchPrefix` and `holdLabels`, a PR named by
-the prefix puts its ticket in flight, and the given label and `needs-decision` hold theirs),
-`toolchain` (`ready-landed`'s fixtures with a `toolchain` input: the planner, the implementer and
-the landing child's reviewer run as `Planner`, `Mechanic` and `Reviewer` and get its shell rules and
-guidance and no npm ones), `rate-limited-plan` (the planner's usage window is used up: the run fails
-at the plan instead of ending `blocked`, and its resume ends as `needs-decision` does) and
-`overloaded-landing` (the same for the landing child's reviewer; its resume lands as `ready-landed`
-does). Every agent call and command is answered by the fixtures (`"commands": "fixture"`) and no
-rule may go unused. For `ready-landed` and `toolchain` the script also requires the `land` frame of
-`merge-down-pr` to be completed in the dry-run report's `summary`, which has the shape of
-`workflow inspect --json --summary`. It runs in `npm run check` and in the Package rehearsals CI
-job.
+`implementer-budget-limit` (`until: implement`; the mechanic uses up its budget, and the surgeon
+finishes the ticket without a second mechanic), `mixed-epic` (a ticket of another epic that only the
+checklist names is picked, beside a deleted one and a pull request), `unreadable-outside` (a
+dependency that 404s counts as open, and an unrelated ready ticket is still picked), `conventions`
+(with `branchPrefix` and `holdLabels`, a PR named by the prefix puts its ticket in flight, and the
+given label and `needs-decision` hold theirs), `toolchain` (`ready-landed`'s fixtures with a
+`toolchain` input: the planner, the implementer and the landing child's reviewer run as `Planner`,
+`Mechanic` and `Reviewer` and get its shell rules and guidance and no npm ones), `rate-limited-plan`
+(the planner's usage window is used up: the run fails at the plan instead of ending `blocked`, and
+its resume ends as `needs-decision` does) and `overloaded-landing` (the same for the landing child's
+reviewer; its resume lands as `ready-landed` does). Every agent call and command is answered by the
+fixtures (`"commands": "fixture"`) and no rule may go unused. For `ready-landed` and `toolchain` the
+script also requires the `land` frame of `merge-down-pr` to be completed in the dry-run report's
+`summary`, which has the shape of `workflow inspect --json --summary`. It runs in `npm run check`
+and in the Package rehearsals CI job.
 
 ## Measurements
 

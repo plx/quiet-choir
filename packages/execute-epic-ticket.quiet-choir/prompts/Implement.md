@@ -11,7 +11,9 @@ right thing and record it in deviations):
 {{ plan }}
 {% if retry %}
 
-A previous attempt ended without reporting. It may have committed some of the work: check
+A previous attempt ended without a report, because of this failure:
+{{ retry }}
+Avoid it this time. The attempt may have committed some of the work: check
 `git log --oneline origin/{{ situation.base }}..HEAD` and `git status`, keep what is correct, finish
 the rest, and report every acceptance id.
 {% endif %}

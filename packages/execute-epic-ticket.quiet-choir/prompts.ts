@@ -57,7 +57,8 @@ export const prompts = definePrompts(import.meta.dirname + '/prompts', {
       planFile: z.string(),
       commitTrailer: z.string(),
       checkCommand: z.string(),
-      retry: z.boolean(),
+      // Why the previous session gave no report; null in a first session.
+      retry: z.string().nullable(),
       followup: z
         .object({
           escalated: z.boolean(),

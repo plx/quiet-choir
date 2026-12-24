@@ -49,6 +49,7 @@ import {
   ensureClosesBody,
   issueRef,
   escalationReasons,
+  failureText,
   fallbackHeadline,
   followupFooter,
   headMovedReason,
@@ -61,6 +62,7 @@ import {
   plain,
   reopenNote,
   replyFor,
+  spentLimit,
   underLimit,
   unfixed,
   unregisteredRequired,
@@ -784,7 +786,7 @@ export default defineWorkflow({
       const ask = async (
         agent: FixTeam['mechanic'],
         id: string,
-        retry: boolean,
+        retry: string | null,
         repair: Parameters<typeof prompts.Implement>[0]['repair'],
       ) => {
         const owned = await ownedAgent(ctx, ctx.id('fix', n, id), owner, () =>
@@ -797,15 +799,17 @@ export default defineWorkflow({
         return 'refused' in owned ? owned : owned.value;
       };
       const first = hard ? team.surgeon : team.mechanic;
-      let answer = await ask(first, 'implement', false, null);
+      let answer = await ask(first, 'implement', null, null);
       if ('refused' in answer) return { error: answer.refused };
-      if (!answer.ok) {
+      if (!answer.ok && !spentLimit(answer.error)) {
         // An implementer that ends without reporting may still have committed work; don't redo it.
-        ctx.log(`fix-${String(n)}: implementer ended without a result; retrying once`);
-        answer = await ask(first, 'implement-retry', true, null);
+        const why = failureText(answer.error);
+        ctx.log(`fix-${String(n)}: implementer ended without a result (${why}); retrying once`);
+        answer = await ask(first, 'implement-retry', why, null);
         if ('refused' in answer) return { error: answer.refused };
       }
-      if (!answer.ok) return { error: 'implementer returned nothing' };
+      if (!answer.ok)
+        return { error: `implementer returned nothing (${failureText(answer.error)})` };
       let settled = await settle(items, answer.value, String(n));
       if ('error' in settled) return settled;
       let gate = await check(`fix-${String(n)}`);
@@ -813,7 +817,7 @@ export default defineWorkflow({
         ctx.log(
           `fix-${String(n)}: checks fail at ${settled.head.slice(0, 7)}; repairing with the surgeon tier`,
         );
-        const repaired = await ask(team.surgeon, 'repair', false, {
+        const repaired = await ask(team.surgeon, 'repair', null, {
           notes: JSON.stringify(settled.report.notes),
           head: settled.head,
           failedStep: gate.failedStep,
@@ -823,7 +827,7 @@ export default defineWorkflow({
         if ('refused' in repaired) return { error: repaired.refused };
         if (!repaired.ok)
           return {
-            error: `local checks at ${settled.head.slice(0, 7)} after fixes failed, and the repair returned nothing (${String(gate.log)})`,
+            error: `local checks at ${settled.head.slice(0, 7)} after fixes failed (${String(gate.log)}), and the repair returned nothing (${failureText(repaired.error)})`,
           };
         settled = await settle(items, repaired.value, `${String(n)}-repair`);
         if ('error' in settled) return settled;
