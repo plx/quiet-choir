@@ -3,6 +3,8 @@
 - Status: accepted
 - Amended by #663 ([ADR 0008](0008-scoped-fan-out.md)): a pattern's settled-map mapper is identified
   by a version constant, not by its source; see the amendment below.
+- Amended by #799 on 2026-12-24 ([ADR 0007](0007-durable-failure-outcomes.md)): no pattern tolerates
+  a `rate-limit` or `overloaded` failure; see the last section.
 - Issue: #588 (the first modules; #802 built the rest)
 - Builds on: [0063](0063-bound-agents-and-typed-rosters.md) §3 (entries to spread),
   [0065](0065-workflow-packages.md) (packages) and [0067](0067-teams-as-typed-slots.md) §3 (patterns
@@ -142,3 +144,17 @@ release that only reformatted a pattern refused to resume the runs that used it.
   is still the mapper, and its source is still fingerprinted (Decision §4).
 - It adds one internal field to `MapOptions` in `model.ts`, which moves the API snapshot. The record
   schema revision is unchanged, since a journal holds only digests.
+
+## Amendment: failures that no pattern tolerates (#799)
+
+§4 has a pattern journal the failure of a tolerated call, so that a resume makes the same decision.
+A usage window that closes in the middle of a panel then became missing votes, and the degraded
+result was final. "Not now" is no vote and no answer about the work. So every settled call and map
+of a pattern, and the settled maps of `std.flow`, sets `throwOn: ['rate-limit', 'overloaded']`
+([ADR 0007](0007-durable-failure-outcomes.md#amendment-failures-that-must-not-be-saved-799)): the
+run fails, and a resume continues with the calls that have no saved outcome. This holds for `route`
+with a `fallback` and for the older `tolerantPanel` too.
+
+The list is fixed, and no pattern takes an option for it. A workflow that prefers a smaller panel to
+a waiting run writes its own settled map. The constant in `pattern-kit.ts` is the one owner of the
+list. The mapper versions stay as they are, because the saved outcomes and steps do not change.

@@ -51,6 +51,7 @@ const defaults: AttemptFailureInput = {
   attempt: 1,
   maxAttempts: 3,
   onError: 'throw',
+  throwOn: undefined,
 };
 
 function timeout(): Error {
@@ -394,6 +395,41 @@ const rows: Row[] = [
     name: 'transient is still bounded by maxAttempts',
     input: { cause: harnessFailure(503), retryOn: ['transient'], attempt: 3, maxAttempts: 3 },
     expected: { ...exhausted, errorKind: 'overloaded' },
+  },
+  {
+    name: 'throwOn throws a kind it names instead of settling it',
+    input: {
+      cause: harnessFailure(429),
+      retryOn: [],
+      onError: 'return',
+      throwOn: ['rate-limit', 'overloaded'],
+    },
+    expected: { ...exhausted, errorKind: 'rate-limit' },
+  },
+  {
+    name: 'throwOn still settles a kind it does not name',
+    input: {
+      cause: timeout(),
+      retryOn: [],
+      onError: 'return',
+      throwOn: ['rate-limit', 'overloaded'],
+    },
+    expected: { ...exhausted, settle: true, errorKind: 'timeout' },
+  },
+  {
+    name: 'throwOn applies only after the last retry',
+    input: { cause: harnessFailure(529), onError: 'return', throwOn: ['overloaded'] },
+    expected: { ...retrying, errorKind: 'overloaded' },
+  },
+  {
+    name: 'transient stands for the same kinds in throwOn as in retry.on',
+    input: { cause: idle(), retryOn: [], onError: 'return', throwOn: ['transient'] },
+    expected: { ...exhausted, errorKind: 'idle-timeout' },
+  },
+  {
+    name: 'an empty throwOn settles every kind',
+    input: { cause: harnessFailure(429), retryOn: [], onError: 'return', throwOn: [] },
+    expected: { ...exhausted, settle: true, errorKind: 'rate-limit' },
   },
   {
     name: 'an omitted retry.on does not retry an invalid request',

@@ -55,9 +55,10 @@
     "preserved": "Multiple lenses, round convergence, a fixed majority and independent challenges remain.",
     "changes": [
       "Primitives #42/#47/#62: settled maps persist panel failures and replay them without another call. Failed finders never make a dry round. Missing skeptics remain in the majority arithmetic.",
+      "A used-up usage window or an overloaded provider is not a failed seat (#799): with throwOn: ['rate-limit', 'overloaded'] the run fails, and a resume runs only the seats that have no saved outcome.",
       "Explicit failed/skipped/undecided counts prevent silent degradation. A logical-call admission cap bounds work; the launcher’s sticky reported-cost/attempt gates count available failed-call usage too.",
       "The idiomatic port deduplicates same-round candidates before paying skeptics. Batch 01 intentionally preserves the original same-round duplicates; the paired success fixtures give all three first-round finders the same bug on both sides."
     ],
-    "evaluation": "Fixtures inject a failing skeptic to force undecided, make all finders fail without dry convergence, and stop/resume at a reported-cost threshold. Fixture cost is simulated usage, not billing. No cost is inferred for unknown measurements; concurrent admissions can overshoot a cost threshold."
+    "evaluation": "Fixtures inject a failing skeptic to force undecided, make all finders fail without dry convergence, fail one finder with a rate limit and resume, and stop/resume at a reported-cost threshold. Fixture cost is simulated usage, not billing. No cost is inferred for unknown measurements; concurrent admissions can overshoot a cost threshold."
   }
 }

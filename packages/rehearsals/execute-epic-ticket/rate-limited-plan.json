@@ -1,0 +1,11 @@
+{
+  "fixtures": "needs-decision",
+  "input": {
+    "epic": 7,
+    "repo": "acme/widgets"
+  },
+  "fails": {
+    "step": "ticket/9/plan/first",
+    "kind": "rate-limit"
+  }
+}

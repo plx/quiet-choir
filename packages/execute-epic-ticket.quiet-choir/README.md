@@ -61,6 +61,10 @@ node bin/run.js workflow execute packages/execute-epic-ticket.quiet-choir \
   every completed effect: the survey, agent calls, the check suite, the push, the PR and, inside the
   `land/` frame, every completed effect of the child. The survey is frozen within a run, which pins
   the candidate; a new run reads the epic again.
+- When an agent call fails because the usage window is used up (`rate-limit`) or the provider is
+  `overloaded`, here or in the landing child, the run fails there instead of ending `blocked`. Wait
+  for the window, then resume it with the same command, before you start another run on the same
+  `root`. Any other failure of an agent still ends in a status.
 - Read the record with `node bin/run.js workflow inspect <run-id> --json` (the run's `output`). The
   human `inspect` view shows the landing child in its workflow tree as
   `land: merge-down-pr@1 completed`.
@@ -293,14 +297,15 @@ epic with no sub-issues: its checklist's issues are read, and one is closed and 
 `mixed-epic` (a ticket of another epic that only the checklist names is picked, beside a deleted one
 and a pull request), `unreadable-outside` (a dependency that 404s counts as open, and an unrelated
 ready ticket is still picked), `conventions` (with `branchPrefix` and `holdLabels`, a PR named by
-the prefix puts its ticket in flight, and the given label and `needs-decision` hold theirs) and
+the prefix puts its ticket in flight, and the given label and `needs-decision` hold theirs),
 `toolchain` (`ready-landed`'s fixtures with a `toolchain` input: the planner, the implementer and
-the landing child's reviewer get its shell rules and guidance and no npm ones). Every agent call and
-command is answered by the fixtures (`"commands": "fixture"`) and no rule may go unused. For
-`ready-landed` and `toolchain` the script also requires the `land` frame of `merge-down-pr` to be
-completed in the dry-run report's `summary`, which has the shape of
-`workflow inspect --json --summary`. It runs in `npm run check` and in the Package rehearsals CI
-job.
+the landing child's reviewer get its shell rules and guidance and no npm ones), `rate-limited-plan`
+(the planner's usage window is used up: the run fails at the plan instead of ending `blocked`) and
+`overloaded-landing` (the same for the landing child's reviewer). Every agent call and command is
+answered by the fixtures (`"commands": "fixture"`) and no rule may go unused. For `ready-landed` and
+`toolchain` the script also requires the `land` frame of `merge-down-pr` to be completed in the
+dry-run report's `summary`, which has the shape of `workflow inspect --json --summary`. It runs in
+`npm run check` and in the Package rehearsals CI job.
 
 ## Measurements
 

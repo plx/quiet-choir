@@ -61,6 +61,7 @@ import {
   positiveInt,
   settledMap,
   statusOf,
+  throwOn,
   type CallDefaults,
   type PromptRecord,
 } from './pattern-kit.js';
@@ -1046,7 +1047,8 @@ export interface RouteOptions<K extends string> {
   readonly routes: Readonly<Record<K, string>>;
   /**
    * The safe route: the default prompt tells the router to take it when no route clearly fits,
-   * and a failed router call takes it instead of throwing.
+   * and a failed router call takes it instead of throwing, unless it failed with `rate-limit` or
+   * `overloaded`.
    */
   readonly fallback?: K | undefined;
   /** Replacement prompts. */
@@ -1137,8 +1139,9 @@ function routePrompt(
  * Step IDs: `<id>/route`, the router's structured call.
  *
  * With a `fallback`, the call runs with `onError: 'return'`: a failed call is journaled and the
- * fallback taken (`fallback: true`, logged), and a resume replays that decision. Without one, the
- * failure throws (the error names the step) and a resume retries the call, since a journaled
+ * fallback taken (`fallback: true`, logged), and a resume replays that decision. A `rate-limit` or
+ * `overloaded` failure throws instead, and a resume asks the router again. Without a fallback,
+ * every failure throws (the error names the step) and a resume retries the call, since a journaled
  * failure with nothing to fall back on would fail every resume the same way.
  *
  * Team slot: `router`, a quick entry such as `std.roles.Clerk`, or `std.roles.Judge` when the
@@ -1187,7 +1190,13 @@ export async function route<const K extends string>(
         status: 'complete',
       };
     }
-    const answer = await router.value('route', { ...calls, prompt, schema, onError: 'return' });
+    const answer = await router.value('route', {
+      ...calls,
+      prompt,
+      schema,
+      onError: 'return',
+      throwOn,
+    });
     if (answer.ok)
       return {
         route: answer.value.route,

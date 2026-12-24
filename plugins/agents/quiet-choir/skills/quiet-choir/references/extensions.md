@@ -266,8 +266,8 @@ limits, overlays the entry, call-site fields and sticky rules, and sends the res
 to `invoke`. It does not invent adapter-specific defaults. Unknown adapter fields stay absent from
 attempt policy; `requestedModel: null` means the native configuration chooses. Custom
 implementations must enforce the supplied limits and settle on abort; otherwise draining can hang
-while the run holds its lock. The core owns retries and removes `retry` and `onError` from the
-adapter request.
+while the run holds its lock. The core owns retries and removes `retry`, `onError` and `throwOn`
+from the adapter request.
 
 The adapter owns one fresh invocation, not retries, run locks, or checkpoint storage. Native IDs
 must be values or null. Missing usage/measurements become null without failing a valid response;

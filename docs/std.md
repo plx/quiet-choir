@@ -428,7 +428,7 @@ as it is.
 const votes = await ctx.map(
   'seats',
   ['s1', 's2', 's3'],
-  { concurrency: 3, onError: 'return' },
+  { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded'] },
   ask,
 );
 const ballots = std.data.oks(votes);
@@ -662,7 +662,9 @@ ctx.log(std.text.commits(made));
 `std.flow` holds control flow that takes no team. Each helper records its effects under the `id` it
 is given and runs your callbacks in deterministic scopes, so a resume replays the same steps.
 `waves` and `each` pass your function itself to `ctx.map` as the mapper, so the settled map's
-fingerprint covers its source; their items must be plain lossless JSON.
+fingerprint covers its source; their items must be plain lossless JSON. In both, an item that fails
+with `rate-limit` or `overloaded` is no failed item: it fails the run, and a resume runs it again
+([status and failures](#status-and-failures)).
 
 ### untilDry
 
@@ -742,14 +744,14 @@ takes `version` the same way.
 ### each
 
 `std.flow.each(ctx, id, items, options, mapper)` is a settled fan-out:
-`ctx.map(id, items, { ...options, onError: 'return' }, mapper)` with your `mapper` passed as is. The
-options (`EachOptions<T>`, required even when empty) are `key` (`(item, index) => label`, made
-unique and ID-safe with `std.data.uniqueKeys`; omitted, the index), `concurrency` (default 4; an
-invalid one throws a `TypeError` before any effect) and `version`. Item `i` records under
-`<id>/<key>/`. The result (`EachResult`) splits the outcomes into `done` (`EachDone`:
-`{ key, item, index, value }`) and `failed` (`EachFailure`: `{ key, item, index, error }`), both in
-input order, with `status` `'complete'` or `'degraded'`. A resume neither reruns a done item nor
-retries a failed one.
+`ctx.map(id, items, { ...options, onError: 'return', throwOn: ['rate-limit', 'overloaded'] }, mapper)`
+with your `mapper` passed as is. The options (`EachOptions<T>`, required even when empty) are `key`
+(`(item, index) => label`, made unique and ID-safe with `std.data.uniqueKeys`; omitted, the index),
+`concurrency` (default 4; an invalid one throws a `TypeError` before any effect) and `version`. Item
+`i` records under `<id>/<key>/`. The result (`EachResult`) splits the outcomes into `done`
+(`EachDone`: `{ key, item, index, value }`) and `failed` (`EachFailure`:
+`{ key, item, index, error }`), both in input order, with `status` `'complete'` or `'degraded'`. A
+resume neither reruns a done item nor retries a failed one.
 
 ## The pattern contract
 
@@ -776,7 +778,8 @@ Every pattern in `std.patterns` is a function `pattern(ctx, options)` and keeps 
   and a resume makes the same decision instead of retrying it into another. The result counts it in
   `failures` and reports a [health `status`](#status-and-failures) instead of a silently shorter
   list. A call the pattern cannot do without (an author, a planner, a reducer, a synthesizer)
-  throws, and a resume retries it.
+  throws, and a resume retries it. So does a tolerated call that fails with `rate-limit` or
+  `overloaded`.
 - **Fingerprints and `version`.** A settled map's items carry the rendered prompt
   (`std.text.promptText`) and the calls' placement (`cwd`, `addDirs` and `worktree`), and where a
   pattern builds the reply schema from data, the data it is built from. Changing a prompt, an input
@@ -789,10 +792,10 @@ Every pattern in `std.patterns` is a function `pattern(ctx, options)` and keeps 
   configuration are part of its own step identity. The pattern's own code is identified by a version
   that changes with its behaviour, not by its source text, so a quiet-choir release that only
   reformats a pattern keeps its completed items.
-- **`calls`.** `calls` (type `std.patterns.CallDefaults`, the bound call options without `prompt`
-  and `onError`: `cwd`, `addDirs`, `worktree`, `retry`, `timeoutMs` and `idleTimeoutMs`) is spread
-  into every agent call the pattern makes, before the pattern's own prompt, schema and error mode.
-  `retry` and the deadlines are policy and may change between runs.
+- **`calls`.** `calls` (type `std.patterns.CallDefaults`, the bound call options without `prompt`,
+  `onError` and `throwOn`: `cwd`, `addDirs`, `worktree`, `retry`, `timeoutMs` and `idleTimeoutMs`)
+  is spread into every agent call the pattern makes, before the pattern's own prompt, schema and
+  error mode. `retry` and the deadlines are policy and may change between runs.
 - **`prompts`.** `prompts.<stage>` replaces one stage's default prompt. It receives that stage's
   inputs and returns a string or a rendered `Prompt` (`definePrompts`). The defaults are
   `std.text.brief`s, and the prompt of a skeptical slot names its safe default (refute, vote no,
@@ -831,6 +834,14 @@ pattern decided is in named fields, such as `outcome` (`vote`, `fixUntilGreen`, 
 (`decompose`), `fallback` (`route`), `ended` (`hunt`) and the `confirmed`, `refuted` and `undecided`
 lists (`verify`, `hunt`). A degraded result can still hold a decision, and a complete one can say
 no.
+
+A used-up usage window (`rate-limit`) and an `overloaded` provider are never tolerated: they say
+"not now", which is no vote and no answer about the work. Every settled call and map of a pattern
+sets `throwOn: ['rate-limit', 'overloaded']` beside `onError: 'return'`, so such a failure is not
+saved. The calls that already run finish, the run fails, and `workflow resume` continues at the
+failed call. This also holds for `route` with a `fallback`, for `std.flow.waves` and
+`std.flow.each`, and for the older `tolerantPanel`. No option turns it off; a workflow that would
+rather go on without the answer writes its own `ctx.map`.
 
 - A pattern whose calls are all required (`rank`, `decompose` and `approvedPlan`) always reports
   `'complete'` and `failures: 0`.
@@ -1412,7 +1423,8 @@ Steps: `<id>/route`.
 Fails the run: an unfilled slot, a blank subject, empty `routes` or one with a blank key or
 description, or a `fallback` that is not a route, before any effect; without `fallback`, a failed
 router call, which a resume retries. With `fallback`, the call runs with `onError: 'return'`, so a
-failure is journaled, logged and the fallback taken, and a resume replays that decision.
+failure is journaled, logged and the fallback taken, and a resume replays that decision. Only a
+`rate-limit` or `overloaded` failure still fails the run, and a resume asks the router again.
 
 Recipe: [std-route](../examples/patterns/std-route.workflow.ts), which routes a request to one of
 four short branches, with `unclear` as the fallback.
@@ -1874,10 +1886,11 @@ Team `PanelTeam`: `panelist`, which answers one item.
 Result: `quorum` (more than half of the items answered), `answers` (in item order) and `failed`.
 Schema: `TolerantPanelResult(answer?)`, with the panel's `schema`.
 
-Steps: `ctx.map(id, items, { concurrency, onError: 'return', version })`, so item `i` records
-`<id>/<i>/answer`. A failed vote is journaled, so a resume does not retry it into a different
-quorum. The map fingerprints the items but not the `prompt` function, the `schema` or the panelist's
-configuration: change `version` when you change any of them.
+Steps: `ctx.map(id, items, { concurrency, onError: 'return', throwOn, version })`, so item `i`
+records `<id>/<i>/answer`. A failed vote is journaled, so a resume does not retry it into a
+different quorum, except a `rate-limit` or `overloaded` failure, which
+[fails the run](#status-and-failures). The map fingerprints the items but not the `prompt` function,
+the `schema` or the panelist's configuration: change `version` when you change any of them.
 
 It checks its team before the map, as the other patterns do, so an unfilled `panelist` throws
 instead of being journaled as a failed answer for every item.
@@ -1938,8 +1951,9 @@ are internal, so do not import them; `std.patterns.CallDefaults` is the one shar
 2. Fill the team with `XTeam.from(options.team)` and validate every option before any effect.
 3. Run under `ctx.scope(options.id, ...)` and document the exact step IDs.
 4. Tolerate a failed agent with a settled map (`onError: 'return'`) or an `onError: 'return'` call,
-   count the failures in `failures`, report health in `status` (`std.data.health(failures)`), and
-   put what the pattern decided in a named field.
+   both with `throwOn: ['rate-limit', 'overloaded']`, count the failures in `failures`, report
+   health in `status` (`std.data.health(failures)`), and put what the pattern decided in a named
+   field.
 5. Make each map item carry its key, its rendered prompt (`std.text.promptText`) and the calls'
    placement, so a change to either refuses replay. Forward the caller's `version` to the map for
    what the items do not show, such as a schema.
@@ -1997,6 +2011,7 @@ export async function summarize(ctx: WorkflowContext, options: SummarizeOptions)
         concurrency,
         key: (record) => record.key,
         onError: 'return',
+        throwOn: ['rate-limit', 'overloaded'],
         version: options.version,
       },
       (record) => summarizer.value('summary', { ...calls, prompt: record.prompt }),

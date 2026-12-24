@@ -148,6 +148,7 @@ describe('defineRoster', () => {
     ['cwd', perCall],
     ['worktree', perCall],
     ['onError', perCall],
+    ['throwOn', perCall],
     ['retry', perCall],
     ['images', perCall],
     // The restrictions only a roster entry has.

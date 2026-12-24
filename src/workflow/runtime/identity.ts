@@ -26,6 +26,7 @@ export function agentIdentity(
   const options = { ...request.options };
   Reflect.deleteProperty(options, 'profile');
   Reflect.deleteProperty(options, 'retry');
+  Reflect.deleteProperty(options, 'throwOn');
   Reflect.deleteProperty(options, 'timeoutMs');
   Reflect.deleteProperty(options, 'idleTimeoutMs');
   for (const key of definition?.policy ?? []) Reflect.deleteProperty(options, key);

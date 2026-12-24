@@ -10,6 +10,8 @@
   the amendment below)
 - Amended by #783 (§5): the names in `options.profiles` are typed and are checked in every run (see
   the last section)
+- Amended by #799 (§1) on 2026-12-24: `throwOn` ([ADR 0007](0007-durable-failure-outcomes.md)) is a
+  per-call-only key, like `onError` and `retry`
 - Builds on: [0011](0011-harness-controls-and-contracts.md) (typed harness controls),
   [0027](0027-typed-harness-registry-and-integration-helpers.md) (registered harnesses) and
   [0062](0062-type-call-site-adddirs-by-profile-roots.md) (literal inference in `defineWorkflow`)

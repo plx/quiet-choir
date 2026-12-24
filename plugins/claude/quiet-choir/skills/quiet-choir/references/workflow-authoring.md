@@ -57,13 +57,13 @@ version requires a new run ID (a fork can reuse compatible steps). See [durabili
 
 | Operation                                                                                              | Return and composition                                                                                                |
 | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `ctx.step(id, { input, schema, run, retry?, version?, onError? })`                                     | Validated result; stores that result and hashes of input, schema, callback source, version, and cwd                   |
+| `ctx.step(id, { input, schema, run, retry?, version?, onError?, throwOn? })`                           | Validated result; stores that result and hashes of input, schema, callback source, version, and cwd                   |
 | `ctx.roster.Name.value` / `.text` / `.object(id, { prompt, schema?, cwd?, addDirs?, worktree?, ... })` | The named entry's agent: same results as `ctx.claude`/`ctx.codex`, with the entry's options fixed                     |
 | `ctx.claude.bind(options)` (also `ctx.codex`, `ctx.agent(name)`) / type `Agent`                        | A reusable agent with options fixed; calls take placement and policy; see [bound agents](agent-calls.md#bound-agents) |
 | `ctx.claude.value(id, { schema?, ...options })` / Codex equivalent                                     | Schema-inferred output; plain string without a schema                                                                 |
 | `ctx.claude.text(id, options)` / `ctx.codex.text(id, options)`                                         | `{ output: string, sessionId, usage }`                                                                                |
 | `ctx.claude.object(id, { schema, ...options })` / Codex equivalent                                     | Same wrapper with schema-inferred `output`                                                                            |
-| `ctx.map(id, items, { concurrency, key?, onError?, cancelSiblings? }, mapper)`                         | Ordered fan-out with per-item prefixes and optional outcome journal                                                   |
+| `ctx.map(id, items, { concurrency, key?, onError?, throwOn?, cancelSiblings? }, mapper)`               | Ordered fan-out with per-item prefixes and optional outcome journal                                                   |
 | `ctx.ask(id, { prompt, schema, details?, choices?, audience?, subject?, title? })`                     | Durable schema-validated external answer; a quiescent run suspends                                                    |
 | `ctx.approve(id, options)`                                                                             | `{ approved: boolean, comment?: string }`; fixed-schema question                                                      |
 | `ctx.now(id)`                                                                                          | Recorded clock anchor                                                                                                 |
@@ -230,15 +230,19 @@ cancellation inside an `onError: 'return'` map, which is journaled as described 
 reports it, unless the mapper throws its own error instead; authoring errors, configuration errors
 (a missing harness or process adapter, or an adapter's pre-launch `ConfigurationError` such as a
 Claude schema without an object root), and checkpoint failures also reject instead of becoming
-fallback data.
+fallback data. To keep a used-up usage window or an overloaded provider from becoming it, add
+[`throwOn`](#failures-that-say-not-now).
 
 For best-effort fan-out, use a named map with `onError: 'return'`:
 
 <!-- skills-check: fragment; reason: Workflow-body pattern with ctx, schemas, and surrounding definition omitted. -->
 
 ```ts
-const results = await ctx.map('reviewers', topics, { concurrency: 3, onError: 'return' }, (topic) =>
-  ctx.claude.value('review', { prompt: topic }),
+const results = await ctx.map(
+  'reviewers',
+  topics,
+  { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded'] },
+  (topic) => ctx.claude.value('review', { prompt: topic }),
 );
 const votes = results.flatMap((result) => (result.ok ? [result.value] : []));
 ```
@@ -248,11 +252,13 @@ A settled map runs all items and journals the ordered `Settled<U, MapStepError>[
 effect's, also when the mapper of a nested map wrapped its error. Add `cancelSiblings: true` to stop
 after the first failure instead: the rest return `kind: 'cancelled'` entries (`attempts: 0` and a
 null `stepId` for items that never started). Run cancellation, checkpoint errors, configuration
-errors, and authoring guards still reject. The full map ID names the journal; items prefix explicit
-leaves with the map ID and key/index. Resume skips committed mappers and returns their exact saved
-outcomes, including ordinary thrown body errors and caught fallback results. Incomplete items
-execute again. Do not use this to hide ignored operation failures: every launched child must still
-be awaited.
+errors, and authoring guards still reject. An item that fails with a kind in `throwOn` is not saved:
+the map starts no more items, lets the started ones finish and saves their outcomes, and rejects
+with `FanOutError`. A resume then runs only the items without a saved outcome. The full map ID names
+the journal; items prefix explicit leaves with the map ID and key/index. Resume skips committed
+mappers and returns their exact saved outcomes, including ordinary thrown body errors and caught
+fallback results. Incomplete items execute again. Do not use this to hide ignored operation
+failures: every launched child must still be awaited.
 
 Map inputs/results must be lossless JSON. Every map schedules the items present when it is called;
 settled mappers receive JSON copies of that snapshot. Identity hashes item inputs, resolved keys,
@@ -311,6 +317,41 @@ identity/cause chains can freeze an ordinary retry loop permanently. A saved set
 terminal decision. To intentionally try it again, fork with `--invalidate 'STEP-ID'`; prefix mode
 also reruns everything after that decision. `matching` can retain work based on the old failure, so
 use it only with complete declared dependencies. See [durability](durability.md).
+
+### Failures that say "not now"
+
+A saved failure is final, and no resume can change it. That is the wrong record for a used-up usage
+window (`rate-limit`) or an `overloaded` provider: they say nothing about the work. With
+`onError: 'return'` alone the workflow takes its fallback, and the run completes without the work.
+Name these kinds in `throwOn`:
+
+<!-- skills-check: fragment; reason: Workflow-body pattern with ctx, roster, and schemas omitted. -->
+
+```ts
+const plan = await ctx.roster.Planner.value('plan', {
+  prompt: 'Plan the change.',
+  schema: Plan,
+  onError: 'return',
+  throwOn: ['rate-limit', 'overloaded'],
+});
+if (!plan.ok) return { status: 'blocked', reason: plan.error.message };
+```
+
+After the call's retries, a failure of a listed kind is thrown and not saved. The run fails, and
+`workflow resume <run-id>` makes the call again, for example when the window is open. Every other
+failure still settles. Set it on every agent call and settled map whose fallback or missing answer
+would end the work early or lose it.
+
+- `throwOn` takes the entries of `retry.on`, `'transient'` included. Agent calls, `ctx.step`,
+  `ctx.decide`, `ctx.map` and `ctx.workflow` accept it, and only together with `onError: 'return'`.
+- Each boundary has its own list. A call that throws inside a settled map or a settled child is
+  saved there, unless that map or child names the kind too.
+- It is policy, not identity. After you add it, a resume with `--accept-code-change` keeps every
+  completed step and map item. A failure that is already saved still replays: fork with
+  `--invalidate` to make that call again.
+- Leave it out when the fallback asks another provider. A used-up window is then a reason to take
+  the fallback, as in the [latch recipe](patterns.md#latch-an-outcome).
+- The patterns of `quiet-choir/std` always set `['rate-limit', 'overloaded']`.
 
 ## Data constraints
 

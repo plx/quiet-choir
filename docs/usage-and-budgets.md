@@ -170,6 +170,13 @@ Only the built-in Claude adapter reports windows. Codex attempts carry no `rateL
 adapter that writes the same shape into its diagnostics is displayed (and gated) too. Window
 percentages are the CLI's report at the end of that call, not a reservation.
 
+A call that hits a used-up window fails with the kind `rate-limit`, from Claude and from Codex. A
+throwing call then fails the run, and `workflow resume` makes it again once the window is open. A
+call or map with `onError: 'return'` saves the failure for good, unless it sets
+`throwOn: ['rate-limit', 'overloaded']`
+([ADR 0007](decisions/0007-durable-failure-outcomes.md#amendment-failures-that-must-not-be-saved-799)).
+The gate below stops a run before that.
+
 ### Gate new attempts on the windows
 
 `--max-window-utilization <0..1|off>` (embedded `RunOptions.maxWindowUtilization`) is a third sticky

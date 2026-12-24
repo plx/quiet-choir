@@ -12,6 +12,8 @@
 // send those agent calls a prompt and launch arguments that hold every `includes` text and no
 // `excludes` text, and a case with `logs` must log each of those lines. A case that differs from
 // another one only in its input names that case in `fixtures` instead of copying its fixture file.
+// A case with `fails: { step, kind }` fails that agent call with an error of this kind instead of
+// answering it: the run must then fail there, without a result, so that a resume makes the call again.
 // Run after `npm run build`; the CLI runs from dist.
 //
 //   node scripts/rehearse-packages.mjs [case | package/case ...]
@@ -242,23 +244,47 @@ async function rehearse(pkg, name) {
     logs = [],
     fixtures = name,
     child,
+    fails,
   } = JSON.parse(await readFile(join(pkg.caseDir, `${name}.json`), 'utf8'));
   const root = await mkdtemp(join(tmpdir(), `${pkg.cases}-${name}-`));
   try {
     const inputFile = join(root, 'input.json');
     await writeFile(inputFile, JSON.stringify(pkg.input(input, root)));
+    let fixtureFile = join(pkg.caseDir, `${fixtures}.fixtures.json`);
+    if (fails) {
+      const rules = JSON.parse(await readFile(fixtureFile, 'utf8'));
+      const failure = { step: fails.step, error: `Simulated ${fails.kind}`, kind: fails.kind };
+      fixtureFile = join(root, 'fixtures.json');
+      await writeFile(
+        fixtureFile,
+        JSON.stringify({
+          ...rules,
+          calls: [failure, ...rules.calls.filter((call) => call.step !== fails.step)],
+        }),
+      );
+    }
     const report = await quietChoir([
       'workflow',
       'execute',
       pkg.root,
       '--dry-run',
       '--harness',
-      `fixture:${join(pkg.caseDir, `${fixtures}.fixtures.json`)}`,
+      `fixture:${fixtureFile}`,
       '--input',
       `@${inputFile}`,
       '--json',
     ]);
     const where = `rehearsal ${pkg.cases}/${name}`;
+    if (fails) {
+      // The rules of the steps after the failure stay unused.
+      const { stepId, errorKind } = report.run?.rootCause ?? {};
+      if (report.run?.status !== 'failed' || stepId !== fails.step || errorKind !== fails.kind)
+        fail(
+          `${where}: expected a run that failed at ${fails.step} with ${fails.kind}, got ${String(report.run?.status)} ${JSON.stringify(report.run?.output ?? report.run?.rootCause ?? report.error)}`,
+        );
+      else console.log(`Rehearsed ${pkg.cases}/${name}: failed at ${stepId} (${errorKind}).`);
+      return;
+    }
     if (report.ok !== true || report.run?.status !== 'completed') {
       fail(
         `${where}: ${report.run?.status ?? 'failed'}: ${JSON.stringify(report.error ?? report.run?.error).slice(0, 2000)}`,

@@ -132,7 +132,7 @@ describe('published declarations', () => {
           // Derived from a tuple that no entry point exports, whose declaration must still ship.
           types: {
             PerCallOnlyKey:
-              "'prompt' | 'schema' | 'cwd' | 'worktree' | 'onError' | 'retry' | 'images'",
+              "'prompt' | 'schema' | 'cwd' | 'worktree' | 'onError' | 'throwOn' | 'retry' | 'images'",
           },
         },
         {
@@ -211,7 +211,7 @@ describe('published declarations', () => {
       // `MapOptions.mapperVersion` is internal, so the published options must not list it.
       const usage = [
         "import type { MapOptions } from 'quiet-choir';",
-        "type MapKeys = 'concurrency' | 'key' | 'onError' | 'cancelSiblings' | 'version';",
+        "type MapKeys = 'concurrency' | 'key' | 'onError' | 'throwOn' | 'cancelSiblings' | 'version';",
         'export const mapKeys: Same<keyof MapOptions<string>, MapKeys> = true;',
       ];
       expect(

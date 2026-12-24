@@ -6,15 +6,10 @@
  * per failed attempt, and performs every side effect (saves, events, cancellation errors,
  * backoff) from the result. ESLint keeps this module free of runtime imports.
  */
-import type { ErrorKind, ErrorMode } from './model.js';
+import type { ErrorKind, ErrorKindFilter, ErrorMode } from './model.js';
 import { PromptError } from '../prompts/error.js';
 import { ConfigurationError } from './configuration-error.js';
-import {
-  errorKind,
-  failureOrigin,
-  isTransientErrorKind,
-  type FailureOrigin,
-} from './step-error.js';
+import { errorKind, failureOrigin, namesErrorKind, type FailureOrigin } from './step-error.js';
 
 /** Facts about one failed attempt, all gathered by the runner before classification. @internal */
 export interface AttemptFailureInput {
@@ -28,13 +23,15 @@ export interface AttemptFailureInput {
    * The retry filter: `undefined` retries every kind except `invalid-request`, `[]` retries none,
    * and `'transient'` stands for `rate-limit`, `overloaded`, `timeout` and `idle-timeout`.
    */
-  readonly retryOn: readonly (ErrorKind | 'transient')[] | undefined;
+  readonly retryOn: readonly ErrorKindFilter[] | undefined;
   /** The one-based number of the attempt that just failed. */
   readonly attempt: number;
   /** The most attempts the effect may make. */
   readonly maxAttempts: number;
   /** The effect's failure mode; `undefined` behaves as `'throw'`. */
   readonly onError: ErrorMode | undefined;
+  /** The kinds that `onError: 'return'` throws instead of settling; `undefined` names none. */
+  readonly throwOn: readonly ErrorKindFilter[] | undefined;
 }
 
 /** What the runner should do about a failed attempt. @internal */
@@ -78,12 +75,15 @@ export interface AttemptFailure {
  * - `retry.on` omitted retries every kind except `invalid-request`, and `[]` retries none, bounded
  *   by `maxAttempts`. The `'transient'` filter expands to `rate-limit`, `overloaded`, `timeout`
  *   and `idle-timeout`; an explicit `invalid-request` entry still retries that kind.
- * - Settling happens only for a failure that is not fatal, not retried and has `onError: 'return'`.
+ * - Settling happens only for a failure that is not fatal, not retried, has `onError: 'return'` and
+ *   is of no kind in `throwOn`. One that `throwOn` names is an ordinary failed step, which a resume
+ *   runs again.
  *
  * @internal
  */
 export function classifyAttemptFailure(input: AttemptFailureInput): AttemptFailure {
-  const { cause, aborted, checkpointProblem, retryOn, attempt, maxAttempts, onError } = input;
+  const { cause, aborted, checkpointProblem, retryOn, attempt, maxAttempts, onError, throwOn } =
+    input;
   const scoped = aborted && !checkpointProblem;
   const kind = scoped ? 'cancelled' : errorKind(cause);
   const configuration = cause instanceof ConfigurationError;
@@ -93,7 +93,7 @@ export function classifyAttemptFailure(input: AttemptFailureInput): AttemptFailu
   // fatal deliberately reads errorKind(cause), not the scope-adjusted kind.
   const fatal = scoped || errorKind(cause) === 'cancelled' || infrastructure || authoring;
   const retry = !fatal && attempt < maxAttempts && retries(retryOn, kind);
-  const settle = !fatal && !retry && onError === 'return';
+  const settle = !fatal && !retry && onError === 'return' && !namesErrorKind(throwOn, kind);
   return {
     scoped,
     status: scoped ? 'cancelled' : 'failed',
@@ -108,6 +108,5 @@ export function classifyAttemptFailure(input: AttemptFailureInput): AttemptFailu
 }
 
 function retries(retryOn: AttemptFailureInput['retryOn'], kind: ErrorKind): boolean {
-  if (retryOn === undefined) return kind !== 'invalid-request';
-  return retryOn.includes(kind) || (retryOn.includes('transient') && isTransientErrorKind(kind));
+  return retryOn === undefined ? kind !== 'invalid-request' : namesErrorKind(retryOn, kind);
 }

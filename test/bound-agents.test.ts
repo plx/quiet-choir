@@ -26,7 +26,16 @@ const Review = z.object({ verdict: z.string() });
 const base = { version: '1', input: z.null(), output: z.unknown() } as const;
 const reply = { text: '{"verdict":"ok"}', sessionId: null };
 /** The per-call-only keys, spelled out here so that a change to the runtime's list fails. */
-const perCallOnly = ['prompt', 'schema', 'cwd', 'worktree', 'onError', 'retry', 'images'] as const;
+const perCallOnly = [
+  'prompt',
+  'schema',
+  'cwd',
+  'worktree',
+  'onError',
+  'throwOn',
+  'retry',
+  'images',
+] as const;
 const third = defineHarness({
   name: 'third',
   revision: 1,
@@ -355,6 +364,7 @@ it('refuses per-call-only keys at bind, fixed keys at a re-bind and unbound keys
     'bind cannot set cwd; it is a per-call option (ADR 0063).',
     'bind cannot set worktree; it is a per-call option (ADR 0063).',
     'bind cannot set onError; it is a per-call option (ADR 0063).',
+    'bind cannot set throwOn; it is a per-call option (ADR 0063).',
     'bind cannot set retry; it is a per-call option (ADR 0063).',
     'bind cannot set images; it is a per-call option (ADR 0063).',
   ]);

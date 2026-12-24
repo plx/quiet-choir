@@ -86,6 +86,12 @@ usage lines. Only Claude reports windows; Codex attempts are unchanged.
 
 ### Gate on the windows
 
+A call that hits a used-up window fails with the kind `rate-limit`, from Claude and from Codex. Add
+`throwOn: ['rate-limit', 'overloaded']` to every call and settled map with `onError: 'return'`, so
+that this fails the run resumably instead of being saved
+([failures that say "not now"](workflow-authoring.md#failures-that-say-not-now)). The gate below
+stops a run before that.
+
 `--max-window-utilization <0..1|off>` (embedded `maxWindowUtilization`) refuses a new agent attempt
 while the admitting harness's latest report has a live window at or above the cap. A window's reset
 is its own `resetsAt`, or the event's when the event's `type` names it; a window whose reset has

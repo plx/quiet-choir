@@ -62,6 +62,7 @@ export type {
   JsonValue,
   JsonInput,
   ErrorKind,
+  ErrorKindFilter,
   ErrorMode,
   StepError,
   Settled,

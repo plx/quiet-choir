@@ -183,6 +183,7 @@ const reserved: readonly (readonly [string, string])[] = [
   ['profile', "a role's harness options cannot set it"],
   ['cwd', "a role's harness options cannot set it"],
   ['onError', "a role's harness options cannot set it"],
+  ['throwOn', "a role's harness options cannot set it"],
   ['retry', "a role's harness options cannot set it"],
   ['worktree', "a role's harness options cannot set it"],
   ['timeoutMs', "a role's harness options cannot set it"],
@@ -218,6 +219,7 @@ it('accepts sensitiveOptions, passes them through and rejects keys outside the o
         | 'maxBudgetUsd'
         | 'cwd'
         | 'onError'
+        | 'throwOn'
         | 'retry'
         | 'timeoutMs'
         | 'idleTimeoutMs'

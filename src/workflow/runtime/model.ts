@@ -91,7 +91,8 @@ export type JsonInput =
  * `configuration` is a `ConfigurationError`, raised before an effect's attempt, such as a missing
  * access grant, or inside it, such as a missing harness adapter. It is never retried or settled, so
  * it appears on attempts and on a run's root cause but never on a settled failure, and `retry.on`
- * accepts it without effect. Another error that claims this kind is classified `unknown`.
+ * and `throwOn` accept it without effect. Another error that claims this kind is classified
+ * `unknown`.
  */
 export type ErrorKind =
   | 'timeout'
@@ -110,6 +111,12 @@ export type ErrorKind =
   | 'configuration'
   | 'cancelled'
   | 'unknown';
+
+/**
+ * One entry of `retry.on` and `throwOn`: an {@link ErrorKind}, or `'transient'`, which stands for
+ * `rate-limit`, `overloaded`, `timeout` and `idle-timeout`.
+ */
+export type ErrorKindFilter = ErrorKind | 'transient';
 
 /** Serialized final failure of an explicitly settled effect. */
 export type StepError = Readonly<{
@@ -308,6 +315,14 @@ export interface AgentOptions {
   readonly env?: AgentEnvironment | undefined;
   /** Persist a terminal outcome for branching; cancellation, configuration (e.g. missing harness), and checkpoint-write failures still reject. */
   readonly onError?: ErrorMode | undefined;
+  /**
+   * With `onError: 'return'`, throw a final failure of these kinds instead of saving it, so the run
+   * fails and a resume calls the agent again. Use `['rate-limit', 'overloaded']` when "not now" must
+   * not take the workflow's fallback branch for good. A settled map or child around the call needs
+   * its own `throwOn`. It applies after the retries, is refused without `onError: 'return'`, and is
+   * policy, not replay identity: a failure that is already saved still replays.
+   */
+  readonly throwOn?: readonly ErrorKindFilter[] | undefined;
   /**
    * Instructions sent over stdin, never interpolated into a shell command. A {@link Prompt} from
    * `definePrompts` is replaced by its text before step identity, so it fingerprints exactly like
@@ -579,21 +594,29 @@ export type AgentCallOptions<O, X, P> = (O extends unknown
 
 /**
  * Option keys that only a call may set (ADR 0063 section 1): the prompt and schema are the work,
- * and `cwd`, `worktree`, `onError`, `retry` and Codex `images` are chosen per invocation. `bind`
- * rejects them, at typecheck through {@link BindOptions} and at runtime with a `TypeError`.
+ * and `cwd`, `worktree`, `onError`, `throwOn`, `retry` and Codex `images` are chosen per invocation.
+ * `bind` rejects them, at typecheck through {@link BindOptions} and at runtime with a `TypeError`.
  */
 export type PerCallOnlyKey = (typeof perCallOnlyKeys)[number];
 
 /**
  * What a call to an {@link Agent} may pass (ADR 0063 section 1): the prompt, placement (`cwd`,
- * `addDirs`, `worktree`) and policy (`onError`, `retry`, `timeoutMs`, `idleTimeoutMs`), plus the
- * schema of a structured call. Everything else is fixed when the agent is bound. `addDirs`,
+ * `addDirs`, `worktree`) and policy (`onError`, `throwOn`, `retry`, `timeoutMs`, `idleTimeoutMs`),
+ * plus the schema of a structured call. Everything else is fixed when the agent is bound. `addDirs`,
  * `timeoutMs` and `idleTimeoutMs` may also be bound as defaults; a call's deadline wins and its
  * `addDirs` append to the bound list.
  */
 export type BoundCallOptions = Pick<
   AgentOptions,
-  'prompt' | 'cwd' | 'addDirs' | 'worktree' | 'onError' | 'retry' | 'timeoutMs' | 'idleTimeoutMs'
+  | 'prompt'
+  | 'cwd'
+  | 'addDirs'
+  | 'worktree'
+  | 'onError'
+  | 'throwOn'
+  | 'retry'
+  | 'timeoutMs'
+  | 'idleTimeoutMs'
 >;
 
 /**
@@ -774,7 +797,7 @@ export interface RetryPolicy {
    * and `idle-timeout`. Omission retries every non-fatal failure except `invalid-request`; []
    * retries none.
    */
-  readonly on?: readonly (ErrorKind | 'transient')[];
+  readonly on?: readonly ErrorKindFilter[];
 }
 
 /** Context supplied to a local effect. */
@@ -813,6 +836,8 @@ export interface StepDefinition<T> {
   readonly worktree?: CommandWorktree;
   /** Persist and return final failures as Settled<T>; cancellation still rejects. */
   readonly onError?: ErrorMode | undefined;
+  /** With `onError: 'return'`, the kinds to throw instead of saving; see {@link AgentOptions.throwOn}. */
+  readonly throwOn?: readonly ErrorKindFilter[] | undefined;
   /** Explicit revision for captured values, helpers, or environment not visible in callback source. */
   readonly version?: string;
   /**
@@ -1195,7 +1220,7 @@ export interface WorkflowContext<
    * results must be lossless JSON, and `version` revises dependencies the items, keys and mapper
    * source do not show. With `cancelSiblings: true` the first item failure cancels the rest, which
    * are returned as `'cancelled'` failures. Run cancellation, infrastructure and authoring errors
-   * still reject.
+   * still reject, and so does an item failure of a kind in `throwOn`, which stays unsaved.
    */
   map<T, U, TMode extends 'throw' | 'return' = 'throw'>(
     id: string,
@@ -1447,8 +1472,17 @@ export interface MapOptions<T> {
    */
   readonly onError?: 'throw' | 'return' | undefined;
   /**
+   * With `onError: 'return'`, an item failure of these kinds is not journaled. As in the default
+   * mode, the map then starts no more items, lets the started ones finish and journals their
+   * outcomes, and rejects with FanOutError, so a resume runs only the unfinished items. An item has
+   * the kind it would be saved with: that of the effect its failure comes from. Refused without
+   * `onError: 'return'`. Scheduling policy, outside the map journal's fingerprint.
+   */
+  readonly throwOn?: readonly ErrorKindFilter[] | undefined;
+  /**
    * Cancel this map's own subtree after the first item failure instead of draining started mappers
-   * (the default). Scheduling policy, outside the map journal's fingerprint.
+   * (the default). Scheduling policy, outside the map journal's fingerprint. When that first failure
+   * is of a kind in `throwOn`, no other item failure is journaled either.
    */
   readonly cancelSiblings?: boolean | undefined;
   /** With `onError: 'return'`, a revision for dependencies not shown by items, keys or mapper source. */

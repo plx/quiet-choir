@@ -18,6 +18,7 @@ export const profileForbiddenHarnessOptions: readonly string[] = Object.freeze([
   'profile',
   'cwd',
   'onError',
+  'throwOn',
   'retry',
   'worktree',
   ...roleLimitKeys,

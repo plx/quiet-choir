@@ -58,6 +58,7 @@ import {
   positiveInt,
   settledMap,
   statusOf,
+  throwOn,
   type CallDefaults,
   type PromptRecord,
 } from './pattern-kit.js';
@@ -274,6 +275,7 @@ export async function critiqueRevise(
         prompt: critiqueFor(draft, brief, null),
         schema: Critique,
         onError: 'return',
+        throwOn,
       });
       return settled.ok ? { issues: settled.value.issues, failed: 0 } : { issues: [], failed: 1 };
     }
@@ -605,6 +607,7 @@ export async function fixUntilGreen(
         prompt,
         schema: WorkReport,
         onError: 'return',
+        throwOn,
       });
       fixes.push(
         settled.ok
@@ -941,6 +944,7 @@ export async function escalate<V>(
             }),
             schema,
             onError: 'return',
+            throwOn,
           });
           if (!settled.ok) {
             failedCalls += 1;

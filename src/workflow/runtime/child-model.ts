@@ -2,7 +2,7 @@ import type { HarnessCapabilities } from './harness-model.js';
 import type { HarnessDeclaration } from './harness-model.js';
 import type { DecisionProviderDeclaration } from './decision-model.js';
 import type { z } from 'zod';
-import type { AnyPromptSet, ErrorMode, JsonValue, Settled } from './model.js';
+import type { AnyPromptSet, ErrorKindFilter, ErrorMode, JsonValue, Settled } from './model.js';
 import type { MapStepError } from './fan-out.js';
 import type { AgentDefaults, CapabilityManifest } from './profiles-model.js';
 import type { AnyRoster } from './roster-model.js';
@@ -91,6 +91,12 @@ export interface ChildOptions<
    * errors raised before the frame starts.
    */
   readonly onError?: ErrorMode | undefined;
+  /**
+   * With `onError: 'return'`, throw a child failure of these kinds instead of saving it, so a resume
+   * runs the unfinished child again. The kind is that of the effect the failure comes from. Refused
+   * without `onError: 'return'`; policy, not part of the frame's identity.
+   */
+  readonly throwOn?: readonly ErrorKindFilter[] | undefined;
 }
 
 /** The saved terminal outcome of an `onError: 'return'` child frame. */

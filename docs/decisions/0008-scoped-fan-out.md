@@ -9,7 +9,8 @@ mapper-only change. Amended by #339: `'settle'` is spelled `'return'`, `'drain'`
 the default and `cancelSiblings: true`, and a `'return'` map can cancel its own siblings. Amended by
 #599: a settled failure keeps the kind of the attempt behind a wrapped error. Amended by #663: a map
 quiet-choir itself owns identifies its mapper by a version constant. Amended by #878: a step
-callback's own `AbortError` never becomes `cancelled` item data.
+callback's own `AbortError` never becomes `cancelled` item data. Amended by #799 on 2026-12-24: a
+`'return'` map does not save an item failure of a kind in `throwOn`.
 
 ## Context
 
@@ -197,3 +198,30 @@ and kind of the mapper's error, as the same wrapper inside a nested map does (#5
 frame still refuses a wrapped `AbortError` too.
 
 An outcome that is already saved replays as it is.
+
+## Amendment: item failures that are not saved (#799)
+
+A `'return'` map saves each item failure as soon as it happens. When a provider is down or a usage
+window is used up, every item fails, the map completes, and no resume can fill it.
+
+The map takes `throwOn`, a list of failure kinds with the entries of `retry.on`
+([ADR 0007](0007-durable-failure-outcomes.md#amendment-failures-that-must-not-be-saved-799)). An
+item whose failure would be saved with a listed kind is not committed. From there the map behaves as
+a default one: it starts no more items, lets the started ones finish and commits their outcomes,
+successes and other failures alike, and rejects with a `FanOutError` that names the failed items and
+the unscheduled ones. The journal stays `running`, so a resume replays the committed items and runs
+the rest. Stopping, instead of running every item as `'return'` does otherwise, avoids starting work
+that is likely to fail for the same reason.
+
+- **Policy.** `throwOn` is outside the fingerprint and the components, like `onError`. Adding it on
+  a resume changes nothing for the items that are already saved.
+- **`cancelSiblings`.** The first failure cancels the other items, so it also decides what is saved
+  for them. After a `throwOn` failure, no other failure is saved: those items are unfinished, not
+  cancelled, and a resume runs them again. After a saved failure, the rest are saved as before,
+  whatever their kind, because the result of the map is decided.
+- **Nesting.** A map judges the kind of the effect behind a failure, also through a nested map or a
+  wrapper. The outer map or child applies its own list, not the inner one's.
+- **Forks** start fresh journals, as before.
+
+This covers an outage. It does not cover many items that fail for lasting reasons: a map still has
+no floor for how many items must succeed (#791).

@@ -96,9 +96,9 @@ belongs on and check the code agrees:
 
 - Semantics that change what the effect does belong in identity. A semantic input left out of
   identity lets replay reuse a result recorded for a different request: Important.
-- Execution policy (limits, retry, timeouts, `onError`, `cancelSiblings`, `observeTimeoutMs`,
-  admission, budgets) and diagnostics stay out of identity. Policy that enters a fingerprint makes
-  existing runs refuse to resume after a policy tweak: Important.
+- Execution policy (limits, retry, timeouts, `onError`, `throwOn`, `cancelSiblings`,
+  `observeTimeoutMs`, admission, budgets) and diagnostics stay out of identity. Policy that enters a
+  fingerprint makes existing runs refuse to resume after a policy tweak: Important.
 - A new optional identity field must leave existing requests byte-identical when absent, as
   `poll.command` does for observer-form polls. Writing a default (`false`, `[]`, `null`, `{}`) into
   every request changes every existing fingerprint.

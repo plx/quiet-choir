@@ -24,6 +24,7 @@ import {
   settledItemOrigin,
   settlesFailure,
 } from './settled-outcome.js';
+import { namesErrorKind, throwOnProblem } from './step-error.js';
 import type { JsonValue, Settled, MapOptions, WorkflowContext } from './model.js';
 import type { MapComponents, MapRecord, RunRecord, StepRecord } from './store.js';
 
@@ -161,6 +162,9 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         if (settings.cancelSiblings !== undefined && typeof settings.cancelSiblings !== 'boolean')
           throw validationError('Map cancelSiblings must be a boolean.');
         const cancelSiblings = settings.cancelSiblings === true;
+        const { throwOn } = settings;
+        const throwOnError = throwOnProblem(throwOn, mode);
+        if (throwOnError !== undefined) throw validationError(`Map ${throwOnError}`);
         // Fix scheduling to the items present at call time; later caller edits cannot add work.
         let snapshot: readonly T[] = Array.from<T>(items);
         const policy = cancelSiblings ? 'abort' : 'drain';
@@ -367,6 +371,8 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         );
         const failures: FanOutFailure[] = [];
         let fatal: { error: unknown } | undefined;
+        // What became of a return map's first item failure: saved, or thrown because of throwOn.
+        let firstFailure: 'saved' | 'thrown' | undefined;
         let next = 0;
         const fail = (index: number, error: unknown): void => {
           const origin = origins.find(error);
@@ -377,7 +383,8 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         await scopes.run(mapScope, () =>
           Promise.all(
             Array.from({ length: Math.min(concurrency, snapshot.length) }, async () => {
-              while (fatal === undefined && (mode === 'return' || failures.length === 0)) {
+              // In a return map, only an item failure that throwOn names is in failures.
+              while (fatal === undefined && failures.length === 0) {
                 if (scopeSignal.aborted) break;
                 const index = next++;
                 if (index >= snapshot.length) return;
@@ -467,8 +474,22 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                         mode === 'return' && settlesFailure(error, facts)
                           ? settledItemOrigin(error, facts)
                           : null;
-                      if (saved && item?.status === 'running' && origin !== null) {
-                        item.outcome = settledFailure(origin, record);
+                      const settled = origin && {
+                        origin,
+                        outcome: settledFailure(origin, record),
+                      };
+                      // With cancelSiblings the first failure cancels the other items, so it decides
+                      // for theirs too: once it is saved they all are, and otherwise none is.
+                      const thrown =
+                        cancelSiblings && firstFailure !== undefined
+                          ? firstFailure === 'thrown'
+                          : settled && namesErrorKind(throwOn, settled.outcome.error.kind);
+                      if (settled && thrown) {
+                        firstFailure ??= 'thrown';
+                        fail(index, error);
+                      } else if (saved && item?.status === 'running' && settled) {
+                        firstFailure ??= 'saved';
+                        item.outcome = settled.outcome;
                         item.status = 'completed';
                         Object.assign(item, ownedRecords(itemScope, record));
                         try {
@@ -479,7 +500,9 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                         }
                         results[index] = structuredClone(item.outcome);
                         if (cancelSiblings && !controller.signal.aborted)
-                          controller.abort(new CancelledError(origin.stepId, origin.error, 'map'));
+                          controller.abort(
+                            new CancelledError(settled.origin.stepId, settled.origin.error, 'map'),
+                          );
                       } else if (mode === 'return') fatal ??= { error };
                       else if (!failures.some((failure) => failure.index === index))
                         fail(index, error);

@@ -2,8 +2,8 @@
  * Shared plumbing for the std pattern modules (`panels`, `revise`, `select`, `aggregate`, `gates`,
  * `investigate`, `edits`) and `flow`. Only {@link CallDefaults} is public, re-exported as
  * `std.patterns.CallDefaults`; the other exports are helpers those modules import directly, so they
- * agree on defaults, option validation, settled-map keys, what settled-map records carry and how
- * result schemas count.
+ * agree on defaults, option validation, settled-map keys, what settled-map records carry, which
+ * failures are never tolerated and how result schemas count.
  *
  * ```ts
  * import { keyed, placement, positiveInt, settledMap } from './pattern-kit.js';
@@ -26,23 +26,32 @@ import {
   z,
   type AgentWorktree,
   type BoundCallOptions,
+  type ErrorKindFilter,
   type JsonValue,
   type MapOptions,
 } from '../index.js';
 import { canonicalJson, uniqueKeys, type Health } from './data.js';
 
 /**
- * Options applied to every agent call a pattern makes; the pattern sets the prompt, schema and error
- * mode. The placement (`cwd`, `addDirs`, `worktree`) is part of what a resume checks, in settled
- * maps too: a resume with another placement refuses the completed calls instead of reusing them.
- * `retry` and the deadlines are policy and may change between runs.
+ * Options applied to every agent call a pattern makes; the pattern sets the prompt, the schema,
+ * `onError` and `throwOn`. The placement (`cwd`, `addDirs`, `worktree`) is part of what a resume
+ * checks, in settled maps too: a resume with another placement refuses the completed calls instead
+ * of reusing them. `retry` and the deadlines are policy and may change between runs.
  *
  * The team's agent configuration (model, effort, tools, persona, bound `addDirs`) is not part of a
  * settled-map item, so a completed item is reused after a role changes, where a direct call to the
  * changed agent would refuse to replay. Change the pattern's `version` when you change the agent
  * that fills a slot.
  */
-export type CallDefaults = Omit<BoundCallOptions, 'prompt' | 'onError'>;
+export type CallDefaults = Omit<BoundCallOptions, 'prompt' | 'onError' | 'throwOn'>;
+
+/**
+ * The failures that no pattern tolerates: a used-up usage window and an overloaded provider say "not
+ * now", which is neither a vote nor an answer about the work. Every settled call and map of a
+ * pattern sets it beside `onError: 'return'`, so such a failure fails the run, and a resume makes
+ * the call again instead of replaying a result that lacks it.
+ */
+export const throwOn: readonly ErrorKindFilter[] = ['rate-limit', 'overloaded'];
 
 /**
  * A worktree selection as JSON: a handle by its ID and pinned base, else the base it starts from
@@ -210,8 +219,8 @@ export interface FanOutOptions {
 /**
  * The options of a settled map over records that carry their own `key`: the validated
  * `concurrency` (default {@link DEFAULT_CONCURRENCY}), `key: (record) => record.key`,
- * `onError: 'return'`, the caller's `version` and the mapper's own version. Pass the result straight
- * to `ctx.map`.
+ * `onError: 'return'` with {@link throwOn}, the caller's `version` and the mapper's own version. Pass
+ * the result straight to `ctx.map`.
  *
  * The map fingerprints `mapperVersion` in place of the mapper's source, which is build output here
  * and would change with every reformatting. So bump the constant whenever the mapper changes which
@@ -235,6 +244,7 @@ export function settledMap<T extends { readonly key: string }>(
     concurrency: positiveInt('concurrency', options.concurrency ?? DEFAULT_CONCURRENCY),
     key: (record: T) => record.key,
     onError: 'return',
+    throwOn,
     version: options.version,
     mapperVersion,
   };

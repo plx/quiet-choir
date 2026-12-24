@@ -21,6 +21,7 @@ a wrapped error; see
 [ADR 0008](0008-scoped-fan-out.md#amendment-the-kind-behind-a-wrapped-error-599)). Amended by #796
 (a settled merge says why it was refused). Amended by #900 (the Codex adapter reads the HTTP status
 that Codex prints). Amended by #906 on 2026-12-24 (a used-up Codex plan window is `rate-limit`).
+Amended by #799 on 2026-12-24 (`throwOn` names the kinds that `onError: 'return'` does not save).
 
 ## Context
 
@@ -503,3 +504,39 @@ Codex answers two kinds of HTTP 429 with a sentence of its own and no status, so
 
 A retry in the same run cannot bridge a window that stays closed for hours. Like any `rate-limit`,
 the failure is worth trying again later, not at once.
+
+## Amendment: failures that must not be saved (#799)
+
+With `onError: 'return'` every ordinary failure became final. For one that says "not now", that is
+the wrong record. A planner hit its usage window, the workflow took its "no plan" branch, and the
+run completed as `blocked`. A resume after the window opened replayed the failure without a call. A
+package could not repair this itself: rethrowing after `!ok` fails every resume in the same way.
+
+`throwOn` stands beside `onError: 'return'` and lists the kinds that are thrown instead of saved,
+for example `['rate-limit', 'overloaded']`. It takes the entries of `retry.on`, and applies after
+the last retry. Such a failure is an ordinary failed step: the run fails if nothing catches it, and
+a resume makes the call again. The listed kinds are a choice of the author. `onError: 'return'`
+alone keeps its meaning, that every failure comes back as data.
+
+- **Where.** Agent calls, `ctx.step`, `ctx.decide`, `ctx.map` ([ADR 0008](0008-scoped-fan-out.md))
+  and `ctx.workflow`. Commands, file effects and merges do not take it, because their failures are
+  about the work and never of these kinds.
+- **Each boundary has its own list.** A call that throws inside a settled map or a settled child is
+  saved there, unless that map or child names the kind too. A settled child whose failure is thrown
+  stays `failed` without a `settled` outcome, so a resume runs its body again. The kind is the one
+  that would have been saved: that of the effect behind the failure.
+- **Policy, not identity.** Like `retry.on`, it may be added, changed or removed on a resume, and
+  completed steps, saved failures and map journals keep matching. A failure that is already saved
+  still replays; a fork with `--invalidate` reconsiders it. No record holds the list, so no schema
+  revision changes.
+- **Only with `onError: 'return'`.** Without it, the option is refused before the effect starts. It
+  could be read as "return every other kind", which it does not do.
+- **Not a policy rule.** `--policy` cannot set it: a rule matches steps, not maps or children, so
+  the settled map around a call would still save the failure.
+
+The shipped packages and every pattern of `quiet-choir/std` list both kinds
+([ADR 0068](0068-standard-library-scope.md)). A workflow whose fallback asks another provider leaves
+`throwOn` out, because a used-up window is then a reason to take the fallback.
+
+`classifyAttemptFailure` encodes the rule for an attempt, and `namesErrorKind` in `step-error.ts`
+decides for `retry.on` and for every `throwOn` whether a list names a kind.
