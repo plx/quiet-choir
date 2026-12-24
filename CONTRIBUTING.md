@@ -340,12 +340,9 @@ from `test/workflow-package-cli.test.ts`. The speed of the GitHub runners is not
 the same file has taken 262 s and 358 s in two runs.
 
 The estimate also leaves out the time after the last test file, when Vitest converts the coverage
-data, because it should be short and about the same in every shard. Every workflow load in a test
-process imports the engine again under a new URL, and Vitest converts each URL separately: about
-21,000 scripts for `test/replay-loader.test.ts` alone. `test/setup/coverage-provider.ts` therefore
-adds up the counts of these copies first, which leaves about 400 scripts and the same report (#909).
-If the time after the last file grows, run a test file with `DEBUG=vitest:coverage` and
-`--coverage`, and look at the number of scripts in its `Converting` lines.
+data, because it should be short and about the same in every shard. If it grows, run a test file
+with `DEBUG=vitest:coverage` and `--coverage`, and look at the number of scripts in its `Converting`
+lines; see [Coverage of loaded workflows](#coverage-of-loaded-workflows).
 
 Refresh the durations when the shard jobs drift apart, or after adding a slow file:
 
@@ -361,6 +358,26 @@ out a file that none of the runs has.
 When you rename or split a slow file, edit its entries by hand. After a split, the median of five
 runs still gives the original file its old time until three of them ran the split. Until then,
 refresh only from CI runs made after the split, by passing their ids.
+
+## Coverage of loaded workflows
+
+Every workflow load in a test process imports the engine again under a new URL, and tsx compiles
+these copies, not Vite. Vitest's V8 provider knows neither: it converts each URL separately, about
+21,000 scripts for `test/replay-loader.test.ts` alone (#909), and applies the offsets that V8
+counted in tsx's text to Vite's text, so it reported functions as covered that never ran (#911).
+
+`test/setup/coverage-provider.ts` therefore gives all copies with the same text one URL, saves that
+text in the worker, and converts the summed counts with it. The two compilers put some positions
+differently, and Istanbul's merge takes such entries for different code. So the provider moves the
+counts to the statements, functions and branches that Vite's text has, by their position in the
+source. `test/coverage-provider.test.ts` runs Vitest on a small module that tsx loads, and checks
+the report.
+
+A statement that only Vite's text has gets no count from the copies, only from the module that a
+test imports itself. In December 2026 these were ten statements, two for each of five `await using`
+declarations in a block of their own: Vite puts a `try` around them. `ignoreNode` leaves out what
+esbuild and tsx add to a module. If an update of Vite, esbuild or tsx breaks the test, compare the
+two texts there.
 
 ## Per-test state directories
 
