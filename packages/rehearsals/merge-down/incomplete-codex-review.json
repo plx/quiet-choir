@@ -1,0 +1,54 @@
+{
+  "fixtures": "clean-land",
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7
+  },
+  "calls": [
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default",
+      "output": {
+        "verdict": "pass",
+        "verdictFrom": "harness",
+        "summary": "I reviewed the change and found no issues.",
+        "findings": [],
+        "complete": false
+      }
+    },
+    {
+      "step": "codex/r1/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default",
+      "output": {
+        "verdict": "pass",
+        "verdictFrom": "harness",
+        "summary": "I reviewed the change and found no issues.",
+        "findings": [],
+        "complete": true
+      }
+    }
+  ],
+  "expect": {
+    "status": "merged",
+    "codexReviewsRequested": 1,
+    "localReviews": [
+      {
+        "round": 0,
+        "sha": "0a1b2c3d4e5f",
+        "verdict": null,
+        "findings": 0,
+        "error": "the review is not complete and lists no finding"
+      },
+      {
+        "round": 1,
+        "sha": "0a1b2c3d4e5f",
+        "verdict": "pass",
+        "findings": 0,
+        "error": null
+      }
+    ],
+    "notes": [
+      "local Codex review in round 0 failed (the review is not complete and lists no finding); proceeding without it",
+      "retargeted to main with no new head to push, so CI was not re-triggered against the new base"
+    ]
+  }
+}

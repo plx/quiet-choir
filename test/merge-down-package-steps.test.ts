@@ -9,7 +9,6 @@ import {
   readFile,
   realpath,
   rm,
-  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -126,21 +125,6 @@ const pullRead = (head: string, base: string, merged: boolean): string =>
     base: { ref: base },
     stack: { base: { ref: 'main' } },
   });
-const { localCodexReview, REVIEW_SCRIPT } = await lib<{
-  REVIEW_SCRIPT: string;
-  localCodexReview: (
-    ctx: WorkflowContext,
-    input: {
-      label: string;
-      paths: { root: string; workdir: string; stateDir: string; dir: string };
-      base: string;
-      sha: string;
-      model: string;
-      effort: string | null;
-    },
-  ) => Promise<unknown>;
-}>('codex');
-
 let real: string;
 beforeEach(async () => {
   real = await realpath(await mkdtemp(join(tmpdir(), 'choir-merge-down-steps-')));
@@ -1009,153 +993,6 @@ describe('landMerge', () => {
       reason: `the checks are those of ${other}, not ${head}`,
     });
     expect(await puts(file)).toBe('');
-  });
-});
-
-describe('localCodexReview', () => {
-  it('resets the review worktree to the pinned head before codex runs', async () => {
-    const workdir = join(real, 'worktree');
-    const dir = join(real, 'state', 'pr-1');
-    await mkdir(dir, { recursive: true });
-    const sha = await repository(workdir);
-    // Dirties each new worktree, as the leftovers of an unfinished attempt would.
-    const hook = join(workdir, '.git', 'hooks', 'post-checkout');
-    const hooked = join(real, 'hooked');
-    await writeFile(
-      hook,
-      `#!/bin/sh\necho stale >> README.md\necho junk > junk.txt\necho ran >> '${hooked}'\n`,
-    );
-    await chmod(hook, 0o755);
-    const bin = join(real, 'bin');
-    const seen = join(real, 'seen');
-    await mkdir(bin);
-    await writeFile(
-      join(bin, 'codex'),
-      `#!/bin/sh\ngit status --porcelain > '${seen}'\necho 'No issues found.'\n`,
-    );
-    await chmod(join(bin, 'codex'), 0o755);
-    vi.stubEnv('PATH', `${bin}${delimiter}${process.env['PATH'] ?? ''}`);
-    const run = await runWorkflow(
-      definition((ctx) =>
-        localCodexReview(ctx, {
-          label: 'r0',
-          paths: { root: real, workdir, stateDir: join(real, 'state'), dir },
-          base: 'main',
-          sha,
-          model: 'gpt-test',
-          effort: null,
-        }),
-      ),
-      setup(),
-    );
-    expect(run.output).toMatchObject({ sha, findings: 0, error: null });
-    expect(await readFile(hooked, 'utf8')).toBe('ran\n');
-    expect(await readFile(seen, 'utf8')).toBe('');
-  });
-
-  const reviewWith = async (script: string) => {
-    const workdir = join(real, 'worktree');
-    const dir = join(real, 'state', 'pr-1');
-    await mkdir(dir, { recursive: true });
-    const sha = await repository(workdir);
-    const bin = join(real, 'bin');
-    await mkdir(bin);
-    await writeFile(join(bin, 'codex'), `#!/bin/sh\n${script}\n`);
-    await chmod(join(bin, 'codex'), 0o755);
-    vi.stubEnv('PATH', `${bin}${delimiter}${process.env['PATH'] ?? ''}`);
-    const run = await runWorkflow(
-      definition((ctx) =>
-        localCodexReview(ctx, {
-          label: 'r0',
-          paths: { root: real, workdir, stateDir: join(real, 'state'), dir },
-          base: 'main',
-          sha,
-          model: 'gpt-test',
-          effort: null,
-        }),
-      ),
-      setup(),
-    );
-    return { run, file: join(dir, `codex-review-${sha.slice(0, 12)}.md`) };
-  };
-
-  it("keeps the worktree preparation's output out of the review text", async () => {
-    const { run, file } = await reviewWith("echo '- [P2] Something to fix'");
-    expect(run.output).toMatchObject({ findings: 1, error: null });
-    expect(await readFile(file, 'utf8')).toBe('- [P2] Something to fix\n');
-  });
-
-  it.each([
-    [
-      'is longer than the capture',
-      "echo '- [P1] first'; head -c 9000000 /dev/zero | tr '\\0' '.'; echo; echo '- [P2] last'",
-      { findings: 2, priorities: { P0: 0, P1: 1, P2: 1, P3: 0 }, error: null },
-      /^- \[P1\] first\n\.+\n\[… \d+ bytes omitted …\]\n\.+\n- \[P2\] last\n$/u,
-    ],
-    [
-      'lost its end, because another process kept its output open',
-      `echo '- [P1] first'; exec '${process.execPath}' -e 'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { detached: true, stdio: ["ignore", 1, "ignore"] }).unref()'`,
-      { findings: 1, priorities: { P0: 0, P1: 1, P2: 0, P3: 0 }, error: null },
-      /^- \[P1\] first\n$/u,
-    ],
-  ])(
-    'keeps the findings of a review that %s, so that they still gate (#764)',
-    async (_name, script, output, text) => {
-      const { run, file } = await reviewWith(script);
-      expect(run.output).toMatchObject(output);
-      expect(run.output).toMatchObject({ file });
-      expect(await readFile(file, 'utf8')).toMatch(text);
-    },
-  );
-
-  it('reports an error for a review whose stdout is empty', async () => {
-    const { run } = await reviewWith('exit 0');
-    expect(run.output).toMatchObject({ findings: 0, error: 'codex review printed no review' });
-  });
-
-  it('silences the git preparation in the exec argv', () => {
-    expect(REVIEW_SCRIPT).toMatch(/git reset -q --hard "\$MERGE_DOWN_REVIEW_SHA" >&2 &&/);
-    expect(REVIEW_SCRIPT).toMatch(/git clean -q -fd -e node_modules >&2 &&/);
-  });
-
-  it('resumes a finished review after teardown under a symlinked root', async () => {
-    // The root is reached through a symlink, so the review worktree's path is not canonical.
-    const root = join(real, 'link');
-    await mkdir(join(real, 'target'));
-    await symlink(join(real, 'target'), root);
-    const workdir = join(root, 'worktree');
-    const dir = join(root, 'state', 'pr-1');
-    await mkdir(dir, { recursive: true });
-    const sha = await repository(workdir);
-    const bin = join(real, 'bin');
-    const calls = join(real, 'codex-calls');
-    await mkdir(bin);
-    await writeFile(
-      join(bin, 'codex'),
-      `#!/bin/sh\necho run >> '${calls}'\necho 'No issues found.'\n`,
-    );
-    await chmod(join(bin, 'codex'), 0o755);
-    vi.stubEnv('PATH', `${bin}${delimiter}${process.env['PATH'] ?? ''}`);
-
-    let crash = true;
-    const workflow = definition(async (ctx) => {
-      const review = await localCodexReview(ctx, {
-        label: 'r0',
-        paths: { root, workdir, stateDir: join(root, 'state'), dir },
-        base: 'main',
-        sha,
-        model: 'gpt-test',
-        effort: null,
-      });
-      if (crash) throw new Error('crashed after the review');
-      return review;
-    });
-    await expect(runWorkflow(workflow, setup())).rejects.toThrow('crashed after the review');
-    crash = false;
-    const resumed = await runWorkflow(workflow, setup(true));
-    expect(resumed.status).toBe('completed');
-    expect(resumed.output).toMatchObject({ sha, deps: 'none', findings: 0, error: null });
-    expect(await readFile(calls, 'utf8')).toBe('run\n');
   });
 });
 

@@ -301,22 +301,13 @@ export function refLockContention(stderr: string): boolean {
   return REF_CONTENDED.test(stderr);
 }
 
-/** Counts of Codex's `[P0]`-`[P3]` priority tags in a review. */
-export interface ReviewCounts {
-  readonly findings: number;
-  readonly priorities: {
-    readonly P0: number;
-    readonly P1: number;
-    readonly P2: number;
-    readonly P3: number;
-  };
-}
-
-/** Count the `[P0]`-`[P3]` tags Codex puts on each finding (a quoted tag overcounts). */
-export function reviewFindings(text: string): ReviewCounts {
-  const counts = { P0: 0, P1: 0, P2: 0, P3: 0 };
-  for (const m of text.matchAll(/\[(P[0-3])\]/g)) counts[m[1] as keyof typeof counts]++;
-  return { findings: counts.P0 + counts.P1 + counts.P2 + counts.P3, priorities: counts };
+/** The IDs of the findings that have no decision, in order. */
+export function missingDecisions(
+  findings: readonly { readonly id: string }[],
+  decisions: readonly { readonly id: string }[],
+): string[] {
+  const decided = new Set(decisions.map(({ id }) => id));
+  return findings.flatMap(({ id }) => (decided.has(id) ? [] : [id]));
 }
 
 /** Work derived from triaged threads and findings, plus the finding summary the ledger keeps. */
@@ -730,11 +721,6 @@ export function forkPointRef(pr: number): string {
 /** The local branch the package rebases on: distinct from the native script's `merge-down/pr-N`. */
 export function localBranch(pr: number): string {
   return `merge-down/package/pr-${String(pr)}`;
-}
-
-/** Codex model names and efforts reach `-c key="value"` TOML overrides, so only plain tokens pass. */
-export function codexToken(value: string): boolean {
-  return /^[\w.:-]+$/.test(value);
 }
 
 /** The line the workflow appends to every follow-up issue it files. */

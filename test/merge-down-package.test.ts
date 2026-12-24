@@ -23,12 +23,12 @@ import {
   leftToCi,
   linkedIssue,
   majorBump,
+  missingDecisions,
   needsCommit,
   plain,
   publishPlan,
   refLockContention,
   replyFor,
-  reviewFindings,
   spentLimit,
   transientPush,
   underLimit,
@@ -256,13 +256,11 @@ describe('refLockContention', () => {
   });
 });
 
-describe('reviewFindings', () => {
-  it('counts the [P0] to [P3] tags', () => {
-    expect(reviewFindings('[P1] a\n[P2] b\n[P1] c\n[P3] d\n[P4] not a tag\nP0 bare')).toEqual({
-      findings: 4,
-      priorities: { P0: 0, P1: 2, P2: 1, P3: 1 },
-    });
-    expect(reviewFindings('No findings.').findings).toBe(0);
+describe('missingDecisions', () => {
+  it('names the findings without a decision, whatever else was decided', () => {
+    const findings = [{ id: 'F1' }, { id: 'F2' }, { id: 'F3' }];
+    expect(missingDecisions(findings, [{ id: 'F3' }, { id: 'F1' }, { id: 'F9' }])).toEqual(['F2']);
+    expect(missingDecisions(findings, findings)).toEqual([]);
   });
 });
 

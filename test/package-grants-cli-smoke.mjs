@@ -100,7 +100,13 @@ try {
   assert.equal(chain.run.output.runs[0].status, 'landed');
   for (const step of ['run/1/ticket/9/impl/1', 'run/1/land/review', 'run/1/land/report'])
     assert.ok(steps(chain.calls).includes(step), step);
-  for (const call of chain.calls) assert.equal(call.limits.maxBudgetUsd, 1, call.stepId);
+  // Codex has no dollar limit. Its one call is the local review of the landing.
+  for (const call of chain.calls)
+    assert.equal(call.limits.maxBudgetUsd, call.harness === 'codex' ? undefined : 1, call.stepId);
+  assert.deepEqual(
+    chain.calls.filter((call) => call.harness === 'codex').map((call) => call.stepId.slice(0, 17)),
+    ['run/1/land/codex/'],
+  );
 
   // Named grants cover the entries, but not the state directory that each call adds.
   const named = rehearse('execute-epic-ticket', 'ready-landed', ticketRoot, {
