@@ -27,18 +27,28 @@ interface StreamEnds {
   readonly omittedBytes?: number;
 }
 
-/** Bound a stream to its diagnostics: the end, and the start that the end does not reach. */
+/** Whether a cut at `index` would leave half of a character, a low surrogate, after it. */
+function splitsCharacter(text: string, index: number): boolean {
+  return (text.charCodeAt(index) & 0xfc00) === 0xdc00;
+}
+
+/**
+ * Bound a stream to its diagnostics: the end, and the start that the end does not reach. A character
+ * that a cut would split is left out of that end.
+ */
 function streamEnds(output: CapturedOutput): StreamEnds {
-  const [start, end, omitted] =
-    typeof output === 'string'
-      ? [output.slice(0, -EXEC_TAIL_LIMIT), output.slice(-EXEC_TAIL_LIMIT), 0]
-      : [output.head, output.tail, output.omittedBytes];
-  const head = start.slice(0, EXEC_HEAD_LIMIT);
-  const tail = end.slice(-EXEC_TAIL_LIMIT);
+  const complete = typeof output === 'string';
+  const end = complete ? output : output.tail;
+  let from = Math.max(0, end.length - EXEC_TAIL_LIMIT);
+  if (splitsCharacter(end, from)) from += 1;
+  const tail = end.slice(from);
+  const start = complete ? end.slice(0, from) : output.head;
+  let to = Math.min(start.length, EXEC_HEAD_LIMIT);
+  if (splitsCharacter(start, to)) to -= 1;
+  const head = start.slice(0, to);
   const omittedBytes =
-    omitted +
-    Buffer.byteLength(start.slice(EXEC_HEAD_LIMIT), 'utf8') +
-    Buffer.byteLength(end.slice(0, -EXEC_TAIL_LIMIT), 'utf8');
+    Buffer.byteLength(start.slice(to), 'utf8') +
+    (complete ? 0 : output.omittedBytes + Buffer.byteLength(end.slice(0, from), 'utf8'));
   return {
     ...(head === '' ? {} : { head }),
     tail,

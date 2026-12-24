@@ -31,6 +31,7 @@ import {
   type ExecOptions,
   type ExecStepError,
   type ExecResult,
+  type CapturedOutput,
   type Command,
 } from '../src/index.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
@@ -346,6 +347,41 @@ it('keeps the ends of a failed command apart, and says how much is missing (#764
     tail: 1024,
   });
   expect(stdoutOmittedBytes).toBeGreaterThan(3000 - 2048);
+});
+
+it('never splits a character at the ends that a failure keeps (#764)', () => {
+  const kept = (stdout: CapturedOutput) =>
+    new ExecError('m', 'process', {
+      code: 1,
+      signal: null,
+      stdout,
+      stderr: '',
+      truncated: typeof stdout !== 'string',
+      durationMs: 1,
+    }).diagnostics;
+  // Every emoji is two code units and four bytes, and the letter puts each pair at an odd index.
+  const [before, after] = [`a${'😀'.repeat(3000)}`, `${'😀'.repeat(3000)}a`];
+  const [head, tail] = [`a${'😀'.repeat(511)}`, `${'😀'.repeat(511)}a`];
+  // Cut in the head, cut in the tail, and both, from one text and from two captured ends.
+  expect(kept(before)).toMatchObject({
+    stdoutHead: head,
+    stdoutTail: '😀'.repeat(512),
+    stdoutOmittedBytes: 4 * (3000 - 511 - 512),
+  });
+  expect(kept(after)).toMatchObject({
+    stdoutHead: '😀'.repeat(512),
+    stdoutTail: tail,
+    stdoutOmittedBytes: 4 * (3000 - 512 - 511),
+  });
+  expect(kept({ head: before, tail: after, omittedBytes: 10 })).toMatchObject({
+    stdoutHead: head,
+    stdoutTail: tail,
+    stdoutOmittedBytes: 10 + 2 * 4 * (3000 - 511),
+  });
+  // A character that the tail gives up is still in the head when there is room for it.
+  const short = kept(`${'😀'.repeat(600)}a`);
+  expect(`${short.stdoutHead ?? ''}${short.stdoutTail}`).toBe(`${'😀'.repeat(600)}a`);
+  expect(short).not.toHaveProperty('stdoutOmittedBytes');
 });
 
 it("fails a plain command past its cap under overflow: 'fail', and a larger cap reruns it (#790)", async ({
