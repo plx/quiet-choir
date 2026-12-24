@@ -116,9 +116,11 @@ export default defineWorkflow({
 ```
 
 - `target` is `{ base }` (what HEAD adds since it left that branch, tag or commit) or `{ commit }`
-  (what one commit changed). It covers commits only. An unknown name, an empty range, a first commit
-  or, for `base`, a changed tracked file is a configuration error before anything is spent: it stops
-  the run, also with `onError: 'return'`. A `worktree` keeps uncommitted changes out of the way.
+  (what one commit changed). It covers commits only. An unknown name, an empty range, a first
+  commit, a merge commit or, for `base`, a changed tracked file is a configuration error before
+  anything is spent: it stops the run, also with `onError: 'return'`. A `worktree` keeps uncommitted
+  changes out of the way. For a merge, pass `target: { base: '<merge>^1' }` and
+  `worktree: { base: '<merge>' }`.
 - `focus` is a short extra instruction. There is no `prompt`. The other options are those of any
   call; `bind` and roster entries cannot set `target` or `focus`.
 - The result is that of `object`, with
@@ -135,7 +137,9 @@ export default defineWorkflow({
   `config`. `webSearch` has no effect on a review. The default sandbox is read-only, so a review
   needs no grant.
 - A fixture gives the review without `reviewed` under `output`. A dry run without one answers `pass`
-  with no findings, after the same target checks.
+  with no findings. It refuses an unknown name. The other refusals are only warnings in its report,
+  because a dry run makes no commit for the review to look at. When no earlier step commits, the
+  real run stops at them.
 
 Claude has no `review` method yet.
 

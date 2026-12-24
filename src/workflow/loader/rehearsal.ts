@@ -478,6 +478,11 @@ export class RehearsalHarness extends FixtureHarness {
           this.warnings.add(
             `Step ${call.stepId}: default/role limits remain in use for ${defaults.join(', ')}.`,
           );
+        // Such as an empty review range, at which a real run would stop.
+        const { warnings } = policy.diagnostics ?? {};
+        if (Array.isArray(warnings))
+          for (const warning of warnings)
+            if (typeof warning === 'string') this.warnings.add(`Step ${call.stepId}: ${warning}`);
       }
     }
     if (record?.status === 'suspended')

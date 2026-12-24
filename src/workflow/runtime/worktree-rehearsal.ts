@@ -775,9 +775,11 @@ export class WorktreeRehearsal {
   }
 
   /**
-   * The commits of a rehearsed review, with every check of the real one. A call with a worktree looks
-   * from the commit that its checkout would have. Where the rehearsal has only placeholders (no
-   * process runner, no repository, or a checkout of a placeholder commit), so has the review.
+   * The commits of a rehearsed review, with the checks of the real one. A name that is no commit is
+   * refused; what depends on the work of earlier steps, such as an empty range, is a warning. A call
+   * with a worktree looks from the commit that its checkout would have. Where the rehearsal has only
+   * placeholders (no process runner, no repository, or a checkout of a placeholder commit), so has the
+   * review.
    */
   public async review(
     target: ReviewTarget,
@@ -815,7 +817,7 @@ export class WorktreeRehearsal {
       git: head === undefined ? readOnly : git,
       cwd: worktree === undefined ? cwd : repo,
       invocation,
-      head,
+      rehearsal: { head },
     });
   }
 

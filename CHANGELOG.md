@@ -216,6 +216,22 @@
   `review: 'native'` in its capabilities; `quiet-choir/harness-kit` exports `reviewAnswerSchema` and
   `reviewVerdict`, and `assertHarnessConformance` has four scenarios behind its new option `review`.
   No existing step identity or record changes. Code that builds a `WorkflowContext` of its own, for
+- Run Codex's own code review as an agent step (part of #670; new ADR 0072, amends ADR 0031, 0041
+  and 0063). `ctx.codex.review(id, { target, focus? })` reviews commits and returns a typed
+  `Review`: a verdict, a summary and findings with severity, file and line. The step has a role,
+  limits, retries, a worktree and a token count, which a `codex review` command did not have. The
+  target is `{ base }` or `{ commit }`. An unknown name, an empty range, a merge as `commit` or, for
+  `base`, a changed tracked file stops the run before anything is spent. A dry run refuses only the
+  unknown name and warns about the others, because it does not make the commits of earlier steps. A
+  reply that cannot be read as a review fails with kind `schema` and never looks clean, and a
+  used-up usage window is `rate-limit`. The verdict and the tokens come from Codex's session files,
+  so a review runs in a private `CODEX_HOME`; when they cannot be read, the findings come from the
+  printed text, with a warning. `std.roles` and `std.rosters.readers` have the new role
+  `CodexNativeReviewer`. A harness package can declare `review: 'native'` in its capabilities;
+  `quiet-choir/harness-kit` exports `reviewAnswerSchema` and `reviewVerdict`, and
+  `assertHarnessConformance` has four scenarios behind its new option `review`. `workflow validate`
+  checks `review` calls for replay hazards (QC001, QC003 to QC005) as it does other agent calls. No
+  existing step identity or record changes. Code that builds a `WorkflowContext` of its own, for
   example to prefix step IDs, has to pass `codex.review` on; its client type is
   `ReviewingAgentClient`. Claude has no `review` yet. See [code review](docs/code-review.md).
 - Run merge-down's local Codex review as an agent step (#920, #933; part of #670). A used-up Codex

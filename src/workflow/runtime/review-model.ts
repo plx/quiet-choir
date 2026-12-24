@@ -29,7 +29,10 @@ export type ReviewTarget =
       readonly commit?: never;
     }
   | {
-      /** One commit: the review covers what it changed, compared with its first parent. */
+      /**
+       * One commit: the review covers what it changed, compared with its parent. A merge commit is
+       * refused; check it out and pass its first parent as `base`.
+       */
       readonly commit: string;
       /** Takes the place of `commit`. */
       readonly base?: never;
@@ -82,7 +85,7 @@ export type Review = ReviewAnswer &
   Readonly<{
     /** The commits that the review covered, as full object IDs. */
     reviewed: Readonly<{
-      /** The merge base with `target.base`, or the first parent of `target.commit`. */
+      /** The merge base with `target.base`, or the parent of `target.commit`. */
       from: string;
       /** HEAD at the time of the call, or `target.commit`. */
       to: string;
@@ -126,9 +129,9 @@ export interface ReviewingAgentClient<TOptions extends AgentOptions> extends Age
   /**
    * Run the harness's own code review on commits and return typed findings, as one durable step.
    *
-   * The target is resolved before anything is spent. An unknown name, an empty range or, for
-   * `target.base`, a changed tracked file is a `ConfigurationError`: it stops the run, also with
-   * `onError: 'return'`. A reply that cannot be read as a review fails with kind `schema`, so it
+   * The target is resolved before anything is spent. An unknown name, an empty range, a merge as
+   * `target.commit` or, for `target.base`, a changed tracked file is a `ConfigurationError`: it stops
+   * the run, also with `onError: 'return'`. A reply that cannot be read as a review fails with kind `schema`, so it
    * never looks like a clean change.
    *
    * The step identity holds `target` and `focus` as written, not the commits they meant. Pass a

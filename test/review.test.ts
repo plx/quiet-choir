@@ -1,6 +1,6 @@
 // The review call of a harness with a reviewer of its own (ADR 0072, #670): what the runtime checks
 // before anything is spent, what it saves, and what the Codex adapter makes of a real reply.
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, vi } from 'vitest';
@@ -214,6 +214,35 @@ describe('the commits of a review', () => {
       'compares it with its parent',
     ],
     [
+      'a merge commit',
+      async () => {
+        await command('checkout', '-q', 'main');
+        await writeFile(join(repo, 'other.ts'), 'main moved on\n');
+        await commit('Unrelated');
+        await command('merge', '-q', '--no-edit', 'feature');
+      },
+      { target: { commit: 'HEAD' } },
+      'cannot show what the merge',
+    ],
+    [
+      'a checkout whose state Git cannot read',
+      async () => {
+        await writeFile(join(repo, 'math.ts'), 'uncommitted\n');
+        await command('config', 'status.showUntrackedFiles', 'bogus');
+      },
+      { target: { base: 'main' } },
+      'could not read the repository because Git failed: Git status failed: ',
+    ],
+    [
+      'commits whose files Git cannot read',
+      async () => {
+        const tree = await command('rev-parse', 'main^{tree}');
+        await rm(join(repo, '.git', 'objects', tree.slice(0, 2), tree.slice(2)));
+      },
+      { target: { commit: 'feature' } },
+      'could not read the repository because Git failed: Git rev-parse failed: ',
+    ],
+    [
       'no common ancestor',
       async () => {
         await command('checkout', '-q', '--orphan', 'other');
@@ -239,6 +268,23 @@ describe('the commits of a review', () => {
       expect(step?.attemptHistory).toMatchObject([{ errorKind: 'configuration', usage: null }]);
     },
   );
+
+  it('reviews a merge against its first parent as the error says', async ({ runs }) => {
+    await command('checkout', '-q', 'main');
+    await writeFile(join(repo, 'other.ts'), 'main moved on\n');
+    const parent = await commit('Unrelated');
+    await command('merge', '-q', '--no-edit', 'feature');
+    const merge = await command('rev-parse', 'HEAD');
+    await command('checkout', '-q', 'feature');
+    const { harness, requests } = reviewer();
+    await runs.run(
+      workflow((ctx) =>
+        ctx.codex.review('r', { target: { base: parent }, worktree: { base: merge } }),
+      ),
+      options(harness),
+    );
+    expect(requests[0]?.review).toMatchObject({ target: 'base', from: parent, to: merge });
+  });
 
   it('allows untracked files, which no reviewer looks at', async ({ runs }) => {
     await writeFile(join(repo, 'notes.txt'), 'untracked\n');
@@ -471,28 +517,113 @@ describe('fixtures and dry runs', () => {
     expect(steps['r']?.warnings).toEqual([expect.stringContaining('in no Git working tree')]);
   });
 
-  it('passes in a dry run without a fixture, and still checks the target', async ({ runs }) => {
-    const rehearse = (body: typeof review, runId: string) => {
-      const harness = new RehearsalHarness({ kind: 'cli', config: {} } as never);
-      return runs
-        .run(body, options(harness, { runId, rehearsal: {}, processRunner: runner }))
-        .then(({ output }) => ({ output, calls: harness.report(null).calls }));
-    };
-    const { output, calls } = await rehearse(review, 'dry');
+  /** The output, the calls and the warnings of step `r` in a dry run without a fixture. */
+  const rehearse = async (
+    { runs }: { runs: Pick<RunScope, 'run'> },
+    body: typeof review,
+    extra: Partial<RunOptions> = {},
+  ) => {
+    const harness = new RehearsalHarness({ kind: 'cli', config: {} } as never);
+    const run = await runs.run(body, options(harness, { rehearsal: {}, ...extra }));
+    const { calls, warnings: reported } = harness.report(run);
+    const warnings = run.steps['r']?.warnings ?? [];
+    // Whoever reads the report of the dry run sees them too.
+    expect(reported).toEqual(expect.arrayContaining(warnings.map((text) => `Step r: ${text}`)));
+    return { output: run.output, calls, warnings };
+  };
+
+  it('passes in a dry run without a fixture, and still refuses an unknown name', async ({
+    runs,
+  }) => {
+    const { output, calls, warnings } = await rehearse({ runs }, review);
     expect(output).toMatchObject({
       verdict: 'pass',
       findings: [],
       reviewed: { from: base, to: head },
     });
+    expect(warnings).toEqual([]);
     expect(calls).toMatchObject([{ outputSource: 'synthesized', plan: { stdin: '' } }]);
     expect(calls[0]?.plan?.argv.slice(-3)).toEqual(['review', '--base', base]);
     await expect(
       rehearse(
+        { runs },
         workflow((ctx) => ctx.codex.review('r', { target: { base: 'nosuch' } })),
-        'typo',
+        { runId: 'typo' },
       ),
     ).rejects.toThrow('cannot resolve target.base nosuch');
   });
+
+  // An agent commits its work, then Codex reviews it. A dry run makes no commit.
+  const goesOn = 'The dry run goes on, because it does not do the work of earlier steps';
+  it('goes on in a dry run of a workflow that commits in the checkout and reviews that', async ({
+    runs,
+  }) => {
+    await command('checkout', '-q', 'main');
+    await writeFile(join(repo, 'math.ts'), 'uncommitted\n');
+    const { output, warnings } = await rehearse(
+      { runs },
+      workflow(async (ctx) => {
+        await ctx.exec('start', ['git', 'checkout', '-b', 'work']);
+        await ctx.claude.text('implement', { prompt: 'Commit a fix.' });
+        return ctx.codex.review('r', { target: { base: 'main' } });
+      }),
+    );
+    expect(output).toMatchObject({
+      output: { verdict: 'pass', reviewed: { from: base, to: base } },
+    });
+    expect(warnings).toEqual([
+      expect.stringMatching(
+        new RegExp(`has changed tracked files: {2}M math\\.ts.*${goesOn}`, 'u'),
+      ),
+      expect.stringMatching(new RegExp(`has nothing to look at.*${goesOn}`, 'u')),
+    ]);
+  });
+
+  it('goes on in a dry run of a clone that lacks an old tree, which only a real run fetches', async ({
+    runs,
+  }) => {
+    const tree = await command('rev-parse', 'main^{tree}');
+    await rm(join(repo, '.git', 'objects', tree.slice(0, 2), tree.slice(2)));
+    const { output, warnings } = await rehearse(
+      { runs },
+      workflow((ctx) => ctx.codex.review('r', { target: { base: 'main' } })),
+    );
+    expect(output).toMatchObject({ output: { reviewed: { from: base, to: head } } });
+    expect(warnings).toEqual([]);
+  });
+
+  it('goes on in a dry run of a workflow that commits in a worktree and reviews that', async ({
+    runs,
+  }) => {
+    const { output, warnings } = await rehearse(
+      { runs },
+      workflow(async (ctx) => {
+        const tree = await ctx.worktree('tree', { base: 'main' });
+        await ctx.claude.text('implement', { prompt: 'Commit a fix.', worktree: tree });
+        return ctx.codex.review('r', { target: { base: 'main' }, worktree: tree });
+      }),
+    );
+    expect(output).toMatchObject({ output: { reviewed: { from: base, to: base } } });
+    expect(warnings).toContainEqual(expect.stringContaining('has nothing to look at'));
+  });
+
+  it.for<[string, string]>([
+    ['main', 'compares it with its parent'],
+    ['merge', 'cannot show what the merge'],
+  ])(
+    'goes on in a dry run with target.commit HEAD at %s, which a later commit moves',
+    async ([at, message], { runs }) => {
+      await command('checkout', '-q', '-b', 'merge', 'main');
+      await command('merge', '-q', '--no-ff', '--no-edit', 'feature');
+      await command('checkout', '-q', at);
+      const { warnings } = await rehearse(
+        { runs },
+        workflow((ctx) => ctx.codex.review('r', { target: { commit: 'HEAD' } })),
+      );
+      expect(warnings).toEqual([expect.stringContaining(message)]);
+      expect(warnings[0]).toContain(goesOn);
+    },
+  );
 });
 
 describe('the Codex adapter', () => {

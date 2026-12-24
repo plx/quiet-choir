@@ -60,10 +60,18 @@ interface ReviewSource {
   readonly cwd: string;
   readonly invocation: HarnessInvocation;
   /**
-   * The HEAD of a checkout that a dry run does not make. It is clean, so its status is not read,
-   * and `cwd` is then the repository.
+   * Set in a dry run, which does not do the work of earlier steps. What the commits and the files of
+   * the checkout say is then only a warning, because the real run can find others there.
    */
-  readonly head?: string | undefined;
+  readonly rehearsal?:
+    | {
+        /**
+         * The HEAD of a checkout that the dry run does not make. It is clean, so its status is not
+         * read, and `cwd` is then the repository.
+         */
+        readonly head: string | undefined;
+      }
+    | undefined;
 }
 
 /** Changed files that a refusal names before it only counts the rest. */
@@ -72,17 +80,18 @@ const filesShown = 10;
 /**
  * Resolve a review's target to full commit IDs and refuse what a harness would review without
  * saying that it is not what the caller meant: an unknown name (Codex starts a paid call for one
- * and reports success), a checkout with changes that no commit holds, and an empty range. Every
- * refusal is a configuration error, so nothing is spent or saved as a result. @internal
+ * and reports success), a checkout with changes that no commit holds, a merge commit, and an empty
+ * range. A Git command that fails is refused too, never read as "nothing changed". Every refusal is a
+ * configuration error, so nothing is spent or saved as a result. @internal
  */
 export async function resolveReview(
   target: ReviewTarget,
-  { git, cwd, invocation, head: planned }: ReviewSource,
+  { git, cwd, invocation, rehearsal }: ReviewSource,
 ): Promise<ReviewedCommits> {
-  /** Run a command and return its output, or null when Git exits with 1 or 128. */
-  const ask = async (args: readonly string[]): Promise<string | null> => {
+  /** Run a command and return its output, or null when it exits with another one of `codes`. */
+  const ask = async (args: readonly string[], codes: readonly number[]): Promise<string | null> => {
     try {
-      const { code, stdout } = await git.run(cwd, args, invocation, { codes: [0, 1, 128] });
+      const { code, stdout } = await git.run(cwd, args, invocation, { codes });
       return code === 0 ? stdout.trimEnd() : null;
     } catch (cause) {
       if (cause instanceof CheckpointError || invocation.signal.aborted) throw cause;
@@ -92,22 +101,30 @@ export async function resolveReview(
       );
     }
   };
+  /** The lines that a command prints. It must succeed. */
+  const lines = async (args: readonly string[]): Promise<string[]> =>
+    ((await ask(args, [0])) ?? '').split('\n').filter(Boolean);
   const resolve = async (revision: string): Promise<string | null> => {
-    const id = await ask([
-      'rev-parse',
-      '--verify',
-      '--quiet',
-      '--end-of-options',
-      `${revision}^{commit}`,
-    ]);
+    const id = await ask(
+      ['rev-parse', '--verify', '--quiet', '--end-of-options', `${revision}^{commit}`],
+      [0, 1, 128],
+    );
     return id === null ? null : commitId(id);
   };
-  const root = await ask(['rev-parse', '--show-toplevel']);
+  const warnings: string[] = [];
+  /** Refuse what the commits or the files say; a dry run only warns and goes on. */
+  const refuse = (message: string): void => {
+    if (!rehearsal) throw new ConfigurationError(message);
+    warnings.push(
+      `${message} The dry run goes on, because it does not do the work of earlier steps, which can change this.`,
+    );
+  };
+  const root = await ask(['rev-parse', '--show-toplevel'], [0, 128]);
   if (!root) throw new ConfigurationError(`A review needs a Git working tree; ${cwd} is in none.`);
+  const planned = rehearsal?.head;
   const head = planned ?? (await resolve('HEAD'));
   if (head === null) throw new ConfigurationError('A review needs a checkout with a commit.');
-  const warnings: string[] = [];
-  let from: string | null;
+  let from: string;
   let to: string;
   if (target.base !== undefined) {
     const base = await resolve(target.base);
@@ -115,44 +132,57 @@ export async function resolveReview(
       throw new ConfigurationError(
         `A review cannot resolve target.base ${target.base} to a commit.`,
       );
-    from = await ask(['merge-base', base, head]);
-    if (from === null)
-      throw new ConfigurationError(
+    const ancestor = await ask(['merge-base', base, head], [0, 1]);
+    if (ancestor === null)
+      refuse(
         `A review found no common ancestor of target.base ${target.base} and HEAD ${head}; a shallow clone may lack it.`,
       );
+    from = commitId(ancestor ?? base);
+    to = head;
     // Git prints one line for each file.
     const changed =
       planned === undefined
-        ? ((await ask(['status', '--porcelain', '--untracked-files=no', '--no-renames'])) ?? '')
-            .split('\n')
-            .filter(Boolean)
+        ? await lines(['status', '--porcelain', '--untracked-files=no', '--no-renames'])
         : [];
     if (changed.length)
-      throw new ConfigurationError(
+      refuse(
         `A review of target.base covers commits only, and the checkout has changed tracked files: ${changed.slice(0, filesShown).join(', ')}${changed.length > filesShown ? `, and ${String(changed.length - filesShown)} more` : ''}. Commit them first, or pass a worktree.`,
       );
-    to = head;
   } else {
     const commit = await resolve(target.commit);
     if (commit === null)
       throw new ConfigurationError(
         `A review cannot resolve target.commit ${target.commit} to a commit.`,
       );
-    from = await resolve(`${commit}^1`);
-    if (from === null)
-      throw new ConfigurationError(
-        `A review of target.commit compares it with its parent, and ${commit} has none.`,
+    const parents = await lines(['rev-parse', `${commit}^@`]);
+    const [parent = commit] = parents;
+    if (parents.length === 0)
+      refuse(
+        `A review of target.commit compares it with its parent, and ${commit} has none; a shallow clone may lack it.`,
       );
+    // The program gets only the commit, and Git shows no diff for a merge without conflicts.
+    if (parents.length > 1)
+      refuse(
+        `A review of target.commit cannot show what the merge ${commit} brought in. Check it out, for example with worktree: { base: '${commit}' }, and pass target: { base: '${parent}' }.`,
+      );
+    from = commitId(parent);
     to = commit;
     if (commit !== head)
       warnings.push(
         `The review covers ${commit}, but the checkout is at ${head}: the reviewer reads the files around the change from the checkout.`,
       );
   }
-  from = commitId(from);
-  // The trees, not the commits: commits that undo each other also leave nothing to review.
-  if ((await ask(['rev-parse', `${from}^{tree}`])) === (await ask(['rev-parse', `${to}^{tree}`])))
-    throw new ConfigurationError(
+  // The trees, not the commits: commits that undo each other also leave nothing to review. A dry run
+  // fetches nothing, so a clone without the old trees cannot answer it.
+  const trees = await ask(
+    ['rev-parse', `${from}^{tree}`, `${to}^{tree}`],
+    rehearsal ? [0, 128] : [0],
+  );
+  const [before, after] = trees?.split('\n') ?? [];
+  // Only in a dry run is a commit without a parent still here, compared with itself.
+  const orphan = target.base === undefined && from === to;
+  if (trees !== null && before === after && !orphan)
+    refuse(
       `A review of ${target.base === undefined ? `target.commit ${target.commit}` : `target.base ${target.base}`} has nothing to look at: ${from} and ${to} hold the same files.`,
     );
   return { target: target.base === undefined ? 'commit' : 'base', from, to, root, warnings };

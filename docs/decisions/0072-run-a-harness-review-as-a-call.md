@@ -3,8 +3,9 @@
 - Status: accepted
 - Issue: #670
 - Amends [0063](0063-bound-agents-and-typed-rosters.md) (its bottom layer has no cross-harness
-  abstraction; this is one deliberate exception) and
-  [0031](0031-private-codex-home-for-instruction-free-calls.md) (a second use of the private home).
+  abstraction; this is one deliberate exception),
+  [0031](0031-private-codex-home-for-instruction-free-calls.md) (a second use of the private home)
+  and [0041](0041-static-durability-lint.md) (a review is a durable call).
 - Codex is built. Claude Code's `/code-review` follows with the same contract.
 
 ## Context
@@ -36,10 +37,18 @@ them. Each finding keeps the harness's own labels in `native`.
 and a working tree has no name. Uncommitted changes are left out for the same reason as in ADR 0022.
 
 **The runtime resolves the target first**, with Git, in the call's directory or worktree, for each
-attempt. An unknown name, an empty range, a first commit and, for `{ base }`, a changed tracked file
-are configuration errors: nothing is spent, nothing is saved as a result, and a resume tries again.
-A `{ commit }` that is not checked out is a warning, because the reviewer reads the files around the
-change from the checkout. The adapter gets full commit IDs.
+attempt. An unknown name, an empty range, a first commit, a merge commit and, for `{ base }`, a
+changed tracked file are configuration errors: nothing is spent, nothing is saved as a result, and a
+resume tries again. So is a Git command that fails, because an unread status is not a clean one. A
+merge is refused because the program gets only the commit, and Git shows no diff for a merge without
+conflicts; `{ base }` with the merge's first parent reviews what it brought in. A `{ commit }` that
+is not checked out is a warning, because the reviewer reads the files around the change from the
+checkout. The adapter gets full commit IDs.
+
+**A dry run refuses an unknown name and warns about the rest.** It does not do the work of earlier
+steps, so HEAD and the files are still those of the start. A workflow that commits and then reviews
+would always have an empty range or changed files there. What depends on them is a warning, and the
+workflow goes on.
 
 **A gate must not pass by accident.** A finding without a severity counts as `high`. A reply that
 cannot be read as findings fails with kind `schema`. When a harness gives no verdict, it is `fail`

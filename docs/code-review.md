@@ -37,10 +37,10 @@ issue". `std.roles.Reviewer` and `std.roles.CodexReviewer` are made for that.
 
 ## The target
 
-| `target`     | What is reviewed                                             |
-| ------------ | ------------------------------------------------------------ |
-| `{ base }`   | What HEAD adds since it left this branch, tag or commit      |
-| `{ commit }` | What this one commit changed, compared with its first parent |
+| `target`     | What is reviewed                                        |
+| ------------ | ------------------------------------------------------- |
+| `{ base }`   | What HEAD adds since it left this branch, tag or commit |
+| `{ commit }` | What this one commit changed, compared with its parent  |
 
 A review covers commits, never uncommitted changes. Commit first, as for a [worktree](worktrees.md).
 The runtime looks up the target with Git in the call's `cwd` or worktree before each attempt. These
@@ -50,8 +50,12 @@ you can fix the cause and resume:
 - a name that is no commit, or a directory outside a Git working tree;
 - a range without any changed file, because a review of nothing must not say `pass`;
 - a `{ commit }` without a parent, and a `{ base }` that shares no history with HEAD;
+- a `{ commit }` that is a merge. Codex gets only the commit, and Git shows no diff for a merge
+  without conflicts. Review what it brought in with `target: { base: '<merge>^1' }` and
+  `worktree: { base: '<merge>' }`;
 - for `{ base }`, a checkout with changed tracked files. Codex would review them, and the result
-  could not name them. A `worktree` avoids this.
+  could not name them. A `worktree` avoids this;
+- a repository that Git cannot read, for example with a broken index.
 
 With `{ commit }`, check out that commit, for example with `worktree: { base: commit }`. The
 reviewer reads the files around the change from the checkout. When it is at another commit, the step
@@ -151,9 +155,12 @@ A [fixture](rehearsal.md#fixtures) gives the review for a step under `output`, w
 }
 ```
 
-A dry run without a fixture answers `pass` with no findings. It still looks up the target with
-read-only Git and refuses what a real run would refuse. Outside a Git repository it uses placeholder
-commits.
+A dry run without a fixture answers `pass` with no findings. With or without one, it looks up the
+target with read-only Git and refuses a name that is no commit. The other refusals are only
+warnings, which its report lists. A dry run does not do the work of earlier steps, so an agent has
+committed nothing yet, and the range is empty or the files are still changed. When no earlier step
+commits, take such a warning seriously: the real run stops there. Outside a Git repository the dry
+run uses placeholder commits.
 
 ## A harness of your own
 

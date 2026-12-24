@@ -152,6 +152,7 @@ lists before any effect. See [prompt templates](docs/prompts.md).
 | `ctx.claude.text(id, options)`                                                           | Durable Claude text result                                                    |
 | `ctx.claude.object(id, { schema, ...options })`                                          | Durable, validated Claude structured result                                   |
 | `ctx.codex.text` / `ctx.codex.object`                                                    | Equivalent Codex APIs with Codex-specific options                             |
+| `ctx.codex.review(id, { target, focus?, ...options })`                                   | Codex's own [code review](docs/code-review.md) with typed findings            |
 | `ctx.step(id, { input, schema, run, retry? })`                                           | Checkpoint a local effect; explicit dependencies detect replay drift          |
 | `ctx.map(id, items, { concurrency, key?, onError?, throwOn?, cancelSiblings? }, mapper)` | Bounded fan-out; each item prefixes explicit leaf IDs with its map ID and key |
 | `ctx.ask(id, { prompt, schema, ... })`                                                   | Durable external answer; suspends after active work drains                    |
