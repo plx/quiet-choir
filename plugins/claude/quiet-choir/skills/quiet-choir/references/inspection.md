@@ -152,8 +152,10 @@ binary, PID/group, step, attempt and state, and one line per existing lock with 
 recovery marker. When no lock owner or recoverer is alive or unverifiable locally and no child is
 alive or unverifiable, it then adds one `Unlock:` line with the exact `workflow unlock` command
 (`--force-remote` and its caveat appear only when a holder is on a foreign host); JSON is unchanged
-by that line. JSON adds `ownership: { locked, owner, processes, warning?, locks }`; this field is
-not saved in the checkpoint. `locks` lists the existing `primary` lock and legacy `guard`, each as
+by that line. JSON adds `ownership: { locked, owner, processes, warning?, locks, displaced? }`; this
+field is not saved in the checkpoint. `displaced` (text: `Lock moved aside`) lists locks at a
+`.gone` tombstone whose owner is alive or unverifiable and holds none of `locks`, each as
+`{ path, pid, host, state }`. `locks` lists the existing `primary` lock and legacy `guard`, each as
 `{ kind, path, owner, recovery, warning? }`, where `owner` and `recovery` (a `recovery.json`
 recoverer) are `{ pid, host, state }` or null. `processes` lists the child records even when
 `owner.json` is missing or damaged, judged by local PID. For a run with a worktree ledger, plain

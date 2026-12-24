@@ -225,10 +225,12 @@ returns only output. The final failure, after applicable retries, is saved as `s
 Replay returns that exact failure without another callback, harness, command or file call.
 `onError: 'return'` is semantic identity: adding or dropping it on a terminal step requires a new
 run/fork. Cancellation always rejects and stays retryable, except a `cancelSiblings` map's own
-cancellation inside an `onError: 'return'` map, which is journaled as described below; authoring
-errors, configuration errors (a missing harness or process adapter, or an adapter's pre-launch
-`ConfigurationError` such as a Claude schema without an object root), and checkpoint failures also
-reject instead of becoming fallback data.
+cancellation inside an `onError: 'return'` map, which is journaled as described below. An
+`AbortError` that a step callback throws itself counts as a cancellation, also when a nested map
+reports it, unless the mapper throws its own error instead; authoring errors, configuration errors
+(a missing harness or process adapter, or an adapter's pre-launch `ConfigurationError` such as a
+Claude schema without an object root), and checkpoint failures also reject instead of becoming
+fallback data.
 
 For best-effort fan-out, use a named map with `onError: 'return'`:
 

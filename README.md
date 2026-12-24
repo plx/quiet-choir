@@ -489,17 +489,18 @@ This returns ordered `Settled<U, MapStepError>[]`: failures have
 With `cancelSiblings: true` as well, the first failure cancels only this map's subtree: started
 siblings that resolve anyway keep their value, cancelled ones return `kind: 'cancelled'` with their
 cancelled step's ID, and unstarted ones return `kind: 'cancelled'` with `attempts: 0` and a null
-`stepId`. Run cancellation, checkpoint failures, and authoring errors still reject. `onError` and
-`cancelSiblings` are scheduling policy, outside the map's identity. The full map ID names the
-journal and its items prefix leaf IDs. Item inputs, resolved keys, original mapper source, optional
-`version`, and cwd define its identity; concurrency can change on resume. Inputs and results must be
-lossless JSON. The map snapshots `items` when called; settled mappers receive JSON copies of that
-snapshot. Put captured dependencies in items or bump `version`. Resume skips each committed mapper
-and its owned effects and returns the saved outcome, so an ordinary mapper-body failure cannot heal
-and change a downstream fingerprint. Incomplete items execute again. A change after an item
-committed is refused with the changed component named; `--accept-code-change` accepts a mapper-only
-change, keeping committed outcomes and running unfinished items with the new mapper. Forks start
-fresh map journals and use the normal per-step reuse rules.
+`stepId`. Run cancellation, a step callback's own `AbortError`, checkpoint failures, and authoring
+errors still reject. `onError` and `cancelSiblings` are scheduling policy, outside the map's
+identity. The full map ID names the journal and its items prefix leaf IDs. Item inputs, resolved
+keys, original mapper source, optional `version`, and cwd define its identity; concurrency can
+change on resume. Inputs and results must be lossless JSON. The map snapshots `items` when called;
+settled mappers receive JSON copies of that snapshot. Put captured dependencies in items or bump
+`version`. Resume skips each committed mapper and its owned effects and returns the saved outcome,
+so an ordinary mapper-body failure cannot heal and change a downstream fingerprint. Incomplete items
+execute again. A change after an item committed is refused with the changed component named;
+`--accept-code-change` accepts a mapper-only change, keeping committed outcomes and running
+unfinished items with the new mapper. Forks start fresh map journals and use the normal per-step
+reuse rules.
 
 ## Durable commands and files
 

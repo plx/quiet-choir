@@ -127,9 +127,13 @@ step, attempt and observed state, then one line per existing lock with its owner
 marker. The JSON `ownership.locks` array lists the current lock (`primary`) and the legacy guard
 (`guard`) that exist, each with its `path`, `owner` (`pid`, `host`, liveness `state`, or null),
 `recovery` (the `recovery.json` recoverer's `pid`, `host` and `state`, or null) and a `warning` when
-either file exists but cannot be read. The top-level `locked`, `owner`, `processes` and `warning`
-describe the lock that ownership resolves to. Its child records are listed even when `owner.json` is
-missing or damaged. The owner's host is then unknown, so their states are local PID observations, as
+either file exists but cannot be read. `ownership.displaced` is present only when a lock of the run
+was moved aside to a [tombstone](storage.md#commit-and-read) and its owner is alive or unverifiable:
+it lists each tombstone's `path` and the owner's `pid`, `host` and `state`. A tombstone whose owner
+still holds one of `locks` is left out, because an owner moves its own lock aside for a moment while
+it releases the run. The top-level `locked`, `owner`, `processes` and `warning` describe the lock
+that ownership resolves to. Its child records are listed even when `owner.json` is missing or
+damaged. The owner's host is then unknown, so their states are local PID observations, as
 `workflow unlock` judges them; if the records cannot be listed at all, one `unknown` entry named
 `processes` stands for them. `inspectRunOwnership({ runId, stateDir, cwd })` exposes the same
 read-only view to embedders. `readRun` continues returning only the persisted checkpoint. Inspection

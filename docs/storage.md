@@ -180,10 +180,15 @@ another owner took its place in that moment, or one its owner could not delete. 
 the command that moved it fails with `run.locked` (or "ownership was lost") and names the tombstone.
 `workflow tick` names it in the message of its `locked` entry, and `workflow prune` in its `skipped`
 entry or, for an interrupted removal, in a warning. Check whether that process is still working on
-the run before you continue, and above all before you remove the run: a tombstone of `lock/` is
-inside `<runId>/`, so `workflow rm` and `workflow prune` delete it with the run, without a refusal
-or a warning. A tombstone of the legacy guard is beside the run and can outlive its removal; a later
-start or rm of the same ID sweeps it once the process has exited. An older build's `recovery/`
+the run before you continue. A tombstone of `lock/` is inside `<runId>/`, so `workflow rm` and
+`workflow prune` would delete it with the run; they refuse with `run.locked` while its owner is
+alive or unverifiable, and name the tombstone. Wait for that process to exit or stop it. If it no
+longer works on the run, for example because it only failed to delete a lock it had released, delete
+the tombstone directory by hand and retry. That is safe: a tombstone no longer keeps writers out.
+`workflow inspect` shows such a tombstone in a `Lock moved aside` line and in `ownership.displaced`,
+unless its owner still holds another lock of the run, as every owner does for a moment while it
+releases the run. A tombstone of the legacy guard is beside the run and can outlive its removal; a
+later start or rm of the same ID sweeps it once the process has exited. An older build's `recovery/`
 directory is ignored. A lock that resume refuses (incomplete metadata, a damaged marker, or a gone
 foreign host) is cleared with `workflow unlock RUN`, never by deleting the directory; see
 [process ownership](process-lifecycle.md).
@@ -226,9 +231,10 @@ the [CLI contract](cli-contract.md)). It deletes `<runId>/` with everything list
 container, without following symbolic links. Worktree caches live in their own cache root and are
 not counted.
 
-rm refuses a held lock or live children, and without `--force` a running, suspended or waiting run.
-Then it takes the run lock (legacy guard first, without a working directory, so it never registers a
-project), re-reads the record, refuses (`run.exists`) if it is no longer the run rm inspected
+rm refuses a held lock, a live owner's lock that was moved aside to a tombstone in `<runId>/`, or
+live children, and without `--force` a running, suspended or waiting run. Then it takes the run lock
+(legacy guard first, without a working directory, so it never registers a project), looks for such a
+tombstone again, re-reads the record, refuses (`run.exists`) if it is no longer the run rm inspected
 (another run reused the ID, so its generation differs: the random `generation` a run records when it
 is created, or its `createdAt` for a record from before schema revision 17, which has none) and
 removes caches. Comparing generations also refuses a replacement created with the same `createdAt`.
@@ -273,14 +279,15 @@ leaves a record-less `<runId>/` holding only its lock (with the lock's strays), 
 deleted and the legacy guard; such an ID does not list as a run
 ([ADR 0061](decisions/0061-finish-interrupted-flat-run-removal.md)). `workflow rm ID` finishes that
 removal: with `interrupted: true` in its result, it refuses `run.locked` or `run.orphans` while a
-lock owner, recoverer or a dead owner's child is alive, unknown, remote or unreadable (even with
-`--force`), takes the run lock (recovering the crashed rm's dead locks), re-checks under it that no
-record exists (`run.exists`) and that nothing else appeared in the directory (`run.not_found`), and
-runs the steps above again. A directory with anything else, such as `journal.jsonl`, `inbox/` or
-`launch/`, is not such a leftover and stays `run.not_found`. A signal stops rm only before step 2;
-after that the removal finishes. Each rm, before reading its target, deletes the tombstones in its
-runs container whose PID is dead (best effort), leaving live and unverifiable ones alone, so a
-concurrent rm of another run is never disturbed. `--dry-run` lists them without deleting anything.
+lock owner, recoverer or a dead owner's child is alive, unknown, remote or unreadable, or the owner
+of a tombstone is alive or unknown (even with `--force`), takes the run lock (recovering the crashed
+rm's dead locks), re-checks under it that no record exists (`run.exists`) and that nothing else
+appeared in the directory (`run.not_found`), and runs the steps above again. A directory with
+anything else, such as `journal.jsonl`, `inbox/` or `launch/`, is not such a leftover and stays
+`run.not_found`. A signal stops rm only before step 2; after that the removal finishes. Each rm,
+before reading its target, deletes the tombstones in its runs container whose PID is dead (best
+effort), leaving live and unverifiable ones alone, so a concurrent rm of another run is never
+disturbed. `--dry-run` lists them without deleting anything.
 
 A start that failed before its record existed leaves a leftover launch directory (above), which is
 not a run. When the ID has no record and names such a directory, rm takes a separate path with
@@ -324,13 +331,13 @@ goes through the rm removal above, oldest first, one run at a time, each under i
 never with `--force`, and with the record's `updatedAt` pinned so a run that changed after selection
 is skipped rather than removed. A running, stale or suspended run, a run with a waiting step, a file
 in either inbox that a resume could still consume (consumed and rejected deliveries do not count),
-or a held lock or live orphan is never selected; it is listed in `skipped` with its reason, as is a
-run that rm refuses at removal time, and the batch goes on. Prune sweeps dead rm tombstones in every
-runs container it scans, then finishes every interrupted flat-run removal it finds there, under each
-ID's run lock and with the same refusals and re-checks as rm (a held one is skipped silently, unless
-a live lock was left at a tombstone, which is a warning), and lists them in `unfinishedRemovals`; rm
-by ID does not scan its container. Its `--dry-run` takes no lock and changes nothing. Flags, reasons
-and result are in the [CLI contract](cli-contract.md).
+or a held lock, a displaced live lock or a live orphan is never selected; it is listed in `skipped`
+with its reason, as is a run that rm refuses at removal time, and the batch goes on. Prune sweeps
+dead rm tombstones in every runs container it scans, then finishes every interrupted flat-run
+removal it finds there, under each ID's run lock and with the same refusals and re-checks as rm (a
+held one is skipped silently, unless a live owner's lock is at a tombstone, which is a warning), and
+lists them in `unfinishedRemovals`; rm by ID does not scan its container. Its `--dry-run` takes no
+lock and changes nothing. Flags, reasons and result are in the [CLI contract](cli-contract.md).
 
 `workflow prune --leftover-launches` also removes the leftover launch directories in every scanned
 container ([ADR 0070](decisions/0070-prune-leftover-launches-on-request.md)), oldest first and each

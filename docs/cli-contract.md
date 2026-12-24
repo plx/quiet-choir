@@ -291,11 +291,14 @@ nothing, in this order: `run.locked` while any lock owner or recoverer is alive,
 a foreign host, or has unreadable metadata, even with `--force` (`error.details` has `lockPath`,
 `kind`, `role`, `pid`, `host` and `state`; the message names `workflow unlock`, with
 `--force-remote` for a foreign host, and `error.details.next` lists the same command, with none for
-an alive or unverifiable owner); `run.orphans` while a dead or released owner's recorded child is
-alive or unverifiable; and, without `--force`, `run.active` when the recorded status is `running` or
-`suspended` or any step is `waiting` (`error.details` is `{status, waiting}`), since a pending wait,
-answer or resume may still need the run. After taking the lock rm refuses with `run.exists` and
-removes nothing when another run reused the ID since rm inspected it (`error.details` has
+an alive or unverifiable owner), or while an alive or unverifiable process owns a lock of the run
+that was moved aside to a [tombstone](storage.md#commit-and-read) in `<runId>/` (`role` is then
+`"displaced"`, `lockPath` and `tombstone` both name the tombstone, and there is no `next`, because
+`workflow unlock` does not touch it); `run.orphans` while a dead or released owner's recorded child
+is alive or unverifiable; and, without `--force`, `run.active` when the recorded status is `running`
+or `suspended` or any step is `waiting` (`error.details` is `{status, waiting}`), since a pending
+wait, answer or resume may still need the run. After taking the lock rm refuses with `run.exists`
+and removes nothing when another run reused the ID since rm inspected it (`error.details` has
 `expectedCreatedAt` and `createdAt`, and `expectedGeneration` and `generation`: each run's random
 `generation`, or its `createdAt` for a run created before schema revision 17; the generations differ
 even when a replacement has the same `createdAt`). A missing run is `run.not_found` and an
@@ -408,23 +411,24 @@ never matches), and, with `--missing-cwd`, its recorded cwd is missing (a stat t
 `ENOENT` or `ENOTDIR`; any other error means unknown, which never matches, with a warning). A
 matching run is still kept, and listed in `skipped` with its `reason`, when it is `active` (observed
 running, stale or suspended), `locked` (any lock owner or recoverer alive, unverifiable or remote,
-or unreadable lock metadata), `orphans` (a dead owner's live or unverifiable child), `waiting` (a
-step is waiting) or `queued-answer` (a file in `<runId>/inbox/` or `<runId>.inbox/` that a resume
-could still consume: every entry counts, even an unknown leftover, except the answer file of a
-question the record shows resolved through the inbox and a `.rejected.<uuid>.json` file beside one
-of the run's answer paths, which owners leave behind; an unreadable inbox or record counts too).
-Each selected run, oldest `updatedAt` first, then goes through `workflow rm`'s removal without
-`--force`, one at a time and each under its own guard, so rm re-checks its refusals under the lock;
-`--refs` is passed through. Prune also pins the record it selected: when the run's `updatedAt`
-changed before or under the lock, that removal refuses and the run is skipped with reason `changed`
-(code `run.exists`). A refusal or failure of one removal never stops the batch: it becomes a
-`skipped` entry with reason `locked`, `orphans`, `active`, `changed`, `gone` (another removal won,
-`run.not_found`), `refused` (another `run.*` code) or `storage` (a cache Git could not remove, or
-another error of that one removal, `workflow.storage`). Before removing anything prune sweeps
-abandoned rm tombstones in every scanned container, then finishes every interrupted removal (above)
-it finds there, whatever the filters, through the same refusals and under-lock re-checks as rm; one
-that is held or changed is skipped silently, and any other failure is a warning, as is a refusal
-that leaves a live owner's lock at a tombstone. Success (exit 0, also with skipped runs) returns
+or unreadable lock metadata, or a displaced lock whose owner is alive or unverifiable), `orphans` (a
+dead owner's live or unverifiable child), `waiting` (a step is waiting) or `queued-answer` (a file
+in `<runId>/inbox/` or `<runId>.inbox/` that a resume could still consume: every entry counts, even
+an unknown leftover, except the answer file of a question the record shows resolved through the
+inbox and a `.rejected.<uuid>.json` file beside one of the run's answer paths, which owners leave
+behind; an unreadable inbox or record counts too). Each selected run, oldest `updatedAt` first, then
+goes through `workflow rm`'s removal without `--force`, one at a time and each under its own guard,
+so rm re-checks its refusals under the lock; `--refs` is passed through. Prune also pins the record
+it selected: when the run's `updatedAt` changed before or under the lock, that removal refuses and
+the run is skipped with reason `changed` (code `run.exists`). A refusal or failure of one removal
+never stops the batch: it becomes a `skipped` entry with reason `locked`, `orphans`, `active`,
+`changed`, `gone` (another removal won, `run.not_found`), `refused` (another `run.*` code) or
+`storage` (a cache Git could not remove, or another error of that one removal, `workflow.storage`).
+Before removing anything prune sweeps abandoned rm tombstones in every scanned container, then
+finishes every interrupted removal (above) it finds there, whatever the filters, through the same
+refusals and under-lock re-checks as rm; one that is held or changed is skipped silently, and any
+other failure is a warning, as is a refusal that names a live owner's lock at a tombstone, in a dry
+run too. Success (exit 0, also with skipped runs) returns
 `{kind:"workflow.prune.result", ok:true, dryRun, stateDirs, filters:{olderThanMs, statuses, missingCwd, leftoverLaunches, all, refs}, removed, skipped, bytes, leftoverLaunches, tombstones, unfinishedRemovals, roots, warnings}`:
 `removed[]` entries are
 `{runId, stateDir, status, updatedAt, cwd, bytes, paths, caches, refsRemoved, keptRefs, warnings}`
@@ -947,6 +951,7 @@ placeholders. Text inspect and human failure messages print each entry as
 | `run.locked`, holder local, gone or damaged           | `unlock RUN --state-dir DIR` from `error.details.next`                                                                    |
 | `run.locked`, holder on a foreign host                | `unlock RUN --state-dir DIR --force-remote` from `error.details.next`, and no other entry                                 |
 | `run.locked` from `cancel` or `rm`, live owner        | none: the message does not name `workflow unlock`                                                                         |
+| `run.locked` from `rm`, `role: "displaced"`           | none: check the process, then retry, as the message says                                                                  |
 | `run.locked` from `cancel` with `requestKept: true`   | none: the next `workflow tick` ends the run (once due, if `suspended`), and an unlock alone would undo the request        |
 | `run.unreadable` from `rm`, damaged record            | `rm RUN --state-dir DIR --unreadable` (with `--dry-run` for a dry run) from `error.details.next`                          |
 | `worktree.locked`                                     | `unlock --worktree-admin DIR`, with `--force-remote` for a foreign holder, from `error.details.next`                      |

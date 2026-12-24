@@ -365,11 +365,13 @@ rm imports no workflow code and never registers a project. It deletes the run di
 (transcripts, artifacts, `launch/`, inbox), the legacy flat files and backups, and the run's
 worktree caches; pinned refs only with `--refs` (otherwise listed as `keptRefs`). It refuses with
 exit 3 and changes nothing: `run.locked` while any lock owner or recoverer is alive, unverifiable or
-remote, even with `--force` (clear an abandoned lock with `workflow unlock` first); `run.orphans`
-for a dead owner's live child; and, without `--force`, `run.active` for a `running` or `suspended`
-run or one with a `waiting` step, which a pending answer, wait or resume may still need. A cache Git
-cannot remove while its repository exists stops rm before it deletes the run (`workflow.storage`,
-exit 74, remaining caches in `error.details.caches`): caches Git already removed stay removed
+remote, even with `--force` (clear an abandoned lock with `workflow unlock` first), or while a live
+process owns a lock that was moved aside to a
+[tombstone](durability.md#storage-ownership-and-cancellation); `run.orphans` for a dead owner's live
+child; and, without `--force`, `run.active` for a `running` or `suspended` run or one with a
+`waiting` step, which a pending answer, wait or resume may still need. A cache Git cannot remove
+while its repository exists stops rm before it deletes the run (`workflow.storage`, exit 74,
+remaining caches in `error.details.caches`): caches Git already removed stay removed
 (`error.details.removedCaches`), no ref is deleted, and the record stays; fix the cause and retry
 with `workflow clean`. An interrupted rm leaves an intact run (run rm again) or a hidden
 `.<run>.<pid>.<uuid>.removing` directory, which the next rm in that state directory sweeps. An rm of

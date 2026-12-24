@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
   chmod,
@@ -366,6 +367,117 @@ describe('workflow rm guards', () => {
         `quiet-choir workflow unlock held --state-dir ${stateDir} --force-remote`,
       );
     expect(await snapshot(stateDir)).toEqual(before);
+  });
+
+  describe('with a lock that was moved aside to a tombstone', () => {
+    const UNVERIFIABLE = 23_456;
+    const live = () =>
+      owner(process.pid, 'displaced', hostname(), {
+        osStartTime: processIdentity(process.pid)?.start ?? null,
+      });
+    const tombstoneOf = (runId: string) =>
+      join(stateDir, runId, `lock.${String(DEAD)}.${randomUUID()}.gone`);
+
+    /** Every kind of removal of an ID that `<runId>/` can take, with the flags rm needs for it. */
+    const kinds: readonly [string, (runId: string) => Promise<void>, RmFlags][] = [
+      ['a completed run', completedRun, {}],
+      [
+        'a damaged run',
+        async (runId) => {
+          await completedRun(runId);
+          await writeFile(join(stateDir, runId, 'run.json'), 'not json');
+        },
+        { unreadable: true },
+      ],
+      ['an interrupted removal', (runId) => plant(join(stateDir, runId, 'lock')), {}],
+    ];
+
+    beforeEach(() => {
+      const real = process.kill.bind(process);
+      vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+        if (pid === UNVERIFIABLE) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+        return real(pid, signal);
+      });
+    });
+
+    it.each(kinds)(
+      'keeps %s while its owner is alive or unverifiable',
+      async (_name, make, flags) => {
+        for (const [runId, holder, state] of [
+          ['live', live(), 'alive'],
+          ['unverifiable', owner(UNVERIFIABLE, 'eperm'), 'unknown'],
+        ] as const) {
+          await make(runId);
+          const tombstone = tombstoneOf(runId);
+          await plant(tombstone, { owner: holder, files: { 'processes/1.json': '{}' } });
+          const before = await snapshot(stateDir);
+          const refusal = refused(await remove(runId, { ...flags, force: true }), 'run.locked');
+          expect(refusal.details).toMatchObject({ role: 'displaced', state, tombstone });
+          expect(refusal.message).toContain(tombstone);
+          const preview = removed(await remove(runId, { ...flags, force: true, dryRun: true }));
+          expect(preview.verdict).toEqual({ code: 'run.locked', message: refusal.message });
+          expect(await snapshot(stateDir)).toEqual(before);
+        }
+      },
+    );
+
+    it.each(kinds)('removes %s with it once its owner is dead', async (_name, make, flags) => {
+      await make('dead');
+      await plant(tombstoneOf('dead'), { files: { 'processes/1.json': '{}' } });
+      expect(removed(await remove('dead', { ...flags, dryRun: true })).verdict).toBe('remove');
+      expect(removed(await remove('dead', flags))).toMatchObject({ removed: true });
+      await onlyIgnoreFileLeft();
+    });
+
+    it.each(kinds)('judges %s again under the run lock', async (_name, make, flags) => {
+      await make('raced');
+      const tombstone = tombstoneOf('raced');
+      await expect(
+        removeRun({ runId: 'raced', stateDir, ...flags }, processRunner, {
+          beforeLock: () => plant(tombstone, { owner: live() }),
+        }),
+      ).rejects.toMatchObject({ code: 'run.locked', details: { role: 'displaced', tombstone } });
+      expect(await gone(tombstone)).toBe(false);
+      expect(await gone(join(stateDir, 'raced', 'lock'))).toBe(true);
+      expect(await gone(join(stateDir, 'raced.json.lock'))).toBe(true);
+    });
+
+    it('is reported by inspect, which otherwise finds no lock', async () => {
+      await completedRun('seen');
+      expect((await inspectRun({ stateDir, runId: 'seen' })).ownership).not.toHaveProperty(
+        'displaced',
+      );
+      const path = tombstoneOf('seen');
+      await plant(path, { owner: live() });
+      expect((await inspectRun({ stateDir, runId: 'seen' })).ownership).toMatchObject({
+        locked: false,
+        locks: [],
+        displaced: [{ path, pid: process.pid, host: hostname(), state: 'alive' }],
+      });
+    });
+
+    it('is not reported while its owner still holds the guard, as during a release', async () => {
+      await completedRun('releasing');
+      const guard = join(stateDir, 'releasing.json.lock');
+      const path = tombstoneOf('releasing');
+      await plant(path, { owner: live() });
+      const observe = async () =>
+        (await inspectRun({ stateDir, runId: 'releasing' })).ownership.displaced;
+
+      await plant(guard, { owner: live() });
+      expect(await observe()).toBeUndefined();
+      expect(refused(await remove('releasing'), 'run.locked').details).toMatchObject({
+        kind: 'guard',
+        role: 'owner',
+      });
+
+      // Another process that holds the guard says nothing about the tombstone's owner.
+      await rm(guard, { recursive: true });
+      await plant(guard, { owner: owner(UNVERIFIABLE, 'other') });
+      expect(await observe()).toEqual([
+        { path, pid: process.pid, host: hostname(), state: 'alive' },
+      ]);
+    });
   });
 
   it('lists the unlock command behind the invocation launcher for a foreign or unreadable lock', async () => {

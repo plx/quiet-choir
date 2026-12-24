@@ -66,6 +66,12 @@ function run(status: RunRecord['status'], waiting = false): Pick<RunRecord, 'sta
   };
 }
 
+/** The observation with a lock that was moved aside while its owner may still run. */
+function displaced(ownership: RunOwnership, state: 'alive' | 'unknown'): RunOwnership {
+  const path = '/state/run-1/lock.7.uuid.gone';
+  return { ...ownership, displaced: [{ path, pid: 4444, host: 'here', state }] };
+}
+
 const unlocked = observed([]);
 const dead = observed([lock('primary', 'dead'), lock('guard', 'dead')]);
 
@@ -187,10 +193,23 @@ describe('ownershipHold', () => {
     ['a live orphan', observed([lock('primary', 'dead')], 'alive'), 'orphans', null],
     ['an unknown orphan', observed([lock('primary', 'released')], 'unknown'), 'orphans', null],
     ['a dead child', observed([lock('primary', 'dead')], 'dead'), null, null],
+    ['a live displaced owner', displaced(unlocked, 'alive'), 'locked', 'alive'],
+    ['an unknown displaced owner', displaced(dead, 'unknown'), 'locked', 'unknown'],
   ])('%s: %s', (_name, ownership, kind, reason) => {
     const hold = ownershipHold(ownership);
     expect(hold?.kind ?? null).toBe(kind);
     if (hold?.kind === 'locked') expect(hold.reason).toBe(reason);
+  });
+
+  it('names a lock at its path before a displaced one, and a displaced one before orphans', () => {
+    expect(ownershipHold(displaced(observed([lock('guard', 'unknown')]), 'alive'))).toMatchObject({
+      role: 'owner',
+      reason: 'unknown',
+      pid: 4242,
+    });
+    expect(
+      ownershipHold(displaced(observed([lock('primary', 'dead')], 'alive'), 'alive')),
+    ).toMatchObject({ kind: 'locked', role: 'displaced', pid: 4444 });
   });
 
   it('is exactly the lock and orphan part of removalVerdict, whatever the record says', () => {
@@ -200,6 +219,7 @@ describe('ownershipHold', () => {
       observed([lock('primary', 'alive')]),
       observed([lock('primary', 'dead', 'unknown')]),
       observed([lock('primary', 'dead')], 'alive'),
+      displaced(unlocked, 'alive'),
     ];
     for (const ownership of observations)
       for (const record of [run('completed'), run('running'), run('failed', true)])
@@ -240,6 +260,26 @@ describe('removalRefusal', () => {
       removalVerdict(run('completed'), observed([lock('guard', 'alive')]), { force: true }),
     );
     expect(live.message).toMatch(/guard lock owner PID 4242 on here is alive; --force does not/u);
+  });
+
+  it('names the tombstone of a displaced lock and its owner, with no unlock command', () => {
+    const refusal = refuse(
+      removalVerdict(run('completed'), displaced(unlocked, 'unknown'), { force: true }),
+    );
+    const tombstone = '/state/run-1/lock.7.uuid.gone';
+    expect(refusal).toEqual({
+      code: 'run.locked',
+      message: `A lock of run run-1 was moved aside to ${tombstone}, and its owner PID 4444 on here is unverifiable; removing the run would delete that lock, and --force does not override it. Check whether that process still works on the run: if so, wait for it to exit or stop it; if not, delete that directory. Then retry.`,
+      details: {
+        lockPath: tombstone,
+        kind: 'primary',
+        role: 'displaced',
+        pid: 4444,
+        host: 'here',
+        state: 'unknown',
+        tombstone,
+      },
+    });
   });
 
   describe('behind a launcher', () => {

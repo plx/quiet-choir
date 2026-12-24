@@ -2,7 +2,7 @@
  * The settle rules a settled map item and an `onError: 'return'` child frame share, so the two
  * cannot drift (ADR 0007, ADR 0008).
  */
-import { rememberedError, type FailureOrigins, type MapStepError } from './fan-out.js';
+import { FanOutError, rememberedError, type FailureOrigins, type MapStepError } from './fan-out.js';
 import type { MapperScope } from './scopes.js';
 import type { RunRecord } from './record.js';
 import { errorKind, stepError } from './step-error.js';
@@ -51,17 +51,42 @@ export function cancelledOrigin(origin: {
   );
 }
 
+/** The origin a settled failure is saved with. @internal */
+interface SettledOrigin {
+  readonly error: unknown;
+  readonly remembered?: unknown;
+  readonly stepId: string | null;
+}
+
+/**
+ * The origin that a failed item of a settled map is saved with, once {@link settlesFailure} accepted
+ * its error, or null when the item must reject after all. A saved kind `cancelled` means that the map
+ * itself stopped the item, so without the map's own cancellation it is never saved. An `AbortError`
+ * that a step callback threw rejects the item when a nested map reports it, as it does without that
+ * map and in a settled child frame. When the mapper wrapped it in an error of its own, that error is
+ * the item's failure. @internal
+ */
+export function settledItemOrigin(
+  error: unknown,
+  { origins, ownCancellation }: Pick<SettleFacts, 'origins' | 'ownCancellation'>,
+): SettledOrigin | null {
+  // A cancelled leaf keeps its own step: the cause chain leads to the initiating failure, which must
+  // not be attributed to this item.
+  if (errorKind(error) === 'cancelled') return { error, stepId: origins.exact(error) };
+  const origin = origins.find(error);
+  if (ownCancellation || errorKind(origin.error) !== 'cancelled') return origin;
+  return error instanceof FanOutError
+    ? null
+    : { error, remembered: origin.error, stepId: origin.stepId };
+}
+
 /**
  * A settled failure attributed to its originating effect, with that effect's started attempts (one
  * for a body error without an effect) and its kind, as `rootCause` reports it. When a nested map's
  * mapper wrapped the effect's error, only the message is the wrapper's. @internal
  */
 export function settledFailure(
-  origin: {
-    readonly error: unknown;
-    readonly remembered?: unknown;
-    readonly stepId: string | null;
-  },
+  origin: SettledOrigin,
   record: RunRecord,
 ): { ok: false; error: MapStepError } {
   const failure = stepError(

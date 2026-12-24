@@ -382,6 +382,7 @@ it('prints one line per lock with its owner, recovery marker and warning', () =>
         warning: 'owner.json: bad JSON',
       },
     ],
+    displaced: [{ path: '/state/run/lock.9.uuid.gone', pid: 12, host: 'h', state: 'alive' }],
   };
   const summary = summarizeRun(record(), ownership);
   // A live recoverer holds the run, so it is not stale.
@@ -396,6 +397,7 @@ it('prints one line per lock with its owner, recovery marker and warning', () =>
   expect(text).toContain(
     'Lock guard /state/run.json.lock: owner unreadable; warning: owner.json: bad JSON',
   );
+  expect(text).toContain('Lock moved aside /state/run/lock.9.uuid.gone: owner pid 12 (alive) on h');
   expect(formatRunSummary(summarizeRun(record(), unlocked))).not.toContain('Lock ');
 });
 

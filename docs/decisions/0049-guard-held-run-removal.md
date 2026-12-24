@@ -5,6 +5,19 @@
 - Builds on: [0030](0030-rename-published-run-locks.md) (run locks change hands by rename),
   [0032](0032-interprocess-worktree-administration-lock.md) (worktree administration lock) and
   [0019](0019-journal-storage-and-project-state.md) (legacy guard before the current lock)
+- Amended by #864: a primary lock that recovery moved aside to a `.gone` tombstone in `<runId>/`
+  ([0030](0030-rename-published-run-locks.md), "Amended by #595") also refuses `run.locked` while
+  its owner is alive or unknown, after the locks at their paths and before `run.orphans`. The rule
+  is in `ownershipHold`, so rm, its dry run, `--unreadable`, the finish of an interrupted removal
+  (0061) and prune share it, and rm applies it again under the lock. `--force` does not override it.
+  Removing the run would delete the lock and child records of a process that may still work on the
+  run. The same tombstone remains when a live process could not delete a lock it had released;
+  nothing on disk tells the two apart, so rm refuses both and says how to check. A dead, released or
+  remote owner's tombstone goes with the run, as a sweep would remove it. The legacy guard's
+  tombstones are beside the run and are not judged, because rm does not delete them.
+  `workflow inspect` lists the tombstones that rm would refuse in `ownership.displaced`, but not one
+  whose owner still holds a lock at its path, because every release moves the primary lock aside
+  while it holds the guard.
 
 ## Context
 

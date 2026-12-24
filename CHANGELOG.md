@@ -2,6 +2,26 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Never save a step callback's own `AbortError` as a `cancelled` item of an `onError: 'return'` map
+  (#878; amends ADR 0008). When a nested map reported it, the outer item settled as `cancelled`; the
+  outer map now rejects, as it does without the nested map and as a settled child does. When the
+  mapper wrapped it in its own error, the item now settles with that error's message and kind. In a
+  `cancelSiblings` map, a resume did not see such an item as failed and ran the items that it should
+  have cancelled. Outcomes that are already saved replay as they are.
+- Check the declared options of a registered harness whose schema accepts any key, such as
+  `z.looseObject` (#872). On `ctx.agent(name)`, in `bind` and in a roster entry, a missing or wrong
+  option compiled and failed only at run time, and a call on the bound agent did not compile. A key
+  that the schema's type does not declare now fails typecheck too. Registration always made the
+  schema strict, so a key that the schema itself does not declare failed before; declare it there.
+  If only a written type hides the key, such as
+  `z.ZodType<{ prompt: string; [key: string]: unknown }>`, declare the key in that type. A schema
+  typed `z.ZodType<any>` still takes every option at typecheck.
+- Refuse `workflow rm` and `workflow prune` while a live process owns a lock that was moved aside in
+  the run's directory (#864; amends ADR 0049). They deleted that lock and its child records with the
+  run, without a word. `rm` now fails with `run.locked`, also with `--force`, `--unreadable` or for
+  an interrupted removal, and names the process and the tombstone. Prune lists such a run as
+  `locked`. If the process no longer works on the run, delete the tombstone directory and retry.
+  `workflow inspect` shows the lock in a `Lock moved aside` line and in `ownership.displaced`.
 - Point a repeated `workflow cancel` at the next tick after a force-kill, not at `workflow unlock`
   (#491; amends ADR 0058). Following the old advice made the kept cancel request useless. The
   `run.locked` refusal now says that the next `workflow tick` ends the run, with

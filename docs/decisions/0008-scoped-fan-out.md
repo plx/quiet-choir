@@ -8,7 +8,8 @@ per-component digests, a refusal names the changed component, and explicit code 
 mapper-only change. Amended by #339: `'settle'` is spelled `'return'`, `'drain'`/`'abort'` become
 the default and `cancelSiblings: true`, and a `'return'` map can cancel its own siblings. Amended by
 #599: a settled failure keeps the kind of the attempt behind a wrapped error. Amended by #663: a map
-quiet-choir itself owns identifies its mapper by a version constant.
+quiet-choir itself owns identifies its mapper by a version constant. Amended by #878: a step
+callback's own `AbortError` never becomes `cancelled` item data.
 
 ## Context
 
@@ -178,3 +179,21 @@ steps ([ADR 0005](0005-step-identity-and-policy.md)) and `pollIdentityKey` on po
 mapper-only change: it refuses a map with completed items unless code changes are accepted. A map
 without the field hashes exactly what it did before, so every journal of a caller's own mapper keeps
 matching.
+
+## Amendment: a step callback's own AbortError (#878)
+
+A step callback can throw an `AbortError` although no scope was cancelled. The attempt fails with
+kind `cancelled`, and the step is never settled by its own `onError: 'return'` (ADR 0007). A settled
+map refused such an error from its mapper, but saved it in two shapes as an item failure of kind
+`cancelled`: when a throwing map nested in the mapper reported it, and when the mapper itself threw
+an error with it as `cause`. A `cancelSiblings` map reads `cancelled` as "this map stopped the
+item". A resume of an interrupted map therefore did not see that the item had failed, and ran the
+items that the first execution would have cancelled.
+
+An item is now saved with kind `cancelled` only after this map's own cancellation. The nested shape
+rejects the map, as a settled child frame already did: the `FanOutError` is the runtime's report of
+the leaf's failure, not an error that the mapper chose. The wrapped shape settles with the message
+and kind of the mapper's error, as the same wrapper inside a nested map does (#599). A settled child
+frame still refuses a wrapped `AbortError` too.
+
+An outcome that is already saved replays as it is.
