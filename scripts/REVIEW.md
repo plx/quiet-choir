@@ -1,9 +1,10 @@
 # Review instructions: check scripts
 
 The scripts here are CI gates: `check-skills.mjs` and `skill-markdown.mjs` (skills:check),
-`check-durability-lint.mjs` (durability:check), `rehearse-packages.mjs` (packages:rehearse) and
-`run-cli-smokes.mjs` (test:cli). A gate that stops failing is worse than no gate, because the
-repository then relies on a check that no longer runs.
+`check-durability-lint.mjs` (durability:check), `rehearse-packages.mjs` with
+`rehearsal-repository.mjs` (packages:rehearse) and `run-cli-smokes.mjs` (test:cli). A gate that
+stops failing is worse than no gate, because the repository then relies on a check that no longer
+runs.
 
 ## Important here
 

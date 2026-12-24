@@ -16,18 +16,19 @@
 // A case with `fails: { step, kind }` first fails that agent call with an error of this kind, in a
 // durable run: the run must fail there, without a result. Then a rehearsed resume with the unchanged
 // fixtures must make the call again and end as the case named in `fixtures` expects.
-// The runs start in a throwaway repository where the made-up heads of the fixtures are real commits,
-// because the runtime resolves the commits of a review with Git and not through a fixture.
+// The runs start in a throwaway repository, where the made-up heads of the fixtures are real commits
+// (rehearsal-repository.mjs).
 // Run after `npm run build`; the CLI runs from dist.
 //
 //   node scripts/rehearse-packages.mjs [case | package/case ...]
-import { execFile, execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { availableParallelism, devNull, tmpdir } from 'node:os';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { availableParallelism, tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import ts from 'typescript';
+import { createRehearsalRepository } from './rehearsal-repository.mjs';
 
 const run = promisify(execFile);
 const repository = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -113,41 +114,8 @@ const PACKAGES = [
   root: join(repository, 'packages', p.dir),
   caseDir: join(repository, 'packages', 'rehearsals', p.cases),
 }));
-/** The pull request heads in the fixtures that Codex reviews. */
-const HEADS = [
-  '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567',
-  '1b2c3d4e5f60718293a4b5c6d7e8f90123456789',
-];
 const scratch = await mkdtemp(join(tmpdir(), 'rehearse-packages-'));
 const target = join(scratch, 'repository');
-
-/**
- * Create the repository the runs start in: `origin/main` and one commit for each of {@link HEADS}.
- * A replacement ref gives the commit the fixture's ID, so that Git resolves it, checks it out and
- * pins it as any other.
- */
-async function createTarget() {
-  await mkdir(target);
-  const git = (...args) =>
-    execFileSync(
-      'git',
-      ['-c', 'user.name=Rehearsal', '-c', 'user.email=rehearsal@example.com', ...args],
-      {
-        cwd: target,
-        encoding: 'utf8',
-        env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' },
-      },
-    ).trim();
-  const commit = async (text) => {
-    await writeFile(join(target, 'widget.txt'), text);
-    git('add', '.');
-    git('commit', '--quiet', '-m', text);
-    return git('rev-parse', 'HEAD');
-  };
-  git('init', '--quiet', '--initial-branch=main');
-  git('update-ref', 'refs/remotes/origin/main', await commit('main'));
-  for (const head of HEADS) git('update-ref', `refs/replace/${head}`, await commit(head));
-}
 
 const problems = [];
 const fail = (message) => problems.push(message);
@@ -469,7 +437,7 @@ for (const pkg of PACKAGES) {
 }
 if (selected.length === 0) fail(`no rehearsal case matches ${wanted.join(', ')}`);
 for (const pkg of PACKAGES) await checkSources(pkg);
-await createTarget();
+await createRehearsalRepository(target);
 // The workers share one iterator, so each takes the next task when it finishes its last.
 const tasks = [
   ...PACKAGES.map((pkg) => () => checkValidate(pkg)),
