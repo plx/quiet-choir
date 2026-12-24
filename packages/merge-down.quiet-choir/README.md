@@ -90,9 +90,9 @@ native script while both existed. The fork-point refs (`refs/merge-down/fork-poi
 deliberately shared, so a stack recorded by either tool is honored by both.
 
 The worktree shares all its refs with the checkout the run was launched from. A `git fetch` that you
-or an editor runs there can hold a ref lock at the moment the run fetches, so a fetch that fails on
-a ref lock is repeated up to three times within a few seconds. A lock file that stays (left by a
-crashed git) fails the run with git's own message.
+or an editor runs there can hold a ref lock, or change a ref, at the moment the run fetches, so a
+fetch that fails on that is repeated up to three times within a few seconds. A lock file that stays
+(left by a crashed git) fails the run with git's own message.
 
 A push that GitHub answers with a server error (`fatal error in commit_refs_rules`, a 5xx), or whose
 connection breaks, is repeated up to three times, after 1, 10 and 30 seconds. The remote head is

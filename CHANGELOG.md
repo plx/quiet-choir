@@ -57,7 +57,8 @@
 - Repeat a fetch that lost a race for a ref lock in the merge-down and execute-epic-ticket packages
   (#750). Their worktrees share refs with the checkout the run was launched from, so a `git fetch`
   there at the wrong moment failed the whole run. The fetch now runs up to four times within a few
-  seconds. Any other failure still fails at once.
+  seconds. The message of Git 2.51 to 2.53 for the same race is recognized too. Any other failure
+  still fails at once.
 - Point a repeated `workflow cancel` at the next tick after a force-kill, not at `workflow unlock`
   (#491; amends ADR 0058). Following the old advice made the kept cancel request useless. The
   `run.locked` refusal now says that the next `workflow tick` ends the run, with

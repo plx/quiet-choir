@@ -246,11 +246,18 @@ export function transientPush(stderr: string): boolean {
 }
 
 /**
- * Whether git failed because another git process held a ref or its lock file, which lasts a moment:
- * a fetch running at the same time in a checkout that shares the refs, for example.
+ * What git prints when another git process holds a ref or its lock file, or has just changed the ref.
+ * Git 2.51 to 2.53 report a changed ref as `fetching ref ... failed` with one of three reasons.
+ */
+const REF_CONTENDED =
+  /cannot lock ref|Unable to create '[^']*\.lock': File exists|fetching ref \S+ failed: (?:incorrect old value provided|reference already exists|reference does not exist)/i;
+
+/**
+ * Whether git failed because of another git process that was working on the same refs, which lasts a
+ * moment: a fetch running at the same time in a checkout that shares the refs, for example.
  */
 export function refLockContention(stderr: string): boolean {
-  return /cannot lock ref|Unable to create '[^']*\.lock': File exists/i.test(stderr);
+  return REF_CONTENDED.test(stderr);
 }
 
 /** Counts of Codex's `[P0]`-`[P3]` priority tags in a review. */

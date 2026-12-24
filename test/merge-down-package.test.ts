@@ -240,6 +240,10 @@ describe('transientPush', () => {
 describe('refLockContention', () => {
   it.each([
     ["error: cannot lock ref 'refs/remotes/origin/main': is at 1a but expected 2b", true],
+    // What Git 2.51 to 2.53 print for the race of the line above.
+    ['error: fetching ref refs/remotes/origin/main failed: incorrect old value provided', true],
+    ['error: fetching ref refs/remotes/origin/main failed: reference already exists', true],
+    ['error: fetching ref refs/remotes/origin/main failed: invalid new value provided', false],
     ["fatal: Unable to create '/repo/.git/packed-refs.lock': File exists.", true],
     ["fatal: Unable to create '/repo/.git/packed-refs.lock': Permission denied", false],
     ['fatal: Could not read from remote repository.', false],
