@@ -243,7 +243,7 @@
   target that moved. An `onConflict: 'fail'` refusal lists every conflicting input in `conflicts`;
   before, the merge stopped at the first one and kept its paths only in the message. Messages and
   kinds are unchanged, except that a refused fast-forward reads `Git merge failed`, not
-  `Git -c failed`. Run records are now schema revision 23; older records replay without the fields.
+  `Git -c failed`. Run records are now schema revision 25; older records replay without the fields.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.
