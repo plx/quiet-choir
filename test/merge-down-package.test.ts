@@ -24,6 +24,7 @@ import {
   refLockContention,
   replyFor,
   reviewFindings,
+  transientPush,
   underLimit,
   unfixed,
   unregisteredRequired,
@@ -181,6 +182,30 @@ describe('publishPlan', () => {
     ).toEqual({
       refused: `worktree belongs to another run (the checked head ${checked} does not descend from this run's synced head ${seen}); re-run this PR from the start`,
     });
+  });
+});
+
+describe('transientPush', () => {
+  it.each([
+    "remote: fatal error in commit_refs_rules\n ! [remote rejected] 0a1b2c3 -> epic-576/726-x (fatal error in commit_refs_rules)\nerror: failed to push some refs to 'github.com:acme/widgets.git'",
+    'remote: Internal Server Error\n ! [remote rejected] 0a1b2c3 -> x (Internal Server Error)',
+    "fatal: unable to access 'https://github.com/acme/widgets/': The requested URL returned error: 502",
+    'error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503',
+    'fatal: the remote end hung up unexpectedly',
+    'Connection reset by peer',
+  ])('repeats a push that failed on GitHub’s side: %s', (stderr) => {
+    expect(transientPush(stderr)).toBe(true);
+  });
+
+  it.each([
+    ' ! [rejected] 0a1b2c3 -> x (stale info)',
+    'remote: error: GH006: Protected branch update failed for refs/heads/x.\n ! [remote rejected] 0a1b2c3 -> x (protected branch hook declined)',
+    'remote: error: GH013: Repository rule violations found for refs/heads/x.\nremote: - Commits must have verified signatures.\n ! [remote rejected] 0a1b2c3 -> x (push declined due to repository rule violations)',
+    'remote: error: GH001: Large files detected.\n ! [remote rejected] 0a1b2c3 -> x (pre-receive hook declined)\nfatal: the remote end hung up unexpectedly',
+    'remote: Permission to acme/widgets.git denied to someone.\nfatal: The requested URL returned error: 403',
+    'something git never printed before',
+  ])('does not repeat one that was refused, or that it does not know: %s', (stderr) => {
+    expect(transientPush(stderr)).toBe(false);
   });
 });
 

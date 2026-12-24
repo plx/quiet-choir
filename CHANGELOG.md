@@ -22,6 +22,11 @@
   an interrupted removal, and names the process and the tombstone. Prune lists such a run as
   `locked`. If the process no longer works on the run, delete the tombstone directory and retry.
   `workflow inspect` shows the lock in a `Lock moved aside` line and in `ownership.displaced`.
+- Repeat a push that GitHub fails with a server error in the merge-down and execute-epic-ticket
+  packages (#733). One `fatal error in commit_refs_rules` or 5xx blocked the run at publish,
+  although the same push worked minutes later. The push now goes out up to four times within a
+  minute. The remote head is read before each repeat, which stops when someone else pushed. A
+  refused push, such as a stale lease or a protected branch, still blocks at once.
 - Repeat a fetch that lost a race for a ref lock in the merge-down and execute-epic-ticket packages
   (#750). Their worktrees share refs with the checkout the run was launched from, so a `git fetch`
   there at the wrong moment failed the whole run. The fetch now runs up to four times within a few

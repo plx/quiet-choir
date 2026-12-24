@@ -202,10 +202,28 @@ export function publishPlan(state: {
     };
   if (state.remote === state.sha) return { action: 'skip' };
   if (state.remote !== state.expected)
-    return {
-      refused: `remote head moved to ${state.remote || 'nothing'} (expected ${state.expected}); someone else pushed`,
-    };
+    return { refused: remoteMoved(state.remote, state.expected) };
   return { action: 'push' };
+}
+
+/** The refusal of a push to a branch that is neither where this run left it nor at the pushed head. */
+export function remoteMoved(remote: string, expected: string): string {
+  return `remote head moved to ${remote || 'nothing'} (expected ${expected || 'no branch'}); someone else pushed`;
+}
+
+/** What git or GitHub prints when it refuses a push: a stale lease, or a rule of the repository. */
+const PUSH_REFUSED =
+  /stale info|non-fast-forward|fetch first|protected branch|hook declined|\bGH\d{3}:|required signature|signed commits|repository rule violation/i;
+/** What a push prints when GitHub, or the connection to it, failed. */
+const PUSH_FAILED =
+  /fatal error in commit_refs|internal server error|returned error: 5\d\d|HTTP 5\d\d|remote end hung up unexpectedly|connection (?:was )?(?:reset|timed out)/i;
+
+/**
+ * Whether a failed push may work when repeated: GitHub or the connection failed, rather than refused
+ * the push. An output this does not recognize is a refusal.
+ */
+export function transientPush(stderr: string): boolean {
+  return !PUSH_REFUSED.test(stderr) && PUSH_FAILED.test(stderr);
 }
 
 /**

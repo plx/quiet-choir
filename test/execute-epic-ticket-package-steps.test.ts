@@ -473,6 +473,24 @@ describe('verify, runCheck and publish', () => {
   });
 });
 
+describe('publish when GitHub fails (#733)', () => {
+  it('repeats the push that creates the branch', async () => {
+    const { remote, checkout } = await origin();
+    const paths = pathsAt(join(real, 'root'));
+    await inWorkflow(checkout, (ctx) => start(ctx, 'start', startInput(paths)));
+    const sha = await commit(paths.workdir, 'widget.ts', 'export {};\n', 'Add the widget');
+    const pushes = await shimGit(real, 'push', {
+      1: { stderr: 'remote: fatal error in commit_refs_rules\n' },
+    });
+    const pushed = await inWorkflow(checkout, (ctx) =>
+      publish(ctx, 'push', { workdir: paths.workdir, branch: BRANCH, sha, lease: null }),
+    );
+    expect(pushed).toEqual({ ok: true, value: { head: sha, pushed: true } });
+    expect(await pushes()).toBe(2);
+    expect(sh(remote, 'rev-parse', `refs/heads/${BRANCH}`)).toBe(sha);
+  });
+});
+
 describe('appendLedger', () => {
   it('appends a line once, however often the step runs', async () => {
     const file = join(real, 'state', 'epic-7', 'ledger.jsonl');

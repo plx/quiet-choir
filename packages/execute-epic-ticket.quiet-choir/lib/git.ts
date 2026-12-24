@@ -17,6 +17,7 @@ import {
   checkedOut,
   fetchRefs,
   git,
+  pushWithLease,
   rebaseInProgress,
   run,
 } from '../../merge-down.quiet-choir/lib/git.js';
@@ -473,7 +474,8 @@ export function publishRefusal(state: {
  * Push `sha`, the head the full check suite passed at, to `origin/<branch>`, with a lease on
  * `lease` (the remote head the start step saw, or no branch). It refuses when the worktree is not
  * on the branch, is dirty, or has moved off `sha`, and when the remote moved to anything else. A
- * remote already at `sha` (pushed before a crash) is skipped.
+ * remote already at `sha` (pushed before a crash) is skipped, and a push that failed on
+ * GitHub's side is repeated as merge-down's is.
  */
 export function publish(
   ctx: WorkflowContext,
@@ -502,13 +504,7 @@ export function publish(
       const refused = publishRefusal({ ...input, current, head, dirty, remote });
       if (refused !== null) throw new Error(refused);
       if (remote === input.sha) return { head: input.sha, pushed: false };
-      await git(context, W, [
-        'push',
-        '--quiet',
-        `--force-with-lease=${ref}:${input.lease ?? ''}`,
-        'origin',
-        `${input.sha}:${ref}`,
-      ]);
+      await pushWithLease(context, W, { ref, sha: input.sha, lease: input.lease ?? '' });
       return { head: input.sha, pushed: true };
     },
   });

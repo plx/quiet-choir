@@ -94,6 +94,12 @@ or an editor runs there can hold a ref lock at the moment the run fetches, so a 
 a ref lock is repeated up to three times within a few seconds. A lock file that stays (left by a
 crashed git) fails the run with git's own message.
 
+A push that GitHub answers with a server error (`fatal error in commit_refs_rules`, a 5xx), or whose
+connection breaks, is repeated up to three times, after 1, 10 and 30 seconds. The remote head is
+read before each repeat: the push goes out again only while that head is still the leased one. A
+refused push (a moved branch, a protected branch, a repository rule) blocks at `publish` at once, as
+does an error the package does not recognize.
+
 One root serves one unfinished run at a time: every run checks out its own PR's branch in the same
 `worktree/`. A run resumed after another PR's run used the root finds that branch checked out, and
 blocks (`worktree belongs to another run`) instead of working there: each agent that edits the
