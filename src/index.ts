@@ -373,6 +373,7 @@ export type {
   WorktreeHandle,
   WorktreeChange,
   WorktreeCreateOptions,
+  CommandWorktree,
   AgentWorktreeOptions,
   WorktreeSetupContext,
   WorktreePolicy,

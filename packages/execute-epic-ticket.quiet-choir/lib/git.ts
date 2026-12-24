@@ -5,10 +5,9 @@
 // last attempt left.
 //
 // The worktree is a dedicated persistent checkout at <root>/worktree, not ctx.worktree: the ticket
-// branch must outlive a run (a blocked run restarted with a new run ID reuses it), carry the
-// implementer's own commits, and be rehearsable under --dry-run. Every command runs through the
-// step's context.exec with the worktree as cwd (no `git -C`), so a rehearsal answers it from
-// fixtures. The command wrappers are merge-down's.
+// branch must outlive a run (a blocked run restarted with a new run ID reuses it) and carry the
+// implementer's own commits. Every command runs through the step's context.exec with the worktree as
+// cwd (no `git -C`), so a rehearsal answers it from fixtures. The command wrappers are merge-down's.
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';

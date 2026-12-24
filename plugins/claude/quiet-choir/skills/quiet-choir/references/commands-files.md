@@ -52,10 +52,15 @@ replays on resume without running the command. `ExecStepError` adds these proces
   program it names, and exits 127. The field is absent when the failure does not say, as in a record
   from before schema revision 23.
 
-With a `worktree`, the runtime runs Git and the `setup` hook before the command, and Git again after
-it to record the snapshot. When one of those fails, the step fails too, but these fields still
-describe the command: `started` is false before it and true after it, `message` says what failed,
-and the other fields are empty, because Git's exit code and output are not the command's.
+With `worktree: true` or `worktree: { base }`, each attempt runs in a fresh checkout, and what the
+command writes there is **thrown away**. That suits a test or a probe. A formatter run this way
+loses its work: pass a `ctx.worktree` handle when the files matter. See
+[commands in a fresh checkout](worktrees.md#commands-and-steps-in-a-fresh-checkout).
+
+With a `worktree`, the runtime runs Git and the `setup` hook before the command, and on a handle Git
+again after it to record the snapshot. When one of those fails, the step fails too, but these fields
+still describe the command: `started` is false before it and true after it, `message` says what
+failed, and the other fields are empty, because Git's exit code and output are not the command's.
 
 A timeout settles with kind `timeout` and whatever partial output the runner reported. For
 `ctx.exec.json`, `parsed` holds stdout as JSON when the output was complete, valid JSON, and at most

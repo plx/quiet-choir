@@ -552,7 +552,10 @@ Git would read it as an option, so text from data cannot change the command. `gi
 - `check(ctx, id, command, options?)` records `command` as `id`, accepting every exit code, and
   returns a `CheckOutcome`, so a failing exit is data and a resume returns the same outcome. A
   command that cannot start, times out or is ended by a signal throws its `ExecError` and fails the
-  run; it is not recorded as completed, so a resume runs it again.
+  run; it is not recorded as completed, so a resume runs it again. To check one commit away from
+  everything else, pass `worktree: { base: { commit } }`: the command runs
+  [in a fresh checkout](worktrees.md#commands-and-steps-in-a-fresh-checkout), whose changes are
+  thrown away.
 - `head(ctx, id, options?)` records `git rev-parse HEAD` and returns the full commit ID. It throws
   as `git` does (a repository without a commit, for example) or when the output is not a full object
   ID.
@@ -632,6 +635,9 @@ changes. The IDs are fixed, so wrap a second call in `ctx.scope` or call it on `
   workflow can branch on it. A resume returns the same failure without running Git, also after the
   file or the uncommitted change that caused it is gone. A worktree that cannot be created still
   throws.
+- **Dry run.** A rehearsal has no checkout to write into, so stub the step: `--stub-steps write`,
+  with the prefix of its scope. With `ifMatch` the stub fails, because a hash cannot be synthesized;
+  rehearse that with a fixture harness in a temporary repository.
 
 ```ts
 const saved = await std.exec.committedArtifact(ctx, 'docs/prd.md', text, {

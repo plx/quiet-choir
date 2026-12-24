@@ -40,13 +40,22 @@ export interface WorktreeChange {
 }
 
 /**
- * Base for a run-owned checkout: a shared handle from `ctx.worktree`, or a fresh per-attempt agent
- * checkout (`worktree: { base }`).
+ * Base for a run-owned checkout: a shared handle from `ctx.worktree`, or a fresh checkout for each
+ * attempt of an agent call, a command or a local step (`worktree: { base }`).
  */
 export interface WorktreeCreateOptions {
   /** Ref or commit, resolved once and pinned before the checkout is first used; default HEAD. */
   readonly base?: WorktreeBase;
 }
+
+/**
+ * Checkout of a command or a local step: `true` for a fresh detached worktree from HEAD for each
+ * attempt, `{ base }` for one from another ref or commit, or a `ctx.worktree` handle, which
+ * serializes the effect on that shared checkout. What the effect writes in a fresh checkout is
+ * thrown away with it, so that suits tests and probes. When the files matter, as for a formatter,
+ * pass a handle: it keeps them for later effects and `ctx.merge`.
+ */
+export type CommandWorktree = true | WorktreeCreateOptions | WorktreeHandle;
 
 /** A fresh per-attempt agent checkout: where it starts, and whether the call may change it. */
 export interface AgentWorktreeOptions extends WorktreeCreateOptions {

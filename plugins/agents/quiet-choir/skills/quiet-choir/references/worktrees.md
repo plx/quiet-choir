@@ -3,15 +3,21 @@
 Use `worktree: true` on a Claude or Codex call when writers may touch the same files, concurrent
 commands need a stable tree, or failed partial edits are unsafe to build on. Keep file sharding when
 writers have structurally disjoint targets and do not run commands that observe each other's edits.
-Isolation is explicit; ordinary calls still run in their configured directory.
+Isolation is explicit; ordinary calls still run in their configured directory. Commands and local
+steps can run [in a fresh checkout](#commands-and-steps-in-a-fresh-checkout) too, for a test or a
+probe of one commit.
 
 The runtime creates detached Git worktrees above the harness interface. The harness receives an
 absolute `cwd`; native Claude/Codex worktree flags are never used. Git 2.38+ is required. Embedded
 callers supply `RunOptions.processRunner`, usually `new NodeProcessRunner()`; the CLI supplies it.
-Dry-run synthesizes fresh isolation instead of creating it. An isolated Claude or Codex call
-(`worktree: true` or `worktree: { base }`) is planned in an absolute placeholder directory under the
-cache root that is never created, runs no `worktrees.setup`, and returns an unchanged change
-`{ base, commit: null, ref: null, files: [] }`. The base is resolved with a read-only
+Dry-run synthesizes isolation instead of creating it. An agent call or command with a `worktree` is
+planned in an absolute placeholder directory under the cache root that is never created, runs no
+`worktrees.setup`, and an agent call returns an unchanged change
+`{ base, commit: null, ref: null, files: [] }`. `ctx.worktree` returns a placeholder handle, whose
+tree never changes, so a `ctx.merge` of it integrates nothing and a branch that needs a captured
+change is not reached. A handle that a dry-run resume replays keeps its recorded snapshot. A local
+step's callback would find no directory there, so a step with a `worktree` fails with a
+configuration error unless `--stub-steps` matches it. The base is resolved with a read-only
 `git rev-parse`, so an unresolvable base or an isolated `cwd` outside the repository fails with the
 same configuration error as a real run. A rehearsal runs only read-only Git: `rev-parse`,
 `--version`, `git status` of the source checkout, a merge target's `check-ref-format`,
@@ -33,10 +39,9 @@ preparation is previewed from the recorded base, inputs, date, identity and resu
 continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it
 fails with a configuration error. The rehearsal report marks synthesized calls with
 `worktree.synthesized` and lists the merges under `merges`, with `merged` and `conflicts`; no refs,
-worktrees, cache directories or repository objects are created. `ctx.worktree` and effects isolated
-on a handle still fail with a configuration error before Git or agent invocation. Rehearse them with
-a fixture harness in a temporary repository; Git, commands, and local callbacks remain real, while
-agent responses incur no model calls.
+worktrees, cache directories or repository objects are created. To see real captures or run a local
+step's callback, rehearse with a fixture harness in a temporary repository: Git, commands, and local
+callbacks remain real, while agent responses incur no model calls.
 
 The source directory must belong to a Git working tree with committed history. Dirty source files
 produce a warning: isolated calls start from committed files only. Unmet prerequisites (Git version,
@@ -149,6 +154,54 @@ sandbox: give the role read-only tools as well. A read-only call is not promised
 own. `'write'` is the default, and only `'read'` enters the step identity. A `ctx.worktree` handle
 takes no `access`.
 
+### Commands and steps in a fresh checkout
+
+`ctx.exec`, `ctx.exec.json` and `ctx.step` take `worktree: true` and `worktree: { base }` too. Each
+attempt runs in a fresh checkout after `worktrees.setup`, from a base that is resolved once and
+saved, as for an agent call. This suits a test or a probe of one commit:
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx and a merge result. -->
+
+```ts
+const tests = await ctx.exec('test', ['npm', 'test'], {
+  worktree: { base: { commit: integrated.commit } },
+  onError: 'return',
+});
+```
+
+**What a command or a callback writes in a fresh checkout is thrown away.** There is no snapshot and
+no receipt, and nothing reports which files changed. A formatter, a code generator or `npm install`
+run this way loses its work. When the files matter, use a
+[`ctx.worktree` handle](#shared-write-test-fix-sequences), which keeps them for later effects and
+for `ctx.merge`.
+
+These effects do not wait for each other, and a completed one's checkout is removed as soon as its
+result is saved, so a fan-out of probes needs no handle for each probe. When a probe needs its own
+preparation, run both commands in one local step, which has one checkout:
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx, z, a commit and a probe command. -->
+
+```ts
+const probe = await ctx.step('probe', {
+  worktree: { base: { commit } },
+  input: { argv },
+  schema: z.object({ code: z.number().nullable(), stdout: z.string() }),
+  run: async ({ exec }) => {
+    await exec(['npm', 'ci']);
+    const { code, stdout } = await exec(argv, { okExitCodes: 'any' });
+    return { code, stdout };
+  },
+});
+```
+
+`okExitCodes: 'any'` makes a failing probe a completed step. Without it the attempt fails, and the
+default `keep` holds a failed attempt's checkout until the run completes. `access` is for agent
+calls only.
+
+Each such command or step also leaves its own ref to the base under `refs/quiet-choir/<run>/`, as an
+agent call does, so a hundred probes of one commit leave a hundred refs. They stay until
+`workflow clean RUN --refs` or `workflow rm RUN --refs`.
+
 ## Runs started in a subdirectory
 
 An isolated call starts in the directory of its checkout that matches the run's directory, and
@@ -245,6 +298,10 @@ const merged = await ctx.merge('integrate', [change]);
 Handles belong to one run. Forks create new handles; immutable `WorktreeChange` results can be
 reused from the source run. Cleaning a fork never removes source-owned caches or pins.
 
+A handle cannot adopt a named branch, or be shared by several runs, and it captures snapshots
+instead of keeping an agent's own commits. Keep that lifecycle in versioned local steps on a
+persistent checkout. The execute-epic-ticket and merge-down [packages](packages.md) do.
+
 ## Explicit integration
 
 `ctx.merge(id, changes, options?)` integrates changes or shared handles in input order. Shared
@@ -340,8 +397,7 @@ and publish that result with `from`:
 
 ```ts
 const integrated = await ctx.merge('integrate', [edit.worktree]);
-const check = await ctx.worktree('check', { base: { commit: integrated.commit } });
-await ctx.exec('test', ['npm', 'test'], { worktree: check });
+await ctx.exec('test', ['npm', 'test'], { worktree: { base: { commit: integrated.commit } } });
 const published = await ctx.merge('publish', [], {
   from: integrated,
   target: 'checkout',
@@ -460,16 +516,17 @@ different state containers.
 
 An execution ends when the run completes, fails or suspends. So a fan-out of isolated calls holds
 only the checkouts that are in use, but every handle holds its checkout, with whatever was installed
-in it, until the execution ends. By default, a handle whose last effect failed keeps its checkout
-until the run completes. Pins remain in all three cases. The effect returns once the removal, which
-takes the repository's administration lock, is done; its agent slot is free before that. A removal
-that fails is a warning, is tried again when the execution ends, and never repeats validated agent
-work. If `git worktree remove` takes longer than 10 seconds, or an earlier one was stopped halfway,
-quiet-choir deletes the rest of the directory itself and Git drops only that registration. It does
-the same with a checkout whose `git worktree add` was killed. A checkout that you locked with
-`git worktree lock` stays, with a warning. Under `'none'`, a failed attempt loses its checkout
-before any retry delay, but an attempt whose `worktrees.setup` fails keeps it until the execution
-ends.
+in it, until the execution ends. A handle has no earlier release: give an effect that shares no
+files with another one a fresh checkout instead. By default, a handle whose last effect failed keeps
+its checkout until the run completes. Pins remain in all three cases. The effect returns once the
+removal, which takes the repository's administration lock, is done; its agent slot is free before
+that. A removal that fails is a warning, is tried again when the execution ends, and never repeats
+validated agent work. If `git worktree remove` takes longer than 10 seconds, or an earlier one was
+stopped halfway, quiet-choir deletes the rest of the directory itself and Git drops only that
+registration. It does the same with a checkout whose `git worktree add` was killed. A checkout that
+you locked with `git worktree lock` stays, with a warning. Under `'none'`, a failed attempt loses
+its checkout before any retry delay, but an attempt whose `worktrees.setup` fails keeps it until the
+execution ends.
 
 `setup(context)` provisions dependencies after creation/reset, for per-call attempts and for shared
 handles (at `ctx.worktree` and before each effect on the handle). Its context includes `path`,
@@ -478,7 +535,8 @@ keep provisioning repeatable. It is a live callback, not a durable step; do not 
 operations. Meaningful dependency changes still require explicit workflow version/dependency
 discipline. It never runs under `--dry-run`.
 
-`workflow inspect RUN` includes base, commit, changed files, and current directory state.
+`workflow inspect RUN` includes base, commit, changed files, and current directory state. A command
+or a local step in a fresh checkout has no commit or changed files there, whatever it wrote.
 `workflow clean RUN` acquires the usual writer/orphan guards and removes owned leftover caches
 without loading workflow source. `--refs` additionally deletes recorded pins only if their values
 still match. It does not delete user branches or run Git garbage collection. Removing pins can make

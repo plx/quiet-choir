@@ -12,7 +12,8 @@
  * hooks synthesize every unfinished agent call, command, local step, file effect and poll observer
  * from its schema. The runtime recognizes each preflight's own hooks ({@link isPreflightProbe}) and
  * synthesizes every Git worktree effect with placeholders and no Git command (#217): `ctx.worktree`,
- * isolation on a fresh checkout or a handle, and any merge, which a `--dry-run` partly refuses.
+ * isolation on a fresh checkout or a handle, and any merge. A `--dry-run` synthesizes them too, but
+ * it resolves real bases and previews merges.
  * The copy ({@link disposableRunCopy}, which a `--dry-run --resume` also uses) holds the pending
  * answer deliveries of the run's waiting questions too, so it consumes a delivered but unconsumed
  * answer as the real run would. Only a completed-step identity change

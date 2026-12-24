@@ -36,9 +36,6 @@ const defaults: Omit<ReplayInput, 'forkCandidate' | 'legacyFingerprint'> = {
   onError: 'throw',
   request: null,
   forkedFrom: false,
-  rehearsal: false,
-  isolated: false,
-  rehearsalSynthesized: false,
   unresolvedPath: undefined,
   strictHealedDivergence: false,
 };
@@ -179,16 +176,6 @@ const rows: Row[] = [
     legacyCalls: 1,
   },
   {
-    name: 'legacy: a migrated step under rehearsal still migrates before the Git refusal',
-    input: {
-      kind: 'worktree',
-      prior: legacy({ kind: 'worktree', status: 'failed' }),
-      rehearsal: true,
-    },
-    expected: refused({ reason: 'rehearsal-git' }, true),
-    legacyCalls: 1,
-  },
-  {
     name: 'legacy: a migrated unfinished step under strict divergence is refused after migrating',
     input: { prior: legacy({ status: 'failed' }), strictHealedDivergence: true },
     expected: refused({ reason: 'strict-healed-divergence' }, true),
@@ -317,8 +304,8 @@ const rows: Row[] = [
     expected: replayed,
   },
   {
-    name: 'a terminal worktree step replays under rehearsal (replay precedes the Git refusal)',
-    input: { kind: 'worktree', prior: step({ kind: 'worktree' }), rehearsal: true, isolated: true },
+    name: 'a terminal worktree step replays',
+    input: { kind: 'worktree', prior: step({ kind: 'worktree' }) },
     expected: replayed,
   },
   {
@@ -326,108 +313,6 @@ const rows: Row[] = [
     input: { prior: step(), forkedFrom: true },
     fork: source,
     expected: replayed,
-  },
-
-  // Dry-run refuses Git effects before fork reuse.
-  {
-    name: 'rehearsal refuses an isolated effect without a fork lookup',
-    input: { kind: 'agent', rehearsal: true, isolated: true, forkedFrom: true },
-    fork: source,
-    expected: refused({ reason: 'rehearsal-git' }),
-  },
-  {
-    name: 'rehearsal refuses a worktree effect',
-    input: { kind: 'worktree', rehearsal: true },
-    expected: refused({ reason: 'rehearsal-git' }),
-  },
-  {
-    name: 'rehearsal refuses a merge effect',
-    input: { kind: 'merge', rehearsal: true },
-    expected: refused({ reason: 'rehearsal-git' }),
-  },
-  {
-    name: 'rehearsal runs a synthesized fresh isolated agent call',
-    input: { kind: 'agent', rehearsal: true, isolated: true, rehearsalSynthesized: true },
-    expected: fresh(false),
-  },
-  {
-    name: 'rehearsal resumes an unfinished synthesized isolated agent call',
-    input: {
-      kind: 'agent',
-      prior: step({ kind: 'agent', status: 'failed' }),
-      rehearsal: true,
-      isolated: true,
-      rehearsalSynthesized: true,
-    },
-    expected: fresh(true),
-  },
-  {
-    name: 'rehearsal runs a synthesized (previewed) merge',
-    input: { kind: 'merge', rehearsal: true, rehearsalSynthesized: true },
-    expected: fresh(false),
-  },
-  {
-    name: 'a synthesized rehearsal effect in a fork still looks up fork reuse',
-    input: {
-      kind: 'agent',
-      rehearsal: true,
-      isolated: true,
-      rehearsalSynthesized: true,
-      forkedFrom: true,
-    },
-    fork: source,
-    expected: { migrateLegacy: false, outcome: { kind: 'reuse-fork', candidate: source } },
-    forkCalls: 1,
-  },
-  {
-    name: 'rehearsal refuses an unsynthesized isolated exec or step',
-    input: { kind: 'exec', rehearsal: true, isolated: true, rehearsalSynthesized: false },
-    expected: refused({ reason: 'rehearsal-git' }),
-  },
-  {
-    name: 'rehearsal refuses an unsynthesized merge',
-    input: { kind: 'merge', rehearsal: true, rehearsalSynthesized: false },
-    expected: refused({ reason: 'rehearsal-git' }),
-  },
-  {
-    name: 'rehearsal refuses an unsynthesized worktree effect',
-    input: { kind: 'worktree', rehearsal: true, rehearsalSynthesized: false },
-    expected: refused({ reason: 'rehearsal-git' }),
-  },
-  {
-    name: 'the accepted-replay probe runs a synthesized worktree effect',
-    input: { kind: 'worktree', rehearsal: true, rehearsalSynthesized: true },
-    expected: fresh(false),
-  },
-  {
-    name: 'the accepted-replay probe resumes an unfinished synthesized worktree effect',
-    input: {
-      kind: 'worktree',
-      prior: step({ kind: 'worktree', status: 'failed' }),
-      rehearsal: true,
-      rehearsalSynthesized: true,
-    },
-    expected: fresh(true),
-  },
-  {
-    name: 'the accepted-replay probe runs a synthesized handle-isolated exec',
-    input: { kind: 'exec', rehearsal: true, isolated: true, rehearsalSynthesized: true },
-    expected: fresh(false),
-  },
-  {
-    name: 'synthesis without rehearsal changes nothing',
-    input: { kind: 'merge', rehearsalSynthesized: true },
-    expected: fresh(false),
-  },
-  {
-    name: 'rehearsal runs a non-Git effect',
-    input: { kind: 'agent', rehearsal: true },
-    expected: fresh(false),
-  },
-  {
-    name: 'isolation without rehearsal runs',
-    input: { kind: 'agent', isolated: true },
-    expected: fresh(false),
   },
 
   // Fork reuse: only absent steps in forked runs, looked up once.
@@ -1300,10 +1185,6 @@ describe('replayRefusalMessage', () => {
     [
       { reason: 'terminal-redefined', changed: [], status: 'completed' },
       'Step a/b: identity changed on a completed step; --accept-code-change cannot reuse it. Fork a new run with --fork-from RUN --reuse matching --invalidate a/b.',
-    ],
-    [
-      { reason: 'rehearsal-git' },
-      'Dry-run does not simulate this Git worktree effect: it synthesizes fresh isolated agent calls and previews merges, but not ctx.worktree or effects isolated on a worktree handle. Use a fixture harness in a temporary repository to rehearse these without paid calls.',
     ],
   ];
 

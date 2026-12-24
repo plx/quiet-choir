@@ -112,6 +112,23 @@ export async function types(ctx: WorkflowContext, mode: ErrorMode): Promise<void
   keep(step, object, text, settled, dynamic, settledText, dynamicText);
 }
 
+/**
+ * Compile-only checkout selections of commands and local steps (#772): `true`, `{ base }` and a
+ * handle, but no `access`, since their changes are never captured. Never execute this function.
+ */
+export async function checkouts(ctx: WorkflowContext): Promise<void> {
+  const step = { input: null, schema: z.null(), run: () => null };
+  for (const worktree of [true, { base: 'main' }, await ctx.worktree('tree')] as const) {
+    await ctx.exec('exec', ['true'], { worktree });
+    await ctx.exec.json('json', ['true'], { worktree, schema: z.null() });
+    await ctx.step('step', { ...step, worktree });
+  }
+  // @ts-expect-error Read access belongs to agent calls.
+  await ctx.exec('exec', ['true'], { worktree: { access: 'read' } });
+  // @ts-expect-error Read access belongs to agent calls.
+  await ctx.step('step', { ...step, worktree: { access: 'read' } });
+}
+
 type Color = PollOutcome<'green' | 'red'> | DeadlineOutcome;
 
 /**

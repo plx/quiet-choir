@@ -212,11 +212,10 @@ attempt to read it from) or null, and `warnings` the run's warnings, de-duplicat
 followed by a note that says how many more exist. When a run under `--harness fixture` completes,
 they include the [fixture rules it never used](rehearsal.md#fixtures). `errorKind` is
 `configuration`, which is never retryable, for a configuration failure of the root effect: a refusal
-before its attempt, such as a dry-run refusing a Git worktree effect or a missing grant, or a
-failure inside it, such as a missing harness adapter. The same kind fills the `workflow list` row's
-`errorKind` and the `workflow.failed` document's `error.details`. Older records keep the `unknown`
-they recorded: for a refusal, those from before schema revision 14, and for a failure inside an
-attempt, those from before #514.
+before its attempt, such as a missing grant, or a failure inside it, such as a missing harness
+adapter. The same kind fills the `workflow list` row's `errorKind` and the `workflow.failed`
+document's `error.details`. Older records keep the `unknown` they recorded: for a refusal, those
+from before schema revision 14, and for a failure inside an attempt, those from before #514.
 
 A suspension (exit 75) returns
 `{kind:"workflow.run.suspended", ok:true, exitCode:75, runId, stateDir, pending, resumeCommand, nextWakeAt, summary}`,
@@ -533,34 +532,33 @@ usually leaving `running` behind its dead lock, and cancel reports `run.unowned`
 `execute --dry-run --json` returns a `workflow.rehearsal` document with `ok:true`, `summary` (the
 rehearsed run in the shape of `inspect --json --summary`, without `stateDir` and `next`, or null
 when the resume was refused before the body ran; it is not the compact `summary` that other run
-documents carry), calls (each with `worktree`, `{synthesized: true, base, baseSource}` for a
-synthesized isolated call or null), commands (each with `stepId`, `parentStepId` (the step or wait
-whose callback issued it through `context.exec`, or null for `ctx.exec`), `outputSource`
-(`synthesized`, `fixture`, or `live` for an observer's `live: true` command), the matched exec
-`fixtureIndex` or null, and `error`, which also carries a matched exec error rule's message),
-`merges` (synthesized `ctx.merge` effects with `stepId`, `synthesized`, `commit`, `inputs`,
-`target`, `baseSource` (`resolved`, `recorded` or `placeholder`), `merged` and `conflicts`),
-replays, provider counts, nominal Claude ceiling, `staleExecFixtures`, `staleCallFixtures` (agent
-rules that matched no call, as `{ harness, index }` with per-file indices), warnings, and its
-in-memory run record. Failures retain the usual error document and exits, adding `rehearsal` and
-`error.stack`; the rehearsal warnings and `Rehearsal: ...` stderr summary are printed on both paths.
-Temporary state has already been removed on normal exit; dry-run never overwrites the
-requested/default state directory. `workflow fixtures ID --json` returns version-1 fixture JSON from
-a completed run: its agent outputs, settled agent failures and agent failures the workflow absorbed
-(a body `try/catch` or a settled map item) as `error` rules with their recorded `kind`, except
-`unknown`, `cancelled` and `configuration`, and its completed command results as `exec` rules with
-environment and stdin digests only. Settled and absorbed command failures that a command result
-reproduces (an exit code outside `okExitCodes` or an `exec.json` schema failure) become `exec` rules
-with their exit `code` and recorded output; other command failures become `exec` rules with `error`,
-their `kind` unless it is `process`, and their exit code, signal, output and `started` in
-`diagnostics`. Commands that step callbacks and poll observers ran through `context.exec` become
-`exec` rules keyed by the parent's ID, from a step's latest attempt or a poll's terminal check, with
-`call` only when the parent ran more than one matching command. `ctx.decide` steps become
-`decisions` entries: completed ones with their answers, settled and absorbed failures as `error`
-entries, except a configuration failure, which gets none. `"commands": "fixture"` is set when the
-run has at least one completed or failed command, or any recorded inner command. A warning on stderr
-names the steps for which the run kept only part of those commands. See
-[workflow rehearsal](rehearsal.md).
+documents carry), calls (each with `worktree`, `{synthesized: true, base, baseSource}` for a call
+with a `worktree` or null), commands (each with `stepId`, `parentStepId` (the step or wait whose
+callback issued it through `context.exec`, or null for `ctx.exec`), `outputSource` (`synthesized`,
+`fixture`, or `live` for an observer's `live: true` command), the matched exec `fixtureIndex` or
+null, and `error`, which also carries a matched exec error rule's message), `merges` (synthesized
+`ctx.merge` effects with `stepId`, `synthesized`, `commit`, `inputs`, `target`, `baseSource`
+(`resolved`, `recorded` or `placeholder`), `merged` and `conflicts`), replays, provider counts,
+nominal Claude ceiling, `staleExecFixtures`, `staleCallFixtures` (agent rules that matched no call,
+as `{ harness, index }` with per-file indices), warnings, and its in-memory run record. Failures
+retain the usual error document and exits, adding `rehearsal` and `error.stack`; the rehearsal
+warnings and `Rehearsal: ...` stderr summary are printed on both paths. Temporary state has already
+been removed on normal exit; dry-run never overwrites the requested/default state directory.
+`workflow fixtures ID --json` returns version-1 fixture JSON from a completed run: its agent
+outputs, settled agent failures and agent failures the workflow absorbed (a body `try/catch` or a
+settled map item) as `error` rules with their recorded `kind`, except `unknown`, `cancelled` and
+`configuration`, and its completed command results as `exec` rules with environment and stdin
+digests only. Settled and absorbed command failures that a command result reproduces (an exit code
+outside `okExitCodes` or an `exec.json` schema failure) become `exec` rules with their exit `code`
+and recorded output; other command failures become `exec` rules with `error`, their `kind` unless it
+is `process`, and their exit code, signal, output and `started` in `diagnostics`. Commands that step
+callbacks and poll observers ran through `context.exec` become `exec` rules keyed by the parent's
+ID, from a step's latest attempt or a poll's terminal check, with `call` only when the parent ran
+more than one matching command. `ctx.decide` steps become `decisions` entries: completed ones with
+their answers, settled and absorbed failures as `error` entries, except a configuration failure,
+which gets none. `"commands": "fixture"` is set when the run has at least one completed or failed
+command, or any recorded inner command. A warning on stderr names the steps for which the run kept
+only part of those commands. See [workflow rehearsal](rehearsal.md).
 
 Failures have these fields:
 

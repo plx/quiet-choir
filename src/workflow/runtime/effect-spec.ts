@@ -73,14 +73,8 @@ interface KindFields<T, TMode extends ErrorMode> {
   readonly wakeAt: number;
   /** Failure mode; omitted means `'throw'`. */
   readonly onError: TMode;
-  /** Worktree isolation the effect runs inside; an agent's captured change joins its result. */
+  /** The checkout the effect runs in; an agent's captured change joins its result. */
   readonly isolation: { readonly value: ResolvedWorktree; readonly cwd: string };
-  /**
-   * Under rehearsal, the effect is synthesized instead of running real worktree Git: a fresh
-   * isolated agent call, or any merge (a no-op for unchanged changes, otherwise a quarantined
-   * preview); under the accepted-replay probe, every Git effect. Omitted means false.
-   */
-  readonly rehearsalSynthesized: boolean;
   /** Why a file effect's path did not resolve, so that `identity` holds its lexical path. */
   readonly unresolvedPath: Error;
 }
@@ -108,30 +102,12 @@ export type EffectSpec<T, TMode extends ErrorMode> =
       TMode,
       'agent',
       'dependencies' | 'identity' | 'request' | 'legacyDependencies' | 'legacySchema',
-      'onError' | 'isolation' | 'rehearsalSynthesized'
+      'onError' | 'isolation'
     >
-  | EffectArm<
-      T,
-      TMode,
-      'exec',
-      'identity' | 'exec',
-      'meta' | 'onError' | 'isolation' | 'rehearsalSynthesized'
-    >
-  | EffectArm<
-      T,
-      TMode,
-      'step',
-      'dependencies' | 'local',
-      'onError' | 'isolation' | 'rehearsalSynthesized'
-    >
+  | EffectArm<T, TMode, 'exec', 'identity' | 'exec', 'meta' | 'onError' | 'isolation'>
+  | EffectArm<T, TMode, 'step', 'dependencies' | 'local', 'onError' | 'isolation'>
   | EffectArm<T, TMode, 'read-file', 'identity', 'onError' | 'unresolvedPath'>
   | EffectArm<T, TMode, 'write-file', 'identity', 'onError' | 'unresolvedPath'>
-  | EffectArm<
-      T,
-      TMode,
-      'merge',
-      'dependencies',
-      'identitySchema' | 'onError' | 'rehearsalSynthesized'
-    >
-  | EffectArm<T, TMode, 'worktree', 'dependencies', 'rehearsalSynthesized'>
+  | EffectArm<T, TMode, 'merge', 'dependencies', 'identitySchema' | 'onError'>
+  | EffectArm<T, TMode, 'worktree', 'dependencies'>
   | EffectArm<T, TMode, 'sleep', 'dependencies' | 'wakeAt'>;

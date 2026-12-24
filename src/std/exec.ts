@@ -150,6 +150,9 @@ function joinStreams(stdout: string, stderr: string): string {
  * or raising `timeoutMs`, and resume; `fixUntilGreen` and an `escalate` `accept` never hand such a
  * failure to an agent as code to fix.
  *
+ * Pass `worktree: { base: { commit } }` to check one commit in a fresh checkout. What the command
+ * writes there is thrown away.
+ *
  * @param ctx - The workflow context.
  * @param id - The command's step ID, scoped like any `ctx.exec` call.
  * @param command - The argv to run, or an explicit `{ shell }` program.

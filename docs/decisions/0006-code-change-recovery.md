@@ -396,7 +396,9 @@ the clean-integration shape: the placeholder commit, every captured input commit
 (a handle contributes none, since its latest commit is unknown without Git), and no conflicts. The
 replay decision admits a `worktree` effect only when the runner marks it synthesized, which only the
 probe does. A `--dry-run` keeps its refusals and report: its synthesized values would misreport a
-preview to a user, while the probe reports nothing.
+preview to a user, while the probe reports nothing. (Superseded in part by #681, ADR 0016: a
+`--dry-run` synthesizes these effects too, with the real base, and the replay decision has no such
+rule any more.)
 
 The disposable copy also holds the pending answer deliveries of the run's waiting questions. For
 each waiting question the copy gets the first existing answer candidate, in the order the question

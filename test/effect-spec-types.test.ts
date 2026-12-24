@@ -72,7 +72,6 @@ const fields = {
   wakeAt: 0,
   onError: 'throw' as const,
   isolation: { value: {}, cwd: '/repo' },
-  rehearsalSynthesized: true,
   unresolvedPath: new Error('ENOTDIR'),
 };
 
@@ -159,15 +158,15 @@ it('pins what each kind requires and allows, and refuses every other field', () 
         legacyDependencies: JsonValue;
         legacySchema: z.ZodType;
       };
-      optional: 'onError' | 'isolation' | 'rehearsalSynthesized';
+      optional: 'onError' | 'isolation';
     };
     exec: {
       required: { identity: StepIdentity; exec: ExecSummary };
-      optional: 'meta' | 'onError' | 'isolation' | 'rehearsalSynthesized';
+      optional: 'meta' | 'onError' | 'isolation';
     };
     step: {
       required: { dependencies: JsonInput; local: StepDefinition<null> };
-      optional: 'onError' | 'isolation' | 'rehearsalSynthesized';
+      optional: 'onError' | 'isolation';
     };
     'read-file': {
       required: { identity: StepIdentity };
@@ -179,9 +178,9 @@ it('pins what each kind requires and allows, and refuses every other field', () 
     };
     merge: {
       required: { dependencies: JsonInput };
-      optional: 'identitySchema' | 'onError' | 'rehearsalSynthesized';
+      optional: 'identitySchema' | 'onError';
     };
-    worktree: { required: { dependencies: JsonInput }; optional: 'rehearsalSynthesized' };
+    worktree: { required: { dependencies: JsonInput }; optional: never };
     sleep: { required: { dependencies: JsonInput; wakeAt: number }; optional: never };
   }>();
 });

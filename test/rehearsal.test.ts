@@ -1792,7 +1792,7 @@ describe('rehearsed worktrees through the executor', { timeout: 50_000 }, () => 
     body: string,
     selection: (root: string) => Promise<HarnessSelection> | HarnessSelection,
     fixtureFile: object | undefined,
-    options: { dryRun: true } | { worktrees: { root: string } },
+    options: { dryRun: true; stubSteps?: string[] } | { worktrees: { root: string } },
   ) {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'choir-rehearsal-worktrees-')));
     roots.push(root);
@@ -1969,6 +1969,45 @@ ${body}
       expect.objectContaining({ stepId: 'probe', outputSource: 'fixture', fixtureIndex: 0 }),
     ]);
     expect(rehearsal.staleExecFixtures).toEqual([]);
+    expect(git('for-each-ref', '--format=%(refname)')).toBe(
+      'refs/heads/' + git('branch', '--show-current'),
+    );
+    expect(worktrees()).toHaveLength(1);
+  });
+
+  it('plans commands and stubbed steps with a fresh checkout in directories that never exist', async () => {
+    const { result, commands, head, git, worktrees } = await execute(
+      `const test = await ctx.exec('test', ['qc-never-spawned'], { worktree: true });
+    const report = await ctx.exec.json('report', ['qc-never-spawned', '--json'], {
+      worktree: { base: 'HEAD' },
+      schema: z.object({ passed: z.boolean() }),
+    });
+    const probe = await ctx.step('probe', {
+      worktree: true, input: null, schema: z.string(),
+      run: () => { throw new Error('the callback ran'); },
+    });
+    return JSON.stringify({ test: test.stdout, report, probe });`,
+      (root) => readHarnessSelection('fixture:f.json', undefined, root),
+      { version: 1, calls: [], exec: [{ step: 'test', stdout: 'from the rule' }] },
+      { dryRun: true, stubSteps: ['probe'] },
+    );
+    const { rehearsal, run } = result;
+    expect(JSON.parse(z.string().parse(run.output))).toEqual({
+      test: 'from the rule',
+      report: { passed: false },
+      probe: 'dry-run:probe',
+    });
+    expectReadOnlyGit(commands);
+    for (const id of ['test', 'report', 'probe'])
+      expect(run.steps[id]?.worktree).toMatchObject({ base: head, handleId: null, commit: null });
+    expect(rehearsal?.stubbedSteps).toEqual(['probe']);
+    expect(rehearsal?.commands.map(({ stepId, cwd }) => [stepId, cwd])).toEqual(
+      ['test', 'report'].map((id) => [id, run.steps[id]?.worktree?.path]),
+    );
+    for (const { cwd } of rehearsal?.commands ?? []) expect(existsSync(cwd)).toBe(false);
+    expect(rehearsal?.warnings).toContainEqual(
+      expect.stringContaining('Worktree effects are synthesized'),
+    );
     expect(git('for-each-ref', '--format=%(refname)')).toBe(
       'refs/heads/' + git('branch', '--show-current'),
     );

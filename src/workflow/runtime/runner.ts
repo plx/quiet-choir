@@ -47,13 +47,15 @@ import { RunWorktrees, type WorktreeLease } from './worktrees.js';
 import { effectiveWorktreePolicy } from './worktree-policy.js';
 import {
   WorktreeRehearsal,
-  canSynthesizeIsolation,
+  unansweredCommandMessage,
+  unstubbedStepMessage,
   type RehearsalWorktreeEvent,
 } from './worktree-rehearsal.js';
 import { isolationIdentity } from './worktree-identity.js';
 import { resolveIsolation } from './agent-isolation.js';
 import { environmentEdits } from './agent-environment.js';
 import {
+  commandWorktreeSchema,
   resolveWorktree,
   worktreeChangeSchema,
   worktreeHandleSchema,
@@ -487,9 +489,9 @@ export interface RunOptions extends WorkflowCodeOptions {
    * Process integration for every command: durable `ctx.exec` and `ctx.exec.json` (including
    * `guardFile`'s helper commands), a `ctx.step` callback's or poll observer's `context.exec`, and
    * each check of a command poll. Defaults to `processRunner`. Worktree Git never uses it. Under
-   * `rehearsal`, a `live: true` observer or command-poll command uses `processRunner` instead. The
-   * CLI sets it to answer commands from fixture exec rules, and under `--dry-run` to the
-   * rehearsal's synthesizing runner.
+   * `rehearsal`, a `live: true` observer or command-poll command uses `processRunner` instead, and
+   * a command with a `worktree` fails when this is unset. The CLI sets it to answer commands from
+   * fixture exec rules, and under `--dry-run` to the rehearsal's synthesizing runner.
    */
   readonly execRunner?: ProcessRunner;
   /** Wall clock and cancellable timer used by now, waits, and legacy sleeps. */
@@ -603,13 +605,16 @@ export interface RunOptions extends WorkflowCodeOptions {
     /** Observe original schemas for diagnostics unavailable in JSON Schema. */
     readonly onSchema?: (stepId: string, schema: z.ZodType) => void;
     /**
-     * Observe a synthesized worktree effect. A fresh isolated agent call is reported before its
-     * harness is invoked; a merge is reported when its preview completes.
+     * Observe a synthesized worktree effect. An effect with a `worktree` is reported before it
+     * starts; `ctx.worktree` and a merge are reported when they complete.
      */
     readonly onWorktree?: (
       event:
         | {
-            /** A fresh isolated agent call planned without a worktree. */
+            /**
+             * A checkout planned without being created: that of an agent call, a command or a local
+             * step with a `worktree`, or the one that a `ctx.worktree` handle names.
+             */
             readonly kind: 'isolation';
             /** Fully qualified step ID. */
             readonly stepId: string;
@@ -618,11 +623,14 @@ export interface RunOptions extends WorkflowCodeOptions {
             /** The base commit a real run would pin, or forty zeros outside a Git working tree. */
             readonly base: string;
             /**
-             * `resolved` by a read-only `git rev-parse`, `recorded` by an earlier attempt of a
-             * resumed run, or a `placeholder` outside a Git working tree.
+             * `resolved` by a read-only `git rev-parse`, `recorded` by the resumed run (an earlier
+             * attempt, or the handle), or a `placeholder` outside a Git working tree.
              */
             readonly baseSource: 'resolved' | 'recorded' | 'placeholder';
-            /** Absolute placeholder directory the call is planned in; it is never created. */
+            /**
+             * Absolute directory the effect is planned in, which the rehearsal never creates: a
+             * placeholder, or the recorded path of a handle from the resumed run.
+             */
             readonly cwd: string;
           }
         | {
@@ -1870,9 +1878,10 @@ export async function runWorkflow<
       signal,
       options.rehearsal !== undefined,
     );
-    // Dry-run synthesizes fresh isolation with read-only Git only, makes the real ledger and merge
-    // target checks (#312), and previews merges in a quarantined temporary object store (#310).
-    // The accepted-replay probe synthesizes every Git effect and gets no runner, so it runs no Git.
+    // Dry-run synthesizes every worktree effect: it plans checkouts and handles with read-only Git
+    // only, makes the real ledger and merge target checks (#312), and previews merges in a
+    // quarantined temporary object store (#310). The accepted-replay probe gets no runner, so it runs
+    // no Git.
     const rehearsalWorktrees =
       options.rehearsal === undefined
         ? undefined
@@ -2036,9 +2045,6 @@ export async function runWorkflow<
               ),
             { launchStamp, mapItems, target: record.steps },
           ),
-        rehearsal: options.rehearsal !== undefined,
-        isolated: isolation !== undefined,
-        rehearsalSynthesized: spec.rehearsalSynthesized === true,
         unresolvedPath: spec.unresolvedPath,
         strictHealedDivergence: strictHealedDivergence !== undefined,
       };
@@ -2067,17 +2073,15 @@ export async function runWorkflow<
         const { refusal } = outcome;
         if (refusal.reason === 'path-unresolved') throw refusal.error;
         if (refusal.reason !== 'strict-healed-divergence')
-          throw refusal.reason === 'rehearsal-git'
-            ? new ConfigurationError(replayRefusalMessage(id, refusal))
-            : refusal.reason === 'terminal-redefined'
-              ? divergence(
-                  new StepIdentityChangedError(replayRefusalMessage(id, refusal), {
-                    stepId: id,
-                    components: refusal.changed,
-                    status: refusal.status,
-                  }),
-                )
-              : new Error(replayRefusalMessage(id, refusal));
+          throw refusal.reason === 'terminal-redefined'
+            ? divergence(
+                new StepIdentityChangedError(replayRefusalMessage(id, refusal), {
+                  stepId: id,
+                  components: refusal.changed,
+                  status: refusal.status,
+                }),
+              )
+            : new Error(replayRefusalMessage(id, refusal));
         // decideReplay refuses this way only while a divergence is recorded.
         if (strictHealedDivergence) {
           controller.abort(strictHealedDivergence);
@@ -2334,8 +2338,6 @@ export async function runWorkflow<
                   attempt: step.attempts,
                 };
                 if (isolation && rehearsalWorktrees) {
-                  // decideReplay refused every unsynthesized isolation under rehearsal; only the
-                  // accepted-replay probe reaches here with isolation on a handle.
                   const synthesized = await rehearsalWorktrees.isolate(
                     id,
                     isolation.value,
@@ -2791,11 +2793,13 @@ export async function runWorkflow<
         const jsonSchema = schemaJson(outputSchema);
         options.rehearsal?.onSchema?.(id, outputSchema);
         const summary = jsonValue(prepared.summary) as Record<string, JsonValue>;
+        const isolation =
+          prepared.settings.worktree === undefined
+            ? undefined
+            : resolveWorktree(prepared.settings.worktree);
         const identity = stepIdentity({
           kind: 'exec',
-          ...(prepared.settings.worktree === undefined
-            ? {}
-            : { worktree: isolationIdentity(prepared.settings.worktree) }),
+          ...(isolation === undefined ? {} : { worktree: isolationIdentity(isolation) }),
           // A helper's stable value stands in for the argv, which can embed paths and program text.
           ...(helper === undefined
             ? summary
@@ -2812,14 +2816,15 @@ export async function runWorkflow<
           kind: 'exec',
           schema: outputSchema,
           execution,
-          action: (context) =>
-            executeCommand<T>(
+          action: (context) => {
+            if (isolation !== undefined && options.rehearsal !== undefined && !options.execRunner)
+              throw new ConfigurationError(unansweredCommandMessage(id));
+            return executeCommand<T>(
               options.execRunner ?? options.processRunner,
               processRequest(
                 prepared,
                 {
-                  cwd:
-                    prepared.settings.worktree === undefined ? prepared.summary.cwd : context.cwd,
+                  cwd: isolation === undefined ? prepared.summary.cwd : context.cwd,
                   timeoutMs: execution.policy.timeoutMs ?? 300_000,
                   maxOutputBytes: execution.policy.maxOutputBytes ?? 1_048_576,
                 },
@@ -2828,19 +2833,16 @@ export async function runWorkflow<
               processInvocation(id, context),
               prepared.summary.okExitCodes,
               schema,
-            ) as Promise<T>,
+            ) as Promise<T>;
+          },
           identity,
           phase,
           ...(onError === undefined ? {} : { onError }),
           exec: prepared.summary,
           ...(meta === undefined ? {} : { meta }),
-          ...(prepared.settings.worktree === undefined
+          ...(isolation === undefined
             ? {}
-            : {
-                isolation: { value: prepared.settings.worktree, cwd: prepared.summary.cwd },
-                // Only the accepted-replay probe synthesizes an isolated command.
-                rehearsalSynthesized: probe,
-              }),
+            : { isolation: { value: isolation, cwd: prepared.summary.cwd } }),
         });
       });
     }
@@ -3407,12 +3409,7 @@ export async function runWorkflow<
             legacySchema: legacyAgentResultSchema(schema),
             ...(isolation === undefined
               ? {}
-              : {
-                  isolation: { value: isolation, cwd: request.cwd },
-                  rehearsalSynthesized:
-                    probe ||
-                    (rehearsalWorktrees !== undefined && canSynthesizeIsolation(isolation)),
-                }),
+              : { isolation: { value: isolation, cwd: request.cwd } }),
           });
           return select(result);
         });
@@ -3765,6 +3762,10 @@ export async function runWorkflow<
       id: string,
       step: StepDefinition<T> & { readonly onError?: TMode | undefined },
     ): Promise<EffectResult<T, TMode>> {
+      const isolation =
+        step.worktree === undefined
+          ? undefined
+          : resolveWorktree(commandWorktreeSchema.parse(step.worktree));
       return effect<T, TMode>({
         id,
         kind: 'step',
@@ -3784,17 +3785,13 @@ export async function runWorkflow<
             : (context) => {
                 options.rehearsal?.onSchema?.(id, step.schema);
                 const stub = options.rehearsal?.localStep?.(id, schemaJson(step.schema));
-                return stub === undefined ? step.run(context) : step.schema.parse(stub.output);
+                if (stub !== undefined) return step.schema.parse(stub.output);
+                if (isolation !== undefined) throw new ConfigurationError(unstubbedStepMessage(id));
+                return step.run(context);
               },
         local: step,
         ...(step.onError === undefined ? {} : { onError: step.onError }),
-        ...(step.worktree === undefined
-          ? {}
-          : {
-              isolation: { value: worktreeHandleSchema.parse(step.worktree), cwd },
-              // Only the accepted-replay probe synthesizes an isolated local step.
-              rehearsalSynthesized: probe,
-            }),
+        ...(isolation === undefined ? {} : { isolation: { value: isolation, cwd } }),
       });
     }
     // One version-identified step per call (ADR 0066 section 3). Validation, provider resolution
@@ -3980,7 +3977,6 @@ export async function runWorkflow<
             // captured commits and handles are previewed in a discarded object store (#310).
             ...(rehearsalWorktrees
               ? {
-                  rehearsalSynthesized: true,
                   action: async (
                     context: StepContext,
                     step: StepRecord,
@@ -4020,17 +4016,19 @@ export async function runWorkflow<
             dependencies: parsed,
             schema: worktreeHandleSchema,
             execution: resolvePolicy(id, 'step', {}, {}, [], matchedPolicy),
-            // Only the accepted-replay probe synthesizes a handle; it reports no worktree event.
-            ...(rehearsalWorktrees && probe
-              ? {
-                  rehearsalSynthesized: true,
-                  action: (_context: StepContext, step: StepRecord, attempt: AttemptRecord) =>
-                    rehearsalWorktrees.handle(id, parsed.base, step, attempt),
-                }
-              : {
-                  action: (context: StepContext, step: StepRecord, attempt: AttemptRecord) =>
-                    worktrees.create(id, parsed.base, context, step, attempt),
-                }),
+            action: async (context: StepContext, step: StepRecord, attempt: AttemptRecord) => {
+              if (!rehearsalWorktrees)
+                return worktrees.create(id, parsed.base, context, step, attempt);
+              const { handle, event } = await rehearsalWorktrees.handle(
+                id,
+                parsed.base,
+                context,
+                step,
+                attempt,
+              );
+              notifyWorktree(event);
+              return handle;
+            },
           });
         });
       },
