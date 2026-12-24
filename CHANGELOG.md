@@ -289,6 +289,10 @@
   `config: { 'skills.config': [{ path, enabled: false }] }`. Under `'none'`, `config` no longer
   accepts `skills.include_instructions` or a whole `skills` table. The step identity is unchanged:
   completed `'none'` steps keep replaying, and only new live calls differ.
+- Add `std.data.ownedChange(change, owns)`, which checks that an isolated agent changed only the
+  files it was given, before `ctx.merge` (#786). It returns the change, or the files that must not
+  be merged. With `[]` it checks that a reading agent changed nothing. A renamed file is always
+  refused, because a change does not say where the file came from.
 - Let `std.types.oneOf` take a list known only at run time, such as `items.map((item) => item.key)`
   (#787). Its parameter type demanded a non-empty tuple, so that call needed a cast. An empty or
   repeated list still throws, and the new second argument names the keys in the message. Add

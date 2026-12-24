@@ -211,6 +211,8 @@ it. A schema of your own built from them should keep those rules. `std.types.one
 builds an enum from a list known only at run time, such as item keys, and throws for an empty or
 repeated one. `std.types.Receipt` and `std.types.WorktreeChange` are the schemas of a file receipt
 and of an isolated call's change, for inputs and outputs that carry one.
+`std.data.ownedChange(change, owns)` checks that an isolated agent changed only the files it owns,
+or none with `[]`, [before a merge](worktrees.md#check-the-change-before-merging-it).
 
 The Git range helpers refuse a range that is empty, starts with `-` or contains NUL before running
 anything. A Git read never returns partial output: past `maxOutputBytes` (default 1 MiB) its step

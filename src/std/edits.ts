@@ -55,6 +55,7 @@ import {
 } from '../index.js';
 import { Health, assertDisjoint, digest as digestOf } from './data.js';
 import { changedFiles, json } from './exec.js';
+import { isOwned, ownedPath } from './owned-paths.js';
 import {
   Count,
   checkContext,
@@ -66,7 +67,7 @@ import {
   type CallDefaults,
 } from './pattern-kit.js';
 import { brief, bullets, clip, fence, numbered, promptText } from './text.js';
-import { Plan, WorkReport, isRepoPath } from './types.js';
+import { Plan, WorkReport } from './types.js';
 
 /** `### <title>` followed by `body`, a subsection inside a `std.text.brief` section. */
 function subsection(title: string, body: string): string {
@@ -297,22 +298,6 @@ function editPrompt(request: EditPromptInput<unknown>): string {
   });
 }
 
-/** An owned path without trailing slashes, validated as a repository-relative path. */
-function ownedPath(id: string, key: string, path: string): string {
-  const trimmed = path.replace(/\/+$/u, '');
-  if (!isRepoPath(trimmed)) {
-    throw new TypeError(
-      `isolatedEdits ${id}: item ${key} owns ${JSON.stringify(path)}, which is not a repository-relative path.`,
-    );
-  }
-  return trimmed;
-}
-
-/** Whether `file` is one of `owns` or inside one of them. */
-function isOwned(file: string, owns: readonly string[]): boolean {
-  return owns.some((path) => file === path || file.startsWith(`${path}/`));
-}
-
 /** The merge options: the caller's, with `onConflict` defaulting to `'report'` and no `onError`. */
 function mergeOptions(merge: EditMergeOptions | undefined): EditMergeOptions {
   const options: EditMergeOptions = {
@@ -387,7 +372,8 @@ export async function isolatedEdits<T>(
   const items = keyed(options.items, options.key);
   const records: EditRecord[] = items.map(({ key, item, index }) => {
     const owned = options.owns?.(item, index);
-    const owns = owned === undefined ? null : owned.map((path) => ownedPath(id, key, path));
+    const owner = `isolatedEdits ${id}: item ${key}`;
+    const owns = owned === undefined ? null : owned.map((path) => ownedPath(path, owner));
     const task = options.task(item, index);
     if (task.trim() === '')
       throw new TypeError(`isolatedEdits ${id}: item ${key} has a blank task.`);

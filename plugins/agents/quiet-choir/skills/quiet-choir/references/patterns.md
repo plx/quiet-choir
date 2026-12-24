@@ -370,9 +370,11 @@ helpers can still use `within` or `scope`; see [child workflows and discovery](c
 
 **Rule:** use runtime isolation when targets may overlap, commands observe concurrent edits, or a
 failed writer's partial state is unsafe to reuse. Structural file sharding remains valid for
-disjoint writers. Launch from the target repository; under `--require-grants`, add
-`--grant CodexEditor` when edits are authorized. Git 2.38+ is required; embedded callers also supply
-`NodeProcessRunner` and may configure cache policy.
+disjoint writers. When an item may change only some files, check each change with
+[`std.data.ownedChange`](worktrees.md#check-the-change-before-merging-it) before the merge. Launch
+from the target repository; under `--require-grants`, add `--grant CodexEditor` when edits are
+authorized. Git 2.38+ is required; embedded callers also supply `NodeProcessRunner` and may
+configure cache policy.
 
 <!-- skills-check: example pattern-worktrees -->
 

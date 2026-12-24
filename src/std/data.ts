@@ -5,8 +5,9 @@
  * {@link fresh}, {@link corroborate}), ordering and selection ({@link rankBy},
  * {@link bySeverity}, {@link rankCap}, {@link rotate}, {@link chunk}), map keys and checks
  * ({@link uniqueKeys}, {@link assertUnique}, {@link assertDisjoint}, {@link coverage},
- * {@link topoWaves}), and stable hashing ({@link canonicalJson}, {@link digest}). The schemas
- * {@link Health} and {@link Coverage} check the values those helpers return.
+ * {@link topoWaves}), the files an isolated agent changed ({@link ownedChange}), and stable
+ * hashing ({@link canonicalJson}, {@link digest}). The schemas {@link Health} and {@link Coverage}
+ * check the values those helpers return.
  *
  * Nothing here takes a workflow context or records an effect: every function is deterministic in
  * its arguments, so a body may call them freely between durable effects and replay computes the
@@ -25,8 +26,9 @@
  * @module
  */
 import { createHash } from 'node:crypto';
-import { stepId, z, type Settled } from '../index.js';
+import { stepId, z, type Settled, type WorktreeChange } from '../index.js';
 import { dependencyWaves, invalidDependencies } from './dependency-waves.js';
+import { isOwned, ownedPath } from './owned-paths.js';
 
 /** Severity order used by {@link bySeverity}, most severe first. */
 const SEVERITIES: readonly ['critical', 'high', 'medium', 'low'] = Object.freeze([
@@ -551,6 +553,60 @@ export function assertDisjoint<T>(
     }
   }
   if (overlaps.length > 0) throw new Error(`Overlapping files: ${overlaps.join('; ')}.`);
+}
+
+/** What {@link ownedChange} decides: a change that may be merged, or the files that must not be. */
+export type OwnedChange =
+  | {
+      /** Every changed file is owned. */
+      readonly ok: true;
+      /** The change to merge, or null when the agent changed nothing. */
+      readonly change: WorktreeChange | null;
+    }
+  | {
+      /** At least one changed file is not owned, or was renamed. */
+      readonly ok: false;
+      /** Those files, in the order of the change. */
+      readonly unexpected: WorktreeChange['files'];
+    };
+
+/**
+ * Check that an isolated agent call changed only the files it owns, before `ctx.merge`. With
+ * `owns: []` it checks that a reading agent changed nothing.
+ *
+ * ```ts
+ * const edit = await ctx.roster.Editor.text('edit', { prompt, worktree: true });
+ * const checked = std.data.ownedChange(edit.worktree, ['src/parser', 'test/parser.test.ts']);
+ * if (!checked.ok) return { status: 'refused', files: checked.unexpected };
+ * if (checked.change !== null) await ctx.merge('integrate', [checked.change]);
+ * ```
+ *
+ * A renamed file is always unexpected, also inside the owned paths: a change names only the
+ * destination of a rename, so this function cannot see where the file came from. To allow a rename
+ * whose two paths are owned, list both with `std.exec.changedFiles` over `<base>..<commit>`, as
+ * `std.patterns.isolatedEdits` does.
+ *
+ * @param change - The call's `result.worktree`.
+ * @param owns - The files the agent may change, as paths from the repository root; a directory owns
+ * everything under it. Trailing slashes are ignored.
+ * @returns The change to merge, or the unexpected files.
+ * @throws TypeError - When `change` is missing, because the call was not isolated, or an entry of
+ * `owns` is not a repository-relative path (`std.types.isRepoPath`).
+ */
+export function ownedChange(
+  change: WorktreeChange | undefined,
+  owns: readonly string[],
+): OwnedChange {
+  const paths = owns.map((path) => ownedPath(path, 'ownedChange'));
+  if (change === undefined)
+    throw new TypeError(
+      'ownedChange got no change: pass the worktree of a text or object call made with the worktree option.',
+    );
+  const unexpected = change.files.filter(
+    (file) => file.status === 'renamed' || !isOwned(file.path, paths),
+  );
+  if (unexpected.length > 0) return { ok: false, unexpected };
+  return { ok: true, change: change.commit === null ? null : change };
 }
 
 /** Which expected entries were seen, as returned by {@link coverage}. */

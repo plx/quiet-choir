@@ -374,6 +374,7 @@ that names the argument; the checks `assertUnique`, `assertDisjoint` and `topoWa
 | `uniqueKeys(labels)`                  | One clean, unique `ctx.id` segment per label (`stepId(label)`; repeats get `.2`, `.3`, ...)                      |
 | `assertUnique(values, what)`          | Throws `Duplicate <what>: "a", "b".` when a value repeats                                                        |
 | `assertDisjoint(items, files, label)` | Throws `Overlapping files: ...` when items claim overlapping paths (see below)                                   |
+| `ownedChange(change, owns)`           | Whether an isolated agent changed only the files it owns (see below)                                             |
 | `coverage(all, seen)`                 | `{ covered, missing }` over `all`, in its order, computed in code                                                |
 | `canonicalJson(value)`                | JSON with object keys sorted and no whitespace; throws `TypeError` for anything that is not plain JSON           |
 | `sha256(text)`                        | The SHA-256 of the UTF-8 text, as 64 lowercase hex characters                                                    |
@@ -403,6 +404,16 @@ missing seat, such as a failed agent call, never counts for either side. The typ
 `RankCapResult` and `Coverage` describe the arguments and results. `Health` and `Coverage` are also
 schemas (`z.enum(['complete', 'degraded'])` and a strict `{ covered, missing }`), which the pattern
 result schemas use.
+
+`ownedChange(change, owns)` checks an isolated call's `result.worktree` before `ctx.merge`
+([worktrees](worktrees.md#check-the-change-before-merging-it)). It returns `{ ok: true, change }`,
+where `change` is null when the agent changed nothing, or `{ ok: false, unexpected }` with the files
+outside `owns`. `owns` lists files and directories as paths from the repository root, and `[]` is
+the check for an agent that only reads. It follows the path rule of `isolatedEdits` with one
+difference: a renamed file is always unexpected here, because the change names only its destination,
+while `isolatedEdits` runs `git diff` and accepts a rename whose two paths are owned. It throws a
+`TypeError` for a missing change or an owned path that is not repository-relative. The type
+`OwnedChange` describes the result.
 
 `assertDisjoint` throws when two items claim the same path, or one claims a directory that contains
 another's path (`src` and `src/a.ts`); trailing slashes are ignored, and the empty path is the root,
