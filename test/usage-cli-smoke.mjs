@@ -133,7 +133,9 @@ send({type:'turn.completed',usage:{input_tokens:100,cached_input_tokens:40,cache
   };
   const first = cli(argsFor('repeat'), 'spent');
   assert.equal(first.status, 1, first.stderr + first.stdout);
-  assert.match(JSON.parse(first.stdout).next[0].why, /^Raise maxTurns or change the prompt of one/);
+  // A plain resume is enough after a turn limit, because it goes on with the session (#23). This fake
+  // keeps no conversation, so the second session starts from the prompt and ends in the same way.
+  assert.match(JSON.parse(first.stdout).next[0].why, /goes on with the last session of step one/);
   assert.match(resume().error.message, /unless it passes --max-step-agent-attempts 4/);
   assert.equal(sessions(), 2);
   const refused = resume();
