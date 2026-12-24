@@ -14,7 +14,8 @@ callback's own `AbortError` never becomes `cancelled` item data. Amended by #799
 a map gets no count of items that must succeed. Amended by #758: an accepted edit to a prompt
 template keeps committed items, and warns. Amended by #919 on 2026-12-24: an item that its map
 cancels claims the work it completed before an interruption. Amended by #939 on 2026-12-24: work
-records which items launched it.
+records which items launched it. Amended by #950 on 2026-12-24: a lost connection has the kind
+`network`, which `throwOn` can name.
 
 ## Context
 

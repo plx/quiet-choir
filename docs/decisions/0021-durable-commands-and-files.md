@@ -7,8 +7,8 @@ not JSON is kind `process`), by #792 (`passEnv` passes host variables by name), 
 path that does not resolve is the effect's failure; see
 [ADR 0007](0007-durable-failure-outcomes.md#amendment-a-file-path-that-does-not-resolve-756)), by
 #764 (a cut stream keeps its ends as separate values), by #798 (a file written into the workspace
-gets the umask's permissions) and by #921 on 2026-12-24 (a guard body that fails for now runs again
-on a resume).
+gets the umask's permissions), by #921 on 2026-12-24 (a guard body that fails for now runs again on
+a resume) and by #950 on 2026-12-24 (also after a lost connection).
 
 ## Context
 
