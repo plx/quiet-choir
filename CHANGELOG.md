@@ -104,6 +104,9 @@
     an option.
   - A run whose `assertClean` step an earlier build completed does not resume: fork it, or start a
     new run.
+- Add a recipe for per-stage limits, and stop calling a pipeline primitive or separate-run child
+  workflows pending (#18; amends ADR 0026). Neither is planned. `examples/patterns/` and the skills'
+  `patterns.md` show a named map with a small permit pool that runs fewer calls of one stage.
 - Warn when `--accept-code-change` accepts an edited prompt template that finished settled work
   rendered (#758; amends ADR 0008 and ADR 0064). A finished item of an `onError: 'return'` map and a
   settled child frame keep the answers to the old prompt, and nothing said so. The resume and its

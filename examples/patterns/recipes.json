@@ -30,6 +30,11 @@
     "kind": "workflow"
   },
   {
+    "id": "pattern-stage-limits",
+    "file": "stage-limits.workflow.ts",
+    "kind": "workflow"
+  },
+  {
     "id": "pattern-review-revise",
     "file": "review-revise.workflow.ts",
     "kind": "workflow"

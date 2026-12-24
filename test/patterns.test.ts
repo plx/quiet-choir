@@ -34,6 +34,7 @@ import cross from '../examples/patterns/cross-harness.workflow.js';
 import tolerant from '../examples/patterns/tolerant-panel.workflow.js';
 import hunt from '../examples/patterns/loop-until-dry.workflow.js';
 import pipeline from '../examples/patterns/per-item-pipeline.workflow.js';
+import stageLimits from '../examples/patterns/stage-limits.workflow.js';
 import revise from '../examples/patterns/review-revise.workflow.js';
 import * as std from '../src/std/index.js';
 import { capabilityManifest } from '../src/workflow/runtime/profiles.js';
@@ -256,6 +257,39 @@ it('per-item pipeline resumes the failed stage and reuses sibling stages', async
   expect(harness.count('fix/0/plan')).toBe(1);
   expect(harness.count('fix/0/implement')).toBe(2);
   expect(harness.count('fix/1/check')).toBe(1);
+});
+
+it('per-stage limits bound one stage, free a failed permit and resume with one call', async () => {
+  const files = ['a', 'b', 'c', 'd', 'e', 'f'];
+  // Replies wait until `needed` calls of the stage run together, so the peaks do not need a timer.
+  const stage = (needed: number) => {
+    let release!: () => void;
+    const full = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { active: 0, peak: 0, needed, full, release };
+  };
+  const stages = { find: stage(files.length), verify: stage(2) };
+  const harness = new Fake(async ({ call }) => {
+    const current = stages[call.stepId.endsWith('/find') ? 'find' : 'verify'];
+    current.active++;
+    current.peak = Math.max(current.peak, current.active);
+    if (current.active === current.needed) current.release();
+    await current.full;
+    current.active--;
+    if (call.stepId === 'file/0/verify' && call.attempt === 1) throw new Error('Verify failed');
+    return call.stepId;
+  });
+  const setup = { ...options(), agentLimit: files.length, harness };
+  await expect(runWorkflow(stageLimits, { ...setup, input: { files } })).rejects.toThrow(
+    'Verify failed',
+  );
+  expect(harness.calls).toHaveLength(2 * files.length);
+  expect(stages).toMatchObject({ find: { peak: files.length }, verify: { peak: 2 } });
+  const result = await runWorkflow(stageLimits, { ...setup, resume: true });
+  assertCompleted(result);
+  expect(result.output).toEqual(files.map((_, index) => `file/${String(index)}/verify`));
+  expect(harness.calls).toHaveLength(2 * files.length + 1);
 });
 
 it('bounded review/revise returns exhaustion as data and replays without new reviews', async () => {

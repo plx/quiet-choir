@@ -41,9 +41,10 @@ await Promise.all([
 ```
 
 Passing the same numeric value or limits data to two runs creates two independent pools. Share the
-limiter object when composing separate runs. There is no child-run primitive yet; ordinary helper
-functions using the parent's context already share its pool. Separate CLI processes have separate
-pools; this is not a machine-wide cap or a spending limit.
+limiter object when composing separate runs. No workflow call starts a separate run;
+[child workflows](child-workflows.md) and helper functions using the parent's context already share
+its pool. Separate CLI processes have separate pools; this is not a machine-wide cap or a spending
+limit.
 
 ## Admission, cancellation and visibility
 
@@ -78,5 +79,7 @@ reconstructs the workflow and admits unfinished work.
 Custom `AgentLimiter` implementations can enforce additional admission policies by rejecting
 `acquire(provider, signal)`. They must honor cancellation, return an idempotent `release`, and
 provide accurate snapshots. quiet-choir acquires immediately before invoking the harness and
-releases before handling responses or saving completion. Whole-run spend gates and per-stage
-resource pools remain separate features.
+releases before handling responses or saving completion. Whole-run spend gates are
+[run budgets](usage-and-budgets.md). To run fewer calls of one stage of a map, use a permit pool in
+the workflow, as in
+[per-stage limits](../plugins/agents/quiet-choir/skills/quiet-choir/references/patterns.md#per-stage-limits).

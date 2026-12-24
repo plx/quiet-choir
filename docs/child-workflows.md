@@ -241,6 +241,5 @@ revalidated, never served. `--refresh` forces revalidation and imports. Descript
 static; use refresh if external configuration affects module exports. Cache failure falls back to
 validation. Execution always loads the selected module anew and verifies its registered name.
 
-Separate-run `ctx.child`, linked-run IDs and a `run` wait source remain later work tracked by
-[#18](https://github.com/plx/quiet-choir/issues/18). They are not implemented by inline composition.
-No scheduler or distributed worker is introduced.
+A child always runs inside its parent's run. No call starts a separate run, links two runs, or waits
+for another run, and there is no scheduler or distributed worker.
