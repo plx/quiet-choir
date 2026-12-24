@@ -767,8 +767,8 @@ to the provider and its queries to the provider's search, but it cannot choose a
 `read+network` agent can: a page it reads can talk it into sending what it knows to any URL. If it
 does not need your files, leave out Read, Grep and Glob. An entry's access is its pinned harness's
 alone, so a tool-less Claude entry is `none` and a read-only Codex entry is `read`; the unused
-harness blocks stay at the text baseline. `workflow validate` prints the roles with `+network`
-access after its first line, and `--json` shows the class of every role.
+harness blocks stay at the text baseline. `workflow validate` prints the roles that can contact any
+host, the `exec` ones included, after its first line, and `--json` shows the class of every role.
 
 Claude Code drops a tool name it does not know without an error, so a misspelled built-in such as
 `WebSerch` leaves the role without the tool, and with `exec` access. `workflow validate` and

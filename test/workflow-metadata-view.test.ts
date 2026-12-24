@@ -334,7 +334,7 @@ it('names the roles of every workflow in the tree that can contact any host (#77
     name: 'child',
     roster: defineRoster({
       Installer: { harness: 'codex', sandbox: 'workspace-write', networkAccess: true },
-      // exec includes the network, and the entry already shows as exec.
+      // exec includes the network, so the entry is listed too.
       Shell: { harness: 'claude', tools: ['Bash', 'WebFetch'] },
     }),
     run: () => Promise.resolve(null),
@@ -348,7 +348,7 @@ it('names the roles of every workflow in the tree that can contact any host (#77
   });
   expect(networkAccessLines(describeWorkflow(parent))).toEqual([
     'Can contact any host in parent: Web (read+network).',
-    'Can contact any host in child: Installer (write+network).',
-    'Can contact any host in again: Installer (write+network).',
+    'Can contact any host in child: Installer (write+network), Shell (exec).',
+    'Can contact any host in again: Installer (write+network), Shell (exec).',
   ]);
 });

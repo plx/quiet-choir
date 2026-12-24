@@ -256,13 +256,14 @@ Under it, every declared/default roster entry above `read` access needs a launch
 | Bash, an MCP server or tool, an unknown tool, `inherit`, `env` and other native controls | `exec`, which includes the network | `exec`                |
 
 `--grant exec` covers every class, as `--grant all` does. A narrower `allowedTools` rule, such as
-`WebFetch(domain:github.com)`, does not lower the class. `workflow validate` prints the roles with
-`+network` access. The run-wide grants also hold in every child workflow; a named grant stays with
-its entry. An elevated entry is listed in `requiredGrants` and preflights before effects, even when
-no branch uses it; an entry's access is its pinned harness's alone. Grants persist on resume. Named
-grants pin the entry's capability declarations and its harness, and must be renewed if those change.
-Elevated raw call-site controls need class/all grants. Without the layer, `--grant` is still
-validated and saved, so a later `--require-grants` resume honours it.
+`WebFetch(domain:github.com)`, does not lower the class. `workflow validate` prints the roles that
+can contact any host, the `exec` ones included. The run-wide grants also hold in every child
+workflow; a named grant stays with its entry. An elevated entry is listed in `requiredGrants` and
+preflights before effects, even when no branch uses it; an entry's access is its pinned harness's
+alone. Grants persist on resume. Named grants pin the entry's capability declarations and its
+harness, and must be renewed if those change. Elevated raw call-site controls need class/all grants.
+Without the layer, `--grant` is still validated and saved, so a later `--require-grants` resume
+honours it.
 
 ### Strict call sites
 

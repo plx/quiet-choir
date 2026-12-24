@@ -78,6 +78,9 @@
   `workflow validate` prints the roles that can contact any host. A registered harness's `access`
   may return the new classes, and code that compares access classes has to handle them. Record
   schema revision 30.
+  `workflow validate` prints the roles that can contact any host, the `exec` ones included. A
+  registered harness's `access` may return the new classes, and code that compares access classes
+  has to handle them. Record schema revision 29.
 - Pass run-wide grants on to child workflows (#873; amends ADRs 0010, 0026 and 0063). Under
   `requireGrants`, `--grant write`, `--grant exec` and `--grant all` now hold in every child. A
   child role or call that such a grant covers needs no parent roster entry and may exceed one of the

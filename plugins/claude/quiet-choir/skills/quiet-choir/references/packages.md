@@ -164,9 +164,10 @@ sibling modules such as `../roster.js`, never from the manifest.
 
 Keep one `roster.ts` at the package root, a data-only `defineRoster` module, and let every workflow
 import it. A workflow's `roster` field lists only the entries it calls, so the shared module can be
-wider than any one workflow (under `--require-grants`, every write-capable entry in a workflow's
-roster needs a grant, so a narrow field matters there). `defineWorkflow` takes only a `defineRoster`
-result, so name the shared entries to keep in another `defineRoster` call:
+wider than any one workflow (under `--require-grants`, every entry above `read` access in a
+workflow's roster needs a grant, its own or a run-wide one, so a narrow field matters there).
+`defineWorkflow` takes only a `defineRoster` result, so name the shared entries to keep in another
+`defineRoster` call:
 
 <!-- skills-check: fragment; reason: Sibling-module imports in a workflow file of a package; ../roster.js is the package's own roster.ts. -->
 
