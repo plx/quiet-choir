@@ -303,3 +303,13 @@ This also settles the release of a handle that #795 asked for. Its workflow made
 probe only because a local step could not have a checkout of its own. With one, the checkout goes
 when the step is saved. So there is no early release: a handle is for effects that share files, and
 its checkout still stays until the execution ends.
+
+## Amendment: a branch that outlives a run stays with the workflow (#681, 2026-12-24)
+
+#681 asked for a worktree that adopts an existing named branch, is shared by several runs and keeps
+the agent's own commits. The runtime does not get that mode. It would undo two rules that recovery
+relies on here: a handle belongs to one run, and every live attempt starts from its latest snapshot.
+It would also need locks, ownership and cleanup of its own across runs. The two packages that keep
+such a branch, execute-epic-ticket and merge-down, do it in versioned local steps on a persistent
+checkout. Most of that code is their policy: when to refuse, how to rebase and what the push may
+replace. A runtime option would not replace it.

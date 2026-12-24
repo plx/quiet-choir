@@ -560,10 +560,10 @@ export default defineWorkflow({
 
 // One real compiler pass, like the neighbouring signal cases.
 it(
-  'reports a dry-run worktree refusal before any attempt with a configuration kind',
+  'reports a missing grant, refused before any attempt, with a configuration kind',
   { timeout: 15_000 },
   async () => {
-    const root = join(stateDir, 'workflow-dry-worktree');
+    const root = join(stateDir, 'workflow-missing-grant');
     await mkdir(root);
     await writeFile(join(root, 'package.json'), '{"type":"module"}');
     await symlink(join(projectRoot, 'node_modules'), join(root, 'node_modules'));
@@ -573,8 +573,8 @@ it(
       `import { z } from 'zod';
 import { defineWorkflow } from ${JSON.stringify(join(projectRoot, 'src/workflow/runtime/model.js'))};
 export default defineWorkflow({
-  name: 'dry-worktree', version: '1', input: z.null(), output: z.string(),
-  run: async (ctx) => (await ctx.worktree('cache')).path,
+  name: 'missing-grant', version: '1', input: z.null(), output: z.string(), requireGrants: true,
+  run: (ctx) => ctx.claude.value('edit', { prompt: 'edit', tools: ['Edit'] }),
 });`,
     );
     const analysis = analyzeTypecheckEntrypoint(file, projectRoot);
@@ -583,7 +583,7 @@ export default defineWorkflow({
       {
         kind: 'workflow.execute',
         typecheck: analysis.plan,
-        runId: 'dry-worktree',
+        runId: 'missing-grant',
         stateDir: join(stateDir, 'state'),
         cwd: root,
         resume: false,
@@ -592,10 +592,10 @@ export default defineWorkflow({
       },
     );
     if (result.ok) throw new Error('expected a failure');
-    expect(result.message).toContain('Dry-run does not simulate this Git worktree effect');
+    expect(result.message).toContain('Retry with --grant write');
     // The refusal comes before any attempt record exists (#311).
-    expect(result.run?.steps['cache']?.attemptHistory ?? []).toEqual([]);
-    expect(result.run?.rootCause).toMatchObject({ stepId: 'cache', errorKind: 'configuration' });
+    expect(result.run?.steps['edit']?.attemptHistory ?? []).toEqual([]);
+    expect(result.run?.rootCause).toMatchObject({ stepId: 'edit', errorKind: 'configuration' });
     expect(workflowErrorDocument(result)).toMatchObject({
       exitCode: 1,
       error: {

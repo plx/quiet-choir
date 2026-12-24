@@ -367,8 +367,8 @@ export class RunWorktrees {
     ) => HarnessInvocation,
     private readonly runSignal?: AbortSignal,
     /**
-     * A dry-run rehearsal synthesizes isolation instead (`worktree-rehearsal.ts`), so every Git
-     * command here is refused before it reaches the runner.
+     * A dry-run rehearsal synthesizes every worktree effect instead (`worktree-rehearsal.ts`), so
+     * every Git command here is refused before it reaches the runner.
      */
     private readonly rehearsal = false,
   ) {
@@ -377,7 +377,7 @@ export class RunWorktrees {
   }
 
   private driver(): WorktreeGit {
-    // An internal guard, not a configuration error: replay decisions refuse these effects first.
+    // An internal guard, not a configuration error: under rehearsal the runner never gets here.
     if (this.rehearsal) throw new Error('Dry-run rehearsal never runs worktree Git commands.');
     if (!this.git)
       throw new ConfigurationError(

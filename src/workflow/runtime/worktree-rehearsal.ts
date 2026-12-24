@@ -14,9 +14,12 @@
  * repository's lock file. Neither `status` read (the source checkout's, or a `checkout` target's)
  * runs in a partial clone, or with a populated submodule (which `status` recurses into and
  * which can itself be a partial clone), on Git older than 2.44, which ignores `GIT_NO_LAZY_FETCH`:
- * the rehearsal refuses instead. A fresh isolated agent call is planned in an absolute placeholder
- * directory that is never created and returns an unchanged change; a merge whose inputs are all
- * unchanged changes returns the real no-op integration (`commit` is the target's current commit).
+ * the rehearsal refuses instead. An effect with a fresh checkout is planned in an absolute
+ * placeholder directory that is never created, and an agent call returns an unchanged change; a merge
+ * whose inputs are all unchanged returns the real no-op integration (`commit` is the target's current
+ * commit). `ctx.worktree` returns a placeholder handle at the real base (#681). Its tree never
+ * changes, so effects on it are planned in its directory and a merge of it integrates nothing. An
+ * effect on a handle that a dry-run resume replays leaves the handle's latest recorded snapshot.
  *
  * A merge over captured commits (a completed isolated step replayed by a dry-run resume or reused
  * by a dry-run fork, or a replayed `ctx.worktree` handle from the copied ledger) is previewed with
@@ -35,15 +38,12 @@
  * recorded its preparation (`step.merge`, kept by a merge that failed or was interrupted) is
  * previewed from that record as a real resume continues it: the recorded result, or the recorded
  * inputs on the recorded base with the recorded date and identity, then the real checks before
- * publication (#512). Everything else that
- * touches Git (`ctx.worktree`, isolation on a handle) stays refused by the replay decision.
+ * publication (#512).
  *
- * The accepted-replay preflight's probe (#217) constructs this class with `synthesizeAll` and no
- * process runner, so it never resolves a repository and issues no Git command at all. It also
- * synthesizes the effects a dry run refuses, so the probe can replay past them to a changed
- * completed step: `ctx.worktree` returns a placeholder handle, an isolation on a handle gets a
- * lease in the handle's (never created) directory that captures an unchanged tree, and any merge
- * reports every captured input commit as merged with no conflicts. The probe reports none of these
+ * The accepted-replay preflight's probe (#217) constructs this class with `probe` and no process
+ * runner, so it never resolves a repository and issues no Git command at all, and it can replay past
+ * worktree effects to a changed completed step. Any merge reports every captured input commit as
+ * merged with no conflicts. The probe reports none of these
  * values, so low-fidelity placeholders (the forty-zero commit, uncreated paths) suffice; they can
  * still steer the copy onto a branch the real run would not take (ADR 0006's path-parity caveat).
  */
@@ -107,11 +107,6 @@ export type RehearsalWorktreeEvent = Parameters<
 
 /** The base reported outside a Git working tree: forty zeros, never a real commit. @internal */
 export const placeholderCommit = '0'.repeat(40);
-
-/** Whether a dry-run synthesizes this isolation: fresh per-call isolation, never a handle. @internal */
-export function canSynthesizeIsolation(isolation: ResolvedWorktree): boolean {
-  return !('id' in isolation);
-}
 
 /** The refusal of an isolated local step whose callback would run in a dry-run. @internal */
 export function unstubbedStepMessage(id: string): string {
@@ -233,9 +228,9 @@ export class WorktreeRehearsal {
   private integration: Promise<void> = Promise.resolve();
 
   /**
-   * @param synthesizeAll - Set only for the accepted-replay probe: also synthesize `ctx.worktree`,
-   *   isolation on a handle and merges of captured commits or handles. Pass no `runner` with it, so
-   *   no Git command can be issued.
+   * @param probe - Set only for the accepted-replay probe: also give a merge of captured commits or
+   *   handles a placeholder result, instead of a preview. Pass no `runner` with it, so no Git command
+   *   can be issued.
    */
   public constructor(
     private readonly record: RunRecord,
@@ -247,7 +242,7 @@ export class WorktreeRehearsal {
       context: Omit<StepContext, 'exec'>,
     ) => HarnessInvocation,
     private readonly runSignal?: AbortSignal,
-    private readonly synthesizeAll = false,
+    private readonly probe = false,
   ) {
     this.runner = runner;
     this.readOnly = runner === undefined ? undefined : new WorktreeGit(runner, true);
@@ -538,21 +533,46 @@ export class WorktreeRehearsal {
   }
 
   /**
-   * The accepted-replay probe's `ctx.worktree`: a placeholder handle recorded in the temporary
-   * checkpoint, without Git. Its directory is never created; its base is a `{ commit }` base's
-   * commit, otherwise the placeholder commit.
+   * The base that a checkout of `step` starts from: the one an earlier attempt recorded, else `base`
+   * in the rehearsal's view of the repository, else the placeholder commit.
+   */
+  private async start(
+    repo: string | null,
+    base: WorktreeBase | undefined,
+    step: StepRecord,
+    invocation: HarnessInvocation,
+  ): Promise<{ base: string; baseSource: 'resolved' | 'recorded' | 'placeholder' }> {
+    if (step.worktree !== undefined) return { base: step.worktree.base, baseSource: 'recorded' };
+    if (repo === null) return { base: placeholderCommit, baseSource: 'placeholder' };
+    return { base: await this.base(repo, base, invocation), baseSource: 'resolved' };
+  }
+
+  /** An absolute path in the cache layout of a real run, for a checkout that is never created. */
+  private placeholder(repo: string | null, key: string): string {
+    return join(this.root(repo), `${this.record.id}-dry-run`, digest(key));
+  }
+
+  /**
+   * `ctx.worktree` without a checkout: after the real run's ledger checks, a placeholder handle at
+   * the commit a real one would pin. Its directory is never created, and its tree never changes.
+   * The temporary checkpoint's `step.worktree` is what later tells it from a foreign handle. The
+   * accepted-replay probe has no repository to look in, so it keeps a commit that the base names.
    */
   public async handle(
     id: string,
     base: WorktreeBase | undefined,
+    context: Omit<StepContext, 'exec'>,
     step: StepRecord,
     attempt: AttemptRecord,
-  ): Promise<WorktreeHandle> {
-    if (!this.synthesizeAll) throw new Error('Dry-run never synthesizes ctx.worktree.');
+  ): Promise<{ handle: WorktreeHandle; event: RehearsalWorktreeEvent }> {
+    const invocation = this.invocation(id, context);
+    const repo = await this.repo(invocation);
+    if (repo !== null) await this.initialize(repo, invocation);
+    const start = await this.start(repo, base, step, invocation);
     const handle: WorktreeHandle = {
       id: `dry-run:${digest([id, step.fingerprint])}`,
-      path: join(this.root(null), `${this.record.id}-dry-run`, digest(`handle:${id}`)),
-      base: typeof base === 'object' ? base.commit : placeholderCommit,
+      path: this.placeholder(repo, `handle:${id}`),
+      base: this.probe && typeof base === 'object' ? base.commit : start.base,
     };
     step.worktree = attempt.worktree = {
       base: handle.base,
@@ -563,13 +583,52 @@ export class WorktreeRehearsal {
       files: [],
     };
     await this.save();
-    return handle;
+    return {
+      handle,
+      event: {
+        kind: 'isolation',
+        stepId: id,
+        attempt: context.attempt,
+        base: handle.base,
+        baseSource: start.baseSource,
+        cwd: handle.path,
+      },
+    };
   }
 
   /**
-   * Plan a fresh isolated attempt without Git: record its base and placeholder directory in the
-   * temporary checkpoint and return a lease whose capture reports an unchanged tree. Under
-   * `synthesizeAll`, an isolation on a handle gets the same kind of lease in the handle's directory.
+   * What a real effect or merge would find on `handle`: the latest snapshot of a handle of the
+   * resumed run, from the copied ledger, or no change for a placeholder of this rehearsal. Any
+   * other handle fails with the real run's ownership error. No rehearsed effect changes either, so
+   * this is also what an effect on the handle leaves.
+   */
+  private handleState(handle: WorktreeHandle): { change: WorktreeChange; recorded: boolean } {
+    const steps = Object.values(this.record.steps);
+    const { worktrees: ledger } = this.record;
+    const recorded = ledger !== undefined && Object.hasOwn(ledger.handles, handle.id);
+    const created = steps.some(
+      ({ kind, worktree }) =>
+        kind === 'worktree' &&
+        worktree?.handleId === handle.id &&
+        worktree.path === handle.path &&
+        worktree.base === handle.base,
+    );
+    if (created && !recorded)
+      return { change: { base: handle.base, commit: null, ref: null, files: [] }, recorded };
+    const change = handleChange(ownedHandle(handle, ledger));
+    if (change.commit === null) return { change, recorded };
+    // The receipt of the effect that made the snapshot lists its files, without asking Git.
+    const { files } =
+      steps.find(
+        ({ worktree }) => worktree?.handleId === handle.id && worktree.commit === change.commit,
+      )?.worktree ?? change;
+    return { change: { ...change, files }, recorded };
+  }
+
+  /**
+   * Plan an attempt with a `worktree` without creating a checkout: record its base and directory in
+   * the temporary checkpoint and return a lease whose capture reports that nothing changed. A fresh
+   * checkout gets a placeholder directory, and a handle's is the one the handle names.
    */
   public async isolate(
     id: string,
@@ -580,27 +639,28 @@ export class WorktreeRehearsal {
     attempt: AttemptRecord,
   ): Promise<{ lease: WorktreeLease; event: RehearsalWorktreeEvent }> {
     const parsed = resolveWorktree(isolation);
-    if ('id' in parsed) {
-      if (!this.synthesizeAll)
-        throw new Error('Dry-run never synthesizes isolation on a worktree handle.');
-      return this.isolateHandle(id, parsed, context, step, attempt);
-    }
     const invocation = this.invocation(id, context);
     const repo = await this.repo(invocation);
     // Checks the cache root only without a ledger: a real resume keeps the root its ledger pinned,
     // and warns when the policy asks for another.
     if (repo !== null) await this.initialize(repo, invocation);
-    let base: string;
+    let state: WorktreeStep;
     let baseSource: 'resolved' | 'recorded' | 'placeholder';
-    if (step.worktree?.base !== undefined) {
-      base = step.worktree.base;
-      baseSource = 'recorded';
-    } else if (repo === null) {
-      base = placeholderCommit;
-      baseSource = 'placeholder';
+    if ('id' in parsed) {
+      const { change, recorded } = this.handleState(parsed);
+      baseSource = recorded ? 'recorded' : repo === null ? 'placeholder' : 'resolved';
+      state = { ...change, files: [...change.files], path: parsed.path, handleId: parsed.id };
     } else {
-      base = await this.base(repo, parsed.base, invocation);
-      baseSource = 'resolved';
+      const start = await this.start(repo, parsed.base, step, invocation);
+      baseSource = start.baseSource;
+      state = {
+        base: start.base,
+        path: this.placeholder(repo, `attempt:${id}:${String(context.attempt)}`),
+        handleId: null,
+        commit: null,
+        ref: null,
+        files: [],
+      };
     }
     let inside = '';
     if (repo !== null) {
@@ -608,15 +668,9 @@ export class WorktreeRehearsal {
       if (!within(repo, canonical)) throw new ConfigurationError(isolatedCwdOutsideMessage);
       inside = relative(repo, canonical);
     }
-    const path = join(
-      this.root(repo),
-      `${this.record.id}-dry-run`,
-      digest(`attempt:${id}:${String(context.attempt)}`),
-    );
-    const state: WorktreeStep = { base, path, handleId: null, commit: null, ref: null, files: [] };
     step.worktree = attempt.worktree = state;
     await this.save();
-    const cwd = resolve(path, inside);
+    const cwd = resolve(state.path, inside);
     const none = (): void => {
       /* No cache, handle or lock exists to settle. */
     };
@@ -629,47 +683,13 @@ export class WorktreeRehearsal {
         release: none,
         retire: () => Promise.resolve(),
       },
-      event: { kind: 'isolation', stepId: id, attempt: context.attempt, base, baseSource, cwd },
-    };
-  }
-
-  /** The probe's lease on a handle: its directory as cwd, its base, an unchanged capture. */
-  private async isolateHandle(
-    id: string,
-    handle: WorktreeHandle,
-    context: Omit<StepContext, 'exec'>,
-    step: StepRecord,
-    attempt: AttemptRecord,
-  ): Promise<{ lease: WorktreeLease; event: RehearsalWorktreeEvent }> {
-    const state: WorktreeStep = {
-      base: handle.base,
-      path: handle.path,
-      handleId: handle.id,
-      commit: null,
-      ref: null,
-      files: [],
-    };
-    step.worktree = attempt.worktree = state;
-    await this.save();
-    const none = (): void => {
-      /* No cache, handle or lock exists to settle. */
-    };
-    return {
-      lease: {
-        cwd: handle.path,
-        capture: () => Promise.resolve(state),
-        completed: none,
-        failed: none,
-        release: none,
-        retire: () => Promise.resolve(),
-      },
       event: {
         kind: 'isolation',
         stepId: id,
         attempt: context.attempt,
-        base: handle.base,
-        baseSource: 'placeholder',
-        cwd: handle.path,
+        base: state.base,
+        baseSource,
+        cwd,
       },
     };
   }
@@ -861,7 +881,7 @@ export class WorktreeRehearsal {
    * {@link previewPrepared}).
    * Nothing is pinned, recorded in `step.merge` or published, and no repository lock is taken: the
    * target check's worktree listing waits only for this process's administration queue.
-   * Under `synthesizeAll`, any inputs merge cleanly onto the placeholder commit: every captured
+   * Under the probe, any inputs merge cleanly onto the placeholder commit: every captured
    * commit is reported merged, in order, and a handle contributes nothing, since its latest commit
    * is unknown without Git.
    */
@@ -895,7 +915,7 @@ export class WorktreeRehearsal {
         })),
       },
     });
-    if (this.synthesizeAll) {
+    if (this.probe) {
       const merged = inputs.flatMap((input) =>
         'id' in input || input.commit === null ? [] : [input.commit],
       );
@@ -920,7 +940,7 @@ export class WorktreeRehearsal {
     return { base, commit: options.from?.commit ?? base, merged: [], conflicts: [] };
   }
 
-  /** {@link merge} without `synthesizeAll`, run in its turn: the result and its base source. */
+  /** {@link merge} outside the probe, run in its turn: the result and its base source. */
   private async preview(
     id: string,
     inputs: readonly (WorktreeChange | WorktreeHandle)[],
@@ -931,18 +951,16 @@ export class WorktreeRehearsal {
     target: NonNullable<MergeOptions['target']>,
   ): Promise<[MergeResult, 'resolved' | 'recorded' | 'placeholder']> {
     const prepared = step.merge;
-    // The same ownership check and mapping as a real merge; a dry-run never creates a handle, so
+    // The same ownership check and mapping as a real merge. No rehearsed effect changes a handle, so
     // the copied ledger holds exactly what a real resume would merge.
     const changes =
       prepared?.changes ??
-      inputs.map((input) =>
-        'id' in input ? handleChange(ownedHandle(input, this.record.worktrees)) : input,
-      );
+      inputs.map((input) => ('id' in input ? this.handleState(input).change : input));
     const invocation = this.invocation(id, context);
     const repo = await this.repo(invocation);
     if (repo === null) {
       if (
-        inputs.some((input) => 'id' in input || input.commit !== null) ||
+        changes.some((change) => change.commit !== null) ||
         (options.from !== undefined && options.from.commit !== placeholderCommit)
       )
         throw new ConfigurationError(previewNeedsRepositoryMessage);

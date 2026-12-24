@@ -1769,7 +1769,7 @@ it.for([
 
 describe('FailureOrigins root-cause kinds (#311)', () => {
   const refusal = () =>
-    new ConfigurationError('Dry-run does not simulate this Git worktree effect');
+    new ConfigurationError('Worktree isolation cannot resolve base main to a commit.');
 
   it('classifies a configuration error remembered before an attempt as configuration', () => {
     const origins = new FailureOrigins();

@@ -282,22 +282,23 @@ previous filesystem edits remain.
 Kinds include `timeout`, `idle-timeout` (no output for `idleTimeoutMs`), `rate-limit`, `overloaded`,
 `invalid-request`, `schema`, `authentication`, `permission`, `turn-limit`, `budget-limit`,
 `output-limit`, `process`, `protocol`, `configuration`, `cancelled`, and `unknown`. `configuration`
-is a `ConfigurationError`, raised before the effect's attempt (a dry-run refusing a Git worktree
-effect, a missing grant) or inside it (a missing harness or process adapter, a worktree base that
-does not resolve). It appears on the attempt, if any, and on the run's `rootCause`. It is never
-retried or settled, and `retry.on: ['configuration']` is accepted but matches nothing. HTTP
-400/404/422 is `invalid-request` (an unknown model, an invalid effort or option) and 500/502/503/529
-is `overloaded`. Classification uses structured protocol metadata, process codes, or error types.
-Codex prints an HTTP failure only as text. Its adapter reads the status from the start of Codex's
-own messages (`unexpected status 401 ...`, `exceeded retry limit, last status: 429 ...`), and
-classifies `rate limit exceeded` errors and reconnect notices as `rate-limit`, and the fixed
-sentences for HTTP 500 and for a model at capacity as `overloaded`. Other messages are never
-guessed: a dropped stream, a spent quota, an exhausted plan window and, on newer Codex versions, an
-unknown model are `unknown`. Custom adapters can set `HarnessErrorDetails.kind`, or
-`ProtocolFailure.kind` from their protocol parser; the first wins over the second, which wins over
-the HTTP status; an adapter kind of `configuration` is classified `unknown`, since that kind is
-reserved for a `ConfigurationError`. Broadly typed options with a dynamic `onError` produce a union
-result; preserve the literal mode (or explicitly use `onError: 'throw'`) to narrow it.
+is a `ConfigurationError`, raised before the effect's attempt (a missing grant) or inside it (a
+missing harness or process adapter, a worktree base that does not resolve, a dry-run reaching a
+local step with a `worktree` that no stub replaces). It appears on the attempt, if any, and on the
+run's `rootCause`. It is never retried or settled, and `retry.on: ['configuration']` is accepted but
+matches nothing. HTTP 400/404/422 is `invalid-request` (an unknown model, an invalid effort or
+option) and 500/502/503/529 is `overloaded`. Classification uses structured protocol metadata,
+process codes, or error types. Codex prints an HTTP failure only as text. Its adapter reads the
+status from the start of Codex's own messages (`unexpected status 401 ...`,
+`exceeded retry limit, last status: 429 ...`), and classifies `rate limit exceeded` errors and
+reconnect notices as `rate-limit`, and the fixed sentences for HTTP 500 and for a model at capacity
+as `overloaded`. Other messages are never guessed: a dropped stream, a spent quota, an exhausted
+plan window and, on newer Codex versions, an unknown model are `unknown`. Custom adapters can set
+`HarnessErrorDetails.kind`, or `ProtocolFailure.kind` from their protocol parser; the first wins
+over the second, which wins over the HTTP status; an adapter kind of `configuration` is classified
+`unknown`, since that kind is reserved for a `ConfigurationError`. Broadly typed options with a
+dynamic `onError` produce a union result; preserve the literal mode (or explicitly use
+`onError: 'throw'`) to narrow it.
 
 Do not use `Promise.race` or `Promise.any` over durable operations. Replay timing can pick a
 different winner, and the runner drains losing work instead of cancelling it. Use an agent's

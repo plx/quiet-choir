@@ -19,9 +19,6 @@
  * - Questions and waits are never redefined, even while unfinished.
  * - Original format-one steps migrate only on an exact old-fingerprint match, never for a terminal
  *   agent step (its isolation mode was never pinned).
- * - Dry-run refuses Git effects after terminal replay but before fork reuse, unless the runner
- *   synthesizes the effect (a fresh isolated agent call, or a merge, which the runner previews; the
- *   accepted-replay probe synthesizes every Git effect, `ctx.worktree` included).
  * - Fork reuse is considered only for an absent step in a forked run.
  * - Strict healed divergence permits terminal replay and fork reuse but stops before the next live
  *   effect.
@@ -84,18 +81,6 @@ export interface ReplayInput {
   readonly forkedFrom: boolean;
   /** Looks up a reusable fork source step; counts a prefix reuse in the provenance when it finds one. */
   readonly forkCandidate: () => StepRecord | undefined;
-  /** Whether the run is a dry-run rehearsal. */
-  readonly rehearsal: boolean;
-  /** Whether the effect runs inside worktree isolation. */
-  readonly isolated: boolean;
-  /**
-   * Whether a dry-run synthesizes this Git effect instead of running it: a fresh isolated agent
-   * call, or a merge (the runner synthesizes every merge under rehearsal, previewing captured
-   * commits in a temporary object store, #310). The accepted-replay probe (#217) synthesizes every
-   * Git effect, and only it synthesizes a `worktree` effect. Meaningful only under `rehearsal`; a
-   * caller that does not synthesize a merge still gets it refused.
-   */
-  readonly rehearsalSynthesized: boolean;
   /** Why a file effect's path did not resolve, so that `identity` holds its lexical path. */
   readonly unresolvedPath: Error | undefined;
   /** Whether a strict replay has already recorded a healed divergence. */
@@ -114,7 +99,6 @@ export type ReplayRefusal =
       readonly status: 'completed' | 'settled-failed';
     }
   | { readonly reason: 'path-unresolved'; readonly error: Error }
-  | { readonly reason: 'rehearsal-git' }
   | { readonly reason: 'strict-healed-divergence' };
 
 /** What the runner does with the effect. @internal */
@@ -176,8 +160,8 @@ const refuse = (migrateLegacy: boolean, refusal: ReplayRefusal): ReplayDecision 
 /**
  * Decide how an effect invocation relates to its recorded step, in this order: legacy format-one
  * checks, the question/wait redefinition refusal, the terminal redefinition refusal, terminal
- * replay, the dry-run Git refusal (for an unsynthesized Git effect), fork reuse, the strict healed-divergence refusal, and finally a
- * redefinition or a fresh run.
+ * replay, fork reuse, the strict healed-divergence refusal, and finally a redefinition or a fresh
+ * run.
  *
  * @internal
  */
@@ -221,13 +205,6 @@ export function decideReplay(input: ReplayInput): ReplayDecision {
     });
   }
   if (prior && isTerminal(prior)) return { migrateLegacy, outcome: { kind: 'replay' } };
-  // ctx.worktree creates a real handle, so only the accepted-replay probe synthesizes it.
-  if (
-    input.rehearsal &&
-    (kind === 'worktree' || input.isolated || kind === 'merge') &&
-    !input.rehearsalSynthesized
-  )
-    return refuse(migrateLegacy, { reason: 'rehearsal-git' });
   if (!prior && input.forkedFrom) {
     const candidate = input.forkCandidate();
     if (candidate) return { migrateLegacy, outcome: { kind: 'reuse-fork', candidate } };
@@ -483,8 +460,6 @@ export function replayRefusalMessage(
       return `Step ${id}: a ${refusal.priorKind === 'ask' ? 'question' : 'wait'} cannot be redefined as another effect; use a new ID.`;
     case 'terminal-redefined':
       return `Step ${id}: ${refusal.changed.join(', ') || 'identity'} changed on a ${refusal.status} step; --accept-code-change cannot reuse it. Fork a new run with --fork-from RUN --reuse matching --invalidate ${id}.`;
-    case 'rehearsal-git':
-      return 'Dry-run does not simulate this Git worktree effect: it synthesizes fresh isolated agent calls and previews merges, but not ctx.worktree or effects isolated on a worktree handle. Use a fixture harness in a temporary repository to rehearse these without paid calls.';
   }
 }
 

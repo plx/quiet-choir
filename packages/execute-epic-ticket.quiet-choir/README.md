@@ -206,11 +206,12 @@ without a `ticket` or an unknown `until` fails before the run starts.
 ## Deviations from the native script
 
 - **A dedicated worktree, not `ctx.worktree`.** The ticket branch lives in a persistent worktree at
-  `<root>/worktree`, managed by the versioned `start`, `verify` and `publish` steps. `ctx.worktree`
-  and effects on its handle fail with a configuration error under `--dry-run`, so the rehearsals
-  could not reach Implement or Publish; and a handle belongs to one run and captures fixed-identity
-  snapshot commits, so the implementer's own logical commits, per-criterion commit verification and
-  a fresh run's reuse of the branch would be lost. merge-down made the same choice.
+  `<root>/worktree`, managed by the versioned `start`, `verify` and `publish` steps. A
+  `ctx.worktree` handle belongs to one run and captures fixed-identity snapshot commits, so the
+  implementer's own logical commits, per-criterion commit verification and a fresh run's reuse of
+  the branch would be lost. The runtime has no mode for that on purpose
+  ([ADR 0022](../../docs/decisions/0022-runtime-owned-worktree-isolation.md)). merge-down made the
+  same choice.
 - **The workflow runs the suite.** Implementers run focused checks and report criteria; the workflow
   verifies the branch and runs `checkCommand` as one step. The native `check-start`/`check-wait`
   workaround for the shell's 10-minute limit, and the implementer's `checkPassed` and `head`, are
@@ -350,5 +351,4 @@ issues:
 
 | Gap                                                                                                     | ADR       | Issue |
 | ------------------------------------------------------------------------------------------------------- | --------- | ----- |
-| `ctx.worktree` cannot be rehearsed under `--dry-run`, and a handle cannot adopt a branch across runs    | 0063      | #681  |
 | Package mechanics (command wrappers, the check-suite runner) are imported across packages, not in `std` | 0063/0065 | #685  |

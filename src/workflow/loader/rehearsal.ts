@@ -51,8 +51,8 @@ export interface RehearsalCall {
   error: string | null;
   limits: ExecutionPolicy | null;
   /**
-   * The synthesized worktree isolation of a fresh isolated call, or null for an ordinary call. Its
-   * `cwd` is a placeholder that is never created.
+   * The synthesized checkout of a call with a `worktree`, fresh or a handle's, or null for an
+   * ordinary call. Its `cwd` is a directory that the rehearsal never creates.
    */
   readonly worktree: {
     readonly synthesized: true;
@@ -387,7 +387,7 @@ export class RehearsalHarness extends FixtureHarness {
     },
     onWorktree: (event) => {
       this.warnings.add(
-        'Worktree effects are synthesized: isolated calls are planned in a placeholder directory that is never created, report unchanged trees and run no worktrees.setup, and merges of unchanged changes integrate nothing. Merges of captured commits are computed in a temporary object store that is discarded after the rehearsal, so their commit exists only during the preview. A merge that already recorded its preparation is previewed from that record. A branch on a captured change can differ from a real run.',
+        'Worktree effects are synthesized: checkouts, ctx.worktree handles included, are placeholder directories that are never created, their trees never change, worktrees.setup does not run, and merges of unchanged changes integrate nothing. Merges of captured commits are computed in a temporary object store that is discarded after the rehearsal, so their commit exists only during the preview. A merge that already recorded its preparation is previewed from that record. A branch on a captured change can differ from a real run.',
       );
       if (event.baseSource === 'placeholder')
         this.warnings.add(

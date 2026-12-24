@@ -10,6 +10,14 @@
   out. A run whose finished call printed `None` stops at that render when it resumes. Change the
   template to `{{ x | or_none }}`, which renders the same text, and resume with
   `--accept-code-change`. A null inside a printed list, `join` or `~` still shows as `None`.
+- Rehearse a workflow that uses `ctx.worktree` (#681; amends ADR 0016 and ADR 0022). A dry run
+  refused `ctx.worktree` and every effect on its handle. It now returns a placeholder handle at the
+  real base, plans the effects in a directory that is never created, and still writes nothing to the
+  repository. The handle's tree never changes, so a merge of it integrates nothing, and a workflow
+  that publishes only a captured change takes the path without one. A handle that a dry-run resume
+  replays keeps its recorded snapshot. A local step on a handle needs `--stub-steps`.
+  `RunOptions.rehearsal.onWorktree` also reports `ctx.worktree` and effects on a handle, as
+  `kind: 'isolation'`. There is no mode that adopts a named branch across runs.
 - Run a command or a local step in a fresh checkout (#772, #795; amends ADR 0016 and ADR 0022).
   `ctx.exec`, `ctx.exec.json` and `ctx.step` now take `worktree: true` and `worktree: { base }`, as
   agent calls do: the base is saved before the first attempt, `worktrees.setup` runs, and a retry

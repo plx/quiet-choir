@@ -635,6 +635,9 @@ changes. The IDs are fixed, so wrap a second call in `ctx.scope` or call it on `
   workflow can branch on it. A resume returns the same failure without running Git, also after the
   file or the uncommitted change that caused it is gone. A worktree that cannot be created still
   throws.
+- **Dry run.** A rehearsal has no checkout to write into, so stub the step: `--stub-steps write`,
+  with the prefix of its scope. With `ifMatch` the stub fails, because a hash cannot be synthesized;
+  rehearse that with a fixture harness in a temporary repository.
 
 ```ts
 const saved = await std.exec.committedArtifact(ctx, 'docs/prd.md', text, {

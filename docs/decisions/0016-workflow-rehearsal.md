@@ -5,7 +5,8 @@
 Accepted. Amended by #147 (command fixtures and typed fixture failures) and #148 (synthesized
 worktree isolation; since #217 the accepted-replay probe synthesizes every worktree effect). Amended
 by #507 (exported command failures), #512 (a merge that recorded its preparation is previewed from
-it) and #673 (virtual time for the GitHub waits).
+it), #673 (virtual time for the GitHub waits), #772 (commands and local steps with a fresh checkout)
+and #681 (`ctx.worktree` handles, so a dry run refuses no worktree effect any more).
 
 ## Context
 
@@ -158,11 +159,13 @@ observer's `live: true` command is the one other process a dry-run starts: it go
 a synthesizing `processRunner`, as the CLI did before, now gets placeholder bases instead of a
 refusal.
 
-Still refused, with a message that names what dry-run synthesizes: `ctx.worktree` and any effect
-isolated on a handle (agent, exec or step). A merge with a handle input or a captured commit was
-refused here too, until #310 (below) previewed it. A branch on a captured change takes the unchanged
-path in rehearsal. The CLI also prints the rehearsal warnings and summary on the failure path; the
-failure document keeps its shape, and, as before (#276), a dry-run failure carries no resume advice.
+(Superseded by the [#681 amendment](#amendment-placeholder-handles-for-ctxworktree-681-2026-12-24):
+both are synthesized now.) Still refused, with a message that names what dry-run synthesizes:
+`ctx.worktree` and any effect isolated on a handle (agent, exec or step). A merge with a handle
+input or a captured commit was refused here too, until #310 (below) previewed it. A branch on a
+captured change takes the unchanged path in rehearsal. The CLI also prints the rehearsal warnings
+and summary on the failure path; the failure document keeps its shape, and, as before (#276), a
+dry-run failure carries no resume advice.
 
 The accepted-replay preflight's probe (ADR 0006, #217) is the one exception: the runtime recognizes
 its rehearsal hooks and synthesizes every worktree effect, `ctx.worktree`, handle isolation and
@@ -601,3 +604,29 @@ plans them in the same placeholder directory, with the same checks of the base a
   `ConfigurationError`, whose message names `--stub-steps`, before the callback runs. Skipping the
   callback without being asked was the alternative. It would break the rule that local callbacks run
   for real, and the user would not see it.
+
+## Amendment: placeholder handles for `ctx.worktree` (#681, 2026-12-24)
+
+A dry run still refused `ctx.worktree` and every effect on a handle, so a workflow with a shared
+checkout could not be rehearsed past its first step. It now synthesizes them too:
+
+- `ctx.worktree` makes the ledger's checks, resolves its base with the read-only driver and returns
+  a placeholder handle. Its directory follows the real cache layout and is never created.
+- The tree of a handle never changes in a rehearsal. An effect on a placeholder reports the empty
+  change, and a merge of the handle is the no-op merge. An effect on a real handle, which a dry-run
+  resume replays, reports the handle's latest recorded snapshot, exactly as a real effect that
+  changes nothing does. The files in that receipt come from the recorded step that made the
+  snapshot, so no new Git command is allowed.
+- A handle counts as this rehearsal's own when a `ctx.worktree` step of the temporary checkpoint
+  recorded it. Any other handle fails with the ownership error of a real run.
+- A local step on a handle must be stubbed, like one with a fresh checkout (#772 above).
+
+A real temporary clone was the alternative. It would run local steps and capture their changes, but
+it is slower, needs its own cleanup, and would be the first rehearsal that creates a checkout. The
+cost of a placeholder is that a workflow that publishes only a captured change takes the path
+without one. The guides point to a fixture harness in a temporary repository for that.
+
+With this, a dry run synthesizes every worktree effect. So the replay decision no longer has a
+`rehearsal-git` refusal, or the `rehearsalSynthesized` fact that exempted some effects from it. The
+driver of `RunWorktrees` still refuses every Git command under rehearsal, as a guard against a
+future effect that nobody synthesizes.

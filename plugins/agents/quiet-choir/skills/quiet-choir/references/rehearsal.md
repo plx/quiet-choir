@@ -18,13 +18,13 @@ node "$QC_CHECKOUT/bin/run.js" workflow execute examples/duet.workflow.ts \
 ```
 
 `--dry-run` invokes no Claude/Codex executable, version discovery, or OS owner-identity probe. The
-only processes it may start are read-only Git commands for isolated calls and merges
-(`git rev-parse` resolving a base, `git --version`, `git status`, a merge target's checks and
-configuration reads; see [worktree isolation](#worktree-isolation)), a merge preview's quarantined
-commands, and a `live: true` command of a poll observer or command poll. Checkpoint files live in a
-private temporary directory removed when the executor finishes. The normal/default state directory
-is not created. Typechecking/importing still run normally. **Local callbacks and top-level workflow
-code execute for real.** Temporary checkpoints do not undo their filesystem, subprocess, network, or
+only processes it may start are read-only Git commands for worktrees and merges (`git rev-parse`
+resolving a base, `git --version`, `git status`, a merge target's checks and configuration reads;
+see [worktree isolation](#worktree-isolation)), a merge preview's quarantined commands, and a
+`live: true` command of a poll observer or command poll. Checkpoint files live in a private
+temporary directory removed when the executor finishes. The normal/default state directory is not
+created. Typechecking/importing still run normally. **Local callbacks and top-level workflow code
+execute for real.** Temporary checkpoints do not undo their filesystem, subprocess, network, or
 external effects. Stub named local effects when needed:
 `--stub-steps 'publish/**' --stub-steps 'notify/*'`. These patterns match fully qualified IDs; `*`
 stays within a segment and `**` crosses segments. Matched callbacks, file reads/writes and poll
@@ -412,18 +412,26 @@ fabricated, so the inbox stays empty for every check. An embedder observes the l
 
 ## Worktree isolation
 
-Dry-run synthesizes fresh worktree isolation instead of refusing it. An isolated Claude or Codex
-call is planned and recorded in `calls` like any other, with `cwd` set to an absolute placeholder
-directory under the worktree cache root (on a resume, the root the copied ledger pinned) that is
-never created, and returns an unchanged change `{ base, commit: null, ref: null, files: [] }`;
-`worktrees.setup` does not run. `ctx.merge` over unchanged changes returns the no-op integration a
-real run would compute, `{ base, commit, merged: [], conflicts: [] }`, with `base` and `commit` the
-existing target branch or `HEAD`. Step IDs and fingerprints are those of the real run.
+Dry-run synthesizes every worktree effect. A Claude or Codex call with `worktree: true` or
+`worktree: { base }` is planned and recorded in `calls` like any other, with `cwd` set to an
+absolute placeholder directory under the worktree cache root (on a resume, the root the copied
+ledger pinned) that is never created, and returns an unchanged change
+`{ base, commit: null, ref: null, files: [] }`; `worktrees.setup` does not run. `ctx.merge` over
+unchanged changes returns the no-op integration a real run would compute,
+`{ base, commit, merged: [], conflicts: [] }`, with `base` and `commit` the existing target branch
+or `HEAD`. Step IDs and fingerprints are those of the real run, except on a `ctx.worktree` handle,
+whose ID differs in every run.
 
-A command with `worktree: true` or `worktree: { base }` is planned in the same way: it is answered
-by a fixture rule or from its schema, like any command, and its `cwd` in `commands` is a placeholder
-directory. A local step's callback would find no directory there. So a step with a `worktree` fails
-with a configuration error, before its callback runs, unless `--stub-steps` matches it.
+`ctx.worktree` returns a placeholder handle at the base a real one would pin. Every effect on it is
+planned in its directory, which is never created, and leaves its tree as it is, so `ctx.merge` of
+the handle integrates nothing. When a dry-run resume replays a real handle, effects on it leave its
+latest recorded snapshot, as real effects that change nothing do. A handle of another run fails with
+the real run's error.
+
+A command with a `worktree` is answered by a fixture rule or from its schema, like any command, and
+its `cwd` in `commands` is the placeholder directory. A local step's callback would find no
+directory there. So a step with a `worktree` fails with a configuration error, before its callback
+runs, unless `--stub-steps` matches it.
 
 A dry-run resume or fork reaches `ctx.merge` with real inputs when it replays or reuses a completed
 isolated step that captured a commit, or replays a `ctx.worktree` handle (resolved from the copied
@@ -483,25 +491,24 @@ reports. Outside a Git working tree, or when Git cannot run, a placeholder of fo
 for the base, with a warning that the real run fails. A dry-run resume of an interrupted real
 attempt reuses its recorded base.
 
-Before the run has a worktree ledger, the first isolated call or merge makes the checks a real run
-makes when it creates one: Git older than 2.38 and a cache root inside the checkout (after existing
-symlinks are resolved, as a real run resolves them) fail with the real configuration error, and a
-source checkout with uncommitted or untracked changes records the real warning in
-`worktreeWarnings`. A dry-run resume of a run that already has a ledger skips them and keeps the
-cache root the ledger pinned, whatever `worktrees.root` now says, as the real resume does; when that
-asks for another root, it records the real warning in `worktreeWarnings` too. Every merge without a
-recorded preparation, a no-op included, first makes the real merge's target checks: a `branch`
-target with an invalid name, one checked out in any worktree (the current checkout included; use
-`target: 'checkout'` for it) or a symbolic ref, and a `checkout` target with uncommitted or
-untracked changes fail with the real run's error. The worktree listing waits only for other runs in
-the same process, not for the repository's lock file, so a `git worktree add` in another process can
-rarely make it fail. Like the real check, `git status` may run a configured clean filter, such as
-git-lfs, on a file whose timestamps changed.
+Before the run has a worktree ledger, the first effect with a `worktree`, `ctx.worktree` or merge
+makes the checks a real run makes when it creates one: Git older than 2.38 and a cache root inside
+the checkout (after existing symlinks are resolved, as a real run resolves them) fail with the real
+configuration error, and a source checkout with uncommitted or untracked changes records the real
+warning in `worktreeWarnings`. A dry-run resume of a run that already has a ledger skips them and
+keeps the cache root the ledger pinned, whatever `worktrees.root` now says, as the real resume does;
+when that asks for another root, it records the real warning in `worktreeWarnings` too. Every merge
+without a recorded preparation, a no-op included, first makes the real merge's target checks: a
+`branch` target with an invalid name, one checked out in any worktree (the current checkout
+included; use `target: 'checkout'` for it) or a symbolic ref, and a `checkout` target with
+uncommitted or untracked changes fail with the real run's error. The worktree listing waits only for
+other runs in the same process, not for the repository's lock file, so a `git worktree add` in
+another process can rarely make it fail. Like the real check, `git status` may run a configured
+clean filter, such as git-lfs, on a file whose timestamps changed.
 
-`ctx.worktree`, `ctx.exec` or `ctx.step` on a worktree handle, and an agent call isolated on a
-handle still fail before Git or agent invocation with a configuration error. Rehearse those with a
-fixture harness in a temporary repository. A branch that depends on a captured change, such as
-`if (edit.worktree.commit)`, takes the unchanged path in rehearsal.
+A branch that depends on a captured change, such as `if (edit.worktree.commit)`, takes the unchanged
+path in rehearsal, so a workflow that publishes only what was captured stops before it publishes. To
+reach that path, rehearse with a fixture harness in a temporary repository.
 
 ## Synthesis and report
 
@@ -534,7 +541,7 @@ report contains:
 - `calls`: attempted live calls in invocation order, with full step ID, cumulative attempt, harness,
   cwd, prompt, original schema, output source (`fixture` or `synthesized`), fixture index, process
   plan, resolved limits, and planning/fixture error when present. `worktree` is
-  `{ synthesized: true, base, baseSource }` for a synthesized isolated call (`baseSource` is
+  `{ synthesized: true, base, baseSource }` for a call with a `worktree` (`baseSource` is
   `resolved`, `recorded` or `placeholder`) and null otherwise.
 - `merges`: synthesized `ctx.merge` effects with step ID, `synthesized: true`, `commit` (a previewed
   commit exists only during the rehearsal, unless its result was recorded), the number of `inputs`,
@@ -651,7 +658,7 @@ answer commands, pass your own `ProcessRunner` as `RunOptions.execRunner`, which
 `RunOptions.rehearsal` an observer's or command poll's `live: true` command goes to `processRunner`.
 With `RunOptions.rehearsal`, the runtime uses `processRunner` only for read-only Git (the
 `git rev-parse` of synthesized isolation, the ledger and merge target checks) and merge previews,
-and `rehearsal.onWorktree` observes each synthesized isolated call and merge.
+and `rehearsal.onWorktree` observes each synthesized checkout, handle and merge.
 `rehearsal.onPollLimit` reports, once per wait, a poll still nonterminal after its five rehearsed
 checks. A `processRunner` that spawns nothing yields placeholder bases. `HarnessRequest.call`
 carries `runId`, `stepId`, cumulative `attempt`, and stable `idempotencyKey: runId/stepId`; it is

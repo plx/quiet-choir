@@ -10,36 +10,38 @@ probe of one commit.
 The runtime creates detached Git worktrees above the harness interface. The harness receives an
 absolute `cwd`; native Claude/Codex worktree flags are never used. Git 2.38+ is required. Embedded
 callers supply `RunOptions.processRunner`, usually `new NodeProcessRunner()`; the CLI supplies it.
-Dry-run synthesizes fresh isolation instead of creating it. An agent call or command with
-`worktree: true` or `worktree: { base }` is planned in an absolute placeholder directory under the
-cache root that is never created, runs no `worktrees.setup`, and an agent call returns an unchanged
-change `{ base, commit: null, ref: null, files: [] }`. A local step's callback would find no
-directory there, so a step with a `worktree` fails with a configuration error unless `--stub-steps`
-matches it. The base is resolved with a read-only `git rev-parse`, so an unresolvable base or an
-isolated `cwd` outside the repository fails with the same configuration error as a real run. A
-rehearsal runs only read-only Git: `rev-parse`, `--version`, `git status` of the source checkout, a
-merge target's `check-ref-format`, `worktree list` and `symbolic-ref -q`, configuration reads, and a
-merge preview's quarantined commands (below). Git older than 2.38, an invalid branch name, a
-`branch` target that is checked out in any worktree (the current checkout included) or is a symbolic
-ref, and a dirty `checkout` target fail as in a real run, and a dirty source checkout records the
-real uncommitted-changes warning. Outside a Git working tree a placeholder of forty zeros stands in,
-with a warning that the real run would fail. `ctx.merge` over unchanged changes returns the real
-no-op result `{ base, commit, merged: [], conflicts: [] }`, where `base` and `commit` are the
-existing target branch or `HEAD`. `onto` and `from` refuse a moved target as in a real run. A
-dry-run resume or fork that reaches `ctx.merge` with captured commits (a replayed or reused isolated
-step) or a replayed `ctx.worktree` handle previews the merge with the real integration code, so
-`merged` and `conflicts` (and an `onConflict: 'fail'` error) match a real merge. Its objects go to a
-temporary object directory, with the repository's objects as a read-only alternate, that is removed
-when the rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves
-only during the rehearsal and differs from a later real run's. A merge that already recorded its
+Dry-run synthesizes isolation instead of creating it. An agent call or command with a `worktree` is
+planned in an absolute placeholder directory under the cache root that is never created, runs no
+`worktrees.setup`, and an agent call returns an unchanged change
+`{ base, commit: null, ref: null, files: [] }`. `ctx.worktree` returns a placeholder handle, whose
+tree never changes, so a `ctx.merge` of it integrates nothing and a branch that needs a captured
+change is not reached. A handle that a dry-run resume replays keeps its recorded snapshot. A local
+step's callback would find no directory there, so a step with a `worktree` fails with a
+configuration error unless `--stub-steps` matches it. The base is resolved with a read-only
+`git rev-parse`, so an unresolvable base or an isolated `cwd` outside the repository fails with the
+same configuration error as a real run. A rehearsal runs only read-only Git: `rev-parse`,
+`--version`, `git status` of the source checkout, a merge target's `check-ref-format`,
+`worktree list` and `symbolic-ref -q`, configuration reads, and a merge preview's quarantined
+commands (below). Git older than 2.38, an invalid branch name, a `branch` target that is checked out
+in any worktree (the current checkout included) or is a symbolic ref, and a dirty `checkout` target
+fail as in a real run, and a dirty source checkout records the real uncommitted-changes warning.
+Outside a Git working tree a placeholder of forty zeros stands in, with a warning that the real run
+would fail. `ctx.merge` over unchanged changes returns the real no-op result
+`{ base, commit, merged: [], conflicts: [] }`, where `base` and `commit` are the existing target
+branch or `HEAD`. `onto` and `from` refuse a moved target as in a real run. A dry-run resume or fork
+that reaches `ctx.merge` with captured commits (a replayed or reused isolated step) or a replayed
+`ctx.worktree` handle previews the merge with the real integration code, so `merged` and `conflicts`
+(and an `onConflict: 'fail'` error) match a real merge. Its objects go to a temporary object
+directory, with the repository's objects as a read-only alternate, that is removed when the
+rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves only
+during the rehearsal and differs from a later real run's. A merge that already recorded its
 preparation is previewed from the recorded base, inputs, date, identity and result, as a resume
 continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it
 fails with a configuration error. The rehearsal report marks synthesized calls with
 `worktree.synthesized` and lists the merges under `merges`, with `merged` and `conflicts`; no refs,
-worktrees, cache directories or repository objects are created. `ctx.worktree` and effects isolated
-on a handle still fail with a configuration error before Git or agent invocation. Rehearse them with
-a fixture harness in a temporary repository; Git, commands, and local callbacks remain real, while
-agent responses incur no model calls.
+worktrees, cache directories or repository objects are created. To see real captures or run a local
+step's callback, rehearse with a fixture harness in a temporary repository: Git, commands, and local
+callbacks remain real, while agent responses incur no model calls.
 
 The source directory must belong to a Git working tree with committed history. Dirty source files
 produce a warning: isolated calls start from committed files only. Unmet prerequisites (Git version,
@@ -291,6 +293,10 @@ const merged = await ctx.merge('integrate', [change]);
 
 Handles belong to one run. Forks create new handles; immutable `WorktreeChange` results can be
 reused from the source run. Cleaning a fork never removes source-owned caches or pins.
+
+A handle cannot adopt a named branch, or be shared by several runs, and it captures snapshots
+instead of keeping an agent's own commits. Keep that lifecycle in versioned local steps on a
+persistent checkout. The execute-epic-ticket and merge-down [packages](packages.md) do.
 
 ## Explicit integration
 
