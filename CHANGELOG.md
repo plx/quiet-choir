@@ -121,6 +121,20 @@
   A run that already called such a child is refused at that call on its next resume. Declaring the
   child is a source edit, so that resume also needs `--accept-code-change`. An undeclared child
   without templates still runs.
+- Keep the two ends of a cut command stream apart (#764; amends ADR 0021). A stream longer than
+  `maxOutputBytes` was one string, its start joined to its end without a mark. `stdout` and `stderr`
+  of an `ExecResult` are now a string when complete, and `{ head, tail, omittedBytes }` when cut.
+  The new `ctx.exec` options `overflow: 'head'` and `overflow: 'tail'` keep only one end. The new
+  `std.text.excerpt(result.stdout)` renders a stream with the gap marked, or hands the two ends to
+  your own template. Failures and `ExecStepError` gain `stdoutOmittedBytes` and
+  `stderrOmittedBytes`, and exec fixture rules take the same shape. What to change: code that reads
+  `result.stdout` as text no longer compiles. Pass `overflow: 'fail'` when you need all of it, which
+  makes both streams plain strings, or use `std.text.excerpt`. Look for streams in template literals
+  too: they still compile, and a cut one prints `[object Object]`. `overflow: 'fail'` now also
+  refuses a step that completed earlier with incomplete output, as `std.exec.git` did.
+  `std.exec.check` saves the end of a long stream, not both ends. A custom `ProcessRunner` gets the
+  new `capture` values `head` and `tail`. Completed steps replay unchanged. The record schema
+  revision is 29.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

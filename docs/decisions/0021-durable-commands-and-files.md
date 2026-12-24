@@ -3,9 +3,10 @@
 Status: accepted in the prototype stack. Amended by #349 (an accepted nonzero exit whose stdout is
 not JSON is kind `process`), by #792 (`passEnv` passes host variables by name), by #790
 (`overflow: 'fail'` refuses partial plain output), by #755 (a file failure says why; see
-[ADR 0007](0007-durable-failure-outcomes.md#amendment-why-a-file-effect-failed-755)) and by #756 (a
+[ADR 0007](0007-durable-failure-outcomes.md#amendment-why-a-file-effect-failed-755)), by #756 (a
 path that does not resolve is the effect's failure; see
-[ADR 0007](0007-durable-failure-outcomes.md#amendment-a-file-path-that-does-not-resolve-756)).
+[ADR 0007](0007-durable-failure-outcomes.md#amendment-a-file-path-that-does-not-resolve-756)) and by
+#764 (a cut stream keeps its ends as separate values).
 
 ## Context
 
@@ -19,8 +20,8 @@ Add `exec`/`exec.json` through an injected `ProcessRunner` port. The CLI supplie
 `NodeProcessRunner`, which shares the native adapters' owned-process implementation. Keep agent
 admission, grants, and usage separate from operator commands. Record command summaries and bounded
 failed-attempt exit information, while hashing explicit environment values and stdin. Plain output
-retains bounded head/tail unless the caller refuses it (#790); JSON refuses truncation. Command
-meaning is identity; deadlines/caps/retry are policy.
+retains bounded head/tail, apart from each other (#764), unless the caller refuses it (#790); JSON
+refuses truncation. Command meaning is identity; deadlines/caps/retry are policy.
 
 `exec.json` failure kinds (amended by #349): an exit outside `okExitCodes` or a signal is `process`;
 a truncated capture is `output-limit`; stdout that is not JSON after an accepted nonzero exit
@@ -82,8 +83,45 @@ helpers of `std.exec` always use it. Choices:
   not recorded, so no persisted shape changes.
 - **A completed truncated result stays what it is.** It replays under `fail` too, because replay
   does not judge a saved result by policy. `std.exec.git` still refuses such a step, and says to use
-  a new ID or to fork and invalidate it.
+  a new ID or to fork and invalidate it. (Superseded by
+  [#764](#amendment-the-ends-of-a-cut-stream-stay-apart-764): `fail` itself refuses the step.)
 - **A settled failure stays settled.** With `onError: 'return'` the workflow asked for the failure
   as a saved value, so a resume replays it whatever the cap is, as it does for `exec.json`.
 - **Not for JSON.** `exec.json` refuses `truncate`, and a command poll, whose output is JSON, does
   not take the option.
+
+## Amendment: the ends of a cut stream stay apart (#764)
+
+Date: 2026-12-24.
+
+A stream longer than its cap was saved as one string, its head joined to its tail. Nothing marked
+the join, and a UTF-8 character that the cut split was dropped, so a caller could not find the join
+either. A prompt that quoted such output showed text the command never printed. Ports avoided it
+with a cap of 4 to 16 MiB, saved everything and clipped in code.
+
+A stream in a result is now `string | { head, tail, omittedBytes }`: its text, or its two ends and
+how many bytes neither has. `overflow` gains `head` and `tail`, which keep only one end, in the same
+shape with the other end empty. Choices:
+
+- **Two values, not one text with a marker.** Only the reader knows how to show the gap: a prompt, a
+  log and a parser want different things. `std.text.excerpt` renders the usual marker, or hands the
+  two ends to a template.
+- **The type says when text may be missing.** A complete stream stays a plain string. Reading one
+  without a check does not compile unless the call says `overflow: 'fail'`, whose result has strings
+  only. A flag beside a string, as `truncated` was, is easy to forget.
+- **`fail` never returns partial output.** This reverses a choice of #790. The type of the result
+  depends on it, so a step that completed with incomplete output is refused under `fail`, also on a
+  replay. `std.exec.git` did this check itself.
+- **What to keep is policy, like the cap.** Changing it reruns nothing. The identity of a plain
+  command hashes its result schema, so a frozen copy of the old schema (`execResultIdentitySchema`)
+  stays the hashed one, and completed commands replay after the upgrade.
+- **Failures count what is missing too.** A failure already kept its head and tail in fields of
+  their own ([ADR 0007](0007-durable-failure-outcomes.md)). `stdoutOmittedBytes` and
+  `stderrOmittedBytes` say how much is missing between them. This is also where the partial output
+  of an `exec.json` that printed too much is found.
+- **Fixture rules and inner commands use the same shape**, so an exported rule replays the ends as
+  they were. A rule with an excerpt is truncated unless it says otherwise.
+- **Older records keep their joined text.** The join cannot be found again, so nothing converts it.
+
+The nested shapes are record schema revision 31 ([ADR 0052](0052-run-record-schema-revision.md)).
+Native protocols do not change: their streams are text, and one past its cap fails the call.

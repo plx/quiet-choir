@@ -13,7 +13,12 @@ import {
   type WorktreeLedger,
 } from './worktree-schema.js';
 import type { ExecSummary, ExecDiagnostics } from './exec-model.js';
-import { commandSchema, execSummarySchema, execDiagnosticsSchema } from './exec-schema.js';
+import {
+  capturedOutputSchema,
+  commandSchema,
+  execSummarySchema,
+  execDiagnosticsSchema,
+} from './exec-schema.js';
 import {
   MAX_INNER_COMMAND_MESSAGE,
   MAX_INNER_COMMANDS,
@@ -701,8 +706,9 @@ const innerCommandsSchema = z.object({
             .object({
               code: z.number().int().nullable(),
               signal: z.string().nullable(),
-              stdout: z.string(),
-              stderr: z.string(),
+              // Revision 31 (#764): a cut stream keeps its ends apart.
+              stdout: capturedOutputSchema,
+              stderr: capturedOutputSchema,
               truncated: z.boolean(),
             })
             .optional(),
@@ -1437,9 +1443,14 @@ export function withProjectInstructions(
  * Revision 30 changed only nested shapes: the access classes `read+network` and `write+network`
  * of a role in `capabilities` (#779), and the optional `allowedTools` of a request summary in
  * `steps` (#745).
+ * Revision 31 (#764) changed only nested shapes: a stream that was longer than its cap is recorded
+ * as `{ head, tail, omittedBytes }` instead of one string, in the output of a completed command and
+ * in an inner command's result in `steps`. It also added the optional `stdoutOmittedBytes` and
+ * `stderrOmittedBytes` of a failed command's diagnostics in `steps`, and of a settled failure, whose
+ * schema `steps`, `maps` and `children` share.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 30;
+export const SUPPORTED_SCHEMA_REVISION = 31;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

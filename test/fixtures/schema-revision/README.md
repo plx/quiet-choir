@@ -749,6 +749,21 @@ named grant). The journal was empty, so only `run.json` is checked in. Stack pat
 `/fixture/...` and the file was formatted with Prettier; its read-view digest was computed on the
 same unmodified main from this file.
 
+`cut-output-checkpoint.json` was generated the same way at origin/main `5645dc3`, before a cut
+stream kept its ends apart and a failure said how many bytes were missing (#764) in revision 31. It
+is named for its content, because several changes were in flight when it was made. Its run ID is
+`cut-output`, and its run completed, because fixture export needs a completed run. It ran the
+definition that the tests of cut output in `test/record-schema-revision.test.ts` still run
+(`cutOutput` there), once, with an `execRunner` that answers every command with the 2400 characters
+`A…B…` and `truncated: true`, so no process was spawned.
+
+It carries `schemaRevision: 28`, the completed `ctx.now` effect `prepare`, and three uses of that
+output as one string: the completed command `cut`, the settled command `failed` (exit 3) and the
+callback `inner`, which ran one command. The journal was empty, so only `run.json` is checked in.
+Stack paths are scrubbed to `/fixture/...` and the file was formatted with Prettier; nothing else
+was edited. Its read-view digest and the fixture file it exports, both pinned in
+`test/record-schema-revision.test.ts`, were computed on the same unmodified main from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

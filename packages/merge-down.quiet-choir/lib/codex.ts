@@ -167,6 +167,8 @@ export async function localCodexReview(
         okExitCodes: 'any',
         timeoutMs: 54 * MINUTE,
         maxOutputBytes: 8 * 1024 * 1024,
+        // Findings are counted in the text, so a review that is cut short is no review.
+        overflow: 'fail',
         onError: 'return',
       },
     );

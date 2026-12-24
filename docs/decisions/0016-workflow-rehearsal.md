@@ -601,7 +601,9 @@ and a changed query broke every rule that spelled it. Exec rules gain an optiona
 
 A plain command whose output was cut completes with `truncated: true`, but its exported rule could
 not say so. The replay reported `false`, and a body that branches on it took the other path. A
-result rule (`json` or `stdout`) gains an optional `truncated`, default false. Choices:
+result rule (`json` or `stdout`) gains an optional `truncated`, default false. (Since
+[#764](0021-durable-commands-and-files.md#amendment-the-ends-of-a-cut-stream-stay-apart-764), a
+stream in a rule can be the excerpt of a cut one, and `truncated` is then true by default.) Choices:
 
 - Export writes it only when it is true, so rules for complete output stay as they were.
 - It covers a completed plain command, a plain command that failed on its exit code, and an inner

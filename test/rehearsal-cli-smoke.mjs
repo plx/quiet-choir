@@ -312,7 +312,7 @@ export default defineWorkflow({name:'rehearsal-cli',version:'1',input:z.object({
     execFile,
     `import { defineWorkflow, z } from ${JSON.stringify(join(project, 'dist/index.js'))};
 export default defineWorkflow({name:'rehearsal-exec',version:'1',input:z.null(),output:z.string(),async run(ctx){
-  const probe = await ctx.exec('probe', [${JSON.stringify(process.execPath)}, '-e', "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(d.length>0?'real':'empty'))"], { input: 'smoke-stdin-secret' });
+  const probe = await ctx.exec('probe', [${JSON.stringify(process.execPath)}, '-e', "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(d.length>0?'real':'empty'))"], { input: 'smoke-stdin-secret', overflow: 'fail' });
   return probe.stdout.trim();
 }});`,
   );

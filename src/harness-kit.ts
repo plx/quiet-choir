@@ -16,6 +16,7 @@
  */
 export { runProcess } from './processes/run.js';
 export type { ProcessRequest, ProcessResult } from './processes/run.js';
+export type { CapturedOutput, OutputExcerpt } from './workflow/runtime/exec-model.js';
 export { createFakeBinary } from './harness-kit/fake-binary.js';
 export type { FakeBinary } from './harness-kit/fake-binary.js';
 export { assertHarnessConformance } from './harness-kit/conformance.js';

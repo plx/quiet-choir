@@ -127,6 +127,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '29': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 30 (#779, #745) changed only the nested role and request summary shapes, so it repeats 29.
   '30': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 31 (#764) changed only nested shapes of captured output, so it repeats 30.
+  '31': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -189,6 +191,10 @@ const revisionTwentyTwoReadDigest =
 // digest(fixturesFromRun(readRun(...))) of the same fixture, computed on the same unmodified main.
 const revisionTwentyTwoExportDigest =
   '9153326f98b72ee482d83397973b5aed4fbb821d33fc55c05403f131bbbfaa17';
+// digest(readRun(...)) of the installed cut-output fixture, and of the fixture file it exports, both
+// computed on unmodified main 5645dc3.
+const cutOutputReadDigest = 'c72af5dd4b1896489ce6d2f7f95efda2765a12fee7befc2f2dec753a36824aba';
+const cutOutputExportDigest = '32a0df5c413561afac4b12bc6be80cc6e7ff72907b36404f9245fd8de5910053';
 // digest(readRun(...)) of the installed revision-twenty-three fixture, computed on unmodified main a4fd4a2.
 const revisionTwentyThreeReadDigest =
   '2d7aff703c64c3eae8cdf22c2f08447b0353984c2203ffe624552ad3830200d9';
@@ -282,6 +288,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.6.7',
     run: 'fda3fa872a55c488937bfc4adacc1aa322595d5240746cd89c505b30a5553ecc',
     steps: '325af08736b4ead0d76e816e7c7eba4f5a012fd663001027245a20be6e1078af',
+  },
+  '31': {
+    zod: '4.6.7',
+    run: 'd6456434a95cd6bf538eb46f75453917031d29322f7713e4eeded170d1c962e0',
+    steps: '289957dde49b4ee95f0d9100e7e7f853439494fa15be16126a5206467b666c74',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -1950,7 +1961,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(30);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(31);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -3457,7 +3468,9 @@ describe('revision-twenty-two records (failed commands before started and heads,
     // The absorbed failure runs again, and its new message quotes stderr (#763).
     killed: 'Command exited with SIGKILL. stderr: partial',
     // The saved step replays its truncated output, so the helper still refuses it (#790).
-    log: expect.stringMatching(/^Incomplete Git output: log\. .* new step ID, or fork/u) as unknown,
+    log: expect.stringMatching(
+      /^Step log is saved with incomplete .* new step ID, or fork/u,
+    ) as unknown,
   };
 
   it('read exactly as on main', async () => {
@@ -3621,6 +3634,101 @@ describe('revision-twenty-two records (failed commands before started and heads,
       { stdoutHead: 'x'.repeat(1025) },
     ]) {
       await edit({ ...added, ...bad });
+      await expect(readRun({ stateDir, runId })).rejects.toThrow();
+    }
+  });
+});
+
+describe('records of cut output before its ends were kept apart (#764)', () => {
+  const runId = 'cut-output';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/cut-output-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  const joined = `${'A'.repeat(1200)}${'B'.repeat(1200)}`;
+  const refuse: ProcessRunner = { run: () => Promise.reject(new Error('a command ran again')) };
+  const tool = (name: string) => ['fixture-tool', name] as const;
+  // The generating run's definition. Its identities are versioned or callback-free.
+  const cutOutput = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.json(),
+    async run(ctx) {
+      await ctx.now('prepare');
+      const cut = await ctx.exec('cut', tool('cut'));
+      const failed = await ctx.exec('failed', tool('failed'), { onError: 'return' });
+      await ctx.step('inner', {
+        identity: 'version',
+        version: '1',
+        input: null,
+        schema: z.null(),
+        run: async ({ exec }) => {
+          await exec(tool('inner'));
+          return null;
+        },
+      });
+      return z.json().parse({ cut, failed });
+    },
+  });
+
+  it('read and export exactly as on main', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(28);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(cutOutputReadDigest);
+    expect(digest(fixturesFromRun(record))).toBe(cutOutputExportDigest);
+  });
+
+  it('replay a completed command with the text it saved', async () => {
+    await install();
+    await editSnapshot(runId, (raw) => {
+      raw['status'] = 'failed';
+      raw['error'] = 'fixture tail';
+    });
+    const original = await readRun({ stateDir, runId });
+    const resumed = await runWorkflow(cutOutput, {
+      ...options,
+      stateDir,
+      runId,
+      resume: true,
+      execRunner: refuse,
+    });
+    expect(resumed.output).toEqual(original.output);
+    expect(resumed.output).toMatchObject({ cut: { stdout: joined, truncated: true } });
+    expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
+  });
+
+  it('validate the shapes a newer record adds, and keep them through a read', async () => {
+    await install();
+    const excerpt = { head: 'A', tail: 'B', omittedBytes: 3 };
+    const edit = (stdout: unknown, stdoutOmittedBytes: unknown) =>
+      editSnapshot(runId, (raw) => {
+        raw['schemaRevision'] = SUPPORTED_SCHEMA_REVISION;
+        const steps = raw['steps'] as Record<string, Record<string, object>>;
+        Object.assign(steps['failed']?.['execError'] ?? {}, { stdoutOmittedBytes });
+        Object.assign(steps['failed']?.['settledError'] ?? {}, { stdoutOmittedBytes });
+        const inner = steps['inner']?.['innerCommands'] as { commands: { result: object }[] };
+        Object.assign(inner.commands[0]?.result ?? {}, { stdout });
+      });
+    await edit(excerpt, 3);
+    const { failed, inner } = (await readRun({ stateDir, runId })).steps;
+    expect(failed?.execError?.stdoutOmittedBytes).toBe(3);
+    expect(failed?.settledError).toMatchObject({ stdoutOmittedBytes: 3 });
+    expect(inner?.innerCommands?.commands[0]?.result?.stdout).toEqual(excerpt);
+    for (const [stdout, omitted] of [
+      [{ ...excerpt, omittedBytes: 0 }, 3],
+      [{ head: 'A' }, 3],
+      [{ ...excerpt, middle: '' }, 3],
+      [excerpt, 0],
+    ]) {
+      await edit(stdout, omitted);
       await expect(readRun({ stateDir, runId })).rejects.toThrow();
     }
   });

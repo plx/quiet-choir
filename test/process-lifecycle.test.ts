@@ -33,9 +33,9 @@ afterEach(async () => {
 });
 function request(
   code: string,
-  overrides: Partial<ProcessRequest> = {},
+  overrides: Partial<Omit<ProcessRequest, 'capture'>> = {},
   ...argv: string[]
-): ProcessRequest {
+): ProcessRequest & { readonly capture?: 'combined-error' } {
   return {
     binary: process.execPath,
     args: ['-e', code, ...argv],

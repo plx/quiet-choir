@@ -16,6 +16,7 @@ import {
   type ExecStepError,
   type HarnessInvocation,
   type JsonValue,
+  type OutputExcerpt,
   type PollCommandExecOptions,
   type PollErrorPolicy,
   type PollExecOptions,
@@ -32,6 +33,7 @@ import {
 } from '../src/index.js';
 import { FixtureProcessRunner } from '../src/harnesses/fixture-exec.js';
 import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
+import { retainedBytes } from '../src/workflow/runtime/exec-output.js';
 import { prepareExec } from '../src/workflow/runtime/exec.js';
 import {
   MAX_INNER_COMMAND_BYTES,
@@ -1199,7 +1201,7 @@ describe('inner command records (#317)', () => {
           kept: inner.filter(([, entry]) => entry?.commands.length === 1).length,
           bytes: inner
             .flatMap(([, entry]) => entry?.commands ?? [])
-            .reduce((sum, entry) => sum + (entry.result?.stdout.length ?? 0), 0),
+            .reduce((sum, entry) => sum + retainedBytes(entry.result?.stdout ?? ''), 0),
         };
       };
       await expect(
@@ -1294,7 +1296,8 @@ describe('inner command records (#317)', () => {
         ctx.step('parent', {
           input: null,
           schema: z.string(),
-          run: async (context) => (await context.exec(['gh', 'auth'], { env, input })).stdout,
+          run: async (context) =>
+            (await context.exec(['gh', 'auth'], { env, input, overflow: 'fail' })).stdout,
         }),
       ),
       { ...setup(cwd), processRunner: runner.runner },
@@ -1568,6 +1571,31 @@ describe('host agent-session scrub (scrubEnv, #337)', () => {
     const wait = (await readRun(setup(cwd))).steps['ci']?.wait;
     expect(wait?.request.poll?.command?.exec.scrubEnv).toEqual([]);
   });
+});
+
+it("types complete text only under overflow: 'fail' (#764)", () => {
+  type Exec = WorkflowContext['exec'];
+  type Inner = StepContext['exec'];
+  const typed = (exec: Exec, inner: Inner) => ({
+    plain: exec('a', ['x']),
+    head: exec('a', ['x'], { overflow: 'head' }),
+    fail: exec('a', ['x'], { overflow: 'fail' }),
+    settled: exec('a', ['x'], { overflow: 'fail', onError: 'return' }),
+    inner: inner(['x']),
+    innerFail: inner(['x'], { overflow: 'fail' }),
+    innerSettled: inner(['x'], { overflow: 'fail', onError: 'return' }),
+  });
+  expect(typed).toBeTypeOf('function');
+  type Typed = ReturnType<typeof typed>;
+  expectTypeOf<Typed['plain']>().resolves.toEqualTypeOf<ExecResult>();
+  expectTypeOf<Typed['head']>().resolves.toEqualTypeOf<ExecResult>();
+  expectTypeOf<Typed['inner']>().resolves.toEqualTypeOf<ExecResult>();
+  expectTypeOf<ExecResult['stdout']>().toEqualTypeOf<string | OutputExcerpt>();
+  expectTypeOf<Typed['fail']>().resolves.toEqualTypeOf<ExecResult<string>>();
+  expectTypeOf<Typed['innerFail']>().resolves.toEqualTypeOf<ExecResult<string>>();
+  type Settling = Settled<ExecResult<string>, ExecStepError>;
+  expectTypeOf<Typed['settled']>().resolves.toEqualTypeOf<Settling>();
+  expectTypeOf<Typed['innerSettled']>().resolves.toEqualTypeOf<Settling>();
 });
 
 it('takes overflow in context.exec but not in a command poll, whose JSON never truncates (#790)', async ({

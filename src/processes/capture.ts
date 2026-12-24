@@ -1,4 +1,4 @@
-import { StringDecoder } from 'node:string_decoder';
+import type { CapturedOutput } from '../workflow/runtime/exec-model.js';
 
 /** Grow `buffer` to hold at least `needed` bytes, doubling up to `cap`, keeping `used` bytes. */
 function grow(
@@ -13,9 +13,21 @@ function grow(
   return next;
 }
 
+/** The length of `bytes` without an incomplete UTF-8 sequence at its end. */
+function wholeCharacters(bytes: Buffer): number {
+  for (let back = 1; back <= Math.min(3, bytes.length); back++) {
+    const byte = bytes[bytes.length - back] ?? 0;
+    if ((byte & 0xc0) === 0x80) continue;
+    const size = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+    return size > back ? bytes.length - back : bytes.length;
+  }
+  return bytes.length;
+}
+
 /**
- * Bounded byte capture preserving both the beginning and the end of a stream. Each append copies
- * only its own bytes: the head fills a growing buffer and the tail wraps around a ring.
+ * Bounded byte capture of a stream: both ends of what it printed, or only its start or its end.
+ * Each append copies only its own bytes: the head fills a growing buffer and the tail wraps around
+ * a ring.
  */
 export class OutputCapture {
   readonly #limit: number;
@@ -27,9 +39,9 @@ export class OutputCapture {
   #tailLength = 0;
   #bytes = 0;
 
-  public constructor(limit: number, tailOnly = false) {
+  public constructor(limit: number, keep: 'both' | 'head' | 'tail' = 'both') {
     this.#limit = limit;
-    this.#headLimit = tailOnly ? 0 : Math.ceil(limit / 2);
+    this.#headLimit = keep === 'both' ? Math.ceil(limit / 2) : keep === 'head' ? limit : 0;
   }
 
   public append(chunk: Buffer): void {
@@ -66,14 +78,22 @@ export class OutputCapture {
     return this.#bytes > this.#limit;
   }
 
-  public text(): string {
+  /**
+   * The text of a stream within its cap, or the two ends of a longer one, never joined. A UTF-8
+   * sequence that the cut splits is left out of its end and counted as omitted.
+   */
+  public output(): CapturedOutput {
     const head = this.#head.subarray(0, this.#headLength);
     const tail = this.#tail();
     if (!this.truncated) return Buffer.concat([head, tail]).toString('utf8');
-    // Do not invent replacement characters where the retained head/tail split a UTF-8 sequence.
+    const end = wholeCharacters(head);
     let start = 0;
     while (start < tail.length && ((tail[start] ?? 0) & 0xc0) === 0x80) start++;
-    return new StringDecoder('utf8').write(head) + tail.subarray(start).toString('utf8');
+    return {
+      head: head.subarray(0, end).toString('utf8'),
+      tail: tail.subarray(start).toString('utf8'),
+      omittedBytes: this.#bytes - end - (tail.length - start),
+    };
   }
 
   /** The retained tail bytes in stream order. */

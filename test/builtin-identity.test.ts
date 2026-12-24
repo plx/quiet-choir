@@ -356,7 +356,7 @@ describe('steps whose callback runs context.exec', () => {
         }),
     };
     const run = async (context: StepContext): Promise<string> =>
-      (await context.exec(['golden', 'arg'])).stdout;
+      (await context.exec(['golden', 'arg'], { overflow: 'fail' })).stdout;
     const definition = workflow((ctx) =>
       ctx.step('user', { input: null, schema: z.string(), run }),
     );

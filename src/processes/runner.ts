@@ -1,5 +1,6 @@
 import type { HarnessInvocation } from '../workflow/runtime/model.js';
 import type {
+  CapturedOutput,
   ProcessRunner,
   ProcessRunRequest,
   ExecResult,
@@ -68,7 +69,7 @@ export class NodeProcessRunner implements ProcessRunner {
       if (error instanceof CheckpointError) throw error;
       const result =
         error instanceof Error && 'processResult' in error
-          ? (error.processResult as ProcessResult)
+          ? (error.processResult as ProcessResult<CapturedOutput>)
           : undefined;
       const kind = errorKind(error);
       throw new ExecError(

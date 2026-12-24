@@ -625,7 +625,14 @@ did not need before, while a named grant of a Codex role with network access kee
 Completed steps are reused. The request summary of a step and its attempts also gains the optional
 `allowedTools` (#745): the allowed rules of a Claude call, present when they do more than repeat
 `tools`. A revision-29 build cannot read a record with a role of a new class (`run.incompatible`),
-and refuses to rewrite any other revision-30 record.
+and refuses to rewrite any other revision-30 record. Revision 31 (#764) is nested-only. A stream
+that was longer than its cap is `{head, tail, omittedBytes}` instead of one string, in a completed
+command's `output` and in the `result` of an inner command (`innerCommands`). A failed command's
+diagnostics (`execError`) and a settled failure (`settledError`) gain the optional
+`stdoutOmittedBytes` and `stderrOmittedBytes`, how many bytes are missing between a stream's head
+and tail ([command effects](command-effects.md)). Older records read, replay and resume unchanged: a
+cut stream in them stays one string, whose join is not marked, and nothing backfills the counts. A
+revision-30 build refuses to resume, fork or rewrite a revision-31 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

@@ -88,7 +88,13 @@ import {
 } from './files.js';
 import { executeCommand, prepareExec, processRequest } from './exec.js';
 import { execIdentityKey, type InternalExecIdentity } from './exec-identity.js';
-import { execResultSchema, pollExecOptionsSchema, stepExecOptionsSchema } from './exec-schema.js';
+import { isCompleteResult } from './exec-output.js';
+import {
+  execResultIdentitySchema,
+  execResultSchema,
+  pollExecOptionsSchema,
+  stepExecOptionsSchema,
+} from './exec-schema.js';
 import { recordInnerCommands } from './inner-commands.js';
 import { createStepExec, type StepExecDependencies, type StepExecHandle } from './step-exec.js';
 import { ExecError, failureAroundCommand } from './exec-error.js';
@@ -2838,11 +2844,11 @@ export async function runWorkflow<
                 ...Object.fromEntries(Object.entries(summary).filter(([key]) => key !== 'command')),
                 helper,
               }),
-          schema: jsonSchema,
+          schema: schema === null ? schemaJson(execResultIdentitySchema) : jsonSchema,
           ...(onError === 'return' ? { onError } : {}),
         });
         // The settled error of a command carries ExecStepError's process fields.
-        return effect<T, TMode>({
+        const outcome = await effect<T, TMode>({
           id,
           kind: 'exec',
           schema: outputSchema,
@@ -2875,6 +2881,17 @@ export async function runWorkflow<
             ? {}
             : { isolation: { value: isolation, cwd: prepared.summary.cwd } }),
         });
+        // `fail` promises complete text, which a step that completed under another mode may lack.
+        if (schema === null && prepared.settings.overflow === 'fail') {
+          const settled = (
+            onError === 'return' ? outcome : { ok: true, value: outcome }
+          ) as Settled<ExecResult>;
+          if (settled.ok && !isCompleteResult(settled.value))
+            throw new Error(
+              `Step ${id} is saved with incomplete output, which overflow: 'fail' never returns. Use a new step ID, or fork the run and invalidate the step.`,
+            );
+        }
+        return outcome;
       });
     }
 

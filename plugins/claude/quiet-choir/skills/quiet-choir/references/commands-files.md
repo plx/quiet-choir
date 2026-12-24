@@ -39,10 +39,11 @@ replays on resume without running the command. `ExecStepError` adds these proces
 - `code` and `signal`, how the process ended.
 - `stdoutTail` and `stderrTail`, the last 1024 characters of each stream.
 - `stdoutHead` and `stderrHead`, the start of a stream that its tail misses, at most 1024
-  characters. A stream that fits in its tail has no head, and the two never overlap. Text between
-  them is lost when the stream was longer than 2048 characters. A tool that prints its error first
-  and a stack trace after it keeps both.
-- `truncated`, whether the capture was incomplete, so that the heads and tails may miss output.
+  characters. A stream that fits in its tail has no head, and the two never overlap. A tool that
+  prints its error first and a stack trace after it keeps both.
+- `stdoutOmittedBytes` and `stderrOmittedBytes`, how many bytes are missing between the head and the
+  tail. Absent when the two hold the whole stream, so that you can join them.
+- `truncated`, whether the capture itself was incomplete.
 - `durationMs`, how long the final attempt's process ran, not how long the step took. It differs
   between executions, so give a prompt or a later step's `input` only the fields it needs.
 - `started`, false when the command never ran: a missing executable or working directory, a
@@ -71,28 +72,58 @@ missing process adapter still reject and leave the step unfinished. `okExitCodes
 older alternative: it records ordinary nonzero exits as completed results, but signals and timeouts
 still fail and `ctx.exec.json` keeps only the parsed value, not the exit code.
 
-Commands default to a five-minute deadline and 1 MiB **per stream**. Plain commands continue after
-output overflow, retaining the first and last half of each stream's byte cap. No separator is
-inserted; inspect `truncated`. The step completes with that result, so a resume replays it even
-under a larger `maxOutputBytes`. When partial output would mislead, as in a listing, pass
-`overflow: 'fail'`: the command is stopped and the attempt fails with kind `output-limit`, so the
-step stays unfinished and a resume with a larger `maxOutputBytes` runs it again. The `std.exec` Git
-helpers do this. With `onError: 'return'` that failure settles and replays like any other, so a
-larger cap then needs a new step ID, or a fork that invalidates the step. JSON commands always fail
-on overflow and refuse `overflow: 'truncate'`. A capture is also incomplete when a process that left
-the command's group kept its pipes open; a larger cap does not help there. POSIX adapters own the
-process group, reap same-group descendants after exit, and bound inherited-pipe draining. A child
-that escapes into a separate session/group is outside that ownership, as with native agents. Windows
-process-tree semantics are weaker; filesystem durability uses the existing local POSIX contract.
+Commands default to a five-minute deadline and 1 MiB **per stream** (`maxOutputBytes`). A plain
+command that prints more still finishes. In its result, a stream within the cap is a string, and a
+longer one is an `OutputExcerpt`: `{ head, tail, omittedBytes }`, the two ends as separate values
+and how many bytes neither has. They are never joined. A character that the cut splits is left out
+and counted as omitted. `overflow` chooses what to keep:
+
+| `overflow` | A stream longer than `maxOutputBytes`                                         |
+| ---------- | ----------------------------------------------------------------------------- |
+| `truncate` | Keeps its first and its last half. The default of plain commands.             |
+| `head`     | Keeps only its start; `tail` is empty. Use it for a diff or a listing.        |
+| `tail`     | Keeps only its end; `head` is empty. Use it for a log that ends in a verdict. |
+| `fail`     | Stops the command, and the attempt fails with kind `output-limit`.            |
+
+TypeScript therefore asks you to say what a long stream means before you read one. When you need the
+whole text, pass `overflow: 'fail'`: both streams of the result are then plain strings. Otherwise
+check `typeof result.stdout === 'string'`, or render the stream with `std.text.excerpt`, which marks
+the gap. Do not put a stream straight into a template literal: TypeScript accepts it there, and an
+excerpt prints as `[object Object]`.
+
+<!-- skills-check: fragment; reason: commands of a workflow body; ctx and std come from the surrounding workflow. -->
+
+```ts
+const sha = (
+  await ctx.exec('sha', ['git', 'rev-parse', 'HEAD'], { overflow: 'fail' })
+).stdout.trim();
+// At most 60 kB of the diff enters the checkpoint, and the prompt says how much is missing.
+const { stdout } = await ctx.exec('diff', ['git', 'diff', 'main...HEAD'], {
+  maxOutputBytes: 60_000,
+  overflow: 'head',
+});
+const evidence = std.text.fence(std.text.excerpt(stdout), 'diff');
+```
+
+A cut result completes the step, so a resume replays it even under a larger `maxOutputBytes`. A step
+that fails under `fail` stays unfinished, and a resume with a larger cap runs it again. The
+`std.exec` Git helpers use `fail`. With `onError: 'return'` that failure settles and replays like
+any other, so a larger cap then needs a new step ID, or a fork that invalidates the step. `fail`
+also refuses a step that completed earlier with incomplete output. JSON commands always fail on
+overflow and refuse the other modes. `truncated` says that a stream was cut. It is also true when a
+process that left the command's group kept its pipes open: that stream is a string without its end,
+and a larger cap does not help. POSIX adapters own the process group, reap same-group descendants
+after exit, and bound inherited-pipe draining. A child that escapes into a separate session/group is
+outside that ownership, as with native agents. Windows process-tree semantics are weaker; filesystem
+durability uses the existing local POSIX contract.
 
 Identity covers the command, canonical cwd, hash of the explicit environment overlay, stdin digest,
 `inheritEnv`, `scrubEnv` when it is enabled, the names in `passEnv`, accepted exit codes, output
 schema/mode, and `onError` when it is `'return'` (omitting it and passing `'throw'` are the same
 identity). `timeoutMs`, `maxOutputBytes`, `overflow`, and `retry` are policy, so changing them does
-not invalidate completed work; a result that completed truncated still replays truncated under
-`overflow: 'fail'`. Sticky run policy accepts `kind: 'exec'`, timeout/output caps, and retry.
-Unfinished effects retain the existing explicit redefinition/history behavior; completed identity
-changes require a new run or an appropriate fork. Repeated observations need fresh IDs or a
+not invalidate completed work. Sticky run policy accepts `kind: 'exec'`, timeout/output caps, and
+retry. Unfinished effects retain the existing explicit redefinition/history behavior; completed
+identity changes require a new run or an appropriate fork. Repeated observations need fresh IDs or a
 read-only `ctx.poll`: a command poll runs one command per check, and an observer can run its
 commands through `context.exec`.
 

@@ -3,8 +3,9 @@
  * helpers are deterministic in their arguments: the same parts always render the same text, and a
  * completed call replays. {@link brief} gives every default std prompt one layout (task, then
  * `## Context`, `## Guidance` and `## Output` sections); the rest are small building blocks for
- * Markdown lists and fences, byte- and character-safe clipping, cleaning command output, and
- * checking that a quote occurs in its source ({@link findQuote}).
+ * Markdown lists and fences, byte- and character-safe clipping, showing what is missing from long
+ * command output ({@link excerpt}), cleaning it, and checking that a quote occurs in its source
+ * ({@link findQuote}).
  *
  * The report renderers {@link findings}, {@link checklist}, {@link gate}, {@link plan} and
  * {@link commits} turn std data and pattern results into Markdown for a pull request comment, a
@@ -30,7 +31,7 @@
  *
  * @module
  */
-import type { Prompt } from '../index.js';
+import type { CapturedOutput, OutputExcerpt, Prompt } from '../index.js';
 import { json } from './exec.js';
 import type {
   Assessment,
@@ -268,6 +269,47 @@ export function clip(text: string, maxBytes: number, marker: string = CLIP_MARKE
     end += char.length;
   }
   return text.slice(0, end) + marker;
+}
+
+/** The two ends of a cut stream with a line between them that says how much is missing. */
+function showGap({ head, tail, omittedBytes }: OutputExcerpt): string {
+  const gap = `[… ${String(omittedBytes)} ${omittedBytes === 1 ? 'byte' : 'bytes'} omitted …]`;
+  const before = head === '' || head.endsWith('\n') ? head : `${head}\n`;
+  return `${before}${gap}${tail === '' ? '' : `\n${tail}`}`;
+}
+
+/**
+ * The text of a captured command stream, such as `ExecResult.stdout`, for a prompt or a report. A
+ * complete stream is returned as it is. A stream that was longer than its cap is its start, a line
+ * `[… 5120 bytes omitted …]` and its end, so a reader sees where text is missing.
+ *
+ * ```ts
+ * const diff = await ctx.exec('diff', ['git', 'diff', range], {
+ *   maxOutputBytes: 60_000,
+ *   overflow: 'head',
+ * });
+ * const evidence = std.text.fence(std.text.excerpt(diff.stdout), 'diff');
+ * // Or place the two ends yourself.
+ * const log = std.text.excerpt(
+ *   tests.stdout,
+ *   ({ head, tail }) => `The log starts:\n${head}\n\nIt ends:\n${tail}`,
+ * );
+ * ```
+ *
+ * For a failed command, pass the ends that its error keeps: `{ head: error.stderrHead ?? '', tail:
+ * error.stderrTail ?? '', omittedBytes: error.stderrOmittedBytes ?? 0 }`. With no bytes omitted the
+ * two ends are the whole text, and are joined.
+ *
+ * @param output - The captured stream.
+ * @param render - Renders the two ends of a cut stream instead of the default layout.
+ * @returns The complete text, or the rendered excerpt.
+ */
+export function excerpt(
+  output: CapturedOutput,
+  render: (cut: OutputExcerpt) => string = showGap,
+): string {
+  if (typeof output === 'string') return output;
+  return output.omittedBytes === 0 ? output.head + output.tail : render(output);
 }
 
 /**

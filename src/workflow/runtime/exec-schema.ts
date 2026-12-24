@@ -43,7 +43,7 @@ export const execOptionsSchema = z.strictObject({
     .optional(),
   timeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
   maxOutputBytes: z.number().int().positive().max(2_147_483_647).optional(),
-  overflow: z.enum(['truncate', 'fail']).optional(),
+  overflow: z.enum(['truncate', 'head', 'tail', 'fail']).optional(),
   retry: retryPolicySchema.optional(),
   onError: z.enum(['throw', 'return']).optional(),
   meta: z.record(z.string(), z.json()).optional(),
@@ -54,14 +54,33 @@ export const stepExecOptionsSchema = execOptionsSchema.omit({ worktree: true, re
 export const pollExecOptionsSchema = stepExecOptionsSchema.extend({
   live: z.boolean().optional(),
 });
-/** @internal */
-export const execResultSchema = z.object({
+/** A stream's text, or its separate ends when it was longer than its cap. @internal */
+export const capturedOutputSchema = z.union([
+  z.string(),
+  z.strictObject({
+    head: z.string(),
+    tail: z.string(),
+    omittedBytes: z.number().int().positive(),
+  }),
+]);
+/**
+ * The plain result as step identity hashes it: frozen, so that a completed command recorded before
+ * a cut stream kept its ends apart (#764) keeps its fingerprint. Results are validated with
+ * {@link execResultSchema}.
+ * @internal
+ */
+export const execResultIdentitySchema = z.object({
   code: z.number().int().nullable(),
   signal: z.string().nullable(),
   stdout: z.string(),
   stderr: z.string(),
   truncated: z.boolean(),
   durationMs: z.number().nonnegative(),
+});
+/** @internal */
+export const execResultSchema = execResultIdentitySchema.extend({
+  stdout: capturedOutputSchema,
+  stderr: capturedOutputSchema,
 });
 /** @internal */
 export const execSummarySchema = z.object({
@@ -84,8 +103,11 @@ export const execDiagnosticsSchema = z.object({
   // Revision 23 (#762): present only when the tail misses the start.
   stdoutHead: z.string().max(1024).optional(),
   stdoutTail: z.string().max(1024),
+  // Revision 29 (#764): present only when bytes are missing between the head and the tail.
+  stdoutOmittedBytes: z.number().int().positive().optional(),
   stderrHead: z.string().max(1024).optional(),
   stderrTail: z.string().max(1024),
+  stderrOmittedBytes: z.number().int().positive().optional(),
   truncated: z.boolean(),
   durationMs: z.number().nonnegative(),
   // Revision 23 (#760): absent when unknown.

@@ -10,8 +10,8 @@ import {
 } from '../../harnesses/fixture.js';
 import type { ErrorKind, JsonValue } from '../runtime/model.js';
 import { SETTLED_PARSED_MAX_BYTES } from '../runtime/exec.js';
-import { EXEC_HEAD_LIMIT, EXEC_TAIL_LIMIT } from '../runtime/exec-error.js';
-import type { ExecStepError, ExecSummary } from '../runtime/exec-model.js';
+import { EXEC_HEAD_LIMIT, EXEC_TAIL_LIMIT } from '../runtime/exec-output.js';
+import type { CapturedOutput, ExecStepError, ExecSummary } from '../runtime/exec-model.js';
 import { execResultSchema, execSummarySchema } from '../runtime/exec-schema.js';
 import {
   MAX_INNER_COMMAND_BYTES,
@@ -435,8 +435,10 @@ interface ExecFailure {
   readonly signal?: string | null | undefined;
   readonly stdoutHead?: string | undefined;
   readonly stdoutTail?: string | undefined;
+  readonly stdoutOmittedBytes?: number | undefined;
   readonly stderrHead?: string | undefined;
   readonly stderrTail?: string | undefined;
+  readonly stderrOmittedBytes?: number | undefined;
   readonly parsed?: JsonValue | undefined;
   /** Whether the runner cut the captured output. */
   readonly truncated?: boolean | undefined;
@@ -444,9 +446,41 @@ interface ExecFailure {
   readonly started?: boolean | undefined;
 }
 
-/** The recorded output of one stream: its head, when the tail misses it, followed by its tail. */
-function recordedOutput(head: string | undefined, tail: string | undefined): string {
-  return `${head ?? ''}${tail ?? ''}`;
+/**
+ * The recorded output of one stream: its whole text, or its ends when bytes are missing between
+ * them. A record from before schema revision 31 does not say so, and gives its ends as one text.
+ */
+function recordedOutput(
+  head: string | undefined,
+  tail: string | undefined,
+  omittedBytes: number | undefined,
+): CapturedOutput {
+  return omittedBytes === undefined
+    ? `${head ?? ''}${tail ?? ''}`
+    : { head: head ?? '', tail: tail ?? '', omittedBytes };
+}
+
+/** The recorded streams of a failed command. */
+function recordedStreams(failure: ExecFailure): Record<'stdout' | 'stderr', CapturedOutput> {
+  const { stdoutHead, stdoutTail, stdoutOmittedBytes } = failure;
+  const { stderrHead, stderrTail, stderrOmittedBytes } = failure;
+  return {
+    stdout: recordedOutput(stdoutHead, stdoutTail, stdoutOmittedBytes),
+    stderr: recordedOutput(stderrHead, stderrTail, stderrOmittedBytes),
+  };
+}
+
+/**
+ * The `truncated` field of a failed command whose rule writes `streams`. An excerpt says that the
+ * capture was cut, but a failure's record keeps only the ends of long output, also of a complete
+ * capture: then the rule says so.
+ */
+function recordedTruncation(
+  { truncated }: ExecFailure,
+  ...streams: readonly (CapturedOutput | undefined)[]
+): Pick<FixtureExecCall, 'truncated'> {
+  if (truncated === true) return { truncated };
+  return streams.some((stream) => typeof stream === 'object') ? { truncated: false } : {};
 }
 
 /**
@@ -469,15 +503,14 @@ function execFailureRule(
  * which its record lacks. The fixture schema needs a message, so an empty one is replaced.
  */
 function errorOutcome(failure: ExecFailure): ExecOutcome {
-  const { message, kind, code, signal, truncated, started, parsed } = failure;
-  const stdout = recordedOutput(failure.stdoutHead, failure.stdoutTail);
-  const stderr = recordedOutput(failure.stderrHead, failure.stderrTail);
+  const { message, kind, code, signal, started, parsed } = failure;
+  const { stdout, stderr } = recordedStreams(failure);
   const diagnostics = {
     ...(code === undefined || code === null ? {} : { code }),
     ...(signal === undefined || signal === null ? {} : { signal }),
     ...(stdout === '' ? {} : { stdout }),
     ...(stderr === '' ? {} : { stderr }),
-    ...(truncated === true ? { truncated } : {}),
+    ...recordedTruncation(failure, stdout, stderr),
     ...(started === undefined ? {} : { started }),
     ...(parsed === undefined ? {} : { parsed }),
   };
@@ -497,8 +530,8 @@ function errorOutcome(failure: ExecFailure): ExecOutcome {
  * timeouts, signal kills, `output-limit` and a custom process runner's own errors are not such
  * results.
  *
- * The rule carries the code and the recorded output, each stream's head followed by its tail, which
- * is all the workflow saw and which a replay cuts into the same head and tail. When the failure kept
+ * The rule carries the code and the recorded output, each stream's whole text or its two ends, which
+ * is all the workflow saw and which a replay bounds to the same ends. When the failure kept
  * `parsed`, the rule uses `json: parsed` unless that text is complete JSON that parses to it in
  * another layout (pretty-printed output under 2048 characters keeps its bytes), so cut output still
  * reproduces `parsed`, and export, replay and export again give the same rule.
@@ -541,15 +574,17 @@ function rejectedOutcome(summary: ExecSummary, failure: ExecFailure): ExecOutcom
   if (!rejectedResult(summary, failure, code)) return undefined;
   if (summary.structured && failure.truncated === true) return undefined;
   const { parsed, stdoutHead, stdoutTail = '' } = failure;
-  const stdout = recordedOutput(stdoutHead, stdoutTail);
-  const stderr = recordedOutput(failure.stderrHead, failure.stderrTail);
+  const { stdout, stderr } = recordedStreams(failure);
   const cut =
     stdoutHead === undefined
       ? stdoutTail.length >= EXEC_TAIL_LIMIT
       : stdoutHead.length >= EXEC_HEAD_LIMIT;
   if (summary.structured && parsed === undefined && cut) return undefined;
-  let output: { json: JsonValue } | { stdout: string } = { stdout };
-  if (parsed !== undefined && (stdout === JSON.stringify(parsed) || !parsesTo(stdout, parsed))) {
+  let output: { json: JsonValue } | { stdout: CapturedOutput } = { stdout };
+  if (
+    parsed !== undefined &&
+    (typeof stdout !== 'string' || stdout === JSON.stringify(parsed) || !parsesTo(stdout, parsed))
+  ) {
     if (Buffer.byteLength(JSON.stringify(parsed), 'utf8') > SETTLED_PARSED_MAX_BYTES)
       return undefined;
     output = { json: parsed };
@@ -558,7 +593,7 @@ function rejectedOutcome(summary: ExecSummary, failure: ExecFailure): ExecOutcom
     ...output,
     ...(stderr === '' ? {} : { stderr }),
     ...(code === 0 ? {} : { code }),
-    ...(failure.truncated === true ? { truncated: true } : {}),
+    ...recordedTruncation(failure, 'stdout' in output ? output.stdout : undefined, stderr),
   };
 }
 

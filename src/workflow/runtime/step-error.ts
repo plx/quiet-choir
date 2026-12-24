@@ -139,6 +139,9 @@ export const stepErrorSchema = z.object({
   // Revision 23 (#760, #761, #762).
   stdoutHead: z.string().max(1024).optional(),
   stderrHead: z.string().max(1024).optional(),
+  // Revision 29 (#764).
+  stdoutOmittedBytes: z.number().int().positive().optional(),
+  stderrOmittedBytes: z.number().int().positive().optional(),
   truncated: z.boolean().optional(),
   durationMs: z.number().nonnegative().optional(),
   started: z.boolean().optional(),
@@ -247,15 +250,17 @@ export function execStepError(error: unknown, attempts: number, ran?: boolean): 
   const failure = { ...stepError(error, attempts), ...(started === undefined ? {} : { started }) };
   if (!(error instanceof ExecError)) return failure;
   const { diagnostics } = error;
-  const { stdoutHead, stderrHead } = diagnostics;
+  const { stdoutHead, stderrHead, stdoutOmittedBytes, stderrOmittedBytes } = diagnostics;
   return {
     ...failure,
     code: diagnostics.code,
     signal: diagnostics.signal,
     ...(stdoutHead === undefined ? {} : { stdoutHead: stdoutHead.slice(0, 1024) }),
     stdoutTail: diagnostics.stdoutTail.slice(-1024),
+    ...(stdoutOmittedBytes === undefined ? {} : { stdoutOmittedBytes }),
     ...(stderrHead === undefined ? {} : { stderrHead: stderrHead.slice(0, 1024) }),
     stderrTail: diagnostics.stderrTail.slice(-1024),
+    ...(stderrOmittedBytes === undefined ? {} : { stderrOmittedBytes }),
     truncated: diagnostics.truncated,
     durationMs: diagnostics.durationMs,
     ...(error.parsed === undefined ? {} : { parsed: error.parsed }),

@@ -299,6 +299,37 @@ describe('clipping', () => {
   });
 });
 
+describe('excerpt (#764)', () => {
+  it('returns a complete stream as it is, and never calls the template', () => {
+    expect(text.excerpt('one\ntwo\n', () => 'cut')).toBe('one\ntwo\n');
+    expect(text.excerpt('')).toBe('');
+  });
+
+  it('marks the gap of a cut stream on a line of its own', () => {
+    const marked = (head: string, tail: string, omittedBytes: number) =>
+      text.excerpt({ head, tail, omittedBytes });
+    expect(marked('start', 'end\n', 5120)).toBe('start\n[… 5120 bytes omitted …]\nend\n');
+    expect(marked('start\n', 'end', 1)).toBe('start\n[… 1 byte omitted …]\nend');
+    // Under overflow 'head' and 'tail' the other end is empty.
+    expect(marked('start', '', 7)).toBe('start\n[… 7 bytes omitted …]');
+    expect(marked('', 'end', 7)).toBe('[… 7 bytes omitted …]\nend');
+  });
+
+  it('gives a template the two ends as separate values', () => {
+    const cut = { head: 'start', tail: 'end', omittedBytes: 9 };
+    expect(
+      text.excerpt(
+        cut,
+        ({ head, tail, omittedBytes }) => `${head}|${tail}|${String(omittedBytes)}`,
+      ),
+    ).toBe('start|end|9');
+  });
+
+  it('joins the ends of a failed command when nothing is missing between them', () => {
+    expect(text.excerpt({ head: 'sta', tail: 'rt', omittedBytes: 0 }, () => 'cut')).toBe('start');
+  });
+});
+
 describe('cleaning and naming', () => {
   it('strips ANSI escape sequences', () => {
     const esc = '\u001b';

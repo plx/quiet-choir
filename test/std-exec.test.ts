@@ -145,7 +145,7 @@ it('git replays a step completed before overflow existed, and refuses a truncate
     const resumed = runWorkflow(saved, { ...run, resume: true });
     if (truncated)
       await expect(resumed).rejects.toThrow(
-        /Incomplete Git output: log\. .* new step ID, or fork the run and invalidate the step\./u,
+        /Step log is saved with incomplete output, .* new step ID, or fork the run and invalidate the step\./u,
       );
     else expect((await resumed).output).toBe('listing');
   }

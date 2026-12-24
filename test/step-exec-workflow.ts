@@ -21,7 +21,7 @@ export const lifecycle = defineWorkflow({
         const script = existsSync(input.resumed)
           ? `process.stdout.write('done')`
           : `require('node:fs').writeFileSync(${JSON.stringify(input.ready)}, String(process.pid)); ${cappedHang}`;
-        return (await context.exec([process.execPath, '-e', script])).stdout;
+        return (await context.exec([process.execPath, '-e', script], { overflow: 'fail' })).stdout;
       },
     }),
 });

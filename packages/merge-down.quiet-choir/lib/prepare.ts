@@ -42,12 +42,11 @@ export async function resolvePaths(
 ): Promise<Paths> {
   let base = root === undefined ? null : resolve(ctx.cwd, root);
   if (base === null) {
-    const common = await ctx.exec('git-common-dir', [
-      'git',
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-common-dir',
-    ]);
+    const common = await ctx.exec(
+      'git-common-dir',
+      ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+      { overflow: 'fail' },
+    );
     base = `${dirname(common.stdout.trim())}-merge-down-package`;
   }
   return {

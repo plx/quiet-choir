@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type {
+  CapturedOutput,
   Command,
   ExecResult,
   ProcessRunRequest,
@@ -10,6 +11,11 @@ import { digest } from '../workflow/runtime/json.js';
 import type { HarnessInvocation, JsonValue } from '../harness-kit.js';
 import { ConfigurationError, matchesStepGlob } from '../harness-kit.js';
 import { parseHarnessFixtures, type FixtureExecCall, type HarnessFixtures } from './fixture.js';
+
+/** Whether a stream of a rule is an excerpt, so that its capture was cut unless the rule denies it. */
+function cut(...streams: readonly CapturedOutput[]): boolean {
+  return streams.some((stream) => typeof stream !== 'string');
+}
 
 /** A matched command rule and its index in the fixture file's `exec` array. @internal */
 export interface FixtureExecMatch {
@@ -93,14 +99,9 @@ export class FixtureExecRules {
    * error rule has no result: use {@link FixtureExecRules.answer}, which rejects for it.
    */
   public result(rule: FixtureExecCall): ExecResult {
-    return {
-      code: rule.code ?? 0,
-      signal: null,
-      stdout: Object.hasOwn(rule, 'json') ? JSON.stringify(rule.json) : (rule.stdout ?? ''),
-      stderr: rule.stderr ?? '',
-      truncated: rule.truncated ?? false,
-      durationMs: 0,
-    };
+    const stdout = Object.hasOwn(rule, 'json') ? JSON.stringify(rule.json) : (rule.stdout ?? '');
+    const { code = 0, stderr = '', truncated = cut(stdout, stderr) } = rule;
+    return { code, signal: null, stdout, stderr, truncated, durationMs: 0 };
   }
 
   /**
@@ -116,7 +117,7 @@ export class FixtureExecRules {
       signal = null,
       stdout = '',
       stderr = '',
-      truncated = false,
+      truncated = cut(stdout, stderr),
       started = null,
       parsed,
     } = rule.diagnostics ?? {};

@@ -33,6 +33,7 @@ import { shimGit } from './git-shim.js';
 // specifier the root typecheck does not follow; the package's own typecheck covers them.
 vi.mock('quiet-choir', () => import('../src/index.js'));
 vi.mock('quiet-choir/github', () => import('../src/integrations/github.js'));
+vi.mock('quiet-choir/std', () => import('../src/std/index.js'));
 const lib = async <T>(name: string): Promise<T> => {
   const url = new URL(`../packages/merge-down.quiet-choir/lib/${name}.ts`, import.meta.url);
   return (await import(url.href)) as T;

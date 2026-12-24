@@ -73,19 +73,23 @@ export interface ExecOptions {
   /** Per-stream retained bytes, default 1048576; `overflow` decides what happens past them. */
   readonly maxOutputBytes?: number;
   /**
-   * What happens to output past `maxOutputBytes`. `truncate`, the default of plain exec, keeps the
-   * first and last half and completes with `truncated: true`. `fail` stops the command and fails
-   * the attempt with kind `output-limit`, as `exec.json` always does; it refuses `truncate`.
+   * What happens to a stream longer than `maxOutputBytes`. `truncate`, the default of plain exec,
+   * keeps its first and its last half; `head` keeps only its start and `tail` only its end. The
+   * command finishes, and the stream is an {@link OutputExcerpt} in the result. `fail` stops the
+   * command and fails the attempt with kind `output-limit`, as `exec.json` always does; `exec.json`
+   * refuses the other modes.
    *
-   * Use `fail` when partial output would mislead: the step stays unfinished, so a resume with a
-   * larger `maxOutputBytes` runs the command again, while a truncated result completes the step and
-   * replays as it is. With `onError: 'return'` the failure settles and replays too, so a larger cap
-   * then needs a new step ID, or a fork that invalidates the step.
+   * Use `fail` when partial output would mislead: the result's streams are then plain strings, and
+   * the step stays unfinished, so a resume with a larger `maxOutputBytes` runs the command again. A
+   * cut result completes the step and replays as it is. With `onError: 'return'` the failure
+   * settles and replays too, so a larger cap then needs a new step ID, or a fork that invalidates
+   * the step.
    *
-   * Policy, not replay identity, like the cap: changing it never refuses a resume, and a result
-   * that completed truncated still replays truncated under `fail`.
+   * Policy, not replay identity, like the cap: changing it never reruns a completed command. A step
+   * that completed with incomplete output rejects under `fail`, because it has no complete text to
+   * return; use a new step ID, or fork the run and invalidate the step.
    */
-  readonly overflow?: 'truncate' | 'fail';
+  readonly overflow?: 'truncate' | 'head' | 'tail' | 'fail';
   /** Explicit retries for commands safe to repeat. */
   readonly retry?: RetryPolicy;
   /**
@@ -119,15 +123,22 @@ export interface ExecStepError extends StepError {
   readonly signal?: string | null;
   /**
    * Start of the captured stdout, at most 1024 characters, present only when `stdoutTail` misses
-   * it. The two never overlap; text between them is missing when the capture was longer.
+   * it. The two never overlap.
    */
   readonly stdoutHead?: string;
   /** Last 1024 characters of stdout. */
   readonly stdoutTail?: string;
+  /**
+   * How many bytes of stdout are missing between its head and its tail. Absent when the two hold
+   * all of it.
+   */
+  readonly stdoutOmittedBytes?: number;
   /** Start of the captured stderr that `stderrTail` misses, like `stdoutHead`. */
   readonly stderrHead?: string;
   /** Last 1024 characters of stderr. */
   readonly stderrTail?: string;
+  /** How many bytes of stderr are missing, like `stdoutOmittedBytes`. */
+  readonly stderrOmittedBytes?: number;
   /** Whether output capture was incomplete, so the heads and tails may miss output. */
   readonly truncated?: boolean;
   /**
@@ -150,17 +161,44 @@ export interface ExecStepError extends StepError {
   readonly parsed?: JsonValue;
 }
 
-/** Captured command result, checkpointed by plain exec. */
-export interface ExecResult {
+/**
+ * What is left of a stream longer than its cap: its two ends, as separate values, and how much is
+ * missing between them. They are not one text, so show the gap when you put them together, as
+ * `std.text.excerpt` does.
+ */
+export type OutputExcerpt = Readonly<{
+  /** The start of the stream; empty under `overflow: 'tail'`. */
+  head: string;
+  /** The end of the stream; empty under `overflow: 'head'`. */
+  tail: string;
+  /**
+   * How many bytes the command printed that neither end has. A character that the cut splits is
+   * left out of its end and counted here.
+   */
+  omittedBytes: number;
+}>;
+
+/** A captured stream: its text, or the ends of one that was longer than its cap. */
+export type CapturedOutput = string | OutputExcerpt;
+
+/**
+ * Captured command result, checkpointed by plain exec. With `overflow: 'fail'` it is an
+ * `ExecResult<string>`: nothing is missing and both streams are plain text. Otherwise check
+ * `typeof result.stdout === 'string'` before you read one, or render it with `std.text.excerpt`.
+ */
+export interface ExecResult<TOutput extends CapturedOutput = CapturedOutput> {
   /** Exit code, or null when terminated by a signal. */
   readonly code: number | null;
   /** Termination signal, or null on ordinary exit. */
   readonly signal: string | null;
-  /** UTF-8 output, with head/tail retained on overflow. */
-  readonly stdout: string;
-  /** UTF-8 diagnostics, with head/tail retained on overflow. */
-  readonly stderr: string;
-  /** Output exceeded the cap or inherited pipes could not be fully drained. */
+  /** UTF-8 output: the complete text, or its ends when it was longer than the cap. */
+  readonly stdout: TOutput;
+  /** UTF-8 diagnostics, like `stdout`. */
+  readonly stderr: TOutput;
+  /**
+   * Whether output is missing: a stream was longer than its cap, or a process that outlived the
+   * command kept a pipe open. In that last case the stream is a string without its end.
+   */
   readonly truncated: boolean;
   /** Monotonic wall time including child cleanup. */
   readonly durationMs: number;
@@ -168,6 +206,21 @@ export interface ExecResult {
 
 /** Callable durable command API. */
 export interface ExecFunction {
+  /** Return complete output only, and settle a failure, which output past the cap is. */
+  (
+    id: string,
+    command: Command,
+    options: ExecOptions & { readonly overflow: 'fail'; readonly onError: 'return' },
+  ): Promise<Settled<ExecResult<string>, ExecStepError>>;
+  /** Return complete output only; output past the cap fails the step. */
+  <TMode extends ErrorMode = 'throw'>(
+    id: string,
+    command: Command,
+    options: ExecOptions & {
+      readonly overflow: 'fail';
+      readonly onError?: TMode | undefined;
+    },
+  ): Promise<EffectResult<ExecResult<string>, TMode, ExecStepError>>;
   /** Run once per durable ID and settle a failure; the saved outcome replays without the adapter. */
   (
     id: string,
@@ -231,6 +284,19 @@ export interface PollExecOptions extends StepExecOptions {
  * checkpoint and journal, and a schema does not filter it out. Keep secrets out of command output.
  */
 export interface StepExecFunction<TOptions extends StepExecOptions = StepExecOptions> {
+  /** Return complete output only, and a failure, which output past the cap is, as a value. */
+  (
+    command: Command,
+    options: TOptions & { readonly overflow: 'fail'; readonly onError: 'return' },
+  ): Promise<Settled<ExecResult<string>, ExecStepError>>;
+  /** Return complete output only; output past the cap throws an `ExecError`. */
+  <TMode extends ErrorMode = 'throw'>(
+    command: Command,
+    options: TOptions & {
+      readonly overflow: 'fail';
+      readonly onError?: TMode | undefined;
+    },
+  ): Promise<EffectResult<ExecResult<string>, TMode, ExecStepError>>;
   /** Run a command and return a failure as a value instead of throwing it. It is not replayed. */
   (
     command: Command,
@@ -285,10 +351,11 @@ export interface ProcessRunRequest {
   /** Per-stream byte cap. */
   readonly maxOutputBytes: number;
   /**
-   * `truncate` retains the head and tail of overflowing output; `error` stops the command and
-   * fails with kind `output-limit`, for structured output and `overflow: 'fail'`.
+   * What to do with a stream longer than `maxOutputBytes`. `truncate`, `head` and `tail` keep both
+   * ends, only the start or only the end, and return it as an {@link OutputExcerpt}; `error` stops
+   * the command and fails with kind `output-limit`, for structured output and `overflow: 'fail'`.
    */
-  readonly capture: 'truncate' | 'error';
+  readonly capture: 'truncate' | 'head' | 'tail' | 'error';
   /** Output schema for deterministic/rehearsal adapters; null for plain exec. */
   readonly schema: JsonValue | null;
   /**
@@ -350,15 +417,22 @@ export interface ExecDiagnostics {
   readonly signal: string | null;
   /**
    * Start of the captured stdout, at most 1024 characters, present only when `stdoutTail` misses
-   * it. The two never overlap; text between them is missing when the capture was longer.
+   * it. The two never overlap.
    */
   readonly stdoutHead?: string;
-  /** Last 1024 characters of stdout. */
+  /** Last 1024 characters of stdout, empty when `overflow: 'head'` kept only its start. */
   readonly stdoutTail: string;
+  /**
+   * How many bytes of stdout are missing between its head and its tail. Absent when the two hold
+   * all of it.
+   */
+  readonly stdoutOmittedBytes?: number;
   /** Start of the captured stderr that `stderrTail` misses, like `stdoutHead`. */
   readonly stderrHead?: string;
-  /** Last 1024 characters of stderr. */
+  /** Last 1024 characters of stderr, empty when `overflow: 'head'` kept only its start. */
   readonly stderrTail: string;
+  /** How many bytes of stderr are missing, like `stdoutOmittedBytes`. */
+  readonly stderrOmittedBytes?: number;
   /** Whether output capture was incomplete. */
   readonly truncated: boolean;
   /** Process wall time, or zero when it was not measured. */

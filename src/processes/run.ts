@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { addAbortListener } from 'node:events';
 import { groupMembersExited, groupState, processIdentity, signalProcess } from './identity.js';
 import { outputLimitError } from './output-limit.js';
+import type { CapturedOutput } from '../workflow/runtime/exec-model.js';
 import type { HarnessInvocation, HarnessProcess } from '../workflow/runtime/model.js';
 
 /** Resource limits and command details for a single headless invocation. */
@@ -22,8 +23,13 @@ export interface ProcessRequest {
   readonly env?: Readonly<Record<string, string>>;
   /** False supplies only the explicit overlay, without the parent environment. */
   readonly inheritEnv?: boolean;
-  /** Native protocols default to a combined hard cap; commands can retain per-stream head/tail. */
-  readonly capture?: 'combined-error' | 'truncate' | 'error';
+  /**
+   * What `maxOutputBytes` caps. `combined-error`, the default for native protocols, stops the
+   * process when both streams together pass it. The others cap each stream, for commands: `error`
+   * stops the process, while `truncate`, `head` and `tail` let it finish and keep both ends, only
+   * the start or only the end of a longer stream.
+   */
+  readonly capture?: 'combined-error' | 'truncate' | 'head' | 'tail' | 'error';
   /** Arguments passed directly to the executable without a shell. */
   readonly args: readonly string[];
   /** Working directory for the executable. */
@@ -58,16 +64,21 @@ export interface ProcessRequest {
   readonly trackProcess?: HarnessInvocation['trackProcess'];
 }
 
-/** Captured output and termination status for a bounded process. */
-export interface ProcessResult {
+/**
+ * Captured output and termination status for a bounded process. Its streams are text under the
+ * default `combined-error` capture and in streaming mode, where a failed or streaming invocation
+ * keeps the end of a longer stream. Under the other captures a stream longer than its cap is an
+ * `OutputExcerpt`.
+ */
+export interface ProcessResult<TOutput extends CapturedOutput = string> {
   /** Leader exit code, or null when terminated by signal. */
   readonly code: number | null;
   /** Observed terminating signal, or null for an ordinary exit. */
   readonly signal: NodeJS.Signals | null;
   /** Bounded standard output; streaming mode sends bytes to callbacks instead. */
-  readonly stdout: string;
+  readonly stdout: TOutput;
   /** Bounded standard error, including the retained tail in streaming mode. */
-  readonly stderr: string;
+  readonly stderr: TOutput;
   /** Cleanup or inherited-pipe diagnostics that do not discard a valid result. */
   readonly warnings: readonly string[];
   /** Whether capture or pipe draining omitted bytes. */
@@ -91,7 +102,12 @@ function launchError(binary: string, cause: unknown): Error {
 }
 
 /** Settle independently of inherited pipes, reaping the owned group on every exit path. */
-export function runProcess(request: ProcessRequest): Promise<ProcessResult> {
+export function runProcess(
+  request: ProcessRequest & { readonly capture?: 'combined-error' },
+): Promise<ProcessResult>;
+/** Run a command whose streams are capped each on its own; see {@link ProcessRequest.capture}. */
+export function runProcess(request: ProcessRequest): Promise<ProcessResult<CapturedOutput>>;
+export function runProcess(request: ProcessRequest): Promise<ProcessResult<CapturedOutput>> {
   request.signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const started = performance.now();
@@ -110,11 +126,20 @@ export function runProcess(request: ProcessRequest): Promise<ProcessResult> {
       reject(launchError(request.binary, error));
       return;
     }
-    const stdout = new OutputCapture(request.stream ? 0 : request.maxOutputBytes);
-    const stderr = new OutputCapture(
-      request.stream ? 65_536 : request.maxOutputBytes,
-      !!request.stream,
-    );
+    // A protocol's streams are text, so one that passes its cap keeps only its end.
+    const perStream =
+      !request.stream && request.capture !== undefined && request.capture !== 'combined-error';
+    const keep = !perStream
+      ? 'tail'
+      : request.capture === 'head' || request.capture === 'tail'
+        ? request.capture
+        : 'both';
+    const stdout = new OutputCapture(request.stream ? 0 : request.maxOutputBytes, keep);
+    const stderr = new OutputCapture(request.stream ? 65_536 : request.maxOutputBytes, keep);
+    const captured = (capture: OutputCapture): CapturedOutput => {
+      const output = capture.output();
+      return perStream || typeof output === 'string' ? output : output.tail;
+    };
     const deliveries = new Set<Promise<void>>();
     const pipeDeliveries = new Map<typeof child.stdout, Promise<void>>();
     const warnings: string[] = [];
@@ -228,11 +253,11 @@ export function runProcess(request: ProcessRequest): Promise<ProcessResult> {
               `Process record cleanup: ${error instanceof Error ? error.message : String(error)}`,
             );
         }
-        const result: ProcessResult = {
+        const result: ProcessResult<CapturedOutput> = {
           code,
           signal,
-          stdout: stdout.text(),
-          stderr: stderr.text(),
+          stdout: captured(stdout),
+          stderr: captured(stderr),
           warnings,
           truncated: (!request.stream && (stdout.truncated || stderr.truncated)) || pipesTruncated,
           durationMs: Math.max(0, Math.round(performance.now() - started)),
@@ -354,11 +379,9 @@ export function runProcess(request: ProcessRequest): Promise<ProcessResult> {
       if (!request.stream || capture === stderr) capture.append(chunk);
       const exceeded = request.stream
         ? bytes > request.stream.maxBytes
-        : request.capture === 'truncate'
-          ? false
-          : request.capture === 'error'
-            ? capture.truncated
-            : bytes > request.maxOutputBytes;
+        : !perStream
+          ? bytes > request.maxOutputBytes
+          : request.capture === 'error' && capture.truncated;
       if (exceeded)
         stop(
           outputLimitError(

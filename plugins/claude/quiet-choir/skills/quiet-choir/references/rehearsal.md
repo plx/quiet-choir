@@ -102,20 +102,22 @@ error class. Workflow code that must replay faithfully should branch on `kind` r
 full argv as `argvPrefix` (omitted for a shell command), and the recorded `envSha256` and
 `inputSha256`; environment overlay values and stdin are never read or written, only those digests. A
 structured command exports its parsed value as `json`; a plain one exports `stdout`, plus `stderr`
-and `code` when they are not empty or zero and `truncated: true` when its output was cut. A command
-failure the run settled (`onError: 'return'`) or absorbed (a step left `failed` in a completed run)
-becomes the same kind of rule when a command result can reproduce it: an exit code outside
-`okExitCodes`, an `exec.json` accepted nonzero exit whose stdout is not JSON (kind `process`), or an
-`exec.json` stdout that did not parse or match its schema (kind `schema`). The rule carries the exit
-`code`, the recorded stderr as `stderr`, `truncated: true` when a plain command's output was cut,
-and either the failure's `parsed` value as `json` or the recorded stdout as `stdout` (complete
-pretty-printed JSON under 2048 characters keeps its bytes). The recorded output of a stream is its
-head followed by its tail, at most 1024 characters each. The replay sends that result through the
-same exit-code and schema checks, so the settled error or thrown `ExecError` has the same message,
-kind, code, signal, `truncated`, heads, tails and `parsed`. Long pretty-printed JSON replays compact
-(its `stdoutHead` and `stdoutTail` differ in whitespace), output rebuilt from `parsed` uses the
-checkpoint's sorted key order (a schema failure's message can list its issues in a different order),
-and a replayed `ExecError` reports `durationMs: 0`.
+and `code` when they are not empty or zero and `truncated: true` when its output was cut (a cut
+stream is `{ head, tail, omittedBytes }`, as in the result). A command failure the run settled
+(`onError: 'return'`) or absorbed (a step left `failed` in a completed run) becomes the same kind of
+rule when a command result can reproduce it: an exit code outside `okExitCodes`, an `exec.json`
+accepted nonzero exit whose stdout is not JSON (kind `process`), or an `exec.json` stdout that did
+not parse or match its schema (kind `schema`). The rule carries the exit `code`, the recorded stderr
+as `stderr`, `truncated: true` when a plain command's output was cut, and either the failure's
+`parsed` value as `json` or the recorded stdout as `stdout` (complete pretty-printed JSON under 2048
+characters keeps its bytes). The recorded output of a stream is its text, or, past 2048 characters,
+its head, its tail and the number of bytes between them, with `truncated: false` when the capture
+itself was complete. The replay sends that result through the same exit-code and schema checks, so
+the settled error or thrown `ExecError` has the same message, kind, code, signal, `truncated`,
+heads, tails and `parsed`. Long pretty-printed JSON replays compact (its `stdoutHead` and
+`stdoutTail` differ in whitespace), output rebuilt from `parsed` uses the checkpoint's sorted key
+order (a schema failure's message can list its issues in a different order), and a replayed
+`ExecError` reports `durationMs: 0`.
 
 Every other command failure becomes an [exec error rule](#command-fixtures): a command that could
 not start, a timeout, a signal kill, an `output-limit` failure or a custom runner's own error. It
@@ -274,11 +276,12 @@ plain `--dry-run`:
 Here the poll `ci` sees `pending` on its first check and `success` on its second.
 
 Exactly one of `json` (serialized as stdout), `stdout` and `error` is required. A result rule takes
-`stderr`, default empty, `code` (0-255), default 0, and `truncated`, default false, for output that
-was cut; the result then goes through the step's usual checks: a code outside `okExitCodes` fails
-like a real exit (kind `process`), and `ctx.exec.json` parses and validates the stdout with its
-schema. A truncated result completes a plain command with `truncated: true`, and fails
-`ctx.exec.json` and `overflow: 'fail'` with kind `output-limit`.
+`stderr`, default empty, `code` (0-255), default 0, and `truncated`, for output that was cut.
+`stdout` and `stderr` are text, or the `{ "head": "…", "tail": "…", "omittedBytes": 5120 }` of a
+stream longer than its cap, which makes `truncated` true by default. The result then goes through
+the step's usual checks: a code outside `okExitCodes` fails like a real exit (kind `process`), and
+`ctx.exec.json` parses and validates the stdout with its schema. A truncated result completes a
+plain command as it is, and fails `ctx.exec.json` and `overflow: 'fail'` with kind `output-limit`.
 
 An error rule (`error`: the message, plus an optional `kind` and `diagnostics` that require `error`;
 the rule's own `stderr`, `code` and `truncated` are refused beside it) simulates a command with no

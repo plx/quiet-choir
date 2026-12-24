@@ -22,9 +22,9 @@ export default defineWorkflow({
       const failed = ci.failed.map((check) => check.name).join(', ');
       const prompt = `CI failed on ${sha}: ${failed}. Fix the cause. Do not commit.`;
       await ctx.roster.Editor.text(ctx.id('fix', sha), { prompt });
-      const next = (await ctx.exec(ctx.id('push', sha), { shell: push })).stdout.trim();
-      if (next === sha) return { status: 'stuck', sha, fixes: fixes + 1 };
-      sha = next;
+      const pushed = await ctx.exec(ctx.id('push', sha), { shell: push }, { overflow: 'fail' });
+      if (pushed.stdout.trim() === sha) return { status: 'stuck', sha, fixes: fixes + 1 };
+      sha = pushed.stdout.trim();
     }
   },
 });
