@@ -15,6 +15,9 @@
   nothing on disk tells the two apart, so rm refuses both and says how to check. A dead, released or
   remote owner's tombstone goes with the run, as a sweep would remove it. The legacy guard's
   tombstones are beside the run and are not judged, because rm does not delete them.
+  `workflow inspect` lists the tombstones that rm would refuse in `ownership.displaced`, but not one
+  whose owner still holds a lock at its path, because every release moves the primary lock aside
+  while it holds the guard.
 
 ## Context
 

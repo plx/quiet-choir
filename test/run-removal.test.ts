@@ -455,6 +455,29 @@ describe('workflow rm guards', () => {
         displaced: [{ path, pid: process.pid, host: hostname(), state: 'alive' }],
       });
     });
+
+    it('is not reported while its owner still holds the guard, as during a release', async () => {
+      await completedRun('releasing');
+      const guard = join(stateDir, 'releasing.json.lock');
+      const path = tombstoneOf('releasing');
+      await plant(path, { owner: live() });
+      const observe = async () =>
+        (await inspectRun({ stateDir, runId: 'releasing' })).ownership.displaced;
+
+      await plant(guard, { owner: live() });
+      expect(await observe()).toBeUndefined();
+      expect(refused(await remove('releasing'), 'run.locked').details).toMatchObject({
+        kind: 'guard',
+        role: 'owner',
+      });
+
+      // Another process that holds the guard says nothing about the tombstone's owner.
+      await rm(guard, { recursive: true });
+      await plant(guard, { owner: owner(UNVERIFIABLE, 'other') });
+      expect(await observe()).toEqual([
+        { path, pid: process.pid, host: hostname(), state: 'alive' },
+      ]);
+    });
   });
 
   it('lists the unlock command behind the invocation launcher for a foreign or unreadable lock', async () => {

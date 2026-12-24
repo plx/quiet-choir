@@ -186,7 +186,8 @@ export interface RunLockView {
  * A lock of the run that was moved aside to a `<runId>/lock.<pid>.<uuid>.gone` tombstone although its
  * recorded owner may still be running: another process moved it by mistake and could not put it back,
  * or its owner could not delete it after releasing it. It no longer excludes other writers, but
- * `workflow rm` and `workflow prune` refuse to delete it with the run.
+ * `workflow rm` and `workflow prune` refuse to delete it with the run. A lock whose owner still holds
+ * one of {@link RunOwnership.locks} is not listed: that owner is usually releasing the run.
  */
 export interface DisplacedLockView {
   /** Absolute tombstone path. */
@@ -234,7 +235,10 @@ export interface RunOwnership {
    * owner and any recovery marker. Empty when the run is not locked.
    */
   readonly locks: readonly RunLockView[];
-  /** Set only when a lock of the run was moved aside and its owner may still be running. */
+  /**
+   * Set only when a lock of the run was moved aside, and its owner may still be running and holds none
+   * of `locks`.
+   */
   readonly displaced?: readonly DisplacedLockView[];
 }
 
@@ -290,8 +294,14 @@ async function inspectLock(
 /** Read owner and child liveness without importing workflow code or changing any files. */
 export async function inspectRunOwnership(options: ReadRunOptions): Promise<RunOwnership> {
   const ownership = await inspectLocks(options);
-  // After the locks: a run being released holds its guard until its tombstone is deleted.
-  const displaced = await displacedRunLocks(resolveStateDir(options), options.runId);
+  // Read after the locks. An owner that releases the run moves its own primary lock aside for a moment
+  // and still holds the guard, so its tombstone is not a displaced lock. The guard refuses removal.
+  const holders = ownership.locks.flatMap(({ owner }) =>
+    owner?.state === 'alive' || owner?.state === 'unknown' ? [owner.pid] : [],
+  );
+  const displaced = (await displacedRunLocks(resolveStateDir(options), options.runId)).filter(
+    (lock) => !holders.includes(lock.pid),
+  );
   return displaced.length ? { ...ownership, displaced } : ownership;
 }
 

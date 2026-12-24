@@ -185,11 +185,12 @@ the run before you continue. A tombstone of `lock/` is inside `<runId>/`, so `wo
 alive or unverifiable, and name the tombstone. Wait for that process to exit or stop it. If it no
 longer works on the run, for example because it only failed to delete a lock it had released, delete
 the tombstone directory by hand and retry. That is safe: a tombstone no longer keeps writers out.
-`workflow inspect` shows such a tombstone in a `Lock moved aside` line and in `ownership.displaced`.
-A tombstone of the legacy guard is beside the run and can outlive its removal; a later start or rm
-of the same ID sweeps it once the process has exited. An older build's `recovery/` directory is
-ignored. A lock that resume refuses (incomplete metadata, a damaged marker, or a gone foreign host)
-is cleared with `workflow unlock RUN`, never by deleting the directory; see
+`workflow inspect` shows such a tombstone in a `Lock moved aside` line and in `ownership.displaced`,
+unless its owner still holds another lock of the run, as every owner does for a moment while it
+releases the run. A tombstone of the legacy guard is beside the run and can outlive its removal; a
+later start or rm of the same ID sweeps it once the process has exited. An older build's `recovery/`
+directory is ignored. A lock that resume refuses (incomplete metadata, a damaged marker, or a gone
+foreign host) is cleared with `workflow unlock RUN`, never by deleting the directory; see
 [process ownership](process-lifecycle.md).
 
 ### Worktree administration lock
