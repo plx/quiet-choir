@@ -542,7 +542,10 @@ export interface RunOptions extends WorkflowCodeOptions {
   readonly configuration?: {
     /** The flags. */
     readonly layers?: readonly ConfigurationLayer[];
-    /** Whether a dry run stands for a run with a fixture harness; otherwise the harness says so. */
+    /**
+     * Whether this run, or the run that a dry run stands for, uses a fixture harness for every
+     * agent call that no named harness takes. Without it, `RunOptions.harness` says so.
+     */
     readonly fixture?: boolean;
     /**
      * Resolves to the time of the approval of a project command, or rejects with a
@@ -1629,7 +1632,9 @@ export async function runWorkflow<
     const sessionSalt = (record.sessionSalt ??= randomUUID());
     if (options.launch) record.launch = mergeLaunch(record.launch, options.launch);
     // Saved with the first record of this execution, and never read back: the next one decides anew.
-    const fixtureRun = options.configuration?.fixture ?? harnessKind === 'fixture';
+    // A named adapter beside a fixture harness changes `harnessKind`, but not this.
+    const fixtureRun =
+      options.configuration?.fixture ?? (options.harness?.kind ?? harnessKind) === 'fixture';
     const configuration = effectiveConfiguration(
       [
         ...(options.configuration?.layers ?? []),

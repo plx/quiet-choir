@@ -212,13 +212,15 @@ directories).
 ```
 
 It changes hands exactly like a run lock (same owner, marker, tombstone and sweep rules), but it is
-held only around each Git administration command and a contender waits instead of refusing. It
-records no child processes and changes no storage format. `released: true` is set only by a release
-whose tombstone rename failed: it marks the still-live owner's lock free, so any process recovers it
-at once. Plain `workflow inspect RUN` shows it for a run whose worktree ledger names the repository.
-A lock left by a holder that is gone, on a gone host, or with damaged metadata is cleared with
-`workflow unlock --worktree-admin PATH` (PATH is any path inside the repository), never by deleting
-the directory. See [ADR 0032](decisions/0032-interprocess-worktree-administration-lock.md).
+held only around each Git administration command, and around the
+[copying of ignored files](worktrees.md#ignored-files) by waft, and a contender waits instead of
+refusing. It records no child processes and changes no storage format. `released: true` is set only
+by a release whose tombstone rename failed: it marks the still-live owner's lock free, so any
+process recovers it at once. Plain `workflow inspect RUN` shows it for a run whose worktree ledger
+names the repository. A lock left by a holder that is gone, on a gone host, or with damaged metadata
+is cleared with `workflow unlock --worktree-admin PATH` (PATH is any path inside the repository),
+never by deleting the directory. See
+[ADR 0032](decisions/0032-interprocess-worktree-administration-lock.md).
 
 ## Removing runs
 
@@ -655,11 +657,12 @@ record. Revision 34 (#773) adds the top-level `configuration`: one entry per lay
 ([new checkouts](worktrees.md#prepare-new-checkouts)). It is there to be read; no execution takes a
 command from it. Nested, a checkout in `worktrees.caches` gains the optional `copied`, the names of
 ignored files that were copied into it, and for a `ctx.worktree` handle `created`, which of the
-copying and the hook are done and what they left. `launch.policy` gains `worktrees.files` and
-`hooks`, the text of the two flags. Older records read and resume unchanged. A checkout that such a
-run still has counts as not prepared, so its next step copies the files and runs the hook there. A
-revision-33 build cannot read a record whose launch policy has one of the flags, and refuses to
-resume, fork or rewrite any other revision-34 record.
+copying and the hook are done and what they left, and `preparing`, which is true while they run and
+makes the next effect create the checkout again when they did not finish. `launch.policy` gains
+`worktrees.files` and `hooks`, the text of the two flags. Older records read and resume unchanged. A
+checkout that such a run still has counts as not prepared, so its next step copies the files and
+runs the hook there. A revision-33 build cannot read a record whose launch policy has one of the
+flags, and refuses to resume, fork or rewrite any other revision-34 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

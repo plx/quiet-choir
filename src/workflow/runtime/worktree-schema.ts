@@ -108,6 +108,7 @@ export const worktreeLedgerSchema = z.object({
       created: z
         .object({ steps: z.array(z.enum(['files', 'hook'])), paths: z.array(text) })
         .optional(),
+      preparing: z.literal(true).optional(),
       copied: z
         .object({ names: z.array(text), omitted: z.number().int().positive().optional() })
         .optional(),
@@ -162,7 +163,7 @@ export interface WorktreeLedger {
       /**
        * Which of the steps that run once in a checkout have finished in this shared one, and every
        * path they left there, named as in `preparedPaths`. The reset before an effect keeps these
-       * paths. Absent when none has finished; then they run, or run again, before the next effect.
+       * paths. Absent when none has finished; then they run before the next effect.
        */
       created?: {
         /** `files`: the ignored files were copied. `hook`: `worktree.created` succeeded. */
@@ -170,6 +171,12 @@ export interface WorktreeLedger {
         /** Relative to the checkout root. */
         readonly paths: readonly string[];
       };
+      /**
+       * The copying or the hook has started in this shared checkout, and the preparation has not
+       * finished. The next effect makes the checkout again. In a checkout that an effect has used,
+       * only these two count; in a new one `worktrees.setup` does as well.
+       */
+      preparing?: true;
       /** The ignored files that were copied into this checkout, by name, never their contents. */
       copied?: {
         /** Relative to the checkout root, at most 50. A whole ignored directory is one name. */

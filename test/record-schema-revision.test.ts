@@ -4265,6 +4265,7 @@ describe('records before the preparation of new checkouts (#773)', () => {
     policy: { files: 'cp .env .', hooks: { 'worktree.created': null } },
     cache: {
       created: { steps: ['files', 'hook'], paths: ['.env', 'node_modules'] },
+      preparing: true,
       copied: { names: ['.env'], omitted: 3 },
     },
   };
@@ -4306,6 +4307,7 @@ describe('records before the preparation of new checkouts (#773)', () => {
       { policy: { ...added.policy, hooks: { 'worktree.removed': 'x' } } },
       { cache: { ...added.cache, created: { steps: ['setup'], paths: [] } } },
       { cache: { ...added.cache, copied: { names: [''] } } },
+      { cache: { ...added.cache, preparing: false } },
     ]) {
       await write({ ...added, ...bad } as typeof added);
       await expect(readRun({ stateDir, runId })).rejects.toThrow();

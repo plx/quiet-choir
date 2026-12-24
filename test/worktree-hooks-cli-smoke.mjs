@@ -1,7 +1,8 @@
 // The CLI prepares new checkouts (#773): --worktree-files and --hook reach a run, are saved with it,
 // and are used again by tick and answer --resume and in printed resume commands. A dry run only says
 // what would run, inspect names the sources and the copied files, and a run with a fixture harness
-// needs neither waft nor the workflow's hook. waft is a small fake on PATH.
+// needs neither waft nor the workflow's hook. A package whose command needs an ignored dependency
+// fails in a new checkout and completes after a resume with --hook. waft is a small fake on PATH.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -171,13 +172,20 @@ try {
   writeFileSync(workflow, workflowSource("hooks: { 'worktree.created': 'exit 1' },"));
   writeFileSync(join(root, 'fixture.json'), '{"version":1,"calls":[]}');
   const fixture = ['--harness', `fixture:${join(root, 'fixture.json')}`, ...state];
-  const bare = cli(75, 'execute', workflow, '--run-id', 'f', ...fixture);
-  assert.match(
-    bare.stderr,
-    /The workflow's hook worktree\.created \(exit 1\) does not run with a fixture harness\. Pass --hook to run it\./u,
-  );
   const first = (run) => json(cli(0, 'inspect', run, ...state, '--json')).steps.first.output;
-  assert.equal(first('f'), '');
+  const named = ['--harness', `codex=fixture:${join(root, 'fixture.json')}`];
+  for (const [run, more] of [
+    ['f', []],
+    ['n', named],
+  ]) {
+    const bare = cli(75, 'execute', workflow, '--run-id', run, ...fixture, ...more);
+    assert.match(
+      bare.stderr,
+      /The workflow's hook worktree\.created \(exit 1\) does not run with a fixture harness\. Pass --hook to run it\./u,
+    );
+    assert.doesNotMatch(bare.stderr, /started worktree\.created/u);
+    assert.equal(first(run), '');
+  }
   const copied = cli(
     75,
     'execute',
@@ -192,11 +200,64 @@ try {
   );
   assert.match(copied.stderr, /Copied ignored files into new checkouts with cp /u);
   assert.equal(first('g'), 'secret-valuefrom-hook');
+
+  // A finished package whose command needs a dependency that Git ignores (#773). Someone who only
+  // runs it passes the hook, here on the resume of a run that already failed for that reason. The
+  // hook stands in for `npm ci`, which needs a registry.
+  writeFileSync(join(repo, '.gitignore'), '.env\nnode_modules/\n');
+  rmSync(join(repo, '.worktreeinclude'));
+  mkdirSync(join(repo, 'node_modules', 'dep'), { recursive: true });
+  writeFileSync(join(repo, 'node_modules', 'dep', 'index.js'), 'module.exports = 42;\n');
+  writeFileSync(join(repo, 'a.cjs'), "console.log(require('dep'));\n");
+  git('add', '.');
+  git('commit', '-qm', 'needs a dependency');
+  const pack = join(root, 'verify.quiet-choir');
+  const engine = JSON.stringify(join(project, 'dist/index.js'));
+  mkdirSync(pack);
+  writeFileSync(join(pack, 'package.json'), '{"type":"module"}');
+  writeFileSync(
+    join(pack, 'verify.ts'),
+    `import { defineWorkflow, z } from ${engine};
+export default defineWorkflow({ name: 'verify', version: '1',
+  input: z.object({ command: z.string() }), output: z.number(),
+  run: (ctx, { command }) =>
+    ctx.exec.json('verify', { shell: command }, { worktree: true, schema: z.number() }) });
+`,
+  );
+  writeFileSync(
+    join(pack, 'package.ts'),
+    `import { definePackage } from ${engine};
+import verify from './verify.js';
+export default definePackage({ root: import.meta.dirname, name: 'verify', version: '1',
+  description: 'Verify', whenToUse: 'In this smoke', workflows: [verify], entry: verify });
+`,
+  );
+  cli(
+    1,
+    'execute',
+    pack,
+    '--run-id',
+    'p',
+    '--input',
+    JSON.stringify({ command: `'${process.execPath}' a.cjs` }),
+    ...state,
+  );
+  assert.match(json(cli(0, 'inspect', 'p', ...state, '--json')).error, /Cannot find module 'dep'/u);
+  cli(
+    0,
+    'resume',
+    'p',
+    '--hook',
+    'worktree.created=cp -R "$QUIET_CHOIR_SOURCE_CHECKOUT/node_modules" .',
+    ...state,
+  );
+  assert.equal(json(cli(0, 'inspect', 'p', ...state, '--json')).output, 42);
+
   const startHelp = cli(0, 'start', '--help').stdout;
   assert.match(startHelp, /--worktree-files/u);
   assert.match(startHelp, /--hook/u);
   console.log(
-    'PASS ignored files and a hook prepare new checkouts across execute, tick and answer --resume, dry run, inspect and fixture runs',
+    'PASS ignored files and a hook prepare new checkouts across execute, tick and answer --resume, dry run, inspect, fixture runs and a package',
   );
 } finally {
   rmSync(root, { recursive: true, force: true });

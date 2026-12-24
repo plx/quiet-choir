@@ -521,6 +521,11 @@ or was never prepared. By default it is removed when the run ends or waits, so t
 prepares it again, with the files as they are then. In a checkout that is already prepared, a
 changed hook does not run, and a hook that is new on a resume does.
 
+If the copying or the hook does not finish in a handle's checkout, the next effect or the resume
+makes the checkout again from the handle's latest snapshot. So a corrected `.env` arrives there, and
+the hook never finds half of its own work. The same happens when `worktrees.setup` fails after them
+in a new checkout. What earlier effects left there that Git ignores is lost, as after a removal.
+
 ### Ignored files
 
 `.worktreeinclude` lists files with `.gitignore` patterns. Only files that match and that Git
@@ -544,6 +549,9 @@ config/*.local
 - quiet-choir runs `waft copy --quiet --isolated --source <main worktree> --dest <new checkout>`,
   for at most 5 minutes. `--isolated` leaves out your own waft settings. A `.waft.toml` in the
   repository counts, also without a `.worktreeinclude`.
+- waft reads every worktree of the repository, and fails while Git adds or removes one. So
+  quiet-choir does neither during a copy, and a slow copy holds up the other checkouts. A command of
+  your own runs at any time.
 - **If waft is missing**, the run stops before the agent starts and before a checkout is made.
   Install waft, or pass `--worktree-files off` or another command, and resume.
 - In a bare repository with linked worktrees, or if only the checkout where you started has a
@@ -561,11 +569,13 @@ A command on the command line is a shell command. In code it can also be an argu
 ```
 
 **Agents can read the copies.** Their contents can reach the model provider, the transcript and
-saved command output. The first copy of a run prints the names, and `workflow inspect` shows them
-for each checkout. The run saves names only, never contents. A copy lives as long as its checkout.
-So list development credentials with a short life, and pass `--worktree-files off` when the agents
-read text from strangers and can use the network. A copied `AGENTS.override.md` or `.agents/skills`
-changes what a Codex call loads as instructions, also in restricted mode.
+saved command output. The CLI prints the names at the first copy of a run, and `workflow inspect`
+shows them for each checkout. A program that calls `runWorkflow` gets no message. It finds the names
+in the run record, in `copied` of each entry of `worktrees.caches`. The run saves names only, never
+contents. A copy lives as long as its checkout. So list development credentials with a short life,
+and pass `--worktree-files off` when the agents read text from strangers and can use the network. A
+copied `AGENTS.override.md` or `.agents/skills` changes what a Codex call loads as instructions,
+also in restricted mode.
 
 ### The hook `worktree.created`
 
@@ -586,10 +596,13 @@ The value is a shell command, `{ command, timeoutMs? }` with an argument list or
 `null` for no command. Set a hook in a workflow of your own repository. A general package does not
 know how your repository installs its dependencies, so it should not set one.
 
-- **It must be safe to repeat**, because it runs again if the run stops before it has finished.
-  `npm ci` is.
+- **What it does outside the checkout must be safe to repeat**, such as starting a container. If it
+  does not finish, it runs again, in a new checkout.
 - **It may add only files that Git ignores or does not track.** If it changes tracked files, as
-  `npm install` can change the lockfile, the runtime restores them and warns.
+  `npm install` can change the lockfile, the runtime restores them and warns. It also goes back to
+  the starting commit if the hook checked out a branch, which stays where it is, and puts back a
+  submodule that the hook moved to another commit. If it cannot restore something, the step does not
+  start. `git submodule update --init` is fine.
 - **If it fails** (an exit code other than 0, a signal or the time limit), the step does not start
   and the run fails with a configuration error that has the exit code and the end of the output.
   `retry` and `onError: 'return'` do not apply. Agents that already run finish and are saved. Fix
@@ -598,7 +611,7 @@ know how your repository installs its dependencies, so it should not set one.
 - **Every checkout pays for it**, also that of a reviewer that only reads. Twenty parallel calls run
   twenty installs at once, and only the map's `concurrency` limits them. To skip readers, write
   `[ "$QUIET_CHOIR_WORKTREE_ACCESS" = read ] || npm ci`.
-- The run prints a line when the hook starts and when it ends. Its output is not saved.
+- The CLI prints a line when the hook starts and when it ends. Its output is not saved.
 
 The command gets no input. Its environment is yours, without the variables that describe a
 surrounding agent session and without `GIT_*`, plus:
@@ -633,9 +646,10 @@ A flag replaces `RunOptions`, and `RunOptions` replaces the root workflow's own 
 setting on its own. "Nothing" is a value too: `null` in code, `--hook worktree.created=` on the
 command line, and `off` for the files. A child workflow's settings are ignored.
 
-With a fixture harness, only `RunOptions` and the flags count, and files are off by default. So a
-test needs no waft and pays for no install, and the run prints a line for each setting of the
-workflow that it left out. `worktrees.setup` still runs.
+With a fixture harness (`--harness fixture:FILE`, with or without named ones), only `RunOptions` and
+the flags count, and files are off by default. So a test needs no waft and pays for no install, and
+the CLI prints a line for each setting of the workflow that it left out. `worktrees.setup` still
+runs.
 
 `--worktree-files` and `--hook` are saved with the run, as their text, so keep secrets out of them.
 A resume, `answer --resume` and `workflow tick` use them again, and printed resume commands repeat
@@ -786,7 +800,7 @@ On a handle, ignored files stay between steps. The names of the prepared ones ar
 run, so they are still left out after a resume, even when the resumed run prepares nothing. An
 ignored file that an earlier step made is not prepared, and a later step can add it to Git. But if a
 preparation changes that file, or anything in an ignored directory that a step made, the file or the
-whole directory counts as prepared from then on. If a preparation fails or is interrupted on a
+whole directory counts as prepared from then on. If `worktrees.setup` fails or is interrupted on a
 handle, the runtime cannot tell the two apart, and every ignored file in the checkout then counts as
 prepared. Later effects on a handle see what earlier ones left: if an agent edits the copied `.env`,
 the next one gets the edited file.

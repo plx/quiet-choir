@@ -51,6 +51,7 @@ import {
   stepNames,
   symlinkEscapes,
   untrackedPaths,
+  type RawTreeChange,
 } from './worktree-capture.js';
 
 /** Whether `path` is `root` or inside it, lexically. @internal */
@@ -248,14 +249,14 @@ class HandleLocks {
 /**
  * Git reads every registered worktree's metadata while adding or listing one, so a concurrent add can
  * expose another's half-written admin directory ("failed to read .../commondir"). Every
- * administrative command (`worktree add`, `list`, `remove` and registration repair) is serialized
- * per common Git directory, so linked checkouts of one repository share a single lock, in two
- * layers. This in-process queue orders the calls of every run in this process without polling.
- * Inside it, the repository lock at `<common Git dir>/quiet-choir/worktree-admin.lock` excludes
- * other processes, including `workflow clean` alongside a live run, and recovers a dead owner's
- * lock automatically (ADR 0032). A dry-run's merge target check takes only this queue (see
- * {@link queueAdministration}). Git commands run outside quiet-choir, such as a manual
- * `git worktree add`, are not serialized.
+ * administrative command (`worktree add`, `list`, `remove` and registration repair), and the copying
+ * of ignored files by waft, which reads that metadata too, is serialized per common Git directory, so
+ * linked checkouts of one repository share a single lock, in two layers. This in-process queue orders
+ * the calls of every run in this process without polling. Inside it, the repository lock at
+ * `<common Git dir>/quiet-choir/worktree-admin.lock` excludes other processes, including
+ * `workflow clean` alongside a live run, and recovers a dead owner's lock automatically (ADR 0032). A
+ * dry-run's merge target check takes only this queue (see {@link queueAdministration}). Git commands
+ * run outside quiet-choir, such as a manual `git worktree add`, are not serialized.
  */
 const administration = new HandleLocks();
 
@@ -610,13 +611,14 @@ export class RunWorktrees {
 
   /**
    * Make a ready checkout usable: copy the ignored files and run the hook, each once per checkout,
-   * and then run `worktrees.setup`. Returns the names of what this put there: everything that Git
-   * ignores or does not track, except what an earlier step on the handle left and nothing here
-   * changed. A whole ignored or new directory is one name. The untracked names are saved, because
-   * staging passes over them. All names are saved only for a handle, whose files outlive this step
-   * and a resume; the ledger is written often, and a build can leave thousands of them. What a
-   * command or a local step does in a checkout of its own is not captured (`captures` is false), so
-   * nothing is listed there.
+   * and then run `worktrees.setup`. A shared checkout is marked as `preparing` meanwhile, so that
+   * `ensureCache` makes it again when this does not finish. Returns the names of what this put
+   * there: everything that Git ignores or does not track, except what an earlier step on the handle
+   * left and nothing here changed. A whole ignored or new directory is one name. The untracked names
+   * are saved, because staging passes over them. All names are saved only for a handle, whose files
+   * outlive this step and a resume; the ledger is written often, and a build can leave thousands of
+   * them. What a command or a local step does in a checkout of its own is not captured (`captures`
+   * is false), so nothing is listed there.
    */
   private async prepareCheckout(
     context: WorktreeSetupContext,
@@ -635,13 +637,22 @@ export class RunWorktrees {
     const { hook } = this.settings;
     const command = cache.created?.steps.includes('hook') ? null : hookCommand(hook);
     const creates = files !== null || command !== null;
+    if (creates && shared) cache.preparing = true;
     // A handle without the list is new, or had a preparation that did not finish: list what is there.
     if (!creates && setup === undefined && (prior || !shared)) return new Set(prior);
     const status = async (): Promise<string> =>
       (
         await this.driver().run(
           cache.path,
-          ['status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching'],
+          [
+            'status',
+            '--porcelain',
+            '-z',
+            '--untracked-files=normal',
+            '--ignored=matching',
+            // Also names a submodule at another commit that the configuration tells Git to ignore.
+            '--ignore-submodules=dirty',
+          ],
           invocation,
         )
       ).stdout;
@@ -650,8 +661,8 @@ export class RunWorktrees {
       before = await fileStates(cache.path, stepNames(untrackedPaths(await status(), true), prior));
       // Without the list, a preparation after an interrupted one counts everything it finds.
       delete cache.preparedPaths;
-      await this.save();
     }
+    if (prior || cache.preparing) await this.save();
     const listed = async (present: string): Promise<string[]> => {
       const after = await fileStates(cache.path, before.keys());
       const untracked = untrackedPaths(present);
@@ -675,7 +686,14 @@ export class RunWorktrees {
       let present = '';
       if (files) {
         const known = new Set(fresh ? [] : untrackedPaths(await status(), true));
-        await preparation.copyFiles(files.name, files.command(cache.path), checkout, invocation);
+        const copy = (): Promise<void> =>
+          preparation.copyFiles(files.name, files.command(cache.path), checkout, invocation);
+        // waft reads every linked worktree of the repository, so it fails while Git adds or removes
+        // one. A slow copy then holds up the other checkouts, for its time limit at most. A command
+        // of the operator's runs without the lock, because it can do anything.
+        if (this.settings.files === 'auto')
+          await administer(await this.adminKey(ledger, invocation), invocation.signal, copy);
+        else await copy();
         present = await this.restoreTracked(
           context,
           cache.path,
@@ -704,7 +722,6 @@ export class RunWorktrees {
       }
       if (captures) prepared = await listed(present);
       if (shared && prepared) {
-        // Saved only now: after an interruption both run again, so both must be safe to repeat.
         cache.created = {
           steps: [
             ...new Set([
@@ -715,6 +732,9 @@ export class RunWorktrees {
           ],
           paths: [...new Set([...(cache.created?.paths ?? []), ...prepared])],
         };
+        // An effect has used this checkout, so a `setup` that fails now must not cost what it left.
+        // In a new one `setup` counts too: it can fail because of a copied file.
+        if (!fresh) delete cache.preparing;
         await this.save();
       }
     }
@@ -724,6 +744,7 @@ export class RunWorktrees {
       prepared = await listed(await status());
     }
     if (shared) cache.preparedPaths = prepared;
+    delete cache.preparing;
     await this.save();
     return new Set(prepared);
   }
@@ -744,10 +765,48 @@ export class RunWorktrees {
     );
   }
 
+  /** The tracked paths of the checkout at `path` that differ from `commit`. */
+  private async trackedChanges(
+    path: string,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<RawTreeChange[]> {
+    const { stdout } = await this.driver().run(
+      path,
+      // A submodule whose own files changed still has the recorded commit.
+      ['diff-index', '-z', '--no-renames', '--ignore-submodules=dirty', commit, '--'],
+      invocation,
+    );
+    const changes: RawTreeChange[] = [];
+    for (const change of rawTreeChanges(stdout))
+      // Git also names a file that it would only store in another form; see `stage`.
+      if (
+        change.oldMode !== change.newMode ||
+        !(await holdsBlob(join(path, change.path), change.oldOid))
+      )
+        changes.push(change);
+    return changes;
+  }
+
   /**
-   * Put tracked files back as they were in the starting commit, if `source` changed them, with a
-   * warning: such a change would otherwise count as the agent's, or vanish before a handle's first
-   * step. Returns the checkout's `status`, taken after that.
+   * Put HEAD and the tracked files of the checkout at `path` to `commit`. HEAD is detached first: a
+   * reset moves the branch that is checked out, and that one belongs to the user's repository.
+   */
+  private async resetTo(
+    path: string,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    const git = this.driver();
+    await git.run(path, ['update-ref', '--no-deref', 'HEAD', commit], invocation);
+    await git.run(path, ['reset', '--hard', commit], invocation);
+  }
+
+  /**
+   * Put HEAD, tracked files and submodules back to the starting commit, if `source` changed them,
+   * with a warning: such a change would otherwise count as the agent's, or vanish before a handle's
+   * first step. Returns the checkout's `status`, taken after that. What cannot be put back is a
+   * configuration failure.
    */
   private async restoreTracked(
     context: WorktreeSetupContext,
@@ -758,26 +817,51 @@ export class RunWorktrees {
   ): Promise<string> {
     const present = await status();
     const git = this.driver();
-    const moved = (await git.text(path, ['rev-parse', 'HEAD'], invocation)) !== context.base;
-    if (!moved && !hasTrackedChange(present)) return present;
-    // A submodule whose own files changed still has the recorded commit.
-    const diff = ['diff-index', '-z', '--no-renames', '--ignore-submodules=dirty', context.base];
-    const changed: string[] = [];
-    for (const { oldMode, newMode, oldOid, path: file } of rawTreeChanges(
-      (await git.run(path, [...diff, '--'], invocation)).stdout,
-    ))
-      // Git also names a file that it would only store in another form; see `stage`.
-      if (oldMode !== newMode || !(await holdsBlob(join(path, file), oldOid))) changed.push(file);
-    if (!changed.length && !moved) return present;
+    const { base } = context;
+    const branch = await git.run(path, ['symbolic-ref', '-q', '--short', 'HEAD'], invocation, {
+      codes: [0, 1],
+    });
+    // A branch at the starting commit counts as well: what follows would move it.
+    const moved =
+      branch.code === 0
+        ? `checked out the branch ${branch.stdout.trim()}`
+        : (await git.text(path, ['rev-parse', 'HEAD'], invocation)) === base
+          ? undefined
+          : 'moved HEAD';
+    if (moved === undefined && !hasTrackedChange(present)) return present;
+    const changed = await this.trackedChanges(path, base, invocation);
+    if (!changed.length && moved === undefined) return present;
+    const did = [
+      ...(changed.length
+        ? [`changed tracked files: ${fileList(changed.map((change) => change.path))}`]
+        : []),
+      ...(moved === undefined ? [] : [moved]),
+    ].join(' and ');
+    try {
+      await this.resetTo(path, base, invocation);
+      const isSubmodule = ({ oldMode }: RawTreeChange): boolean => oldMode === '160000';
+      if (changed.some(isSubmodule)) {
+        const submodules = async (): Promise<RawTreeChange[]> =>
+          (await this.trackedChanges(path, base, invocation)).filter(isSubmodule);
+        // The reset leaves the checkout of a submodule alone.
+        for (const { path: name, oldOid } of await submodules())
+          await this.resetTo(join(path, name), oldOid, invocation);
+        const left = await submodules();
+        if (left.length)
+          throw new Error(
+            `submodules at another commit: ${fileList(left.map((change) => change.path))}`,
+          );
+      }
+    } catch (cause) {
+      if (cause instanceof CheckpointError || invocation.signal.aborted) throw cause;
+      throw new ConfigurationError(
+        `${source[0]?.toUpperCase() ?? ''}${source.slice(1)} ${did} in the new checkout ${path}, and the runtime could not restore the starting commit, so the step did not start: ${causeText(cause).replace(/\.$/u, '')}. What prepares a checkout may only add files that Git ignores or does not track. Change the command and resume.`,
+        { cause },
+      );
+    }
     this.warn(
-      `Step ${context.stepId}: ${source} ${[
-        ...(changed.length ? [`changed tracked files: ${fileList(changed)}`] : []),
-        ...(moved ? ['moved HEAD'] : []),
-      ].join(
-        ' and ',
-      )}. The runtime restored the starting commit. What prepares a checkout may only add files that Git ignores or does not track.`,
+      `Step ${context.stepId}: ${source} ${did}. The runtime restored the starting commit. What prepares a checkout may only add files that Git ignores or does not track.`,
     );
-    await git.run(path, ['reset', '--hard', context.base], invocation);
     return status();
   }
 
@@ -1039,7 +1123,7 @@ export class RunWorktrees {
     const key = digest(path);
     const prior = ledger.caches[key];
     // Nothing is created when its preparation cannot run.
-    await this.filesFor(ledger, prior, invocation);
+    await this.filesFor(ledger, prior?.preparing ? undefined : prior, invocation);
     const cache: WorktreeLedger['caches'][string] = (ledger.caches[key] = {
       path,
       stepId: id,
@@ -1048,6 +1132,7 @@ export class RunWorktrees {
       outcome: 'running',
       ...(prior?.preparedPaths && { preparedPaths: prior.preparedPaths }),
       ...(prior?.created && { created: prior.created }),
+      ...(prior?.preparing && { preparing: true }),
       ...(prior?.copied && { copied: prior.copied }),
     });
     await this.save();
@@ -1057,8 +1142,11 @@ export class RunWorktrees {
     // A handle's checkout whose removal or creation was stopped halfway: Git can only create it
     // again.
     const unlinked = stat !== undefined && prior !== undefined && (await isUnlinked(path));
+    // The copying or the hook stopped halfway here. waft does not replace a file, so an old copy
+    // would stay although the operator changed the original; and a hook can leave half its work.
+    const unfinished = stat !== undefined && prior?.preparing === true;
     let killed = false;
-    if (unlinked || prior?.state === 'planned') {
+    if (unlinked || unfinished || prior?.state === 'planned') {
       const common = await this.adminKey(ledger, invocation);
       const listed = await administer(common, invocation.signal, () =>
         git.run(ledger.repo, ['worktree', 'list', '--porcelain', '-z'], invocation),
@@ -1066,9 +1154,9 @@ export class RunWorktrees {
       const registration = worktreeRegistration(listed.stdout, path);
       killed = creationWasKilled(cache, registration);
       // Git does not create a locked worktree again, so its files would only be lost.
-      if (unlinked && registration?.lock !== undefined && !killed)
+      if ((unlinked || unfinished) && registration?.lock !== undefined && !killed)
         throw new Error(
-          `Worktree cache ${path} has no .git file and is locked. Unlock it with git worktree unlock to create it again.`,
+          `Worktree cache ${path} ${unlinked ? 'has no .git file' : 'was not prepared completely'} and is locked. Unlock it with git worktree unlock to create it again.`,
         );
       // Git was killed while it undid a creation: it deletes the registration before the files.
       // Nothing has used a planned checkout yet.
@@ -1076,7 +1164,7 @@ export class RunWorktrees {
         cache.state === 'planned' &&
         registration === undefined &&
         (await lostRegistration(path, common, invocation.signal));
-      if (unlinked || killed || lost) {
+      if (unlinked || killed || lost || (unfinished && registration !== undefined)) {
         await deleteOwnedCache(ledger, this.record.id, cache);
         stat = undefined;
       }
@@ -1085,6 +1173,7 @@ export class RunWorktrees {
     if (fresh) {
       delete cache.preparedPaths;
       delete cache.created;
+      delete cache.preparing;
       delete cache.copied;
       if (cache.state !== 'planned') {
         // Saved before Git starts, so that a later cleanup finds this checkout if Git is killed.
@@ -1559,6 +1648,7 @@ export class RunWorktrees {
       cache.state = 'removed';
       delete cache.preparedPaths;
       delete cache.created;
+      delete cache.preparing;
       return undefined;
     } catch (error) {
       if (error instanceof CheckpointError) throw error;

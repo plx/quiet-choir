@@ -299,6 +299,19 @@ describe('ignored files', () => {
     expect(run.invoked).toEqual(['edit']);
   });
 
+  it('runs waft, but not another command, under the lock of worktree administration', async () => {
+    await include();
+    // The real waft reads every linked worktree, and fails while Git adds or removes one.
+    const list = `ls "$QUIET_CHOIR_SOURCE_CHECKOUT/.git/quiet-choir" >> '${log}'; echo done >> '${log}'`;
+    await writeFile(join(bin, 'waft'), `#!/bin/sh\n${list}\n`);
+    await start({}).run();
+    expect(await logged()).toEqual(['worktree-admin.lock', 'done']);
+    await rm(log);
+    await rm(join(directory, 'runs'), { recursive: true });
+    await start({ options: { worktrees: { files: { shell: list } } } }).run();
+    expect(await logged()).toEqual(['done']);
+  });
+
   it("copies nothing with 'off'", async () => {
     await include();
     vi.stubEnv('PATH', pathWithoutWaft());
@@ -519,6 +532,120 @@ describe('the hook worktree.created', () => {
   });
 });
 
+describe('a hook that moves what the checkout stands on', () => {
+  const checkedOut = (branch: string) =>
+    `checked out the branch ${branch}. The runtime restored the starting commit. What prepares a checkout may only add files that Git ignores or does not track.`;
+
+  it.for([
+    ['a branch with a commit of its own', 'develop', 'git checkout -q develop'],
+    ['a branch that it made at the starting commit', 'work', 'git switch -q -c work'],
+  ])('never moves %s', async ([, branch = '', hook = '']) => {
+    await command('checkout', '-q', '-b', 'develop');
+    await writeFile(join(repo, 'a.txt'), 'develop\n');
+    await command('commit', '-qam', 'work on develop');
+    const own = await command('rev-parse', 'develop');
+    await command('checkout', '-q', 'main');
+    const run = start({
+      definition: { hooks: { 'worktree.created': hook } },
+      work: {
+        async edit(cwd) {
+          expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('a\n');
+          await writeFile(join(cwd, 'b.txt'), 'b\n');
+          await git.run(cwd, ['add', '--all'], testInvocation());
+          await git.run(cwd, ['commit', '-qm', 'mine'], testInvocation());
+        },
+      },
+    });
+    const { output, warnings } = await run.run();
+    expect(output).toMatchObject({ base, files: [{ path: 'b.txt', status: 'added' }] });
+    // Neither the runtime nor the agent, whose HEAD is detached, commits to it.
+    expect(await command('rev-parse', branch)).toBe(branch === 'develop' ? own : base);
+    expect(warnings).toEqual([expect.stringContaining(checkedOut(branch))]);
+  });
+
+  it('is told the same about the command that copies files', async () => {
+    const run = start({
+      options: { worktrees: { files: { shell: 'git checkout -q --orphan new' } } },
+    });
+    const { output, warnings } = await run.run();
+    expect(output).toMatchObject({ base, commit: null });
+    expect(warnings).toEqual([
+      expect.stringContaining(
+        `the command that copies ignored files (git checkout -q --orphan new) ${checkedOut('new')}`,
+      ),
+    ]);
+  });
+
+  /** A submodule `sub` at its first commit, whose repository has a second one. */
+  async function submodule() {
+    const source = join(directory, 'source');
+    const other = (...args: string[]) => git.text(source, args, testInvocation());
+    await mkdir(source);
+    await other('init', '-q', '-b', 'main');
+    await other('config', 'user.name', 'test');
+    await other('config', 'user.email', 'test@localhost');
+    await writeFile(join(source, 's.txt'), 'first\n');
+    await other('add', '--all');
+    await other('commit', '-qm', 'first');
+    await command('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', source, 'sub');
+    await command('commit', '-qm', 'submodule');
+    base = await command('rev-parse', 'HEAD');
+    await writeFile(join(source, 's.txt'), 'second\n');
+    await other('commit', '-qam', 'second');
+  }
+  it.for([
+    ['', undefined, 'none'],
+    ['--remote', 'changed tracked files: sub.', 'none'],
+    // Such a setting hides the change from a plain `git status`.
+    ['--remote', 'changed tracked files: sub.', 'all'],
+  ])(
+    'leaves a submodule at its recorded commit after `update --init %s`',
+    async ([remote = '', text, ignore = '']) => {
+      await submodule();
+      await command('config', 'submodule.sub.ignore', ignore);
+      const run = start({
+        definition: {
+          hooks: {
+            'worktree.created': `git -c protocol.file.allow=always submodule --quiet update --init ${remote} sub`,
+          },
+        },
+        work: {
+          edit: async (cwd) => {
+            expect(await readFile(join(cwd, 'sub', 's.txt'), 'utf8')).toBe('first\n');
+          },
+        },
+      });
+      const { output, warnings } = await run.run();
+      expect(run.invoked).toEqual(['edit']);
+      expect(output).toMatchObject({ commit: null, files: [] });
+      if (text === undefined) expect(warnings).toBeUndefined();
+      else expect(warnings).toEqual([expect.stringContaining(text)]);
+    },
+  );
+
+  it('stops before the agent when it cannot put a submodule back', async () => {
+    await submodule();
+    // Another repository in its place, which does not have the recorded commit.
+    const run = start({
+      definition: {
+        hooks: {
+          'worktree.created':
+            'git init -q sub; git -C sub -c user.name=h -c user.email=h@localhost commit -q --allow-empty -m other',
+        },
+      },
+    });
+    const failure = await run.run().catch((error: unknown) => error);
+    expect((await run.record()).steps['edit']?.attemptHistory).toMatchObject([
+      { errorKind: 'configuration' },
+    ]);
+    expect(String(failure)).toMatch(
+      /The hook worktree\.created changed tracked files: sub in the new checkout .*, and the runtime could not restore the starting commit, so the step did not start: .*nonexistent object/u,
+    );
+    expect(run.invoked).toEqual([]);
+    expect((await run.record()).worktreeWarnings ?? []).toEqual([]);
+  });
+});
+
 it('does not blame the hook for a file that Git would only store in another form', async () => {
   await writeFile(join(repo, 'crlf.txt'), 'one\r\n');
   await command('add', '--all');
@@ -635,20 +762,109 @@ describe('a handle', () => {
     expect(await logged()).toEqual(['hook', 'hook']);
   });
 
-  it('runs a failed hook again in the same checkout after a resume', async () => {
+  it('makes the checkout again after a hook failed there, so that a corrected .env arrives', async () => {
     await include();
+    // Neither part of the hook could run a second time in the same directory.
     const run = start({
-      definition: { hooks: logs('mkdir node_modules; touch part; exit 1') },
+      definition: { hooks: logs('mkdir node_modules && touch part && grep -q good .env') },
       body: steps('one'),
+      work: {
+        one: async (cwd) => {
+          expect(await readFile(join(cwd, '.env'), 'utf8')).toBe('TOKEN=good\n');
+        },
+      },
     });
     await expect(run.run()).rejects.toThrow('exited with 1');
     const [kept] = await caches(run);
-    expect(kept).toMatchObject({ state: 'ready' });
-    expect(kept).not.toHaveProperty('created');
-    const { output } = await run.resume({ hooks: installs() });
-    expect(await caches(run)).toMatchObject([{ path: kept?.path }]);
+    expect(kept).toMatchObject({ state: 'ready', preparing: true });
+    expect(existsSync(join(kept?.path ?? '', 'part'))).toBe(true);
+    await writeFile(join(repo, '.env'), 'TOKEN=good\n');
+    const { output } = await run.resume();
+    const [again] = await caches(run);
+    expect(again?.path).toBe(kept?.path);
+    expect(again).not.toHaveProperty('preparing');
     expect(output).toMatchObject({ commit: null, files: [] });
     expect(await logged()).toEqual(['hook', 'hook']);
+  });
+
+  it('makes a new checkout again when setup failed there, but not one that an effect used', async () => {
+    await include();
+    let fail = 'tree';
+    const run = start({
+      definition: { hooks: logs('touch from-hook') },
+      options: {
+        worktrees: {
+          keep: 'all',
+          setup: ({ stepId }) => {
+            if (stepId === fail) throw new Error(`setup of ${stepId}`);
+          },
+        },
+      },
+      body: steps('one', 'two'),
+      work: {
+        one: async (cwd) => {
+          expect(await readFile(join(cwd, '.env'), 'utf8')).toBe('TOKEN=good\n');
+          await writeFile(join(cwd, 'build.log'), 'one\n');
+        },
+        two: async (cwd) => {
+          expect(await readFile(join(cwd, 'build.log'), 'utf8')).toBe('one\n');
+          expect(existsSync(join(cwd, 'from-hook'))).toBe(true);
+        },
+      },
+    });
+    await expect(run.run()).rejects.toThrow('setup of tree');
+    await writeFile(join(repo, '.env'), 'TOKEN=good\n');
+    fail = 'two';
+    await expect(run.resume()).rejects.toThrow('setup of two');
+    expect(await logged()).toEqual(['hook', 'hook']);
+    fail = '';
+    await run.resume();
+    expect(await logged()).toEqual(['hook', 'hook']);
+    expect(await waftCalls()).toHaveLength(2);
+  });
+
+  it('keeps a used checkout, and does not repeat a new hook there, when setup fails after it', async () => {
+    let fail = '';
+    const run = start({
+      body: steps('one', 'two'),
+      work: {
+        one: (cwd) => writeFile(join(cwd, 'build.log'), 'one\n'),
+        async two(cwd) {
+          if (fail === '') throw new Error('no node_modules');
+          expect(await readFile(join(cwd, 'build.log'), 'utf8')).toBe('one\n');
+        },
+      },
+      options: { worktrees: { keep: 'all' } },
+    });
+    await expect(run.run()).rejects.toThrow('no node_modules');
+    const more = {
+      hooks: logs('mkdir node_modules'),
+      worktrees: {
+        keep: 'all' as const,
+        setup: () => {
+          if (fail === 'setup') throw new Error('setup failed');
+        },
+      },
+    };
+    fail = 'setup';
+    await expect(run.resume(more)).rejects.toThrow('setup failed');
+    fail = 'nothing';
+    await run.resume(more);
+    expect(await logged()).toEqual(['hook']);
+  });
+
+  it('does not delete an unfinished checkout that somebody locked', async () => {
+    const run = start({ definition: { hooks: logs('exit 1') }, body: steps('one') });
+    await expect(run.run()).rejects.toThrow('exited with 1');
+    const path = (await caches(run))[0]?.path ?? '';
+    await command('worktree', 'lock', path);
+    await expect(run.resume()).rejects.toThrow(
+      `Worktree cache ${path} was not prepared completely and is locked. Unlock it with git worktree unlock to create it again.`,
+    );
+    expect(existsSync(path)).toBe(true);
+    await command('worktree', 'unlock', path);
+    await run.resume({ hooks: logs() });
+    expect(run.invoked).toEqual(['one']);
   });
 
   it('runs a hook that only the resume has in a kept checkout, and keeps what steps left apart', async () => {
@@ -693,9 +909,12 @@ describe('a handle', () => {
       state: 'ready',
       copied: { names: ['.env', 'config/dev.local'] },
     });
+    expect(cache).toHaveProperty('preparing', true);
     expect(cache).not.toHaveProperty('created');
     expect(cache).not.toHaveProperty('preparedPaths');
-    expect(await caches(run)).toMatchObject([{ created: { steps: ['files', 'hook'] } }]);
+    const [done] = await caches(run);
+    expect(done).toMatchObject({ created: { steps: ['files', 'hook'] } });
+    expect(done).not.toHaveProperty('preparing');
   });
 });
 
@@ -744,6 +963,20 @@ describe('the layers', () => {
     await rm(join(directory, 'runs'), { recursive: true });
     await start({ ...setup, options: { hooks: logs(), worktrees: { files: 'auto' } } }).run();
     expect([await logged(), await waftCalls()]).toMatchObject([['hook'], { length: 1 }]);
+  });
+
+  it('counts a fixture harness also beside a named one, whose kind the run records', async () => {
+    await include();
+    vi.stubEnv('PATH', pathWithoutWaft());
+    const codex = { kind: 'fixture', invoke: () => Promise.reject(new Error('unused')) };
+    const run = start({
+      definition: { hooks: logs() },
+      kind: 'fixture',
+      options: { adapters: { codex } },
+    });
+    await run.run();
+    expect((await run.record()).harness?.kind).toMatch(/^registered:/u);
+    expect([run.invoked, await logged()]).toEqual([['edit'], []]);
   });
 
   it('checks a project command each time before it starts, and refuses it without a check', async () => {

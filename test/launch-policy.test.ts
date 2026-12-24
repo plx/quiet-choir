@@ -17,7 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ExecutionLogger } from '../src/application/execution.js';
 import { WorkflowExecutor, type WorkflowExecutorPlan } from '../src/workflow/loader/executor.js';
@@ -32,10 +32,12 @@ import {
   readRun,
   runWorkflow,
   RunInterruptedError,
+  type Harness,
   type LaunchPolicy,
   type WorkflowClock,
   type WorkflowLaunchOptions,
 } from '../src/index.js';
+import { pathWithoutWaft } from './setup/fake-waft.js';
 import {
   mergeLaunch,
   workflowLaunchOptionsSchema,
@@ -54,6 +56,7 @@ const fixtureText = (text: string) =>
   JSON.stringify({ version: 1, calls: [{ step: 'call', text }] });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
@@ -90,7 +93,7 @@ function virtualClock() {
   return { clock, state };
 }
 
-async function setup(body: 'sleep' | 'ask' | 'worktree' = 'sleep') {
+async function setup(body: 'sleep' | 'ask' | 'worktree' | 'hook' = 'sleep') {
   const root = await mkdtemp(join(tmpdir(), 'choir-launch-policy-'));
   roots.push(root);
   await symlink(join(project, 'node_modules'), join(root, 'node_modules'));
@@ -98,12 +101,13 @@ async function setup(body: 'sleep' | 'ask' | 'worktree' = 'sleep') {
   await writeFile(join(root, 'f.json'), fixtureText('from f'));
   await writeFile(join(root, 'g.json'), fixtureText('from g'));
   const file = join(root, 'workflow.ts');
+  const isolates = body === 'worktree' || body === 'hook';
   await writeFile(
     file,
     `import { z } from 'zod';
 import { defineWorkflow } from ${JSON.stringify(join(project, 'src/workflow/runtime/model.js'))};
 export default defineWorkflow({ name: 'launch-policy', version: '1', input: z.null(), output: z.string(),
-  strictProfiles: false,
+  strictProfiles: false,${body === 'hook' ? " hooks: { 'worktree.created': 'exit 1' }," : ''}
   run: async (ctx) => {
     ${
       body === 'ask'
@@ -111,7 +115,7 @@ export default defineWorkflow({ name: 'launch-policy', version: '1', input: z.nu
         : "await ctx.sleep('nap', 1500);"
     }
     ${
-      body === 'worktree'
+      isolates
         ? `const tree = await ctx.worktree('cache');
     await ctx.exec('edit', [${JSON.stringify(process.execPath)}, '-e', "require('node:fs').writeFileSync('x.txt', 'x')"], { worktree: tree });`
         : ''
@@ -120,9 +124,10 @@ export default defineWorkflow({ name: 'launch-policy', version: '1', input: z.nu
   } });
 `,
   );
-  if (body === 'worktree') {
+  if (isolates) {
     // Isolation needs a committed repository; the state and dependency link stay ignored.
     await writeFile(join(root, '.gitignore'), 'node_modules\nstate/\n');
+    if (body === 'hook') await writeFile(join(root, '.worktreeinclude'), 'node_modules\n');
     const git = (...args: string[]) =>
       execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: root });
     git('init', '-q');
@@ -133,17 +138,19 @@ export default defineWorkflow({ name: 'launch-policy', version: '1', input: z.nu
   if (!analysis.ok) throw new Error(analysis.error.message);
   const stateDir = join(root, 'state');
   const warnings: string[] = [];
+  const notices: string[] = [];
   const logger: ExecutionLogger = {
     log: (level, message) => {
-      if (level === 'warn') warnings.push(message);
+      (level === 'warn' ? warnings : notices).push(message);
     },
   };
   const { clock, state } = virtualClock();
-  const executor = (signal?: AbortSignal) =>
+  const executor = (signal?: AbortSignal, harness?: Harness) =>
     new WorkflowExecutor({
       typecheckCache,
       logger,
       clock,
+      ...(harness === undefined ? {} : { harness }),
       ...(signal === undefined ? {} : { signal }),
     });
   const ids = { runId: 'run', stateDir };
@@ -153,8 +160,9 @@ export default defineWorkflow({ name: 'launch-policy', version: '1', input: z.nu
   const execute = async (
     extra: Partial<Extract<WorkflowExecutorPlan, { kind: 'workflow.execute' }>> = {},
     signal?: AbortSignal,
+    harness?: Harness,
   ) =>
-    executor(signal).execute({
+    executor(signal, harness).execute({
       kind: 'workflow.execute',
       typecheck: analysis.plan,
       ...ids,
@@ -162,7 +170,8 @@ export default defineWorkflow({ name: 'launch-policy', version: '1', input: z.nu
       resume: false,
       input: null,
       grants: ['exec'],
-      harness: await select('fixture:f.json'),
+      // An embedder's own harness replaces the selection.
+      ...(harness === undefined ? { harness: await select('fixture:f.json') } : {}),
       ...extra,
     });
   /** `workflow resume run` with the given flags; no `--harness` inherits the recorded selection. */
@@ -218,7 +227,19 @@ export default defineWorkflow({ name: 'launch-policy', version: '1', input: z.nu
       launch: stated,
     });
   };
-  return { root, stateDir, state, warnings, execute, resume, record, dropPolicy, select, embed };
+  return {
+    root,
+    stateDir,
+    state,
+    warnings,
+    notices,
+    execute,
+    resume,
+    record,
+    dropPolicy,
+    select,
+    embed,
+  };
 }
 
 function ok(result: WorkflowCommandResult) {
@@ -512,6 +533,33 @@ describe('sticky launch policy', { timeout: 60_000 }, () => {
     // It ran for the one checkout, although the harness is a fixture: a flag is given for the run.
     expect(await readFile(log, 'utf8')).toBe('two\n');
   });
+
+  it.each(['a named fixture beside the global one', 'the harness of an embedder'])(
+    'does what its notice says about the hook of a workflow with %s',
+    async (kind) => {
+      const f = await setup('hook');
+      vi.stubEnv('PATH', pathWithoutWaft());
+      f.state.mode = 'advance';
+      const caches = await mkdtemp(join(tmpdir(), 'choir-launch-caches-'));
+      roots.push(caches);
+      const worktrees = { root: caches };
+      const run = kind.startsWith('a named')
+        ? await f.execute({
+            worktrees,
+            harness: await f.select(['fixture:f.json', 'claude=fixture:g.json']),
+          })
+        : await f.execute(
+            { worktrees },
+            undefined,
+            new FixtureHarness(parseHarnessFixtures(JSON.parse(fixtureText('from g')))),
+          );
+      // The hook would fail the run, and so would the .worktreeinclude, because there is no waft.
+      expect(ok(run)).toMatchObject({ status: 'completed', output: 'from g' });
+      expect(f.notices).toContain(
+        "The workflow's hook worktree.created (exit 1) does not run with a fixture harness. Pass --hook to run it.",
+      );
+    },
+  );
 
   it('switches a recorded hook off with an empty one, and refuses a blank command', async () => {
     const f = await setup();

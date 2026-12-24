@@ -35,9 +35,10 @@ export type WorkflowHook =
 export interface WorkflowHooks {
   /**
    * Runs once in each new checkout that the runtime makes, after the ignored files were copied and
-   * before `worktrees.setup` and the agent or command. This is the place for `npm ci`. It must be
-   * safe to repeat and may add only files that Git ignores or does not track. When it fails, the step
-   * does not start and the run fails with a configuration error, which is never retried or settled.
+   * before `worktrees.setup` and the agent or command. This is the place for `npm ci`. It may add
+   * only files that Git ignores or does not track. When it fails, the step does not start and the run
+   * fails with a configuration error, which is never retried or settled. A resume then runs it again
+   * in a new checkout, so what it does outside the checkout must be safe to repeat.
    */
   readonly 'worktree.created'?: WorkflowHook | undefined;
 }

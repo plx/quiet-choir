@@ -135,6 +135,54 @@ it('gives the real warning when the main worktree has nothing to copy', async ()
   expect(warnings).toEqual([expect.stringContaining(`${repo} has no such file`)]);
 });
 
+it('plans the preparation again for a checkout where it did not finish, on a dry-run resume', async () => {
+  const real = {
+    runId: 'dry',
+    cwd: repo,
+    stateDir: join(directory, 'real'),
+    processRunner: new NodeProcessRunner(),
+    worktrees: { root: join(directory, 'caches'), keep: 'all' as const },
+  };
+  let fail = false;
+  const body = async (ctx: WorkflowContext) => {
+    const tree = await ctx.worktree('tree');
+    // Without a harness this call fails after the checkout was prepared.
+    await ctx.claude.text('late', { prompt: 'x', worktree: tree });
+    return null;
+  };
+  const run = (resume: boolean) =>
+    runs.run(definition(body), {
+      ...real,
+      ...(resume ? { resume } : {}),
+      worktrees: {
+        ...real.worktrees,
+        setup: () => {
+          if (fail) throw new Error('setup failed');
+        },
+      },
+      hooks: { 'worktree.created': 'exit 0' },
+      harness: { kind: 'test', invoke: () => Promise.reject(new Error('stopped')) },
+      input: null,
+    });
+  const planned = async () => {
+    const copy = await rehearsalState('dry', join(directory, 'real'), true);
+    try {
+      const rehearsal = dry({ stateDir: copy.stateDir, resume: true });
+      await rehearsal.run(body);
+      return rehearsal.prepared();
+    } finally {
+      await copy.dispose();
+    }
+  };
+  await expect(run(false)).rejects.toThrow('stopped');
+  expect(await planned()).toEqual([['late', undefined]]);
+  // The checkout is gone, so the next effect prepares a new one, and only the last part fails.
+  await rm(join(directory, 'caches'), { recursive: true });
+  fail = true;
+  await expect(run(true)).rejects.toThrow('setup failed');
+  expect(await planned()).toEqual([['late', { files: 'waft', hook: hooks()['worktree.created'] }]]);
+});
+
 it('plans the preparation again for a handle whose checkout is gone, on a dry-run resume', async () => {
   let fail = true;
   const body = async (ctx: WorkflowContext) => {

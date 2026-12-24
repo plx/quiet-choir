@@ -722,8 +722,8 @@ export class WorktreeRehearsal {
     let unprepared = true;
     if ('id' in parsed) {
       const { change, recorded } = this.handleState(parsed);
-      unprepared =
-        recorded && this.record.worktrees?.caches[digest(parsed.path)]?.created === undefined;
+      const cache = this.record.worktrees?.caches[digest(parsed.path)];
+      unprepared = recorded && (cache?.created === undefined || cache.preparing === true);
       baseSource = recorded ? 'recorded' : repo === null ? 'placeholder' : 'resolved';
       state = { ...change, files: [...change.files], path: parsed.path, handleId: parsed.id };
     } else {

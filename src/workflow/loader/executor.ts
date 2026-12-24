@@ -1199,7 +1199,10 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         ...(worktreeFlags && { worktrees: worktreeFlags }),
         ...(hookFlags && { hooks: hookFlags }),
       });
-      if (selection?.kind === 'fixture')
+      // Asked once, for the notices and for the run, so that a run does what they say. A named
+      // adapter beside the global fixture, or the harness of a dry run, does not change the answer.
+      const fixtureRun = selection?.kind === 'fixture' || this.#options.harness?.kind === 'fixture';
+      if (fixtureRun)
         for (const line of fixtureNotices([
           { source: 'workflow', worktrees: definition.worktrees, hooks: definition.hooks },
           flags,
@@ -1299,8 +1302,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         },
         configuration: {
           layers: [flags],
-          // The harness of a dry run says nothing about the real run's.
-          ...(rehearsal === undefined ? {} : { fixture: selection?.kind === 'fixture' }),
+          fixture: fixtureRun,
           notice: (message) => {
             this.#options.logger.log('info', message);
           },

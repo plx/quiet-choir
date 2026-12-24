@@ -1,8 +1,9 @@
 # 0032: Interprocess worktree administration lock
 
 - Status: accepted
-- Issue: #108; amended by #243 and #244, and by #595 through
-  [ADR 0030](0030-rename-published-run-locks.md) (a lock that cannot be put back)
+- Issue: #108; amended by #243 and #244, by #595 through
+  [ADR 0030](0030-rename-published-run-locks.md) (a lock that cannot be put back), and by #773 (waft
+  copies under it)
 - Extends [ADR 0022](0022-runtime-owned-worktree-isolation.md)'s worktree isolation and reuses
   [ADR 0030](0030-rename-published-run-locks.md)'s crash-atomic lock protocol.
 
@@ -140,3 +141,7 @@ would only mask bugs, and parsing Git's error text is fragile. It is not shipped
   `Unlock:` hint when unlock would not refuse. Runs without a worktree ledger, `workflow list`,
   watches and tick run no Git for it, and a missing repository never fails the inspection.
 - Mixed builds are not coordinated: an older build serializes only within its own process.
+- Amended by #773 (2026-12-24): the copying of ignored files by waft takes the lock too, because
+  waft reads every linked worktree and fails on a half-written one, as Git does. Its time limit of 5
+  minutes bounds how long the others wait for it. A cleanup that waits longer than its 30 s warns,
+  and the run tries again at its end.

@@ -4,7 +4,8 @@ import { delimiter, join } from 'node:path';
 
 /**
  * A stand-in for waft that copies the plain names in the source's `.worktreeinclude`, logs its
- * arguments to `<bin>/waft.log`, and fails when the source has a file `waft-fails`.
+ * arguments to `<bin>/waft.log`, and fails when the source has a file `waft-fails`. Like the real one
+ * it leaves a name alone that the checkout already has.
  */
 const script = `#!/bin/sh
 echo "$@" >> "$(dirname "$0")/waft.log"
@@ -17,7 +18,7 @@ while [ $# -gt 0 ]; do
 done
 if [ -e "$from/waft-fails" ]; then echo 'no space left' >&2; exit 3; fi
 while read -r name; do
-  if [ -e "$from/$name" ]; then
+  if [ -e "$from/$name" ] && [ ! -e "$to/$name" ]; then
     mkdir -p "$(dirname "$to/$name")"
     cp -R "$from/$name" "$(dirname "$to/$name")"
   fi
