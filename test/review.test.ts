@@ -1043,6 +1043,24 @@ describe('the Claude adapter', () => {
     expect(warnings?.at(-1)).toContain(reason);
   });
 
+  it('skips no message for its length, because it can be the call or the list', async ({
+    runs,
+  }) => {
+    const policy = [{ maxRetainedBytes: 4096 }];
+    const reason = 'maxRetainedBytes (4096 bytes)';
+    const long = calling('Bash', { command: 'x'.repeat(5000) });
+    const early = await hanging('"subtype":"init"', [long]);
+    const { result } = await claudeReview(runs, 'findings', {}, { binary: early, policy });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: 'output-limit', message: expect.stringContaining(reason) as unknown },
+    });
+    const late = await hanging(returned, [long]);
+    const kept = await claudeReview(runs, 'findings', {}, { binary: late, policy, runId: 'kept' });
+    expect(kept.result).toMatchObject({ ok: true, value: { output: { findings: [{}, {}, {}] } } });
+    expect(kept.warnings?.at(-1)).toContain(reason);
+  });
+
   it.for<[string, string, string]>([
     ['api-error', 'overloaded', 'HTTP 529: API Error: 529'],
     ['usage-window', 'rate-limit', "You've hit your"],

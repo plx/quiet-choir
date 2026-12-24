@@ -163,7 +163,8 @@ export class HarnessStream {
 
   /**
    * `observe` sees each decoded line after the protocol state. An error that it throws rejects the
-   * chunk as it is, and so stops the program.
+   * chunk as it is, and so stops the program. With it, an oversized message is a failure and is not
+   * skipped.
    */
   public constructor(
     harness: 'claude' | 'codex',
@@ -187,7 +188,7 @@ export class HarnessStream {
       limit,
       (line) => this.#consume(line),
       (prefix) => {
-        if (!irrelevantLine(harness, prefix)) return false;
+        if (!irrelevantLine(harness, prefix, observe !== undefined)) return false;
         this.#skippedLines++;
         this.#countSkipped(prefix);
         return true;

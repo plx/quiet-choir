@@ -68,9 +68,10 @@ These are sticky execution policy, outside fingerprints. Embedders set `RunOptio
 `OwnedRunStore.transcript` returning an `AgentTranscriptWriter` (snapshot/write/close/discard), or
 set `transcripts: 'off'`; the core does not bypass that storage port. Legacy agent `maxOutputBytes`
 now aliases retention; `ctx.exec` keeps separate per-stream capture behavior. The parser skips
-oversized recognized nonessential events such as Codex command output. Required final text and
-unknown/reordered oversized headers fail naming `maxRetainedBytes`. Stderr retains its last 64 KiB
-separately. Transcript truncation does not fail a valid answer.
+oversized recognized nonessential events such as Codex command output. `ctx.claude.review` skips no
+message of Claude Code. Required final text and unknown/reordered oversized headers fail naming
+`maxRetainedBytes`. Stderr retains its last 64 KiB separately. Transcript truncation does not fail a
+valid answer.
 
 `on-failure` removes a transcript only after local validation and durable success, syncing the
 directory before marking it unretained; failed, cancelled and schema-rejected attempts keep it, also
