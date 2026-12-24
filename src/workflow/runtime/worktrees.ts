@@ -394,6 +394,8 @@ export class RunWorktrees {
   private adminKeyPromise: Promise<string> | undefined;
   private recovery: Promise<void> | undefined;
   private readonly locks = new HandleLocks();
+  /** The base pins of per-call isolation that this execution made or is making, by commit. */
+  private readonly basePins = new Map<string, Promise<void>>();
   private readonly git: WorktreeGit | undefined;
 
   public constructor(
@@ -778,6 +780,30 @@ export class RunWorktrees {
     );
   }
 
+  /**
+   * Pin the start of a per-call checkout once per commit, however many calls start from it (#771).
+   * Concurrent calls wait for one pin. It follows the run and not the scope of the call that came
+   * first, because cancelling that call must not fail the others.
+   */
+  private pinBase(
+    ledger: WorktreeLedger,
+    base: string,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    const known = this.basePins.get(base);
+    if (known) return known;
+    const shared = { ...invocation, signal: this.runSignal ?? invocation.signal };
+    const pinned = this.pin(ledger, this.ref(ledger, `base:${base}`), base, shared).catch(
+      (error: unknown) => {
+        // Memoize only success, so that a later call or attempt can try again.
+        this.basePins.delete(base);
+        throw error;
+      },
+    );
+    this.basePins.set(base, pinned);
+    return pinned;
+  }
+
   private handle(
     handle: WorktreeHandle,
     ledger: WorktreeLedger,
@@ -974,13 +1000,7 @@ export class RunWorktrees {
       step.worktree = attempt.worktree = state;
       // The resolved SHA and physical attempt path must survive before any harness work.
       await this.save();
-      if (!saved)
-        await this.pin(
-          ledger,
-          this.ref(ledger, `base:${id}:${step.fingerprint}`),
-          base,
-          invocation,
-        );
+      if (!saved) await this.pinBase(ledger, base, invocation);
       const cwd = await this.directory(ledger, path, logicalCwd);
       const cache = await this.ensureCache(ledger, path, start, id, context);
       const setup = {

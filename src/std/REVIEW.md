@@ -32,7 +32,7 @@ lint would catch in a workflow must be caught here by review.
 - Released text edited in place: default prompts, schemas and their `.describe()` text, personas,
   lenses, and a role's tools, model or effort. These change only by adding a new name, because
   existing runs and their identities depend on them.
-- `committed-artifact/1` recorded behavior changed without a version bump.
+- `committed-artifact/1` or `assert-clean/1` recorded behavior changed without a version bump.
 - A Git range helper that accepts an empty range, a range starting with `-`, or one containing NUL.
 
 ## Results and schemas

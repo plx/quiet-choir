@@ -1,7 +1,7 @@
 // Idiomatic rewrite of the pinned MIT upstream; see ../LICENSE and ../notes.json.
 import { defineWorkflow, z } from 'quiet-choir';
 import { readers } from './roster.js';
-import { Sha, assertClean, git, gitWindow, json } from './support.js';
+import { Sha, assertClean, assertUnchanged, git, gitWindow, json } from './support.js';
 
 export default defineWorkflow({
   name: 'incident-investigation',
@@ -47,7 +47,7 @@ export default defineWorkflow({
       }),
     );
     // Check immediately after collection as well as after the remaining read-only calls.
-    await assertClean(ctx, 'after-collection');
+    await assertUnchanged(ctx, 'after-collection');
     const hypotheses = await ctx.roster.CodexReader.value('hypotheses', {
       schema: z.object({
         items: z
@@ -72,7 +72,7 @@ export default defineWorkflow({
       schema: z.object({ conclusion: z.string(), uncertainties: z.array(z.string()) }),
       prompt: `Write a grounded incident conclusion, including uncertainty, from these challenged hypotheses.\n${json(challenged)}`,
     });
-    await assertClean(ctx, 'after-investigation');
+    await assertUnchanged(ctx, 'after-investigation');
     return { ...window, clean: true, hypotheses: challenged, ...report };
   },
 });

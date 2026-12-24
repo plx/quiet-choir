@@ -229,7 +229,12 @@ minus sign still matches.
 `std.exec.committedArtifact(ctx, path, content, { ifMatch, onError })` commits a file to the
 workflow checkout. Without `ifMatch` it only creates one; with the SHA-256 of the committed version
 it replaces that version and refuses any other. `onError: 'return'` gives a refusal, a conflict or a
-checkout with uncommitted changes back as a saved `Settled` result.
+checkout with uncommitted changes to tracked files back as a saved `Settled` result.
+
+`std.exec.assertClean(ctx, id, { allowUntracked })` stops a run whose working tree has uncommitted
+changes. It fails its step, so clean the tree and resume the same run to check again. Call it before
+the first agent call when the run ends in a merge into the checkout; `allowUntracked: true` is the
+rule of [that merge](worktrees.md#publish-to-the-checkout).
 
 The Git range helpers refuse a range that is empty, starts with `-` or contains NUL before running
 anything. A Git read never returns partial output: past `maxOutputBytes` (default 1 MiB) its step

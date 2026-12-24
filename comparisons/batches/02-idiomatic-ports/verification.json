@@ -99,6 +99,15 @@
       "completedCallsPaidAgain": 0
     },
     {
+      "workflow": "project-bootstrap",
+      "fixture": "stray-file",
+      "status": "passed",
+      "finalStatus": "completed",
+      "outputStatus": "applied",
+      "agentCalls": 4,
+      "completedCallsPaidAgain": 0
+    },
+    {
       "workflow": "test-gap-filler",
       "fixture": "baseline-signal",
       "status": "passed",

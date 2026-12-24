@@ -302,6 +302,23 @@ it('committedArtifact replays after a tail failure without writing again', async
   expect(await readFile(join(repo, 'notes.md'), 'utf8')).toBe('once\n');
 });
 
+it('committedArtifact publishes beside a new file that the run wrote itself (#759)', async () => {
+  const publish = workflow(z.string(), async (ctx) => {
+    await ctx.writeFile('draft', 'docs/draft.md', 'draft\n', { ifMatch: null });
+    return (await std.exec.committedArtifact(ctx, 'docs/final.md', 'final\n')).sha256;
+  });
+  expect((await runWorkflow(publish, options('beside'))).status).toBe('completed');
+  expect(await git('show', 'HEAD:docs/final.md')).toBe('final\n');
+  expect(await git('status', '--porcelain')).toBe('?? docs/draft.md\n');
+  // The same file in the way is refused, and stays as it is.
+  const collide = workflow(z.string(), async (ctx) => {
+    await ctx.writeFile('draft', 'notes.md', 'draft\n', { ifMatch: null });
+    return (await std.exec.committedArtifact(ctx, 'notes.md', 'final\n')).sha256;
+  });
+  await expect(runWorkflow(collide, options('collide'))).rejects.toThrow('Git merge failed');
+  expect(await readFile(join(repo, 'notes.md'), 'utf8')).toBe('draft\n');
+});
+
 const hash = (content: string): string => createHash('sha256').update(content).digest('hex');
 const head = async (): Promise<string> => (await git('rev-parse', 'HEAD')).trim();
 

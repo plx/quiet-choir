@@ -125,6 +125,9 @@ it('gives a command, a JSON command and a step a fresh checkout and throws their
   expect(await command('status', '--porcelain')).toBe('');
   // No snapshot commit was made: every pin is a base.
   expect(await snapshots()).toEqual([await command('rev-parse', 'HEAD')]);
+  // One pin for the three effects that start from `base`, and one for the one that starts from HEAD.
+  const pins = await command('for-each-ref', '--format=%(refname)', 'refs/quiet-choir');
+  expect(pins.split('\n')).toHaveLength(2);
   const { steps, worktrees } = await saved();
   for (const id of ['plain', 'parsed', 'step'])
     expect(steps[id]?.worktree).toMatchObject({

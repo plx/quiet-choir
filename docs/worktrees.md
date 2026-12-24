@@ -34,19 +34,21 @@ that reaches `ctx.merge` with captured commits (a replayed or reused isolated st
 (and an `onConflict: 'fail'` error) match a real merge. Its objects go to a temporary object
 directory, with the repository's objects as a read-only alternate, that is removed when the
 rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves only
-during the rehearsal and differs from a later real run's. A merge that already recorded its
-preparation is previewed from the recorded base, inputs, date, identity and result, as a resume
-continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it
-fails with a configuration error. The rehearsal report marks synthesized calls with
-`worktree.synthesized` and lists the merges under `merges`, with `merged` and `conflicts`; no refs,
-worktrees, cache directories or repository objects are created. To see real captures or run a local
-step's callback, rehearse with a fixture harness in a temporary repository: Git, commands, and local
-callbacks remain real, while agent responses incur no model calls.
+during the rehearsal and differs from a later real run's. A preview into the checkout also fails
+when an untracked or ignored file is in its way. A merge that already recorded its preparation is
+previewed from the recorded base, inputs, date, identity and result, as a resume continues it,
+whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it fails with a
+configuration error. The rehearsal report marks synthesized calls with `worktree.synthesized` and
+lists the merges under `merges`, with `merged` and `conflicts`; no refs, worktrees, cache
+directories or repository objects are created. To see real captures or run a local step's callback,
+rehearse with a fixture harness in a temporary repository: Git, commands, and local callbacks remain
+real, while agent responses incur no model calls.
 
-The source directory must belong to a Git working tree with committed history. Dirty source files
-produce a warning: isolated calls start from committed files only. Unmet prerequisites (Git version,
-repository, cache root, isolated `cwd`, or a foreign handle) are configuration failures: they are
-never retried or settled as data, so correcting them and resuming runs the call live.
+The source directory must belong to a Git working tree with committed history. Isolated calls and
+handles start from a commit, so [commit or stash first](#commit-or-stash-before-the-run). Unmet
+prerequisites (Git version, repository, cache root, isolated `cwd`, or a foreign handle) are
+configuration failures: they are never retried or settled as data, so correcting them and resuming
+runs the call live.
 
 ```ts
 // roster: { Editor: { harness: 'codex', sandbox: 'workspace-write' } }
@@ -94,7 +96,8 @@ goes outside them.
 
 Use `worktree: { base: 'branch-name' }` or `worktree: { base: { commit: 'full-object-id' } }` to
 select a base. The default is `HEAD`. The runtime resolves and saves the base before invocation;
-resume does not follow a moved ref. Logical options enter the effect identity. Disposable attempt
+resume does not follow a moved ref. It also pins the commit under `refs/quiet-choir/`, once per run
+however many calls start from it. Logical options enter the effect identity. Disposable attempt
 paths do not. Relative `cwd` retains its position within the source repository, including when the
 run starts in a monorepo subdirectory.
 
@@ -120,6 +123,21 @@ The directory is a cache, and a completed attempt's directory is removed as soon
 saved. Pinned commits are the durable record. Completed replay runs neither Git nor the harness.
 Effects remain at least once: a crash before checkpoint completion may repeat an agent call, and
 external writes outside the isolated tree are not rolled back.
+
+### Commit or stash before the run
+
+Isolated work starts from a commit, never from the files in your checkout. Uncommitted edits and
+untracked files are not in it, and the run records a warning when there are any. Before you start:
+
+- Commit what the agents must see, on a temporary branch if you like. This includes a workflow that
+  reviews your current changes.
+- Stash the rest with `git stash` if the run publishes to the checkout, because such a merge
+  [refuses](#publish-to-the-checkout) uncommitted changes to tracked files.
+
+The runtime does not make a commit of your working tree by itself. New files are part of the work,
+so it would have to take in every untracked file that Git does not ignore. A forgotten `.env` would
+then be shown to the agents, and stay in the repository's objects after the run. When you commit,
+you see what goes in.
 
 ### Calls that only read
 
@@ -148,9 +166,10 @@ const verdicts = await ctx.map(
 
 A commit that the agent makes counts as a change. Ignored files, what `worktrees.setup` created or
 modified, and `worktrees.captureExclude` matches do not. This is a check after the call, not a
-sandbox: give the role read-only tools as well. A read-only call is not promised a checkout of its
-own. `'write'` is the default, and only `'read'` enters the step identity. A `ctx.worktree` handle
-takes no `access`.
+sandbox: give the role read-only tools as well. Every call has a checkout of its own, also when many
+read the same commit, so a stray write is blamed on exactly one call. That is not a promise: a later
+version may let such readers share one. `'write'` is the default, and only `'read'` enters the step
+identity. A `ctx.worktree` handle takes no `access`.
 
 ### Commands and steps in a fresh checkout
 
@@ -192,9 +211,9 @@ const probe = await ctx.step('probe', {
 default `keep` holds a failed attempt's checkout until the run completes. `access` is for agent
 calls only.
 
-Each such command or step also leaves its own ref to the base under `refs/quiet-choir/<run>/`, as an
-agent call does, so a hundred probes of one commit leave a hundred refs. They stay until
-`workflow clean RUN --refs` or `workflow rm RUN --refs`.
+A run keeps one ref to each base commit under `refs/quiet-choir/<run>/`, however many commands,
+steps and agent calls start from it. It stays until `workflow clean RUN --refs` or
+`workflow rm RUN --refs`.
 
 ## Runs started in a subdirectory
 
@@ -296,21 +315,21 @@ persistent checkout. The
 `ctx.merge(id, changes, options?)` integrates changes or shared handles in input order. Shared
 handles are resolved to saved snapshots under their locks before integration starts. Options are:
 
-| Option                 | Behavior                                                                                |
-| ---------------------- | --------------------------------------------------------------------------------------- |
-| `strategy: 'rebase'`   | Default: apply each snapshot's net change onto the preceding clean result               |
-| `strategy: 'merge'`    | Preserve source commits as merge parents                                                |
-| `strategy: 'squash'`   | Publish one final commit parented on the starting commit                                |
-| `onConflict: 'report'` | Default: record conflicting inputs, skip them, and continue with other inputs           |
-| `onConflict: 'fail'`   | Reject without publishing the integration target                                        |
-| `target: 'ref'`        | Default: publish a run-owned ref; leave the source checkout unchanged                   |
-| `target: { branch }`   | Create/update an unoccupied local branch; refuse a branch checked out anywhere          |
-| `target: 'checkout'`   | Explicitly fast-forward the source checkout; refuse dirty state or a changed target     |
-| `commit: { message }`  | Message of the final commit; intermediate commits keep generated messages               |
-| `commit.author`        | `'quiet-choir'` (default), `'git-config'` or `{ name, email }` for every created commit |
-| `onto`                 | Start from this commit; refuse a checkout or branch target that is not at it            |
-| `from`                 | Integrate nothing: fast-forward the target to an earlier `MergeResult`                  |
-| `onError: 'return'`    | Save a merge failure and return it as `Settled`; resume replays it without Git          |
+| Option                 | Behavior                                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `strategy: 'rebase'`   | Default: apply each snapshot's net change onto the preceding clean result                                  |
+| `strategy: 'merge'`    | Preserve source commits as merge parents                                                                   |
+| `strategy: 'squash'`   | Publish one final commit parented on the starting commit                                                   |
+| `onConflict: 'report'` | Default: record conflicting inputs, skip them, and continue with other inputs                              |
+| `onConflict: 'fail'`   | Reject without publishing the integration target                                                           |
+| `target: 'ref'`        | Default: publish a run-owned ref; leave the source checkout unchanged                                      |
+| `target: { branch }`   | Create/update an unoccupied local branch; refuse a branch checked out anywhere                             |
+| `target: 'checkout'`   | Explicitly fast-forward the source checkout; refuse uncommitted changes to tracked files or a moved target |
+| `commit: { message }`  | Message of the final commit; intermediate commits keep generated messages                                  |
+| `commit.author`        | `'quiet-choir'` (default), `'git-config'` or `{ name, email }` for every created commit                    |
+| `onto`                 | Start from this commit; refuse a checkout or branch target that is not at it                               |
+| `from`                 | Integrate nothing: fast-forward the target to an earlier `MergeResult`                                     |
+| `onError: 'return'`    | Save a merge failure and return it as `Settled`; resume replays it without Git                             |
 
 `onError: 'return'` makes a failed merge a durable branch decision: an `onConflict: 'fail'`
 conflict, a dirty checkout target or a target that moved is saved as a settled failure and returned
@@ -326,7 +345,7 @@ merge was refused, so branch on `error.reason`, never on the message:
 | `reason`            | The merge was refused because                                                         |
 | ------------------- | ------------------------------------------------------------------------------------- |
 | `conflict`          | an input conflicted under `onConflict: 'fail'`                                        |
-| `dirty-target`      | the checkout has uncommitted or untracked changes                                     |
+| `dirty-target`      | the checkout has uncommitted changes to tracked files                                 |
 | `target-moved`      | the target does not hold the commit that `onto`, `from` or the prepared merge expects |
 | `branch-changed`    | another branch was checked out after the merge was prepared                           |
 | `branch-occupied`   | the target branch is checked out in a worktree                                        |
@@ -334,7 +353,7 @@ merge was refused, so branch on `error.reason`, never on the message:
 | `target-exists`     | the run-owned target ref exists, but the run did not record it                        |
 | `no-base`           | `HEAD` has no commit to start from                                                    |
 | `input-unavailable` | an input commit, `onto` or `from.commit` is not in the repository                     |
-| `publish-refused`   | the target could not be fast-forwarded, as when an ignored file is in the way         |
+| `publish-refused`   | the target could not be fast-forwarded, as when an untracked file is in the way       |
 
 `conflicts` lists every input that conflicts, in the form of `MergeResult.conflicts`; the message
 names only the first. `target` is the refused target: `HEAD` for the checkout, otherwise the full
@@ -374,6 +393,28 @@ isolated attempts always keep the fixed `quiet-choir` identity.
 Git's [merge-tree protocol](https://git-scm.com/docs/git-merge-tree/2.38.0) computes integration
 without an index or worktree. Explicit checkout publication uses a fast-forward-only merge with
 [ignored-file overwrite disabled](https://git-scm.com/docs/git-merge/2.38.0#Documentation/git-merge.txt---no-overwrite-ignore).
+
+### Publish to the checkout
+
+`target: 'checkout'` refuses a checkout with uncommitted changes to tracked files, staged or not,
+and names the first ten. Untracked files do not count, because the fast-forward leaves them alone.
+So a draft that you never committed, or a new file that the run wrote with `ctx.writeFile`, does not
+stop the publication. A tracked file that the run changed with `ctx.writeFile` does.
+
+If the merge adds a file where the checkout has an untracked or ignored one, Git refuses the
+fast-forward. That file stays as it is, and the reason is `publish-refused`. If the merge threw,
+move the file away and resume: the recorded integration is published without computing it again.
+With `onError: 'return'` the refusal is saved and a resume replays it, so move the file away and
+merge again under a new step ID, or fork the run and invalidate the step.
+
+The merge runs after the agent calls. Check the checkout before the first one, so that nothing is
+paid for in vain:
+
+```ts
+await std.exec.assertClean(ctx, 'clean', { allowUntracked: true });
+```
+
+It fails while tracked files have uncommitted changes, and a resume checks again.
 
 ### Publish exactly what was verified
 

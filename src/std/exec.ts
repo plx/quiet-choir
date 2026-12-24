@@ -5,18 +5,19 @@
  * - {@link json} formats data for prompts.
  * - {@link check} runs a command whose exit is data, such as a test suite, and returns a
  *   {@link CheckOutcome} with the end of its output.
- * - {@link git} returns complete Git output; {@link head}, {@link status}, {@link assertClean},
- *   {@link diff}, {@link diffStat}, {@link changedFiles}, {@link commits} and {@link log} build on
- *   it for common queries.
+ * - {@link git} returns complete Git output; {@link head}, {@link status}, {@link diff},
+ *   {@link diffStat}, {@link changedFiles}, {@link commits} and {@link log} build on it for common
+ *   queries.
+ * - {@link assertClean} refuses a changed working tree, and checks again on a resume.
  * - {@link repositoryPrefix} maps paths between the repository root and the directory a command runs
  *   in, for a run started in a subdirectory.
  * - {@link committedArtifact} publishes a file through a managed checkout, as a commit.
  *
- * Each command helper records one `ctx.exec` step under the `id` it is given, so a resume replays
- * the saved result instead of running the command again. The Git helpers take the same options as
- * `ctx.exec` (without `onError` and `overflow`), such as `worktree` or `cwd`, and never return
- * partial output: a read past `maxOutputBytes` fails its step, and a resume with a larger cap reads
- * again.
+ * Each command helper except {@link assertClean} records one `ctx.exec` step under the `id` it is
+ * given, so a resume replays the saved result instead of running the command again. The Git helpers
+ * take the same options as `ctx.exec` (without `onError` and `overflow`), such as `worktree` or
+ * `cwd`, and never return partial output: a read past `maxOutputBytes` fails its step, and a resume
+ * with a larger cap reads again.
  *
  * Every helper that takes a revision range ({@link diff}, {@link diffStat}, {@link changedFiles},
  * {@link commits} and {@link log}) follows one rule: a range that is empty, starts with `-` or
@@ -47,6 +48,7 @@ import {
   type EffectResult,
   type ErrorMode,
   type ExecOptions,
+  type JsonValue,
   type Settled,
   type WorkflowContext,
   type WriteFileResult,
@@ -60,6 +62,13 @@ import { Commit, Sha, Sha256, isRepoPath, type CheckOutcome } from './types.js';
  * changes; a bump makes completed `write` steps refuse to replay.
  */
 const COMMITTED_ARTIFACT_VERSION = 'committed-artifact/1';
+
+/**
+ * The revision that identifies the step of {@link assertClean}, with the Git arguments, the
+ * directory and the environment options. Bump it only when a check accepts or refuses another tree
+ * than before; a bump makes passed checks refuse to replay.
+ */
+const ASSERT_CLEAN_VERSION = 'assert-clean/1';
 
 /**
  * Format `value` as two-space indented JSON, the form ports embed in prompts. Prompt text is part
@@ -313,6 +322,11 @@ export async function repositoryPrefix(
   };
 }
 
+/** The Git arguments that list a working tree's changes, with every untracked file or with none. */
+function statusArgs(untracked: 'all' | 'no'): readonly [string, ...string[]] {
+  return ['--no-optional-locks', 'status', '--porcelain=v1', `--untracked-files=${untracked}`];
+}
+
 /**
  * The working tree's status lines, from `git --no-optional-locks status --porcelain=v1
  * --untracked-files=all` as the durable command `id`: one `XY path` line per changed or untracked
@@ -333,42 +347,97 @@ export async function status(
   id: string,
   options?: Omit<ExecOptions, 'onError' | 'overflow'>,
 ): Promise<string[]> {
-  const output = await git(
-    ctx,
-    id,
-    ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all'],
-    options,
-  );
+  const output = await git(ctx, id, statusArgs('all'), options);
   return output.split('\n').filter((line) => line !== '');
 }
 
+/** Options of {@link assertClean}: `ctx.exec` options, and what counts as a change. */
+export interface AssertCleanOptions extends Omit<
+  ExecOptions,
+  'onError' | 'overflow' | 'okExitCodes'
+> {
+  /**
+   * Accept untracked files; false by default. A `ctx.merge` into the checkout accepts them too, so
+   * true checks early what such a merge will require.
+   */
+  readonly allowUntracked?: boolean | undefined;
+}
+
 /**
- * Require a clean working tree: no staged, unstaged or untracked change, as {@link status} reports
- * it under the durable command `id`. The status is recorded, so a resume decides the same way: a
- * check that passed still passes after later steps change the tree, and a check that failed fails
- * again even after the tree is cleaned. To check again, start a new run, or fork this one with
- * the step invalidated (`--fork-from <run> --invalidate <step>`).
+ * Require a clean working tree: no staged, unstaged or untracked change, as {@link status} lists
+ * them. Unlike the other helpers it is one local step, `id`, that fails when the tree is not clean,
+ * so nothing is saved and a resume checks again: clean the tree and resume the same run. A check
+ * that passed is saved, and replays as passed after later steps change the tree.
+ *
+ * Use it before the first agent call of a workflow that merges into the checkout at its end, with
+ * `allowUntracked: true` for the rule of `ctx.merge`.
+ *
+ * ```ts
+ * await std.exec.assertClean(ctx, 'clean', { allowUntracked: true });
+ * ```
+ *
+ * The step's identity is a versioned constant with the Git arguments, `cwd` and the environment
+ * options (`env`, `inheritEnv`, `passEnv` and `scrubEnv`, each only when set), not the callback
+ * text. A `--dry-run` rehearsal synthesizes empty output for the command, so the check passes there
+ * unless an exec fixture answers `id`.
  *
  * @param ctx - The workflow context.
- * @param id - The command's step ID.
- * @param options - `ctx.exec` options, such as `worktree` or `cwd`; failures always throw.
+ * @param id - The step ID.
+ * @param options - `allowUntracked`, and `ctx.exec` options, such as `worktree` or `cwd`; failures
+ * always throw.
  * @returns Nothing, when the tree is clean.
- * @throws Error - `Expected a clean working tree (<id>): ...`, listing the first changed paths,
- * and the errors of {@link status}.
+ * @throws Error - `Expected a clean working tree (<id>): ...`, listing the first changed paths.
+ * @throws ExecError - When Git fails or its output passes `maxOutputBytes`.
  */
 export async function assertClean(
   ctx: WorkflowContext,
   id: string,
-  options?: Omit<ExecOptions, 'onError' | 'overflow'>,
+  options: AssertCleanOptions = {},
 ): Promise<void> {
-  const lines = await status(ctx, id, options);
-  if (lines.length === 0) return;
+  const { allowUntracked = false, worktree, retry, meta, ...command } = options;
+  const args = statusArgs(allowUntracked ? 'no' : 'all');
+  await ctx.step(id, {
+    input: { args, cwd: command.cwd ?? null, ...environmentIdentity(command) },
+    schema: z.null(),
+    version: ASSERT_CLEAN_VERSION,
+    identity: 'version',
+    ...(worktree === undefined ? {} : { worktree }),
+    ...(retry === undefined ? {} : { retry }),
+    ...(meta === undefined ? {} : { meta }),
+    async run({ exec }) {
+      // A caller can still widen `options` to `ExecOptions`. A failed or cut read must not pass.
+      const forced = { okExitCodes: [0], onError: 'throw', overflow: 'fail' } as const;
+      const labels = meta === undefined ? {} : { meta };
+      const { stdout } = await exec(['git', ...args], { ...command, ...labels, ...forced });
+      const lines = stdout.split('\n').filter((line) => line !== '');
+      if (lines.length > 0) throw new Error(dirtyTree(id, lines, allowUntracked));
+      return null;
+    },
+  });
+}
+
+/**
+ * The environment options of a command that runs inside a step, for the step's input. They can name
+ * another repository, as `GIT_DIR` does. As in the identity of a `ctx.exec` command, an option that
+ * changes nothing is left out, and names are sorted without duplicates.
+ */
+function environmentIdentity(command: ExecOptions): Readonly<Record<string, JsonValue>> {
+  const { env = {}, inheritEnv = true, passEnv = [], scrubEnv = false } = command;
+  const names = (list: readonly string[]): string[] => [...new Set(list)].sort();
+  return {
+    ...(Object.keys(env).length === 0 ? {} : { env }),
+    ...(inheritEnv ? {} : { inheritEnv }),
+    ...(passEnv.length === 0 ? {} : { passEnv: names(passEnv) }),
+    ...(scrubEnv === false ? {} : { scrubEnv: scrubEnv === true ? [] : names(scrubEnv) }),
+  };
+}
+
+/** What {@link assertClean} says about the `git status` lines of a tree that is not clean. */
+function dirtyTree(id: string, lines: readonly string[], allowUntracked: boolean): string {
   const shown = lines.slice(0, DIRTY_LINES_SHOWN).map((line) => line.trim());
-  const more =
-    lines.length > shown.length ? `; and ${String(lines.length - shown.length)} more` : '';
-  throw new Error(
-    `Expected a clean working tree (${id}): ${String(lines.length)} changed or untracked ${lines.length === 1 ? 'path' : 'paths'}: ${shown.join('; ')}${more}`,
-  );
+  const more = lines.length - shown.length;
+  const kind = `changed${allowUntracked ? '' : ' or untracked'} ${lines.length === 1 ? 'path' : 'paths'}`;
+  return `Expected a clean working tree (${id}): ${String(lines.length)} ${kind}: ${shown.join('; ')}${more > 0 ? `; and ${String(more)} more` : ''}. Commit or discard ${lines.length === 1 ? 'it' : 'them'}, then resume the run.`;
 }
 
 /**
@@ -689,7 +758,8 @@ export function committedArtifact(
  * @throws Error - Before any effect, when `path` is absolute or starts with a drive letter, or has a
  * `.`, `..`, empty or `.git` segment, a backslash or a NUL; from the step, when a parent escapes the
  * checkout, the file exists without `ifMatch`, or it is not the version `ifMatch` names; and from
- * the merge, when it conflicts or the workflow checkout has uncommitted changes.
+ * the merge, when it conflicts, or when the workflow checkout has uncommitted changes to tracked
+ * files or an untracked file at `path`.
  */
 export function committedArtifact<TMode extends ErrorMode = 'throw'>(
   ctx: WorkflowContext,

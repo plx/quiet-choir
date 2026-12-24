@@ -4,7 +4,7 @@ import { exec } from 'quiet-choir/std';
 
 // Git output must be complete (a silently truncated manifest cannot prove coverage), and
 // publication through a managed checkout keeps later lifecycle writers on committed artifacts.
-export const { git, json, committedArtifact } = exec;
+export const { git, json, committedArtifact, assertClean } = exec;
 
 export const Sha = z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u);
 export const Digest = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -63,7 +63,9 @@ export async function gitWindow(ctx: WorkflowContext, since: string, until: stri
   return { start, end, manifest };
 }
 
-export async function assertClean(ctx: WorkflowContext, id: string) {
+// A completed read, unlike `assertClean`: a changed checkout makes the finished evidence suspect,
+// so a resume refuses again. Start a new run instead.
+export async function assertUnchanged(ctx: WorkflowContext, id: string) {
   const status = await git(ctx, id, ['status', '--porcelain=v1', '--untracked-files=all']);
   if (status !== '') throw new Error(`Expected a clean repository (${id}): ${status}`);
 }

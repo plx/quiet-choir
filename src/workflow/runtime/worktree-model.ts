@@ -159,7 +159,11 @@ export interface MergeOptions {
   readonly strategy?: 'rebase' | 'merge' | 'squash';
   /** Return conflict data (default), or reject without publishing the integration target. */
   readonly onConflict?: 'report' | 'fail';
-  /** Publish a run-owned ref by default, an unoccupied branch, or the explicitly selected checkout. */
+  /**
+   * Publish a run-owned ref by default, an unoccupied branch, or the explicitly selected checkout. A
+   * checkout with uncommitted changes to tracked files is refused; untracked files stay as they are,
+   * and the merge is refused only when it would overwrite one.
+   */
   readonly target?:
     | 'ref'
     | 'checkout'
@@ -221,7 +225,7 @@ export interface MergeResult {
  * Why a merge was refused:
  *
  * - `conflict`: an input conflicted under `onConflict: 'fail'`.
- * - `dirty-target`: the checkout target has uncommitted or untracked changes.
+ * - `dirty-target`: the checkout target has uncommitted changes to tracked files.
  * - `target-moved`: the target does not hold the commit that `onto` or `from` names, or that it
  *   held when the merge was prepared.
  * - `branch-changed`: another branch was checked out after the merge was prepared.
@@ -231,7 +235,7 @@ export interface MergeResult {
  * - `no-base`: there is no commit to start from, because `HEAD` has none.
  * - `input-unavailable`: an input commit, `onto` or `from.commit` is not in the repository.
  * - `publish-refused`: the target could not be fast-forwarded, for example because Git would
- *   overwrite an ignored file.
+ *   overwrite an untracked or ignored file.
  */
 export type MergeRefusal =
   | 'conflict'

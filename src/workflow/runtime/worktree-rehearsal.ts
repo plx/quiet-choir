@@ -26,19 +26,20 @@
  * the real integration code (`computeIntegration`). The first such merge creates one temporary
  * object directory for the rest of the rehearsal; from then on every rehearsal Git command runs
  * through a quarantined {@link WorktreeGit} that writes objects only there, reads the repository's
- * objects as an alternate, runs only `rev-parse`, `merge-tree`, `commit-tree` and `var`, and makes
- * Git itself refuse ref updates. {@link WorktreeRehearsal.dispose} removes the directory when the
- * run ends, so a preview's commit exists only during the rehearsal. A configured custom merge
- * driver, or a configured clean, smudge or process filter while `merge.renormalize` is set, refuses
- * the preview before any `merge-tree`, since Git would run it outside the quarantine. So does a
- * partial clone on Git older than 2.44, which ignores `GIT_NO_LAZY_FETCH` and could fetch missing
- * objects from the promisor remote into the repository. Previews into
- * a `branch` or `checkout` target leave an in-memory tip that later previews and fresh isolation
- * bases start from, as they would after the real merge moved the target. A merge whose step already
- * recorded its preparation (`step.merge`, kept by a merge that failed or was interrupted) is
- * previewed from that record as a real resume continues it: the recorded result, or the recorded
- * inputs on the recorded base with the recorded date and identity, then the real checks before
- * publication (#512).
+ * objects as an alternate, runs only `rev-parse`, `merge-base`, `merge-tree`, `commit-tree`,
+ * `diff-tree` and `var`, and makes Git itself refuse ref updates. {@link WorktreeRehearsal.dispose}
+ * removes the directory when the run ends, so a preview's commit exists only during the rehearsal.
+ * A configured custom merge driver, or a configured clean, smudge or process filter while
+ * `merge.renormalize` is set, refuses the preview before any `merge-tree`, since Git would run it
+ * outside the quarantine. So does a partial clone on Git older than 2.44, which ignores
+ * `GIT_NO_LAZY_FETCH` and could fetch missing objects from the promisor remote into the repository.
+ * A preview into a `checkout` target fails where Git would refuse the real fast-forward because an
+ * untracked file is in its way (#759). Previews into a `branch` or `checkout` target leave an
+ * in-memory tip that later previews and fresh isolation bases start from, as they would after the
+ * real merge moved the target. A merge whose step already recorded its preparation (`step.merge`,
+ * kept by a merge that failed or was interrupted) is previewed from that record as a real resume
+ * continues it: the recorded result, or the recorded inputs on the recorded base with the recorded
+ * date and identity, then the real checks before publication (#512).
  *
  * The accepted-replay preflight's probe (#217) constructs this class with `probe` and no process
  * runner, so it never resolves a repository and issues no Git command at all, and it can replay past
@@ -49,20 +50,23 @@
  */
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
-import { WorktreeGit, commitId } from '../../worktrees/git.js';
+import { isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { WorktreeGit, addedEntries, commitId } from '../../worktrees/git.js';
 import { CheckpointError } from './checkpoint.js';
 import { ConfigurationError } from './configuration-error.js';
 import { filePath } from './files.js';
 import type { ProcessRunner } from './exec-model.js';
 import { digest } from './json.js';
+import { refusedMerge } from './merge-refusal.js';
 import type { HarnessInvocation, StepContext } from './model.js';
+import { rawTreeChanges } from './worktree-capture.js';
 import {
   checkDescent,
   checkMergeTarget,
   checkPublication,
   commitTree,
   computeIntegration,
+  listed,
   mergeCommits,
   mergeStart,
   pinnedBase,
@@ -162,6 +166,9 @@ export function submodulesGitMessage(version: string): string {
   return `Dry-run cannot read the source checkout's status, which has populated submodules, with ${version}: git status recurses into submodules, which can be partial clones, so it needs Git 2.44 or later, the first to honor GIT_NO_LAZY_FETCH, to keep the read from fetching missing objects from a promisor remote into a submodule's repository.`;
 }
 
+/** The mode of a tree or index entry that is a submodule's commit. */
+const gitlinkMode = '160000';
+
 /**
  * Whether `ls-files --stage -z` output lists a gitlink (mode 160000) whose `<path>/.git` exists in
  * the checkout at `repo`, as it does for a populated submodule, which `git status` recurses into.
@@ -170,17 +177,49 @@ async function populatedSubmodule(repo: string, entries: string): Promise<boolea
   const paths = new Set<string>();
   for (const entry of entries.split('\0')) {
     const tab = entry.indexOf('\t');
-    if (tab !== -1 && entry.startsWith('160000 ')) paths.add(entry.slice(tab + 1));
+    if (tab !== -1 && entry.startsWith(`${gitlinkMode} `)) paths.add(entry.slice(tab + 1));
   }
-  for (const path of paths)
-    if (
-      await lstat(join(repo, path, '.git')).then(
-        () => true,
-        () => false,
-      )
-    )
-      return true;
+  for (const path of paths) if (await holdsRepository(join(repo, path))) return true;
   return false;
+}
+
+/** Whether `directory` has a `.git` of its own, as a submodule or another nested repository does. */
+function holdsRepository(directory: string): Promise<boolean> {
+  return lstat(join(directory, '.git')).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** What a checkout holds in the place of a path that a merge adds. */
+interface Occupant {
+  readonly path: string;
+  readonly directory: boolean;
+  /**
+   * Whether it is inside a nested repository. Git lists no such file as untracked, but overwrites
+   * none. This does not look for one that the outer repository tracks all the same, which it can if
+   * `git init` ran in a tracked directory.
+   */
+  readonly nested: boolean;
+}
+
+/**
+ * What the checkout at `repo` holds where a merge adds `path`: that path, or the first thing on the
+ * way to it that is not a directory. That can be a symbolic link, which Git does not follow, so the
+ * walk starts at the root. Undefined when nothing is there.
+ */
+async function occupant(repo: string, path: string): Promise<Occupant | undefined> {
+  let at = '';
+  let nested = false;
+  for (const name of path.split('/')) {
+    nested ||= at !== '' && (await holdsRepository(join(repo, at)));
+    at = posix.join(at, name);
+    const found = await lstat(join(repo, at)).catch(() => undefined);
+    if (!found) return undefined;
+    const directory = found.isDirectory();
+    if (at === path || !directory) return { path: at, directory, nested };
+  }
+  return undefined;
 }
 
 /** Whether `git --version` output names Git 2.44 or later, the first to honor `GIT_NO_LAZY_FETCH`. */
@@ -999,6 +1038,7 @@ export class WorktreeRehearsal {
       const git = this.git;
       // `from` always has a checkout or branch target, so `moved` is the ref it moves.
       if (git && label !== null) await checkDescent(git, repo, commit, head, label, invocation);
+      if (target === 'checkout') await this.refuseOverwrites(repo, tip, commit, invocation);
       if (moved !== null) this.tips.set(moved, commit);
       return [publishedResult(options.from, head), 'resolved'];
     }
@@ -1021,8 +1061,47 @@ export class WorktreeRehearsal {
       custom,
       invocation,
     );
+    if (target === 'checkout') await this.refuseOverwrites(repo, tip, result.commit, invocation);
     if (moved !== null) this.tips.set(moved, result.commit);
     return [result, 'resolved'];
+  }
+
+  /**
+   * Refuse a preview that moves the checkout from `tip` to `commit` where Git would refuse the real
+   * fast-forward: `commit` adds a file whose place holds one that Git does not track, ignored or not.
+   * The reason and the target are those of the real refusal; the message is the rehearsal's own.
+   */
+  private async refuseOverwrites(
+    repo: string,
+    tip: string | null,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    const { git, readOnly } = this;
+    if (!git || !readOnly || tip === null || tip === commit) return;
+    const added = await git.run(repo, [...addedEntries, tip, commit], invocation);
+    const untracked = new Set<string>();
+    const occupied = new Set<string>();
+    for (const { path, newMode } of rawTreeChanges(added.stdout)) {
+      const found = await occupant(repo, path);
+      // Git leaves the files of a directory alone when a submodule goes there.
+      if (!found || (found.directory && newMode === gitlinkMode)) continue;
+      if (found.nested) untracked.add(found.path);
+      else occupied.add(`:(literal)${found.path}`);
+    }
+    if (occupied.size > 0) {
+      // A tracked occupant is one that `commit` removes, so Git would make room for the new file.
+      const others = ['ls-files', '--others', '-z', '--', ...occupied];
+      const { stdout } = await readOnly.run(repo, others, invocation);
+      for (const path of stdout.split('\0')) if (path !== '') untracked.add(path);
+    }
+    if (untracked.size > 0)
+      throw refusedMerge(
+        { reason: 'publish-refused', target: 'HEAD' },
+        new Error(
+          `Git would refuse to fast-forward the checkout over files that it does not track; move or remove them: ${listed([...untracked])}`,
+        ),
+      );
   }
 
   /** Where a preview computes: `git` is the quarantined driver whenever a commit is created. */
@@ -1072,13 +1151,10 @@ export class WorktreeRehearsal {
     // `ref` target only its own private ref, which no other step names.
     const target =
       prepared.target === 'checkout' ? await this.checkoutRef(repo, invocation) : prepared.ref;
-    await checkPublication(
-      checks,
-      prepared,
-      result,
-      () => this.tip(repo, target, invocation),
-      invocation,
-    );
+    const tip = () => this.tip(repo, target, invocation);
+    await checkPublication(checks, prepared, result, tip, invocation);
+    if (prepared.target === 'checkout')
+      await this.refuseOverwrites(repo, await tip(), result.commit, invocation);
     if (prepared.target !== 'ref') this.tips.set(target, result.commit);
     return result;
   }

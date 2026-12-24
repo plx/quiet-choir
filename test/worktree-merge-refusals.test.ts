@@ -1,8 +1,8 @@
 // A settled ctx.merge failure says why the merge was refused (#796), the same way in a real run, on
 // replay and in a dry run.
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -19,6 +19,7 @@ import {
   type Settled,
   type WorktreeChange,
 } from '../src/index.js';
+import { assertClean } from '../src/std/exec.js';
 import { digest } from '../src/workflow/runtime/json.js';
 import { mergeRefusalSchema } from '../src/workflow/runtime/worktree-schema.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
@@ -142,6 +143,16 @@ async function previewed(
   changes: readonly WorktreeChange[],
   options: MergeOptions,
 ): Promise<MergeStepError> {
+  const result = await preview(changes, options);
+  assert(!result.ok);
+  return result.error;
+}
+
+/** What a dry run of the merge returns, against the same repository. */
+async function preview(
+  changes: readonly WorktreeChange[],
+  options: MergeOptions,
+): Promise<Settled<MergeResult, MergeStepError>> {
   const workflow = defineWorkflow({
     name: 'previewed',
     version: '1',
@@ -152,16 +163,14 @@ async function previewed(
   const { output } = await runWorkflow(workflow, {
     runId: 'previewed',
     cwd: repo,
-    stateDir: join(directory, 'dry'),
+    stateDir: await mkdtemp(join(directory, 'dry-')),
     worktrees: { root: join(directory, 'c') },
     processRunner: real,
     rehearsal: {},
     harness: { kind: 'dry-run', invoke: () => Promise.reject(new Error('no agent call')) },
     input: null,
   });
-  const result = output as unknown as Settled<MergeResult, MergeStepError>;
-  assert(!result.ok);
-  return result.error;
+  return output as unknown as Settled<MergeResult, MergeStepError>;
 }
 
 describe('a settled merge refusal', () => {
@@ -183,12 +192,16 @@ describe('a settled merge refusal', () => {
     await expect(command('rev-parse', '--verify', 'refs/heads/result')).rejects.toThrow();
   });
 
-  it('says that the checkout is dirty', async () => {
+  it('says that the checkout is dirty, and names the changed files', async () => {
+    await writeFile(join(repo, 'a.txt'), 'mine\n');
+    await writeFile(join(repo, 'staged.txt'), 'mine\n');
+    await command('add', 'staged.txt');
     await writeFile(join(repo, 'untracked.txt'), 'mine\n');
     const expected = {
       kind: 'unknown',
       attempts: 1,
-      message: 'Merge target checkout is dirty; commit or stash changes before integration.',
+      message:
+        'Merge target checkout is dirty; commit or stash changes before integration: M a.txt; A  staged.txt',
       reason: 'dirty-target',
       target: 'HEAD',
     };
@@ -361,6 +374,233 @@ describe('a settled merge refusal', () => {
       },
     );
     expect(error).toEqual({ kind: 'process', attempts: 1, message: 'spawn git ENOENT' });
+  });
+});
+
+/** Untracked files in the checkout that a merge publishes to (#759). */
+describe('a checkout with untracked files', () => {
+  /** A change against the baseline that `edit` makes in the checkout, which it leaves at the baseline. */
+  async function edited(edit: () => Promise<unknown>): Promise<WorktreeChange> {
+    await edit();
+    await command('add', '--all', '--force');
+    await command('commit', '-qm', 'edited');
+    const id = await command('rev-parse', 'HEAD');
+    await command('reset', '-q', '--hard', base);
+    return { base, commit: id, ref: null, files: [] };
+  }
+  const write = async (path: string, text: string) => {
+    await mkdir(dirname(join(repo, path)), { recursive: true });
+    await writeFile(join(repo, path), text);
+  };
+  const publish = defineWorkflow({
+    name: 'publish',
+    version: '1',
+    input: z.object({ base: z.string(), commit: z.string() }),
+    output: z.string(),
+    run: async (ctx, { base, commit }) =>
+      (await ctx.merge('publish', [{ base, commit, ref: null, files: [] }], { target: 'checkout' }))
+        .commit,
+  });
+  const run = () => ({
+    runId: 'publish',
+    cwd: repo,
+    stateDir,
+    worktrees: { root: join(directory, 'c') },
+    processRunner: real,
+  });
+
+  it('publishes past the files that are not in its way, in a dry run too', async () => {
+    const change = await edited(async () => {
+      await rm(join(repo, 'b.txt'));
+      await write('b.txt/inside.txt', 'theirs\n');
+      await write('docs/new.md', 'theirs\n');
+    });
+    // Beside the added file, and a directory that Git lists as one entry.
+    await write('docs/mine.md', 'mine\n');
+    await write('notes/mine.md', 'mine\n');
+    await write('local', 'ignored, mine\n');
+    expect(await preview([change], { target: 'checkout' })).toMatchObject({
+      ok: true,
+      value: { base, merged: [change.commit] },
+    });
+    const { output } = await runWorkflow(publish, {
+      ...run(),
+      input: { base, commit: String(change.commit) },
+    });
+    expect(await command('rev-parse', 'HEAD')).toBe(output);
+    expect(await readFile(join(repo, 'b.txt', 'inside.txt'), 'utf8')).toBe('theirs\n');
+    for (const path of ['docs/mine.md', 'notes/mine.md'])
+      expect(await readFile(join(repo, path), 'utf8')).toBe('mine\n');
+    expect(await command('status', '--porcelain')).toBe('?? docs/mine.md\n?? notes/');
+  });
+
+  it.each([
+    { name: 'a file', adds: 'docs/new.md', mine: 'docs/new.md' },
+    { name: 'an ignored file', adds: 'local', mine: 'local' },
+    { name: 'a file where a directory goes', adds: 'docs/new.md', mine: 'docs' },
+    { name: 'a directory where a file goes', adds: 'docs', mine: 'docs/mine.md' },
+    { name: 'a file whose name is a pattern', adds: '[a]*.md', mine: '[a]*.md' },
+  ])(
+    'refuses $name in its way, in a dry run too, and publishes once it is gone',
+    async ({ adds, mine }) => {
+      const change = await edited(() => write(adds, 'theirs\n'));
+      await write(mine, 'mine\n');
+      const input = { base, commit: String(change.commit) };
+      const refusal = { reason: 'publish-refused', target: 'HEAD' };
+      expect(await previewed([change], { target: 'checkout' })).toMatchObject({
+        ...refusal,
+        message: `Git would refuse to fast-forward the checkout over files that it does not track; move or remove them: ${mine}`,
+      });
+      const from = { ...input, merged: [], conflicts: [] };
+      expect(await previewed([], { from, target: 'checkout' })).toMatchObject(refusal);
+      expect(await refused([change], { target: 'checkout' })).toMatchObject(refusal);
+      await expect(runWorkflow(publish, { ...run(), input })).rejects.toThrow('Git merge failed');
+      expect(await readFile(join(repo, mine), 'utf8')).toBe('mine\n');
+      expect(await command('rev-parse', 'HEAD')).toBe(base);
+      // The interrupted publication is previewed from its record, against the same checkout.
+      const dry = async () => {
+        const copy = await mkdtemp(join(directory, 'copy-'));
+        await cp(stateDir, copy, { recursive: true });
+        return runWorkflow(publish, {
+          ...run(),
+          stateDir: copy,
+          rehearsal: {},
+          harness: { kind: 'dry-run', invoke: () => Promise.reject(new Error('no agent call')) },
+          resume: true,
+        });
+      };
+      await expect(dry()).rejects.toThrow('Git would refuse to fast-forward');
+      await rm(join(repo, mine.split('/')[0] ?? mine), { recursive: true });
+      expect((await dry()).status).toBe('completed');
+      const { output } = await runWorkflow(publish, { ...run(), resume: true });
+      expect(await command('rev-parse', 'HEAD')).toBe(output);
+      expect(await readFile(join(repo, adds), 'utf8')).toBe('theirs\n');
+    },
+  );
+
+  // Git looks at what is on disk along the path of an added file, and not at what the file system
+  // finds at its end.
+  const layouts: readonly {
+    readonly name: string;
+    /** The file that the merge adds; a submodule when absent. */
+    readonly adds?: string;
+    readonly arrange: () => Promise<unknown>;
+    /** The path that a dry run names, or null when the merge publishes. */
+    readonly inTheWay: string | null;
+  }[] = [
+    {
+      name: 'a symbolic link to a directory that has the file',
+      adds: 'link/new.md',
+      arrange: async () => {
+        await write('../elsewhere/new.md', 'mine\n');
+        await symlink(join(directory, 'elsewhere'), join(repo, 'link'));
+      },
+      inTheWay: 'link',
+    },
+    {
+      name: 'a nested repository that has the file',
+      adds: 'nested/new.md',
+      arrange: async () => {
+        await command('init', '-q', 'nested');
+        await write('nested/new.md', 'mine\n');
+      },
+      inTheWay: 'nested/new.md',
+    },
+    {
+      name: 'a nested repository that lacks the file',
+      adds: 'nested/new.md',
+      arrange: async () => {
+        await command('init', '-q', 'nested');
+        await write('nested/mine.md', 'mine\n');
+      },
+      inTheWay: null,
+    },
+    {
+      name: 'a directory where a submodule goes',
+      arrange: () => write('sub/mine.md', 'mine\n'),
+      inTheWay: null,
+    },
+    {
+      name: 'a file where a submodule goes',
+      arrange: () => write('sub', 'mine\n'),
+      inTheWay: 'sub',
+    },
+  ];
+  it.each(layouts)(
+    'decides about $name as Git does, in a dry run too',
+    async ({ adds, arrange, inTheWay }) => {
+      const change = await edited(async () => {
+        if (adds !== undefined) return write(adds, 'theirs\n');
+        // The directory of a submodule that is not checked out.
+        await mkdir(join(repo, 'sub'));
+        return command('update-index', '--add', '--cacheinfo', `160000,${base},sub`);
+      });
+      await arrange();
+      const dry = await preview([change], { target: 'checkout' });
+      const merge = () =>
+        runWorkflow(publish, { ...run(), input: { base, commit: String(change.commit) } });
+      if (inTheWay === null) {
+        expect(dry).toMatchObject({ ok: true });
+        const { output } = await merge();
+        expect(await command('rev-parse', 'HEAD')).toBe(output);
+        return;
+      }
+      assert(!dry.ok);
+      expect(dry.error).toMatchObject({ reason: 'publish-refused', target: 'HEAD' });
+      expect(dry.error.message.split('move or remove them: ')[1]).toBe(inTheWay);
+      await expect(merge()).rejects.toThrow('Git merge failed');
+      expect(await command('rev-parse', 'HEAD')).toBe(base);
+    },
+  );
+});
+
+/** It asks Git by itself, because std builds only on the public entry point (#759). */
+describe('std.exec.assertClean with allowUntracked', () => {
+  it.each([
+    { state: 'a clean tree', arrange: [], clean: true },
+    { state: 'an untracked file', arrange: ['write new.txt'], clean: true },
+    { state: 'an ignored file', arrange: ['write local'], clean: true },
+    { state: 'an edited file', arrange: ['write a.txt'], clean: false },
+    { state: 'a staged edit', arrange: ['write a.txt', 'add a.txt'], clean: false },
+    { state: 'a staged new file', arrange: ['write new.txt', 'add new.txt'], clean: false },
+    {
+      state: 'a new file that Git was only told of',
+      arrange: ['write new.txt', 'add -N new.txt'],
+      clean: false,
+    },
+    { state: 'a deleted file', arrange: ['delete a.txt'], clean: false },
+    { state: 'a renamed file', arrange: ['mv a.txt c.txt'], clean: false },
+    { state: 'a file that Git no longer tracks', arrange: ['rm --cached a.txt'], clean: false },
+  ])('accepts exactly what a checkout merge accepts: $state', async ({ arrange, clean }) => {
+    for (const action of arrange) {
+      const [verb = '', ...rest] = action.split(' ');
+      if (verb === 'write') await writeFile(join(repo, String(rest[0])), 'mine\n');
+      else if (verb === 'delete') await rm(join(repo, String(rest[0])));
+      else await command(verb, ...rest);
+    }
+    const workflow = defineWorkflow({
+      name: 'preflight',
+      version: '1',
+      input: z.null(),
+      output: z.object({ checked: z.boolean(), merge: z.string() }),
+      run: async (ctx) => {
+        const checked = await assertClean(ctx, 'clean', { allowUntracked: true }).then(
+          () => true,
+          () => false,
+        );
+        const merge = await ctx.merge('publish', [], { target: 'checkout', onError: 'return' });
+        return { checked, merge: merge.ok ? 'published' : String(merge.error.reason) };
+      },
+    });
+    const { output } = await runWorkflow(workflow, {
+      runId: 'preflight',
+      cwd: repo,
+      stateDir,
+      worktrees: { root: join(directory, 'c') },
+      processRunner: real,
+      input: null,
+    });
+    expect(output).toEqual({ checked: clean, merge: clean ? 'published' : 'dirty-target' });
   });
 });
 

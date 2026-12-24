@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NodeProcessRunner, type ExecResult, type ProcessRunner } from '../src/index.js';
 import {
   WorktreeGit,
+  addedEntries,
   alternateEntry,
   changedFiles,
   commitId,
@@ -183,14 +184,14 @@ it('runs a quarantined driver only for object computations, after the GIT_* scru
     { run },
     { quarantine: { objects: '/tmp/quarantine', alternate: '/repo/.git/objects' } },
   );
-  for (const command of ['rev-parse', 'merge-tree', 'commit-tree', 'var'])
+  for (const command of ['rev-parse', 'merge-tree', 'commit-tree', 'diff-tree', 'var'])
     // A per-call environment cannot redirect the object directory either.
     await quarantined.run(directory, [command], invocation, {
       env: { GIT_OBJECT_DIRECTORY: '/caller/objects', GIT_AUTHOR_NAME: 'kept' },
     });
   expect(run.mock.calls.map(([request]) => request.env)).toEqual(
     Array.from(
-      { length: 4 },
+      { length: 5 },
       (): unknown =>
         expect.objectContaining({
           GIT_OBJECT_DIRECTORY: '/tmp/quarantine',
@@ -244,9 +245,9 @@ it('runs a quarantined driver only for object computations, after the GIT_* scru
 });
 
 const readOnlyForms =
-  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=normal --no-renames, ls-files --stage -z, merge-base --is-ancestor <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
+  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=no|normal --no-renames, ls-files --stage -z, ls-files --others -z -- <path>..., merge-base --is-ancestor <commit> <commit>, diff-tree -r -z --no-renames --diff-filter=A <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
 
-it('runs exactly the merge target checks and the index listing through a read-only driver, and no close variant', async () => {
+it('runs exactly the merge checks and the index listings through a read-only driver, and no close variant', async () => {
   const run = vi.fn<ProcessRunner['run']>(() =>
     Promise.resolve({
       code: 0,
@@ -275,6 +276,7 @@ it('runs exactly the merge target checks and the index listing through a read-on
     ['status', '--porcelain', '--untracked-files=normal', '--find-renames'],
     ['status', '--porcelain', '--untracked-files=normal', '--no-renames', '-z'],
     ['status', '--short', '--untracked-files=normal'],
+    ['status', '--porcelain', '--untracked-files=no'],
     ['worktree', 'add', 'x'],
     ['worktree', 'list'],
     ['worktree', 'list', '--porcelain'],
@@ -289,10 +291,19 @@ it('runs exactly the merge target checks and the index listing through a read-on
     ['ls-files', '-z', '--stage'],
     ['ls-files', '--stage', '-z', '--with-tree=HEAD'],
     ['ls-files', '--stage', '-z', 'lib'],
+    ['ls-files', '--others', '-z'],
+    // Without a path it would list every ignored file.
+    ['ls-files', '--others', '-z', '--'],
+    ['ls-files', '--others', '-z', 'lib', 'src'],
     ['merge-base', 'main', 'release'],
     ['merge-base', '--is-ancestor', 'main'],
     ['merge-base', '--is-ancestor', '--all', 'main'],
     ['merge-base', '--is-ancestor', 'main', 'release', 'x'],
+    ['diff-tree', 'main', 'release'],
+    [...addedEntries, 'main'],
+    // This option writes a file.
+    [...addedEntries, '--output=x', 'main'],
+    [...addedEntries, 'main', 'release', 'x'],
   ])
     await expect(readOnly.run(directory, args, invocation)).rejects.toThrow(
       `Read-only Git refuses ${args[0] ?? ''}; only ${readOnlyForms} run.`,
@@ -303,8 +314,11 @@ it('runs exactly the merge target checks and the index listing through a read-on
     ['symbolic-ref', '-q', 'refs/heads/feature'],
     ['worktree', 'list', '--porcelain', '-z'],
     ['status', '--porcelain', '--untracked-files=normal', '--no-renames'],
+    ['status', '--porcelain', '--untracked-files=no', '--no-renames'],
     ['ls-files', '--stage', '-z'],
+    ['ls-files', '--others', '-z', '--', ':(literal)lib', ':(literal)src'],
     ['merge-base', '--is-ancestor', 'main', 'release'],
+    [...addedEntries, 'main', 'release'],
   ];
   for (const args of accepted) await readOnly.run(directory, args, invocation);
   expect(

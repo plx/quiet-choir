@@ -439,17 +439,22 @@ run's ledger, with the real ownership check). Such a merge is previewed with the
 code, so `merged`, `conflicts` and an `onConflict: 'fail'` error match what a real merge would
 report. The first preview creates a temporary object directory (`quiet-choir-rehearsal-objects-*`
 under the system temporary directory) with the repository's objects as a read-only alternate; from
-then on every rehearsal Git command writes objects only there, runs only `rev-parse`, `merge-tree`,
-`commit-tree` and `var`, and cannot update a ref. Later steps of the same rehearsal can use the
-preview commit, for example as an isolation base, and a preview into a `branch` or `checkout` target
-builds on earlier previews into the same target in the same rehearsal, as the real merges would
-after moving it (a `ref` target moves nothing, so its previews do not chain). A no-op preview into a
-missing branch counts, since the real merge creates the branch; concurrent previews run one at a
-time in call order, as real merges do; and a later fresh isolation based on `HEAD` or on such a
-branch starts from its previewed tip. The directory is removed when the rehearsal ends (a killed
-process can leave it behind), so the preview `commit` no longer exists afterwards; it is dated at
-the rehearsal attempt's start, so it also differs from a later real run's commit. A preview records
-no merge preparation and pins, publishes or locks nothing.
+then on every rehearsal Git command writes objects only there, runs only `rev-parse`, `merge-base`,
+`merge-tree`, `commit-tree`, `diff-tree` and `var`, and cannot update a ref. Later steps of the same
+rehearsal can use the preview commit, for example as an isolation base, and a preview into a
+`branch` or `checkout` target builds on earlier previews into the same target in the same rehearsal,
+as the real merges would after moving it (a `ref` target moves nothing, so its previews do not
+chain). A no-op preview into a missing branch counts, since the real merge creates the branch;
+concurrent previews run one at a time in call order, as real merges do; and a later fresh isolation
+based on `HEAD` or on such a branch starts from its previewed tip. The directory is removed when the
+rehearsal ends (a killed process can leave it behind), so the preview `commit` no longer exists
+afterwards; it is dated at the rehearsal attempt's start, so it also differs from a later real run's
+commit. A preview records no merge preparation and pins, publishes or locks nothing.
+
+A preview into a `checkout` target also looks for an untracked or ignored file where the merge adds
+one, because Git refuses the real fast-forward then. It fails with a message of its own that names
+the files. A settled failure has the reason `publish-refused` and the target `HEAD`, as in a real
+run.
 
 A merge that already failed or was interrupted may have recorded its preparation: the base, the
 inputs, the date, the commit identity and perhaps the result. A resume continues from that record,
@@ -479,17 +484,19 @@ Git, the read or preview fails with a configuration error and never runs.
 The base is resolved once per revision with `git rev-parse` through the real process runner. The
 runtime refuses every other Git command under rehearsal before it reaches the runner, apart from an
 exact list of reads (`git --version`;
-`git status --porcelain --untracked-files=normal --no-renames`, run with `GIT_OPTIONAL_LOCKS=0` so
-it never refreshes the index, and never in a partial clone or with a populated submodule on Git
-older than 2.44; a merge target's `git check-ref-format`, `git worktree list --porcelain -z` and
-`git symbolic-ref -q`; the partial-clone configuration read and the `git ls-files --stage -z` index
-listing that finds submodules; and a merge preview's merge-driver and filter configuration reads)
-and a merge preview's quarantined commands, so a dry-run never creates refs, worktrees, cache
-directories, repository objects or lock files. An unresolvable base, a repository with no committed
-`HEAD`, or an isolated `cwd` outside the repository fails with the configuration error a real run
-reports. Outside a Git working tree, or when Git cannot run, a placeholder of forty zeros stands in
-for the base, with a warning that the real run fails. A dry-run resume of an interrupted real
-attempt reuses its recorded base.
+`git status --porcelain --untracked-files=normal --no-renames`, or `no` for a merge target, run with
+`GIT_OPTIONAL_LOCKS=0` so it never refreshes the index, and never in a partial clone or with a
+populated submodule on Git older than 2.44; a merge target's `git check-ref-format`,
+`git worktree list --porcelain -z` and `git symbolic-ref -q`; the partial-clone configuration read
+and the `git ls-files --stage -z` index listing that finds submodules; and a merge preview's
+merge-driver and filter configuration reads, its `git merge-base --is-ancestor`, and the
+`git diff-tree` and `git ls-files --others` that find untracked files in its way) and a merge
+preview's quarantined commands, so a dry-run never creates refs, worktrees, cache directories,
+repository objects or lock files. An unresolvable base, a repository with no committed `HEAD`, or an
+isolated `cwd` outside the repository fails with the configuration error a real run reports. Outside
+a Git working tree, or when Git cannot run, a placeholder of forty zeros stands in for the base,
+with a warning that the real run fails. A dry-run resume of an interrupted real attempt reuses its
+recorded base.
 
 Before the run has a worktree ledger, the first effect with a `worktree`, `ctx.worktree` or merge
 makes the checks a real run makes when it creates one: Git older than 2.38 and a cache root inside
@@ -501,8 +508,8 @@ when that asks for another root, it records the real warning in `worktreeWarning
 without a recorded preparation, a no-op included, first makes the real merge's target checks: a
 `branch` target with an invalid name, one checked out in any worktree (the current checkout
 included; use `target: 'checkout'` for it) or a symbolic ref, and a `checkout` target with
-uncommitted or untracked changes fail with the real run's error. The worktree listing waits only for
-other runs in the same process, not for the repository's lock file, so a `git worktree add` in
+uncommitted changes to tracked files fail with the real run's error. The worktree listing waits only
+for other runs in the same process, not for the repository's lock file, so a `git worktree add` in
 another process can rarely make it fail. Like the real check, `git status` may run a configured
 clean filter, such as git-lfs, on a file whose timestamps changed.
 

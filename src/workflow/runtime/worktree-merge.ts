@@ -209,28 +209,42 @@ async function branchFree(
       new Error('Merge branch target cannot be a symbolic ref.'),
     );
 }
+/** The most paths a refusal of a checkout names before it only counts the rest. */
+const pathsShown = 10;
+
+/** `paths` for a refusal's message: at most {@link pathsShown}, then how many are left. @internal */
+export function listed(paths: readonly string[]): string {
+  const more = paths.length - pathsShown;
+  return `${paths.slice(0, pathsShown).join('; ')}${more > 0 ? `; and ${String(more)} more` : ''}`;
+}
+
+/**
+ * Refuse a checkout with uncommitted changes to tracked files. Untracked files do not count: the
+ * fast-forward leaves them alone, and Git refuses it when one is in the way (#759).
+ */
 async function cleanCheckout(
   runtime: TargetCheckRuntime,
   invocation: HarnessInvocation,
 ): Promise<void> {
-  if (
-    await runtime.git.text(
-      runtime.repo,
-      ['status', '--porcelain', '--untracked-files=normal', '--no-renames'],
-      invocation,
-    )
-  )
+  const status = await runtime.git.text(
+    runtime.repo,
+    ['status', '--porcelain', '--untracked-files=no', '--no-renames'],
+    invocation,
+  );
+  if (status)
     throw refusedMerge(
       { reason: 'dirty-target', target: 'HEAD' },
-      new Error('Merge target checkout is dirty; commit or stash changes before integration.'),
+      new Error(
+        `Merge target checkout is dirty; commit or stash changes before integration: ${listed(status.split('\n').map((line) => line.trim()))}`,
+      ),
     );
 }
 
 /**
  * The checks a merge makes on its target before it prepares anything: a `branch` target's ref must
  * be a valid ref name (`git check-ref-format`, which fails with an `ExecError`), not checked
- * out in any worktree and not a symbolic ref; a `checkout` target must have no uncommitted or
- * untracked changes. A `ref` target is checked by the merge itself. The real merge and the dry-run
+ * out in any worktree and not a symbolic ref; a `checkout` target must have no uncommitted change to
+ * a tracked file. A `ref` target is checked by the merge itself. The real merge and the dry-run
  * preview both run this function, so a rehearsal fails exactly as the real run would (#312), with
  * the same reason (#796).
  * @internal

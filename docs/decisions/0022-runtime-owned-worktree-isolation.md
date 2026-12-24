@@ -1,6 +1,8 @@
 # 0022: Runtime-owned worktree attempts and explicit integration
 
-Status: accepted
+Status: accepted. Amended below, most recently by #759 (a merge into the checkout refuses only
+uncommitted changes to tracked files, so the Decision's "clean source checkout" describes the
+original rule) and #771 (one base pin per commit, and no shared checkouts).
 
 ## Context
 
@@ -350,3 +352,49 @@ snapshot, and one that forced in an ignored `.env`, or removed its ignore rule, 
 - Git's output is decoded as UTF-8. A prepared name that is not valid UTF-8 cannot be passed back to
   Git, so a step fails if such a file is staged. The runtime's own `git add` stages it unless Git
   ignores it, so setup must not create one without an ignore rule.
+
+## Amendment: untracked files in the target checkout (#759, 2026-12-24)
+
+A merge into the checkout refused any untracked file that Git does not ignore. So a run that wrote a
+new file with `ctx.writeFile` could never publish afterwards, and an uncommitted input file stopped
+a run whose agent calls were already paid for. The rule protected nothing: a fast-forward does not
+touch an unrelated untracked file, and refuses to overwrite one.
+
+- The check before the preparation and the one before the publication now read
+  `git status --untracked-files=no`, so only changes to tracked files refuse the merge. They stay
+  refused also where the merge does not touch the file: a checkout with staged or edited files is
+  one that somebody works in. The message names the first ten.
+- Git decides about untracked and ignored files in `git merge --ff-only --no-overwrite-ignore`. A
+  refusal comes after the integration is recorded, with the reason `publish-refused`. When the merge
+  throws, a resume publishes that integration once the file is gone; under `onError: 'return'` the
+  refusal is saved and replays (ADR 0007). A second implementation of Git's rule in the real merge
+  could only disagree with it.
+- The dry-run preview cannot run that command, so it looks for such files itself (ADR 0016).
+- The merge's identity does not contain the check, so no step changes its identity.
+
+`std.exec.assertClean` is the same check for the start of a workflow. It recorded the status and
+threw in the body, so its own remedy, to clean the tree and resume, replayed the old answer. It is
+now one local step that fails, as ADR 0007 has it for any effect that did not succeed. A completed
+`assertClean` step of an earlier build is a command, not a local step, so its run does not resume.
+`std` builds on the public entry point only (ADR 0068), so the helper does not share the merge's
+code. With `allowUntracked: true` it asks Git the same question, and a test runs both on the same
+checkouts.
+
+## Amendment: one base pin per commit, and no shared checkouts (#771, 2026-12-24)
+
+Each per-call isolation pinned its base under its own step, so twenty readers of one commit left
+twenty equal refs. A run now pins each base commit once, in the ref of `base:<commit>`.
+
+- An execution remembers the pins that it made, and concurrent calls wait for one `update-ref`. Two
+  of them that both expect a missing ref would otherwise race. The shared command follows the run
+  and not the scope of the first call, whose cancellation must not fail the others. A failed pin is
+  forgotten, so a retry tries again.
+- Pins of handles, snapshots and merges keep their own refs, because each of them can move or name
+  another commit. The ledger's shape is the same, and old pins stay until `workflow clean --refs`.
+
+Sharing one checkout between readers was considered and not taken. The saving is one
+`git worktree add` per reader, and no workflow in this repository reads one commit widely enough to
+need it. The price is the guarantee of #770: in a shared checkout, nobody can tell which of several
+overlapping readers wrote a file. So one stray write would fail all of them, or leave verdicts about
+a tree that was not the pinned commit. A pool behind `access: 'read'` can still follow without an
+API change, which is why the guide does not promise readers a checkout of their own.
