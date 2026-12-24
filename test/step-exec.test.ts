@@ -1108,11 +1108,11 @@ describe('inner command records (#317)', () => {
 
   // measured: 4.7 s alone on a 4-core machine at a load of 20 (saving 16 MB of output three times)
   it(
-    'bounds the recorded output of a run across a map, a resume and a fork (#524)',
+    'bounds the recorded output of a run across a map, a resume, a wait and a fork (#524)',
     { timeout: 30_000 },
     async () => {
       const megabyte = 'm'.repeat(1_000_000);
-      let large = (name: string) => name.startsWith('item') || name === 'late';
+      let large = (name: string) => name.startsWith('item') || ['late', 'polled'].includes(name);
       let ready = false;
       const runner: ProcessRunner = {
         run: ({ command }) => {
@@ -1136,6 +1136,10 @@ describe('inner command records (#317)', () => {
         await ctx.map('items', items, { concurrency: 1 }, (item) => parent(ctx, item));
         for (const name of ['gate', 'late', 'small'])
           await ctx.scope(name, () => parent(ctx, name));
+        await poll(ctx, 'polled', z.null(), async (context) => {
+          await context.exec(['gh', 'polled']);
+          return { done: true, value: null };
+        });
         return null;
       });
       /** How many commands each parent kept and omitted, and the run's recorded output. */
@@ -1160,13 +1164,17 @@ describe('inner command records (#317)', () => {
         kept: 18,
         bytes: 16_000_001,
       });
-      // A resume counts what the first process recorded: 1 MB more does not fit, one byte does.
+      // A resume counts what the first process recorded: 1 MB more does not fit, from a step or from
+      // a wait's terminal check, and one byte does.
       ready = true;
       await runWorkflow(workflow, { ...setup('source'), resume: true, processRunner: runner });
       const resumed = { omitted: [...omittedItems, 'late/parent'], kept: 19, bytes: 16_000_003 };
-      expect(await recorded('source')).toEqual(resumed);
+      expect(await recorded('source')).toEqual({
+        ...resumed,
+        omitted: [...resumed.omitted, 'polled'],
+      });
       // A fork counts a copied record like its own: here the live first step takes the place of
-      // item 15's.
+      // item 15's. The wait is not copied: it polls again, and its one byte now fits.
       large = (name) => name === 'first';
       await runWorkflow(workflow, {
         ...setup('fork'),
@@ -1175,8 +1183,8 @@ describe('inner command records (#317)', () => {
       });
       expect(await recorded('fork')).toEqual({
         omitted: ['items/15/parent', ...resumed.omitted],
-        kept: 18,
-        bytes: 16_000_002,
+        kept: 19,
+        bytes: 16_000_003,
       });
     },
   );
