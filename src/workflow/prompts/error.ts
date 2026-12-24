@@ -15,7 +15,8 @@ export interface PromptErrorDetails {
    * `InvalidDefinition` (a `definePrompts` argument), `InvalidParams` (the parameters failed their
    * schema), `InvalidFrontMatter`, `TemplateRefused` (a template path outside the root) or
    * `PrintedNull` (a template printed a null value without the `or_none` filter). A failure inside a
-   * fragment has the kind `BadInclude`, and the message says why the fragment failed.
+   * fragment has the kind `BadInclude`, and the message ends with the reason, or with the most
+   * likely one when the reason cannot be found.
    */
   readonly kind: string;
   /** The 1-based line of the error in `file`, when the engine reports one. */

@@ -415,6 +415,22 @@ function withoutStrings(body: string): string {
   return result;
 }
 
+/** The `include` tags of a template, by the offsets of `{%` and just past `%}`. @internal */
+export function includeTags(
+  source: string,
+): readonly { readonly start: number; readonly end: number }[] {
+  return tags(source).filter((tag) => tag.kind === 'block' && /^include\b/u.test(tag.body));
+}
+
+/** Whether a template has a parent or blocks, or names blocks with `self` or `super`. @internal */
+export function usesBlocks(source: string): boolean {
+  return tags(source).some(
+    (tag) =>
+      (tag.kind === 'block' && /^(?:block|extends)\b/u.test(tag.body)) ||
+      (tag.kind !== 'comment' && /\b(?:self|super)\b/u.test(withoutStrings(tag.body))),
+  );
+}
+
 /** The nondeterministic built-ins of ADR 0064 section 1, removed from the environment. */
 const nondeterministic: readonly (readonly [RegExp, string])[] = [
   [/[|]\s*random\b/u, 'uses the random filter'],

@@ -544,16 +544,17 @@ passed through: `SyntaxError`, `UndefinedError`, `TemplateNotFound`, `OutOfFuel`
 outside the root, and `PrintedNull` for a [printed null](#null-values).
 
 For a failure inside a fragment, the engine reports only the outermost `include`, with the kind
-`BadInclude`. `file` and `line` are those of that `include`. To find the reason, quiet-choir renders
-the fragment again on its own, with the variables it had, and adds that error to the message:
+`BadInclude`. `file` and `line` are those of that `include`. To find the reason, quiet-choir repeats
+the render with the fragment's text in place of the `include`, and adds that error to the message:
 
 ```text
 Prompt Review (Review.md): could not render include: error in "_fragments/threads.md" (in Review.md:4): undefined value (in _fragments/thread.md:2)
 ```
 
-When the second render does not show the reason, the message gives the most likely one. That is so,
-for example, for a fragment that calls an imported macro or `loop.cycle`, which cannot be copied to
-the second render. The second render happens only after a failure and never changes a rendered text.
+The fragment has the same variables, loops and macros as in the failed render. When the repeat does
+not show the reason, the message says so and gives the most likely one. That is so for a fragment
+with a `block`, `extends`, `self` or `super` of its own, and for more than ten nested includes. The
+repeat happens only after a failure and never changes a rendered text.
 
 A render is not an effect. A `PromptError` is a fatal authoring error, recognized across module
 instances like the other public errors

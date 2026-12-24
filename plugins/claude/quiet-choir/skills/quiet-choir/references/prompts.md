@@ -116,7 +116,8 @@ Warnings print as `[warn]` lines on stderr and appear in the JSON; `list-defs` r
 section and revalidates when a template changes. Fragments are not held to the schema (they may read
 their includer's loop variables), so a misspelling there fails at render, with kind `BadInclude`.
 The end of that message gives the fragment's own error and line, such as
-`undefined value (in _fragments/thread.md:2)`; `file` and `line` are the outermost `include`'s.
+`undefined value (in _fragments/thread.md:2)`; `file` and `line` are the outermost `include`'s. When
+the message says `The engine does not say why`, what follows is only the most likely reason.
 
 The comparison check covers `==`, `!=`, `in [...]` and `not in [...]` against string literals, for a
 `z.enum` or `z.literal` parameter or a dotted path to one: `{% if lens == 'user_needs' %}` fails

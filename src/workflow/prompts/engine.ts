@@ -4,6 +4,7 @@ import { join, posix, sep } from 'node:path';
 import type * as Minijinja from 'minijinja-js';
 
 import { directoryProblem, joinTemplateName, templateNameProblem } from './paths.js';
+import { includeTags, usesBlocks } from './scan.js';
 
 // ADR 0064 section 1: the one module that knows the template engine. Callers see a narrow
 // interface (render, undeclared variables, source reads), so the engine can be replaced without
@@ -232,11 +233,6 @@ function configuredEnvironment(
   return env;
 }
 
-/** Whether the identifier `name` is a global of `env`. */
-function isGlobalIn(env: InstanceType<typeof Minijinja.Environment>, name: string): boolean {
-  return env.evalExpr(`${name} is defined`, {}) === true;
-}
-
 /**
  * The confined, caching template reader over `root` (an absolute path). It lives in its own scope,
  * apart from the engine: the loader closure the engine keeps reaches only this reader, so it never
@@ -307,41 +303,12 @@ function confinedReader(root: string): (name: string) => TemplateSource | null {
   };
 }
 
-/**
- * The engine's loader over `read`, built outside any scope that holds the engine. It adds the name
- * of every template it finds to `loaded`.
- */
+/** The engine's loader over `read`, built outside any scope that holds the engine. */
 function templateLoader(
   read: (name: string) => TemplateSource | null,
-  loaded: Set<string>,
 ): (name: string) => string | null {
-  return (name) => {
-    const source = read(name);
-    if (source === null) return null;
-    loaded.add(name);
-    return source.text;
-  };
+  return (name) => read(name)?.text ?? null;
 }
-
-/** A render that failed: what it threw, and the template and context it was given. */
-interface FailedRender {
-  readonly error: unknown;
-  readonly name: string;
-  readonly context: Readonly<Record<string, unknown>>;
-}
-
-/** The global that {@link fragmentRender} calls just before the include that failed. */
-const PROBE = '__quiet_choir_probe';
-
-/** How many nested includes {@link includeReason} follows. */
-const INCLUDE_DEPTH = 10;
-
-/**
- * The failures that a copied variable can cause by itself: a macro, the methods of `loop` and a
- * `namespace` do not survive the copy that {@link fragmentRender} makes.
- */
-const lostInCopy =
-  /\b(?:is not callable|no method named (?:cycle|changed)|assign to namespaces)\b/u;
 
 /** What `call` throws, or undefined when it returns. */
 function thrownBy(call: () => unknown): unknown {
@@ -353,81 +320,158 @@ function thrownBy(call: () => unknown): unknown {
   }
 }
 
-/** Whether the engine reports only that an include failed, and not why. */
-function isBareInclude(error: unknown): boolean {
-  return field(error, 'kind') === 'BadInclude' && field(error, 'cause') === undefined;
+/** The function that the templates of a {@link replay} call. */
+const PROBE = '__quiet_choir_probe__';
+
+/** The template and block that a {@link replay} calls instead of an include it replaces. */
+const REPLACED = '__quiet_choir_replaced__';
+
+/** The template and block with the text of replaced fragment `index`, from 1. 0 is the entry. */
+function alias(index: number): string {
+  return `__quiet_choir_${String(index)}__`;
+}
+
+/** How many nested includes {@link includeReason} follows. */
+const INCLUDE_DEPTH = 10;
+
+/** One execution of an `include` tag. */
+interface IncludeCall {
+  /** Its place in the order in which the render executes includes. */
+  readonly ordinal: number;
+  /** The template it includes, or undefined when none loads and parses. */
+  fragment: string | undefined;
 }
 
 /**
- * Repeat a render that failed at an include, and then render the included fragment on its own with
- * the variables it was given there. Returns that second failure, or null when the fragment does not
- * fail on its own. This runs in an environment of its own, and only after a failure, so it cannot
- * change what a template renders to.
+ * The template `text` with a probe before and after each include, which says whether to call
+ * {@link REPLACED} instead. Line numbers and printed text stay the same.
  */
-function fragmentRender(
+function withProbes(text: string): string {
+  let result = '';
+  let from = 0;
+  for (const { start, end } of includeTags(text)) {
+    const tag = text.slice(start, end);
+    const open = /^\{%[-+]?/u.exec(tag)?.[0] ?? '{%';
+    const close = /[-+]?%\}$/u.exec(tag)?.[0] ?? '%}';
+    result += `${text.slice(from, start)}${open} if ${PROBE}("enter") %}{{ self.${REPLACED}() }}{% else %}${tag}{% endif %}{% if ${PROBE}("leave") %}{% endif ${close}`;
+    from = end;
+  }
+  return result + text.slice(from);
+}
+
+/**
+ * Repeat a failed render, with the text of its fragment in place of each include in `replaced`. The
+ * engine passes on an error in a block, but not one in an include, so the text becomes a block. A
+ * block sees the same variables, loops and macros as an include. This runs in an environment of its
+ * own, so it cannot change what a template renders to. Returns the error, the includes that were
+ * being executed when it was thrown, outermost first, and how many of the blocks had started.
+ */
+function replay(
   load: (name: string) => string | null,
-  loaded: ReadonlySet<string>,
-  failed: FailedRender,
-): FailedRender | null {
-  const includer = field(failed.error, 'templateName');
-  // A byte offset, just past the `{%` of the include tag.
-  const offset = field(field(failed.error, 'range'), 'start');
-  if (typeof includer !== 'string' || typeof offset !== 'number') return null;
-  const env = configuredEnvironment((name) => {
-    const text = load(name);
-    if (name !== includer || text === null) return text;
-    const tag = text.lastIndexOf('{%', Buffer.from(text).subarray(0, offset).toString().length);
-    return `${text.slice(0, tag)}{{ ${PROBE}() }}${text.slice(tag)}`;
+  name: string,
+  context: Readonly<Record<string, unknown>>,
+  replaced: readonly { readonly ordinal: number; readonly fragment: string }[],
+): {
+  readonly error: unknown;
+  readonly executing: readonly Readonly<IncludeCall>[];
+  readonly blocks: number;
+} {
+  const own = new Map<string, string>();
+  const names = new Map<string, string>();
+  let choices = '';
+  for (const [index, { ordinal, fragment }] of replaced.entries()) {
+    const block = alias(index + 1);
+    names.set(block, fragment);
+    own.set(
+      block,
+      `{% extends "${alias(index)}" %}{% block ${block} %}{% if ${PROBE}("start") %}{% endif %}${withProbes(load(fragment) ?? '')}{% endblock %}`,
+    );
+    choices += `{% if ${PROBE}("at", ${String(ordinal)}) %}{{ self.${block}() }}{% endif %}`;
+  }
+  own.set(
+    REPLACED,
+    `{% extends "${alias(replaced.length)}" %}{% block ${REPLACED} %}${choices}{% endblock %}`,
+  );
+  const executing: IncludeCall[] = [];
+  let calls = 0;
+  let blocks = 0;
+  const env = configuredEnvironment((template) => {
+    const text = own.get(template);
+    if (text !== undefined) return text;
+    const source = load(template);
+    return source === null ? null : withProbes(source);
   });
   try {
-    const names = new Set<string>();
-    for (const name of loaded)
-      thrownBy(() => {
-        for (const variable of env.undeclaredVariablesInTemplate(name)) names.add(variable);
-      });
-    let context: Readonly<Record<string, unknown>> | undefined;
-    let fragment: string | undefined;
-    env.addFunction(
-      PROBE,
-      minijinja().passState((state: Minijinja.State) => {
-        fragment = undefined;
-        context = Object.fromEntries(
-          [...names]
-            .filter((name) => Object.hasOwn(failed.context, name) || !isGlobalIn(env, name))
-            .map((name) => [name, state.lookup(name) as unknown] as const)
-            .filter(([, value]) => value !== undefined),
-        );
-        return '';
-      }),
-    );
-    // The first target after a probe is the one of the include it stands before.
+    env.addFunction(PROBE, (event: 'enter' | 'leave' | 'start' | 'at', at?: number): boolean => {
+      if (event === 'at') return executing.at(-1)?.ordinal === at;
+      if (event === 'start') blocks++;
+      if (event === 'leave') executing.pop();
+      if (event !== 'enter') return false;
+      const ordinal = calls++;
+      executing.push({ ordinal, fragment: undefined });
+      return replaced.some((include) => include.ordinal === ordinal);
+    });
     env.setPathJoinCallback((target, parent) => {
-      const joined = joinTemplateName(target, parent);
-      if (context !== undefined) fragment ??= joined;
+      if (target === alias(0)) return name;
+      if (own.has(target)) return target;
+      const joined = joinTemplateName(target, names.get(parent) ?? parent);
+      const include = executing.at(-1);
+      // The first target that loads is the included one. The fragment itself may name later ones.
+      if (include !== undefined && include.fragment === undefined)
+        thrownBy(() => {
+          if (load(joined) !== null) include.fragment = joined;
+        });
       return joined;
     });
-    thrownBy(() => env.renderTemplate(failed.name, failed.context));
-    if (context === undefined || fragment === undefined) return null;
-    const inner = { name: fragment, context };
-    const error = thrownBy(() => env.renderTemplate(inner.name, inner.context));
-    return error === undefined ? null : { error, ...inner };
+    const error = thrownBy(() => env.renderTemplate(REPLACED, context));
+    const last = executing.at(-1);
+    if (last?.fragment !== undefined) {
+      const { fragment } = last;
+      // One that does not parse fails at its include tag, not inside it.
+      if (thrownBy(() => env.undeclaredVariablesInTemplate(fragment)) !== undefined)
+        last.fragment = undefined;
+    }
+    return { error, executing, blocks };
   } finally {
     env.free();
   }
 }
 
-/** Why the fragment of a failed include failed, or null when rendering it again does not tell. */
+/**
+ * Why the fragment of a failed include failed: the engine's own error with the fragment's name and
+ * line, or null when the render cannot be repeated to the same point. The first repeat finds the
+ * includes that fail and the second one replaces them, so the search takes two renders, however
+ * many includes there are.
+ */
 function includeReason(
   load: (name: string) => string | null,
-  loaded: ReadonlySet<string>,
-  failed: FailedRender,
-  depth = INCLUDE_DEPTH,
+  failure: EngineFailure,
+  name: string,
+  context: Readonly<Record<string, unknown>>,
 ): string | null {
-  const inner = depth === 0 ? null : fragmentRender(load, loaded, failed);
-  if (inner === null) return null;
-  if (isBareInclude(inner.error)) return includeReason(load, loaded, inner, depth - 1);
-  const { message } = engineFailure(inner.error);
-  return lostInCopy.test(message) ? null : message;
+  const first = replay(load, name, context, []);
+  if (engineFailure(first.error).message !== failure.message) return null;
+  const replaced = first.executing.flatMap(({ ordinal, fragment }) =>
+    fragment === undefined ? [] : [{ ordinal, fragment }],
+  );
+  if (
+    replaced.length === 0 ||
+    replaced.length > INCLUDE_DEPTH ||
+    // A block of a fragment would replace the includer's block of the same name.
+    replaced.some(({ fragment }) => usesBlocks(load(fragment) ?? ''))
+  )
+    return null;
+  const second = replay(load, name, context, replaced);
+  const samePoint =
+    second.blocks === replaced.length &&
+    second.executing.length === first.executing.length &&
+    second.executing.every(({ ordinal }, index) => ordinal === first.executing[index]?.ordinal);
+  const { kind, message } = engineFailure(second.error);
+  if (!samePoint || kind === 'BadInclude') return null;
+  return message.replace(
+    /__quiet_choir_(\d+)__/gu,
+    (_, index: string) => replaced[Number(index) - 1]?.fragment ?? name,
+  );
 }
 
 /**
@@ -440,8 +484,7 @@ function includeReason(
  */
 export function createPromptEnvironment(root: string): PromptEnvironment {
   const read = confinedReader(root);
-  const loaded = new Set<string>();
-  const load = templateLoader(read, loaded);
+  const load = templateLoader(read);
   let env: InstanceType<typeof Minijinja.Environment> | undefined;
   const globals = new Map<string, boolean>();
   const operations = new Map<string, boolean>();
@@ -453,8 +496,11 @@ export function createPromptEnvironment(root: string): PromptEnvironment {
     render: (name, context) => engineEnv().renderTemplate(name, context),
     failure: (error, name, context) => {
       const failure = engineFailure(error);
-      if (!isBareInclude(error)) return failure;
-      const reason = includeReason(load, loaded, { error, name, context });
+      if (failure.kind !== 'BadInclude') return failure;
+      const cause = field(error, 'cause');
+      const reason =
+        includeReason(load, failure, name, context) ??
+        (cause instanceof Error ? cause.message : null);
       return {
         ...failure,
         message:
@@ -468,7 +514,7 @@ export function createPromptEnvironment(root: string): PromptEnvironment {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/u.test(name)) return false;
       let known = globals.get(name);
       if (known === undefined) {
-        known = isGlobalIn(engineEnv(), name);
+        known = engineEnv().evalExpr(`${name} is defined`, {}) === true;
         globals.set(name, known);
       }
       return known;

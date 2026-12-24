@@ -92,8 +92,9 @@
 - Say why an included prompt fragment failed (#914). A misspelled variable in a fragment gave only
   `could not render include: error in "_fragments/f.md" (in Review.md:2)`, because the engine does
   not pass the reason on. The message now ends with the fragment's own error and line, such as
-  `undefined value (in _fragments/f.md:2)`, also for a nested include. The reason comes from a
-  second render of the fragment, made only after a failure. When that does not show it, the message
+  `undefined value (in _fragments/f.md:2)`, also for a nested include. The reason comes from
+  repeating the render with the fragment's text in place of the `include`, only after a failure.
+  When that does not show it, as for a fragment with a `block` of its own, the message says so and
   gives the most likely reason. `kind`, `file` and `line` of the `PromptError` do not change, and
   neither does any rendered text.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
