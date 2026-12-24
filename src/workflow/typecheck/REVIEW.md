@@ -1,7 +1,8 @@
 # Review instructions: type check and durability lint
 
 The durability lint (`durability-lint.ts`, ADR 0041) is a pure, deliberately syntactic, best-effort
-pass over the same program as the type check. `program-cache.ts` is an internal test-only cache.
+pass over the same program as the type check. `program-cache.ts` is an internal cache that the type
+checks of one command, or of one test suite, may share.
 
 ## Important here
 
@@ -14,7 +15,11 @@ pass over the same program as the type check. `program-cache.ts` is an internal 
   checker resolves.
 - A retired rule number (QC006) reused, or a rule number's meaning changed.
 - A change to `TypecheckPlan`. It is digested into registry keys and persisted in launch records.
-- The program cache given an `oldProgram`, persisted, or used by a production command.
+- The program cache given an `oldProgram`, persisted, or kept from one command to the next, such as
+  in a module-level variable. A command that checks several workflows creates one cache and drops it
+  at its end. Reusing it must not change a diagnostic: `test/typecheck.test.ts` compares cached
+  checks with fresh ones, so a new kind of reuse adds its case there.
+- A run that holds a program cache while it works, other than under a tick.
 
 ## Also check
 

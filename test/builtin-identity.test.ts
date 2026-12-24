@@ -18,7 +18,6 @@ import {
 } from '../src/index.js';
 import {
   choice,
-  decision,
   defineDecisionProvider,
   noul,
   score,
@@ -41,6 +40,7 @@ import type { HarnessDeclaration } from '../src/workflow/runtime/harness-model.j
 import { legacyAgentIdentity } from '../src/workflow/runtime/legacy-agent.js';
 import { claudeDefinition } from '../src/harnesses/builtins/definitions.js';
 import { assertClean, type AssertCleanOptions } from '../src/std/exec.js';
+import { it as tracked } from './setup/state-dir.js';
 
 // The golden fingerprints include the cwd digest, so the cwd is fixed and never a temp directory.
 const cwd = '/golden-cwd';
@@ -61,7 +61,7 @@ function message(name: string): string {
     `Pinned built-in step identity changed: ${name}.`,
     `Changing it makes completed steps of existing suspended runs refuse on resume with "changed on a completed step".`,
     `Do not just update the golden: see docs/decisions/0005-step-identity-and-policy.md and the durability reference, plugins/*/quiet-choir/skills/quiet-choir/references/durability.md.`,
-    `Bump a built-in's version constant (now/1, decision/1, decision/2) only for a deliberate behavior change, and record the one-time break in CHANGELOG.md.`,
+    `Bump a built-in's version constant (now/1, budget/1, decision/2) only for a deliberate behavior change, and record the one-time break in CHANGELOG.md.`,
   ].join('\n');
 }
 
@@ -93,8 +93,11 @@ function identityOf(step: { readonly identity?: StepIdentity }): StepIdentity {
   if (!step.identity) throw new Error('Step has no recorded identity.');
   return step.identity;
 }
-async function recorded(runId = 'golden'): Promise<Record<string, StepRecordIdentity>> {
-  const run = await readRun({ stateDir, runId });
+async function recorded(
+  runId = 'golden',
+  directory = stateDir,
+): Promise<Record<string, StepRecordIdentity>> {
+  const run = await readRun({ stateDir: directory, runId });
   return Object.fromEntries(
     Object.entries(run.steps).map(([id, step]) => [
       id,
@@ -114,24 +117,12 @@ const sharedComponents = {
 };
 
 describe('built-in step identity', () => {
-  it('pins ctx.now and decision.choose without a callback component', async () => {
-    const definition = workflow(async (ctx) => {
-      await ctx.now('started-at');
-      await decision(ctx, () =>
-        Promise.resolve({ output: { answer: 'yes', probabilities: { yes: 1, no: 0 } } }),
-      ).choose('pick', { state: null, question: 'golden?', answers: ['yes', 'no'] });
-    });
+  it('pins ctx.now without a callback component', async () => {
+    const definition = workflow((ctx) => ctx.now('started-at'));
     await runWorkflow(definition, options());
     const steps = await recorded();
     expect(steps['started-at']?.identity).not.toHaveProperty('callback');
-    expect(steps['pick']?.identity).not.toHaveProperty('callback');
     pinned('ctx.now version', steps['started-at']?.identity['version'], digest('now/1'));
-    pinned('decision.choose version', steps['pick']?.identity['version'], digest('decision/1'));
-    pinned(
-      'decision.choose version digest',
-      digest('decision/1'),
-      '9877238849fe9f70252af45aaa4dc864cd4d1e18f0a6425749c9dc79c263a00c',
-    );
     pinned('ctx.now', steps['started-at'], {
       identity: {
         ...sharedComponents,
@@ -140,15 +131,6 @@ describe('built-in step identity', () => {
         version: 'ef6a278dd5d8158fa3434604272b65ef77886edc6efaf60cee77ea6e6f0d8e27',
       },
       fingerprint: '9c0e758ae1e316f1da267fa93b21487ab1dda884abba2e41b30abffc3df512c7',
-    });
-    pinned('decision.choose', steps['pick'], {
-      identity: {
-        ...sharedComponents,
-        input: '96b2d77790b9809ed66856eab86eb88be932e77eb6b4b66e6bf88f6ef6577f27',
-        schema: '65af6e34af3412c5c937973da894109888b658664721c7adbba872792e06324a',
-        version: '9877238849fe9f70252af45aaa4dc864cd4d1e18f0a6425749c9dc79c263a00c',
-      },
-      fingerprint: '1454bdc9114a8108a88661d30b4b66a264c445e0440b378e4981caffd11eb175',
     });
   });
 
@@ -204,6 +186,23 @@ describe('built-in step identity', () => {
     expect(steps['reordered']).toEqual(steps['passed']);
     const distinct = ['clean', ...Object.keys(other)];
     expect(new Set(distinct.map((id) => steps[id]?.fingerprint)).size).toBe(distinct.length);
+  });
+
+  tracked('pins ctx.budget without a callback component', async ({ stateDir, runs }) => {
+    const definition = workflow((ctx) => ctx.budget('spent'));
+    await runs.run(definition, options({ stateDir }));
+    const step = (await recorded('golden', stateDir))['spent'];
+    expect(step?.identity).not.toHaveProperty('callback');
+    pinned('ctx.budget version', step?.identity['version'], digest('budget/1'));
+    pinned('ctx.budget', step, {
+      identity: {
+        ...sharedComponents,
+        input: '74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b',
+        schema: '1184b4afaf78f6b45d92c4b2332221195ca247cfc4e19db556037e7ed8eba1f9',
+        version: 'ec706735274f71a0ec7f4440336d43c226a865bceffe89495a3c2ce2cae36b0a',
+      },
+      fingerprint: '6660e9c0ac2a6363e68f56818719a4a9db9b6fc847d1f0353b68a56962411ae4',
+    });
   });
 
   it('keeps the identity of a plain user step, captured before the change', async () => {

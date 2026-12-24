@@ -29,6 +29,7 @@ the workflow calls it.
 | Run sequential stages for each item                                           | [Per-item pipeline](#per-item-pipeline)                             |
 | Run fewer calls of one costly stage than items                                | [Per-stage limits](#per-stage-limits)                               |
 | Stop revising after approval or a round limit; fill a typed team              | [Bounded review/revise](#bounded-reviewrevise)                      |
+| Review and revise a structured draft, with calls of your own                  | [Typed review/revise](#typed-reviewrevise)                          |
 | Reuse a helper without ID collisions                                          | [Scoped helper](#reusable-helper)                                   |
 | Isolate parallel file edits                                                   | [Worktree per item](#worktree-per-item)                             |
 | Wait with a stable deadline                                                   | [Polling and deadlines](#polling-and-deadlines)                     |
@@ -344,7 +345,8 @@ explicitly at the call site, from its roster. Where roster names equal slot name
 `ReviewTeam.from({ ...ctx.roster, critic: ctx.roster.Skeptic })` overrides one slot: `from` keeps
 only the slot keys and throws if one is missing. A team registers nothing, checks no capability (put
 expectations in the slot description) and is not listed by `workflow validate`; a text-only agent
-does not fill a slot. Teams serve in-process patterns only.
+does not fill a slot. Teams serve in-process patterns only. For a draft that is not text, use the
+[typed review/revise](#typed-reviewrevise) loop.
 
 <!-- skills-check: example pattern-review-revise -->
 
@@ -371,6 +373,61 @@ export default defineWorkflow({
 **Cost:** at most `rounds` reviews and `rounds - 1` revisions, plus retries. Approval exits early. A
 failed later effect can resume without reviewing earlier rounds again. **Supersession:** none
 planned; ordinary bounded loops remain the API.
+
+## Typed review/revise
+
+**Rule:** for a draft that is not text, a verdict of your own type, or failures as data, give
+`std.flow.untilApproved(ctx, { id, draft, rounds, review, approved, revise })` callbacks that make
+the calls:
+
+- `review(draft, n)` returns the settled verdict of round `n`, from 0. Its schema may be built from
+  `draft`, such as an enum of the draft's own keys.
+- `approved(verdict, draft)` decides in code. It runs again on replay, so use only its arguments.
+- `revise(draft, verdict, n)` returns the settled next draft. An agent may write only a patch, which
+  your code applies. No revision follows the last review.
+
+A settled result is what a call with `onError: 'return'` gives, or `{ ok: true, value }` from your
+code. A review and its revision share the scope `<id>/round/<n>`, so give them different step IDs. A
+failed call ends the loop with `status: 'degraded'` and `failure: { stage, round, error }`, and a
+resume replays it without a retry. A callback that throws rejects the run.
+
+<!-- skills-check: example pattern-typed-revise -->
+
+```ts
+import { defineWorkflow, z } from '../../src/index.js';
+import * as std from '../../src/std/index.js';
+import { reviewRoster } from './roster.js';
+
+const Plan = z.object({ draft: z.array(z.string()) });
+
+export default defineWorkflow({
+  name: 'typed-revise',
+  version: '1',
+  roster: reviewRoster,
+  input: Plan.extend({ rounds: z.int().min(1).max(10) }),
+  output: Plan.extend({ approved: z.boolean(), status: z.enum(['complete', 'degraded']) }),
+  run(ctx, input) {
+    const { Reviewer, Writer } = ctx.roster;
+    return std.flow.untilApproved(ctx, {
+      ...input,
+      id: 'plan',
+      review(draft) {
+        const prompt = `Which work do these tasks miss?\n${JSON.stringify(draft)}`;
+        return Reviewer.value('review', { prompt, schema: std.types.Critique, onError: 'return' });
+      },
+      approved: ({ issues }) => issues.length === 0,
+      async revise(draft, { issues }) {
+        const prompt = `Write only the missing tasks:\n${JSON.stringify(issues)}`;
+        const added = await Writer.value('revise', { prompt, schema: Plan, onError: 'return' });
+        return added.ok ? { ok: true, value: [...draft, ...added.value.draft] } : added;
+      },
+    });
+  },
+});
+```
+
+**Cost:** at most `rounds` reviews and `rounds - 1` revisions, plus retries. **Supersession:** none
+planned.
 
 ## Reusable helper
 

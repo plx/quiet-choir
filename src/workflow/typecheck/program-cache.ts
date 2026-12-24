@@ -68,7 +68,8 @@ function textHash(text: string): string {
 
 /**
  * Shares parsing and semantic checking between type checks of workflows that import the same files,
- * such as test suites that each import the whole engine source. @internal
+ * such as the definitions `workflow list-defs` validates, the runs one tick resumes, and test suites
+ * that each import the whole engine source. @internal
  *
  * Each check builds a new program with fresh module resolution and no `oldProgram`, so added,
  * removed or moved files and changed package.json or tsconfig files are always seen. Per
@@ -88,8 +89,9 @@ function textHash(text: string): string {
  *   was parsed again.
  *
  * After each check the parsed files are pruned to those of the new program, and at most
- * `maxOptionSets` option sets are kept, evicting the least recently used. Nothing is persisted.
- * Production commands create none, so a fresh cache per check matches `ts.getPreEmitDiagnostics`.
+ * `maxOptionSets` option sets are kept, evicting the least recently used. Nothing is persisted, and
+ * no command keeps a cache for the next one: a command that checks several workflows creates one, and
+ * every other check gets a fresh one.
  */
 export class TypecheckProgramCache {
   readonly #optionSets = new Map<string, OptionSet>();

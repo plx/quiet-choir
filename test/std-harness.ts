@@ -116,6 +116,8 @@ export function tailFailure<I, O>(workflow: WorkflowDefinition<I, O>): WorkflowD
 export interface ReplayOptions {
   /** The process runner of a workflow that runs commands, such as `new NodeProcessRunner()`. */
   readonly processRunner?: ProcessRunner;
+  /** `runs.run` of the state directory fixture, so that a timed-out test stops its runs. */
+  readonly run?: typeof runWorkflow;
 }
 
 /**
@@ -128,17 +130,15 @@ export async function replayAfterTail<I, O>(
   harness: ScriptedHarness,
   root: string,
   runId = 'std',
-  extra: ReplayOptions = {},
+  { run = runWorkflow, ...extra }: ReplayOptions = {},
 ): Promise<WorkflowResult<O>> {
   const wrapped = tailFailure(workflow);
   const options = { ...runOptions(root, runId), harness, ...extra };
-  await expect(runWorkflow(wrapped, { ...options, input })).rejects.toThrow(
-    'Injected tail failure',
-  );
+  await expect(run(wrapped, { ...options, input })).rejects.toThrow('Injected tail failure');
   const count = harness.calls.length;
-  const resumed = await runWorkflow(wrapped, { ...options, resume: true });
+  const resumed = await run(wrapped, { ...options, resume: true });
   expect(harness.calls).toHaveLength(count);
-  const again = await runWorkflow(wrapped, { ...options, resume: true });
+  const again = await run(wrapped, { ...options, resume: true });
   expect(again.steps).toEqual(resumed.steps);
   return resumed;
 }

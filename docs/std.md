@@ -42,7 +42,7 @@ The recipes in this checkout import `../../src/std/index.js` instead, as they im
 | `std.data`     | Pure helpers: settled results, health, voting, deduplication, ranking, hashing       |
 | `std.text`     | Stable prompt text and Markdown reports                                              |
 | `std.exec`     | Durable command, Git and publication helpers                                         |
-| `std.flow`     | Team-free control flow: `untilDry`, `waves`, `each`                                  |
+| `std.flow`     | Team-free control flow: `untilDry`, `untilApproved`, `waves`, `each`                 |
 | `std.patterns` | Team-typed patterns, their teams, option types and result schemas, `CallDefaults`    |
 
 The library follows these principles:
@@ -738,6 +738,69 @@ const hunt = await std.flow.untilDry(ctx, {
 });
 ```
 
+### untilApproved
+
+`std.flow.untilApproved(ctx, { id, draft, rounds, review, approved, revise })` reviews a draft and
+revises it after each rejection, until a review approves it or the rounds run out. The callbacks
+make the calls, so the draft and the verdict have the types you give them. Options
+`UntilApprovedOptions<D, V>`: `D` comes from `draft`, `V` from what `review` returns.
+
+| Option     | Default  | Meaning                                                                            |
+| ---------- | -------- | ---------------------------------------------------------------------------------- |
+| `id`       | required | The scope of every step the rounds record                                          |
+| `draft`    | required | The draft to review first, of any type                                             |
+| `rounds`   | required | The most reviews, a positive integer                                               |
+| `review`   | required | `(draft, n) => Promise<Settled<V>>`, the review of round `n` from 0                |
+| `approved` | required | `(verdict, draft) => boolean`; it runs again on replay, so use only its arguments  |
+| `revise`   | required | `(draft, verdict, n) => Promise<Settled<D>>`, the next draft, after each rejection |
+
+Round `n` runs under `ctx.scope(id)` and `ctx.scope(ctx.id('round', n))`, so its effects record as
+`<id>/round/<n>/<leaf>`. A review and its revision share that scope, so give them different step
+IDs. The last round is never followed by an unreviewed revision.
+
+A callback returns a settled result: what a call with `onError: 'return'` gives, or
+`{ ok: true, value }` for a value your code makes. A failure ends the loop and is returned as data.
+The call that failed journaled it, so a resume replays it without a retry. To go on after a failed
+review, count the failure in your verdict and return `ok: true`. A callback that throws rejects the
+run, and a resume tries that call again.
+
+The result (`UntilApprovedResult`) is `approved`, `draft` (the approved draft, or the latest one),
+`rounds`, `verdicts` (every verdict, in round order), `failure` (an `UntilApprovedFailure`:
+`{ stage, round, error }` with `stage` `'review'` or `'revise'`, or null) and `status` (`'degraded'`
+when a failure ended the loop, else `'complete'`). `draft` has been reviewed unless its own review
+failed. An invalid `rounds` throws a `TypeError` before any effect.
+
+```ts
+const Gaps = (ids: readonly string[]) =>
+  z.object({ gaps: z.array(z.object({ ticket: z.enum(ids), missing: z.string() })) });
+const covered = await std.flow.untilApproved(ctx, {
+  id: 'coverage',
+  draft: tickets, // Ticket[]
+  rounds: 3,
+  review: (draft) =>
+    ctx.roster.Critic.value('audit', {
+      prompt: `Which requirements do these tickets miss?\n${std.exec.json(draft)}`,
+      schema: Gaps(draft.map((ticket) => ticket.id)),
+      onError: 'return',
+    }),
+  approved: ({ gaps }) => gaps.length === 0,
+  revise: async (draft, { gaps }) => {
+    const patch = await ctx.roster.Planner.value('repair', {
+      prompt: `Close these gaps:\n${std.exec.json(gaps)}`,
+      schema: Repair,
+      onError: 'return',
+    });
+    return patch.ok ? { ok: true, value: applyRepair(draft, patch.value) } : patch;
+  },
+});
+```
+
+For a text draft with ready prompts, a critique schema and a team, use
+[`critiqueRevise`](#critiquerevise), which is built on this loop. One panel of critics and one
+revision is not a loop: write a settled map and one call.
+
+Recipe: [typed-revise](../examples/patterns/typed-revise.workflow.ts).
+
 ### waves
 
 `std.flow.waves(ctx, { id, items, key, dependsOn, concurrency?, version?, run })` runs items in
@@ -878,7 +941,8 @@ rather go on without the answer writes its own `ctx.map`.
 - `isolatedEdits` is also degraded by a change outside its owned paths or a merge conflict;
   `failures` counts only the failed edit calls.
 - `std.flow.waves` and `std.flow.each` report `'degraded'` when an item failed (or, in `waves`, was
-  skipped); `untilDry` has no `status` and reports why it stopped in `ended`.
+  skipped), and `untilApproved` when a failed review or revision ended the loop; `untilDry` has no
+  `status` and reports why it stopped in `ended`.
 - `reviewRevise` and `tolerantPanel` keep their older results, without `status` or `failures`.
 
 `std.data.health(...parts)` combines the status of several results with failure counts of your own,
@@ -1202,7 +1266,8 @@ Recipe: [std-bug-hunt](../examples/patterns/std-bug-hunt.workflow.ts).
 
 Critics critique a draft against its brief, optionally one per lens, and an author revises it until
 no issue remains or the rounds run out. Options `CritiqueReviseOptions`, prompts
-`CritiqueRevisePrompts`, result `CritiqueReviseResult`.
+`CritiqueRevisePrompts`, result `CritiqueReviseResult`. The draft is text; for another type, or
+calls of your own, use [`std.flow.untilApproved`](#untilapproved).
 
 Team `CritiqueTeam`: `critic`, a read-only entry such as `std.roles.Critic`; `author`,
 `std.roles.Writer`, or `std.roles.Scribe` when it should check sources.

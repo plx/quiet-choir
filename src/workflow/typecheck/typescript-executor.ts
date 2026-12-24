@@ -204,9 +204,9 @@ export interface TypeScriptExecutorOptions {
    */
   readonly durabilityLint?: boolean;
   /**
-   * Internal: share parsing and semantic checking with other executors that pass the same cache.
-   * Tests use it to avoid repeating whole-engine compiles; without it each check starts from
-   * scratch. @internal
+   * Internal: share parsing and semantic checking with other executors that pass the same cache, as
+   * the validations of one `workflow list-defs` and the runs of one tick do. Without it each check
+   * starts from scratch. @internal
    */
   readonly cache?: TypecheckProgramCache | undefined;
 }

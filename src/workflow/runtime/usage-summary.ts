@@ -1,7 +1,13 @@
 import type { AgentUsage } from './model.js';
 import type { RunRecord, StepRecord } from './record.js';
 import { measurement, normalizeUsage, usageObject } from './usage.js';
-import type { AgentAttemptOutcome, UsageTotals, UsageSummary, TokenCounts } from './usage-model.js';
+import type {
+  AgentAttemptOutcome,
+  BudgetSpend,
+  UsageTotals,
+  UsageSummary,
+  TokenCounts,
+} from './usage-model.js';
 
 interface Entry {
   readonly harness: string;
@@ -221,5 +227,28 @@ export function summarizeUsage(run: RunRecord): UsageSummary {
           ]
         : []),
     ],
+  };
+}
+
+/**
+ * Add up what the agent attempts and the helper reports of `run` cost. The run cost cap and
+ * `ctx.budget` both read it, so they compare the same sum. @internal
+ */
+export function summarizeSpend(run: RunRecord): BudgetSpend {
+  const agents = summarizeUsage(run);
+  const groups = [agents, agents.integrationUsage].filter(({ attempts }) => attempts > 0);
+  const reported = (metric: 'costUsd' | 'inputTokens' | 'outputTokens'): number | null => {
+    const known = groups.flatMap(({ [metric]: value }) => (value === null ? [] : [value]));
+    return known.length || !groups.length ? known.reduce((sum, value) => sum + value, 0) : null;
+  };
+  const unknown = (metric: 'unknownCostAttempts' | 'unknownTokenAttempts'): number =>
+    groups.reduce((sum, { [metric]: count }) => sum + count, 0);
+  return {
+    agentAttempts: agents.attempts,
+    costUsd: reported('costUsd'),
+    unknownCostAttempts: unknown('unknownCostAttempts'),
+    inputTokens: reported('inputTokens'),
+    outputTokens: reported('outputTokens'),
+    unknownTokenAttempts: unknown('unknownTokenAttempts'),
   };
 }

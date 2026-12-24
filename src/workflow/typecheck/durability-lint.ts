@@ -23,6 +23,7 @@ const contextEffects = new Set([
   'sleep',
   'sleepUntil',
   'now',
+  'budget',
   'decide',
   'wait',
   'poll',

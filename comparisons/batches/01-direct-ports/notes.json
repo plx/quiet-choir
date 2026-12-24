@@ -28,7 +28,7 @@
     "summary": "Rotate through bug-finding lenses, deduplicate candidates across rounds, and convene independent skeptic panels. Keep majority-upheld findings and stop after two dry rounds or the configured round cap.",
     "preserved": "Lens rotation, the seen set covering both confirmed and refuted findings, majority arithmetic, severity ordering, and the dry-round/maxRounds stopping rules are retained.",
     "changes": [
-      "The original budget.remaining() token-target interface is unavailable. This baseline retains convergence and round-cap exits; the launcher can impose sticky reported-cost and attempt admission gates, and Batch 02 exercises those gates explicitly.",
+      "This baseline predates a shared budget reading, so it omits the budget.remaining() exit; ctx.budget(id) can now express it. It retains convergence and round-cap exits; the launcher can impose sticky reported-cost and attempt admission gates, and Batch 02 exercises those gates explicitly.",
       "Named maps and ctx.within replace createPort counters. Round, finding key, skeptic index, and explicit verdict leaf compose each ID. Same-round duplicate candidates retain their original behavior through occurrence keys computed before concurrency; adopting these IDs requires a new run or explicit fork."
     ],
     "evaluation": "The retained per-call USD cap is not a replacement for a whole-workflow budget. Distinct scopes keep skeptic IDs unique even when findings share a filename and panel labels repeat."
@@ -87,7 +87,7 @@
     "summary": "Turn a PRD into tickets, plan implementation modules, build foundations sequentially and feature modules in parallel, run deep reviews, repair findings, and verify the combined result.",
     "preserved": "The prd-decompose and deep-code-review children are included as real ports. Foundation ordering, feature fan-out, module context, review barriers, and the final verification are retained.",
     "changes": [
-      "Child workflows share namespaced durable steps in the parent run. The original low-token guard after foundation work is omitted because there is no shared budget API."
+      "Child workflows share namespaced durable steps in the parent run. The original low-token guard after foundation work is omitted, because this baseline predates a shared budget reading; ctx.budget(id) can now express it."
     ],
     "evaluation": "This is an expensive, write-capable composition. Headless calls need explicit tool configuration, and per-call caps do not cap aggregate spend. Shared files remain subject to the original module plan’s ownership assumptions; no automatic worktrees were added."
   },

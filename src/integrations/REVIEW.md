@@ -62,7 +62,7 @@ merges, duplicate writes or a wait that never ends, so check the failure paths f
 - A provider token in source, records, events or logs, or a request sent before capability
   validation.
 - The served model entering identity, a provider `revision` not bumped when its answers change
-  meaning, or any change to the frozen `decision/2` and `decision/1` identities.
+  meaning, or any change to the frozen `decision/2` identity.
 - A transport that buffers a response body without a size cap, or accepts an answer (including a
   probability distribution that must sum to 1) without validating it against the question that was
   snapshotted before the call.

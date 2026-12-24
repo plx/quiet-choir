@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { clockNow, MAX_EPOCH_MS, systemClock } from './clock.js';
 import { RateLimitTracker, windowStop, windowStopDescription } from './rate-limit.js';
 import type { RunRecord } from './record.js';
-import { summarizeUsage } from './usage-summary.js';
+import type { BudgetObservation } from './usage-model.js';
+import { summarizeSpend, summarizeUsage } from './usage-summary.js';
 import type { WorkflowClock } from './wait-model.js';
 
 /** Sticky operator limits, outside workflow and effect identity. Null means unlimited. */
@@ -50,6 +51,42 @@ const budgetFlags: Readonly<Record<keyof RunBudgetPolicy, string>> = {
 /** The CLI flag of the cap behind a run-budget stop, for messages and recovery hints. @internal */
 export function runBudgetFlag(metric: keyof RunBudgetPolicy): string {
   return budgetFlags[metric];
+}
+
+const spendSchema = z.strictObject({
+  agentAttempts: z.int().nonnegative(),
+  costUsd: z.number().nonnegative().nullable(),
+  unknownCostAttempts: z.int().nonnegative(),
+  inputTokens: z.number().nonnegative().nullable(),
+  outputTokens: z.number().nonnegative().nullable(),
+  unknownTokenAttempts: z.int().nonnegative(),
+});
+
+/** The result schema of a `ctx.budget` step, part of its identity. @internal */
+export const budgetObservationSchema: z.ZodType<BudgetObservation> = z.strictObject({
+  run: spendSchema,
+  scope: spendSchema,
+  caps: z.strictObject({
+    maxRunCostUsd: z.number().nonnegative().nullable(),
+    maxRunAgentAttempts: z.int().nonnegative().nullable(),
+  }),
+});
+
+/** Read what `record` has spent, in total and in the steps that `inScope` accepts. @internal */
+export function observeBudget(
+  record: RunRecord,
+  policy: RunBudgetPolicy,
+  inScope: (stepId: string) => boolean,
+): BudgetObservation {
+  const steps = Object.fromEntries(Object.entries(record.steps).filter(([id]) => inScope(id)));
+  return {
+    run: summarizeSpend(record),
+    scope: summarizeSpend({ ...record, steps }),
+    caps: {
+      maxRunCostUsd: policy.maxRunCostUsd,
+      maxRunAgentAttempts: policy.maxRunAgentAttempts,
+    },
+  };
 }
 
 /** A latched operator stop, delivered only after admitted agent attempts drain. */
@@ -192,8 +229,7 @@ export class RunBudget {
   }
 
   #cost(): number {
-    const usage = summarizeUsage(this.#record);
-    return (usage.costUsd ?? 0) + (usage.integrationUsage.costUsd ?? 0);
+    return summarizeSpend(this.#record).costUsd ?? 0;
   }
 
   #seedRateLimits(): RateLimitTracker {

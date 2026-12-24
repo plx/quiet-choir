@@ -333,6 +333,112 @@ export default defineWorkflow({ name: 'parent', version: '1', input: z.null(), o
       { ok: false, code: 'load.typecheck' },
     );
   });
+
+  // measured: 8.4-10.8 s alone and 20.8 s with coverage on a loaded machine (dominated by four full
+  // compiles, because each command here gets no cache from the suite)
+  it(
+    'shares one program cache between the definitions of one command, and only there (#393)',
+    { timeout: 80_000 },
+    async () => {
+      const root = await project();
+      for (const name of ['a', 'b'])
+        await writeFile(join(root, `${name}.workflow.ts`), source(name));
+      const logger = new ThresholdLogger('silent', () => undefined);
+      const uncached = () => new WorkflowExecutor({ logger });
+      const check = vi.spyOn(TypecheckProgramCache.prototype, 'check');
+      try {
+        const ran = await uncached().execute({
+          kind: 'workflow.execute-name',
+          name: 'a',
+          directories: [root],
+          cwd: root,
+          runId: 'by-name',
+          stateDir: join(root, 'state'),
+          resume: false,
+          input: null,
+        });
+        expect(ran).toMatchObject({ ok: true, run: { status: 'completed' } });
+        // Both definitions are validated with one cache. The run then gets its own, so that the shared
+        // one can be freed.
+        const [first, second, run] = check.mock.contexts;
+        expect(check).toHaveBeenCalledTimes(3);
+        expect(second === first).toBe(true);
+        expect(run === first).toBe(false);
+
+        // An error in a definition checked after a good one is reported as in a check of its own.
+        const broken = join(root, 'b.workflow.ts');
+        await writeFile(broken, `${source('b')}\nconst wrong: number = 'text';\n`);
+        check.mockClear();
+        const listing = { kind: 'workflow.list-defs' as const, directories: [root], refresh: true };
+        const listed = await uncached().execute(listing);
+        expect(check).toHaveBeenCalledTimes(2);
+        expect(check.mock.contexts[1] === check.mock.contexts[0]).toBe(true);
+        expect(check.mock.contexts[0] === first).toBe(false);
+        const analysis = analyzeTypecheckEntrypoint(broken, root);
+        if (!analysis.ok) throw new Error(analysis.error.message);
+        const validation = { kind: 'workflow.validate' as const, typecheck: analysis.plan };
+        expect(listed).toMatchObject({ ok: false, code: 'load.typecheck' });
+        expect(listed).toEqual(await uncached().execute({ ...validation, durabilityLint: 'warn' }));
+      } finally {
+        check.mockRestore();
+      }
+    },
+  );
+
+  it('lists definitions with different compiler options as uncached checks do (#393)', async () => {
+    const root = await project();
+    const model = JSON.stringify(join(repository, 'src/workflow/runtime/model.js'));
+    // The declarations keep the engine's own source out of these compiles.
+    await writeFile(join(root, 'engine.mjs'), `export * from ${model}; export * from 'zod';`);
+    await writeFile(
+      join(root, 'engine.d.mts'),
+      'export declare const defineWorkflow: (definition: object) => unknown; export declare const z: any;',
+    );
+    const definition = (name: string, engine: string, extra = '') =>
+      `import {defineWorkflow,z} from '${engine}';\n${extra}\nexport default defineWorkflow({name:'${name}',version:'1',input:z.null(),output:z.null(),run:async()=>null});`;
+    // Only the options of loose/tsconfig.json accept the untyped parameter. Both definitions that
+    // import the file must get its diagnostics under their own options.
+    await writeFile(join(root, 'shared.ts'), 'export function same(value) { return value; }');
+    await mkdir(join(root, 'loose'));
+    await writeFile(
+      join(root, 'loose/tsconfig.json'),
+      '{"compilerOptions":{"module":"NodeNext","skipLibCheck":true,"strict":false}}',
+    );
+    await writeFile(
+      join(root, 'loose/b.workflow.ts'),
+      definition('b', '../engine.mjs', "export * from '../shared.js';"),
+    );
+    await writeFile(join(root, 'z.workflow.ts'), definition('z', './engine.mjs'));
+    const list = (cache?: TypecheckProgramCache) =>
+      new WorkflowExecutor({
+        logger: new ThresholdLogger('silent', () => undefined),
+        ...(cache === undefined ? {} : { typecheckCache: cache }),
+      }).execute({ kind: 'workflow.list-defs', directories: [root], refresh: true });
+    // Passed as the command's cache, it keeps nothing from one definition to the next.
+    const uncached = new TypecheckProgramCache();
+    vi.spyOn(uncached, 'check').mockImplementation((request) =>
+      new TypecheckProgramCache().check(request),
+    );
+
+    const listed = await list();
+    expect(listed).toMatchObject({
+      ok: true,
+      definitions: ['b', 'z'].map((name) => ({ workflow: { name } })),
+    });
+    expect(listed).toEqual(await list(uncached));
+
+    await writeFile(
+      join(root, 'z.workflow.ts'),
+      definition('z', './engine.mjs', "export * from './shared.js';"),
+    );
+    const refused = await list();
+    expect(refused).toMatchObject({
+      ok: false,
+      code: 'load.typecheck',
+      diagnostics: [{ code: 7006, filePath: join(root, 'shared.ts') }],
+    });
+    expect(refused).toEqual(await list(uncached));
+  });
 });
 
 const engineIndex = JSON.stringify(join(repository, 'src/index.js'));

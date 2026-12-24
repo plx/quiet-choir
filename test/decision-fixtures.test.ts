@@ -23,7 +23,7 @@ import {
   score,
   type DecisionCapabilities,
   type DecisionProviderDeclaration,
-  type ProviderTransportFactory,
+  type DecisionTransportFactory,
 } from '../src/integrations/decision.js';
 import { fixturesFromRun } from '../src/workflow/loader/fixtures.js';
 import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
@@ -54,8 +54,8 @@ const answers = {
 };
 
 /** A provider whose transport factory throws: a fixture-answered decision must never build it. */
-function guarded(name = 'acme', transport?: ProviderTransportFactory) {
-  const factory = vi.fn<ProviderTransportFactory>(
+function guarded(name = 'acme', transport?: DecisionTransportFactory) {
+  const factory = vi.fn<DecisionTransportFactory>(
     transport ??
       (() => {
         throw new Error('the transport factory must not be called');

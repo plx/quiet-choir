@@ -179,7 +179,8 @@ async function run(ctx: WorkflowContext, args: z.infer<typeof input>) {
     for (const f of foundations) {
       built.push(await buildModule(f)); // sequential: parallel features build on this
     }
-    // GAP: no shared token ledger; feature modules always proceed after foundations.
+    // GAP: this baseline omits the low-token guard, so feature modules always proceed after
+    // foundations; ctx.budget(id) can now express it.
     {
       built.push(
         ...(

@@ -177,8 +177,8 @@ export interface RunSummary {
       (WorktreeStep & { readonly directoryState: 'present' | 'missing' | 'removed' }) | null;
     readonly merge: StepRecord['merge'] | null;
     /**
-     * A completed `ctx.decide` (or legacy `decision/1` choose) step's provider, requested and
-     * served model, per-question kind and headline answer, and usage; null for every other step.
+     * A completed `ctx.decide` step's provider, requested and served model, per-question kind and
+     * headline answer, and usage; null for every other step.
      * Completed decision steps are listed in full, as completed exec steps are.
      */
     readonly decision: DecisionStepSummary | null;

@@ -1,7 +1,8 @@
 # 0046: Reconciled GitHub writes
 
 - Status: accepted; amended by #668 (issue edits), #682 (labels), #683 (issue keys) and #876 (full
-  parents), see the amendments below
+  parents), see the amendments below. #649 (2026-12-24) removed `decision.choose`, named in the
+  Decision; `ctx.now` uses the same `identity: 'version'`
 - Issue: #161 (slice C1 of #21)
 - Builds on: [0021](0021-durable-commands-and-files.md) (commands),
   [0044](0044-gh-backed-github-reads.md) (GitHub reads), [0045](0045-head-pinned-github-waits.md)

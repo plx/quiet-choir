@@ -53,7 +53,7 @@ import type { PhaseOptions } from './observability-model.js';
 import type { z } from 'zod';
 import type { AgentDefaults, NoExtraKeys } from './profiles-model.js';
 import type { MapStepError } from './fan-out.js';
-import type { ModelUsage, TokenCounts } from './usage-model.js';
+import type { BudgetObservation, ModelUsage, TokenCounts } from './usage-model.js';
 import type { ChildOptions, WorkflowDeclaration, WorkflowPhase } from './child-model.js';
 import type {
   AnyRoster,
@@ -1093,6 +1093,14 @@ export interface WorkflowContext<
   ): Promise<EffectResult<ReadFileResult, TMode, FileStepError>>;
   /** Record the current clock once and replay it as a stable deadline anchor. */
   now(id: string): Promise<number>;
+  /**
+   * Record what the run, and the current ID scope, have spent so far, with the run's caps. A replay
+   * returns the saved numbers, so a branch on them stays the same after more spend or a raised cap;
+   * read again under a new ID, such as `ctx.id('budget', round)`. Costs are the harnesses' own
+   * reports, and `unknownCostAttempts` counts the attempts without one, such as every Codex call. A
+   * rehearsal reports no usage, so a loop that stops on spend also needs a round limit.
+   */
+  budget(id: string): Promise<BudgetObservation>;
   /**
    * Ask a declared decision provider (ADR 0066) typed questions about a JSON state, as one durable
    * step with identity `decision/2` plus the provider name and revision, the requested model, the

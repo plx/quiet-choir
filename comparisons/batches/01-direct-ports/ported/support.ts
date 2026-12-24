@@ -71,6 +71,7 @@ export function scopedContext(ctx: WorkflowContext, prefix: string): WorkflowCon
     worktree: prefixed(ctx.worktree),
     merge: prefixed(ctx.merge),
     now: prefixed(ctx.now),
+    budget: prefixed(ctx.budget),
     wait: prefixed(ctx.wait),
     poll: prefixed(ctx.poll),
     sleepUntil: prefixed(ctx.sleepUntil),

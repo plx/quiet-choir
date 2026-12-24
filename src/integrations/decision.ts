@@ -1,29 +1,21 @@
 /**
  * Decision providers over the shared Jev-style protocol (ADR 0066): typed `noul`, `choice` and
  * `score` questions for `ctx.decide`, provider declarations, and the `jevCompatible` HTTP
- * provider. The older transport-injected `decision(ctx, transport).choose(...)` helper below is
- * deprecated: use `ctx.decide` with a decision provider (see `docs/decision-providers.md`). Its
- * completed `decision/1` steps keep replaying.
+ * provider. See `docs/decision-providers.md`.
  *
  * @packageDocumentation
  */
-import {
-  ConfigurationError,
-  z,
-  type WorkflowContext,
-  type JsonValue,
-  type AgentUsage,
-} from '../index.js';
+import { ConfigurationError } from '../index.js';
 import { DecisionError } from '../workflow/runtime/decision-error.js';
 import {
   decisionWire,
   defineDecisionProvider,
   type DecisionCapabilities,
   type DecisionProviderDeclaration,
-  type ProviderTransport,
-  type ProviderTransportContext,
-  type ProviderTransportRequest,
-  type ProviderTransportResponse,
+  type DecisionTransport,
+  type DecisionTransportContext,
+  type DecisionTransportRequest,
+  type DecisionTransportResponse,
 } from '../workflow/runtime/decision-protocol.js';
 
 export { DecisionError } from '../workflow/runtime/decision-error.js';
@@ -38,20 +30,20 @@ export type {
   ChoiceAnswer,
   ChoiceQuestion,
   DecideOptions,
-  AnswerOf,
+  DecisionAnswer,
   DecisionAnswers,
   DecisionCapabilities,
   DecisionKind,
   DecisionProviderConfiguration,
   DecisionProviderDeclaration,
   DecisionProviderDefinition,
-  ProtocolQuestion,
+  DecisionQuestion,
   DecisionQuestions,
-  ProviderTransport,
-  ProviderTransportContext,
-  ProviderTransportFactory,
-  ProviderTransportRequest,
-  ProviderTransportResponse,
+  DecisionTransport,
+  DecisionTransportContext,
+  DecisionTransportFactory,
+  DecisionTransportRequest,
+  DecisionTransportResponse,
   NoulAnswer,
   NoulCriteria,
   NoulQuestion,
@@ -264,7 +256,7 @@ export function jevCompatible(options: JevCompatibleOptions): DecisionProviderDe
     revision: options.revision ?? 1,
     capabilities,
     defaultModel: options.defaultModel,
-    transport: (configuration): ProviderTransport => {
+    transport: (configuration): DecisionTransport => {
       const baseUrl = configuration.baseUrl ?? options.baseUrl;
       if (baseUrl === undefined)
         throw new ConfigurationError(
@@ -277,10 +269,10 @@ export function jevCompatible(options: JevCompatibleOptions): DecisionProviderDe
           `Decision provider ${name} has no apiKeyEnv; set it in jevCompatible or --harness-config decisions.${name}.apiKeyEnv.`,
         );
       const send = async (
-        request: ProviderTransportRequest,
-        context: ProviderTransportContext,
+        request: DecisionTransportRequest,
+        context: DecisionTransportContext,
         token: string,
-      ): Promise<ProviderTransportResponse> => {
+      ): Promise<DecisionTransportResponse> => {
         let response: Response;
         let raw: string;
         let exceeded: boolean;
@@ -358,139 +350,4 @@ export function jevCompatible(options: JevCompatibleOptions): DecisionProviderDe
       };
     },
   });
-}
-
-/** Version that identifies a decision step; see `choose` before changing it. */
-const DECISION_STEP_VERSION = 'decision/1';
-
-/**
- * The process-wide key of the once flag. A CLI workflow can load this subpath as a second module
- * instance (as for ADR 0028's error brands), so a module-level boolean would warn once per
- * instance rather than once per process.
- */
-const chooseDeprecationKey = Symbol.for('quiet-choir.decision-choose-deprecation');
-
-/** Emit the `decision().choose` deprecation warning the first time any instance builds the helper. */
-function warnChooseDeprecated(): void {
-  const flags = globalThis as unknown as Record<symbol, true | undefined>;
-  if (flags[chooseDeprecationKey] === true) return;
-  flags[chooseDeprecationKey] = true;
-  process.emitWarning(
-    'quiet-choir/decision: decision(ctx, transport).choose is deprecated; use ctx.decide with a decision provider (see docs/decision-providers.md). Completed decision/1 steps still replay.',
-    { type: 'DeprecationWarning', code: 'QUIET_CHOIR_DECISION_CHOOSE' },
-  );
-}
-
-/**
- * Prompt-free decision input; this reference transport does not integrate a particular service.
- *
- * @deprecated Use `ctx.decide` with typed `noul`, `choice` or `score` questions and a decision
- * provider (see `docs/decision-providers.md`). Completed `decision/1` steps keep replaying.
- */
-export interface DecisionQuestion<A extends readonly [string, ...string[]]> {
-  /** Explicit state captured as replay input. */
-  readonly state: JsonValue;
-  /** Decision to make. */
-  readonly question: string;
-  /** Finite answer space. */
-  readonly answers: A;
-}
-
-/**
- * Validated selection with the complete reported distribution.
- *
- * @deprecated Use `ctx.decide`, whose `choice` answers carry the choice, its probabilities and a
- * confidence (see `docs/decision-providers.md`). Completed `decision/1` steps keep replaying.
- */
-export interface DecisionAnswer<TAnswer extends string> {
-  /** One answer from the declared finite answer space. */
-  readonly answer: TAnswer;
-  /** Normalized distribution: a probability for every declared answer, summing to one. */
-  readonly probabilities: Record<TAnswer, number>;
-}
-
-/**
- * Inject a service client with its own authentication, outside durable semantic inputs.
- *
- * @deprecated Declare a decision provider with `defineDecisionProvider` or `jevCompatible` and call
- * `ctx.decide` (see `docs/decision-providers.md`). Completed `decision/1` steps keep replaying.
- */
-export type DecisionTransport = (
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy decision/1 helper
-  question: DecisionQuestion<readonly [string, ...string[]]>,
-  context: {
-    /** Cooperative cancellation. */
-    readonly signal: AbortSignal;
-    /** Stable external deduplication key, unchanged across retries/resume. */
-    readonly idempotencyKey: string;
-  },
-) => Promise<{
-  /** Unknown service payload, validated inside the one local effect. */
-  readonly output: unknown;
-  /** Optional cumulative usage for this attempt, retained even if output validation fails. */
-  readonly usage?: AgentUsage;
-}>;
-
-/**
- * One ordinary step per decision, with no extra context property or effect kind.
- *
- * Building the helper emits a `DeprecationWarning` with code `QUIET_CHOIR_DECISION_CHOOSE` once per
- * process. The step it records is unchanged: version `decision/1`, the same input, schema and
- * `meta`, so completed steps replay without calling the transport.
- *
- * @deprecated Use `ctx.decide` with a decision provider, or a roster decider entry (see
- * `docs/decision-providers.md`). Completed `decision/1` steps keep replaying; the helper is removed
- * no earlier than the next release.
- */
-export function decision(
-  ctx: Pick<WorkflowContext, 'step'>,
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy decision/1 helper
-  transport: DecisionTransport,
-): {
-  /** Choose one declared answer, preserving the complete reported probability distribution. */
-  choose<const A extends readonly [string, ...string[]]>(
-    id: string,
-    // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy decision/1 helper
-    question: DecisionQuestion<A>,
-    // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy decision/1 helper
-  ): Promise<DecisionAnswer<A[number]>>;
-} {
-  warnChooseDeprecated();
-  return {
-    choose(id, question) {
-      // One synchronous snapshot is both the fingerprinted input and every attempt's transport input.
-      const snapshot = {
-        state: structuredClone(question.state),
-        question: question.question,
-        answers: [...question.answers] as const,
-      };
-      const schema = z
-        .object({
-          answer: z.enum(snapshot.answers),
-          probabilities: z.record(z.enum(snapshot.answers), z.number().min(0).max(1)),
-        })
-        .refine(
-          ({ probabilities }) =>
-            Math.abs(
-              Object.values<number>(probabilities).reduce((sum, value) => sum + value, 0) - 1,
-            ) <= 1e-6,
-          { error: 'Probabilities must sum to 1.', path: ['probabilities'] },
-        );
-      return ctx.step(id, {
-        // Identified by DECISION_STEP_VERSION, not callback text. Bump it only if decision.choose's
-        // recorded behavior or result contract changes, never for refactors: a bump strands
-        // completed decision steps. test/builtin-identity.test.ts pins the result.
-        version: DECISION_STEP_VERSION,
-        identity: 'version',
-        input: { ...snapshot, answers: [...snapshot.answers] },
-        schema,
-        meta: { integration: 'decision', op: 'choose' },
-        async run({ signal, idempotencyKey, reportUsage }) {
-          const response = await transport(structuredClone(snapshot), { signal, idempotencyKey });
-          if (response.usage !== undefined) reportUsage(response.usage);
-          return schema.parse(response.output);
-        },
-      });
-    },
-  };
 }

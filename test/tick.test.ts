@@ -1945,6 +1945,33 @@ function sourceChecksFor(root: string) {
 
 const unreadDeadline = "Tick's timeout passed before this run was read; a later tick checks it.";
 
+// measured: 8.7-14.1 s alone and 22.3 s with coverage on a loaded machine (dominated by the full
+// compile of each of the two ticks, which get no cache from the suite)
+describe('type checks of a tick (#393)', { timeout: 80_000 }, () => {
+  it('shares one program cache between the runs it resumes, and none with the next tick', async () => {
+    const { f, ids } = await manyDueRuns(3);
+    const check = vi.spyOn(TypecheckProgramCache.prototype, 'check');
+    try {
+      const plan = { kind: 'workflow.tick' as const, stateDir: f.stateDir, maxRuns: 2 };
+      const uncached = () => new TickWorkflowExecutor({ logger });
+      const first = oneEntryPerRun(await uncached().execute(plan));
+      expect(first.resumed).toMatchObject([
+        { runId: ids[0], outcome: 'completed' },
+        { runId: ids[1], outcome: 'completed' },
+      ]);
+      expect(check).toHaveBeenCalledTimes(2);
+      const [one, two] = check.mock.contexts;
+      expect(two === one).toBe(true);
+      const second = oneEntryPerRun(await uncached().execute(plan));
+      expect(second.resumed).toMatchObject([{ runId: ids[2], outcome: 'completed' }]);
+      expect(check).toHaveBeenCalledTimes(3);
+      expect(check.mock.contexts[2] === one).toBe(false);
+    } finally {
+      check.mockRestore();
+    }
+  });
+});
+
 // Issue #199: tick's deadline interrupts into a resumable suspension, and a margin stops claims.
 // measured: 12.9-26.5 s for the slowest case on five Node 26 coverage CI shards (Dec 2026): one of
 // issue #205's many-run cases, where a dozen run starts dominate even with a shared program cache.

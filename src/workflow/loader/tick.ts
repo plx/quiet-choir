@@ -44,6 +44,7 @@ import {
   crashLoopMessage,
   decideStaleRecovery,
 } from '../runtime/recovery-decision.js';
+import { TypecheckProgramCache } from '../typecheck/program-cache.js';
 import { WorkflowExecutor, type WorkflowExecutorOptions } from './executor.js';
 import { workflowFailure, type WorkflowFailure } from './failure.js';
 import { harnessConfigDigest, type HarnessSelection } from './harness-selection.js';
@@ -498,6 +499,8 @@ export class TickWorkflowExecutor implements Executor<
         : AbortSignal.any([timer.signal, this.options.signal]);
     const store = new FileRunStore(plan.stateDir);
     const clock = this.options.clock ?? systemClock;
+    // Every run this tick resumes is type-checked with one cache, also across --watch passes.
+    const typecheckCache = this.options.typecheckCache ?? new TypecheckProgramCache();
     const entries = new Map<string, TickEntry>();
     const final = new Set<string>();
     // Latest known wake time per pending run, kept apart from sticky resumed entries.
@@ -688,6 +691,7 @@ export class TickWorkflowExecutor implements Executor<
             try {
               result = await new WorkflowExecutor({
                 ...this.options,
+                typecheckCache,
                 store: claim.store,
                 signal,
               }).execute({

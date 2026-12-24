@@ -103,7 +103,7 @@ import { readRun, refuseRecordSchemaDrift, type RunRecord } from '../runtime/sto
 import type { RunStore } from '../runtime/run-store.js';
 import type { WorkflowClock } from '../runtime/wait-model.js';
 import { TypeScriptExecutor } from '../typecheck/typescript-executor.js';
-import type { TypecheckProgramCache } from '../typecheck/program-cache.js';
+import { TypecheckProgramCache } from '../typecheck/program-cache.js';
 import { formatDurabilityDiagnostic, type TypecheckPlan } from '../typecheck/model.js';
 import {
   fingerprintSources,
@@ -227,9 +227,10 @@ export interface WorkflowExecutorOptions {
    */
   readonly sendSignal?: (pid: number, signal: NodeJS.Signals) => void;
   /**
-   * Internal: a program cache shared by every workflow type check this executor runs. Tests pass one
-   * per suite so fixtures that import the whole engine reuse its compile; the CLI passes none, so
-   * each check starts from scratch. @internal
+   * Internal: a program cache shared by every workflow type check this executor runs. A tick passes
+   * one for the runs it resumes, and tests pass one per suite. Without it, the definitions that one
+   * `workflow.list-defs` or `workflow.execute-name` plan validates share a cache of their own, and
+   * every other check starts from scratch. @internal
    */
   readonly typecheckCache?: TypecheckProgramCache;
 }
@@ -412,17 +413,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         return workflowFailure('usage.run_id', runIdMessage, context);
       if (plan.kind === 'workflow.list-defs' || plan.kind === 'workflow.execute-name') {
         stage = 'load.definition';
-        const registry = await listDefinitions(
-          plan.directories,
-          (typecheck, pkg) =>
-            this.execute({
-              kind: 'workflow.validate',
-              typecheck,
-              ...(pkg === undefined ? {} : { package: pkg, everyWorkflow: true }),
-              durabilityLint: 'warn',
-            }),
-          { refresh: plan.kind === 'workflow.list-defs' && plan.refresh === true },
-        );
+        const registry = await this.#definitions(plan);
         if (plan.kind === 'workflow.list-defs' || !registry.ok) return registry;
         if (registry.kind !== 'workflow.list-defs.result')
           throw new Error('Unexpected definition registry result.');
@@ -1468,6 +1459,30 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       unregister?.();
       await previewState?.dispose();
     }
+  }
+
+  /**
+   * Validate the definitions under the plan's directories. The checks share one program cache, which
+   * goes away when this returns, so the run that execute-name then starts holds no compiler program.
+   */
+  #definitions(
+    plan: ListDefinitionsPlan | ExecuteNamedWorkflowPlan,
+  ): Promise<WorkflowCommandResult> {
+    const validator =
+      this.#options.typecheckCache === undefined
+        ? new WorkflowExecutor({ ...this.#options, typecheckCache: new TypecheckProgramCache() })
+        : this;
+    return listDefinitions(
+      plan.directories,
+      (typecheck, pkg) =>
+        validator.execute({
+          kind: 'workflow.validate',
+          typecheck,
+          ...(pkg === undefined ? {} : { package: pkg, everyWorkflow: true }),
+          durabilityLint: 'warn',
+        }),
+      { refresh: plan.kind === 'workflow.list-defs' && plan.refresh === true },
+    );
   }
 
   /**

@@ -168,7 +168,6 @@ describe('published declarations', () => {
       );
       expect(entries[2]?.names).toEqual(
         expect.arrayContaining([
-          'decision',
           'noul',
           'choice',
           'score',

@@ -14,6 +14,8 @@ export interface NameFrame {
 /** Prefixes are captured at invocation; there are no call-order counters. @internal */
 export class NameScopes {
   private readonly storage = new AsyncLocalStorage<NameFrame>();
+  /** The full spelling of each compacted child ID that this execution called or replayed. */
+  private readonly compacted = new Map<string, string>();
   public get path(): string {
     return this.storage.getStore()?.path ?? '';
   }
@@ -29,9 +31,27 @@ export class NameScopes {
   public childId(leaf: string): string {
     validateStepId(leaf);
     const expanded = this.qualify(leaf);
-    return expanded.length <= 96
-      ? expanded
-      : `child:${createHash('sha256').update(expanded).digest('hex')}`;
+    if (expanded.length <= 96) return expanded;
+    const id = `child:${createHash('sha256').update(expanded).digest('hex')}`;
+    this.compacted.set(id, expanded);
+    return id;
+  }
+  /**
+   * Place a child that replays without its call, because the settled map item or child frame that
+   * owns it does. The record does not say where in `owner`, a nonempty path, a compacted child was
+   * called, so it stands directly under it; any other ID already spells its place.
+   */
+  public placeReplayed(id: string, owner: string): void {
+    if (/^child:[a-f0-9]{64}$/u.test(id)) this.compacted.set(id, owner + id);
+  }
+  /** Whether the effect `id` is under `path`, with the compacted children in both spelled in full. */
+  public contains(path: string, id: string): boolean {
+    return this.expand(id).startsWith(this.expand(path));
+  }
+  private expand(id: string): string {
+    const end = id.indexOf('/');
+    const full = end < 0 ? undefined : this.compacted.get(id.slice(0, end));
+    return full === undefined ? id : this.expand(full + id.slice(end));
   }
   public describe(id: string): { scope: string; leaf: string } {
     return {

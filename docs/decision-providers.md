@@ -63,8 +63,8 @@ export default defineWorkflow({
   `legend[i]`.
 
 Answers are inferred from the questions: `DecisionAnswers<typeof questions>` keys every answer like
-its question, and `AnswerOf<Q>` is one answer's type. Only `choice` and `score` answers carry a
-`confidence`. `noul` answers have none, as in the protocol. Thresholds, aggregation and fallbacks
+its question, and `DecisionAnswer<Q>` is one answer's type. Only `choice` and `score` answers carry
+a `confidence`. `noul` answers have none, as in the protocol. Thresholds, aggregation and fallbacks
 stay in TypeScript, and a low-confidence answer is a result, not a failure. Branch on it in code.
 
 `ctx.decide(id, { provider?, model?, state, questions, onError?, throwOn?, retry?, timeoutMs? })`
@@ -325,50 +325,6 @@ workflow's `decisions`. `ctx.roster.Triage.decide(id, { state, questions })` is 
 with the provider and model fixed. It records the same identity plus `meta.roster`, a label that is
 never identity. `workflow validate --json` lists deciders under `workflow.deciders`. See
 [decider entries](roster.md#decider-entries).
-
-## The deprecated `decision().choose` helper
-
-The transport-injected `decision(ctx, transport).choose(id, { state, question, answers })` helper,
-and its `DecisionTransport`, `DecisionQuestion` and `DecisionAnswer` types, are deprecated. They
-will be removed no earlier than the next release. Building the helper emits one `DeprecationWarning`
-per process, with code `QUIET_CHOIR_DECISION_CHOOSE`, even when several module instances load the
-subpath. `node --no-deprecation` silences it and `--throw-deprecation` turns it into an error, as
-for any Node deprecation.
-
-Its steps keep identity `decision/1`, the same input, schema and `meta`
-(`{ integration: 'decision', op: 'choose' }`). Completed `decision/1` steps therefore replay without
-calling the transport, and `inspect` still summarizes them with op `choose`. They are not exported
-as decision fixtures. `test/decision-choose-deprecation.test.ts` resumes a record written before the
-deprecation.
-
-To migrate, declare a provider for the service and replace the call:
-
-```ts
-// Before: one choice, a hand-written transport.
-const { answer } = await decision(ctx, transport).choose('route', {
-  state: ticket,
-  question: 'Which team?',
-  answers: ['billing', 'infra'],
-});
-
-// After: a declared provider (decisions: [jev]) and a typed choice question.
-const { team } = await ctx.decide('route', {
-  state: ticket,
-  questions: {
-    team: choice({ instructions: 'Which team?', options: { billing: null, infra: null } }),
-  },
-});
-const answer = team.choice;
-```
-
-The new call has a different identity (`decision/2`). Resuming a run that already completed the old
-`decision/1` step under the same ID with the migrated code is refused: the changed identity of a
-completed step raises `StepIdentityChangedError` (`run.incompatible`, even with
-`--accept-code-change`), and for a CLI workflow the source fingerprint change refuses the resume
-first. A step the old run had not finished is adopted and runs live as `decision/2`. Keep the old
-call in place until those runs have finished, or start a fresh run. To reuse the other completed
-work, fork the run, for example `--fork-from RUN --reuse matching --invalidate <step id>`, which
-runs the new decision once, live (see [forks](cli-contract.md#next-commands)).
 
 ## Live contract test
 

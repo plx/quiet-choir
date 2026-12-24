@@ -9,7 +9,10 @@ import {
   noul,
   score,
   type ChoiceAnswer,
+  type DecisionAnswer,
   type DecisionAnswers,
+  type DecisionQuestion,
+  type DecisionQuestions,
   type NoulAnswer,
   type ScoreAnswer,
 } from '../src/integrations/decision.js';
@@ -52,6 +55,9 @@ it('infers answers from the questions', () => {
       expectTypeOf(answers.missing).toBeNever();
       expectTypeOf(answers).toEqualTypeOf<DecisionAnswers<typeof questions>>();
       expectTypeOf(answers.team).toEqualTypeOf<ChoiceAnswer<'billing' | 'infra'>>();
+      // The singular types are one entry of the plural ones.
+      expectTypeOf(answers.team).toEqualTypeOf<DecisionAnswer<typeof questions.team>>();
+      expectTypeOf<DecisionQuestion>().toEqualTypeOf<DecisionQuestions[string]>();
       expectTypeOf(answers.urgency).toEqualTypeOf<
         ScoreAnswer<'none' | 'this week' | 'today' | 'now'>
       >();
