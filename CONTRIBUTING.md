@@ -382,11 +382,17 @@ the directory in place rather than removing it under a live writer. `test/state-
 forces timeouts with an in-process run and with a child process, and checks that only the timeout is
 reported and that the directory is removed after the writer settles.
 
-A new suite that starts runs uses the fixture, and so do the suites that race processes over a state
-directory, stop runs from outside or run commands. Many older suites still make a module-level
-directory; move one when you next rework it. They await each run in the test that starts it, or,
-like `lock-released-owner`, `unlock`, `start` and `run-removal`, spawn only idle processes that they
-kill themselves.
+A new suite that starts runs or forks processes uses the fixture. A suite can also build its own
+fixtures on it: `codex-home` and `worktree-admin-lock` extend `it` with the paths they need. In a
+suite whose helpers read module-level variables, `it.beforeEach(({ cwd }) => { root = cwd; })` at
+least keeps the directory until the test's tracked children have exited, as `worktrees` and
+`run-removal` do for `holdAdminLock`.
+
+Many older suites, those two included, still share module-level variables between their tests. A
+test that times out there can leave work running in a directory that is being removed, or write into
+the next test's directory. The suites that start processes or run real commands are the most
+exposed, such as `start`, `std-exec`, `std-exec-git`, `process-lifecycle`, `process-stream` and
+`harness`. Move a suite when you next rework it.
 
 To check a suite, run it with a timeout that most of its tests miss:
 `npx vitest run test/<suite>.test.ts --testTimeout=40`. Every failed test should report its own
