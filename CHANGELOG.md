@@ -2,6 +2,16 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Undo what a failed step did inside a submodule before the next step on a handle (#961; amends ADR
+  0022). Changed and new files in a submodule stayed, so the next step found half of a failed one.
+  The reset of a `ctx.worktree` handle now covers every submodule with a checkout of its own there,
+  at any depth. Ignored files stay, and so does what the copied files and the hook left. The reset
+  also removes the uncommitted changes of a step that succeeded, because a snapshot holds only the
+  commit of a submodule: the run now warns about them, also for a call with `worktree: true`. Let
+  the agent commit in the submodule. A tracked file that the hook `worktree.created` changes in a
+  submodule is put back with a warning; patch submodules in `worktrees.setup`. A submodule inside a
+  submodule keeps its commit, with a warning, when its repository does not have the recorded one. A
+  repository without `.gitmodules` runs no further Git command.
 - Give a Claude call that ran into a time limit of Claude Code itself the kind `timeout` (#962;
   amends ADR 0007). It was `unknown`, so `retry: { on: ['transient'] }` did not repeat it. The
   adapter reads `request_timeout`, `no_response` and `stream_idle_timeout` in the field `api_error`,
