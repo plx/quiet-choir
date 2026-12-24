@@ -778,6 +778,20 @@ checked in. Stack paths are scrubbed to `/fixture/...` and the file was formatte
 nothing else was edited. Its read-view digest was computed on the same unmodified main from this
 file.
 
+`typed-answers-checkpoint.json` was generated the same way at the base `02f8fbb` of its change,
+before an attempt could hold reports (#24) in revision 32 and before a schema failure read as one
+line per broken rule (#757). Its run ID is `typed-answers`. It ran the definition that the tests of
+typed answers in `test/record-schema-revision.test.ts` still run (`typedAnswers` there, without
+`answerBy`), once, with an in-process harness, and then failed with
+`throw new Error('fixture tail')`.
+
+It carries `schemaRevision: 31`, the completed `ctx.now` effect `prepare`, the Claude step `kept`,
+whose first attempt broke a refinement and whose second completed, and the Codex step `refused`, a
+settled schema failure whose message is Zod's JSON dump. The journal was empty, so only `run.json`
+is checked in. Stack paths and the state directory are scrubbed to `/fixture/...` and the file was
+formatted with Prettier; nothing else was edited. Its read-view digest was computed on the same
+unmodified base from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

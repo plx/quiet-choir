@@ -142,3 +142,5 @@ part of the documentation.
 - [0068: Scope the standard library as typed inventories and team-typed patterns](0068-standard-library-scope.md)
 
 - [0070: Prune settled leftover launch directories on request](0070-prune-leftover-launches-on-request.md)
+
+- [0071: Take typed answers through a report tool that checks them in the session](0071-answer-through-a-report-tool.md)

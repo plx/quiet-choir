@@ -632,7 +632,15 @@ diagnostics (`execError`) and a settled failure (`settledError`) gain the option
 `stdoutOmittedBytes` and `stderrOmittedBytes`, how many bytes are missing between a stream's head
 and tail ([command effects](command-effects.md)). Older records read, replay and resume unchanged: a
 cut stream in them stays one string, whose join is not marked, and nothing backfills the counts. A
-revision-30 build refuses to resume, fork or rewrite a revision-31 record.
+revision-30 build refuses to resume, fork or rewrite a revision-31 record. Revision 32 (#24) is
+nested-only: an attempt in `steps[].attemptHistory` of a call with `answerBy: 'report'` gains
+`report`, with the number of `rejected` reports and, when there is one, the `accepted` answer (its
+time, and its `value` until the step has completed) or the agent's `declined` reason. Failures gain
+the kinds `no-report` and `declined`
+([answers through the report tool](harness-controls.md#answers-through-the-report-tool)). Older
+records read, replay and resume unchanged. A revision-31 build cannot read a record with a failure
+of a new kind (`run.incompatible`), and refuses to resume, fork or rewrite any other revision-32
+record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

@@ -3,6 +3,8 @@
 - Status: accepted
 - Issue: #157 (first slice; conformance changes and per-harness policy fields moved to #169)
 - Amends: [0023](0023-restricted-harness-configuration.md) (the host-session scrub list)
+- Amended by #24 on 2026-12-24 ([ADR 0071](0071-answer-through-a-report-tool.md)): the kit gains
+  `serveReport`, the capability `structuredOutput: 'tool'` and the `report` conformance scenarios
 
 ## Context
 

@@ -235,6 +235,11 @@ operation runs; `validate` checks only workflow input/output. Use `z.null()` and
 side-effect-only steps. Claude receives the original schema and also requires an object root; other
 Codex restrictions and wire transforms do not apply to it.
 
+With `answerBy: 'report'` on a call, the agent hands in its answer through a tool instead, on Claude
+and on Codex. The original Zod schema checks it in the session, refinements included, and the agent
+corrects a refused answer there. None of the restrictions above apply. See
+[answers through the report tool](docs/harness-controls.md#answers-through-the-report-tool).
+
 Use `z.object` by default: local parsing strips unknown keys, and generated schemas close the object
 with `additionalProperties: false`. Use `z.looseObject` only when code must retain unknown keys;
 Codex compat closes these objects on the wire, and strict mode rejects them. Never add

@@ -21,6 +21,10 @@ fingerprint, grant digest and public manifest stays the same.
 Amended by #672: `identity: 'version'` on `ctx.step` is public (see the
 [amendment](#amendment-steps-identified-by-version-are-public-672)).
 
+Amended by #24 on 2026-12-24 ([ADR 0071](0071-answer-through-a-report-tool.md)): `answerBy` is
+execution policy, like `retry`. It says how a typed answer comes back, not what it is, so it is
+never hashed, and changing it never invalidates a finished step.
+
 ## Context
 
 Timeout, turn, and budget failures saved no reusable result, yet increasing their limits made the

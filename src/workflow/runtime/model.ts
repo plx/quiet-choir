@@ -92,7 +92,9 @@ export type JsonInput =
  * access grant, or inside it, such as a missing harness adapter. It is never retried or settled, so
  * it appears on attempts and on a run's root cause but never on a settled failure, and `retry.on`
  * and `throwOn` accept it without effect. Another error that claims this kind is classified
- * `unknown`.
+ * `unknown`. `no-report` is a session of a call with `answerBy: 'report'` that ended without a
+ * report, and `declined` is one whose agent said that it cannot do the task, with its reason as the
+ * message; `declined` is never retried.
  */
 export type ErrorKind =
   | 'timeout'
@@ -101,6 +103,8 @@ export type ErrorKind =
   | 'overloaded'
   | 'invalid-request'
   | 'schema'
+  | 'no-report'
+  | 'declined'
   | 'authentication'
   | 'permission'
   | 'turn-limit'
@@ -339,7 +343,25 @@ export interface AgentOptions {
   readonly idleTimeoutMs?: number | undefined;
   /** Explicit runtime retries for calls safe to repeat; not part of replay identity. */
   readonly retry?: RetryPolicy | undefined;
+  /** How the answer of a call with a `schema` comes back; see {@link AnswerBy}. */
+  readonly answerBy?: AnswerBy | undefined;
 }
+
+/**
+ * How the answer of a call with a `schema` comes back. It has no effect on a call without one, and
+ * it is policy, not replay identity: a finished step replays whatever it says now.
+ *
+ * - `'report'`: the agent calls a tool of quiet-choir, `report`, with the answer. The original Zod
+ *   schema checks it at once, refinements included, and a refusal lists the broken rules, so the
+ *   agent can correct the answer in the same session. It may also call `decline`, which fails the
+ *   attempt with kind `declined`. A session that ends without an accepted report fails with kind
+ *   `no-report`, or `schema` when its last report was refused. There is no fallback to `'native'`.
+ * - `'native'`: the program's own structured output, checked against the JSON Schema, which has no
+ *   refinements. The answer is checked with the original schema after the session has ended.
+ *
+ * The default is `'native'`, and `'report'` for a harness that declares `structuredOutput: 'tool'`.
+ */
+export type AnswerBy = 'report' | 'native';
 
 /** Plain-data inputs for planning a harness invocation, before durable call identity is attached. */
 export type BuiltinHarnessRequestInput = (
@@ -456,8 +478,42 @@ export interface HarnessProcess {
   readonly osStartTime: string | null;
 }
 
+/** What the runtime says about one report; the agent reads `message`. */
+export interface ReportVerdict {
+  /** Whether the report was taken: a valid answer, or a refusal with a reason. */
+  readonly accepted: boolean;
+  /** Whether the session is over: no further report will be read, and the program should end. */
+  readonly final: boolean;
+  /** Text for the agent: what to fix, or that it can end its turn. */
+  readonly message: string;
+}
+
+/**
+ * Where an adapter hands in the answer of a call with `answerBy: 'report'`. The runtime owns the
+ * rules: it checks a report with the original Zod schema, counts refusals, and saves its verdict
+ * in the run record before it returns it. It aborts `invocation.signal` 60 seconds after a final
+ * verdict if the program is still running; an answer that was accepted by then counts, whatever
+ * `invoke` settles with. `serveReport` in quiet-choir/harness-kit connects a program that speaks
+ * MCP to this port.
+ */
+export interface ReportPort {
+  /** Private directory of this attempt, inside the run's directory. */
+  readonly directory: string;
+  /** Check an answer. Rejects only when the verdict cannot be saved. */
+  submit(result: unknown): Promise<ReportVerdict>;
+  /** Record that the agent cannot do the task. An empty reason is refused. */
+  decline(reason: string): Promise<ReportVerdict>;
+}
+
 /** Runtime ownership and cancellation for a single harness attempt. */
 export interface HarnessInvocation {
+  /**
+   * Present exactly when the call's typed answer must come back as a report (`answerBy: 'report'`).
+   * The adapter then offers the report tool instead of the program's own structured output, and the
+   * `text` of its response is only the agent's last message. An agent that cannot get the tool is a
+   * `ConfigurationError`.
+   */
+  readonly report?: ReportPort;
   /** Predetermined native session ID, when the harness accepts one. Never semantic identity. */
   readonly sessionId?: string | null;
   /** Runtime-owned transcript path, or null when disabled. Write through onOutput. */
@@ -594,17 +650,18 @@ export type AgentCallOptions<O, X, P> = (O extends unknown
 
 /**
  * Option keys that only a call may set (ADR 0063 section 1): the prompt and schema are the work,
- * and `cwd`, `worktree`, `onError`, `throwOn`, `retry` and Codex `images` are chosen per invocation.
- * `bind` rejects them, at typecheck through {@link BindOptions} and at runtime with a `TypeError`.
+ * and `cwd`, `worktree`, `onError`, `throwOn`, `retry`, `answerBy` and Codex `images` are chosen per
+ * invocation. `bind` rejects them, at typecheck through {@link BindOptions} and at runtime with a
+ * `TypeError`.
  */
 export type PerCallOnlyKey = (typeof perCallOnlyKeys)[number];
 
 /**
  * What a call to an {@link Agent} may pass (ADR 0063 section 1): the prompt, placement (`cwd`,
- * `addDirs`, `worktree`) and policy (`onError`, `throwOn`, `retry`, `timeoutMs`, `idleTimeoutMs`),
- * plus the schema of a structured call. Everything else is fixed when the agent is bound. `addDirs`,
- * `timeoutMs` and `idleTimeoutMs` may also be bound as defaults; a call's deadline wins and its
- * `addDirs` append to the bound list.
+ * `addDirs`, `worktree`) and policy (`onError`, `throwOn`, `retry`, `answerBy`, `timeoutMs`,
+ * `idleTimeoutMs`), plus the schema of a structured call. Everything else is fixed when the agent is
+ * bound. `addDirs`, `timeoutMs` and `idleTimeoutMs` may also be bound as defaults; a call's deadline
+ * wins and its `addDirs` append to the bound list.
  */
 export type BoundCallOptions = Pick<
   AgentOptions,
@@ -615,6 +672,7 @@ export type BoundCallOptions = Pick<
   | 'onError'
   | 'throwOn'
   | 'retry'
+  | 'answerBy'
   | 'timeoutMs'
   | 'idleTimeoutMs'
 >;
@@ -796,7 +854,7 @@ export interface RetryPolicy {
   /**
    * Retry only these categories; `'transient'` stands for `rate-limit`, `overloaded`, `timeout`
    * and `idle-timeout`. Omission retries every non-fatal failure except `invalid-request`; []
-   * retries none.
+   * retries none. `declined` is never retried.
    */
   readonly on?: readonly ErrorKindFilter[];
 }

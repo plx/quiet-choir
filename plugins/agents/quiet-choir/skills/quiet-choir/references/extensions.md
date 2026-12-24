@@ -373,9 +373,13 @@ suite's `onProgress` observer throws after recording each event, and the call mu
 least one event must be delivered, so the fake must emit activity the adapter reports through
 `onProgress`. Every scenario also checks the throttle: apart from the first `init` event, deliveries
 must come at least 80 ms apart (the 100 ms bound with 20 ms of slack). A failure is an
-`AssertionError` whose message starts `Conformance scenario <name>:`. Never point the suite at a
-paid agent installation. `ClaudeAdapter` and `CodexAdapter` pass it; `CliHarness` remains their
-compatibility dispatcher and rejects unknown names.
+`AssertionError` whose message starts `Conformance scenario <name>:`. With
+`reports: { refused, accepted }` the suite also runs five scenarios for an adapter that uses
+`invocation.report`, whose fake agent calls the report tool: `report` (`refused`, then `accepted`),
+`report-missing`, `report-subagent` (left out with `subagents: false`), `report-hang` and
+`report-exit`. Never point the suite at a paid agent installation. `ClaudeAdapter` and
+`CodexAdapter` pass it; `CliHarness` remains their compatibility dispatcher and rejects unknown
+names.
 
 The kit also exports the helpers the built-in adapters use, so a third adapter need not copy them:
 
@@ -403,6 +407,18 @@ The kit also exports the helpers the built-in adapters use, so a third adapter n
   delimiter that matches the schema's top-level type first), and throws a `SyntaxError` (kind
   `schema`) when there is none. The runtime treats `'prompted'` exactly like `'native'`: it passes
   `outputSchema`, then parses and Zod-validates `response.text`, and never rewrites prompts.
+- `serveReport(port, { schema, describeSchema?, fromMainAgent? })` implements
+  `capabilities: { structuredOutput: 'tool' }`, where the agent hands in its answer by calling a
+  tool and corrects it in the same session. Every call with a schema then has `invocation.report`.
+  Pass it as `port` before you start the CLI. The result has the `name`, `command`, `args` and `env`
+  of an MCP server; register it with the CLI and allow `reportToolNames` without a question. After
+  the CLI has ended, `await server.close()` before `invoke` settles. `text` is then only the agent's
+  last message. Set `describeSchema` for a CLI that shortens tool schemas. If the CLI has subagents,
+  say in `fromMainAgent(meta)` whether the main agent made a call, from the MCP `_meta`. The runtime
+  owns the limits: it aborts `invocation.signal` 60 seconds after a final verdict. A CLI without MCP
+  support can still take part: call `invocation.report.submit(value)` with the JSON it printed, and
+  send the verdict's `message` back when the CLI can take another turn. `reportServer(directory)`
+  gives the same settings without starting anything, for planning argv.
 
 Every value and type the kit, the root entry, `quiet-choir/decision` and `quiet-choir/github` export
 is type-checked against the published declarations with `skipLibCheck: false`, so none resolves to

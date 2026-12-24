@@ -56,7 +56,7 @@ export class CliHarness implements Harness {
   /** Plan a native call without probing or launching it. */
   public plan(
     request: HarnessRequestInput<ClaudeOptions | CodexOptions>,
-    context?: Pick<HarnessInvocation, 'sessionId' | 'policy'>,
+    context?: Pick<HarnessInvocation, 'sessionId' | 'policy' | 'report'>,
   ): CliHarnessPlan {
     return this.#adapter(request.harness).plan(request, context);
   }

@@ -129,8 +129,10 @@ copied into diagnostics; raw transcripts can contain them.
 
 Failed attempts retain session, usage, error/stack/category, diagnostics, and available rejected
 response text (up to 256 KiB, with `responseTruncated`). Local Zod failures also retain
-`validationIssues`. Every retry appends a new attempt; later success preserves earlier evidence.
-`failedAttempts` remains a compatibility usage view. Missing/interrupted usage stays unknown. See
+`validationIssues`, and an attempt with `answerBy: 'report'` its `report`
+([answers through the report tool](harness-controls.md#answers-through-the-report-tool)). Every
+retry appends a new attempt; later success preserves earlier evidence. `failedAttempts` remains a
+compatibility usage view. Missing/interrupted usage stays unknown. See
 [usage and budgets](usage-and-budgets.md) for normalized categories, run totals and admission gates;
 these are not a billing ledger.
 

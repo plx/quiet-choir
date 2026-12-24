@@ -8,8 +8,9 @@ by #507 (exported command failures), #512 (a merge that recorded its preparation
 it), #673 (virtual time for the GitHub waits), #772 (commands and local steps with a fresh
 checkout), #681 (`ctx.worktree` handles, so a dry run refuses no worktree effect any more), #759
 (untracked files in the way of a merge), #793 (a body command may be declared live), #929 (so may a
-step callback's command, and `std.exec.assertClean` reads the real tree) and #917 (outputs of local
-steps in the fixture file).
+step callback's command, and `std.exec.assertClean` reads the real tree), #917 (outputs of local
+steps in the fixture file) and #24 (a fixture's answer goes through the report gate; `reports` and
+kind `declined`, see [ADR 0071](0071-answer-through-a-report-tool.md)).
 
 ## Context
 

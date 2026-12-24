@@ -78,6 +78,26 @@ import {
   type PolicyOverride,
 } from './policy.js';
 
+/** The reports of one agent attempt with `answerBy: 'report'`, saved before the agent is answered. */
+export interface AttemptReport {
+  /** Reports refused in this session. */
+  rejected: number;
+  /** The accepted answer. `value` is the JSON as reported; it goes once the step has completed. */
+  accepted?: {
+    /** ISO time of the verdict. */
+    readonly at: string;
+    /** The answer, until the step's own output holds it. */
+    value?: JsonValue;
+  };
+  /** The agent's own refusal, bounded to 4,096 characters. */
+  declined?: {
+    /** ISO time of the refusal. */
+    readonly at: string;
+    /** What the agent said. */
+    readonly reason: string;
+  };
+}
+
 /** One started effect attempt, including the policy actually sent to its adapter. */
 export interface AttemptRecord extends AttemptPolicy {
   /** Observed native session ID, saved at first sight. */
@@ -94,6 +114,8 @@ export interface AttemptRecord extends AttemptPolicy {
   responseTruncated?: boolean;
   /** Local Zod validation issues, when output was rejected. */
   validationIssues?: JsonValue[];
+  /** Reports of a call with `answerBy: 'report'`; absent on any other attempt. */
+  report?: AttemptReport;
   /** Isolation base, cache path, and captured snapshot for this attempt. */
   worktree?: WorktreeStep;
   /** Command attempted, without environment values or stdin. */
@@ -806,6 +828,16 @@ const stepSchema = z
             response: z.string().nullable().optional(),
             responseTruncated: z.boolean().optional(),
             validationIssues: z.array(jsonSchema).optional(),
+            // Revision 32 (#24): what came back through the report tool.
+            report: z
+              .object({
+                rejected: z.number().int().nonnegative(),
+                accepted: z
+                  .object({ at: z.iso.datetime(), value: jsonSchema.optional() })
+                  .optional(),
+                declined: z.object({ at: z.iso.datetime(), reason: z.string() }).optional(),
+              })
+              .optional(),
             worktree: worktreeStepSchema.optional(),
             execution: z.number().int().positive().optional(),
             exec: execSummarySchema.optional(),
@@ -1448,9 +1480,12 @@ export function withProjectInstructions(
  * in an inner command's result in `steps`. It also added the optional `stdoutOmittedBytes` and
  * `stderrOmittedBytes` of a failed command's diagnostics in `steps`, and of a settled failure, whose
  * schema `steps`, `maps` and `children` share.
+ * Revision 32 (#24) changed only nested shapes: the optional `report` of attempt history entries in
+ * `steps`, and the error kinds `no-report` and `declined`, whose schema `steps`, `maps`, `children`,
+ * `events` and `rootCause` share.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 31;
+export const SUPPORTED_SCHEMA_REVISION = 32;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

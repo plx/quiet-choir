@@ -1,5 +1,6 @@
 import { resolveIsolation, validateAgentOptions } from '../harness-kit.js';
 import { isAbsolute, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type {
   AgentUsage,
   Harness,
@@ -10,12 +11,14 @@ import type {
   HarnessResponse,
   HarnessMetadata,
   HarnessInvocation,
+  JsonValue,
   ProjectInstructions,
+  ReportServer,
 } from '../harness-kit.js';
 import type { ExecutionPolicy } from '../harness-kit.js';
 import { attachHarnessEvidence, boundedResponse, HarnessError } from '../harness-kit.js';
 import { runProcess } from '../harness-kit.js';
-import { ConfigurationError } from '../harness-kit.js';
+import { ConfigurationError, serveReport } from '../harness-kit.js';
 import type { ProcessResult } from '../harness-kit.js';
 import { invocationRequest, materializeInvocation, planInvocation } from './invocation.js';
 import type { CliArgumentPlan } from './invocation.js';
@@ -106,6 +109,31 @@ export interface CliHarnessPlan extends CliArgumentPlan {
   readonly killGraceMs: number;
 }
 
+/** What Codex prints when a server that it must have did not start. */
+const missingServer = 'required MCP servers failed to initialize';
+
+/** How long a report waits for the program's own line about the call, which normally comes first. */
+const callerWaitMs = 5000;
+
+/**
+ * Whether the main agent made a call of the report tool. Without any word about the caller it is
+ * the main agent's, unless a subagent has worked in this session. @internal
+ */
+export async function madeByMainAgent(
+  stream: Pick<HarnessStream, 'reporter' | 'sawSubagent'>,
+  meta: Readonly<Record<string, JsonValue>>,
+  ended: () => boolean,
+  waitMs: number = callerWaitMs,
+): Promise<boolean> {
+  const end = performance.now() + waitMs;
+  for (;;) {
+    const caller = stream.reporter(meta);
+    if (caller !== undefined) return caller === 'main';
+    if (ended() || performance.now() >= end) return !stream.sawSubagent;
+    await delay(50);
+  }
+}
+
 function positive(value: number, name: string): number {
   if (!Number.isSafeInteger(value) || value < 1)
     throw new Error(`${name} must be a positive safe integer.`);
@@ -170,7 +198,7 @@ export class NativeCliHarness implements Harness {
   /** Validate and describe the exact invocation without filesystem writes or child processes. */
   public plan(
     request: NativeRequest,
-    context?: Pick<HarnessInvocation, 'sessionId' | 'policy'>,
+    context?: Pick<HarnessInvocation, 'sessionId' | 'policy' | 'report'>,
   ): CliHarnessPlan {
     assertBuiltinRequest(request);
     // Validation before launch rejects as configuration, never as a settled effect failure;
@@ -178,7 +206,11 @@ export class NativeCliHarness implements Harness {
     if (!isAbsolute(request.cwd))
       throw new ConfigurationError('Harness cwd must be an absolute path.');
     return {
-      ...planInvocation(request, context?.sessionId),
+      ...planInvocation(
+        context?.report ? { ...request, outputSchema: null } : request,
+        context?.sessionId,
+        context?.report?.directory,
+      ),
       binary:
         request.harness === 'claude'
           ? (this.options.claudeBinary ?? 'claude')
@@ -338,21 +370,34 @@ export class NativeCliHarness implements Harness {
       throw new ConfigurationError('Harness cwd must be an absolute path.');
     const input = await invocationRequest(request, signal);
     const plan = this.plan(input, context);
+    const report = request.outputSchema === null ? undefined : context.report;
     const stream = new HarnessStream(
       request.harness,
-      request.outputSchema !== null,
+      request.outputSchema !== null && report === undefined,
       plan.maxRetainedBytes,
       context,
       request.options.model ?? null,
+      report !== undefined,
     );
     const environment = childEnvironment(request.options.env, this.options.scrubEnv).env;
     // A private home copies auth.json from the home this child would otherwise use.
-    const invocation = await materializeInvocation(plan, input, {
-      codexHome: resolve(plan.cwd, codexHomeOf(environment)),
-    });
+    const invocation = await materializeInvocation(
+      plan,
+      report === undefined ? input : { ...input, outputSchema: null },
+      { codexHome: resolve(plan.cwd, codexHomeOf(environment)) },
+    );
     let processResult: ProcessResult | undefined;
+    let reports: ReportServer | undefined;
+    let ended = false;
     try {
-      const result = await runProcess({
+      if (report !== undefined && request.outputSchema !== null)
+        reports = await serveReport(report, {
+          schema: request.outputSchema,
+          // Codex shortens input schemas and keeps descriptions; Claude Code does the opposite.
+          describeSchema: request.harness === 'codex',
+          fromMainAgent: (meta) => madeByMainAgent(stream, meta, () => ended),
+        });
+      const running = runProcess({
         binary: plan.binary,
         args: invocation.args,
         cwd: plan.cwd,
@@ -378,11 +423,23 @@ export class NativeCliHarness implements Harness {
         },
         inheritEnv: false,
       });
+      const result = await running.finally(async () => {
+        ended = true;
+        // A report that the program saved just before it ended still counts.
+        await reports?.close();
+      });
       processResult = result;
       // The child has exited, so a private home's refreshed credentials can be written back.
       const warnings = [...result.warnings, ...(await invocation.settle())];
       const outcome = await stream.finish(result.stderr);
       const diagnostics = stream.diagnostics(result.stderr, result.warnings);
+      if (
+        reports?.listed() === false &&
+        (result.code === 0 || result.stderr.includes(missingServer))
+      )
+        throw new ConfigurationError(
+          `${request.harness} did not start the report tool, so the agent had no way to answer. ${result.stderr.trim().slice(-1024)}`.trim(),
+        );
       if (result.code === 0 && result.signal === null && outcome.kind === 'success')
         return {
           ...outcome.response,
@@ -454,6 +511,8 @@ export class NativeCliHarness implements Harness {
       });
       throw error;
     } finally {
+      // Already closed, and its failure reported above, unless no process was started.
+      await reports?.close().catch(() => undefined);
       await invocation.dispose();
     }
   }

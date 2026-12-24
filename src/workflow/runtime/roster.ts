@@ -160,10 +160,10 @@ function checkedEntries(
  *
  * An entry is `{ harness, description?, expectsToolUse? }` plus that harness's own option type
  * minus the per-call-only keys (`prompt`, the schema, `cwd`, `worktree`, `onError`, `throwOn`,
- * `retry` and Codex `images`) and `profile`. `options.harnesses` types entries for registered harnesses; the
- * workflow must still declare each one in its own `harnesses`. Keys are identifiers
- * (`/^[A-Za-z][A-Za-z0-9_]*$/`, at most 64 characters), PascalCase by convention, and cannot be
- * `text`, a removed preset (`readonly`, `edit`) or a reserved word.
+ * `retry`, `answerBy` and Codex `images`) and `profile`. `options.harnesses` types entries for
+ * registered harnesses; the workflow must still declare each one in its own `harnesses`. Keys are
+ * identifiers (`/^[A-Za-z][A-Za-z0-9_]*$/`, at most 64 characters), PascalCase by convention, and
+ * cannot be `text`, a removed preset (`readonly`, `edit`) or a reserved word.
  *
  * A decider entry is `{ decider, model?, description? }`: `decider` names one of the workflow's
  * `decisions` (checked when the workflow loads) and `model` is the requested model, both fixed for

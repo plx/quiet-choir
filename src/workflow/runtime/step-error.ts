@@ -26,6 +26,8 @@ export const errorKindSchema = z.enum([
   'overloaded',
   'invalid-request',
   'schema',
+  'no-report',
+  'declined',
   'authentication',
   'permission',
   'turn-limit',

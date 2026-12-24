@@ -64,10 +64,10 @@ or a `codex: { … }` block on a Claude entry, `tools` on a Codex entry, or a Cl
 registered one.
 
 An entry cannot set the per-call-only keys (`prompt`, `schema`, `cwd`, `worktree`, `onError`,
-`throwOn`, `retry` and Codex `images`), nor `profile`, `extends`, `access`, `addDirRoots` or the
-cross-harness `claude`, `codex` and `harnesses` blocks. The both-sides keys `addDirs`, `timeoutMs`
-and `idleTimeoutMs` are defaults a call may extend or replace. A standing prompt is a plain string
-on the entry.
+`throwOn`, `retry`, `answerBy` and Codex `images`), nor `profile`, `extends`, `access`,
+`addDirRoots` or the cross-harness `claude`, `codex` and `harnesses` blocks. The both-sides keys
+`addDirs`, `timeoutMs` and `idleTimeoutMs` are defaults a call may extend or replace. A standing
+prompt is a plain string on the entry.
 
 There is no inheritance: spread a shared entry, as in `{ ...Reader, model: 'sonnet' }`. Declare a
 shared entry with `satisfies RosterEntry`. It keeps the literal `harness`, which `defineRoster`
@@ -355,9 +355,9 @@ keys its option schema declares, so a text-only registration (`structuredOutput:
 text-only agent without `object` or a schema-bearing `value`, and a both-sides key that schema
 requires (such as `addDirs`) stays required on each call unless the entry sets it. A call takes only
 the prompt, the schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`onError`, `throwOn`,
-`retry`, `timeoutMs`, `idleTimeoutMs`); everything else is fixed by the entry, except that a Claude
-entry's `bind` can [add shell rules](#rules-for-one-run). See [bound agents](#bound-agents) for the
-merge rules and errors.
+`retry`, `answerBy`, `timeoutMs`, `idleTimeoutMs`); everything else is fixed by the entry, except
+that a Claude entry's `bind` can [add shell rules](#rules-for-one-run). See
+[bound agents](#bound-agents) for the merge rules and errors.
 
 - **Placement.** A call's `addDirs` are appended to the entry's, so a call cannot drop a declared
   directory; its `timeoutMs` and `idleTimeoutMs` replace the entry's.
@@ -549,13 +549,13 @@ const verdict = await reviewer.value('review', { prompt, schema: Review });
 ```
 
 Keys fall into two groups. The per-call-only keys (`PerCallOnlyKey`) are `prompt`, `schema`, `cwd`,
-`worktree`, `onError`, `throwOn`, `retry` and Codex `images`; `bind` cannot set them, at typecheck
-or at runtime, where it throws a `TypeError` naming the key. The both-sides keys are `addDirs`,
-`timeoutMs` and `idleTimeoutMs`: `bind` may set a default and a call may set its own. Everything
-else, such as the model, effort, tools, sandbox and environment, is fixed by `bind`. A call through
-the agent takes only `BoundCallOptions` (plus `images` for a Codex agent); any other key fails
-typecheck, and an untyped call that passes one rejects before a step ID is claimed. These `bind` and
-bound-call errors are authoring errors, like a raw call's invalid options: inside an
+`worktree`, `onError`, `throwOn`, `retry`, `answerBy` and Codex `images`; `bind` cannot set them, at
+typecheck or at runtime, where it throws a `TypeError` naming the key. The both-sides keys are
+`addDirs`, `timeoutMs` and `idleTimeoutMs`: `bind` may set a default and a call may set its own.
+Everything else, such as the model, effort, tools, sandbox and environment, is fixed by `bind`. A
+call through the agent takes only `BoundCallOptions` (plus `images` for a Codex agent); any other
+key fails typecheck, and an untyped call that passes one rejects before a step ID is claimed. These
+`bind` and bound-call errors are authoring errors, like a raw call's invalid options: inside an
 `onError: 'return'` map they fail the run instead of being saved as the item's result.
 
 Each call merges its options over the bound ones. A call's `addDirs` are appended to the bound list,

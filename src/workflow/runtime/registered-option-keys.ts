@@ -20,6 +20,7 @@ export const profileForbiddenHarnessOptions: readonly string[] = Object.freeze([
   'onError',
   'throwOn',
   'retry',
+  'answerBy',
   'worktree',
   ...roleLimitKeys,
 ]);

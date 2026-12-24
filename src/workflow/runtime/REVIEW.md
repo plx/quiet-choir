@@ -12,7 +12,8 @@ and the crash-loop cap (`recovery-decision.ts`), the harness configuration match
 share (`harness-config-decision.ts`), child identity adoption (`child-identity.ts`), the settled map
 and settled frame predicate (`settled-outcome.ts`), the cancelled-record transition without a
 running body (`run-cancellation.ts`), the metadata each kind of fresh effect must and must not carry
-(`EffectSpec` in `effect-spec.ts`), and parsing a run's workflow input (`prepareInput` in
+(`EffectSpec` in `effect-spec.ts`), judging an agent's reports and the limits of a session that
+reports (`ReportGate` in `report-gate.ts`), and parsing a run's workflow input (`prepareInput` in
 `prepare-input.ts`).
 
 - Flag, as Important, code elsewhere (usually `runner.ts`, `map.ts`, `children.ts`, `fork.ts` or the

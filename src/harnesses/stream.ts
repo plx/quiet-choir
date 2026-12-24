@@ -1,8 +1,9 @@
 import type { AgentDiagnostics, AgentProgress } from '../harness-kit.js';
 import type { HarnessInvocation, InvocationStream, JsonValue } from '../harness-kit.js';
-import { createInvocationStream } from '../harness-kit.js';
+import { ConfigurationError, createInvocationStream, reportServerName } from '../harness-kit.js';
 import { ClaudeProtocol, CodexProtocol, type ProtocolOutcome } from './protocol.js';
 import { parseClaudeRateLimitEvent } from '../workflow/runtime/rate-limit.js';
+import { claudeReportTools } from './report-args.js';
 import { codexItemHeader, irrelevantLine, JsonLines, retainedLimit } from './lines.js';
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -151,6 +152,11 @@ export class HarnessStream {
   #inThinkingRun = false;
   #stdoutTail = '';
   #sawStdout = false;
+  /** Whether the call answers through the report tool. */
+  readonly #reporting: boolean;
+  /** Claude calls of a report tool by ID, and whether a subagent made them. */
+  readonly #reportCalls = new Map<string, 'main' | 'subagent'>();
+  #sawSubagent = false;
 
   public constructor(
     harness: 'claude' | 'codex',
@@ -158,14 +164,16 @@ export class HarnessStream {
     limit: number,
     context: HarnessInvocation,
     requested: string | null = null,
+    reporting = false,
   ) {
+    this.#reporting = reporting;
     this.#harness = harness;
     this.#limit = limit;
     this.#structured = structured;
     this.protocol =
       harness === 'claude'
         ? new ClaudeProtocol(structured, requested)
-        : new CodexProtocol(requested);
+        : new CodexProtocol(requested, reporting);
     this.#lines = new JsonLines(
       limit,
       (line) => this.#consume(line),
@@ -194,6 +202,26 @@ export class HarnessStream {
   /** Whether stdout carried any non-whitespace text; the process result retains no stdout. */
   public get sawStdout(): boolean {
     return this.#sawStdout;
+  }
+
+  /** Whether a subagent has worked in this session, as far as the program told. */
+  public get sawSubagent(): boolean {
+    return this.#sawSubagent;
+  }
+
+  /**
+   * Who called a report tool, from the call's MCP `_meta`. Codex names the calling thread and the
+   * thread of the session there. Claude Code names only the call; the line that it printed for the
+   * call before says who made it. Undefined while that is unknown.
+   */
+  public reporter(meta: Readonly<Record<string, JsonValue>>): 'main' | 'subagent' | undefined {
+    if (this.#harness === 'claude') {
+      const id = meta['claudecode/toolUseId'];
+      return typeof id === 'string' ? this.#reportCalls.get(id) : undefined;
+    }
+    const { threadId, sessionId } = meta;
+    if (typeof threadId !== 'string' || typeof sessionId !== 'string') return undefined;
+    return threadId === sessionId ? 'main' : 'subagent';
   }
 
   public stdout(chunk: Uint8Array): Promise<void> {
@@ -287,6 +315,7 @@ export class HarnessStream {
 
   #claude(data: Record<string, unknown>): AgentProgress | undefined {
     if (data['type'] === 'system' && data['subtype'] === 'init') {
+      if (this.#reporting) this.#requireReportTool(data);
       const model = short(data['model']);
       const cliVersion = short(data['claude_code_version']);
       Object.assign(this.#diagnostics, {
@@ -332,10 +361,13 @@ export class HarnessStream {
     }
     if (data['type'] === 'assistant') {
       const content = object(data['message'])?.['content'];
+      const subagent = typeof data['parent_tool_use_id'] === 'string';
+      if (subagent) this.#sawSubagent = true;
       const tool = Array.isArray(content)
         ? (content.find((item: unknown) => object(item)?.['type'] === 'tool_use') as unknown)
         : undefined;
-      if (Array.isArray(content)) for (const item of content) this.#countClaudeTool(object(item));
+      if (Array.isArray(content))
+        for (const item of content) this.#countClaudeTool(object(item), subagent);
       if (!tool) return { kind: 'message', summary: 'Claude assistant message' };
       const name = short(object(tool)?.['name']);
       const more =
@@ -384,7 +416,11 @@ export class HarnessStream {
       return { kind: 'init', summary: 'Codex thread initialized' };
     const item = object(data['item']);
     const type = short(item?.['type']);
-    if (type !== null && isCodexTool(type, item)) this.#countCodexTool(data['type'], item);
+    if (type === 'collab_tool_call') this.#sawSubagent = true;
+    // Handing in the answer is no tool use, just as Claude's StructuredOutput is none.
+    const reported = type === 'mcp_tool_call' && item?.['server'] === reportServerName;
+    if (type !== null && !(this.#reporting && reported) && isCodexTool(type, item))
+      this.#countCodexTool(data['type'], item);
     if (type !== null)
       return {
         kind: type === 'agent_message' ? 'message' : 'tool',
@@ -439,8 +475,32 @@ export class HarnessStream {
     return summary;
   }
 
-  #countClaudeTool(block: Record<string, unknown> | undefined): void {
+  /** Claude's first event lists what the agent can call; work without the tool is wasted. */
+  #requireReportTool(data: Record<string, unknown>): void {
+    // The whole list: the bounded copy in the diagnostics can end before our tools.
+    const offered: readonly unknown[] = Array.isArray(data['tools']) ? data['tools'] : [];
+    const missing = claudeReportTools.find((tool) => !offered.includes(tool));
+    if (missing === undefined) return;
+    const servers = Array.isArray(data['mcp_servers']) ? data['mcp_servers'] : [];
+    const server = servers
+      .map(object)
+      .find(
+        (candidate: Record<string, unknown> | undefined) =>
+          candidate?.['name'] === reportServerName,
+      );
+    throw new ConfigurationError(
+      `Claude Code did not offer the tool ${missing}, so the session was stopped (server ${reportServerName}: ${short(server?.['status']) ?? 'not started'}). The agent definition may have its own tool list, or a rule may forbid the tool. Allow it, or use answerBy: 'native'.`,
+    );
+  }
+
+  #countClaudeTool(block: Record<string, unknown> | undefined, subagent: boolean): void {
     if (block?.['type'] !== 'tool_use') return;
+    const name = block['name'];
+    if (this.#reporting && typeof name === 'string' && claudeReportTools.includes(name)) {
+      if (typeof block['id'] === 'string' && this.#reportCalls.size < maxTrackedIds)
+        this.#reportCalls.set(block['id'], subagent ? 'subagent' : 'main');
+      return;
+    }
     // Claude Code delivers --json-schema output through this synthetic tool; it is not tool use.
     if (this.#structured && block['name'] === 'StructuredOutput') return;
     const id = typeof block['id'] === 'string' ? block['id'] : undefined;

@@ -337,13 +337,24 @@ export const strictUntyped = defineWorkflow({
 it('derives the bind and bound option types from the client options', () => {
   // Spelled out, because the type is derived from the tuple that bind and rosters read.
   expectTypeOf<PerCallOnlyKey>().toEqualTypeOf<
-    'prompt' | 'schema' | 'cwd' | 'worktree' | 'onError' | 'throwOn' | 'retry' | 'images'
+    | 'prompt'
+    | 'schema'
+    | 'cwd'
+    | 'worktree'
+    | 'onError'
+    | 'throwOn'
+    | 'retry'
+    | 'answerBy'
+    | 'images'
   >();
   expectTypeOf<BoundOptionsOf<CodexOptions>>().toHaveProperty('images');
   expectTypeOf<BindOptions<CodexOptions>>().not.toHaveProperty('images');
   expectTypeOf<BindOptions<CodexOptions>>().toHaveProperty('sandbox');
   expectTypeOf<BindOptions<BoundCallOptions>>().toEqualTypeOf<
-    Omit<BoundCallOptions, 'prompt' | 'cwd' | 'worktree' | 'onError' | 'throwOn' | 'retry'>
+    Omit<
+      BoundCallOptions,
+      'prompt' | 'cwd' | 'worktree' | 'onError' | 'throwOn' | 'retry' | 'answerBy'
+    >
   >();
   // Only a definitely set both-sides key supplies a default.
   expectTypeOf<BoundDefaultKey<{ timeoutMs: 5; addDirs: string[] }>>().toEqualTypeOf<

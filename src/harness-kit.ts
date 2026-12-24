@@ -7,7 +7,8 @@
  * and progress through {@link createInvocationStream}, which honors the {@link HarnessInvocation}
  * contracts. {@link standaloneInvocation} stands in when `invoke` is called without an invocation,
  * and {@link promptedStructuredOutput} implements `structuredOutput: 'prompted'` for a CLI that
- * cannot enforce a JSON Schema itself.
+ * cannot enforce a JSON Schema itself. {@link serveReport} implements `structuredOutput: 'tool'`: it
+ * gives a CLI that speaks MCP the `report` and `decline` tools, whose calls the runtime checks.
  *
  * An exceeded byte budget is reported with {@link outputLimitError}: any `Error` whose `code` is
  * `'QUIET_CHOIR_OUTPUT_LIMIT'` ({@link outputLimitCode}) is recorded as the `output-limit` error
@@ -43,6 +44,17 @@ export { childEnvironment } from './harnesses/environment.js';
 export type { ScrubEnvironment } from './harnesses/environment.js';
 export { createInvocationStream, standaloneInvocation } from './harness-kit/invocation.js';
 export type { InvocationStream, InvocationStreamOptions } from './harness-kit/invocation.js';
+export {
+  reportServer,
+  reportServerName,
+  reportToolNames,
+  serveReport,
+} from './harness-kit/report.js';
+export type {
+  ReportServer,
+  ReportServerOptions,
+  ReportServerSettings,
+} from './harness-kit/report.js';
 export { promptedStructuredOutput } from './harness-kit/prompted.js';
 export type { PromptedStructuredOutput } from './harness-kit/prompted.js';
 // Adapters reject pre-launch validation with this so it is never settled or retried.

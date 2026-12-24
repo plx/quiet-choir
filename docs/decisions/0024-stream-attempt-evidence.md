@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted.
+Accepted. Amended by #24 on 2026-12-24 ([ADR 0071](0071-answer-through-a-report-tool.md)): an
+attempt with `answerBy: 'report'` also keeps its `report`, saved before the agent is answered, and
+`HarnessInvocation` carries the port through which an adapter hands reports in.
 
 ## Context
 

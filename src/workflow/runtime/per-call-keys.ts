@@ -17,5 +17,6 @@ export const perCallOnlyKeys = [
   'onError',
   'throwOn',
   'retry',
+  'answerBy',
   'images',
 ] as const;

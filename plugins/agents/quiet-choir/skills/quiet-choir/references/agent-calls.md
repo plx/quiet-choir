@@ -34,6 +34,7 @@ must honor the resolved request itself. Native binaries/configuration still dete
 | `retry`                  | Safe-to-repeat calls only                   | Same                             | One attempt; opted-in delay starts at 100 ms | Core owns retry, removes it from adapter request               |
 | `onError`                | throw/return                                | Same                             | throw                                        | Core journals final outcomes                                   |
 | `throwOn`                | Kinds `onError: 'return'` throws, not saves | Same                             | None                                         | Core; policy, not identity                                     |
+| `answerBy`               | `'report'` or `'native'`                    | Same                             | `'native'`                                   | Core; policy, not identity (see below)                         |
 
 `prompt`, and Claude's `systemPrompt` and `appendSystemPrompt`, also accept a `Prompt` rendered by
 `definePrompts`; the runtime sends and fingerprints its text exactly as the equal string (see
@@ -41,6 +42,38 @@ must honor the resolved request itself. Native binaries/configuration still dete
 [Codex controls/protocol](codex.md) for native-specific fields. Keep rotating secrets in the
 inherited environment; explicit `env` values affect replay. Escape-argument paths fingerprint their
 strings, not file contents.
+
+### Answers checked in the session
+
+An agent sees only the JSON Schema of a call. Zod refinements (`refine`, `superRefine`) are not in
+it, so with the default `answerBy: 'native'` a broken refinement is found after the session has
+ended, and a retry starts a new session that does not know what was wrong. Set `answerBy: 'report'`
+on a call whose schema has refinements, or whose session is long:
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx, a prompt, a schema and a Planner roster entry. -->
+
+```ts
+const plan = await ctx.roster.Planner.value('plan', { prompt, schema: Plan, answerBy: 'report' });
+```
+
+The agent then gets the tools `report({ result })` and `decline({ reason })`. The original schema
+checks each report at once. A refused one lists one `path: message` line per broken rule, and the
+agent corrects it in the same session. The prompt needs no change, and the schema may have any root.
+
+- A session gets 5 refused reports, or 3 in a row for the same rules at the same places. The attempt
+  then fails with kind `schema`.
+- `decline` fails the attempt with kind `declined` and the agent's reason as the message. `retry`
+  never repeats it; with `onError: 'return'` the workflow can read the reason.
+- A session that ends without a report fails with kind `no-report`.
+- An accepted report counts, also when the program then hangs or fails.
+- Only the main agent can report. A subagent's report is refused.
+- A `disallowedTools` rule that takes the tool away, such as `mcp__*`, an MCP server of your own
+  named `quiet-choir`, or a Codex `config` with `hooks` is refused before the call starts.
+- On Codex every such call costs one more request to the model, so many short calls with a simple
+  schema are cheaper with `'native'`.
+
+A resume does not use a saved report yet: a step that was interrupted runs again. A finished step
+replays, whatever `answerBy` says now.
 
 ## Roster
 
@@ -88,13 +121,13 @@ export default defineWorkflow({
   The typecheck error `An entry matches no harness` means a misspelled harness, an option of the
   wrong type, a shared constant without `satisfies`, or a registered harness missing from this
   call's `{ harnesses: [...] }`. An entry sets no per-call keys (`prompt`, `schema`, `cwd`,
-  `worktree`, `onError`, `throwOn`, `retry`); a standing prompt is a string or a rendered
-  [`Prompt`](prompts.md) in `appendSystemPrompt`. Names are PascalCase identifiers; `text`,
+  `worktree`, `onError`, `throwOn`, `retry`, `answerBy`); a standing prompt is a string or a
+  rendered [`Prompt`](prompts.md) in `appendSystemPrompt`. Names are PascalCase identifiers; `text`,
   `readonly` and `edit` are refused.
 - `ctx.roster.Name` is the entry's harness client bound to it, so a call takes the prompt, the
   schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`onError`, `throwOn`, `retry`,
-  deadlines), and `ctx.roster.Reviwer` fails typecheck. A call's `addDirs` append to the entry's.
-  Pass an agent to a helper typed `Agent` (`review(ctx.roster.Reviewer, diff)`); a bare
+  `answerBy`, deadlines), and `ctx.roster.Reviwer` fails typecheck. A call's `addDirs` append to the
+  entry's. Pass an agent to a helper typed `Agent` (`review(ctx.roster.Reviewer, diff)`); a bare
   `WorkflowContext` helper sees every name as a possibly text-only agent.
 - A call resolves in order: the text baseline, workflow `defaults`, the entry, the call's own
   options, `--profile Name.limit=` overrides, then `--policy` rules. The request and fingerprint are
@@ -189,11 +222,12 @@ export default defineWorkflow({
 });
 ```
 
-- `bind` cannot set `prompt`, `schema`, `cwd`, `worktree`, `onError`, `throwOn`, `retry` or Codex
-  `images` (typecheck, and a runtime `TypeError`). A bound call takes only those plus `addDirs`,
-  `timeoutMs` and `idleTimeoutMs` (and `images` for Codex); any other key fails typecheck and an
-  untyped one rejects before a step ID is claimed. For a registered harness, a call takes only the
-  ones that its schema's type declares, or all of them when the schema is typed `z.ZodType<any>`.
+- `bind` cannot set `prompt`, `schema`, `cwd`, `worktree`, `onError`, `throwOn`, `retry`, `answerBy`
+  or Codex `images` (typecheck, and a runtime `TypeError`). A bound call takes only those plus
+  `addDirs`, `timeoutMs` and `idleTimeoutMs` (and `images` for Codex); any other key fails typecheck
+  and an untyped one rejects before a step ID is claimed. For a registered harness, a call takes
+  only the ones that its schema's type declares, or all of them when the schema is typed
+  `z.ZodType<any>`.
 - `addDirs`, `timeoutMs` and `idleTimeoutMs` may be bound as defaults and set per call. Call
   `addDirs` append to the bound list; the call's deadline wins; an `undefined` call value keeps the
   default. When a registered harness's schema requires one of them, `bind` may leave it to each

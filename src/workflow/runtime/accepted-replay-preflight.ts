@@ -120,11 +120,16 @@ function synthesizedResponse(
  */
 const probeHarness: Harness = {
   kind: 'dry-run',
-  invoke: (request, invocation) =>
-    new Promise((resolve) => {
-      invocation.signal.throwIfAborted();
-      resolve(synthesizedResponse(request.harness, request.call.stepId, request.outputSchema));
-    }),
+  invoke: async (request, invocation) => {
+    invocation.signal.throwIfAborted();
+    const response = synthesizedResponse(
+      request.harness,
+      request.call.stepId,
+      request.outputSchema,
+    );
+    await invocation.report?.submit(JSON.parse(response.text));
+    return response;
+  },
 };
 
 /**

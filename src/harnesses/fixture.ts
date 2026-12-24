@@ -7,6 +7,7 @@ import type {
   HarnessRequest,
   HarnessResponse,
   JsonValue,
+  ReportPort,
 } from '../harness-kit.js';
 import { ConfigurationError, HarnessError } from '../harness-kit.js';
 import { jsonValue } from '../harness-kit.js';
@@ -20,7 +21,7 @@ import type {
   DecisionFixtureResponse,
 } from '../workflow/runtime/decisions.js';
 
-/** One first-match fixture rule; exactly one of output, text, or error must be present. */
+/** One first-match fixture rule; exactly one of output, reports, text, or error must be present. */
 export interface FixtureCall {
   /** Step-ID glob: * stays within a segment; ** crosses segments. */
   readonly step: string;
@@ -28,16 +29,27 @@ export interface FixtureCall {
   readonly harness?: string;
   /** Restrict this rule to a cumulative one-based attempt. */
   readonly attempt?: number;
-  /** Structured output, including null, validated by the workflow's original schema. */
+  /**
+   * Structured output, including null, validated by the workflow's original schema. For a call with
+   * `answerBy: 'report'` it is the one report of the session.
+   */
   readonly output?: JsonValue;
-  /** Raw response text, parsed normally for structured calls. */
+  /**
+   * The reports of one session in order, for a call with `answerBy: 'report'`: `[bad, good]`
+   * rehearses a correction. A session gets no further report after a final verdict.
+   */
+  readonly reports?: readonly [JsonValue, ...JsonValue[]];
+  /**
+   * Raw response text, parsed normally for structured calls. For a call with `answerBy: 'report'` it
+   * is only the agent's last message, so the call fails with kind `no-report`.
+   */
   readonly text?: string;
   /** Simulated invocation failure. */
   readonly error?: string;
   /**
    * Failure category for `error`, so `retry.on` and branches on `error.kind` can be rehearsed. The
    * call then rejects with a {@link HarnessError} of this kind; without it the failure is `unknown`.
-   * Requires `error`.
+   * `declined` rehearses an agent that declines, with `error` as its reason. Requires `error`.
    */
   readonly kind?: ErrorKind;
   /** Optional measurements; missing values become null. */
@@ -276,6 +288,7 @@ const rule = z
     provider: z.enum(['claude', 'codex']).optional(),
     attempt: z.number().int().positive().optional(),
     output: z.json().optional(),
+    reports: z.tuple([z.json()], z.json()).optional(),
     text: z.string().optional(),
     error: z.string().min(1).optional(),
     kind: errorKindSchema.optional(),
@@ -301,8 +314,10 @@ const rule = z
     ...(value.harness === undefined && provider !== undefined ? { harness: provider } : {}),
   }))
   .refine(
-    (value) => ['output', 'text', 'error'].filter((key) => Object.hasOwn(value, key)).length === 1,
-    'Exactly one of output, text, or error is required.',
+    (value) =>
+      ['output', 'reports', 'text', 'error'].filter((key) => Object.hasOwn(value, key)).length ===
+      1,
+    'Exactly one of output, reports, text, or error is required.',
   )
   .refine((value) => value.kind === undefined || value.error !== undefined, 'kind requires error.');
 
@@ -460,18 +475,27 @@ export class FixtureHarness implements Harness {
   /** Resolve a fixture without subprocesses; the runtime still parses, validates, and checkpoints it. */
   public invoke(request: HarnessRequest, invocation: HarnessInvocation): Promise<HarnessResponse> {
     invocation.signal.throwIfAborted();
+    return this.answer(request, invocation.report);
+  }
+  private async answer(
+    request: HarnessRequest,
+    report: ReportPort | undefined,
+  ): Promise<HarnessResponse> {
     const match = this.match(request);
     const fixture = match?.fixture;
     // A missing fixture is misconfiguration: never settle or retry it (see ConfigurationError).
     if (!fixture && this.fixtures.unmatched !== 'synthesize')
-      return Promise.reject(
-        new ConfigurationError(
-          `No fixture matches step ${request.call.stepId} (${request.harness}, attempt ${String(request.call.attempt)}).`,
-        ),
+      throw new ConfigurationError(
+        `No fixture matches step ${request.call.stepId} (${request.harness}, attempt ${String(request.call.attempt)}).`,
       );
-    if (fixture?.error !== undefined) {
+    if (fixture?.reports !== undefined && !report)
+      throw new ConfigurationError(
+        `The fixture for step ${request.call.stepId} lists reports, which only a call with a schema and answerBy: 'report' makes.`,
+      );
+    if (report && fixture?.kind === 'declined') await report.decline(fixture.error ?? '');
+    else if (fixture?.error !== undefined) {
       const message = `Step ${request.call.stepId}: ${fixture.error}`;
-      if (fixture.kind === undefined) return Promise.reject(new Error(message));
+      if (fixture.kind === undefined) throw new Error(message);
       const error = new HarnessError({
         harness: request.harness,
         kind: fixture.kind,
@@ -483,25 +507,34 @@ export class FixtureHarness implements Harness {
       });
       // The same text as a kindless rule, so settled messages and their export stay identical.
       error.message = message;
-      return Promise.reject(error);
+      throw error;
     }
-    return Promise.resolve({
+    const output =
+      fixture && Object.hasOwn(fixture, 'output')
+        ? fixture.output
+        : fixture === undefined
+          ? request.outputSchema === null
+            ? `[dry-run ${request.harness} ${request.call.stepId}]`
+            : synthesizeOutput(request.outputSchema, request.call.stepId, 'calls')
+          : undefined;
+    if (report)
+      for (const result of fixture?.reports ?? (output === undefined ? [] : [output]))
+        if ((await report.submit(result)).final) break;
+    return {
       text:
         fixture?.text ??
-        (fixture && Object.hasOwn(fixture, 'output')
-          ? request.outputSchema === null && typeof fixture.output === 'string'
-            ? fixture.output
-            : JSON.stringify(fixture.output)
-          : request.outputSchema === null
-            ? `[dry-run ${request.harness} ${request.call.stepId}]`
-            : JSON.stringify(synthesizeOutput(request.outputSchema, request.call.stepId, 'calls'))),
+        (report
+          ? ''
+          : request.outputSchema === null && typeof output === 'string'
+            ? output
+            : JSON.stringify(output)),
       sessionId: null,
       usage: {
         inputTokens: fixture?.usage?.inputTokens ?? null,
         outputTokens: fixture?.usage?.outputTokens ?? null,
         costUsd: fixture?.usage?.costUsd ?? null,
       },
-    });
+    };
   }
 }
 

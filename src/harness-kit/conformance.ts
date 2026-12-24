@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentRequest, HarnessAdapter } from '../workflow/runtime/harness-model.js';
@@ -10,6 +11,8 @@ import type {
   HarnessInvocation,
   HarnessProcess,
   JsonValue,
+  ReportPort,
+  ReportVerdict,
 } from '../workflow/runtime/model.js';
 import type { AgentProgress } from '../workflow/runtime/agent-stream-model.js';
 import { errorKind } from '../workflow/runtime/step-error.js';
@@ -20,6 +23,12 @@ import { groupState } from '../processes/identity.js';
  * `progress` the fake emits a burst of at least two progress-producing native events with no delay,
  * then succeeds with `options.text`; the suite's `onProgress` observer throws after recording each
  * event, and the call must still resolve. The adapter must report at least one event.
+ *
+ * The `report` scenarios run only with {@link HarnessConformanceOptions.reports}. Their fake agent
+ * uses the report tool that the adapter offers it: in `report` it hands in `refused` and, once it
+ * was told so, `accepted`, then ends; in `report-missing` it ends without a report; in
+ * `report-subagent` only a subagent reports `accepted`; in `report-hang` it hands in `accepted` and
+ * then keeps running until stopped; in `report-exit` it does so and then ends with a failure.
  */
 export type HarnessConformanceCase =
   | 'text'
@@ -34,7 +43,12 @@ export type HarnessConformanceCase =
   | 'timeout'
   | 'rate-limit'
   | 'env'
-  | 'progress';
+  | 'progress'
+  | 'report'
+  | 'report-missing'
+  | 'report-subagent'
+  | 'report-hang'
+  | 'report-exit';
 
 /**
  * Absolute paths, in a private per-scenario directory, of the marker files a fake CLI writes so the
@@ -86,6 +100,18 @@ export interface HarnessConformanceOptions<O extends AgentOptions> {
   /** Expected JSON value in the structured response text. */
   readonly structured: JsonValue;
   /**
+   * For an adapter that hands in answers through `invocation.report`; omission leaves the report
+   * scenarios out. The suite stands in for the runtime: it refuses `refused` and accepts `accepted`.
+   */
+  readonly reports?: {
+    /** The first answer of the `report` scenario. */
+    readonly refused: JsonValue;
+    /** The right answer. */
+    readonly accepted: JsonValue;
+    /** False for a program that has no subagents, which leaves out `report-subagent`. */
+    readonly subagents?: boolean;
+  };
+  /**
    * Milliseconds allowed to settle cancellation in the abort scenario; defaults to 2000. The
    * timeout scenario also uses it when {@link HarnessConformanceOptions.timeoutDeadlineMs} is unset.
    */
@@ -118,6 +144,13 @@ const scenarios: readonly HarnessConformanceCase[] = [
   'env',
   'progress',
 ];
+const reportScenarios: readonly HarnessConformanceCase[] = [
+  'report',
+  'report-missing',
+  'report-subagent',
+  'report-hang',
+  'report-exit',
+];
 /** Host agent-session variables the env scenario sets; none may reach the fake. */
 const hostVariables = [
   'CLAUDECODE',
@@ -146,6 +179,46 @@ const delay = (ms: number) =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
   });
+
+/** Stands in for the runtime's side of the report tool and records what the adapter handed in. */
+class RecordingPort implements ReportPort {
+  /** Every answer handed in, and `undefined` for a refusal to answer. */
+  public readonly submitted: unknown[] = [];
+  /** Resolves with the first final verdict. */
+  public readonly done: Promise<void>;
+  #finish: () => void = () => undefined;
+
+  public constructor(
+    public readonly directory: string,
+    private readonly accepted: JsonValue,
+  ) {
+    this.done = new Promise((resolve) => {
+      this.#finish = resolve;
+    });
+  }
+
+  public submit(result: unknown): Promise<ReportVerdict> {
+    this.submitted.push(result);
+    if (!isDeepStrictEqual(result, this.accepted))
+      return Promise.resolve({
+        accepted: false,
+        final: false,
+        message: 'Rejected (1 of 5). Fix this and call report again:\n- conformance refusal',
+      });
+    this.#finish();
+    return Promise.resolve({
+      accepted: true,
+      final: true,
+      message: 'Accepted. Your task is finished. End your turn now.',
+    });
+  }
+
+  public decline(): Promise<ReportVerdict> {
+    this.submitted.push(undefined);
+    this.#finish();
+    return Promise.resolve({ accepted: true, final: true, message: 'Noted. End your turn now.' });
+  }
+}
 
 interface Registration {
   /** Times the lease's release was called. */
@@ -296,7 +369,15 @@ function assertThrottled(
 export async function assertHarnessConformance<O extends AgentOptions>(
   options: HarnessConformanceOptions<O>,
 ): Promise<void> {
-  for (const scenario of scenarios) {
+  const { reports } = options;
+  for (const scenario of [
+    ...scenarios,
+    ...(reports === undefined
+      ? []
+      : reportScenarios.filter(
+          (name) => name !== 'report-subagent' || reports.subagents !== false,
+        )),
+  ]) {
     const directory = await mkdtemp(join(tmpdir(), 'quiet-choir-conformance-'));
     const probe: HarnessConformanceProbe = {
       directory,
@@ -338,11 +419,19 @@ async function runScenario<O extends AgentOptions>(
     scenario === 'registration-before-input',
     scenario === 'progress',
   );
-  const invocation = recording.invocation(
-    request,
-    controller.signal,
-    scenario === 'timeout' ? { timeoutMs } : {},
-  );
+  const port =
+    options.reports !== undefined && reportScenarios.includes(scenario)
+      ? new RecordingPort(join(probe.directory, 'report'), options.reports.accepted)
+      : undefined;
+  if (port) await mkdir(port.directory, { mode: 0o700 });
+  const invocation: HarnessInvocation = {
+    ...recording.invocation(
+      request,
+      controller.signal,
+      scenario === 'timeout' ? { timeoutMs } : {},
+    ),
+    ...(port ? { report: port } : {}),
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const raceDeadline = (ms: number) =>
@@ -378,6 +467,44 @@ async function runScenario<O extends AgentOptions>(
         'Adapter rejected before cancellation; the abort fixture must stay running until aborted.',
       );
       assert.equal(result, 'aborted', 'Adapter must reject and promptly release work on abort.');
+    } else if (port && options.reports) {
+      const { refused, accepted } = options.reports;
+      if (scenario === 'report-hang') {
+        const early = invoked.then(
+          () => 'settled',
+          () => 'settled',
+        );
+        assert.equal(
+          await Promise.race([port.done.then(() => 'reported'), early]),
+          'reported',
+          'Adapter must hand in the report while the program is still running.',
+        );
+        // The runtime aborts too when a program does not end after its final report.
+        controller.abort(new Error('conformance end after the final report'));
+        assert.equal(
+          await Promise.race([early, raceDeadline(options.abortDeadlineMs ?? 2000)]),
+          'settled',
+          'Adapter must stop a program that hangs after its report when the signal aborts.',
+        );
+      } else
+        // How the program ended is the adapter's to tell; the runtime weighs it against the report.
+        await invoked.then(
+          () => undefined,
+          (error: unknown) => {
+            if (scenario !== 'report-exit' && scenario !== 'report-missing') throw error;
+          },
+        );
+      assert.deepEqual(
+        port.submitted,
+        scenario === 'report'
+          ? [refused, accepted]
+          : scenario === 'report-missing' || scenario === 'report-subagent'
+            ? []
+            : [accepted],
+        scenario === 'report-subagent'
+          ? "Adapter must not hand in a subagent's report as the answer of the call."
+          : 'Adapter must hand in exactly the reports that the agent made, in order.',
+      );
     } else if (scenario === 'timeout') {
       const timeoutDeadlineMs = options.timeoutDeadlineMs ?? options.abortDeadlineMs ?? 2000;
       const result = await Promise.race([

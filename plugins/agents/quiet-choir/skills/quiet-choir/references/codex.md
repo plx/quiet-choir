@@ -88,8 +88,10 @@ and saves `thread.started` IDs immediately; see
 
 ## Structured output and protocol
 
-Object calls write JSON Schema to a private temporary file, pass it via `--output-schema`, and
-remove the file after the call. The default `structuredOutput: 'compat'` encodes ordinary Zod:
+With [`answerBy: 'report'`](agent-calls.md#answers-checked-in-the-session) none of the rules below
+apply: the agent reports through a tool, and any Zod schema works. By default object calls write
+JSON Schema to a private temporary file, pass it via `--output-schema`, and remove the file after
+the call. The default `structuredOutput: 'compat'` encodes ordinary Zod:
 
 - Optional properties become required and nullable on the wire. Decoding removes null only when the
   original property was optional and did not allow null.

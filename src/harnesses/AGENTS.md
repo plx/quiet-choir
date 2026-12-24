@@ -22,3 +22,9 @@ Parse Claude stream-json and Codex JSONL incrementally. Bound retained protocol 
 from total stream bytes; skip oversized lines only with a recognized nonessential native header.
 Await early session and raw-output callbacks before consuming more data; keep progress lossy.
 Transcript files and retention belong to the runtime, never the native adapter.
+
+A call with `invocation.report` answers through the report tool
+([ADR 0071](../../docs/decisions/0071-answer-through-a-report-tool.md)). The adapter offers the
+tool, tells the main agent's calls from a subagent's, and passes them on; it never judges a report,
+counts one, or falls back to native structured output. Everything a program needs for it is in
+`report-args.ts`.

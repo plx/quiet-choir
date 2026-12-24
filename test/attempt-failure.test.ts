@@ -62,6 +62,18 @@ function idle(): Error {
   return Object.assign(new Error('silent'), { code: 'QUIET_CHOIR_IDLE_TIMEOUT' });
 }
 
+/** A session whose answer had to come as a report (`answerBy: 'report'`). */
+function reported(kind: 'no-report' | 'declined'): InstanceType<typeof secondHarness.HarnessError> {
+  return new secondHarness.HarnessError({
+    harness: 'custom',
+    kind,
+    exit: { code: 0, signal: null },
+    failure: null,
+    reason: 'failed',
+    stderr: '',
+    stdout: '',
+  });
+}
 function harnessFailure(apiStatus: number): InstanceType<typeof secondHarness.HarnessError> {
   return new secondHarness.HarnessError({
     harness: 'custom',
@@ -455,6 +467,21 @@ const rows: Row[] = [
     name: 'an explicit invalid-request filter still retries an invalid request',
     input: { cause: harnessFailure(422), retryOn: ['invalid-request'] },
     expected: { ...retrying, errorKind: 'invalid-request' },
+  },
+  {
+    name: 'an omitted retry.on retries a session without a report',
+    input: { cause: reported('no-report') },
+    expected: { ...retrying, errorKind: 'no-report' },
+  },
+  {
+    name: 'an agent that declined is never retried, whatever retry.on says',
+    input: { cause: reported('declined'), retryOn: ['declined'], onError: 'return' },
+    expected: { ...exhausted, settle: true, errorKind: 'declined' },
+  },
+  {
+    name: 'throwOn can name an agent that declined',
+    input: { cause: reported('declined'), onError: 'return', throwOn: ['declined'] },
+    expected: { ...exhausted, errorKind: 'declined' },
   },
   {
     name: 'exhausted attempts throw under onError throw',
