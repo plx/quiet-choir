@@ -297,12 +297,12 @@ result in `projectInstructions`, one entry per harness and `cwd`: the first resu
 invocation replaces the entry, and later ones add their files to it, deduplicated by kind and path
 (at most 128 entries, oldest dropped), and adds its warnings to `harnessWarnings`; a rejection
 becomes one warning and never fails the call. `CliHarness` reports Codex project `AGENTS.md` and
-skill files here without spawning a process, and for an `inherit` Claude call the `CLAUDE.md`, rule,
-import and auto-memory files it loads and the skills, commands and agent definitions of the user,
-the project and its `addDirs`. A restricted Claude call reports nothing, unless its own environment
-makes Claude load `CLAUDE.md` files from `addDirs`. A source's `kind` is `agents`,
-`agents-override`, `skill`, `claude-md`, `rule`, `command`, `memory` or `agent-definition`. The
-adapter's `metadata` reports only user-level Codex files. See
+skill files here without spawning a process, and for an `inherit` Claude call the `CLAUDE.md`,
+`AGENTS.md`, rule, import and auto-memory files it loads and the skills, commands and agent
+definitions of the user, the project and its `addDirs`. A restricted Claude call reports nothing,
+unless its own environment makes Claude load `CLAUDE.md` files from `addDirs`. A source's `kind` is
+`agents`, `agents-override`, `skill`, `claude-md`, `rule`, `command`, `memory` or
+`agent-definition`. The adapter's `metadata` reports only user-level Codex files. See
 [harness isolation](harness-isolation.md) for the discovery rules and
 [process lifecycle](process-lifecycle.md) for adapter migration and orphan recovery.
 

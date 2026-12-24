@@ -84,8 +84,8 @@ records nothing (one opt-in for added directories is below). An `inherit` call l
 own, and the run records them in `projectInstructions` by path and digest, never contents.
 `CliHarness` detects them once per distinct `cwd`, isolation mode, env edits and `addDirs`, before
 the first live call. Inherit is an explicit trust decision, so the run adds no warning for them;
-`configuration doctor` names the first five `CLAUDE.md`, rule, import and memory files that an
-inherit call would load in its `cwd`, and counts the rest and the skills, commands and agent
+`configuration doctor` names the first five `CLAUDE.md`, `AGENTS.md`, rule, import and memory files
+that an inherit call would load in its `cwd`, and counts the rest and the skills, commands and agent
 definitions. They stay outside step identity and replay. The rules were measured on Claude 2.1.283
 and 2.1.357:
 
@@ -98,6 +98,11 @@ and 2.1.357:
   Git root. Files below `cwd` do not load. When `cwd` is in a linked worktree inside its main
   checkout, only `CLAUDE.local.md` loads from that checkout. Files in `HOME` itself are recorded as
   user files.
+- **`AGENTS.md` files** (kind `agents`, scope as above): `AGENTS.md` and `.claude/AGENTS.md` in the
+  same directories. They load only when none of these directories has a `CLAUDE.md`,
+  `.claude/CLAUDE.md` or `CLAUDE.local.md` that loads and holds text. An empty file, or one with
+  only frontmatter and HTML comments, does not count. Neither do the user's own `CLAUDE.md`, rules
+  and files of `addDirs` directories, which never add an `AGENTS.md`.
 - **Rules limited to paths** (a `paths` list in the frontmatter, other than `**`) do not load and
   are not recorded. Quote globs in a YAML list: an unquoted `- **/*.ts` is invalid YAML, so Claude
   ignores the limit and loads the rule. A linked project rule loads only when its target is inside
@@ -132,15 +137,15 @@ files detection errs toward recording, so it also lists some that Claude skips:
 - a skill, command or agent definition that another one with the same name hides;
 - `~/.claude` files when `HOME` is above `cwd` and `CLAUDE_CONFIG_DIR` is set elsewhere (2.1.357
   skips them);
-- any `CLAUDE.md`, rule or import when `cwd` is below Claude's own temporary directory
+- any `CLAUDE.md`, `AGENTS.md`, rule or import when `cwd` is below Claude's own temporary directory
   `/tmp/claude-<uid>` (2.1.357 loads none there).
 
 Other inputs of an `inherit` call are not detected and can load without a record:
 
 - what only a settings file turns on, because the run reads no Claude settings: the output style
   that `outputStyle` selects, and `CLAUDE.md` and rule files of `addDirs` directories (see below);
-- `AGENTS.md` and `.claude/AGENTS.md` in `cwd` and the directories above it, which Claude loads when
-  none of these directories has a `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`;
+- `AGENTS.md` files, when Claude skips every `CLAUDE.md` that would stop them because it is over 4
+  MiB or `claudeMdExcludes` excludes it;
 - what enabled plugins add;
 - imports from outside `cwd` that the user approved for the project, and managed policy files;
 - the auto-memory index when the project path is longer than 200 characters or a setting moves it.

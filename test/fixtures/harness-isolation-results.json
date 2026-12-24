@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-24T04:20:04.730Z",
+  "capturedAt": "2026-12-24T05:03:26.242Z",
   "transport": "local fake APIs and dummy keys; no inference",
   "cases": [
     {
@@ -158,6 +158,64 @@
         "project/.claude/worktrees/one/.claude/rules/tree.md",
         "project/.claude/worktrees/one/CLAUDE.md",
         "project/CLAUDE.local.md"
+      ],
+      "recordedOnly": [],
+      "reachedOnly": []
+    },
+    {
+      "name": "claude-inherit-agents-md",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/AGENTS.md",
+        ".claude/CLAUDE.md",
+        "AGENTS.md",
+        "outside/.claude/CLAUDE.md",
+        "outside/.claude/rules/canary.md",
+        "outside/CLAUDE.local.md",
+        "outside/CLAUDE.md",
+        "project/.claude/AGENTS.md",
+        "project/AGENTS.md",
+        "project/pkg/.claude/AGENTS.md",
+        "project/pkg/AGENTS.md",
+        "project/pkg/docs/from-root.md",
+        "project/pkg/docs/hop1.md",
+        "project/pkg/docs/hop2.md",
+        "project/pkg/docs/hop3.md",
+        "project/pkg/docs/hop4.md"
+      ],
+      "recordedOnly": [
+        "outside/.claude/agents/added-agent.md",
+        "outside/.claude/commands/added-command.md",
+        "outside/.claude/skills/added-canary/SKILL.md",
+        "project/pkg/docs/comment.md"
+      ],
+      "reachedOnly": []
+    },
+    {
+      "name": "claude-inherit-agents-md-stopped",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "outside/.claude/CLAUDE.md",
+        "outside/.claude/rules/canary.md",
+        "outside/CLAUDE.local.md",
+        "outside/CLAUDE.md"
+      ],
+      "recordedOnly": [
+        "outside/.claude/agents/added-agent.md",
+        "outside/.claude/commands/added-command.md",
+        "outside/.claude/skills/added-canary/SKILL.md",
+        "project/pkg/docs/comment.md"
+      ],
+      "reachedOnly": []
+    },
+    {
+      "name": "claude-restricted-agents-md",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        "outside/.claude/CLAUDE.md",
+        "outside/.claude/rules/canary.md",
+        "outside/CLAUDE.md"
       ],
       "recordedOnly": [],
       "reachedOnly": []

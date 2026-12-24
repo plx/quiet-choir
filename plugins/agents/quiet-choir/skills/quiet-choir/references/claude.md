@@ -94,12 +94,13 @@ User/project hooks, discovered MCP, project instructions, and user plugins/memor
 implicitly. Typed settings/MCP/plugin/prompt options opt content back in; managed policy remains. An
 explicit inherited role selects project `.claude/` settings from `cwd`; headless Claude skips trust
 prompts, so never use it on an untrusted checkout. Inherit also loads `CLAUDE.md`, rule, import and
-auto-memory files of the user and the project, and the skills, commands and agent definitions of the
-user, the project and its `addDirs`. The run records them per `cwd` in `projectInstructions` as
-paths and digests, with a kind of `claude-md`, `rule`, `memory`, `skill`, `command` or
-`agent-definition`, whatever tools the call has. Restricted calls load and record none, unless
-`env.set` restores `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` for a call with `addDirs`. Other
-inherited inputs, such as an output style that the settings select, load without a record. See
+auto-memory files of the user and the project, the project's `AGENTS.md` files when no `CLAUDE.md`
+there holds text, and the skills, commands and agent definitions of the user, the project and its
+`addDirs`. The run records them per `cwd` in `projectInstructions` as paths and digests, with a kind
+of `claude-md`, `agents`, `rule`, `memory`, `skill`, `command` or `agent-definition`, whatever tools
+the call has. Restricted calls load and record none, unless `env.set` restores
+`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` for a call with `addDirs`. Other inherited inputs,
+such as an output style that the settings select, load without a record. See
 [harness isolation](harness-isolation.md) for the full list, environment scrubbing, protected-write
 limits, and verified native behavior.
 
