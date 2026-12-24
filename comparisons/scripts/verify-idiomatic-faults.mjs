@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { HarnessError, readRun } from 'quiet-choir';
@@ -147,6 +147,7 @@ export async function extraContracts(root) {
     ['project-bootstrap', 'red-verify'],
     ['project-bootstrap', 'signal-verify'],
     ['project-bootstrap', 'moved-checkout'],
+    ['project-bootstrap', 'stray-file'],
     ['test-gap-filler', 'baseline-signal'],
     ['test-gap-filler', 'baseline-timeout'],
     ['incident-investigation', 'dirty'],
@@ -214,7 +215,17 @@ export async function extraContracts(root) {
       });
       continue;
     }
-    const { result } = await drive(definition, opts, { redo: mode === 'redo' });
+    const resume = mode === 'stray-file';
+    if (resume) {
+      // Refused before the first agent call; the same run continues once the file is gone.
+      const stray = join(env.cwd, 'stray.txt');
+      await writeFile(stray, 'mine\n');
+      await assert.rejects(drive(definition, opts), /Expected a clean working tree/u);
+      assert.equal(calls.length, 0);
+      await rm(stray);
+    }
+    const { result } = await drive(definition, { ...opts, resume }, { redo: mode === 'redo' });
+    if (resume) assert.equal(result.output.status, 'applied');
     if (mode === 'no-gaps') {
       assert.equal(result.output.status, 'no-gaps');
       assert.equal(calls.length, 2);

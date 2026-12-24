@@ -87,6 +87,19 @@
   role to a limit whatever the run grants, map it in `options.profiles`. The refusal of an elevated
   child role now names the grant that would admit it. The run's `--profile` rules reach every depth,
   also past a child without the role.
+- Publish to a checkout that has untracked files, and check a working tree again on resume (#759;
+  amends ADR 0016 and ADR 0022).
+  - `ctx.merge` with `target: 'checkout'` refused any untracked file, so a run that wrote a new file
+    with `ctx.writeFile` could never publish. It now refuses only uncommitted changes to tracked
+    files, and names the first ten. If the merge would overwrite an untracked or ignored file, Git
+    refuses it, the file stays, and the reason is `publish-refused`. A dry run that previews such a
+    merge fails for the same reason.
+  - `std.exec.assertClean` saved a dirty status, so cleaning up and resuming failed again with the
+    old paths. It is now a local step that fails, and a resume checks again. The new option
+    `allowUntracked: true` accepts untracked files, as `ctx.merge` does. `okExitCodes` is no longer
+    an option.
+  - A run whose `assertClean` step an earlier build completed does not resume: fork it, or start a
+    new run.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

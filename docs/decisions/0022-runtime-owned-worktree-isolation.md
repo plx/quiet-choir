@@ -33,7 +33,8 @@ final commit.
 Persist the initial target value and resolved inputs before computation, and the computed result
 before publication. A compare-and-swap publishes refs; retries recognize an already-published
 result. Branch targets must be unoccupied, and only explicit checkout targets may fast-forward a
-clean source checkout. Integration locks remain held through the final effect checkpoint.
+source checkout without uncommitted changes to tracked files (amended by #759 below). Integration
+locks remain held through the final effect checkpoint.
 
 Cleanup uses only recorded run-owned paths and refs, never global pruning or garbage collection.
 Default retention removes all caches on completion but keeps failed attempts while recovery remains
@@ -350,3 +351,28 @@ snapshot, and one that forced in an ignored `.env`, or removed its ignore rule, 
 - Git's output is decoded as UTF-8. A prepared name that is not valid UTF-8 cannot be passed back to
   Git, so a step fails if such a file is staged. The runtime's own `git add` stages it unless Git
   ignores it, so setup must not create one without an ignore rule.
+
+## Amendment: untracked files in the target checkout (#759, 2026-12-24)
+
+A merge into the checkout refused any untracked file that Git does not ignore. So a run that wrote a
+new file with `ctx.writeFile` could never publish afterwards, and an uncommitted input file stopped
+a run whose agent calls were already paid for. The rule protected nothing: a fast-forward does not
+touch an unrelated untracked file, and refuses to overwrite one.
+
+- The check before the preparation and the one before the publication now read
+  `git status --untracked-files=no`, so only changes to tracked files refuse the merge. They stay
+  refused also where the merge does not touch the file: a checkout with staged or edited files is
+  one that somebody works in. The message names the first ten.
+- Git decides about untracked and ignored files in `git merge --ff-only --no-overwrite-ignore`. A
+  refusal comes after the integration is recorded, with the reason `publish-refused`, and a resume
+  publishes that integration once the file is gone. A second implementation of Git's rule in the
+  real merge could only disagree with it.
+- The dry-run preview cannot run that command, so it looks for such files itself (ADR 0016).
+- The merge's identity does not contain the check, so no step changes its identity.
+
+`std.exec.assertClean` is the same check for the start of a workflow. It recorded the status and
+threw in the body, so its own remedy, to clean the tree and resume, replayed the old answer. It is
+now one local step that fails, as ADR 0007 has it for any effect that did not succeed. A completed
+`assertClean` step of an earlier build is a command, not a local step, so its run does not resume.
+`std` builds on the public entry point only (ADR 0068), so the helper does not share the merge's
+code. With `allowUntracked: true` it asks Git the same question.

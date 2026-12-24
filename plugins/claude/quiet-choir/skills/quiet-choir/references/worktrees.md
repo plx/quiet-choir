@@ -34,14 +34,7 @@ that reaches `ctx.merge` with captured commits (a replayed or reused isolated st
 (and an `onConflict: 'fail'` error) match a real merge. Its objects go to a temporary object
 directory, with the repository's objects as a read-only alternate, that is removed when the
 rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves only
-during the rehearsal and differs from a later real run's. A merge that already recorded its
-preparation is previewed from the recorded base, inputs, date, identity and result, as a resume
-continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it
-fails with a configuration error. The rehearsal report marks synthesized calls with
-`worktree.synthesized` and lists the merges under `merges`, with `merged` and `conflicts`; no refs,
-worktrees, cache directories or repository objects are created. To see real captures or run a local
-step's callback, rehearse with a fixture harness in a temporary repository: Git, commands, and local
-callbacks remain real, while agent responses incur no model calls.
+during the rehearsal and differs from a later real run's. A preview into the checkout also fails when an untracked or ignored file is in its way. A merge that already recorded its preparation is previewed from the recorded base, inputs, date, identity and result, as a resume continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it fails with a configuration error. The rehearsal report marks synthesized calls with `worktree.synthesized` and lists the merges under `merges`, with `merged` and `conflicts`; no refs, worktrees, cache directories or repository objects are created. To see real captures or run a local step's callback, rehearse with a fixture harness in a temporary repository: Git, commands, and local callbacks remain real, while agent responses incur no model calls.
 
 The source directory must belong to a Git working tree with committed history. Dirty source files
 produce a warning: isolated calls start from committed files only. Unmet prerequisites (Git version,
@@ -308,21 +301,21 @@ persistent checkout. The execute-epic-ticket and merge-down [packages](packages.
 `ctx.merge(id, changes, options?)` integrates changes or shared handles in input order. Shared
 handles are resolved to saved snapshots under their locks before integration starts. Options are:
 
-| Option                 | Behavior                                                                                |
-| ---------------------- | --------------------------------------------------------------------------------------- |
-| `strategy: 'rebase'`   | Default: apply each snapshot's net change onto the preceding clean result               |
-| `strategy: 'merge'`    | Preserve source commits as merge parents                                                |
-| `strategy: 'squash'`   | Publish one final commit parented on the starting commit                                |
-| `onConflict: 'report'` | Default: record conflicting inputs, skip them, and continue with other inputs           |
-| `onConflict: 'fail'`   | Reject without publishing the integration target                                        |
-| `target: 'ref'`        | Default: publish a run-owned ref; leave the source checkout unchanged                   |
-| `target: { branch }`   | Create/update an unoccupied local branch; refuse a branch checked out anywhere          |
-| `target: 'checkout'`   | Explicitly fast-forward the source checkout; refuse dirty state or a changed target     |
-| `commit: { message }`  | Message of the final commit; intermediate commits keep generated messages               |
-| `commit.author`        | `'quiet-choir'` (default), `'git-config'` or `{ name, email }` for every created commit |
-| `onto`                 | Start from this commit; refuse a checkout or branch target that is not at it            |
-| `from`                 | Integrate nothing: fast-forward the target to an earlier `MergeResult`                  |
-| `onError: 'return'`    | Save a merge failure and return it as `Settled`; resume replays it without Git          |
+| Option                 | Behavior                                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `strategy: 'rebase'`   | Default: apply each snapshot's net change onto the preceding clean result                                  |
+| `strategy: 'merge'`    | Preserve source commits as merge parents                                                                   |
+| `strategy: 'squash'`   | Publish one final commit parented on the starting commit                                                   |
+| `onConflict: 'report'` | Default: record conflicting inputs, skip them, and continue with other inputs                              |
+| `onConflict: 'fail'`   | Reject without publishing the integration target                                                           |
+| `target: 'ref'`        | Default: publish a run-owned ref; leave the source checkout unchanged                                      |
+| `target: { branch }`   | Create/update an unoccupied local branch; refuse a branch checked out anywhere                             |
+| `target: 'checkout'`   | Explicitly fast-forward the source checkout; refuse uncommitted changes to tracked files or a moved target |
+| `commit: { message }`  | Message of the final commit; intermediate commits keep generated messages                                  |
+| `commit.author`        | `'quiet-choir'` (default), `'git-config'` or `{ name, email }` for every created commit                    |
+| `onto`                 | Start from this commit; refuse a checkout or branch target that is not at it                               |
+| `from`                 | Integrate nothing: fast-forward the target to an earlier `MergeResult`                                     |
+| `onError: 'return'`    | Save a merge failure and return it as `Settled`; resume replays it without Git                             |
 
 `onError: 'return'` makes a failed merge a durable branch decision: an `onConflict: 'fail'`
 conflict, a dirty checkout target or a target that moved is saved as a settled failure and returned
@@ -338,7 +331,7 @@ merge was refused, so branch on `error.reason`, never on the message:
 | `reason`            | The merge was refused because                                                         |
 | ------------------- | ------------------------------------------------------------------------------------- |
 | `conflict`          | an input conflicted under `onConflict: 'fail'`                                        |
-| `dirty-target`      | the checkout has uncommitted or untracked changes                                     |
+| `dirty-target`      | the checkout has uncommitted changes to tracked files                                 |
 | `target-moved`      | the target does not hold the commit that `onto`, `from` or the prepared merge expects |
 | `branch-changed`    | another branch was checked out after the merge was prepared                           |
 | `branch-occupied`   | the target branch is checked out in a worktree                                        |
@@ -346,7 +339,7 @@ merge was refused, so branch on `error.reason`, never on the message:
 | `target-exists`     | the run-owned target ref exists, but the run did not record it                        |
 | `no-base`           | `HEAD` has no commit to start from                                                    |
 | `input-unavailable` | an input commit, `onto` or `from.commit` is not in the repository                     |
-| `publish-refused`   | the target could not be fast-forwarded, as when an ignored file is in the way         |
+| `publish-refused`   | the target could not be fast-forwarded, as when an untracked file is in the way       |
 
 `conflicts` lists every input that conflicts, in the form of `MergeResult.conflicts`; the message
 names only the first. `target` is the refused target: `HEAD` for the checkout, otherwise the full
@@ -386,6 +379,28 @@ isolated attempts always keep the fixed `quiet-choir` identity.
 Git's [merge-tree protocol](https://git-scm.com/docs/git-merge-tree/2.38.0) computes integration
 without an index or worktree. Explicit checkout publication uses a fast-forward-only merge with
 [ignored-file overwrite disabled](https://git-scm.com/docs/git-merge/2.38.0#Documentation/git-merge.txt---no-overwrite-ignore).
+
+### Publish to the checkout
+
+`target: 'checkout'` refuses a checkout with uncommitted changes to tracked files, staged or not,
+and names the first ten. Untracked files do not count, because the fast-forward leaves them alone.
+So a draft that you never committed, or a new file that the run wrote with `ctx.writeFile`, does not
+stop the publication. A tracked file that the run changed with `ctx.writeFile` does.
+
+If the merge adds a file where the checkout has an untracked or ignored one, Git refuses the
+fast-forward. That file stays as it is, and the reason is `publish-refused`. Move it away and
+resume: the recorded integration is published without computing it again.
+
+The merge runs after the agent calls. Check the checkout before the first one, so that nothing is
+paid for in vain:
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx and std. -->
+
+```ts
+await std.exec.assertClean(ctx, 'clean', { allowUntracked: true });
+```
+
+It fails while tracked files have uncommitted changes, and a resume checks again.
 
 ### Publish exactly what was verified
 

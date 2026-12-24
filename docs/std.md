@@ -529,9 +529,9 @@ const prompt = std.text.brief({
 
 ### std.exec
 
-Each command helper records one `ctx.exec` step under the `id` you give it, scoped like any
-`ctx.exec` call, so a resume returns the saved result instead of running the command again. The
-`options` argument is `ctx.exec` options without `onError` and `overflow` (such as `cwd`,
+Each command helper except `assertClean` records one `ctx.exec` step under the `id` you give it,
+scoped like any `ctx.exec` call, so a resume returns the saved result instead of running the command
+again. The `options` argument is `ctx.exec` options without `onError` and `overflow` (such as `cwd`,
 `worktree`, `env` or `maxOutputBytes`); forwarded ones are overridden.
 
 Every helper that takes a revision range (`diff`, `diffStat`, `changedFiles`, `commits` and `log`)
@@ -570,9 +570,9 @@ Git would read it as an option, so text from data cannot change the command. `gi
   `git --no-optional-locks status --porcelain=v1 --untracked-files=all` and returns the status lines
   (`XY path`, or `XY orig -> path` for a staged rename), without ignored files; empty when the tree
   is clean.
-- `assertClean(ctx, id, options?)` records the `status` command and throws
-  `Expected a clean working tree (<id>): ...`, listing up to ten changed paths, unless the tree is
-  clean.
+- `assertClean(ctx, id, options?)` runs the `status` command in one local step `id` and fails it
+  with `Expected a clean working tree (<id>): ...`, listing up to ten changed paths, unless the tree
+  is clean. `allowUntracked: true` (`AssertCleanOptions`) accepts untracked files.
 - `diff(ctx, id, range?, options?)` records
   `git diff --no-color --no-ext-diff --no-relative [range] --` and returns the diff, with paths
   relative to the repository root. Output past `maxOutputBytes` (default 1 MiB) throws instead of
@@ -608,9 +608,15 @@ suite is not a verdict, so no fixer is asked to fix it: install the tool or rais
 `diff`, `diffStat` and `changedFiles` without a range cover the unstaged changes; pass `HEAD` for
 every uncommitted change to tracked files, or a range such as `main...HEAD`. Untracked files are
 never included. `status` shows a path with unusual characters quoted as Git quotes it; use
-`changedFiles` for exact paths. `assertClean` records the status, so a resume decides the same way
-even after the tree changes. Under `--dry-run`, a command's stdout is empty, so `head` throws unless
-an exec fixture answers its `id`, and `repositoryPrefix` describes the repository root.
+`changedFiles` for exact paths. Under `--dry-run`, a command's stdout is empty, so `head` throws
+unless an exec fixture answers its `id`, and `repositoryPrefix` describes the repository root.
+
+`assertClean` is a precondition, so it does not save a refusal: clean the tree, resume the same run,
+and it checks again. A check that passed is saved and still passes after later steps change the
+tree. Before a run that ends in a merge into the checkout, use `allowUntracked: true`, which is the
+rule of `ctx.merge` ([publish to the checkout](worktrees.md#publish-to-the-checkout)). Its step is
+identified by the constant `assert-clean/1`, the Git arguments and `cwd`. A dry run gives the
+command empty output, so the check passes there unless an exec fixture answers its `id`.
 
 `toRoot` turns a path relative to the directory into a repository-relative one, resolving `.` and
 `..`. `toCwd` does the reverse, and returns null for a path outside the directory. Both compare
@@ -623,8 +629,9 @@ writes `content` to `path` in the local step `write` (identified by the constant
 `committed-artifact/1`, the path, the content and a given `ifMatch`, not the callback text), and
 merges it into the workflow checkout as `publish` (`target: 'checkout'`, `onConflict: 'fail'`). It
 throws before any effect for a path that is not repository-relative; the step refuses a parent that
-resolves outside the checkout; the merge throws on a conflict and on a checkout with uncommitted
-changes. The IDs are fixed, so wrap a second call in `ctx.scope` or call it on `ctx.within(prefix)`.
+resolves outside the checkout; the merge throws on a conflict, on a checkout with uncommitted
+changes to tracked files, and on an untracked file at `path`. The IDs are fixed, so wrap a second
+call in `ctx.scope` or call it on `ctx.within(prefix)`.
 
 - **`ifMatch`.** Null, the default, only creates the file: an existing one is refused, also when it
   already holds `content`. A SHA-256, such as the `sha256` of an earlier receipt, replaces the

@@ -13,6 +13,7 @@
     "summary": "Detect existing setup, approve one checkpointed plan, apply disjoint concerns in separate worktrees, and integrate only after code-owned verification.",
     "preserved": "Detect, plan, human approval, per-concern setup and verification retain their order and purpose.",
     "changes": [
+      "Primitive #759: std.exec.assertClean refuses a changed checkout before the first agent call, and passes on a resume once the checkout is clean.",
       "Primitives #55/#58/#59/#45: canonical plan hashing survives checkpoint key ordering; the approval details are clipped with a visible marker while the subject holds the whole plan; setters receive the complete approved plan.",
       "Each setter has explicit file ownership and a fresh worktree. Only setters receive Write/Edit. Code runs the approved argv commands with onError: 'return', so a nonzero exit, timeout or signal is saved as a settled failure, replays on resume, and appears in the verification row as its exit code, truncation flag and failure kind.",
       "Successful verification publishes integrated snapshots to the checkout; failed verification retains the isolated candidate and returns verification-failed. No automatic repair edits bypass approval.",
@@ -36,7 +37,7 @@
     "preserved": "Parallel evidence lenses, hypotheses, skeptical challenges and an evidence-based incident conclusion remain.",
     "changes": [
       "Primitives #45/#35/#60/#58: Codex collectors inherit sandbox read-only from a strict named role; Git history is a command result.",
-      "Code requires a clean repository before collection, immediately after collectors and after the report. No agent receives a writer role."
+      "Code requires a clean repository before collection, immediately after collectors and after the report. No agent receives a writer role. Since #759 the first check is std.exec.assertClean, which checks again on a resume; the two later ones are completed reads, so a checkout that changed under the collectors stays refused."
     ],
     "evaluation": "The dirty-collector fixture deliberately violates adapter read-only intent and must fail at the code status assertion. This verifies the defense in the workflow; native sandbox enforcement is covered by the separate harness tests. Ignored files, external writes and transient changes restored before status are outside this check."
   },

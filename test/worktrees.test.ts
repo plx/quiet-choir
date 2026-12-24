@@ -2831,7 +2831,8 @@ function freshDryRun(runId: string, runner: ProcessRunner) {
 }
 const checkRef = (ref: string) => ['check-ref-format', ref];
 const listWorktrees = ['worktree', 'list', '--porcelain', '-z'];
-const status = ['status', '--porcelain', '--untracked-files=normal', '--no-renames'];
+const sourceStatus = ['status', '--porcelain', '--untracked-files=normal', '--no-renames'];
+const targetStatus = ['status', '--porcelain', '--untracked-files=no', '--no-renames'];
 
 it.each([
   {
@@ -2878,7 +2879,7 @@ it.each([
       return 'checkout' as const;
     },
     text: 'Merge target checkout is dirty',
-    reads: () => [status],
+    reads: () => [targetStatus],
   },
 ])(
   'fails a dry-run merge into $name with the real error, writing nothing',
@@ -3343,7 +3344,7 @@ it('runs the dry-run status checks without rename detection, which reads blob co
   const dry = await failureOf(runWorkflow(workflow, freshDryRun('renamed-source', spy.runner)));
   const statuses = spy.commands.filter((args) => args[0] === 'status');
   // The ledger's dirty-source check and the checkout target's check.
-  expect(statuses).toEqual([status, status]);
+  expect(statuses).toEqual([sourceStatus, targetStatus]);
   expect(statuses.every((args) => args.includes('--no-renames'))).toBe(true);
   const real = await failureOf(
     runWorkflow(workflow, {
@@ -3390,7 +3391,7 @@ it('refuses the dry-run ledger status read in a partial clone on Git older than 
   expect(dry.status).toBe('completed');
   expect(
     current.commands.map(({ args }) => args).filter((args) => args[0] !== 'rev-parse'),
-  ).toEqual([['--version'], partialCloneListing, ['--version'], submoduleListing, status]);
+  ).toEqual([['--version'], partialCloneListing, ['--version'], submoduleListing, sourceStatus]);
   expect(await repositoryState()).toEqual(before);
 });
 
@@ -3447,7 +3448,7 @@ it("refuses a dry-run 'checkout' target's status read in a partial clone on Git 
   expect(dry.output).toMatchObject({ commit: await command('rev-parse', 'HEAD'), merged: [] });
   expect(
     current.commands.map(({ args }) => args).filter((args) => args[0] !== 'rev-parse'),
-  ).toEqual([partialCloneListing, ['--version'], submoduleListing, status]);
+  ).toEqual([partialCloneListing, ['--version'], submoduleListing, targetStatus]);
   expect(await repositoryState()).toEqual(before);
 });
 
@@ -3489,7 +3490,7 @@ it('refuses the dry-run ledger status read with a populated submodule on Git old
   expect(dry.status).toBe('completed');
   expect(
     current.commands.map(({ args }) => args).filter((args) => args[0] !== 'rev-parse'),
-  ).toEqual([['--version'], partialCloneListing, submoduleListing, ['--version'], status]);
+  ).toEqual([['--version'], partialCloneListing, submoduleListing, ['--version'], sourceStatus]);
   expect(await repositoryState()).toEqual(before);
 });
 
@@ -3572,7 +3573,7 @@ it("refuses a dry-run 'checkout' target's status read with a populated submodule
   expect(dry.output).toMatchObject({ commit: await command('rev-parse', 'HEAD'), merged: [] });
   expect(
     current.commands.map(({ args }) => args).filter((args) => args[0] !== 'rev-parse'),
-  ).toEqual([partialCloneListing, submoduleListing, ['--version'], status]);
+  ).toEqual([partialCloneListing, submoduleListing, ['--version'], targetStatus]);
   expect(await repositoryState()).toEqual(before);
 });
 

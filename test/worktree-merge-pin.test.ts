@@ -238,7 +238,7 @@ describe.each(pins)('a publication pinned with %s', (pin) => {
         const { changes, options: pinned } = publications[pin](
           await ctx.merge('integrate', [edit]),
         );
-        if (dirty) await writeFile(join(repo, 'untracked.txt'), 'mine\n');
+        if (dirty) await writeFile(join(repo, 'a.txt'), 'mine\n');
         return ctx.merge('publish', changes, { ...pinned, target: 'checkout' });
       },
     });
@@ -246,7 +246,7 @@ describe.each(pins)('a publication pinned with %s', (pin) => {
       'Merge target checkout is dirty',
     );
     dirty = false;
-    await rm(join(repo, 'untracked.txt'));
+    await writeFile(join(repo, 'a.txt'), 'a.txt\n');
     const moved = await commit('external.txt');
     await expect(runWorkflow(workflow, { ...options('dirty'), resume: true })).rejects.toThrow(
       `Merge target HEAD is at ${moved}, not at ${base}`,

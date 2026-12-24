@@ -13,6 +13,7 @@ import {
   ExecError,
   NodeProcessRunner,
   defineWorkflow,
+  readRun,
   runWorkflow,
   z,
   type Command,
@@ -501,16 +502,16 @@ describe('Git queries', () => {
       return null;
     });
     await expect(runWorkflow(dirty, options('dirty'))).rejects.toThrow(
-      'Expected a clean working tree (clean): 2 changed or untracked paths: M exists.md; ?? untracked.md',
+      'Expected a clean working tree (clean): 2 changed or untracked paths: M exists.md; ?? untracked.md. Commit or discard them, then resume the run.',
     );
     for (let index = 0; index < 11; index++)
       await writeFile(join(repo, `n${String(index).padStart(2, '0')}.md`), 'x\n');
     await expect(runWorkflow(dirty, options('many'))).rejects.toThrow(
-      'Expected a clean working tree (clean): 13 changed or untracked paths: M exists.md; ?? n00.md; ?? n01.md; ?? n02.md; ?? n03.md; ?? n04.md; ?? n05.md; ?? n06.md; ?? n07.md; ?? n08.md; and 3 more',
+      'Expected a clean working tree (clean): 13 changed or untracked paths: M exists.md; ?? n00.md; ?? n01.md; ?? n02.md; ?? n03.md; ?? n04.md; ?? n05.md; ?? n06.md; ?? n07.md; ?? n08.md; and 3 more. Commit or discard them, then resume the run.',
     );
   });
 
-  it('assertClean replays the recorded status on resume', async () => {
+  it('assertClean replays a passed check on resume, whatever happened to the tree since', async () => {
     const definition = workflow(z.null(), async (ctx) => {
       await exec.assertClean(ctx, 'clean');
       await ctx.step('tail', {
@@ -532,20 +533,73 @@ describe('Git queries', () => {
     expect(runner.commands).toHaveLength(1);
   });
 
-  it('assertClean replays a recorded dirty status on resume, even after the tree is cleaned', async () => {
+  it('assertClean checks again on resume, so a cleaned tree passes (#759)', async () => {
     await writeFile(join(repo, 'untracked.md'), 'x\n');
     const definition = workflow(z.null(), async (ctx) => {
       await exec.assertClean(ctx, 'clean');
       return null;
     });
     const message =
-      'Expected a clean working tree (clean): 1 changed or untracked path: ?? untracked.md';
+      'Expected a clean working tree (clean): 1 changed or untracked path: ?? untracked.md. Commit or discard it, then resume the run.';
     await expect(runWorkflow(definition, options('dirty-resume'))).rejects.toThrow(message);
+    const resume = { ...options('dirty-resume'), resume: true };
+    await expect(runWorkflow(definition, resume)).rejects.toThrow(message);
     await rm(join(repo, 'untracked.md'));
+    expect((await runWorkflow(definition, resume)).status).toBe('completed');
+    expect(runner.commands).toHaveLength(3);
+  });
+
+  it('assertClean accepts untracked files, but no other change, with allowUntracked', async () => {
+    await writeFile(join(repo, 'untracked.md'), 'x\n');
+    const check = (ctx: WorkflowContext) =>
+      exec.assertClean(ctx, 'clean', { allowUntracked: true }).then(() => null);
+    await run(z.null(), check);
+    expect(runner.commands.at(-1)).toEqual([
+      'git',
+      '--no-optional-locks',
+      'status',
+      '--porcelain=v1',
+      '--untracked-files=no',
+    ]);
+    await writeFile(join(repo, 'staged.md'), 'x\n');
+    await git('add', 'staged.md');
+    await expect(runWorkflow(workflow(z.null(), check), options('staged'))).rejects.toThrow(
+      'Expected a clean working tree (clean): 1 changed path: A  staged.md. Commit',
+    );
+  });
+
+  it('assertClean never passes on a status that failed or was cut', async () => {
+    const check = (given: ExecOptions) =>
+      workflow(z.null(), async (ctx) => {
+        await exec.assertClean(ctx, 'clean', given);
+        return null;
+      });
+    // Outside a repository Git prints nothing on stdout, which would look clean.
     await expect(
-      runWorkflow(definition, { ...options('dirty-resume'), resume: true }),
-    ).rejects.toThrow(message);
-    expect(runner.commands).toHaveLength(1);
+      runWorkflow(check({ okExitCodes: 'any' }), options('outside', root)),
+    ).rejects.toThrow('not a git repository');
+    await writeFile(join(repo, 'untracked.md'), 'x\n');
+    const short = check({ maxOutputBytes: 8, overflow: 'truncate' });
+    await expect(runWorkflow(short, options('cut'))).rejects.toThrow('git exceeded its');
+    // Nothing was saved, so a resume of the cleaned tree passes.
+    await rm(join(repo, 'untracked.md'));
+    expect((await runWorkflow(short, { ...options('cut'), resume: true })).status).toBe(
+      'completed',
+    );
+  });
+
+  it('assertClean checks the directory it is given and labels its step', async () => {
+    const other = join(root, 'other');
+    await mkdir(other);
+    await execute('git', ['init', '--quiet'], { cwd: other });
+    await writeFile(join(other, 'new.md'), 'x\n');
+    const definition = workflow(z.null(), async (ctx) => {
+      await exec.assertClean(ctx, 'clean', { cwd: '../other', meta: { op: 'preflight' } });
+      return null;
+    });
+    await expect(runWorkflow(definition, options('other'))).rejects.toThrow('?? new.md');
+    const saved = await readRun({ stateDir: join(root, 'state'), runId: 'other' });
+    expect(saved.steps['clean']).toMatchObject({ kind: 'step', meta: { op: 'preflight' } });
   });
 
   it('diff shows unstaged changes by default and a range when given', async () => {

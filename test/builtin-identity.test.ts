@@ -40,6 +40,7 @@ import { agentIdentity, type StepIdentity } from '../src/workflow/runtime/identi
 import type { HarnessDeclaration } from '../src/workflow/runtime/harness-model.js';
 import { legacyAgentIdentity } from '../src/workflow/runtime/legacy-agent.js';
 import { claudeDefinition } from '../src/harnesses/builtins/definitions.js';
+import { assertClean } from '../src/std/exec.js';
 
 // The golden fingerprints include the cwd digest, so the cwd is fixed and never a temp directory.
 const cwd = '/golden-cwd';
@@ -149,6 +150,42 @@ describe('built-in step identity', () => {
       },
       fingerprint: '1454bdc9114a8108a88661d30b4b66a264c445e0440b378e4981caffd11eb175',
     });
+  });
+
+  it('pins std.exec.assertClean without a callback component (#759)', async () => {
+    const processRunner: ProcessRunner = {
+      run: () =>
+        Promise.resolve({
+          code: 0,
+          signal: null,
+          stdout: '',
+          stderr: '',
+          truncated: false,
+          durationMs: 1,
+        }),
+    };
+    const definition = workflow(async (ctx) => {
+      await assertClean(ctx, 'clean');
+      // Limits, retries and labels are policy.
+      const policy = { timeoutMs: 1_000, retry: { maxAttempts: 2 }, meta: { op: 'preflight' } };
+      await assertClean(ctx, 'policy', policy);
+      await assertClean(ctx, 'tracked', { allowUntracked: true });
+      await assertClean(ctx, 'nested', { cwd: 'pkg' });
+    });
+    await runWorkflow(definition, options({ processRunner }));
+    const steps = await recorded();
+    pinned('std.exec.assertClean', steps['clean'], {
+      identity: {
+        ...sharedComponents,
+        input: '1f09ec7d32b1989a153fe8c2c54cc65eca1b52279cb71361f1bb9c32d39f2218',
+        schema: '199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2',
+        version: digest('assert-clean/1'),
+      },
+      fingerprint: '33829aaf07fb22c120af38c420caa260e17d79bdd470754ae63f852636b3d932',
+    });
+    expect(steps['policy']).toEqual(steps['clean']);
+    const fingerprints = ['clean', 'tracked', 'nested'].map((id) => steps[id]?.fingerprint);
+    expect(new Set(fingerprints).size).toBe(3);
   });
 
   it('keeps the identity of a plain user step, captured before the change', async () => {

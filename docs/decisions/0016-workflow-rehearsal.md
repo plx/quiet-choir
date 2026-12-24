@@ -5,8 +5,9 @@
 Accepted. Amended by #147 (command fixtures and typed fixture failures) and #148 (synthesized
 worktree isolation; since #217 the accepted-replay probe synthesizes every worktree effect). Amended
 by #507 (exported command failures), #512 (a merge that recorded its preparation is previewed from
-it), #673 (virtual time for the GitHub waits), #772 (commands and local steps with a fresh checkout)
-and #681 (`ctx.worktree` handles, so a dry run refuses no worktree effect any more).
+it), #673 (virtual time for the GitHub waits), #772 (commands and local steps with a fresh
+checkout), #681 (`ctx.worktree` handles, so a dry run refuses no worktree effect any more) and #759
+(untracked files in the way of a merge).
 
 ## Context
 
@@ -330,6 +331,20 @@ commit counts earlier previews of the same rehearsal. `checkMergeTarget` belongs
 merge, so it does not run again. A computed preview uses the quarantine as before; a recorded result
 needs none, because its commit is already in the repository. The event and the report mark such a
 merge with `baseSource: 'recorded'`, as an isolation with a recorded base already is.
+
+## Amendment: untracked files in the way of a checkout merge (#759, 2026-12-24)
+
+Since #759 the shared target check reads `status --untracked-files=no` (ADR 0022), and Git alone
+decides in the real fast-forward whether an untracked file is in the way. A preview that stopped
+there would pass where the real merge fails, which #312 ruled out. So a preview into a `checkout`
+target, a recorded preparation included, lists the paths that the merge adds
+(`diff-tree --diff-filter=A` from the target's previewed tip) and asks Git which of those that the
+checkout already holds are untracked (`ls-files --others`, ignored files included). Any of them
+fails the preview with the real refusal's reason and target. The message is the preview's own,
+because Git's comes only from the command that the preview must not run.
+
+The read-only driver gains exactly these two forms and the changed `status` form, and the
+quarantined driver gains `diff-tree`, since the previewed commit exists only there.
 
 ## Amendment: exec error rules and stale agent rules (#307)
 
