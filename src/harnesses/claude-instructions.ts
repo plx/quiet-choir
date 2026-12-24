@@ -19,7 +19,8 @@ import { absent, Collector, kindOf, maxListed, userHomeOf } from './instruction-
  *   CLAUDE.md, .claude/CLAUDE.md or CLAUDE.local.md that loads and holds text besides frontmatter and
  *   HTML comments. One such file at any level stops them all. The user's CLAUDE.md, also as
  *   $HOME/.claude/CLAUDE.md above cwd, rules and --add-dir directories do not count, and no AGENTS.md
- *   loads from an --add-dir directory.
+ *   loads from an --add-dir directory. This is the default of a setting, `instructionFiles` of the
+ *   built-in plugin agents-md ("Project instructions" in /config).
  * - A rule whose frontmatter limits it to `paths` does not load, although its imports do. The
  *   pattern `**` alone is no limit.
  * - @path imports, up to four hops from the file that starts them, resolved against the real
@@ -45,13 +46,17 @@ import { absent, Collector, kindOf, maxListed, userHomeOf } from './instruction-
  * - $HOME/.claude/CLAUDE.md, AGENTS.md and rules/ with CLAUDE_CONFIG_DIR set and HOME an ancestor of
  *   cwd. 2.1.283 loads that CLAUDE.md, which then stops every AGENTS.md; 2.1.357 loads none of them.
  * - AGENTS.md files beside a CLAUDE.md whose only text is a comment that Claude keeps, such as one
- *   indented like code or one that never ends.
+ *   indented like code or one that never ends, and beside one that a rule or the user's CLAUDE.md
+ *   imports, because a file is read once, for the first use.
  * - An import followed by punctuation, such as `@notes.md.` (2.1.357 loads it, 2.1.283 does not).
  * - Imports in code, HTML blocks and frontmatter, and other text after an @ that names a file. Claude
  *   parses the file as Markdown first; a partial copy of that parser would miss imports that load.
  * - Rules whose `paths` value is not clearly a list of patterns.
- * - Imports of file types Claude does not read as text, files over 4 MiB, files that the
- *   claudeMdExcludes setting excludes, and skills with disable-model-invocation.
+ * - Imports of file types Claude does not read as text, files over 4 MiB, and skills with
+ *   disable-model-invocation.
+ * - Files that a setting stops: those that claudeMdExcludes excludes; every AGENTS.md when
+ *   instructionFiles is `claude-md` or `managed-only`, or when enabledPlugins turns agents-md off;
+ *   and with `managed-only` also every CLAUDE.md and rule.
  * - Skills, commands and agent definitions that the call cannot use. Claude lists skills and commands
  *   only to a call with the Skill tool, and agent definitions only to one with the Task tool, but a
  *   prompt of `/name` and the `agent` option load one without the tool. Of two with the same name,
@@ -62,8 +67,10 @@ import { absent, Collector, kindOf, maxListed, userHomeOf } from './instruction-
  * Not modelled, so these can load without a record:
  *
  * - What only a settings file turns on for an inherit call, because detection reads no settings: the
- *   output style that `outputStyle` selects, and the CLAUDE.md and rule files of --add-dir
- *   directories when its `env` block sets CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD.
+ *   output style that `outputStyle` selects, the CLAUDE.md and rule files of --add-dir directories
+ *   when its `env` block sets CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD, and AGENTS.md files beside
+ *   a CLAUDE.md with text when instructionFiles is `claude-md-and-agents-md`. The last setting counts
+ *   in the user's settings and in the call's `settings` option, not in the project's.
  * - AGENTS.md files when Claude skips every CLAUDE.md that would stop them: one over 4 MiB, or one that
  *   the claudeMdExcludes setting excludes.
  * - Imports from outside cwd that the user approved for the project, and managed policy files.
@@ -131,8 +138,11 @@ async function canonical(path: string): Promise<string> {
   return realpath(path).catch(() => path);
 }
 
-/** The frontmatter that starts a file. It ends at the first `---`, even inside a line. */
-const frontmatterText = /^---[ \t]*\r?\n([\s\S]*?)---/u;
+/**
+ * The frontmatter that starts a file, also after a byte order mark. It ends at the first `---`, even
+ * inside a line.
+ */
+const frontmatterText = /^\ufeff?---[ \t]*\r?\n([\s\S]*?)---/u;
 
 /** Whether a CLAUDE.md file holds text for Claude: more than frontmatter and HTML comments. */
 function hasText(text: string): boolean {

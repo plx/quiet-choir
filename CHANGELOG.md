@@ -12,6 +12,13 @@
   `CLAUDE.local.md` there holds text. An empty one, or one with only comments, does not stop them.
   `projectInstructions` now lists them with the kind `agents`, together with their `@` imports, and
   `configuration doctor` names them. No record shape or identity changes.
+- Record the `AGENTS.md` files that an `inherit` Claude call loads (#901). By default, Claude reads
+  `AGENTS.md` and `.claude/AGENTS.md` from `cwd` and every directory above it, unless a `CLAUDE.md`
+  or `CLAUDE.local.md` there holds text. An empty one, or one with only comments, does not stop
+  them. `projectInstructions` now lists them with the kind `agents`, together with their `@`
+  imports, and `configuration doctor` names them. Detection does not read Claude's settings, so it
+  misses the ones that load beside a `CLAUDE.md` because the user changed "Project instructions" in
+  `/config`. No record shape or identity changes.
 - Classify the HTTP failures of a Codex call (#900; amends ADR 0007). A 429, 401 or 5xx had the kind
   `unknown`, so `retry: { on: ['transient'] }` did not retry a 429 or 500. The adapter now reads the
   status that Codex prints, as in `exceeded retry limit, last status: 429 ...`, and maps it as for

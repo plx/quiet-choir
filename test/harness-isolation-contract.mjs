@@ -844,9 +844,14 @@ try {
             JSON.stringify({
               env: { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' },
               outputStyle: 'project-style',
+              // "Project instructions" in /config. By default, the project's CLAUDE.md stops AGENTS.md.
+              pluginConfigs: {
+                'agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } },
+              },
             }),
           );
           await canaries([
+            [join(project, 'AGENTS.md'), 'BESIDE_AGENTS'],
             [
               join(project, '.claude', 'output-styles', 'style.md'),
               'OUTPUT_STYLE',

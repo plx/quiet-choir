@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-24T05:03:26.242Z",
+  "capturedAt": "2026-12-24T05:22:04.952Z",
   "transport": "local fake APIs and dummy keys; no inference",
   "cases": [
     {
@@ -244,6 +244,7 @@
         "outside/CLAUDE.local.md",
         "outside/CLAUDE.md",
         "project/.claude/output-styles/style.md",
+        "project/AGENTS.md",
         "project/CLAUDE.md"
       ],
       "recordedOnly": [
@@ -256,7 +257,8 @@
         "outside/.claude/rules/canary.md",
         "outside/CLAUDE.local.md",
         "outside/CLAUDE.md",
-        "project/.claude/output-styles/style.md"
+        "project/.claude/output-styles/style.md",
+        "project/AGENTS.md"
       ]
     },
     {

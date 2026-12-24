@@ -273,6 +273,11 @@ describe('project files', () => {
     ]);
   });
 
+  it('leaves out a rule limited to paths that starts with a byte order mark', async () => {
+    await files({ 'repo/.claude/rules/rule.md': '\ufeff---\npaths: src/**\n---\nx' });
+    expect(names(await detect({ cwd: at('repo') }))).toEqual([]);
+  });
+
   it('still follows the imports of a rule that is limited to paths', async () => {
     await files({
       'repo/.claude/rules/scoped.md': '---\npaths: src/**\n---\n@../../notes.md',
@@ -541,6 +546,7 @@ describe('AGENTS.md files', () => {
     ['an empty CLAUDE.md', `${cwd}/CLAUDE.md`, ''],
     ['a blank CLAUDE.md', 'top/CLAUDE.md', ' \n\u00a0\n'],
     ['frontmatter and comments', `${cwd}/CLAUDE.md`, '---\nname: x\n---\n<!-- a\n\n@b.md -->\n'],
+    ['frontmatter after a byte order mark', `${cwd}/CLAUDE.md`, '\ufeff---\nname: x\n---\n'],
     ['a rule', `${cwd}/.claude/rules/r.md`, 'text'],
     ["the user's CLAUDE.md", 'config/CLAUDE.md', 'text'],
     ['CLAUDE.md below cwd', `${cwd}/below/CLAUDE.md`, 'text'],

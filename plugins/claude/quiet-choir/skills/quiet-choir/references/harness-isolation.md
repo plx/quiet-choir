@@ -99,10 +99,11 @@ and 2.1.357:
   checkout, only `CLAUDE.local.md` loads from that checkout. Files in `HOME` itself are recorded as
   user files.
 - **`AGENTS.md` files** (kind `agents`, scope as above): `AGENTS.md` and `.claude/AGENTS.md` in the
-  same directories. They load only when none of these directories has a `CLAUDE.md`,
+  same directories. By default they load only when none of these directories has a `CLAUDE.md`,
   `.claude/CLAUDE.md` or `CLAUDE.local.md` that loads and holds text. An empty file, or one with
   only frontmatter and HTML comments, does not count. Neither do the user's own `CLAUDE.md`, rules
-  and files of `addDirs` directories, which never add an `AGENTS.md`.
+  and files of `addDirs` directories, which never add an `AGENTS.md`. The user can change this rule
+  under "Project instructions" in Claude's `/config`; detection does not see that (below).
 - **Rules limited to paths** (a `paths` list in the frontmatter, other than `**`) do not load and
   are not recorded. Quote globs in a YAML list: an unquoted `- **/*.ts` is invalid YAML, so Claude
   ignores the limit and loads the rule. A linked project rule loads only when its target is inside
@@ -129,6 +130,8 @@ files detection errs toward recording, so it also lists some that Claude skips:
 - a file named by an `@path` in code, in an HTML comment or in other text that Claude does not read
   as an import, because detection does not parse Markdown;
 - a rule whose `paths` value is not clearly a list of patterns;
+- `AGENTS.md` files beside a `CLAUDE.md` that a rule or the user's `CLAUDE.md` imports, or whose
+  only text is a comment that Claude keeps, such as one indented like code;
 - imports of images and other file types that Claude does not read as text, files over 4 MiB, and
   skills with `disable-model-invocation`;
 - skills, commands and agent definitions that the call has no tool for: Claude lists skills and
@@ -144,14 +147,19 @@ Other inputs of an `inherit` call are not detected and can load without a record
 
 - what only a settings file turns on, because the run reads no Claude settings: the output style
   that `outputStyle` selects, and `CLAUDE.md` and rule files of `addDirs` directories (see below);
+- `AGENTS.md` files beside a `CLAUDE.md` with text, when "Project instructions" is
+  `claude-md-and-agents-md`. That is the option `instructionFiles` of Claude's built-in plugin
+  `agents-md`, in the user's settings or the call's `settings`; project settings do not change it;
 - `AGENTS.md` files, when Claude skips every `CLAUDE.md` that would stop them because it is over 4
   MiB or `claudeMdExcludes` excludes it;
 - what enabled plugins add;
 - imports from outside `cwd` that the user approved for the project, and managed policy files;
 - the auto-memory index when the project path is longer than 200 characters or a setting moves it.
 
-The `claudeMdExcludes` setting is not read either, so files that it excludes are still recorded. A
-rule can also be missed when its frontmatter is invalid YAML in an unusual way.
+Files that a setting stops are still recorded: those that `claudeMdExcludes` excludes, every
+`AGENTS.md` when "Project instructions" is `claude-md` or `managed-only` or the `agents-md` plugin
+is turned off, and with `managed-only` also every `CLAUDE.md` and rule. A rule can also be missed
+when its frontmatter is invalid YAML in an unusual way.
 
 Added directories. Restricted Claude loads no `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`,
 `.claude/rules` file, `.claude/skills` skill, `.claude/commands` command or `.claude/agents`
