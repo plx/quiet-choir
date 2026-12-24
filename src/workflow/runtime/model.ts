@@ -1297,7 +1297,7 @@ export interface WorkflowDefinition<
    * Turn on the launch-grant and delegation layer (ADR 0063 §5): write- and exec-capable roles need
    * `--grant` (`RunOptions.grants`) before the body runs, named grants pin their capabilities, and
    * an inline child's roles are checked against its parent's and ancestors' roles at delegation and
-   * at every call. Off by default: no grant is required, grants are still accepted and recorded,
+   * at every call, unless a run-wide grant (`write`, `exec`, `all`) covers them. Off by default: no grant is required, grants are still accepted and recorded,
    * and a child's roles are its own. A run can also opt in with `RunOptions.requireGrants` or
    * `--require-grants`. Only the root definition passed to `runWorkflow` (or the CLI) is read;
    * children inherit the root's setting and a child's field is ignored.

@@ -488,7 +488,7 @@ it('does not let raw read capabilities or nested aliases escape delegated roles'
     ...base,
     strictProfiles: false,
     async run(ctx) {
-      await ctx.claude.text('escape', { prompt: 'x', tools: ['WebFetch'] });
+      await ctx.claude.text('escape', { prompt: 'x', tools: ['Read'] });
       return null;
     },
   });
@@ -500,21 +500,24 @@ it('does not let raw read capabilities or nested aliases escape delegated roles'
       return ctx.workflow('child', child, null);
     },
   });
-  await expect(
+  const launch = (runId: string, grants: string[]) =>
     runs.run(root, {
       stateDir,
-      runId: 'raw',
+      runId,
       input: null,
-      grants: ['all'],
+      grants,
       harness: {
         invoke: () => {
           calls++;
-          return Promise.resolve({ text: 'wrong', sessionId: null });
+          return Promise.resolve({ text: 'ok', sessionId: null });
         },
       },
-    }),
-  ).rejects.toThrow('exceeds parent role text: tools');
+    });
+  await expect(launch('raw', [])).rejects.toThrow('exceeds parent role text: tools');
   expect(calls).toBe(0);
+  // A run-wide grant covers the same call in a child as in the root (#873).
+  expect((await launch('granted', ['write'])).status).toBe('completed');
+  expect(calls).toBe(1);
 });
 
 it('shares run budgets across frames and resumes with per-frame usage retained', async ({

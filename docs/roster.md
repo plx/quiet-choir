@@ -759,8 +759,10 @@ Under `requireGrants`, every roster entry with write/exec access requires author
 body starts, even if a branch never uses it. A write- or exec-capable entry, such as a
 `workspace-write` Codex mechanic, is listed in `requiredGrants` and needs `--grant Mechanic` (or a
 class grant), and its named grant pins its capabilities. `--grant write` authorizes write roles;
-`--grant exec` authorizes both write and exec; `--grant all` authorizes every role. Multiple
-`--grant` flags accumulate. Elevated raw call-site controls need a class or `all` grant (see
+`--grant exec` authorizes both write and exec; `--grant all` authorizes every role. These run-wide
+grants also hold in every child workflow, while a named grant stays with its entry
+([delegation](child-workflows.md#requiregrants-delegation-ceilings)). Multiple `--grant` flags
+accumulate. Elevated raw call-site controls need a class or `all` grant (see
 [raw call-site capabilities](#raw-call-site-capabilities)). Declaring an elevated entry makes this
 check happen before **any** workflow effects, and `--grant` hints and `next` commands name the
 missing grant.

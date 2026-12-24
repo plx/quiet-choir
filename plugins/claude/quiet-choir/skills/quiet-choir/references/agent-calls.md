@@ -238,8 +238,9 @@ Launch grants are opt-in: by default a write or exec role runs without one. Set
 resume refused for a missing grant before the body: later resumes, `tick` and emitted commands keep
 it, and a fork does not inherit it. Under it, every declared/default write or exec roster entry
 needs a launch grant: `--grant Fixer` (the entry's name), `--grant write`, `--grant exec` (includes
-write), or `--grant all`. A write or exec entry is listed in `requiredGrants` and preflights before
-effects, even when no branch uses it; an entry's access is its pinned harness's alone. Grants
+write), or `--grant all`. The last three are run-wide and also hold in every child workflow; a named
+grant stays with its entry. A write or exec entry is listed in `requiredGrants` and preflights
+before effects, even when no branch uses it; an entry's access is its pinned harness's alone. Grants
 persist on resume. Named grants pin the entry's capability declarations and its harness, and must be
 renewed if those change. Elevated raw call-site controls need class/all grants. Without the layer,
 `--grant` is still validated and saved, so a later `--require-grants` resume honours it.
@@ -332,8 +333,10 @@ A child has its own roster: nothing is compared to the parent's entries, and the
 `--profile` limit rules still match by name. The role names in `ctx.workflow`'s `profiles` option
 are checked in every run. Parent-child ceilings apply only under `requireGrants`: inline child roles
 map to parent roles of the same name (or the `ctx.workflow` `options.profiles` remap maps them
-explicitly), and missing or insufficient roles fail before child effects. Child tool exposure cannot
-grow; mapped parent model and effort defaults and limit overrides pass down, and limits are bounded
-by the parent. A parent `onPermissionDenied: 'fail'` passes down too; a child cannot weaken it to
-`warn`. A narrower Codex `webSearch` passes down the same way, and a child cannot widen it. Root
-concurrency and budgets span every frame. See [child workflows](child-workflows.md).
+explicitly), and missing or insufficient roles fail before child effects. A run-wide grant
+(`--grant exec`) that covers a child role admits it without a parent role, unless the remap names
+it. Child tool exposure cannot otherwise grow; mapped parent model and effort defaults and limit
+overrides pass down, and limits are bounded by the parent. A parent `onPermissionDenied: 'fail'`
+passes down too; a child cannot weaken it to `warn`. A narrower Codex `webSearch` passes down the
+same way, and a child cannot widen it. Root concurrency and budgets span every frame. See
+[child workflows](child-workflows.md).

@@ -115,7 +115,8 @@ ignored: only the root's setting, or the run's `--require-grants`, counts
 `options.profiles` maps a child's role to a differently named role of this workflow:
 `ctx.workflow('judge', kid, input, { profiles: { Judge: 'Reader' } })`. A role is a roster entry
 name or the built-in `text`; a decider entry is not one. The mapping matters only under
-`requireGrants`, but both names are checked in every run, so a renamed entry shows up at once:
+`requireGrants`, where it is a [ceiling](#requiregrants-delegation-ceilings), but both names are
+checked in every run, so a renamed entry shows up at once:
 
 - **At typecheck**, when the child is passed as a definition or named from literal `children`. A
   bare `WorkflowContext` and an erased definition accept any name. For a child passed as a
@@ -129,19 +130,32 @@ name or the built-in `text`; a decider entry is not one. The mapping matters onl
 
 ### requireGrants: delegation ceilings
 
-Under `requireGrants`, child roles map to parent roles of the same name by default, and
+Under `requireGrants`, a run-wide grant (`--grant write`, `--grant exec` or `--grant all`) holds in
+every child, at any depth. A child role or raw call that it covers needs no parent role and may ask
+for more than a parent role of the same name has, exactly as the same call may in the root. So a
+child package runs under `--require-grants --grant exec` without a matching entry in its parent.
+Every other child role needs a parent role, and a grant of one entry (`--grant Fixer`) stays with
+that entry: it covers a child's role only through the ceiling below.
+
+A role that `options.profiles` maps is always held to the parent role it names, whatever the run
+grants. Use a map when a child must stay within a limit that you set. The map binds the child it is
+passed to, not that child's own children.
+
+Without a covering run-wide grant, child roles map to parent roles of the same name by default, and
 `options.profiles` maps a child's role to a differently named parent role. Every entry the child
 lists is checked before child effects, even one this input never reaches. Tools, permissions,
 sandbox and native escape controls cannot exceed the delegated role; opaque controls require
 matching configuration. A child call's directories must be listed by the parent role
 (`claude.addDirs`, `codex.addDirs`): directory membership is literal. A child role without a parent
 role fails with `Child … role … has no parent roster entry …`, and one that asks for more fails with
-`Child role … exceeds parent role …`. Raw call-site capabilities are checked too, even with
-`strictProfiles: false`. A parent role that is elevated still needs the run's grant before the child
-uses it. A parent [roster entry](roster.md) delegates on its pinned harness only: the child role
-must be an entry pinned to the same harness at no higher access, or delegation fails with
-`Child role … exceeds parent role …: harness (…)` (or `: access`). Restrictions on a harness a child
-entry cannot run on, such as a parent's Claude `disallowedTools` for a Codex entry, do not bind it.
+`Child role … exceeds parent role …`. For an elevated role that no map names, the message also names
+the run-wide grant that would admit it, and the run can resume with it. Raw call-site capabilities
+are checked too, even with `strictProfiles: false`. A parent role that is elevated still needs the
+run's grant before the child uses it. A parent [roster entry](roster.md) delegates on its pinned
+harness only: the child role must be an entry pinned to the same harness at no higher access, or
+delegation fails with `Child role … exceeds parent role …: harness (…)` (or `: access`).
+Restrictions on a harness a child entry cannot run on, such as a parent's Claude `disallowedTools`
+for a Codex entry, do not bind it.
 
 To compose work without a ceiling for an entry you do not need, compose a narrower child: a workflow
 whose roster lists only the entries it calls ([launch grants](roster.md#launch-grants-and-pins)
@@ -152,12 +166,15 @@ withholds an entry.
 
 Under `requireGrants`, child models/effort inherit the mapped parent's values when omitted. Parent
 `--profile` limit overrides pass through role mappings, and child call limits are bounded by the
-delegated parent limits. The child's entries remain the source of its requested tools; mapping never
-promotes it to additional parent tools. A delegated role that fails on permission denials stays
-failing: a child role that omits `onPermissionDenied` inherits `fail`, and an explicit child entry
-or Claude call `warn` is refused. Codex [`webSearch`](harness-controls.md#typed-controls) works
-alike: a child role that sets none takes a narrower mode from its parent role, and a wider one is
-refused. Workflow JavaScript remains trusted operator code, not a security sandbox.
+delegated parent limits. This holds under a run-wide grant too, so adding a grant on a resume does
+not change what a completed step was sent. A covered role without a parent role, or whose namesake
+is pinned to another harness, keeps its own values. The child's entries remain the source of its
+requested tools; mapping never promotes it to additional parent tools. A delegated role that fails
+on permission denials stays failing: a child role that omits `onPermissionDenied` inherits `fail`,
+and an explicit child entry or Claude call `warn` is refused. Codex
+[`webSearch`](harness-controls.md#typed-controls) works alike: a child role that sets none takes a
+narrower mode from its parent role, and a wider one is refused. Workflow JavaScript remains trusted
+operator code, not a security sandbox.
 
 ### Observation
 

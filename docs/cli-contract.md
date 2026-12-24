@@ -1070,11 +1070,13 @@ passes null for a selection built from data, which a later resume could not repr
   `execute --resume`, `answer --resume`, `tick` and emitted commands keep it without repeating it,
   and it cannot be turned off. A fork does not inherit it; `--fork-from … --require-grants` sets it
   on the fork.
-- `--grant NAME` (repeatable), on the same commands, authorizes a roster entry by name, the access
-  class `write` or `exec`, or `all`. It is accepted and saved with or without `--require-grants`,
-  and an unknown name is refused. `resume` takes it because it answers a grant refusal and only adds
-  an authorization. The flags that change saved policy, `--profile`, `--policy`, `--policy-reset`
-  and `--allow-model-override`, are not on `resume`: use `execute --resume` or `start --resume`.
+- `--grant NAME` (repeatable), on the same commands, authorizes a roster entry by name, or the whole
+  run for the access class `write` or `exec`, or for `all`. A run-wide grant also holds in child
+  workflows; a named one does not leave the root's roster. It is accepted and saved with or without
+  `--require-grants`, and an unknown name is refused. `resume` takes it because it answers a grant
+  refusal and only adds an authorization. The flags that change saved policy, `--profile`,
+  `--policy`, `--policy-reset` and `--allow-model-override`, are not on `resume`: use
+  `execute --resume` or `start --resume`.
 - `--profile Name.limit=value` (repeatable, sticky on resume) takes a roster entry name or `*`
   (every role, raw calls included); for example `--profile Reviewer.maxTurns=60` raises a roster
   entry's turn cap ([recovery](roster.md#recovery-and-diagnostics)).

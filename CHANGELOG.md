@@ -56,6 +56,14 @@
   longer fails when the agent only commits such a file. This does not stop an agent that pushes a
   commit itself. If setup generates a file that a step should start to track, generate it in a step
   instead. The saved names of a handle are record schema revision 29.
+- Pass run-wide grants on to child workflows (#873; amends ADRs 0010, 0026 and 0063). Under
+  `requireGrants`, `--grant write`, `--grant exec` and `--grant all` now hold in every child. A
+  child role or call that such a grant covers needs no parent roster entry and may exceed one of the
+  same name. It was refused before, with advice to give the grant that the run already had. So
+  `execute-epic-ticket` lands a ticket, and `epic-burndown` runs one, under
+  `--require-grants --grant exec`. A named grant stays limited to its roster entry. To hold a child
+  role to a limit whatever the run grants, map it in `options.profiles`. The refusal of an elevated
+  child role now names the grant that would admit it.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

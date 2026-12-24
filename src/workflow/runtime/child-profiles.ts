@@ -2,6 +2,7 @@ import type { HarnessDeclaration } from './harness-model.js';
 import type { ChildOptions, WorkflowDeclaration } from './child-model.js';
 import type { ExecutionPolicy } from './model.js';
 import type {
+  AccessClass,
   CapabilityManifest,
   ProfileLimits,
   ProfileOverride,
@@ -14,11 +15,15 @@ import { digest } from './json.js';
 import { roleLimitKeys } from './registered-option-keys.js';
 import { compileRoster } from './roster.js';
 import {
+  controlAccess,
   declaredRoleNames,
+  isElevated,
+  isRunWideGrant,
   profileGrantDigest,
   requireGrant,
   resolveCapabilities,
   registeredCapabilities,
+  runWideGrantCovers,
 } from './profiles.js';
 
 /** A live child capability boundary; private environment values never enter frame records. @internal */
@@ -84,10 +89,10 @@ function declaredDenialPolicy(
   return layer?.onPermissionDenied ?? definition.defaults?.onPermissionDenied;
 }
 
-function subset(child: ResolvedRole, parent: ResolvedRole, label: string): void {
+function subset(child: ResolvedRole, parent: ResolvedRole, label: string, advice: string): void {
   const reject = (field: string): never => {
     throw new Error(
-      `Child role ${label} exceeds parent role ${parent.name}: ${field}. Delegate a sufficient parent roster entry explicitly.`,
+      `Child role ${label} exceeds parent role ${parent.name}: ${field}. Delegate a sufficient parent roster entry explicitly.${advice}`,
     );
   };
   const rank = { none: 0, read: 1, write: 2, exec: 3 };
@@ -168,12 +173,12 @@ function subset(child: ResolvedRole, parent: ResolvedRole, label: string): void 
  * Hold a child to a pinned ceiling's harness and access: a roster entry delegates authority on its
  * own harness only, so a child role on another harness, or above the entry's access, is refused.
  */
-function pinned(child: ResolvedRole, parent: ResolvedRole, label: string): void {
+function pinned(child: ResolvedRole, parent: ResolvedRole, label: string, advice: string): void {
   if (parent.harness === undefined) return;
   const rank = { none: 0, read: 1, write: 2, exec: 3 };
   const reject = (field: string): never => {
     throw new Error(
-      `Child role ${label} exceeds parent role ${parent.name}: ${field}. Delegate a sufficient parent roster entry explicitly.`,
+      `Child role ${label} exceeds parent role ${parent.name}: ${field}. Delegate a sufficient parent roster entry explicitly.${advice}`,
     );
   };
   if (child.harness !== parent.harness)
@@ -211,9 +216,16 @@ function checkMapping(
 /**
  * Resolve declared child needs and, under `requireGrants`, check them against concrete parent roles
  * before child effects. `addDirs` delegate by literal membership in the parent role's; the parent's
- * roles were themselves checked against their parents', so this bounds every descendant. Without
- * `requireGrants` (ADR 0063 §5) the child's roles are its own: no parent role is compared, clamped
- * or granted, and the parent's override rules pass through unchanged. The names in
+ * roles were themselves checked against their parents', so this bounds every descendant that no
+ * run-wide grant covers.
+ *
+ * A run-wide grant (`write`, `exec`, `all`) holds in every child (#873): a role or call it covers
+ * needs no parent role and may exceed one, unless `options.profiles` maps the role. It changes only
+ * what is refused. A parent role still supplies limits, model and the like, so adding a grant on a
+ * resume does not change the identity of a completed child step.
+ *
+ * Without `requireGrants` (ADR 0063 §5) the child's roles are its own: no parent role is compared,
+ * clamped or granted, and the parent's override rules pass through unchanged. The names in
  * `options.profiles` are checked either way (#783). @internal
  */
 export function delegateCapabilities(
@@ -239,32 +251,42 @@ export function delegateCapabilities(
       },
       limits: (_name, policy) => policy,
     };
-  const bounds = new Map<string, ResolvedRole>();
+  const bounds = new Map<string, ResolvedRole | undefined>();
   // Own-key lookups only: roles named toString or valueOf must not read Object.prototype members.
-  const parentNameOf = (name: string): string =>
-    (Object.hasOwn(mapping, name) ? mapping[name] : name) ?? name;
-  const grants: string[] = [];
+  const mappedTo = (name: string): string | undefined =>
+    Object.hasOwn(mapping, name) ? mapping[name] : undefined;
+  // Named grants stay with their role in this workflow; only run-wide grants reach the child as is.
+  const grants: string[] = parentGrants.filter(isRunWideGrant);
   const pins: Record<string, string> = {};
   const overrides: ProfileOverride[] = [];
-  const bound = (name: string): ResolvedRole => {
-    const cached = bounds.get(name);
-    if (cached) return cached;
-    const parentName = parentNameOf(name);
-    const role = parent.profiles[parentName];
-    if (!Object.hasOwn(parent.profiles, parentName) || !role)
-      throw new Error(
-        `Child ${definition.name} role ${name} has no parent roster entry ${parentName}; declare one or map the role with options.profiles.`,
-      );
-    const limits = { ...role };
+  // A mapped role is held to its parent role: the map is the caller's own restriction.
+  const covered = (name: string, access: AccessClass): boolean =>
+    mappedTo(name) === undefined && runWideGrantCovers(access, grants);
+  /**
+   * The parent role behind a child role, with the parent's limit overrides. A same-named parent
+   * role on another harness has nothing to supply, so a covered role takes none from it.
+   */
+  const parentRole = (name: string): ResolvedRole | undefined => {
+    if (bounds.has(name)) return bounds.get(name);
+    const parentName = mappedTo(name) ?? name;
+    const found = Object.hasOwn(parent.profiles, parentName)
+      ? parent.profiles[parentName]
+      : undefined;
+    const child = Object.hasOwn(manifest.profiles, name) ? manifest.profiles[name] : undefined;
+    const foreign =
+      found?.harness !== undefined &&
+      found.harness !== child?.harness &&
+      covered(name, child?.access ?? 'exec');
+    const role = found === undefined || foreign ? undefined : { ...found };
     for (const rule of parentOverrides)
       if (rule.profile === '*' || rule.profile === parentName) {
         const values = { ...rule };
         Reflect.deleteProperty(values, 'profile');
-        Object.assign(limits, values);
+        if (role) Object.assign(role, values);
         overrides.push({ ...values, profile: name });
       }
-    bounds.set(name, limits);
-    return limits;
+    bounds.set(name, role);
+    return role;
   };
   // An omitted child policy inherits a failing ceiling instead of the resolver's default warn;
   // an explicit weaker policy is left in place so the subset check refuses it.
@@ -292,12 +314,27 @@ export function delegateCapabilities(
     webSearchReach(ceiling.codex) < webSearchReach(role.codex)
       ? { ...role, codex: { ...role.codex, webSearch: ceiling.codex.webSearch } }
       : role;
-  const checkProfile = (name: string, role: ResolvedRole): ResolvedRole => {
-    const ceiling = bound(name);
+  const checkProfile = (
+    name: string,
+    role: ResolvedRole,
+    access: AccessClass = role.access,
+  ): ResolvedRole => {
+    const ceiling = parentRole(name);
+    const advice =
+      mappedTo(name) === undefined && isElevated(access)
+        ? ` A grant of ${access} access for the whole run (--grant ${access}) also admits it.`
+        : '';
+    if (ceiling === undefined) {
+      if (covered(name, access)) return role;
+      throw new Error(
+        `Child ${definition.name} role ${name} has no parent roster entry ${name}; declare one or map the role with options.profiles.${advice}`,
+      );
+    }
     const inherited = inheritWebSearch(inheritDenials(name, role, ceiling), ceiling);
+    if (covered(name, access)) return inherited;
     const label = `${definition.name}.${name}`;
-    pinned(inherited, ceiling, label);
-    subset(inherited, ceiling, label);
+    pinned(inherited, ceiling, label, advice);
+    subset(inherited, ceiling, label, advice);
     requireGrant(ceiling, parentGrants, parentPins);
     return inherited;
   };
@@ -314,7 +351,11 @@ export function delegateCapabilities(
     } catch {
       continue;
     }
-    const ceiling = bound(name);
+    const ceiling = parentRole(name);
+    if (ceiling === undefined) {
+      delegated[name] = role;
+      continue;
+    }
     // Clamp to the effective ceiling here too: a grandchild otherwise treats the child's larger
     // declared limit as its own ceiling and can exceed the root's cap.
     const clamped = clampLimits(role, ceiling);
@@ -354,6 +395,7 @@ export function delegateCapabilities(
       },
     };
     delegated[name] = inherited;
+    if (covered(name, role.access)) continue;
     grants.push(name);
     pins[name] = profileGrantDigest(inherited);
   }
@@ -371,19 +413,28 @@ export function delegateCapabilities(
       const role = manifest.profiles[name];
       if (!role) throw new Error(`Unknown child role ${name}.`);
       if (harness === 'claude' || harness === 'codex') {
-        checkProfile(name, { ...role, [harness]: { ...role[harness], ...call } });
+        checkProfile(
+          name,
+          { ...role, [harness]: { ...role[harness], ...call } },
+          controlAccess(harness, call),
+        );
       } else {
         if (!definition) throw new Error(`Missing harness definition ${harness}.`);
         const { access, controls } = registeredCapabilities(definition, { ...call });
-        checkProfile(name, {
-          ...role,
-          harnessAccess: { ...role.harnessAccess, [harness]: access },
-          harnessCapabilities: { ...role.harnessCapabilities, [harness]: controls },
-        });
+        checkProfile(
+          name,
+          {
+            ...role,
+            harnessAccess: { ...role.harnessAccess, [harness]: access },
+            harnessCapabilities: { ...role.harnessCapabilities, [harness]: controls },
+          },
+          access,
+        );
       }
     },
     limits(name, policy) {
-      return clampLimits(policy, bound(name));
+      const ceiling = parentRole(name);
+      return ceiling === undefined ? policy : clampLimits(policy, ceiling);
     },
   };
 }

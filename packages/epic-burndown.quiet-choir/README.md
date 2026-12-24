@@ -62,7 +62,5 @@ rehearsed by execute-epic-ticket's cases.
 
 - Tickets run one at a time; there is no parallelism across tickets (execute-epic-ticket's worktree
   serves one unfinished run at a time).
-- It cannot run under `--require-grants`: the first child is refused when it starts, before any
-  agent call. What is missing is in
-  [execute-epic-ticket's limitations](../execute-epic-ticket.quiet-choir/README.md#known-limitations).
-  Run that package once per ticket instead.
+- Under `--require-grants`, pass `--grant exec`. It covers every ticket and its landing. This
+  package has no roster, so there is no entry to grant by name.

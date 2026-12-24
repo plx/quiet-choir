@@ -103,14 +103,24 @@ picked.
 
 ### requireGrants: delegation ceilings
 
-Under `requireGrants`, child roles map to parent roles of the same name by default, and
+Under `requireGrants`, a run-wide grant (`--grant write`, `--grant exec` or `--grant all`) holds in
+every child, at any depth. A child role or raw call that it covers needs no parent role and may ask
+for more than a parent role of the same name has. So a child package runs under
+`--require-grants --grant exec` without a matching entry in its parent. A grant of one entry
+(`--grant Fixer`) stays with that entry. A role that `options.profiles` maps is always held to the
+parent role it names, whatever the run grants, so use a map when a child must stay within a limit.
+The map binds the child it is passed to, not that child's own children.
+
+Without a covering run-wide grant, child roles map to parent roles of the same name by default, and
 `options.profiles` maps a child's role to a differently named parent role. Every entry the child
 lists is checked before child effects, even one this input never reaches. Tools, permissions,
 sandbox and native escape controls cannot exceed the delegated role; opaque controls require
 matching configuration. A child call's directories must be listed by the parent role (directory
 membership is literal). A child role without a parent role fails with
-`Child … role … has no parent roster entry …`, and one that asks for more fails explicitly. Raw
-call-site capabilities are checked too, even with `strictProfiles: false`.
+`Child … role … has no parent roster entry …`, and one that asks for more fails explicitly. For an
+elevated role that no map names, the message also names the run-wide grant that admits it; resume
+with it (`workflow resume RUN --grant exec`) and completed steps are reused. Raw call-site
+capabilities are checked too, even with `strictProfiles: false`.
 
 To compose work without a ceiling for an entry you do not need, compose a narrower child: a workflow
 whose roster lists only the entries it calls ([packages](packages.md#roster) shows the split). A
@@ -121,9 +131,10 @@ entry.
 
 Under `requireGrants`, child models/effort inherit the mapped parent's values when omitted. Parent
 `--profile` limit overrides pass through role mappings, and child call limits are bounded by the
-delegated parent limits. The child's entries remain the source of its requested tools; mapping never
-promotes it to additional parent tools. Workflow JavaScript remains trusted operator code, not a
-security sandbox.
+delegated parent limits, also under a run-wide grant. A covered role without a parent role keeps its
+own values. The child's entries remain the source of its requested tools; mapping never promotes it
+to additional parent tools. Workflow JavaScript remains trusted operator code, not a security
+sandbox.
 
 ### Observation
 

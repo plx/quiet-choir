@@ -12,6 +12,7 @@
   the last section)
 - Amended by #799 (§1) on 2026-12-24: `throwOn` ([ADR 0007](0007-durable-failure-outcomes.md)) is a
   per-call-only key, like `onError` and `retry`
+- Amended by #873 (§5): run-wide grants hold in every child (see the amendment below)
 - Builds on: [0011](0011-harness-controls-and-contracts.md) (typed harness controls),
   [0027](0027-typed-harness-registry-and-integration-helpers.md) (registered harnesses) and
   [0062](0062-type-call-site-adddirs-by-profile-roots.md) (literal inference in `defineWorkflow`)
@@ -245,3 +246,27 @@ Only the names are checked. Comparing capabilities, clamping limits and requirin
 belong to `requireGrants`, so by default a child's roles remain its own. The option keeps its name,
 as the #726 amendment of [ADR 0010](0010-agent-profiles-and-grants.md) decided. The map stays out of
 step and child identity.
+
+## Amendment: run-wide grants hold in every child (#873, 2026-12-24)
+
+Section 5 kept ADR 0010's delegation: a child got only the roles that its parent handed down, never
+the run's own `write`, `exec` or `all` grant. A child agent that got a directory at the call was
+therefore always refused, and the message advised the grant that the run already had.
+`execute-epic-ticket` stopped at its landing child under `--require-grants --grant exec`, after the
+ticket had been implemented.
+
+A class or `all` grant now holds for the whole run. The operator approved that class, and the same
+call already ran outside a child. In detail:
+
+- A child role or raw call that a run-wide grant covers needs no parent role and may exceed one of
+  the same name. Two packages that both have a `Mechanic` therefore compose.
+- A named grant stays limited to its role, and reaches a child only through that role's ceiling.
+- A role that `options.profiles` maps is held to the parent role under every grant. The map is the
+  parent author's own limit, and it is the way to ask for one. It binds that child only.
+- A grant decides only what is refused. A parent role still supplies the model, effort, limits,
+  denial policy and web-search mode that a child role leaves out. If a grant changed those, adding
+  one on a resume would change the identity of completed child steps. A parent role of the same name
+  on another harness supplies nothing to a covered role.
+
+Considered and not chosen: keeping children stricter and saying so in the refusal. An operator would
+have had to run each child package on its own.

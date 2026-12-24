@@ -113,6 +113,26 @@ const reservedRoleNames: readonly string[] = [
   '__proto__',
 ];
 const rank: Record<AccessClass, number> = { none: 0, read: 1, write: 2, exec: 3 };
+/** Whether a role with this access needs a grant under `requireGrants`. @internal */
+export function isElevated(access: AccessClass): boolean {
+  return rank[access] >= rank.write;
+}
+/** The run-wide grants: an access class, or every role. Any other grant names one role. */
+const runWideGrants: readonly string[] = ['write', 'exec', 'all'];
+
+/** Whether a grant is run-wide, so it holds in every child too (ADR 0063 §5). @internal */
+export function isRunWideGrant(grant: string): boolean {
+  return runWideGrants.includes(grant);
+}
+
+/** Whether one of these grants is run-wide and covers `access`. @internal */
+export function runWideGrantCovers(access: AccessClass, grants: readonly string[]): boolean {
+  return (
+    grants.includes('all') ||
+    grants.includes('exec') ||
+    (rank[access] <= rank.write && grants.includes('write'))
+  );
+}
 
 /** Infer exposed tool access conservatively; unknown/MCP tools require exec. @internal */
 export function toolAccess(tools: readonly string[]): AccessClass {
@@ -207,7 +227,7 @@ export function elevatedRoleNames(
   return [...new Set([manifest.defaultProfile, ...declaredRoleNames(definition)])].filter(
     (name) => {
       const role = Object.hasOwn(manifest.profiles, name) ? manifest.profiles[name] : undefined;
-      return role !== undefined && rank[role.access] >= rank.write;
+      return role !== undefined && isElevated(role.access);
     },
   );
 }
@@ -475,10 +495,8 @@ export function requireGrant(
   unrecognized?: readonly string[],
 ): void {
   if (
-    rank[access] < rank.write ||
-    grants.includes('all') ||
-    grants.includes('exec') ||
-    (access === 'write' && grants.includes('write')) ||
+    !isElevated(access) ||
+    runWideGrantCovers(access, grants) ||
     (grants.includes(profile.name) && pins[profile.name] === profileGrantDigest(profile))
   )
     return;

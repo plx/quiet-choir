@@ -36,6 +36,10 @@ remap, `strictProfiles` and the record and manifest field names (`capabilities.p
 the runtime still spells a roster call's entry as `profile` in its request, so roster call identity
 is unchanged. The Decision and Consequences below describe the original design.
 
+Amended by #873 (2026-12-24): the class and `all` grants are grants for the whole run, inline
+children included. A named grant stays limited to its role. See the #873 amendment of
+[ADR 0063](0063-bound-agents-and-typed-rosters.md).
+
 ## Context
 
 Shared per-call settings hide role capabilities and place operator controls in workflow input.
