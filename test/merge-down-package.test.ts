@@ -21,6 +21,7 @@ import {
   needsCommit,
   plain,
   publishPlan,
+  refLockContention,
   replyFor,
   reviewFindings,
   underLimit,
@@ -180,6 +181,17 @@ describe('publishPlan', () => {
     ).toEqual({
       refused: `worktree belongs to another run (the checked head ${checked} does not descend from this run's synced head ${seen}); re-run this PR from the start`,
     });
+  });
+});
+
+describe('refLockContention', () => {
+  it.each([
+    ["error: cannot lock ref 'refs/remotes/origin/main': is at 1a but expected 2b", true],
+    ["fatal: Unable to create '/repo/.git/packed-refs.lock': File exists.", true],
+    ["fatal: Unable to create '/repo/.git/packed-refs.lock': Permission denied", false],
+    ['fatal: Could not read from remote repository.', false],
+  ])('%s: %s', (stderr, contended) => {
+    expect(refLockContention(stderr)).toBe(contended);
   });
 });
 

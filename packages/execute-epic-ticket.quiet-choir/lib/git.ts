@@ -13,7 +13,13 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { Settled, StepContext, WorkflowContext } from 'quiet-choir';
-import { checkedOut, git, rebaseInProgress, run } from '../../merge-down.quiet-choir/lib/git.js';
+import {
+  checkedOut,
+  fetchRefs,
+  git,
+  rebaseInProgress,
+  run,
+} from '../../merge-down.quiet-choir/lib/git.js';
 import { stripAnsi } from '../../merge-down.quiet-choir/lib/policy.js';
 import {
   Published,
@@ -199,16 +205,15 @@ export function start(ctx: WorkflowContext, id: string, input: StartInput): Prom
       let worktreeCreated = false;
       if (!existsSync(join(W, '.git'))) {
         await mkdir(paths.root, { recursive: true });
-        await git(context, context.cwd, ['fetch', '--quiet', 'origin', base]);
+        await fetchRefs(context, context.cwd, ['--quiet', 'origin', base]);
         await git(context, context.cwd, ['worktree', 'add', '--detach', W, target]);
         worktreeCreated = true;
       }
       await mkdir(input.dir, { recursive: true });
-      await git(context, W, ['fetch', '--quiet', 'origin', base]);
+      await fetchRefs(context, W, ['--quiet', 'origin', base]);
       // --prune drops the tracking ref of a ticket branch deleted on origin (only under this
       // refspec's destination), so a deleted branch's last SHA never becomes the push lease.
-      await git(context, W, [
-        'fetch',
+      await fetchRefs(context, W, [
         '--quiet',
         '--prune',
         'origin',

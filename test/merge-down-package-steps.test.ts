@@ -21,10 +21,12 @@ import {
   runWorkflow,
   z,
   type ProcessRunner,
+  type StepContext,
   type WorkflowContext,
 } from '../src/index.js';
 import { github, type GithubClient } from '../src/integrations/github.js';
 import { parseGithubRepo, prHeadRead } from '../src/integrations/github-model.js';
+import { shimGit } from './git-shim.js';
 
 // The package imports `quiet-choir`, which resolves to dist/, and npm run check typechecks and
 // tests before it builds. So the import maps to src/ here, and the modules load by a computed
@@ -42,7 +44,13 @@ const { runCheck } = await lib<{
     input: { workdir: string; pr: number; dir: string; label: string; command: string },
   ) => Promise<unknown>;
 }>('checks');
-const { ownedAgent, sync } = await lib<{
+const { fetchRefs, ownedAgent, sync } = await lib<{
+  fetchRefs: (
+    context: StepContext,
+    cwd: string,
+    args: readonly string[],
+    delaysMs?: readonly number[],
+  ) => Promise<void>;
   sync: (
     ctx: WorkflowContext,
     id: string,
@@ -380,6 +388,53 @@ describe('sync of a PR into the default branch', () => {
       forkSource: 'merge-base',
       ownCommits: 1,
     });
+  });
+
+  // A fetch in the checkout that shares the worktree's refs, caught at the wrong moment (#750).
+  const locked = {
+    stderr:
+      "error: cannot lock ref 'refs/remotes/origin/main': is at 1111111 but expected 2222222\n",
+  };
+
+  it('repeats a fetch that lost a race for a ref lock (#750)', async () => {
+    // The first fetch creates the worktree; the third updates every ref.
+    const fetches = await shimGit(real, 'fetch', { 1: locked, 3: locked });
+    expect(await synced(false)).toMatchObject({ status: 'rebased', ownCommits: 1 });
+    expect(await fetches()).toBe(4);
+    // measured: 3.4 s alone, 3.7 s beside two other suites, on a loaded machine (1 s is the waits)
+  }, 15_000);
+
+  it('does not repeat a fetch that failed for another reason', async () => {
+    const fetches = await shimGit(real, 'fetch', {
+      1: { stderr: 'fatal: Could not read from remote repository.\n' },
+    });
+    await expect(synced(false)).rejects.toThrow('Could not read from remote repository');
+    expect(await fetches()).toBe(1);
+  });
+
+  it('gives up on a ref lock that stays, with git’s own message', async () => {
+    const stale = {
+      stderr:
+        "error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/r/.git/refs/remotes/origin/main.lock': File exists.\n",
+    };
+    const fetches = await shimGit(real, 'fetch', { 1: stale, 2: stale, 3: stale });
+    const run = runWorkflow(
+      definition((ctx) =>
+        ctx.step('fetch', {
+          input: null,
+          schema: z.null(),
+          run: async (context) => {
+            await fetchRefs(context, real, ['--quiet', 'origin'], [0, 0]);
+            return null;
+          },
+        }),
+      ),
+      setup(),
+    );
+    await expect(run).rejects.toThrow(
+      /git fetch --quiet origin exited 1: .*main\.lock': File exists/u,
+    );
+    expect(await fetches()).toBe(3);
   });
 
   it.each([

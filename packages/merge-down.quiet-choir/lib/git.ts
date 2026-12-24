@@ -10,6 +10,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   z,
   type ExecResult,
@@ -18,7 +19,14 @@ import {
   type WorkflowContext,
 } from 'quiet-choir';
 import { Sync, type Sync as SyncResult } from '../contracts.js';
-import { foreignWorktree, forkPointRef, localBranch, publishPlan, stripAnsi } from './policy.js';
+import {
+  foreignWorktree,
+  forkPointRef,
+  localBranch,
+  publishPlan,
+  refLockContention,
+  stripAnsi,
+} from './policy.js';
 
 /** Where a run keeps its worktree and state: `<root>/worktree` and `<root>/state/pr-N`. */
 export interface Paths {
@@ -51,6 +59,12 @@ export async function run(
   return result;
 }
 
+/** The error of a git command that exited nonzero, with the output's tail. */
+function gitFailure(args: readonly string[], result: ExecResult): Error {
+  const detail = (result.stderr || result.stdout).trim().slice(-2000);
+  return new Error(`git ${args.join(' ')} exited ${String(result.code)}: ${detail}`);
+}
+
 /** Run git in `cwd` and return its trimmed stdout; a nonzero exit throws with the output's tail. */
 export async function git(
   context: StepContext,
@@ -63,10 +77,7 @@ export async function git(
     ...(options.env === undefined ? {} : { env: options.env }),
     ...(options.large ? { maxOutputBytes: LARGE } : {}),
   });
-  if (result.code !== 0) {
-    const detail = (result.stderr || result.stdout).trim().slice(-2000);
-    throw new Error(`git ${args.join(' ')} exited ${String(result.code)}: ${detail}`);
-  }
+  if (result.code !== 0) throw gitFailure(args, result);
   if (result.truncated) throw new Error(`git ${args.join(' ')}: output was truncated`);
   return result.stdout.trim();
 }
@@ -74,6 +85,31 @@ export async function git(
 /** Whether git exits 0. */
 async function gitOk(context: StepContext, cwd: string, args: readonly string[]): Promise<boolean> {
   return (await run(context, ['git', ...args], { cwd })).code === 0;
+}
+
+/** The waits before each repeated fetch, in milliseconds. */
+const FETCH_DELAYS_MS = [500, 2_000, 5_000];
+
+/**
+ * Run `git fetch` with `args` in `cwd`. The worktree shares its refs with the checkout the run was
+ * launched from, so a fetch someone runs there can hold a ref lock for a moment: a fetch that fails
+ * on one is repeated after each of `delaysMs`. Any other failure, or the last attempt's, throws.
+ */
+export async function fetchRefs(
+  context: StepContext,
+  cwd: string,
+  args: readonly string[],
+  delaysMs: readonly number[] = FETCH_DELAYS_MS,
+): Promise<void> {
+  const argv = ['fetch', ...args];
+  for (let attempt = 0; ; attempt++) {
+    // Git translates its messages, and the retry reads them.
+    const result = await run(context, ['git', ...argv], { cwd, env: { LC_ALL: 'C' } });
+    if (result.code === 0) return;
+    const wait = delaysMs[attempt];
+    if (wait === undefined || !refLockContention(result.stderr)) throw gitFailure(argv, result);
+    await delay(wait, undefined, { signal: context.signal });
+  }
 }
 
 const remoteBranchExists = (context: StepContext, W: string, branch: string): Promise<boolean> =>
@@ -98,7 +134,7 @@ export async function rebaseInProgress(context: StepContext, W: string): Promise
 async function ensureWorktree(context: StepContext, paths: Paths, base: string): Promise<boolean> {
   if (existsSync(join(paths.workdir, '.git'))) return false;
   await mkdir(paths.root, { recursive: true });
-  await git(context, context.cwd, ['fetch', '--quiet', 'origin', base]);
+  await fetchRefs(context, context.cwd, ['--quiet', 'origin', base]);
   await git(context, context.cwd, ['worktree', 'add', '--detach', paths.workdir, `origin/${base}`]);
   return true;
 }
@@ -204,7 +240,7 @@ export function sync(ctx: WorkflowContext, id: string, input: SyncInput): Promis
       const W = paths.workdir;
       const created = await ensureWorktree(context, paths, base);
       await mkdir(paths.dir, { recursive: true });
-      await git(context, W, ['fetch', '--quiet', '--prune', 'origin']);
+      await fetchRefs(context, W, ['--quiet', '--prune', 'origin']);
       await run(context, ['git', 'rebase', '--abort'], { cwd: W });
       await run(context, ['git', 'merge', '--abort'], { cwd: W });
       await git(context, W, ['reset', '--quiet', '--hard']);

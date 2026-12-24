@@ -89,6 +89,11 @@ the native script's (`-merge-down/`, `merge-down/pr-N`), so a package run never 
 native script while both existed. The fork-point refs (`refs/merge-down/fork-point/<pr>`) are
 deliberately shared, so a stack recorded by either tool is honored by both.
 
+The worktree shares all its refs with the checkout the run was launched from. A `git fetch` that you
+or an editor runs there can hold a ref lock at the moment the run fetches, so a fetch that fails on
+a ref lock is repeated up to three times within a few seconds. A lock file that stays (left by a
+crashed git) fails the run with git's own message.
+
 One root serves one unfinished run at a time: every run checks out its own PR's branch in the same
 `worktree/`. A run resumed after another PR's run used the root finds that branch checked out, and
 blocks (`worktree belongs to another run`) instead of working there: each agent that edits the

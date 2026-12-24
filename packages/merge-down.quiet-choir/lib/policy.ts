@@ -208,6 +208,14 @@ export function publishPlan(state: {
   return { action: 'push' };
 }
 
+/**
+ * Whether git failed because another git process held a ref or its lock file, which lasts a moment:
+ * a fetch running at the same time in a checkout that shares the refs, for example.
+ */
+export function refLockContention(stderr: string): boolean {
+  return /cannot lock ref|Unable to create '[^']*\.lock': File exists/i.test(stderr);
+}
+
 /** Counts of Codex's `[P0]`-`[P3]` priority tags in a review. */
 export interface ReviewCounts {
   readonly findings: number;

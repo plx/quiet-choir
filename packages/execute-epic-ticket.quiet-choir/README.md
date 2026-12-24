@@ -114,6 +114,9 @@ script's `-epic-burndown/`, but the branches do not: a ticket's branch is `epic-
 or PR either tool made is the same ticket. The landing child uses `<root>/merge-down` when `root` is
 given, else its own default root.
 
+The worktree shares its refs with the checkout the run was launched from, so a fetch that fails on a
+ref lock held by a `git fetch` there is repeated for a few seconds, as merge-down's is.
+
 ## How it works
 
 | Stage     | Who (model / effort)                                                   | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
