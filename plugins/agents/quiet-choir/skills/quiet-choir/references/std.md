@@ -38,7 +38,7 @@ prove replay behaviour, not the quality of a model's work.
 | Make independent edits in parallel worktrees and merge them       | `isolatedEdits`                           | [Parallel edits](#parallel-edits)                            |
 | Get a human's approval of a plan before acting on it              | `approvedPlan`, `planCall`                | [Approved plan](#approved-plan)                              |
 | Repeat a discovery round until it comes back dry                  | `std.flow.untilDry`                       | none; see `std.flow` below                                   |
-| Revise a structured draft, or with calls of your own              | `std.flow.untilApproved`                  | none; see `std.flow` below                                   |
+| Revise a structured draft, or with calls of your own              | `std.flow.untilApproved`                  | [Typed review/revise](patterns.md#typed-reviewrevise)        |
 | Revise until a reviewer approves                                  | `reviewRevise`                            | [Bounded review/revise](patterns.md#bounded-reviewrevise)    |
 | Ask one panelist per item and keep a quorum                       | `tolerantPanel`                           | [Failure-tolerant panel](patterns.md#failure-tolerant-panel) |
 

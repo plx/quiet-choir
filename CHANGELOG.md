@@ -185,8 +185,8 @@
   0068). Your `review` and `revise` callbacks make the calls, so the verdict has your own type, its
   schema can depend on the draft, and a revision can apply a patch in code. The callbacks return
   `Settled` results: a failed call ends the loop, comes back in `failure`, and is replayed on resume
-  without a retry. `std.patterns.critiqueRevise` now runs on this loop, with the same step IDs and
-  identities.
+  without a retry. The `typed-revise` recipe shows it. `std.patterns.critiqueRevise` now runs on
+  this loop, with the same step IDs and identities.
 - Breaking: remove the deprecated `decision(ctx, transport).choose` helper and give its type names
   to the current decision types (#649; amends ADR 0066). Use `ctx.decide` with a decision provider.
   In `quiet-choir/decision`, `ProtocolQuestion` is now `DecisionQuestion`, `AnswerOf` is

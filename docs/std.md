@@ -799,6 +799,8 @@ For a text draft with ready prompts, a critique schema and a team, use
 [`critiqueRevise`](#critiquerevise), which is built on this loop. One panel of critics and one
 revision is not a loop: write a settled map and one call.
 
+Recipe: [typed-revise](../examples/patterns/typed-revise.workflow.ts).
+
 ### waves
 
 `std.flow.waves(ctx, { id, items, key, dependsOn, concurrency?, version?, run })` runs items in

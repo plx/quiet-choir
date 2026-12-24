@@ -36,6 +36,7 @@ import hunt from '../examples/patterns/loop-until-dry.workflow.js';
 import pipeline from '../examples/patterns/per-item-pipeline.workflow.js';
 import stageLimits from '../examples/patterns/stage-limits.workflow.js';
 import revise from '../examples/patterns/review-revise.workflow.js';
+import typedRevise from '../examples/patterns/typed-revise.workflow.js';
 import * as std from '../src/std/index.js';
 import { capabilityManifest } from '../src/workflow/runtime/profiles.js';
 import helper from '../examples/patterns/reusable-helper.workflow.js';
@@ -309,6 +310,40 @@ it('bounded review/revise returns exhaustion as data and replays without new rev
   ]);
 });
 
+const missing = (...tasks: string[]) =>
+  JSON.stringify({
+    issues: tasks.map((fix) => ({ where: 'the end', problem: 'No task does it.', fix })),
+  });
+
+it('typed review/revise patches a structured draft in code until a review approves it', async () => {
+  const harness = new Fake((request) => {
+    if (request.call.stepId === 'plan/round/0/review') return missing('a rollback');
+    if (request.call.stepId === 'plan/round/1/review') return missing();
+    return JSON.stringify({ draft: ['write the rollback'] });
+  });
+  const result = await replayAfterTail(typedRevise, { draft: ['migrate'], rounds: 3 }, harness);
+  expect(result.output).toEqual({
+    approved: true,
+    draft: ['migrate', 'write the rollback'],
+    status: 'complete',
+  });
+  expect(harness.calls.map((request) => request.call.stepId)).toEqual([
+    'plan/round/0/review',
+    'plan/round/0/revise',
+    'plan/round/1/review',
+  ]);
+});
+
+it('typed review/revise returns a failed revision as data and never retries it', async () => {
+  const harness = new Fake((request) => {
+    if (request.call.stepId.endsWith('/review')) return missing('a rollback');
+    throw new Error('The writer is unavailable');
+  });
+  const result = await replayAfterTail(typedRevise, { draft: ['migrate'], rounds: 3 }, harness);
+  expect(result.output).toEqual({ approved: false, draft: ['migrate'], status: 'degraded' });
+  expect(harness.count('plan/round/0/revise')).toBe(1);
+});
+
 it('reusable helper gives repeated leaf IDs distinct stable file scopes', async () => {
   const harness = new Fake((request) => request.options.prompt);
   const result = await replayAfterTail(helper, { paths: ['src/a.ts', 'src/b.ts'] }, harness);
@@ -344,6 +379,7 @@ it('each roster recipe asks for grants only on the write entries it calls', () =
   expect(required(extraction)).toEqual([]);
   expect(required(helper)).toEqual([]);
   expect(required(revise)).toEqual([]);
+  expect(required(typedRevise)).toEqual([]);
 });
 
 it('bound agent applies one set of options to every call and places each item itself', async () => {

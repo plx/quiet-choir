@@ -192,8 +192,12 @@ or schema and belongs to `std.flow`. It fixes what the hand-written loops disagr
 
 The library now has three shapes. `critiqueRevise` is for a text draft, with ready prompts, lenses
 and a critique schema. It runs on `untilApproved`; its step IDs and identities did not change.
-`untilApproved` is for every other loop. A panel of critics followed by one revision is no loop: a
-settled map and one settled call say it as briefly as a helper would.
+`untilApproved` is for every other loop. Of the ports named in #766, the audit and repair loop of
+prd-decompose fits it: the draft is the backlog, the audit's schema lists the backlog's own ticket
+IDs, code applies the repair as a patch, and `failure` tells a failed audit from a failed repair.
+requirements-to-prd and prd-to-spec do not. Each has a panel of critics followed by one revision
+that nobody reviews, which is no loop: a settled map and one settled call say it as briefly as a
+helper would.
 
 Rejected:
 

@@ -40,6 +40,11 @@
     "kind": "workflow"
   },
   {
+    "id": "pattern-typed-revise",
+    "file": "typed-revise.workflow.ts",
+    "kind": "workflow"
+  },
+  {
     "id": "pattern-reusable-helper",
     "file": "reusable-helper.workflow.ts",
     "kind": "workflow"
