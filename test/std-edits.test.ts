@@ -305,13 +305,45 @@ describe('isolatedEdits', () => {
     const result = await runWorkflow(
       edit([jobA], {
         base: { commit: base },
-        merge: { strategy: 'squash', commit: { message: 'Integrate the edits' } },
+        merge: { strategy: 'squash', commit: { message: 'Integrate the edits' }, onto: base },
       }),
       { ...options(harness), input: null },
     );
     expect(seen).toEqual(['shared\n']);
     const commitId = outcome(result).merge?.commit ?? '';
     expect((await git('log', '-1', '--format=%s', commitId)).trim()).toBe('Integrate the edits');
+    // onto, not HEAD, is the parent, and the released result schema has no base.
+    expect((await git('rev-parse', `${commitId}^`)).trim()).toBe(base);
+    expect(outcome(result).merge).not.toHaveProperty('base');
+  }, 20_000);
+
+  it('returns a merge that from publishes exactly, once the pinned base is added', async () => {
+    const result = await runWorkflow(
+      workflow('publish-edits', async (ctx) => {
+        const { merge } = await edits.isolatedEdits(ctx, {
+          id: 'edits',
+          team: { editor: ctx.claude.bind({}) },
+          items: [jobA],
+          key: (job) => job.id,
+          task: () => 'Edit.',
+          merge: { onto: base },
+        });
+        if (merge === null) throw new Error('Nothing merged');
+        return ctx.merge('publish', [], { from: { ...merge, base }, target: 'checkout' });
+      }),
+      { ...options(editor([jobA])), input: null },
+    );
+    const head = (await git('rev-parse', 'HEAD')).trim();
+    expect(result.output).toMatchObject({ base, commit: head });
+    expect((await git('rev-parse', `${head}^`)).trim()).toBe(base);
+    expect(await show(head, 'src/a/a.txt')).toBe('A\n');
+  }, 20_000);
+
+  it('passes on an onto without a value, which ctx.merge refuses, instead of dropping it', async () => {
+    const merge = { onto: undefined } as unknown as edits.EditMergeOptions;
+    await expect(
+      runWorkflow(edit([jobA], { merge }), { ...options(editor([jobA])), input: null }),
+    ).rejects.toThrow('onto must be a full commit ID');
   }, 20_000);
 
   it('returns no commit when every change conflicts', async () => {

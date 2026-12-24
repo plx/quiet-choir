@@ -59,6 +59,11 @@ describe('placement', () => {
     expect(kit.placement({ worktree: { base: 'main' } })).toEqual({
       placement: { cwd: null, addDirs: null, worktree: { base: 'main' } },
     });
+    // Read access is part of the calls' identity, so a completed item must show it; the default is not.
+    expect(kit.placement({ worktree: { access: 'read' } })).toEqual({
+      placement: { cwd: null, addDirs: null, worktree: { base: 'HEAD', access: 'read' } },
+    });
+    expect(kit.placement({ worktree: { access: 'write' } })).toEqual(fresh);
   });
 
   it('treats the legacy worktree spelling like true and never throws on another value', () => {

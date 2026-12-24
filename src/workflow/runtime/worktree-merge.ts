@@ -1,4 +1,6 @@
 import { commitId, mergeTreeOutput, type WorktreeGit } from '../../worktrees/git.js';
+import { ExecError } from './exec-error.js';
+import { refusedMerge } from './merge-refusal.js';
 import type { HarnessInvocation } from './model.js';
 import type { StepRecord } from './record.js';
 import type {
@@ -173,6 +175,16 @@ export interface TargetCheckRuntime {
   administer<T>(work: () => Promise<T>): Promise<T>;
 }
 
+/** Whether Git ran and exited nonzero, unlike a spawn failure, a timeout or a signal. */
+function gitRefused(error: unknown): error is ExecError {
+  return (
+    error instanceof ExecError &&
+    error.kind === 'process' &&
+    error.diagnostics.signal === null &&
+    (error.diagnostics.code ?? 0) !== 0
+  );
+}
+
 async function branchFree(
   runtime: TargetCheckRuntime,
   ref: string,
@@ -182,13 +194,20 @@ async function branchFree(
     runtime.git.run(runtime.repo, ['worktree', 'list', '--porcelain', '-z'], invocation),
   );
   if (listed.stdout.split('\0').includes(`branch ${ref}`))
-    throw new Error(
-      `Merge target ${ref} is checked out; use target: 'checkout' explicitly for this checkout.`,
+    throw refusedMerge(
+      { reason: 'branch-occupied', target: ref },
+      new Error(
+        `Merge target ${ref} is checked out; use target: 'checkout' explicitly for this checkout.`,
+      ),
     );
   const symbolic = await runtime.git.run(runtime.repo, ['symbolic-ref', '-q', ref], invocation, {
     codes: [0, 1],
   });
-  if (symbolic.code === 0) throw new Error('Merge branch target cannot be a symbolic ref.');
+  if (symbolic.code === 0)
+    throw refusedMerge(
+      { reason: 'invalid-target', target: ref },
+      new Error('Merge branch target cannot be a symbolic ref.'),
+    );
 }
 async function cleanCheckout(
   runtime: TargetCheckRuntime,
@@ -201,7 +220,10 @@ async function cleanCheckout(
       invocation,
     )
   )
-    throw new Error('Merge target checkout is dirty; commit or stash changes before integration.');
+    throw refusedMerge(
+      { reason: 'dirty-target', target: 'HEAD' },
+      new Error('Merge target checkout is dirty; commit or stash changes before integration.'),
+    );
 }
 
 /**
@@ -209,7 +231,8 @@ async function cleanCheckout(
  * be a valid ref name (`git check-ref-format`, which fails with an `ExecError`), not checked
  * out in any worktree and not a symbolic ref; a `checkout` target must have no uncommitted or
  * untracked changes. A `ref` target is checked by the merge itself. The real merge and the dry-run
- * preview both run this function, so a rehearsal fails exactly as the real run would (#312).
+ * preview both run this function, so a rehearsal fails exactly as the real run would (#312), with
+ * the same reason (#796).
  * @internal
  */
 export async function checkMergeTarget(
@@ -219,7 +242,13 @@ export async function checkMergeTarget(
   invocation: HarnessInvocation,
 ): Promise<void> {
   if (kind === 'branch') {
-    await runtime.git.run(runtime.repo, ['check-ref-format', ref], invocation);
+    await runtime.git
+      .run(runtime.repo, ['check-ref-format', ref], invocation)
+      .catch((error: unknown) => {
+        throw gitRefused(error)
+          ? refusedMerge({ reason: 'invalid-target', target: ref }, error)
+          : error;
+      });
     await branchFree(runtime, ref, invocation);
   }
   if (kind === 'checkout') await cleanCheckout(runtime, invocation);
@@ -250,13 +279,26 @@ export async function checkPublication(
 ): Promise<boolean> {
   if (prepared.target === 'checkout') {
     await cleanCheckout(checks, invocation);
-    if ((await checkoutBranch(checks, invocation)) !== prepared.checkoutBranch)
-      throw new Error('Merge checkout branch changed since integration was prepared.');
+    const branch = await checkoutBranch(checks, invocation);
+    if (branch !== prepared.checkoutBranch)
+      throw refusedMerge(
+        {
+          reason: 'branch-changed',
+          target: prepared.ref,
+          expected: prepared.checkoutBranch,
+          actual: branch,
+        },
+        new Error('Merge checkout branch changed since integration was prepared.'),
+      );
   } else if (prepared.target === 'branch') await branchFree(checks, prepared.ref, invocation);
   const current = await tip();
   if (current === result.commit) return true;
-  if (current !== prepared.expected)
-    throw new Error('Merge target changed since integration was prepared.');
+  const { ref: target, expected } = prepared;
+  if (current !== expected)
+    throw refusedMerge(
+      { reason: 'target-moved', target, expected, actual: current },
+      new Error('Merge target changed since integration was prepared.'),
+    );
   return false;
 }
 
@@ -264,8 +306,9 @@ export async function checkPublication(
  * Integrate `changes` onto `base` in order, without an index, checkout or ref update: each input
  * with a commit is merged with `merge-tree --write-tree` (onto a virtual commit whose parent is the
  * input's base, except under the `merge` strategy) and committed with `commit-tree`; a conflicting
- * input is reported and skipped, or fails the merge under `onConflict: 'fail'`. The real merge and
- * the dry-run preview both compute through this function. @internal
+ * input is reported and skipped. Under `onConflict: 'fail'` a conflict fails the merge once every
+ * input has been tried, so the refusal lists each conflicting input. The real merge and the dry-run
+ * preview both compute through this function. @internal
  */
 export async function computeIntegration(
   runtime: IntegrationRuntime,
@@ -308,10 +351,6 @@ export async function computeIntegration(
     const parsed = mergeTreeOutput(result);
     if (result.code === 1) {
       conflicts.push({ commit: change.commit, files: parsed.conflicts });
-      if (options.onConflict === 'fail')
-        throw new Error(
-          `Merge input ${change.commit} conflicts${parsed.conflicts.length ? `: ${parsed.conflicts.join(', ')}` : '.'}`,
-        );
       continue;
     }
     last = {
@@ -327,6 +366,14 @@ export async function computeIntegration(
     );
     merged.push(change.commit);
   }
+  const [conflict] = conflicts;
+  if (conflict && options.onConflict === 'fail')
+    throw refusedMerge(
+      { reason: 'conflict', conflicts },
+      new Error(
+        `Merge input ${conflict.commit} conflicts${conflict.files.length ? `: ${conflict.files.join(', ')}` : '.'}`,
+      ),
+    );
   if (strategy === 'squash' && merged.length) {
     const tree = commitId(await git.text(repo, ['rev-parse', `${current}^{tree}`], invocation));
     current = await runtime.commit(
@@ -342,7 +389,57 @@ export async function computeIntegration(
     // requested message; the generated-message commit it replaces stays unreferenced.
     current = await runtime.commit(last.tree, last.parents, custom.message, date, identity);
   }
-  return { commit: current, merged, conflicts };
+  return { base, commit: current, merged, conflicts };
+}
+
+/**
+ * The commit that `onto` or `from` pins a merge's start to, or undefined for an unpinned merge.
+ * @internal
+ */
+export function pinnedBase(options: MergeOptions): string | undefined {
+  return options.from?.base ?? options.onto;
+}
+
+/**
+ * The commit a merge starts from, given what its target holds: the commit that `onto` or `from`
+ * pins, otherwise the target's own or HEAD. `target` is the ref the merge moves, `HEAD` for the
+ * checkout, or null for a run-owned ref, which holds nothing yet; `tip` is its commit, or null. A
+ * pinned target that holds another commit is refused, except that `from` accepts one that already
+ * holds the result. The real merge and the dry-run preview both decide here (#768). @internal
+ */
+export function mergeStart(
+  options: MergeOptions,
+  target: string | null,
+  tip: string | null,
+  head: string | null,
+): string {
+  const pinned = pinnedBase(options);
+  if (pinned === undefined || (target === 'HEAD' && tip === null)) {
+    const start = tip ?? head;
+    if (start === null) throw noMergeBase();
+    return start;
+  }
+  if (target !== null && tip !== null && tip !== pinned && tip !== options.from?.commit)
+    throw refusedMerge(
+      { reason: 'target-moved', target, expected: pinned, actual: tip },
+      new Error(
+        `Merge target ${target} is at ${tip}, not at ${pinned} as ${options.from ? 'from.base' : 'onto'} requires.`,
+      ),
+    );
+  return pinned;
+}
+
+/** Every commit a merge names, which must be in the repository. @internal */
+export function mergeCommits(
+  changes: readonly WorktreeChange[],
+  options: MergeOptions,
+): readonly string[] {
+  const pinned = pinnedBase(options);
+  return [
+    ...(pinned === undefined ? [] : [pinned]),
+    ...(options.from === undefined ? [] : [options.from.commit]),
+    ...changes.flatMap(({ base, commit }) => (commit === null ? [base] : [base, commit])),
+  ];
 }
 
 /**
@@ -370,6 +467,52 @@ export async function preparedResult(
       invocation,
     )
   );
+}
+
+/** The refusal of a merge with no commit to start from. @internal */
+export function noMergeBase(): Error {
+  return refusedMerge(
+    { reason: 'no-base' },
+    new Error('Merge requires a committed HEAD or existing target branch.'),
+  );
+}
+
+/** The refusal of a merge whose input names a commit that the repository lacks. @internal */
+export function unavailableMergeInput(): Error {
+  return refusedMerge(
+    { reason: 'input-unavailable' },
+    new Error('Merge input commit is unavailable in this repository.'),
+  );
+}
+
+/**
+ * Refuse a `from` result that does not descend from the start of its merge. A real result always
+ * does; one built by hand could rewind a branch. `target` is the ref to name in the refusal. The real
+ * merge and the dry-run preview both run it (#768). @internal
+ */
+export async function checkDescent(
+  git: WorktreeGit,
+  repo: string,
+  commit: string,
+  base: string,
+  target: string,
+  invocation: HarnessInvocation,
+): Promise<void> {
+  const descends = await git.run(repo, ['merge-base', '--is-ancestor', base, commit], invocation, {
+    codes: [0, 1],
+  });
+  if (descends.code !== 0)
+    throw refusedMerge(
+      { reason: 'publish-refused', target },
+      new Error(
+        `Merge result ${commit} does not descend from its base ${base}, so ${target} cannot fast-forward to it.`,
+      ),
+    );
+}
+
+/** The result of publishing an earlier one with `from`: nothing is integrated. @internal */
+export function publishedResult(from: MergeResult, base: string): MergeResult {
+  return { base, commit: from.commit, merged: [], conflicts: [] };
 }
 
 /** Compute clean trees without an index/worktree; publish only a checkpointed result. @internal */
@@ -401,16 +544,20 @@ export async function integrate(
     await checkMergeTarget(checks, kind, ref, invocation);
     const expected = await revision(checks, ref, invocation);
     if (kind === 'ref' && expected !== null)
-      throw new Error('Unrecorded merge target already exists.');
-    const base = expected ?? (await revision(checks, 'HEAD', invocation));
-    if (!base) throw new Error('Merge requires a committed HEAD or existing target branch.');
-    for (const change of changes) {
-      if (
-        (await revision(checks, change.base, invocation)) !== change.base ||
-        (change.commit && (await revision(checks, change.commit, invocation)) !== change.commit)
-      )
-        throw new Error('Merge input commit is unavailable in this repository.');
-    }
+      throw refusedMerge(
+        { reason: 'target-exists', target: ref },
+        new Error('Unrecorded merge target already exists.'),
+      );
+    const base = mergeStart(
+      options,
+      kind === 'ref' ? null : ref,
+      expected,
+      expected ?? (await revision(checks, 'HEAD', invocation)),
+    );
+    for (const commit of mergeCommits(changes, options))
+      if ((await revision(checks, commit, invocation)) !== commit) throw unavailableMergeInput();
+    if (options.from)
+      await checkDescent(git, ledger.repo, options.from.commit, base, ref, invocation);
     // Only a merge that can create a commit resolves an identity, so a no-op never runs git var.
     const commit =
       options.commit && changes.some((change) => change.commit !== null)
@@ -425,6 +572,7 @@ export async function integrate(
       checkoutBranch: kind === 'checkout' ? await checkoutBranch(checks, invocation) : null,
       date,
       ...(commit ? { commit } : {}),
+      ...(options.from ? { result: publishedResult(options.from, base) } : {}),
     };
     step.merge = prepared;
     await runtime.save();
@@ -452,38 +600,45 @@ export async function integrate(
     invocation,
   );
   if (!published) {
-    if (prepared.target === 'checkout') {
+    const { expected } = prepared;
+    if (prepared.target === 'ref') {
+      ledger.refs[ref] = result.commit;
+      await runtime.save();
+    }
+    try {
       await git.run(
         ledger.repo,
-        [
-          '-c',
-          'merge.autoStash=false',
-          '-c',
-          'merge.verifySignatures=false',
-          'merge',
-          '--ff-only',
-          '--no-edit',
-          '--no-verify',
-          '--no-overwrite-ignore',
-          result.commit,
-        ],
+        prepared.target === 'checkout'
+          ? [
+              '-c',
+              'merge.autoStash=false',
+              '-c',
+              'merge.verifySignatures=false',
+              'merge',
+              '--ff-only',
+              '--no-edit',
+              '--no-verify',
+              '--no-overwrite-ignore',
+              result.commit,
+            ]
+          : [
+              'update-ref',
+              '--no-deref',
+              ref,
+              result.commit,
+              expected ?? '0'.repeat(result.commit.length),
+            ],
         invocation,
       );
-    } else {
-      if (prepared.target === 'ref') {
-        ledger.refs[prepared.ref] = result.commit;
-        await runtime.save();
-      }
-      await git.run(
-        ledger.repo,
-        [
-          'update-ref',
-          '--no-deref',
-          prepared.ref,
-          result.commit,
-          prepared.expected ?? '0'.repeat(result.commit.length),
-        ],
-        invocation,
+    } catch (error) {
+      if (!gitRefused(error)) throw error;
+      // Another writer can move the target between the check above and Git's own.
+      const actual = await revision(checks, ref, invocation);
+      throw refusedMerge(
+        actual === expected
+          ? { reason: 'publish-refused', target: ref }
+          : { reason: 'target-moved', target: ref, expected, actual },
+        error,
       );
     }
   }

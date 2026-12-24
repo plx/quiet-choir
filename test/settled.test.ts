@@ -23,6 +23,7 @@ import {
   type JsonValue,
   type MapStepError,
   type MergeResult,
+  type MergeStepError,
   type ProcessRunner,
   type ReadFileResult,
   type Settled,
@@ -563,9 +564,9 @@ it('types settled exec, exec.json, readFile and writeFile results by error mode'
   expect(check).toBeTypeOf('function');
 });
 
-it('validates exactly the file failure reasons that the public type names (#755)', () => {
+it('validates exactly the file and merge reasons that the public types name (#755, #796)', () => {
   expectTypeOf<NonNullable<z.output<typeof stepErrorSchema>['reason']>>().toEqualTypeOf<
-    NonNullable<FileStepError['reason']>
+    NonNullable<FileStepError['reason'] | MergeStepError['reason']>
   >();
   expect(stepErrorSchema.shape.reason.safeParse('gone').success).toBe(false);
 });
@@ -618,14 +619,14 @@ it('types settled child frames and merges by error mode (#170)', () => {
     >();
     expectTypeOf(ctx.workflow('n', 'child', null)).toEqualTypeOf<Promise<JsonValue>>();
     expectTypeOf(ctx.merge('m', [], { onError: 'return' })).toEqualTypeOf<
-      Promise<Settled<MergeResult>>
+      Promise<Settled<MergeResult, MergeStepError>>
     >();
     expectTypeOf(ctx.merge('m', [])).toEqualTypeOf<Promise<MergeResult>>();
     expectTypeOf(ctx.merge('m', [], { onConflict: 'fail', onError: 'throw' })).toEqualTypeOf<
       Promise<MergeResult>
     >();
     expectTypeOf(ctx.merge('m', [], { onError: mode })).toEqualTypeOf<
-      Promise<MergeResult | Settled<MergeResult>>
+      Promise<MergeResult | Settled<MergeResult, MergeStepError>>
     >();
     // @ts-expect-error onError takes only 'throw' or 'return'.
     void ctx.workflow('c', child, input, { onError: 'ignore' });

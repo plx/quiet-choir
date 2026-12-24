@@ -10,6 +10,7 @@ import type { RunRecord, StepRecord, AttemptRecord } from './record.js';
 import type { WorktreeBase, WorktreeHandle, WorktreePolicy } from './worktree-model.js';
 import type { ResolvedWorktree, WorktreeLedger, WorktreeStep } from './worktree-schema.js';
 import { resolveWorktree } from './worktree-schema.js';
+import { worktreeReadViolationCode } from './step-error.js';
 import { defaultStateDir } from './paths.js';
 import { digest } from './json.js';
 import { CheckpointError } from './checkpoint.js';
@@ -258,6 +259,21 @@ export function handleChange(saved: WorktreeLedger['handles'][string]): Worktree
   };
 }
 
+/** Changed files a read violation's message names before it only counts the rest. */
+const violationFilesShown = 10;
+
+/** The failure of a call with `access: 'read'` that changed its checkout. */
+function readViolation(id: string, files: WorktreeChange['files']): Error {
+  const shown = files.slice(0, violationFilesShown).map(({ path, status }) => `${status} ${path}`);
+  const more = files.length - shown.length;
+  return Object.assign(
+    new Error(
+      `Step ${id} declared read access but changed its checkout: ${shown.join(', ')}${more ? `, and ${String(more)} more` : ''}.`,
+    ),
+    { code: worktreeReadViolationCode },
+  );
+}
+
 /** A live attempt owns the handle through result validation, capture, and durable save. @internal */
 export interface WorktreeLease {
   readonly cwd: string;
@@ -265,6 +281,13 @@ export interface WorktreeLease {
   completed(): void;
   failed(): void;
   release(): void;
+  /**
+   * Remove a per-call attempt's cache if the policy does not keep it. Call it only after the
+   * attempt's outcome is saved: nothing reads the directory again. It tries once, however often it
+   * is called. A removal that fails is a warning, and the cleanup at the end of the execution tries
+   * again. A handle's cache stays until then.
+   */
+  retire(): Promise<void>;
 }
 
 /** Runtime-owned Git lifecycle above all harness adapters. @internal */
@@ -449,6 +472,25 @@ export class RunWorktrees {
     if (paths.length) cache.setupPaths = paths;
     else delete cache.setupPaths;
     await this.save();
+  }
+
+  /** Stage everything a capture may take, reading setup's paths from the saved ledger entry. */
+  private async stage(
+    ledger: WorktreeLedger,
+    path: string,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    await this.driver().run(
+      path,
+      ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'],
+      invocation,
+      {
+        input: capturePathspecs(
+          ledger.caches[digest(path)]?.setupPaths ?? [],
+          this.policy.captureExclude ?? [],
+        ),
+      },
+    );
   }
 
   /** Warn about each captured symlink whose target lies outside the repository, lexically. */
@@ -729,6 +771,15 @@ export class RunWorktrees {
         stepId: id,
       });
       await this.recordSetupPaths(path, cache, invocation);
+      // The tree a read-only call must leave as it is. It can differ from the base's before the call:
+      // setup may modify tracked files, and staging a file again can store it in another form, such
+      // as one committed with CRLF that .gitattributes now declares as text.
+      let expected: string | undefined;
+      if (!('id' in parsed) && parsed.access === 'read') {
+        await this.stage(ledger, path, invocation);
+        expected = commitId(await this.driver().text(path, ['write-tree'], invocation));
+      }
+      let retired = false;
       return {
         cwd,
         release,
@@ -744,28 +795,38 @@ export class RunWorktrees {
           }
           cache.outcome = 'completed';
         },
+        retire: async () => {
+          if (shared || retired || !this.discards(cache)) return;
+          retired = true;
+          await this.removeCache(ledger, cache);
+        },
         capture: async () => {
           // A resolved valid result remains durable after cancellation. Internal capture is bounded
           // and registered under the same owner, but does not inherit the already-aborted scope.
           const capture = { ...invocation, signal: new AbortController().signal };
           const git = this.driver();
-          // Read setup's paths from the saved ledger entry, so a resumed capture excludes them too.
-          await git.run(
-            path,
-            ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'],
-            capture,
-            {
-              input: capturePathspecs(
-                ledger.caches[digest(path)]?.setupPaths ?? [],
-                this.policy.captureExclude ?? [],
-              ),
-            },
-          );
+          await this.stage(ledger, path, capture);
+          if (expected !== undefined) {
+            // Against the index, not HEAD, so a commit that the agent made counts as well.
+            const changed = await git.run(
+              path,
+              ['diff', '--cached', '--name-status', '-z', '--find-renames', expected, '--'],
+              capture,
+            );
+            const files = changedFiles(changed.stdout);
+            if (files.length) throw readViolation(id, files);
+            return state;
+          }
           const tree = commitId(await git.text(path, ['write-tree'], capture));
-          const original = commitId(
-            await git.text(ledger.repo, ['rev-parse', `${base}^{tree}`], capture),
-          );
-          if (tree !== original) {
+          const treeOf = async (commit: string): Promise<string> =>
+            commitId(await git.text(ledger.repo, ['rev-parse', `${commit}^{tree}`], capture));
+          if (tree === (await treeOf(base))) return state;
+          if (saved && tree === (await treeOf(start))) {
+            // This effect changed nothing on a changed handle, so the snapshot it started from
+            // stays the handle's latest: an unchanged `commit` in its receipt says so.
+            state.commit = start;
+            state.ref = saved.ref;
+          } else {
             const commit = await this.commit(
               ledger,
               tree,
@@ -779,16 +840,16 @@ export class RunWorktrees {
             await this.warnEscapingSymlinks(id, ledger, path, start, commit, capture);
             state.commit = commit;
             state.ref = ref;
-            state.files = changedFiles(
-              (
-                await git.run(
-                  ledger.repo,
-                  ['diff', '--name-status', '-z', '--find-renames', base, commit, '--'],
-                  capture,
-                )
-              ).stdout,
-            );
           }
+          state.files = changedFiles(
+            (
+              await git.run(
+                ledger.repo,
+                ['diff', '--name-status', '-z', '--find-renames', base, state.commit, '--'],
+                capture,
+              )
+            ).stdout,
+          );
           return state;
         },
       };
@@ -872,69 +933,81 @@ export class RunWorktrees {
     );
   }
 
+  /** Remove the caches the policy does not keep; a `completed` run also discards failed attempts. */
   public async cleanup(completed: boolean): Promise<string[]> {
     const ledger = this.record.worktrees;
-    if (!ledger || this.policy.keep === 'all') return [];
+    if (!ledger) return [];
     const warnings: string[] = [];
     for (const cache of Object.values(ledger.caches)) {
-      if (
-        cache.state === 'removed' ||
-        (!completed && this.policy.keep !== 'none' && cache.outcome !== 'completed')
-      )
-        continue;
-      try {
-        const path = this.path(ledger, 'unused');
-        if (!within(dirname(path), cache.path) || cache.path === dirname(path))
-          throw new Error('Cache path escaped run directory.');
-        const invocation = this.invocation(cache.stepId, {
-          reportUsage: () => {
-            throw new Error(
-              'Usage reporting is only available inside an active local step callback.',
-            );
-          },
-          cwd: this.record.cwd,
-          signal: new AbortController().signal,
-          attempt: cache.attempt,
-          idempotencyKey: `${this.record.id}/${cache.stepId}`,
+      if (!this.discards(cache, completed)) continue;
+      const warning = await this.removeCache(ledger, cache);
+      if (warning !== undefined) warnings.push(warning);
+    }
+    return warnings;
+  }
+
+  /** Whether the policy lets this cache go now, or once the run has `completed`. */
+  private discards(cache: WorktreeLedger['caches'][string], completed = false): boolean {
+    if (cache.state === 'removed' || this.policy.keep === 'all') return false;
+    return completed || this.policy.keep === 'none' || cache.outcome === 'completed';
+  }
+
+  /**
+   * Remove one cache that belongs to this run, under the bounded administration lock, and mark it
+   * removed. A failure is recorded as a warning and returned.
+   */
+  private async removeCache(
+    ledger: WorktreeLedger,
+    cache: WorktreeLedger['caches'][string],
+  ): Promise<string | undefined> {
+    try {
+      const path = this.path(ledger, 'unused');
+      if (!within(dirname(path), cache.path) || cache.path === dirname(path))
+        throw new Error('Cache path escaped run directory.');
+      const invocation = this.invocation(cache.stepId, {
+        reportUsage: () => {
+          throw new Error(
+            'Usage reporting is only available inside an active local step callback.',
+          );
+        },
+        cwd: this.record.cwd,
+        signal: new AbortController().signal,
+        attempt: cache.attempt,
+        idempotencyKey: `${this.record.id}/${cache.stepId}`,
+      });
+      const key = await this.adminKey(ledger, invocation);
+      const registered = await administerBounded(key, () =>
+        this.driver().run(ledger.repo, ['worktree', 'list', '--porcelain', '-z'], invocation, {
+          timeoutMs: 10_000,
+        }),
+      );
+      if (!registered.stdout.split('\0').includes(`worktree ${cache.path}`)) {
+        const exists = await lstat(cache.path).catch((error: unknown) => {
+          if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+            return undefined;
+          throw error;
         });
-        const key = await this.adminKey(ledger, invocation);
-        const registered = await administerBounded(key, () =>
-          this.driver().run(ledger.repo, ['worktree', 'list', '--porcelain', '-z'], invocation, {
-            timeoutMs: 10_000,
-          }),
-        );
-        if (!registered.stdout.split('\0').includes(`worktree ${cache.path}`)) {
-          const exists = await lstat(cache.path).catch((error: unknown) => {
-            if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-              return undefined;
-            throw error;
-          });
-          if (exists)
-            throw new Error(
-              'Unregistered directory exists at the cache path; refusing to remove it.',
-            );
-          cache.state = 'removed';
-          continue;
-        }
+        if (exists)
+          throw new Error(
+            'Unregistered directory exists at the cache path; refusing to remove it.',
+          );
+      } else
         await administerBounded(key, () =>
           this.driver().run(
             ledger.repo,
             ['worktree', 'remove', '--force', cache.path],
             invocation,
-            {
-              timeoutMs: 10_000,
-            },
+            { timeoutMs: 10_000 },
           ),
         );
-        cache.state = 'removed';
-      } catch (error) {
-        if (error instanceof CheckpointError) throw error;
-        const warning = `Could not remove worktree cache ${cache.path}: ${error instanceof Error ? error.message : String(error)}`;
-        this.warn(warning);
-        warnings.push(warning);
-      }
+      cache.state = 'removed';
+      return undefined;
+    } catch (error) {
+      if (error instanceof CheckpointError) throw error;
+      const warning = `Could not remove worktree cache ${cache.path}: ${error instanceof Error ? error.message : String(error)}`;
+      this.warn(warning);
+      return warning;
     }
-    return warnings;
   }
 }
 

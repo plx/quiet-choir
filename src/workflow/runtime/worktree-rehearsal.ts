@@ -58,12 +58,18 @@ import type { ProcessRunner } from './exec-model.js';
 import { digest } from './json.js';
 import type { HarnessInvocation, StepContext } from './model.js';
 import {
+  checkDescent,
   checkMergeTarget,
   checkPublication,
   commitTree,
   computeIntegration,
+  mergeCommits,
+  mergeStart,
+  pinnedBase,
   preparedResult,
+  publishedResult,
   resolveCommit,
+  unavailableMergeInput,
   type IntegrationRuntime,
   type TargetCheckRuntime,
 } from './worktree-merge.js';
@@ -616,6 +622,7 @@ export class WorktreeRehearsal {
         completed: none,
         failed: none,
         release: none,
+        retire: () => Promise.resolve(),
       },
       event: { kind: 'isolation', stepId: id, attempt: context.attempt, base, baseSource, cwd },
     };
@@ -649,6 +656,7 @@ export class WorktreeRehearsal {
         completed: none,
         failed: none,
         release: none,
+        retire: () => Promise.resolve(),
       },
       event: {
         kind: 'isolation',
@@ -835,10 +843,11 @@ export class WorktreeRehearsal {
    * for a no-op merge too, so an invalid, checked-out or symbolic branch target and a dirty
    * `checkout` target fail with the real error. Unchanged inputs return the no-op result: nothing
    * merged, no conflicts, and the target's current commit (an existing branch target, otherwise
-   * HEAD). A `branch` or `checkout` target's current commit is the last preview into it in this
-   * rehearsal, if any, and a resolved preview into one (a no-op included, which creates a missing
-   * branch) becomes its tip for later previews and fresh isolation bases, as the real merge would
-   * move it; a `ref` target moves nothing, so it reads but never sets a tip. Previews run one at a
+   * HEAD). `onto` and `from` pin the start and refuse a target that moved, as in the real merge
+   * (`mergeStart`, #768). A `branch` or `checkout` target's current commit is the last preview into
+   * it in this rehearsal, if any, and a resolved preview into one (a no-op included, which creates a
+   * missing branch) becomes its tip for later previews and fresh isolation bases, as the real merge
+   * would move it; a `ref` target moves nothing, so it reads but never sets a tip. Previews run one at a
    * time in call order, as real merges do under the run's integration lock. Captured commits and
    * handles (resolved from the copied ledger as a real merge does) are previewed with the real
    * integration in the run's quarantine, dated `date` (the attempt's start, as in a real run), so
@@ -885,7 +894,7 @@ export class WorktreeRehearsal {
       const merged = inputs.flatMap((input) =>
         'id' in input || input.commit === null ? [] : [input.commit],
       );
-      return event({ commit: placeholderCommit, merged, conflicts: [] }, 'placeholder');
+      return event({ ...this.placeholderResult(options), merged }, 'placeholder');
     }
     const previous = this.integration;
     let done = (): void => undefined;
@@ -898,6 +907,12 @@ export class WorktreeRehearsal {
     } finally {
       done();
     }
+  }
+
+  /** The result of a merge that has no repository to compute in: what it pins, else placeholders. */
+  private placeholderResult(options: MergeOptions): MergeResult {
+    const base = pinnedBase(options) ?? placeholderCommit;
+    return { base, commit: options.from?.commit ?? base, merged: [], conflicts: [] };
   }
 
   /** {@link merge} without `synthesizeAll`, run in its turn: the result and its base source. */
@@ -921,9 +936,12 @@ export class WorktreeRehearsal {
     const invocation = this.invocation(id, context);
     const repo = await this.repo(invocation);
     if (repo === null) {
-      if (inputs.some((input) => 'id' in input || input.commit !== null))
+      if (
+        inputs.some((input) => 'id' in input || input.commit !== null) ||
+        (options.from !== undefined && options.from.commit !== placeholderCommit)
+      )
         throw new ConfigurationError(previewNeedsRepositoryMessage);
-      return [{ commit: placeholderCommit, merged: [], conflicts: [] }, 'placeholder'];
+      return [this.placeholderResult(options), 'placeholder'];
     }
     // The real merge's ledger and target checks come first, in its order, whatever the inputs.
     await this.initialize(repo, invocation);
@@ -931,7 +949,7 @@ export class WorktreeRehearsal {
       return [await this.previewPrepared(id, repo, prepared, options, invocation), 'recorded'];
     await this.checkTarget(repo, target, invocation);
     // Before the preview resolves anything: older Git could lazy-fetch a captured commit.
-    if (changes.some((change) => change.commit !== null))
+    if (changes.some((change) => change.commit !== null) || pinnedBase(options) !== undefined)
       await this.refuseLazyFetch(repo, invocation, 'preview');
     // The ref a real merge would move. A checkout target on a branch uses the branch's ref, so a
     // fresh isolation based on that branch's name sees the preview (a branch target naming the
@@ -942,22 +960,24 @@ export class WorktreeRehearsal {
         : target === 'checkout'
           ? await this.checkoutRef(repo, invocation)
           : null;
-    const head =
-      (moved === null ? null : await this.tip(repo, moved, invocation)) ??
-      (await this.headTip(repo, invocation));
-    if (head === null)
-      throw new Error('Merge requires a committed HEAD or existing target branch.');
-    for (const change of changes)
-      if (
-        (await this.revision(repo, change.base, invocation)) !== change.base ||
-        (change.commit !== null &&
-          (await this.revision(repo, change.commit, invocation)) !== change.commit)
-      )
-        throw new Error('Merge input commit is unavailable in this repository.');
+    const tip = moved === null ? null : await this.tip(repo, moved, invocation);
+    // The target as the real merge names it, whatever branch the checkout is on.
+    const label = target === 'checkout' ? 'HEAD' : moved;
+    const head = mergeStart(options, label, tip, tip ?? (await this.headTip(repo, invocation)));
+    for (const commit of mergeCommits(changes, options))
+      if ((await this.revision(repo, commit, invocation)) !== commit) throw unavailableMergeInput();
+    if (options.from) {
+      const { commit } = options.from;
+      const git = this.git;
+      // `from` always has a checkout or branch target, so `moved` is the ref it moves.
+      if (git && label !== null) await checkDescent(git, repo, commit, head, label, invocation);
+      if (moved !== null) this.tips.set(moved, commit);
+      return [publishedResult(options.from, head), 'resolved'];
+    }
     if (changes.every((change) => change.commit === null)) {
       // The real no-op merge still creates a missing target branch at its base.
       if (moved !== null) this.tips.set(moved, head);
-      return [{ commit: head, merged: [], conflicts: [] }, 'resolved'];
+      return [{ base: head, commit: head, merged: [], conflicts: [] }, 'resolved'];
     }
     const git = await this.quarantined(repo, invocation);
     const custom = options.commit

@@ -503,6 +503,12 @@ Git would read it as an option, so text from data cannot change the command. `gi
 - `head(ctx, id, options?)` records `git rev-parse HEAD` and returns the full commit ID. It throws
   as `git` does (a repository without a commit, for example) or when the output is not a full object
   ID.
+- `repositoryPrefix(ctx, id, options?)` records `git rev-parse --show-prefix` and returns where the
+  run's directory (or `options.cwd`) lies in its repository, for a run started in a subdirectory:
+  `prefix` (`pkg/app/`, or empty at the root), `root` (`../../`, or `.`), `toRoot(path)` and
+  `toCwd(path)`. Without `options.cwd`, `root` is a `cwd` for another call; with it, `root` starts
+  from that directory, while a call's `cwd` starts from `ctx.cwd`. See
+  [paths in a subdirectory run](worktrees.md#runs-started-in-a-subdirectory).
 - `status(ctx, id, options?)` records
   `git --no-optional-locks status --porcelain=v1 --untracked-files=all` and returns the status lines
   (`XY path`, or `XY orig -> path` for a staged rename), without ignored files; empty when the tree
@@ -546,7 +552,13 @@ every uncommitted change to tracked files, or a range such as `main...HEAD`. Unt
 never included. `status` shows a path with unusual characters quoted as Git quotes it; use
 `changedFiles` for exact paths. `assertClean` records the status, so a resume decides the same way
 even after the tree changes. Under `--dry-run`, a command's stdout is empty, so `head` throws unless
-an exec fixture answers its `id`.
+an exec fixture answers its `id`, and `repositoryPrefix` describes the repository root.
+
+`toRoot` turns a path relative to the directory into a repository-relative one, resolving `.` and
+`..`. `toCwd` does the reverse, and returns null for a path outside the directory. Both compare
+whole path segments, return `.` for the directory itself, and throw a `TypeError` for an empty or
+absolute path or one that leaves the repository. The result holds functions, so it is not JSON: pass
+`prefix` or `root`, not the object, to a step's `input` or a workflow's output.
 
 `committedArtifact` publishes a new file through a managed checkout: it creates the worktree
 `document`, writes `content` to `path` in the local step `write` (identified by the constant
@@ -854,8 +866,8 @@ so a result over any rubric parses. The parts have schemas too: `LensAnswer(valu
 `Assignment(item, labels?)`, `LabelCount(labels?)`, `MapReducePart(part?)`, `ChecklistEntry`,
 `ChecklistCounts`, `GateDisposition`, `GateChallenge`, `GateDimension`, `TestedHypothesis`,
 `FalsifyConfidence`, `EditChange`, `EditViolation` and `MergeResult` (the runtime's `ctx.merge`
-result), with `std.lenses.LensSchema`, `std.data.Health` and `std.data.Coverage`. The `std.flow`
-results have none.
+result without its `base`), with `std.lenses.LensSchema`, `std.data.Health` and `std.data.Coverage`.
+The `std.flow` results have none.
 
 Each result root is a strict object: every property is required and an extra one is refused, counts
 are nonnegative integers, and `status` is `std.data.Health`. No schema uses a transform, so each
@@ -1637,7 +1649,7 @@ Team `EditTeam`: `editor`, an editing entry such as `std.roles.Mechanic`, `std.r
 | `key`          | the index                    | `(item, index) => label` for the step IDs, such as a task ID                            |
 | `owns`         | every change merges          | `(item, index) => paths` the item may change; disjoint across items                     |
 | `base`         | `HEAD` when each edit starts | The ref or commit every checkout starts from; `{ commit }` pins one base across resumes |
-| `merge`        | `onConflict: 'report'`       | `EditMergeOptions`: `strategy`, `onConflict`, `target` and `commit`, as for `ctx.merge` |
+| `merge`        | `onConflict: 'report'`       | `EditMergeOptions`: `strategy`, `onConflict`, `target`, `commit`, `onto` as `ctx.merge` |
 | `prompts.edit` | default prompt               | `(request: EditPromptInput<T>) => prompt`                                               |
 
 `owns` lists the repository-relative paths an item may change: files, or directories that own
@@ -1653,11 +1665,17 @@ default merge skips and reports a conflicting change and publishes a run-owned r
 another strategy, a branch or the checkout as the target, or a commit message. Failures, violations
 and conflicts are logged.
 
+To verify the merge before it reaches the checkout, keep the default target, pin `merge.onto` to a
+full commit ID, and publish exactly that commit afterwards. The result's `merge` has no `base`, so
+add it: `ctx.merge('publish', [], { from: { ...edits.merge, base }, target: 'checkout' })`, once
+`edits.merge` is not null. See
+[publishing exactly what was verified](worktrees.md#publish-exactly-what-was-verified).
+
 Result: `status` (`'complete'` when every edit succeeded, stayed within its paths and merged
 cleanly; an unchanged item does not count against it, and a violation or conflict degrades it as a
 failed edit does), `commit` (the merge's commit, or null when nothing merged), `merge` (the
-`MergeResult`, or null when no merge ran), `merged` and `conflicts` (item keys), `changes`
-(`EditChange`: `key`, `files`, `summary`), `violations` (`EditViolation`: `key`, `files`),
+`MergeResult` without its `base`, or null when no merge ran), `merged` and `conflicts` (item keys),
+`changes` (`EditChange`: `key`, `files`, `summary`), `violations` (`EditViolation`: `key`, `files`),
 `unchanged` and `failed` (item keys), and `failures` (failed edit calls). Schema:
 `IsolatedEditsResult`.
 
@@ -1909,7 +1927,7 @@ export async function summarize(ctx: WorkflowContext, options: SummarizeOptions)
 ```
 
 A pattern that accepts `calls.worktree` must also put a JSON form of it in each item, such as the
-handle's `id` and `base`, or the base of a fresh checkout.
+handle's `id` and `base`, or the base of a fresh checkout and `access: 'read'` when it is set.
 
 [std-acceptance]: ../examples/patterns/std-acceptance.workflow.ts
 [std-approved-plan]: ../examples/patterns/std-approved-plan.workflow.ts

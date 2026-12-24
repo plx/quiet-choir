@@ -244,7 +244,7 @@ it('runs a quarantined driver only for object computations, after the GIT_* scru
 });
 
 const readOnlyForms =
-  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=normal --no-renames, ls-files --stage -z, config --name-only --get-regexp and config --type=bool --get';
+  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=normal --no-renames, ls-files --stage -z, merge-base --is-ancestor <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
 
 it('runs exactly the merge target checks and the index listing through a read-only driver, and no close variant', async () => {
   const run = vi.fn<ProcessRunner['run']>(() =>
@@ -289,6 +289,10 @@ it('runs exactly the merge target checks and the index listing through a read-on
     ['ls-files', '-z', '--stage'],
     ['ls-files', '--stage', '-z', '--with-tree=HEAD'],
     ['ls-files', '--stage', '-z', 'lib'],
+    ['merge-base', 'main', 'release'],
+    ['merge-base', '--is-ancestor', 'main'],
+    ['merge-base', '--is-ancestor', '--all', 'main'],
+    ['merge-base', '--is-ancestor', 'main', 'release', 'x'],
   ])
     await expect(readOnly.run(directory, args, invocation)).rejects.toThrow(
       `Read-only Git refuses ${args[0] ?? ''}; only ${readOnlyForms} run.`,
@@ -300,6 +304,7 @@ it('runs exactly the merge target checks and the index listing through a read-on
     ['worktree', 'list', '--porcelain', '-z'],
     ['status', '--porcelain', '--untracked-files=normal', '--no-renames'],
     ['ls-files', '--stage', '-z'],
+    ['merge-base', '--is-ancestor', 'main', 'release'],
   ];
   for (const args of accepted) await readOnly.run(directory, args, invocation);
   expect(

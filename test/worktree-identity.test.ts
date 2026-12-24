@@ -39,13 +39,32 @@ describe('isolationIdentity', () => {
       { kind: 'worktree', base: { commit } },
     ],
     [handle, { id: 'h-1', base: commit }],
+    // Read access (#770) is identity; the default, spelled out, is not.
+    [{ access: 'read' }, { ...head, access: 'read' }],
+    [
+      { base: 'main', access: 'read' },
+      { kind: 'worktree', base: 'main', access: 'read' },
+    ],
+    [{ access: 'write' }, head],
+    [
+      { base: 'main', access: 'write' },
+      { kind: 'worktree', base: 'main' },
+    ],
   ])('maps %j to one identity without a checkout path', (selection, expected) => {
     expect(isolationIdentity(selection)).toEqual(expected);
     expect(JSON.stringify(isolationIdentity(selection))).toBe(JSON.stringify(expected));
   });
 
   it('rejects values that select no checkout', () => {
-    for (const value of [false, 'restricted', { kind: 'other' }, { base: '' }, { id: 'h' }])
+    for (const value of [
+      false,
+      'restricted',
+      { kind: 'other' },
+      { base: '' },
+      { id: 'h' },
+      { access: 'none' },
+      { ...handle, access: 'read' },
+    ])
       expect(() => isolationIdentity(value)).toThrow();
   });
 
@@ -55,6 +74,11 @@ describe('isolationIdentity', () => {
     expect(resolveWorktree({ kind: 'worktree', base: 'main' })).toEqual({ base: 'main' });
     expect(resolveWorktree({ base: { commit } })).toEqual({ base: { commit } });
     expect(resolveWorktree(handle)).toEqual(handle);
+    expect(resolveWorktree({ base: 'main', access: 'read' })).toEqual({
+      base: 'main',
+      access: 'read',
+    });
+    expect(resolveWorktree({ access: 'write' })).toEqual({});
   });
 });
 
@@ -121,6 +145,14 @@ describe('legacyAgentIdentity', () => {
     },
   );
 
+  it('changes the identity for read access, and for nothing else', () => {
+    for (const harness of ['claude', 'codex'] as const) {
+      const read = identity(harness, { worktree: { access: 'read' } });
+      expect(read).not.toBe(golden[harness].head);
+      expect(identity(harness, { worktree: { access: 'write' } })).toBe(golden[harness].head);
+    }
+  });
+
   it('still refuses both a worktree and a legacy worktree isolation', () => {
     for (const isolation of ['worktree', handle, { kind: 'worktree' }])
       expect(() => identity('claude', { worktree: true, isolation })).toThrow(both);
@@ -144,8 +176,13 @@ it('fingerprints old and new spellings identically on a registered harness, matc
     );
   for (const worktree of [true, {}, 'worktree', { kind: 'worktree' }])
     expect(identity(worktree)).toBe(golden.registered.head);
-  for (const worktree of [{ base: 'main' }, { kind: 'worktree', base: 'main' }])
+  for (const worktree of [
+    { base: 'main' },
+    { kind: 'worktree', base: 'main' },
+    { base: 'main', access: 'write' },
+  ])
     expect(identity(worktree)).toBe(golden.registered.main);
+  expect(identity({ base: 'main', access: 'read' })).not.toBe(golden.registered.main);
   expect(identity(handle)).toBe(golden.registered.handle);
 });
 
@@ -162,6 +199,8 @@ describe('isolationParts and resolveIsolation', () => {
       { worktree: true, isolation: 'inherit' },
     ],
     [{ worktree: { base: 'main' } }, { worktree: { base: 'main' } }],
+    [{ worktree: { access: 'read' } }, { worktree: { access: 'read' } }],
+    [{ worktree: { base: 'main', access: 'write' } }, { worktree: { base: 'main' } }],
     [
       { worktree: handle, isolation: 'restricted' },
       { worktree: handle, isolation: 'restricted' },

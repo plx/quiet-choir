@@ -114,3 +114,75 @@ overload per case breaks the second, and inferring only the value breaks the fir
 object loses TypeScript's excess-property check, so the parameter type restores it. That check
 cannot be decided for a type parameter, so a helper takes `options: BoundCallOptions`, not
 `<O extends BoundCallOptions>(options: O)`. No record, schema or step identity changes.
+
+## Amendment: pinned starts and exact publication (#768)
+
+Preparation took the target's current value as the start, and later checks compared only against
+that value. A workflow that verified one integration and published in a second merge therefore
+published whatever the target had become, and nothing in the result said which commit a merge
+started from. A guard step before the merge still left a gap between the check and the preparation.
+
+- `MergeResult` gains `base`, the start. It is optional, because recorded results lack it. Identity
+  hashes the result schema, so a frozen copy without `base` (`mergeResultIdentitySchema`) stays the
+  hashed one and completed merges keep their fingerprints.
+- `MergeOptions.onto` names the start. Preparation refuses a checkout, or an existing branch, that
+  holds another commit. For a run-owned ref or a missing branch it replaces `HEAD`.
+- `MergeOptions.from` publishes an earlier result. It records that result in the preparation instead
+  of computing one, so the existing publication, its compare-and-swap and its recovery apply
+  unchanged. A target already at the result is accepted, as on a resumed publication.
+
+`onto` alone was not enough: equal inputs give an equal tree but new commits, since dates and
+generated messages differ, so an approved commit ID would never be the one that lands. The two
+options enter the step input only when supplied, as `commit` does; `from` enters as its `base` and
+`commit`. The pinned commit is compared once, before the preparation is saved. A refusal saves no
+preparation, so a resume compares again. The real merge and the dry-run preview share both checks:
+`mergeStart`, and `checkDescent`, which refuses a `from.commit` that does not descend from
+`from.base`. Only a result built by hand can fail the second one.
+
+## Amendment: effects that change nothing on a handle (#774)
+
+Capture compared the tree only with the handle's base, so an effect that changed nothing on a
+changed handle still made a new snapshot commit and pin, and its receipt looked like a change. It
+now compares with the snapshot the effect started from as well, after the base, and keeps that
+snapshot and its pin when they are equal. A repeated `commit` in a handle's receipts therefore means
+that the effect changed nothing. Receipts stay cumulative, and saved ones replay as saved.
+
+The files of one effect need no new field or option: `HEAD` in a handle's checkout is its latest
+snapshot, which is now a documented guarantee, so `std.exec.head` and `std.exec.changedFiles` answer
+it for agents, commands and steps alike.
+
+## Amendment: read access for isolated calls (#770)
+
+Gates and reviewers run in a fresh checkout of one commit, and the runtime captured whatever they
+changed and reported success. Workflows checked the receipt in their body, after the step had
+completed, where neither `retry` nor `onError` could act on it. A per-call checkout now takes
+`access: 'read'`.
+
+- The check runs in place of the capture, inside the attempt, so the failure follows ADR 0007 like
+  any other: it can be retried or settled, and the attempt keeps its usage and session.
+- Its kind is `permission`, which `onPermissionDenied: 'fail'` already uses for an agent that went
+  beyond its role. A new kind would add a value to every retry filter for no new decision.
+- It stages the checkout before the call and after it, through the same pathspecs as a capture, and
+  compares the two trees, not the second one with the base. So the agent is not blamed for a
+  lockfile that `worktrees.setup` rewrites, or for a committed file that Git stores in another form
+  when it is staged again, such as a CRLF file that `.gitattributes` now declares as text.
+- Only `'read'` enters the step identity, so other calls keep theirs. The default normalizes away.
+- `ctx.worktree` does not take it: a handle exists to be written by several effects.
+
+The guide does not promise that a read-only call has its checkout to itself, which leaves room for
+readers of one commit to share a checkout (#771).
+
+## Amendment: completed checkouts are removed once saved (#795)
+
+Caches were removed only when an execution ended, so a wide fan-out held every completed checkout
+and its installed dependencies at once, although nothing reads a per-call directory after its
+capture. A per-call attempt's cache is now removed as soon as its outcome is saved, if the policy
+does not keep it. The removal uses the same ownership checks, bounded lock wait and warnings as the
+cleanup at the end, which still runs and tries a failed removal again. It is awaited inside the
+effect, so suspension and cancellation drain it; the agent's admission ended with its call. Under
+`'none'`, a failed attempt's cache goes before the retry delay, which already runs meanwhile. The
+ledger's `removed` state is saved by the next save. If the process stops before that, a later
+cleanup finds the directory missing and unregistered, and marks it.
+
+A handle's cache still waits for the end of the execution. An explicit release of a handle was
+proposed in #795 and is not part of this change.

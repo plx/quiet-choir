@@ -1603,7 +1603,7 @@ it('synthesizes isolated calls and their merge under dry-run with read-only Git 
     });
     expect(JSON.parse(run.output ?? 'null')).toEqual({
       change: { base: head, commit: null, ref: null, files: [] },
-      merged: { commit: head, merged: [], conflicts: [] },
+      merged: { base: head, commit: head, merged: [], conflicts: [] },
     });
     // Besides rev-parse, only the real ledger's version and status reads ran (#312), once: concurrent
     // calls shared them, and one repository and HEAD resolution.
@@ -2117,7 +2117,7 @@ it('keeps a preview commit resolvable by later rehearsal steps', async () => {
   // An unchanged change based on the preview passes the real input check (its base resolves) and
   // integrates nothing onto the target's current commit.
   const head = await command('rev-parse', 'HEAD');
-  expect(output.again).toEqual({ commit: head, merged: [], conflicts: [] });
+  expect(output.again).toEqual({ base: head, commit: head, merged: [], conflicts: [] });
   expect(events).toEqual([
     expect.objectContaining({ kind: 'merge', stepId: 'integrate' }),
     expect.objectContaining({
@@ -2401,6 +2401,7 @@ it.each([
     const preview = JSON.parse(dry.output ?? 'null') as { first: MergeResult; second: MergeResult };
     expect(preview.first).toMatchObject({ merged: [one], conflicts: [] });
     expect(preview.second).toEqual({
+      base: preview.first.commit,
       commit: preview.first.commit,
       merged: [],
       conflicts: [{ commit: two, files: ['file.txt'] }],
@@ -2743,6 +2744,7 @@ it('chains concurrent previews into one branch in call order, as the real merges
   const [first, second] = dry as MergeResult[];
   expect(first).toMatchObject({ merged: [one], conflicts: [] });
   expect(second).toEqual({
+    base: first?.commit,
     commit: first?.commit,
     merged: [],
     conflicts: [{ commit: two, files: ['file.txt'] }],

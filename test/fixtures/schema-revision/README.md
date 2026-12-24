@@ -668,6 +668,28 @@ The journal was empty, so only `run.json` is checked in. Stack paths are scrubbe
 and the file was formatted with Prettier; nothing else was edited. Its read-view digest, pinned in
 `test/record-schema-revision.test.ts`, was computed on the same unmodified main from this file.
 
+`settled-merges-checkpoint.json` was generated at origin/main `effb37c`, before a settled
+`ctx.merge` failure gained `reason`, `conflicts`, `target`, `expected` and `actual` (#796) and a
+merge result gained `base` (#768). It is named for its content, because several changes were in
+flight when it was made. Its run ID is `settled-merges`. It ran the definition that the
+`settled merges` tests in `test/record-schema-revision.test.ts` still run (`settledMerges` there)
+once, against a temporary Git repository with three small commits, and then failed with
+`throw new Error('fixture tail')`. The run's cwd was `/`, and the runner answered its one repository
+lookup from the temporary repository.
+
+It carries `schemaRevision: 22`, a completed merge whose recorded result has no `base`, and four
+settled merges with only `message`, `kind` and `attempts`:
+
+- `conflict`: a second input that conflicts under `onConflict: 'fail'`.
+- `dirty`: a `checkout` target with an untracked file.
+- `occupied`: a `branch` target that is checked out.
+- `invalid`: a `branch` target whose name Git refuses, of kind `process`.
+
+The journal was empty, so only `run.json` is checked in. The temporary paths are scrubbed to
+`/fixture/...` and the file was formatted with Prettier; nothing else was edited. Its read-view
+digest, pinned in `test/record-schema-revision.test.ts`, was computed on the same unmodified main
+from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

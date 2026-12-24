@@ -210,6 +210,40 @@
   After a resume, the rules for steps replayed from a checkpoint are listed too.
   `workflow answer --resume` now prints the warnings of a completed run on stderr, as `execute` and
   `resume` do; before, only its JSON result had them.
+- Add `std.exec.repositoryPrefix` (#775). Captured files and merge conflicts name paths from the
+  repository root, while a run started in a subdirectory works from there. The helper records one
+  `git rev-parse --show-prefix` and maps paths both ways (`toRoot`, `toCwd`). Its `root` is a `cwd`
+  that starts an isolated call at the root of its checkout.
+- Remove a completed isolated call's checkout as soon as its result is saved (#795; amends ADR
+  0022), not when the execution ends. A wide fan-out no longer holds every checkout, with its
+  installed dependencies, at once. `keep: 'none'` also removes a failed attempt's checkout at once,
+  and `keep: 'all'` still keeps everything. A `ctx.worktree` handle keeps its checkout until the
+  execution ends.
+- Let an isolated agent call declare that it only reads (#770; amends ADR 0022).
+  `worktree: { base, access: 'read' }` fails the attempt with kind `permission` when the agent
+  changed its checkout, naming the files, and makes no snapshot commit or pin. `retry.on` and
+  `onError: 'return'` apply, so a reviewer no longer needs a check of its receipt in the workflow
+  body, and may use `value()`. Existing calls keep their identity.
+- Keep a handle's snapshot when an effect on it changes nothing (#774; amends ADR 0022). Before, a
+  command that only read, or an agent that edited nothing, still added a snapshot commit and a pin
+  to a handle that earlier effects had changed. Its receipt now repeats the previous `commit`, so a
+  workflow can tell the two apart. The guide shows how to list what one agent, command or step
+  changed, and how to merge a handle without a later check's by-products.
+- Let `ctx.merge` publish exactly what was verified (#768; amends ADR 0022). `from: integrated`
+  fast-forwards a checkout or branch target to an earlier merge's commit, and `onto: COMMIT` pins
+  the commit an integration starts from. Both refuse a target that moved, naming both commits, in a
+  dry run too. Without them, a merge still starts from whatever its target holds, so a commit made
+  during an approval wait lands under a tree that no check ran on. A merge result now has a `base`,
+  the commit it started from. A workflow whose own strict schema parses a merge result must allow
+  it. `std.patterns.isolatedEdits` takes `merge.onto`, and its result is unchanged. Existing merges
+  keep their identity.
+- Say why a settled `ctx.merge` was refused (#796; amends ADR 0007). With `onError: 'return'` its
+  error is now a `MergeStepError` with an optional `reason`, such as `conflict`, `dirty-target`,
+  `target-moved` or `branch-occupied`, the `target`, and the `expected` and `actual` commits of a
+  target that moved. An `onConflict: 'fail'` refusal lists every conflicting input in `conflicts`;
+  before, the merge stopped at the first one and kept its paths only in the message. Messages and
+  kinds are unchanged, except that a refused fast-forward reads `Git merge failed`, not
+  `Git -c failed`. Run records are now schema revision 25; older records replay without the fields.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

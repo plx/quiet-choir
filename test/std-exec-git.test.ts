@@ -1,5 +1,5 @@
-// quiet-choir/std exec additions (std.exec): check, head, status, assertClean, diff, diffStat,
-// changedFiles, commits and log against a real temporary Git repository and real processes, with an
+// quiet-choir/std exec additions (std.exec): check, head, repositoryPrefix, status, assertClean, diff,
+// diffStat, changedFiles, commits and log against a real temporary Git repository and real processes, with an
 // inert harness (none of these workflows calls an agent). A recording process runner shows the
 // exact argv each helper records and that a resume replays saved results instead of running
 // commands again. Every range helper refuses a range Git would read as an option.
@@ -326,6 +326,138 @@ describe('Git queries', () => {
       }
     });
     expect((await runWorkflow(failing, options('unborn', empty))).output).toBe('ExecError');
+  });
+
+  describe('repositoryPrefix', () => {
+    /** A runner that answers every command with `stdout`. */
+    const respond = (stdout: string): ProcessRunner => ({
+      run: () =>
+        Promise.resolve({
+          code: 0,
+          signal: null,
+          stdout,
+          stderr: '',
+          truncated: false,
+          durationMs: 0,
+        }),
+    });
+
+    /** The prefix of `cwd`, by both runs of a workflow whose tail fails once. */
+    async function prefixOf(
+      cwd: string,
+      processRunner: ProcessRunner = runner,
+    ): Promise<exec.RepositoryPrefix> {
+      let at: exec.RepositoryPrefix | undefined;
+      let tail = true;
+      const definition = workflow(z.null(), async (ctx) => {
+        at = await exec.repositoryPrefix(ctx, 'prefix');
+        if (tail) throw new Error('Injected tail failure');
+        return null;
+      });
+      const settings = { ...options('prefix', cwd), processRunner };
+      await expect(runWorkflow(definition, settings)).rejects.toThrow('Injected tail failure');
+      const first = at;
+      tail = false;
+      const refuse = () => Promise.reject(new Error('replay must not run Git'));
+      await runWorkflow(definition, { ...settings, processRunner: { run: refuse }, resume: true });
+      if (first === undefined || at === undefined) throw new Error('no prefix');
+      // A resume rebuilds the mapping from the saved output.
+      expect({ prefix: at.prefix, root: at.root }).toEqual({
+        prefix: first.prefix,
+        root: first.root,
+      });
+      return at;
+    }
+
+    it('maps nothing at the repository root', async () => {
+      const at = await prefixOf(repo);
+      expect(runner.commands).toEqual([['git', 'rev-parse', '--show-prefix']]);
+      expect(at).toMatchObject({ prefix: '', root: '.' });
+      expect(at.toRoot('sub/keep.md')).toBe('sub/keep.md');
+      expect(at.toCwd('sub/keep.md')).toBe('sub/keep.md');
+      expect([at.toRoot('.'), at.toCwd('sub/..')]).toEqual(['.', '.']);
+      expect(() => at.toRoot('../x')).toThrow('Path leaves the repository: "../x"');
+    });
+
+    it('maps both ways in a subdirectory, by whole segments', async () => {
+      const cwd = join(repo, 'pkg', 'app');
+      await mkdir(cwd, { recursive: true });
+      const at = await prefixOf(cwd);
+      expect(at).toMatchObject({ prefix: 'pkg/app/', root: '../../' });
+      expect(at.toRoot('src/./x.ts')).toBe('pkg/app/src/x.ts');
+      expect(at.toRoot('../lib/y.ts')).toBe('pkg/lib/y.ts');
+      expect(at.toRoot('../..')).toBe('.');
+      expect(at.toCwd('pkg/app/src/x.ts')).toBe('src/x.ts');
+      expect(at.toCwd('pkg/app')).toBe('.');
+      // A sibling that shares the prefix as text, a parent, and a file elsewhere.
+      expect(['pkg/app2/x.ts', 'pkg', 'top.txt'].map(at.toCwd)).toEqual([null, null, null]);
+      expect(() => at.toRoot('../../../x')).toThrow('Path leaves the repository');
+      expect(() => at.toCwd('../x')).toThrow('Path leaves the repository');
+      for (const path of ['', '/etc/passwd', 'C:/x', '\\\\server\\x'])
+        for (const map of [at.toRoot, at.toCwd])
+          expect(() => map(path)).toThrow('Expected a relative path inside the repository');
+    });
+
+    it('keeps spaces, non-ASCII characters and a line feed in directory names', async () => {
+      const name = ' sp ace\u00e9 \nline ';
+      const cwd = join(repo, name);
+      await mkdir(cwd);
+      const at = await prefixOf(cwd);
+      expect(at).toMatchObject({ prefix: `${name}/`, root: '../' });
+      expect(at.toCwd(at.toRoot('x'))).toBe('x');
+    });
+
+    it('reads the empty output of a rehearsal as the root, and refuses other output', async () => {
+      expect(await prefixOf(repo, respond(''))).toMatchObject({ prefix: '', root: '.' });
+      const bad = workflow(z.string(), async (ctx) => {
+        const at = await exec.repositoryPrefix(ctx, 'prefix', { cwd: 'sub' });
+        return at.prefix;
+      });
+      await expect(
+        runWorkflow(bad, { ...options('bad'), processRunner: respond('pkg/app') }),
+      ).rejects.toThrow('Expected a Git prefix (prefix), got "pkg/app"');
+      // cwd names another directory, which the result then describes.
+      expect((await runWorkflow(bad, options('other'))).output).toBe('sub/');
+    });
+
+    it('starts an isolated call at its checkout root and maps its receipt back', async () => {
+      const cwd = join(repo, 'pkg', 'app');
+      await mkdir(cwd, { recursive: true });
+      await writeFile(join(cwd, 'a.js'), 'a');
+      await commit('package');
+      const directories: string[] = [];
+      const editor: Harness = {
+        async invoke(request) {
+          directories.push(request.cwd);
+          await writeFile(join(request.cwd, `${request.stepId}.txt`), 'new');
+          return {
+            text: 'done',
+            sessionId: null,
+            usage: { inputTokens: null, outputTokens: null, costUsd: null },
+          };
+        },
+      };
+      const definition = workflow(z.array(z.unknown()), async (ctx) => {
+        const at = await exec.repositoryPrefix(ctx, 'prefix');
+        const inside = await ctx.claude.text('inside', { prompt: 'x', worktree: true });
+        const above = await ctx.claude.text('above', {
+          prompt: 'x',
+          worktree: true,
+          cwd: at.root,
+        });
+        return [inside, above].map((result) =>
+          result.worktree.files.map(({ path }) => [path, at.toCwd(path)]),
+        );
+      });
+      const { output } = await runWorkflow(definition, {
+        ...options('receipts', cwd),
+        harness: editor,
+        worktrees: { root: join(root, 'caches') },
+      });
+      expect(output).toEqual([[['pkg/app/inside.txt', 'inside.txt']], [['above.txt', null]]]);
+      expect(directories[0]?.endsWith(join('pkg', 'app'))).toBe(true);
+      expect(directories[1]?.endsWith(join('pkg', 'app'))).toBe(false);
+    }, 20_000);
   });
 
   it('status lists staged, unstaged and every untracked file from the repository root', async () => {

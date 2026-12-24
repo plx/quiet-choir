@@ -18,7 +18,8 @@ found digest, and is never kind `process`) and #756 (a file path that does not r
 effect's failure). Amended by #514 (an attempt that failed with a `ConfigurationError` records kind
 `configuration`). Amended by #599 (a settled map item or child frame keeps the attempt's kind behind
 a wrapped error; see
-[ADR 0008](0008-scoped-fan-out.md#amendment-the-kind-behind-a-wrapped-error-599)).
+[ADR 0008](0008-scoped-fan-out.md#amendment-the-kind-behind-a-wrapped-error-599)). Amended by #796
+(a settled merge says why it was refused).
 
 ## Context
 
@@ -441,3 +442,24 @@ to do, and an operator saw `unknown` for a failure that the runtime knew exactly
   could not reproduce it.
 
 The attempt schema has accepted the kind since revision 14, so no schema revision changes.
+
+## Amendment: reasons for settled merges (#796)
+
+A settled `ctx.merge` had only the plain `StepError`, so a workflow could tell a conflict from a
+dirty checkout or a moved target only by reading the message, and `onConflict: 'fail'` lost the
+conflicting paths. `ctx.merge` now returns `Settled<MergeResult, MergeStepError>`. `MergeStepError`
+extends `StepError` with an optional `reason` (one of ten `MergeRefusal` values), `conflicts`,
+`target`, `expected` and `actual`.
+
+Each refusal site in `worktree-merge.ts` marks the error it throws with these fields
+(`merge-refusal.ts`), and only the runner's settle branch copies them, for merge steps. Nothing is
+inferred from a message or a cause. The mark is kept beside the error and is not an error class,
+because the kind comes from the class: a refusal that Git itself raised stays an `ExecError` of kind
+`process` and keeps its diagnostics in the attempt. Kinds, retries, settlement and identity are
+unchanged. Under `onConflict: 'fail'` the merge now tries every input before it fails, so the
+refusal lists each conflict; the message still names the first.
+
+The fields are optional, because other failures have none and older records lack them.
+`stepErrorSchema` validates them, which is schema revision 25; `reason` is shared with a settled
+file failure (#755), whose values differ. A dry run previews through the same checks, so it settles
+with the same fields.

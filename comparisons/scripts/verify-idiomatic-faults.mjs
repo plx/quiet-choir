@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { readRun } from 'quiet-choir';
 import {
   command,
+  commitAll,
   drive,
   fixture,
   harnessFor,
@@ -31,19 +32,7 @@ export async function killCase(root, batch, name) {
       join(env.cwd, 'kill-check.mjs'),
       `import assert from 'node:assert/strict';\nimport {existsSync,writeFileSync} from 'node:fs';\nimport {value} from './target.mjs';\nif(value===0&&!existsSync(${JSON.stringify(join(env.root, 'resume-marker'))})){writeFileSync(${JSON.stringify(marker)},JSON.stringify({stepId:'mutants/zero/check',writeLocation:'source-checkout',boundary:'test running with mutated target'}));setInterval(()=>{},1000);}else assert.equal(value,1);\n`,
     );
-    command(env.cwd, 'add', '.');
-    command(
-      env.cwd,
-      '-c',
-      'user.name=Fixture',
-      '-c',
-      'user.email=fixture@localhost',
-      '-c',
-      'commit.gpgsign=false',
-      'commit',
-      '-qm',
-      'kill fixture',
-    );
+    commitAll(env.cwd, 'kill fixture');
   }
   const worker = join(project, 'comparisons/scripts/idiomatic-kill-worker.mjs');
   const child = spawn(process.execPath, ['--import', 'tsx', worker, config], {
@@ -157,6 +146,7 @@ export async function extraContracts(root) {
     ['test-gap-filler', 'no-gaps'],
     ['project-bootstrap', 'red-verify'],
     ['project-bootstrap', 'signal-verify'],
+    ['project-bootstrap', 'moved-checkout'],
     ['test-gap-filler', 'baseline-signal'],
     ['test-gap-filler', 'baseline-timeout'],
     ['incident-investigation', 'dirty'],
@@ -192,6 +182,35 @@ export async function extraContracts(root) {
         status: 'passed',
         finalStatus: 'failed',
         agentCalls: calls.length,
+      });
+      continue;
+    }
+    if (mode === 'moved-checkout') {
+      // Someone commits in the checkout while the plan waits for its approval.
+      let moved;
+      const onSuspended = async () => {
+        await writeFile(join(env.cwd, 'operator.txt'), 'operator\n');
+        moved = commitAll(env.cwd, 'operator change');
+      };
+      const refused = new RegExp(`Merge target HEAD is at .*, not at ${env.until}`, 'u');
+      await assert.rejects(drive(definition, opts, { onSuspended }), refused);
+      const agentCalls = calls.length;
+      await assert.rejects(drive(definition, { ...opts, resume: true }), refused);
+      assert.equal(calls.length, agentCalls);
+      const { status: finalStatus, steps } = await readRun(opts);
+      assert.equal(finalStatus, 'failed');
+      assert.equal(steps['integrate'].output.base, env.until);
+      assert.equal(steps['verify/0'].status, 'completed');
+      assert.equal(command(env.cwd, 'rev-parse', 'HEAD'), moved);
+      assert.equal(command(env.cwd, 'status', '--porcelain'), '');
+      assert.equal(existsSync(join(env.cwd, 'setup.txt')), false);
+      results.push({
+        workflow: name,
+        fixture: mode,
+        status: 'passed',
+        finalStatus,
+        agentCalls,
+        completedCallsPaidAgain: 0,
       });
       continue;
     }

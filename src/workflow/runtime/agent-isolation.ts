@@ -1,15 +1,20 @@
 import { z } from 'zod';
-import type { WorktreeCreateOptions, WorktreeHandle } from './worktree-model.js';
-import { legacyWorktreeIsolationSchema, worktreeSelectionSchema } from './worktree-schema.js';
+import type { AgentWorktreeOptions, WorktreeHandle } from './worktree-model.js';
+import {
+  legacyWorktreeIsolationSchema,
+  resolveWorktree,
+  worktreeSelectionSchema,
+} from './worktree-schema.js';
 
 /** Native configuration loading policy, independent of Git checkout and OS sandbox selection. */
 export type HarnessIsolation = 'restricted' | 'inherit';
 /**
  * Agent checkout selection: `true` creates a fresh detached worktree from HEAD for each attempt,
- * `{ base }` pins another ref or commit for those fresh checkouts, and a `ctx.worktree` handle
- * serializes the call on that shared checkout.
+ * `{ base }` pins another ref or commit for those fresh checkouts, `{ access: 'read' }` fails an
+ * attempt that changes its fresh checkout, and a `ctx.worktree` handle serializes the call on that
+ * shared checkout.
  */
-export type AgentWorktree = true | WorktreeCreateOptions | WorktreeHandle;
+export type AgentWorktree = true | AgentWorktreeOptions | WorktreeHandle;
 
 /** Configuration mode validator. @internal */
 export const harnessIsolationSchema = z.enum(['restricted', 'inherit']);
@@ -32,9 +37,7 @@ function publicWorktree(value: unknown): AgentWorktree {
   const parsed = worktreeSelectionSchema.safeParse(value);
   if (!parsed.success) return value as AgentWorktree;
   const selection = parsed.data;
-  if (selection === true || selection === 'worktree') return true;
-  if ('id' in selection) return selection;
-  return selection.base === undefined ? {} : { base: selection.base };
+  return selection === true || selection === 'worktree' ? true : resolveWorktree(selection);
 }
 
 /**

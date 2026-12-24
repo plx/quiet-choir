@@ -1,4 +1,4 @@
-import type { ErrorMode, StepContext } from './model.js';
+import type { ErrorMode, StepContext, StepError } from './model.js';
 
 /** A ref resolved once, or an explicitly pinned commit. */
 export type WorktreeBase =
@@ -18,11 +18,15 @@ export interface WorktreeHandle {
   readonly base: string;
 }
 
-/** A captured change remains usable after its cache directory has been removed. */
+/**
+ * A captured change remains usable after its cache directory has been removed. On a shared handle it
+ * is cumulative: everything that differs from the handle's base after the effect, whichever effect
+ * changed it. An effect that changed nothing repeats the previous receipt's `commit`.
+ */
 export interface WorktreeChange {
   /** Commit from which this change was captured. */
   readonly base: string;
-  /** Snapshot commit, or null when the tree is unchanged. */
+  /** Snapshot commit, or null when the tree equals the base. */
   readonly commit: string | null;
   /** Run-owned ref keeping the snapshot reachable, or null for an unchanged tree. */
   readonly ref: string | null;
@@ -42,6 +46,19 @@ export interface WorktreeChange {
 export interface WorktreeCreateOptions {
   /** Ref or commit, resolved once and pinned before the checkout is first used; default HEAD. */
   readonly base?: WorktreeBase;
+}
+
+/** A fresh per-attempt agent checkout: where it starts, and whether the call may change it. */
+export interface AgentWorktreeOptions extends WorktreeCreateOptions {
+  /**
+   * `'write'` (the default) captures what the agent changed. `'read'` declares that the call only
+   * reads: a changed checkout fails the attempt with kind `permission`, naming the files, and nothing
+   * is committed or pinned. Files that capture leaves out (ignored files, what `worktrees.setup`
+   * created or modified, and `worktrees.captureExclude` matches) do not count. It is a check after
+   * the call, not a sandbox: it neither removes tools nor sees a change outside the checkout. Only
+   * `'read'` enters the step identity.
+   */
+  readonly access?: 'read' | 'write' | undefined;
 }
 
 /**
@@ -71,7 +88,12 @@ export interface WorktreePolicy {
    * first live use; a different root on a later resume is reported as a worktree warning and ignored.
    */
   readonly root?: string;
-  /** Keep all caches, failed attempts until run completion (default), or none after draining. */
+  /**
+   * Which checkouts to keep. By default (`'failed'`) a completed per-call attempt's checkout is
+   * removed as soon as its result is saved, a `ctx.worktree` handle's when the execution ends, and a
+   * failed attempt's when the run completes. `'none'` also removes failed attempts at once, and
+   * `'all'` keeps every checkout.
+   */
   readonly keep?: 'all' | 'failed' | 'none';
   /**
    * Provision dependencies after creation/reset; honor the supplied cancellation signal. Untracked,
@@ -142,9 +164,26 @@ export interface MergeOptions {
    */
   readonly commit?: MergeCommitOptions;
   /**
-   * Throw failures by default, or save the final failure and return it as `Settled`, such as an
-   * `onConflict: 'fail'` conflict, a dirty checkout target or a target that moved. Cancellation,
-   * configuration and checkpoint failures still reject. `'return'` changes the step identity.
+   * Full ID of the commit the integration starts from, instead of the target's current value (HEAD
+   * for `'ref'`), such as the `base` of an earlier {@link MergeResult}. A checkout or an existing
+   * branch that is not at this commit when the merge is prepared is refused (`target-moved`), so
+   * equal inputs and options give the tree that the earlier merge gave. Supplying it changes the
+   * step identity.
+   */
+  readonly onto?: string;
+  /**
+   * Publish this earlier result as it is: fast-forward the target to exactly `from.commit`, without
+   * integrating anything. It needs an empty `changes`, a `'checkout'` or branch `target`, and a
+   * result with a `base`; only `onError` combines with it. The target must still be at `from.base`
+   * or already at `from.commit`, otherwise the merge is refused (`target-moved`); a missing branch
+   * is created. Its `base` and `commit` enter the step identity.
+   */
+  readonly from?: MergeResult;
+  /**
+   * Throw failures by default, or save the final failure and return it as `Settled` with a
+   * {@link MergeStepError}, such as an `onConflict: 'fail'` conflict, a dirty checkout target or a
+   * target that moved. Cancellation, configuration and checkpoint failures still reject.
+   * `'return'` changes the step identity.
    */
   readonly onError?: ErrorMode | undefined;
 }
@@ -153,6 +192,11 @@ export interface MergeOptions {
 export interface MergeResult {
   /** Last clean integration commit, including all successfully applied inputs. */
   readonly commit: string;
+  /**
+   * The commit the integration started from: the target's value when the merge was prepared, HEAD,
+   * or `onto`. Absent only from a result recorded before this field existed.
+   */
+  readonly base?: string;
   /** Successfully applied input commits, in caller-supplied order. */
   readonly merged: readonly string[];
   /** Inputs that could not be integrated; file lists can be empty for directory-level conflicts. */
@@ -162,4 +206,52 @@ export interface MergeResult {
     /** Conflicted paths reported by Git, never inferred from marker text. */
     readonly files: readonly string[];
   }[];
+}
+
+/**
+ * Why a merge was refused:
+ *
+ * - `conflict`: an input conflicted under `onConflict: 'fail'`.
+ * - `dirty-target`: the checkout target has uncommitted or untracked changes.
+ * - `target-moved`: the target does not hold the commit that `onto` or `from` names, or that it
+ *   held when the merge was prepared.
+ * - `branch-changed`: another branch was checked out after the merge was prepared.
+ * - `branch-occupied`: the target branch is checked out in a worktree.
+ * - `invalid-target`: the target is not a valid branch name, or it is a symbolic ref.
+ * - `target-exists`: the run-owned target ref exists, but this run did not record it.
+ * - `no-base`: there is no commit to start from, because `HEAD` has none.
+ * - `input-unavailable`: an input commit, `onto` or `from.commit` is not in the repository.
+ * - `publish-refused`: the target could not be fast-forwarded, for example because Git would
+ *   overwrite an ignored file.
+ */
+export type MergeRefusal =
+  | 'conflict'
+  | 'dirty-target'
+  | 'target-moved'
+  | 'branch-changed'
+  | 'branch-occupied'
+  | 'invalid-target'
+  | 'target-exists'
+  | 'no-base'
+  | 'input-unavailable'
+  | 'publish-refused';
+
+/**
+ * Saved failure of a settled merge. The added fields are absent when the failure is not a refusal
+ * (for example a Git command that could not start), or was saved before these fields existed.
+ */
+export interface MergeStepError extends StepError {
+  /** Why the merge was refused. */
+  readonly reason?: MergeRefusal;
+  /** `conflict` only: every input that conflicts, in input order, as in {@link MergeResult}. */
+  readonly conflicts?: MergeResult['conflicts'];
+  /** The refused target: `HEAD` for the checkout, otherwise the full ref name. */
+  readonly target?: string;
+  /**
+   * `target-moved`: the commit the target had to hold, or null for a ref that must not exist.
+   * `branch-changed`: the full ref of the branch that was checked out, or null for a detached HEAD.
+   */
+  readonly expected?: string | null;
+  /** What was found instead of `expected`, in the same form. */
+  readonly actual?: string | null;
 }

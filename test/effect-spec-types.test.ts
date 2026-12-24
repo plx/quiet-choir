@@ -62,6 +62,7 @@ const local: StepDefinition<null> = { input: null, schema, run: () => null };
 const fields = {
   dependencies: null,
   identity,
+  identitySchema: schema,
   request,
   legacyDependencies: null,
   legacySchema: schema,
@@ -178,7 +179,7 @@ it('pins what each kind requires and allows, and refuses every other field', () 
     };
     merge: {
       required: { dependencies: JsonInput };
-      optional: 'onError' | 'rehearsalSynthesized';
+      optional: 'identitySchema' | 'onError' | 'rehearsalSynthesized';
     };
     worktree: { required: { dependencies: JsonInput }; optional: 'rehearsalSynthesized' };
     sleep: { required: { dependencies: JsonInput; wakeAt: number }; optional: never };

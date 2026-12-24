@@ -64,6 +64,13 @@ export function command(cwd, ...args) {
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
 }
+/** Commit everything in `cwd` with the fixture identity and return the commit ID. */
+export function commitAll(cwd, message) {
+  const settings = ['user.name=Fixture', 'user.email=fixture@localhost', 'commit.gpgsign=false'];
+  command(cwd, 'add', '.');
+  command(cwd, ...settings.flatMap((setting) => ['-c', setting]), 'commit', '-qm', message);
+  return command(cwd, 'rev-parse', 'HEAD');
+}
 export async function fixture(root) {
   await mkdir(root, { recursive: true });
   root = await realpath(root);
@@ -72,35 +79,9 @@ export async function fixture(root) {
   command(cwd, 'init', '-q');
   await writeFile(join(cwd, 'target.mjs'), pristine);
   await writeFile(join(cwd, '.gitignore'), 'node_modules/\n');
-  command(cwd, 'add', '.');
-  command(
-    cwd,
-    '-c',
-    'user.name=Fixture',
-    '-c',
-    'user.email=fixture@localhost',
-    '-c',
-    'commit.gpgsign=false',
-    'commit',
-    '-qm',
-    'baseline',
-  );
-  const since = command(cwd, 'rev-parse', 'HEAD');
+  const since = commitAll(cwd, 'baseline');
   await writeFile(join(cwd, 'README.md'), 'Fixture project\n');
-  command(cwd, 'add', '.');
-  command(
-    cwd,
-    '-c',
-    'user.name=Fixture',
-    '-c',
-    'user.email=fixture@localhost',
-    '-c',
-    'commit.gpgsign=false',
-    'commit',
-    '-qm',
-    'document project',
-  );
-  const until = command(cwd, 'rev-parse', 'HEAD');
+  const until = commitAll(cwd, 'document project');
   return {
     root,
     cwd,

@@ -13,7 +13,7 @@ import { digest } from '../src/workflow/runtime/json.js';
 import { approvalSchema } from '../src/workflow/runtime/question-schema.js';
 import { schemaJson } from '../src/workflow/runtime/schema.js';
 import {
-  mergeResultSchema,
+  mergeResultIdentitySchema,
   worktreeHandleSchema,
 } from '../src/workflow/runtime/worktree-schema.js';
 
@@ -294,8 +294,8 @@ describe('built-in schemas that runner.ts feeds to an effect', () => {
       },
     ],
     [
-      'mergeResultSchema',
-      mergeResultSchema,
+      'mergeResultIdentitySchema',
+      mergeResultIdentitySchema,
       {
         $schema: 'http://json-schema.org/draft-07/schema#',
         additionalProperties: false,

@@ -21,13 +21,14 @@ in any worktree (the current checkout included) or is a symbolic ref, and a dirt
 fail as in a real run, and a dirty source checkout records the real uncommitted-changes warning.
 Outside a Git working tree a placeholder of forty zeros stands in, with a warning that the real run
 would fail. `ctx.merge` over unchanged changes returns the real no-op result
-`{ commit, merged: [], conflicts: [] }`, where `commit` is the existing target branch or `HEAD`. A
-dry-run resume or fork that reaches `ctx.merge` with captured commits (a replayed or reused isolated
-step) or a replayed `ctx.worktree` handle previews the merge with the real integration code, so
-`merged` and `conflicts` (and an `onConflict: 'fail'` error) match a real merge. Its objects go to a
-temporary object directory, with the repository's objects as a read-only alternate, that is removed
-when the rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves
-only during the rehearsal and differs from a later real run's. A merge that already recorded its
+`{ base, commit, merged: [], conflicts: [] }`, where `base` and `commit` are the existing target
+branch or `HEAD`. `onto` and `from` refuse a moved target as in a real run. A dry-run resume or fork
+that reaches `ctx.merge` with captured commits (a replayed or reused isolated step) or a replayed
+`ctx.worktree` handle previews the merge with the real integration code, so `merged` and `conflicts`
+(and an `onConflict: 'fail'` error) match a real merge. Its objects go to a temporary object
+directory, with the repository's objects as a read-only alternate, that is removed when the
+rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves only
+during the rehearsal and differs from a later real run's. A merge that already recorded its
 preparation is previewed from the recorded base, inputs, date, identity and result, as a resume
 continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it
 fails with a configuration error. The rehearsal report marks synthesized calls with
@@ -82,11 +83,68 @@ itself may be missing, as in a conditional spread, `result.worktree` stays optio
 `ref` are null when unchanged from the base. File statuses are added, modified, deleted, or renamed;
 rename paths name the destination. Ordinary and legacy results omit `worktree`, keeping their
 existing schema and replay identities. `value()` returns only the output; use a result method or a
-shared handle when later integration needs the captured change.
+shared handle when later integration needs the captured change, or `access: 'read'` when there must
+be none.
 
-The directory is a cache. Pinned commits are the durable record. Completed replay runs neither Git
-nor the harness. Effects remain at least once: a crash before checkpoint completion may repeat an
-agent call, and external writes outside the isolated tree are not rolled back.
+The directory is a cache, and a completed attempt's directory is removed as soon as its result is
+saved. Pinned commits are the durable record. Completed replay runs neither Git nor the harness.
+Effects remain at least once: a crash before checkpoint completion may repeat an agent call, and
+external writes outside the isolated tree are not rolled back.
+
+### Calls that only read
+
+`worktree: { base, access: 'read' }` declares that a gate, audit or review only reads its checkout.
+After the output validates, the runtime compares the checkout with its state before the call instead
+of capturing it. An unchanged checkout returns the usual receipt,
+`{ base, commit: null, ref: null, files: [] }`. A changed one fails the attempt with kind
+`permission` and a message that names the files, up to ten. `retry.on: ['permission']` tries again
+in a fresh checkout, `onError: 'return'` settles the failure, and no snapshot commit or pin is made.
+So `value()` is safe here: no change can be lost with the receipt.
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx, a merge result, a list of lenses, a Verdict schema and a Reviewer roster entry. -->
+
+```ts
+const commit = integrated.commit;
+const verdicts = await ctx.map(
+  'review',
+  lenses,
+  { key: (lens) => lens, version: '1', concurrency: 4 },
+  (lens) =>
+    ctx.roster.Reviewer.value('read', {
+      prompt: `Review this commit for ${lens}.`,
+      schema: Verdict,
+      worktree: { base: { commit }, access: 'read' },
+    }),
+);
+```
+
+A commit that the agent makes counts as a change. Ignored files, what `worktrees.setup` created or
+modified, and `worktrees.captureExclude` matches do not. This is a check after the call, not a
+sandbox: give the role read-only tools as well. A read-only call is not promised a checkout of its
+own. `'write'` is the default, and only `'read'` enters the step identity. A `ctx.worktree` handle
+takes no `access`.
+
+## Runs started in a subdirectory
+
+An isolated call starts in the directory of its checkout that matches the run's directory, and
+`ctx.cwd`, `ctx.readFile` and `ctx.writeFile` use that directory too. But a receipt's `files`, a
+merge's conflicting `files` and `worktrees.captureExclude` always name paths from the repository
+root. In a run started in `pkg/app`, an agent's new `src/x.ts` is reported as `pkg/app/src/x.ts`.
+`std.exec.repositoryPrefix` maps between the two with one durable Git call:
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx, std and an Editor roster entry declared and granted. -->
+
+```ts
+const at = await std.exec.repositoryPrefix(ctx, 'prefix');
+const edit = await ctx.roster.Editor.text('edit', { prompt: 'Fix it.', worktree: true });
+// Relative to ctx.cwd, or null for a file outside it.
+const local = edit.worktree?.files.map((file) => at.toCwd(file.path));
+// The repository-relative path of one that is relative to ctx.cwd.
+const planned = at.toRoot('src/x.ts');
+```
+
+Pass `cwd: at.root` to start an isolated call at the root of its checkout. At the repository root,
+`at.root` is `.` and both functions return the path unchanged.
 
 ## Shared write, test, fix sequences
 
@@ -123,6 +181,42 @@ commit. A failed write cannot become the next effect's baseline. Local `StepCont
 mapped execution directory; the handle's `path` is the repository root. Write through managed
 effects, not body code using `handle.path`: body code reruns and bypasses serialization.
 
+An agent call's receipt on a handle is cumulative: `files` lists everything that differs from
+`handle.base`, whichever effect changed it. To see whether one effect changed anything, compare
+`commit` with the previous receipt. The same `commit` means that it changed nothing, and null means
+that the tree is back at `handle.base`. Commands and local steps return no receipt. Inside the
+handle, `HEAD` is always its latest snapshot, so the [std Git helpers](std.md) list what any single
+effect changed:
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx, std and a worktree handle. -->
+
+```ts
+const before = await std.exec.head(ctx, 'before', { worktree: tree });
+await ctx.exec('install', ['npm', 'install', 'zod'], { worktree: tree });
+const installed = await std.exec.head(ctx, 'installed', { worktree: tree });
+const files = await std.exec.changedFiles(ctx, 'files', `${before}..${installed}`);
+```
+
+A command that only reads leaves the snapshot as it is. One that writes is captured too, so a test
+run can add its coverage report to the handle. To integrate without such by-products, merge what was
+there before them instead of the handle: an agent's receipt, or a commit recorded with
+`std.exec.head` after a command.
+
+<!-- skills-check: fragment; reason: Continues the previous fragment. -->
+
+```ts
+await ctx.exec('test', ['npm', 'test'], { worktree: tree });
+const change = {
+  base: tree.base,
+  commit: installed === tree.base ? null : installed,
+  ref: null,
+  files: [],
+};
+const merged = await ctx.merge('integrate', [change]);
+```
+
+`worktrees.captureExclude` keeps known by-products out of every snapshot instead.
+
 Handles belong to one run. Forks create new handles; immutable `WorktreeChange` results can be
 reused from the source run. Cleaning a fork never removes source-owned caches or pins.
 
@@ -143,7 +237,9 @@ handles are resolved to saved snapshots under their locks before integration sta
 | `target: 'checkout'`   | Explicitly fast-forward the source checkout; refuse dirty state or a changed target     |
 | `commit: { message }`  | Message of the final commit; intermediate commits keep generated messages               |
 | `commit.author`        | `'quiet-choir'` (default), `'git-config'` or `{ name, email }` for every created commit |
-| `onError: 'return'`    | Save a merge failure and return `Settled<MergeResult>`; resume replays it without Git   |
+| `onto`                 | Start from this commit; refuse a checkout or branch target that is not at it            |
+| `from`                 | Integrate nothing: fast-forward the target to an earlier `MergeResult`                  |
+| `onError: 'return'`    | Save a merge failure and return it as `Settled`; resume replays it without Git          |
 
 `onError: 'return'` makes a failed merge a durable branch decision: an `onConflict: 'fail'`
 conflict, a dirty checkout target or a target that moved is saved as a settled failure and returned
@@ -153,7 +249,34 @@ options reject before the step is recorded. `'return'` changes the merge's ident
 passing `'throw'` does not. The default `onConflict: 'report'` already returns conflicts as data, so
 with `'return'` it yields `{ ok: true, value }` holding the same conflicts.
 
-The result is `{ commit, merged, conflicts: [{ commit, files }] }`. `commit` always names the last
+The settled `error` is a `MergeStepError`. Beside `message`, `kind` and `attempts` it says why the
+merge was refused, so branch on `error.reason`, never on the message:
+
+| `reason`            | The merge was refused because                                                         |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `conflict`          | an input conflicted under `onConflict: 'fail'`                                        |
+| `dirty-target`      | the checkout has uncommitted or untracked changes                                     |
+| `target-moved`      | the target does not hold the commit that `onto`, `from` or the prepared merge expects |
+| `branch-changed`    | another branch was checked out after the merge was prepared                           |
+| `branch-occupied`   | the target branch is checked out in a worktree                                        |
+| `invalid-target`    | the target is not a valid branch name, or it is a symbolic ref                        |
+| `target-exists`     | the run-owned target ref exists, but the run did not record it                        |
+| `no-base`           | `HEAD` has no commit to start from                                                    |
+| `input-unavailable` | an input commit, `onto` or `from.commit` is not in the repository                     |
+| `publish-refused`   | the target could not be fast-forwarded, as when an ignored file is in the way         |
+
+`conflicts` lists every input that conflicts, in the form of `MergeResult.conflicts`; the message
+names only the first. `target` is the refused target: `HEAD` for the checkout, otherwise the full
+ref name. For `target-moved`, `expected` and `actual` are commits, and null means that the ref does
+not exist. For `branch-changed` they are full branch refs, and null means a detached `HEAD`. A
+failure that is not one of these refusals has no `reason`, such as a Git command that could not
+start, and neither has one saved by a build without these fields. A dry run settles a refused
+preview with the same fields.
+
+The result is `{ base, commit, merged, conflicts: [{ commit, files }] }`. `base` is the commit the
+integration started from: the target branch, or `HEAD` for the checkout, a run-owned ref or a branch
+that does not exist yet, as it was when the merge was prepared, unless `onto` names another. It is
+absent only from a result that a build without the field recorded. `commit` always names the last
 clean integrated tree, never a tree containing conflict markers. Conflict path lists can be empty
 for structural conflicts. Inspect source snapshots when building a repair prompt, then base the
 repair call on `result.commit`. An unchanged source is a no-op. The target's initial commit,
@@ -180,6 +303,40 @@ isolated attempts always keep the fixed `quiet-choir` identity.
 Git's [merge-tree protocol](https://git-scm.com/docs/git-merge-tree/2.38.0) computes integration
 without an index or worktree. Explicit checkout publication uses a fast-forward-only merge with
 [ignored-file overwrite disabled](https://git-scm.com/docs/git-merge/2.38.0#Documentation/git-merge.txt---no-overwrite-ignore).
+
+### Publish exactly what was verified
+
+Without `onto` or `from`, every merge starts from what its target holds when the merge is prepared.
+So when someone commits between a verified integration and its publication, often during an approval
+wait, the publication lands a tree that no check ran on. Integrate onto a run-owned ref, verify it,
+and publish that result with `from`:
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx and an isolated edit result. -->
+
+```ts
+const integrated = await ctx.merge('integrate', [edit.worktree]);
+const check = await ctx.worktree('check', { base: { commit: integrated.commit } });
+await ctx.exec('test', ['npm', 'test'], { worktree: check });
+const published = await ctx.merge('publish', [], {
+  from: integrated,
+  target: 'checkout',
+  onError: 'return',
+});
+if (!published.ok && published.error.reason === 'target-moved')
+  ctx.log(`The checkout moved to ${String(published.error.actual)}; integrate again.`);
+```
+
+`from` fast-forwards the target to `integrated.commit` itself, so an approval that names that commit
+names what lands. The target must still be at `integrated.base`, or already at `integrated.commit`;
+a missing branch is created. It takes no changes, `strategy`, `onConflict`, `commit` or `onto`: set
+them on the integration. `onto: integrated.base` with the same changes and options gives the same
+tree instead, but new commits, because their dates and generated messages differ; use it to verify
+and publish with different commit messages, or to integrate on a ref from a commit that `HEAD` has
+left. Both refuse a moved target with the reason `target-moved`, also on a resume after another
+refusal, and both enter the step identity. A merge without them keeps its identity. A result
+recorded without `base` cannot be published this way: the options are rejected before the step is
+recorded. The `merge` of a `std.patterns.isolatedEdits` result has no `base` either: pin
+`merge.onto` in its options, and pass that commit as `base` in `from`.
 
 ### Open a PR from an isolated change
 
@@ -268,10 +425,22 @@ not relocate an existing run's caches and handles: the run keeps its root and re
 warning naming both paths. Each run has a unique namespace, including runs with the same ID in
 different state containers.
 
-`keep: 'failed'` is the default: remove completed caches after draining, retain failed attempts for
-inspection until the whole run completes, then remove all caches. `'all'` keeps every cache;
-`'none'` removes all caches after draining even on failure. Pins remain in all three cases. Cleanup
-failures are warnings and do not repeat validated agent work.
+`keep` decides when a checkout is removed:
+
+| Checkout                   | `'failed'` (default)     | `'none'`                  | `'all'` |
+| -------------------------- | ------------------------ | ------------------------- | ------- |
+| Completed per-call attempt | once its result is saved | once its result is saved  | kept    |
+| Failed per-call attempt    | when the run completes   | once its failure is saved | kept    |
+| `ctx.worktree` handle      | when the execution ends  | when the execution ends   | kept    |
+
+An execution ends when the run completes, fails or suspends. So a fan-out of isolated calls holds
+only the checkouts that are in use, but every handle holds its checkout, with whatever was installed
+in it, until the execution ends. By default, a handle whose last effect failed keeps its checkout
+until the run completes. Pins remain in all three cases. The effect returns once the removal, which
+takes the repository's administration lock, is done; its agent slot is free before that. A removal
+that fails is a warning, is tried again when the execution ends, and never repeats validated agent
+work. Under `'none'`, a failed attempt loses its checkout before any retry delay, but an attempt
+whose `worktrees.setup` fails keeps it until the execution ends.
 
 `setup(context)` provisions dependencies after creation/reset, for per-call attempts and for shared
 handles (at `ctx.worktree` and before each effect on the handle). Its context includes `path`,

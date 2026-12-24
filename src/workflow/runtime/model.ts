@@ -17,7 +17,12 @@ export type { CodexOptions } from '../../harnesses/builtins/codex-options.js';
 import type { AgentEnvironment, HostEnvironmentSummary } from './agent-environment-model.js';
 import type { AgentDiagnostics, AgentProgress, TranscriptMode } from './agent-stream-model.js';
 import type { AgentWorktree, HarnessIsolation } from './agent-isolation.js';
-import type { MergeOptions, MergeResult, WorktreePolicy } from './worktree-model.js';
+import type {
+  MergeOptions,
+  MergeResult,
+  MergeStepError,
+  WorktreePolicy,
+} from './worktree-model.js';
 import type { WorktreeChange, WorktreeHandle, WorktreeCreateOptions } from './worktree-model.js';
 import type {
   ReadFileOptions,
@@ -131,7 +136,8 @@ export type ErrorMode = 'throw' | 'return';
 
 /**
  * Return type selected by an effect's error mode. `TError` is the saved failure shape of a settled
- * result: {@link StepError} by default, `ExecStepError` for commands, `FileStepError` for files.
+ * result: {@link StepError} by default, `ExecStepError` for commands, `FileStepError` for files and
+ * `MergeStepError` for merges.
  */
 export type EffectResult<T, TMode extends ErrorMode, TError = StepError> = TMode extends 'return'
   ? Settled<T, TError>
@@ -274,7 +280,8 @@ export interface AgentOptions {
   readonly isolation?: HarnessIsolation | undefined;
   /**
    * Run in a runtime-owned checkout: `true` for a fresh worktree from HEAD per attempt, `{ base }`
-   * for one from another ref or commit, or a `ctx.worktree` handle to share that checkout.
+   * for one from another ref or commit, or a `ctx.worktree` handle to share that checkout. With
+   * `{ access: 'read' }` an attempt that changes its fresh checkout fails.
    */
   readonly worktree?: AgentWorktree | undefined;
   /** Additional tool directories; Codex treats these as writable roots. */
@@ -974,19 +981,20 @@ export interface WorkflowContext<
   /**
    * Integrate pinned changes in input order; only target checkout modifies the source working tree.
    * With `onError: 'return'`, a failure such as an `onConflict: 'fail'` conflict is saved and
-   * replayed as a settled result without touching Git again.
+   * replayed as a settled result without touching Git again; its error says why the merge was
+   * refused ({@link MergeStepError}).
    */
   merge(
     id: string,
     changes: readonly (WorktreeChange | WorktreeHandle)[],
     options: MergeOptions & { readonly onError: 'return' },
-  ): Promise<Settled<MergeResult>>;
+  ): Promise<Settled<MergeResult, MergeStepError>>;
   /** Integrate pinned changes with an inferred or dynamic error mode. */
   merge<TMode extends ErrorMode = 'throw'>(
     id: string,
     changes: readonly (WorktreeChange | WorktreeHandle)[],
     options?: MergeOptions & { readonly onError?: TMode | undefined },
-  ): Promise<EffectResult<MergeResult, TMode>>;
+  ): Promise<EffectResult<MergeResult, TMode, MergeStepError>>;
   /** Create a run-owned shared checkout; completed effects on it become pinned snapshots. */
   worktree(id: string, options?: WorktreeCreateOptions): Promise<WorktreeHandle>;
   /** Canonical workflow working directory. */

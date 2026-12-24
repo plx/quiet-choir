@@ -28,7 +28,11 @@ import {
 } from './decisions.js';
 import { agentUsageSchema, normalizeUsage } from './usage.js';
 import { legacyAttemptKind } from './usage-summary.js';
-import { mergeOptionsSchema, mergeResultSchema } from './worktree-schema.js';
+import {
+  mergeOptionsSchema,
+  mergeResultIdentitySchema,
+  mergeResultSchema,
+} from './worktree-schema.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { deriveAgentSessionId } from './agent-session.js';
@@ -209,6 +213,7 @@ import { bindContext, type DecideCall } from './context.js';
 import { bindAgent, bindRole, roleOf, type BindHooks } from './bound-agent.js';
 import { rosterReader } from './roster.js';
 import { execStepError, fileStepError, stepError, errorKind, rootCauseKind } from './step-error.js';
+import { mergeRefusalFields } from './merge-refusal.js';
 import { stepEventError } from './step-event-error.js';
 import {
   ConfigurationError,
@@ -1962,7 +1967,7 @@ export async function runWorkflow<
             kind,
             onError: onError ?? 'throw',
             input: savedDependencies,
-            schema: schemaJson(schema),
+            schema: schemaJson(spec.identitySchema ?? schema),
             ...(local
               ? {
                   // Built-in helpers are named by an explicit version; public steps keep
@@ -2265,6 +2270,8 @@ export async function runWorkflow<
           // Whether the command ran, for a failure around it: worktree Git and setup fail a
           // command's attempt too. Undefined while it runs, when its own error says so.
           const around: { ran: boolean | undefined } = { ran: kind === 'exec' ? false : undefined };
+          // Whether the attempt's outcome is saved, so its checkout is no longer needed.
+          let outcomeSaved = false;
           let transcript: AgentTranscriptWriter | undefined;
           // Close once: a stalled close already waited its full deadline on the success path.
           let transcriptClosed = false;
@@ -2403,7 +2410,8 @@ export async function runWorkflow<
               // A resolved, valid result is durable work even if cancellation arrived meanwhile.
               // The scope still rejects its next launch.
               const output = schema.parse(result);
-              step.output = jsonValue(output, `Step "${id}" output`);
+              // Saved only once the capture accepts the checkout, so a failed attempt has no output.
+              let completed = jsonValue(output, `Step "${id}" output`);
               if (lease) {
                 const activeLease = lease;
                 const { base, commit, ref, files } = await inEffect.run(true, () =>
@@ -2411,11 +2419,12 @@ export async function runWorkflow<
                 );
                 const change = { base, commit, ref, files };
                 if (agent)
-                  step.output = jsonValue(
+                  completed = jsonValue(
                     schema.parse({ ...output, worktree: change }),
                     `Step "${id}" output`,
                   );
               }
+              step.output = completed;
             } catch (caught) {
               let cause: unknown =
                 around.ran === undefined ? caught : failureAroundCommand(caught, around.ran);
@@ -2509,16 +2518,19 @@ export async function runWorkflow<
               if (classification.markFatal) origins.markFatal(error);
               if (classification.settle) {
                 step.status = 'settled-failed';
-                // A settled command also keeps its process fields and parsed JSON, and a settled
-                // file effect its reason.
+                // A settled command also keeps its process fields and parsed JSON, a settled file
+                // effect its reason, and a settled merge why it was refused.
                 step.settledError =
                   kind === 'exec'
                     ? execStepError(error, step.attempts, around.ran)
                     : kind === 'read-file' || kind === 'write-file'
                       ? fileStepError(error, step.attempts)
-                      : outcome;
+                      : kind === 'merge'
+                        ? { ...outcome, ...mergeRefusalFields(error) }
+                        : outcome;
                 settle(step);
                 if (!(await trySave())) throw error;
+                outcomeSaved = true;
                 emit('step.settled', id, step, errorDetail(step));
                 return replay(step);
               }
@@ -2529,6 +2541,7 @@ export async function runWorkflow<
                 if (step.status === 'failed') recordTerminalFailure(step, stamp);
               }
               if (await trySave()) {
+                outcomeSaved = true;
                 if (classification.scoped) emit('step.cancelled', id, step);
                 else
                   emit('step.failed', id, step, {
@@ -2539,12 +2552,11 @@ export async function runWorkflow<
               if (!classification.retry || signal.reason instanceof CheckpointError) throw error;
               // The admission release follows the backoff; the gate counts the report now.
               if (admitted) budget.observe(id);
+              const retryAt = clockNow(clock) + Math.min(30_000, delayMs * 2 ** (attempt - 1));
+              // The next attempt gets its own checkout, so this one need not outlast the delay.
+              if (lease && outcomeSaved) await lease.retire();
               try {
-                await waitUntil(
-                  clockNow(clock) + Math.min(30_000, delayMs * 2 ** (attempt - 1)),
-                  signal,
-                  clock,
-                );
+                await waitUntil(retryAt, signal, clock);
               } catch (cause) {
                 if (signal.reason instanceof CheckpointError) throw error;
                 if (errorKind(cause) !== 'cancelled') throw cause;
@@ -2581,6 +2593,7 @@ export async function runWorkflow<
             await save(
               `Step ${id} completed but its checkpoint write failed; resume may repeat it unless a later save recovers the result`,
             );
+            outcomeSaved = true;
             // The release follows the transcript discard; the gate counts the saved report now.
             if (admitted) budget.observe(id);
             if (transcript && execution.policy.transcripts === 'on-failure') {
@@ -2667,6 +2680,7 @@ export async function runWorkflow<
           } finally {
             lease?.release();
             for (const release of releases.reverse()) release();
+            if (lease && outcomeSaved) await lease.retire();
           }
         } finally {
           admitted?.permit.release();
@@ -3905,6 +3919,8 @@ export async function runWorkflow<
           const inputs = z
             .array(z.union([worktreeChangeSchema, worktreeHandleSchema]))
             .parse(changes);
+          if (checked.from && inputs.length)
+            throw new Error('A merge with from publishes that result as it is; pass no changes.');
           const dependencies = jsonValue({
             changes: inputs.map((change) =>
               'id' in change
@@ -3914,7 +3930,7 @@ export async function runWorkflow<
             strategy: checked.strategy ?? 'rebase',
             onConflict: checked.onConflict ?? 'report',
             target: checked.target ?? 'ref',
-            // Present only when requested, so merges without it keep their identity. The author
+            // Present only when requested, so merges without them keep their identity. The author
             // stays as requested ('git-config' is resolved when the merge is prepared).
             ...(checked.commit
               ? {
@@ -3924,12 +3940,17 @@ export async function runWorkflow<
                   },
                 }
               : {}),
+            ...(checked.onto ? { onto: checked.onto } : {}),
+            ...(checked.from
+              ? { from: { base: checked.from.base ?? null, commit: checked.from.commit } }
+              : {}),
           });
           return effect<MergeResult, TMode>({
             id,
             kind: 'merge',
             dependencies,
             schema: mergeResultSchema,
+            identitySchema: mergeResultIdentitySchema,
             ...(onError === undefined ? {} : { onError }),
             execution: resolvePolicy(id, 'step', {}, {}, [], matchedPolicy),
             // Under rehearsal every merge is synthesized: unchanged inputs integrate nothing, and

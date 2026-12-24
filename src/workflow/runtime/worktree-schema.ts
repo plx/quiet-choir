@@ -1,12 +1,14 @@
 import type {
+  AgentWorktreeOptions,
+  MergeRefusal,
   MergeResult,
   WorktreeChange,
-  WorktreeCreateOptions,
   WorktreeHandle,
 } from './worktree-model.js';
 import { z } from 'zod';
 
-const oid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u);
+const oidPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
+const oid = z.string().regex(oidPattern);
 const text = z
   .string()
   .min(1)
@@ -17,15 +19,18 @@ export const worktreeBaseSchema = z.union([text, z.strictObject({ commit: oid })
 export const worktreeHandleSchema = z.strictObject({ id: text, path: text, base: oid });
 /** @internal */
 export const worktreeCreateSchema = z.strictObject({ base: worktreeBaseSchema.optional() });
+const agentWorktreeOptionsSchema = worktreeCreateSchema.extend({
+  access: z.enum(['read', 'write']).optional(),
+});
 /**
- * Every accepted agent checkout selection: the public `true`, `{ base? }` and handle forms, plus the
- * pre-#340 `'worktree'` string and `{ kind: 'worktree', base? }` object, which still run so recorded
- * checkpoints resume unchanged. @internal
+ * Every accepted agent checkout selection: the public `true`, `{ base?, access? }` and handle forms,
+ * plus the pre-#340 `'worktree'` string and `{ kind: 'worktree', base? }` object, which still run so
+ * recorded checkpoints resume unchanged. @internal
  */
 export const worktreeSelectionSchema = z.union([
   z.literal(true),
   z.literal('worktree'),
-  worktreeCreateSchema,
+  agentWorktreeOptionsSchema,
   z.strictObject({ kind: z.literal('worktree'), base: worktreeBaseSchema.optional() }),
   worktreeHandleSchema,
 ]);
@@ -35,14 +40,20 @@ export const legacyWorktreeIsolationSchema = z.union([
   z.strictObject({ kind: z.literal('worktree'), base: worktreeBaseSchema.optional() }),
   worktreeHandleSchema,
 ]);
-/** Canonical checkout selection: a fresh per-attempt checkout's base, or a shared handle. @internal */
-export type ResolvedWorktree = WorktreeCreateOptions | WorktreeHandle;
+/**
+ * Canonical checkout selection: a fresh per-attempt checkout, whose default `access` is left out, or
+ * a shared handle. @internal
+ */
+export type ResolvedWorktree = AgentWorktreeOptions | WorktreeHandle;
 /** Normalize any accepted (including legacy) checkout selection to its canonical form. @internal */
 export function resolveWorktree(value: unknown): ResolvedWorktree {
   const selection = worktreeSelectionSchema.parse(value);
   if (selection === true || selection === 'worktree') return {};
   if ('id' in selection) return selection;
-  return selection.base === undefined ? {} : { base: selection.base };
+  return {
+    ...(selection.base === undefined ? {} : { base: selection.base }),
+    ...('access' in selection && selection.access === 'read' ? { access: 'read' } : {}),
+  };
 }
 /** @internal */
 export const worktreeChangeSchema = z.strictObject({
@@ -169,20 +180,61 @@ export const mergeCommitSchema = z.strictObject({
     .refine((value) => !value.includes('\0'), 'commit.message must not contain NUL'),
   author: z.union([z.enum(['quiet-choir', 'git-config']), identitySchema]).optional(),
 });
-/** @internal */
-export const mergeOptionsSchema = z.strictObject({
-  strategy: z.enum(['rebase', 'merge', 'squash']).optional(),
-  onConflict: z.enum(['report', 'fail']).optional(),
-  target: z.union([z.enum(['ref', 'checkout']), z.strictObject({ branch: text })]).optional(),
-  commit: mergeCommitSchema.optional(),
-  onError: z.enum(['throw', 'return']).optional(),
-});
-/** @internal */
-export const mergeResultSchema = z.object({
+/**
+ * The merge result as step identity hashes it: frozen, so that a completed merge recorded before
+ * `base` (#768) keeps its fingerprint. Results are validated with {@link mergeResultSchema}.
+ * @internal
+ */
+export const mergeResultIdentitySchema = z.object({
   commit: oid,
   merged: z.array(oid),
   conflicts: z.array(z.object({ commit: oid, files: z.array(text) })),
 });
+/** A merge result, whose `base` is absent when it was recorded before #768. @internal */
+export const mergeResultSchema = mergeResultIdentitySchema.extend({ base: oid.exactOptional() });
+
+const missingBase = 'older merge results and std.patterns results have no base';
+/** @internal */
+export const mergeOptionsSchema = z
+  .strictObject({
+    strategy: z.enum(['rebase', 'merge', 'squash']).optional(),
+    onConflict: z.enum(['report', 'fail']).optional(),
+    target: z.union([z.enum(['ref', 'checkout']), z.strictObject({ branch: text })]).optional(),
+    commit: mergeCommitSchema.optional(),
+    // Exact, so that a missing `base` passed here never runs an unpinned merge instead.
+    onto: z
+      .string(`onto must be a full commit ID; ${missingBase}`)
+      .regex(oidPattern, 'onto must be a full commit ID')
+      .exactOptional(),
+    from: mergeResultIdentitySchema
+      .extend({ base: z.string(`from.base is missing; ${missingBase}`).regex(oidPattern) })
+      .exactOptional(),
+    onError: z.enum(['throw', 'return']).optional(),
+  })
+  .refine(
+    ({ from, onto, strategy, onConflict, commit }) =>
+      from === undefined ||
+      [onto, strategy, onConflict, commit].every((option) => option === undefined),
+    'from publishes a result as it is, so it takes no onto, strategy, onConflict or commit',
+  )
+  .refine(
+    ({ from, target }) => from === undefined || target === 'checkout' || typeof target === 'object',
+    "from needs target: 'checkout' or a branch",
+  );
+
+/** Validation for a saved {@link MergeRefusal}. @internal */
+export const mergeRefusalSchema = z.enum([
+  'conflict',
+  'dirty-target',
+  'target-moved',
+  'branch-changed',
+  'branch-occupied',
+  'invalid-target',
+  'target-exists',
+  'no-base',
+  'input-unavailable',
+  'publish-refused',
+] satisfies readonly MergeRefusal[]);
 
 /** @internal */
 export const mergePreparationSchema = z.object({
