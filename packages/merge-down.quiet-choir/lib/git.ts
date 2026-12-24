@@ -594,6 +594,26 @@ export function publish(
   });
 }
 
+/** The head of `branch` on origin as Git serves it, not as GitHub reports it; null for no branch. */
+export function remoteHead(
+  ctx: WorkflowContext,
+  id: string,
+  input: { readonly workdir: string; readonly branch: string },
+): Promise<Settled<string | null>> {
+  return ctx.step(id, {
+    identity: 'version',
+    version: 'merge-down.remote-head/1',
+    input: { ...input },
+    schema: z.string().nullable(),
+    onError: 'return',
+    async run(context) {
+      const ref = `refs/heads/${input.branch}`;
+      const listed = await git(context, input.workdir, ['ls-remote', 'origin', ref]);
+      return listed === '' ? null : (listed.split(/\s+/)[0] ?? null);
+    },
+  });
+}
+
 /** After the merge: detach the worktree and delete the local branch, ignoring what is gone. */
 export function cleanupBranch(
   ctx: WorkflowContext,

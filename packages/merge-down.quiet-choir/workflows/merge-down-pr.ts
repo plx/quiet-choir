@@ -27,7 +27,15 @@ import {
 import { FOREIGN_WORKTREE, runCheck } from '../lib/checks.js';
 import { localCodexReview, type LocalReview } from '../lib/codex.js';
 import { insertChecklist } from '../lib/epic.js';
-import { cleanupBranch, ownedAgent, publish, snapshot, sync, verifyFixes } from '../lib/git.js';
+import {
+  cleanupBranch,
+  ownedAgent,
+  publish,
+  remoteHead,
+  snapshot,
+  sync,
+  verifyFixes,
+} from '../lib/git.js';
 import { confirmClosed, landMerge } from '../lib/land.js';
 import {
   canonicalizeKeys,
@@ -42,6 +50,7 @@ import {
   escalationReasons,
   fallbackHeadline,
   followupFooter,
+  headMovedReason,
   isDependency,
   itemsFrom,
   keepOpenBody,
@@ -245,7 +254,7 @@ export default defineWorkflow({
     if (SYNC.origHead !== null && SYNC.origHead !== PR.headRefOid)
       return blocked(
         'rebase',
-        `origin/${PR.headRefName} is ${SYNC.origHead}, not the PR head ${PR.headRefOid}; the head moved since Prepare or lives elsewhere; re-run`,
+        `origin/${PR.headRefName} is ${SYNC.origHead}, not the PR head ${PR.headRefOid}; the head moved since Prepare or lives elsewhere, or GitHub has not synced the PR; re-run, and close and reopen the PR first if its head stays behind the branch`,
       );
     if (SYNC.forkSource && SYNC.forkSource !== 'recorded' && PR.baseRefName !== DEF)
       record.notes.push(
@@ -928,6 +937,20 @@ export default defineWorkflow({
         "GitHub CI was not consulted (ci: 'ignore'); the local check suite and the reviewers gated the merge",
       );
 
+    // Why GitHub reports another head than this run left on the branch. Only the branch itself tells
+    // a foreign push from a PR that GitHub never updated after this run's own (#678).
+    const headMoved = async (id: string, reported: string | null): Promise<string> => {
+      const branch = await remoteHead(ctx, id, { workdir: W, branch: PR.headRefName });
+      return headMovedReason({ reported, head, remote: branch.ok ? branch.value : undefined });
+    };
+    const editRefused = (
+      id: string,
+      edit: { reason: 'closed' | 'head-moved' | null; head: string },
+    ): Promise<string> =>
+      edit.reason === 'closed'
+        ? Promise.resolve('it is closed or merged')
+        : headMoved(id, edit.head);
+
     // Retarget, push, confirm GitHub sees the head, fix the closing keyword, reply to threads.
     const publishRound = async (
       r: number,
@@ -943,7 +966,9 @@ export default defineWorkflow({
           write,
         );
         if (moved.reason !== null)
-          return { error: `could not retarget the PR (${moved.reason}, head ${moved.head})` };
+          return {
+            error: `could not retarget the PR: ${await editRefused(ctx.id('gate', r, 'retarget', 'remote-head'), moved)}`,
+          };
         base = DEF;
         retargeted = moved.changed.includes('base');
       }
@@ -1001,7 +1026,9 @@ export default defineWorkflow({
           write,
         );
         if (edited.reason !== null)
-          return { error: `could not edit the PR (${edited.reason}, head ${edited.head})` };
+          return {
+            error: `could not edit the PR: ${await editRefused(ctx.id('gate', r, 'edit', 'remote-head'), edited)}`,
+          };
       }
       if (closesIssue) {
         // GitHub links a closing keyword shortly after the edit, or after the retarget.
@@ -1065,13 +1092,13 @@ export default defineWorkflow({
       record.codexReviewsRequested = codexRequests;
       return { since, previousHead: pushed.value.previousHead };
     };
-    const blockedIf = (
+    const blockedIf = async (
+      id: string,
       statuses: readonly { status: string; headRefOid: string | null }[],
       what: string,
-    ): string | null => {
+    ): Promise<string | null> => {
       const moved = statuses.find((s) => s.status === 'head-moved');
-      if (moved)
-        return `PR head moved to ${String(moved.headRefOid)} while waiting; someone else pushed`;
+      if (moved) return headMoved(id, moved.headRefOid);
       if (statuses.some((s) => s.status === 'closed'))
         return `the PR closed while waiting for ${what}`;
       if (statuses.some((s) => s.status === 'timeout')) return `timed out waiting for ${what}`;
@@ -1111,16 +1138,22 @@ export default defineWorkflow({
         wantCodex && LOCAL ? reviewAt(`r${String(r)}`, head) : Promise.resolve(null),
       ]);
       const early =
-        blockedIf([ci0, reviewed0], 'CI and reviews') ??
-        unregisteredRequired(ci0, A.requiredChecks);
+        (await blockedIf(
+          ctx.id('gate', r, 'wait', 'remote-head'),
+          [ci0, reviewed0],
+          'CI and reviews',
+        )) ?? unregisteredRequired(ci0, A.requiredChecks);
       if (early) return blocked('gate', early);
       // Either the local review or CI can outlast the reviewer wait, so threads and alerts can
       // arrive meanwhile: read the gate again, which costs only the settle delay now that both are
       // done.
       const [ci, reviewed] = await waitAll('refresh', [scanner()]);
       const late =
-        blockedIf([ci, reviewed], 'the refreshed gate') ??
-        unregisteredRequired(ci, A.requiredChecks);
+        (await blockedIf(
+          ctx.id('gate', r, 'refresh', 'remote-head'),
+          [ci, reviewed],
+          'the refreshed gate',
+        )) ?? unregisteredRequired(ci, A.requiredChecks);
       if (late) return blocked('gate', late);
       const codexVerdict = reviewed0.by.find((b) => b.name === 'codex')?.status ?? null;
       ctx.log(
@@ -1154,8 +1187,11 @@ export default defineWorkflow({
         // changed the wait returns at once with the same failure.
         const [again, againReview] = await waitAll('rerun', [scanner()]);
         const stuck =
-          blockedIf([again, againReview], 'the re-run CI') ??
-          unregisteredRequired(again, A.requiredChecks);
+          (await blockedIf(
+            ctx.id('gate', r, 'rerun', 'remote-head'),
+            [again, againReview],
+            'the re-run CI',
+          )) ?? unregisteredRequired(again, A.requiredChecks);
         if (stuck) return blocked('gate', stuck);
         const flaky = again.status === 'success' || again.status === 'no-checks';
         const action = rerun.rerun.length ? 're-ran' : 'found already re-run';
@@ -1283,7 +1319,8 @@ export default defineWorkflow({
           ...(A.requiredChecks.length ? { requiredChecks: A.requiredChecks } : {}),
         });
     const landCiBlock =
-      blockedIf([landCi], 'CI before landing') ?? unregisteredRequired(landCi, A.requiredChecks);
+      (await blockedIf(ctx.id('land', 'remote-head'), [landCi], 'CI before landing')) ??
+      unregisteredRequired(landCi, A.requiredChecks);
     if (landCiBlock) return blocked('land', landCiBlock);
     if (landCi.status === 'failure')
       return blocked(

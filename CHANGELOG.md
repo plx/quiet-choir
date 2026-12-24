@@ -22,6 +22,11 @@
   an interrupted removal, and names the process and the tombstone. Prune lists such a run as
   `locked`. If the process no longer works on the run, delete the tombstone directory and retry.
   `workflow inspect` shows the lock in a `Lock moved aside` line and in `ownership.displaced`.
+- Say in merge-down when GitHub has not synced a pull request to its pushed branch (#678). The run
+  blocked with "someone else pushed", although nobody had. It now reads the branch when GitHub
+  reports another head. If the branch is at the pushed head, the reason says so and tells you to
+  close and reopen the pull request and start a new run. Otherwise the reason names the head the
+  branch is at.
 - Repeat a push that GitHub fails with a server error in the merge-down and execute-epic-ticket
   packages (#733). One `fatal error in commit_refs_rules` or 5xx blocked the run at publish,
   although the same push worked minutes later. The push now goes out up to four times within a

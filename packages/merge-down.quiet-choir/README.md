@@ -255,7 +255,11 @@ invalid input fails before the run starts.
 - **Stale heads.** After a push, a poll confirms that GitHub reports the new head before the closing
   keyword is edited and Codex is asked for a review: `pr.edit` refuses to write while it reads
   another head. The waits that follow get the head the push replaced as `previousHead`, so a late
-  view of it does not end them.
+  view of it does not end them. When GitHub still reports another head after that, the run blocks,
+  and it reads the branch itself to say why. A branch at the pushed head means that GitHub never
+  synced the PR: close and reopen the PR, then start a new run. The package does not do that itself,
+  because it notifies people and starts workflows. A branch at any other head means that someone
+  else pushed.
 - **Codex in `github` mode** counts as having reviewed when a Codex thread exists; the summary-row
   and reaction history the native helper read is the `codexReviewer` wait's business now.
 - **Thread replies and alert dismissals** that fail fail the run (resumable; the writes are
@@ -295,7 +299,9 @@ triaged, merged in round 2), `stop-at-fix` (`until: fix`, with the planned `Addr
 `dependabot-close` (a Dependabot PR that stays open after its closing comment and is closed by the
 workflow), `dirty-fix` (the fixer leaves uncommitted edits, so its check fails as `dirty worktree`
 and the surgeon's repair is checked instead), `blocked-gate` (red CI, a rerun that fails again,
-`maxCiRepairs: 0`), `rerun-reconciled` (red CI whose failed jobs were already re-run: the gate still
+`maxCiRepairs: 0`), `unsynced-head` (a rebased head is pushed, but the CI wait keeps seeing the head
+it replaced while the branch is at the pushed one: blocked at `gate` with the advice to close and
+reopen the PR), `rerun-reconciled` (red CI whose failed jobs were already re-run: the gate still
 waits, records the flake and calls no fixer), `land-red-ci` (a CodeQL check that settles without
 alerts and green CI at the gate, but the land-time wait sees red: blocked at `land`, no merge),
 `land-required-check` (a required check that the gate and the land-time wait see green is missing

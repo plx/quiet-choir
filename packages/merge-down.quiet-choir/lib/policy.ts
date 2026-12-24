@@ -211,6 +211,25 @@ export function remoteMoved(remote: string, expected: string): string {
   return `remote head moved to ${remote || 'nothing'} (expected ${expected || 'no branch'}); someone else pushed`;
 }
 
+/**
+ * Why a head other than `head`, the one this run left on the branch, stops it. `reported` is what
+ * GitHub says the PR's head is and `remote` what the branch really points at: null for no branch,
+ * undefined when it could not be read. A branch still at `head` means that GitHub never updated the
+ * PR after a push, and nobody else pushed.
+ */
+export function headMovedReason(state: {
+  readonly reported: string | null;
+  readonly head: string;
+  readonly remote: string | null | undefined;
+}): string {
+  const reported = state.reported ?? 'an unknown head';
+  if (state.remote === state.head)
+    return `GitHub has not synced the PR head to ${state.head}: it still reports ${reported}, although the branch is at ${state.head}; close and reopen the PR, then start a new run`;
+  if (state.remote === undefined)
+    return `PR head moved to ${reported}, and the branch could not be read to tell whether someone else pushed`;
+  return `PR head moved to ${reported}; someone else pushed (the branch is at ${state.remote ?? 'nothing'}, not ${state.head})`;
+}
+
 /** What git or GitHub prints when it refuses a push: a stale lease, or a rule of the repository. */
 const PUSH_REFUSED =
   /stale info|non-fast-forward|fetch first|protected branch|hook declined|\bGH\d{3}:|required signature|signed commits|repository rule violation/i;

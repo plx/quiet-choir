@@ -52,7 +52,12 @@ interface PublishInput {
   synced: string;
   sha: string;
 }
-const { fetchRefs, ownedAgent, publish, pushWithLease, sync } = await lib<{
+const { fetchRefs, ownedAgent, publish, pushWithLease, remoteHead, sync } = await lib<{
+  remoteHead: (
+    ctx: WorkflowContext,
+    id: string,
+    input: { workdir: string; branch: string },
+  ) => Promise<unknown>;
   publish: (ctx: WorkflowContext, id: string, input: PublishInput) => Promise<unknown>;
   pushWithLease: (
     context: StepContext,
@@ -604,6 +609,32 @@ describe('publish', () => {
     await expect(pushing(pr)).rejects.toThrow('fatal error in commit_refs_rules');
     expect(await pushes()).toBe(3);
     expect(tip()).toBe(pr.expected);
+  });
+});
+
+describe('remoteHead', () => {
+  it('reads the branch from origin, null when it is gone, and settles a failed read', async () => {
+    const origin = join(real, 'origin');
+    const clone = join(real, 'clone');
+    const head = await repository(origin, 'feature');
+    execFileSync('git', ['clone', '-q', origin, clone]);
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const read = (id: string, workdir: string, branch: string) =>
+          remoteHead(ctx, id, { workdir, branch });
+        return [
+          await read('branch', clone, 'feature'),
+          await read('gone', clone, 'other'),
+          await read('no-origin', origin, 'feature'),
+        ];
+      }),
+      setup(),
+    );
+    expect(run.output).toMatchObject([
+      { ok: true, value: head },
+      { ok: true, value: null },
+      { ok: false, error: { message: expect.stringContaining('git ls-remote') as unknown } },
+    ]);
   });
 });
 

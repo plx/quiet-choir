@@ -11,6 +11,7 @@ import {
   escalationReasons,
   failedStep,
   fallbackHeadline,
+  headMovedReason,
   isDependency,
   itemsFrom,
   keepOpenBody,
@@ -182,6 +183,32 @@ describe('publishPlan', () => {
     ).toEqual({
       refused: `worktree belongs to another run (the checked head ${checked} does not descend from this run's synced head ${seen}); re-run this PR from the start`,
     });
+  });
+});
+
+describe('headMovedReason', () => {
+  const head = '1b2c3d4e5f60718293a4b5c6d7e8f90123456789';
+  const reported = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567';
+
+  it('names a PR that GitHub never synced to the pushed branch, and how to recover (#678)', () => {
+    const reason = headMovedReason({ reported, head, remote: head });
+    expect(reason).toBe(
+      `GitHub has not synced the PR head to ${head}: it still reports ${reported}, although the branch is at ${head}; close and reopen the PR, then start a new run`,
+    );
+    expect(reason).not.toContain('someone else pushed');
+  });
+
+  it('says that someone else pushed when the branch is elsewhere or gone', () => {
+    expect(headMovedReason({ reported, head, remote: reported })).toBe(
+      `PR head moved to ${reported}; someone else pushed (the branch is at ${reported}, not ${head})`,
+    );
+    expect(headMovedReason({ reported, head, remote: null })).toContain('the branch is at nothing');
+  });
+
+  it('claims neither when the branch could not be read', () => {
+    expect(headMovedReason({ reported, head, remote: undefined })).toBe(
+      `PR head moved to ${reported}, and the branch could not be read to tell whether someone else pushed`,
+    );
   });
 });
 
