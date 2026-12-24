@@ -337,14 +337,19 @@ parsing that destructuring, so `(context) => …` gets none. Parameterised cases
 `it.for(cases)(name, async (value, { stateDir, runs }) => …)`, because `it.each` passes no fixtures;
 `it.for` takes a raised timeout as `{ timeout }` before the handler.
 
-- `stateDir` is a fresh `mkdtemp` directory per test, named after the test file.
+- `stateDir` is a fresh `mkdtemp` directory per test, named after the test file. `cwd` is its
+  canonical path, for a test that also needs a working directory; keep the runs in a subdirectory of
+  it, such as `join(cwd, 'state')`.
 - `runs.run` is `runWorkflow` with `runs.signal` combined into `options.signal`. That signal aborts
   when the test times out or is cancelled (`TestContext.signal`) and when teardown starts. Every
   `runWorkflow` call that writes into the directory goes through it, including runs the test does
-  not await.
+  not await. It refuses a call made after that signal aborts, because the body of a timed-out test
+  keeps running and would start another run in a directory that is being removed.
 - `runs.child(child)` records a child process; create it with
-  `{ signal: runs.signal, killSignal: 'SIGKILL' }` so a timeout kills it. `runs.track(promise)`
-  records any other work.
+  `{ signal: runs.signal, killSignal: 'SIGKILL' }` so a timeout kills it. A killed child also emits
+  an `AbortError`, so give a promise that rejects on it a handler before the test awaits something
+  else. `runs.track(promise)` records any other work, such as an executor's `execute(plan)`; pass
+  `runs.signal` to that work too.
 
 At teardown, `runs` aborts its signal, then waits for every tracked run and child to settle, and
 only then is `stateDir` removed, without retries. Before the fixture, a timed-out run kept writing
@@ -355,9 +360,16 @@ the directory in place rather than removing it under a live writer. `test/state-
 forces timeouts with an in-process run and with a child process, and checks that only the timeout is
 reported and that the directory is removed after the writer settles.
 
-The journal suite uses the fixture. The other suites still keep a module-level directory and move to
-the fixture incrementally; any suite that forks writers or can leave a run unawaited is a good next
-candidate.
+A new suite that starts runs uses the fixture, and so do the suites that race processes over a state
+directory, stop runs from outside or run commands. Many older suites still make a module-level
+directory; move one when you next rework it. They await each run in the test that starts it, or,
+like `lock-released-owner`, `unlock`, `start` and `run-removal`, spawn only idle processes that they
+kill themselves.
+
+To check a suite, run it with a timeout that most of its tests miss:
+`npx vitest run test/<suite>.test.ts --testTimeout=40`. Every failed test should report its own
+timeout, and no other test should fail. A timed-out test can still add an ENOTEMPTY of its own when
+its body was writing without a run, for example through `lockRun`.
 
 ## CLI command capture
 

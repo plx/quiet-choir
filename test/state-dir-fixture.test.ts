@@ -176,6 +176,32 @@ it('killed that child and waited for its exit before removing its directory', ()
   expect(existsSync(childTimeout.directory)).toBe(false);
 });
 
+const lateRun: { errors: string[]; directory: string; error?: unknown } = {
+  errors: [],
+  directory: '',
+};
+it.fails(
+  'times out in a body that starts another run after its first one is cancelled',
+  async ({ stateDir, runs, onTestFailed }) => {
+    lateRun.directory = stateDir;
+    captureErrors(onTestFailed, lateRun.errors);
+    const start = (runId: string) =>
+      runs.run(writer(), { stateDir, runId, input: join(stateDir, 'out.txt') });
+    await start('first').catch(() => undefined);
+    lateRun.error = await start('second').catch((error: unknown) => error);
+  },
+  500,
+);
+
+it('refused that second run, so its directory was removed without a teardown error', () => {
+  expect(lateRun.errors).toHaveLength(1);
+  expect(lateRun.errors[0]).toMatch(/^Test timed out in 500ms/u);
+  expect(lateRun.error).toMatchObject({
+    message: expect.stringMatching(/^runs\.run called after its test ended/u) as unknown,
+  });
+  expect(existsSync(lateRun.directory)).toBe(false);
+});
+
 const unawaited: { directory: string; settled?: Settled } = { directory: '' };
 it('returns while a run it did not await is still writing', async ({ stateDir, runs }) => {
   unawaited.directory = stateDir;
