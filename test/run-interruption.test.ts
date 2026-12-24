@@ -1,23 +1,19 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import {
   CancelledError,
   defineWorkflow,
   FileRunStore,
   readRun,
-  runWorkflow,
   RunInterruptedError,
   WorkflowRunError,
   z,
   type WorkflowClock,
 } from '../src/index.js';
+import { it, type RunScope } from './setup/state-dir.js';
 
 // Issue #199: a marked external interruption saves a resumable suspension; other aborts do not.
-let stateDir: string;
-const options = () => ({ stateDir, runId: 'interrupted', input: null });
+const options = (stateDir: string) => ({ stateDir, runId: 'interrupted', input: null });
 const NOW = Date.UTC(2031, 4, 6, 7, 8, 9);
 const fixedClock: WorkflowClock = {
   now: () => NOW,
@@ -63,40 +59,43 @@ function interruptible() {
 
 /** Start the workflow, abort it with `reason` once `slow` runs, and return the rejection. */
 async function interrupt(
+  stateDir: string,
+  runs: RunScope,
   workflow: ReturnType<typeof interruptible>,
   reason: unknown,
   extra: { readonly clock?: WorkflowClock } = {},
 ): Promise<unknown> {
   const controller = new AbortController();
-  const pending = runWorkflow(workflow.definition, {
-    ...options(),
-    ...extra,
-    signal: controller.signal,
-  }).catch((error: unknown) => error);
+  const pending = runs
+    .run(workflow.definition, {
+      ...options(stateDir),
+      ...extra,
+      signal: controller.signal,
+    })
+    .catch((error: unknown) => error);
   await workflow.entered.promise;
   controller.abort(reason);
   return pending;
 }
 
-beforeEach(async () => {
-  stateDir = await mkdtemp(join(tmpdir(), 'choir-interruption-'));
-});
-afterEach(async () => {
-  await rm(stateDir, { recursive: true, force: true });
-});
-
 describe('marked run interruptions', () => {
-  it('save a resumable suspension that is due now and still reject', async () => {
+  it('save a resumable suspension that is due now and still reject', async ({ stateDir, runs }) => {
     const workflow = interruptible();
-    const error = await interrupt(workflow, new RunInterruptedError('Worker shutting down.'), {
-      clock: fixedClock,
-    });
+    const error = await interrupt(
+      stateDir,
+      runs,
+      workflow,
+      new RunInterruptedError('Worker shutting down.'),
+      {
+        clock: fixedClock,
+      },
+    );
     expect(error).toBeInstanceOf(WorkflowRunError);
     if (!(error instanceof WorkflowRunError)) throw error;
     expect(error.message).toBe('Worker shutting down.');
     expect(error.stepId).toBeNull();
     expect(error.run.status).toBe('suspended');
-    const saved = await readRun(options());
+    const saved = await readRun(options(stateDir));
     expect(error.run).toEqual(saved);
     expect(saved).toMatchObject({
       status: 'suspended',
@@ -116,34 +115,40 @@ describe('marked run interruptions', () => {
     expect(saved.events?.at(-1)).toMatchObject({ type: 'run.suspended', message: null });
   });
 
-  it('clear interruptedBy when the next execution starts and never repeat completed steps', async () => {
+  it('clear interruptedBy when the next execution starts and never repeat completed steps', async ({
+    stateDir,
+    runs,
+  }) => {
     const workflow = interruptible();
-    await interrupt(workflow, new RunInterruptedError());
-    expect((await readRun(options())).interruptedBy).toEqual({
+    await interrupt(stateDir, runs, workflow, new RunInterruptedError());
+    expect((await readRun(options(stateDir))).interruptedBy).toEqual({
       reason: 'Workflow interrupted.',
       at: expect.any(String) as unknown,
     });
     // A failing resume proves the clear happens at start, not only on completion.
     workflow.state.fail = true;
-    await expect(runWorkflow(workflow.definition, { ...options(), resume: true })).rejects.toThrow(
-      'explicit slow failure',
-    );
-    const failed = await readRun(options());
+    await expect(
+      runs.run(workflow.definition, { ...options(stateDir), resume: true }),
+    ).rejects.toThrow('explicit slow failure');
+    const failed = await readRun(options(stateDir));
     expect(failed.status).toBe('failed');
     expect(failed.interruptedBy).toBeUndefined();
     workflow.state.fail = false;
     workflow.state.blocked = false;
-    const result = await runWorkflow(workflow.definition, { ...options(), resume: true });
+    const result = await runs.run(workflow.definition, { ...options(stateDir), resume: true });
     expect(result).toMatchObject({ status: 'completed', output: 'slow' });
-    expect((await readRun(options())).interruptedBy).toBeUndefined();
+    expect((await readRun(options(stateDir))).interruptedBy).toBeUndefined();
     expect(workflow.before).toHaveBeenCalledTimes(1);
   });
 
-  it('keep the crash-loop counter, since an interruption shows no progress', async () => {
+  it('keep the crash-loop counter, since an interruption shows no progress', async ({
+    stateDir,
+    runs,
+  }) => {
     const workflow = interruptible();
     workflow.state.blocked = false;
     workflow.state.fail = true;
-    await expect(runWorkflow(workflow.definition, options())).rejects.toThrow(
+    await expect(runs.run(workflow.definition, options(stateDir))).rejects.toThrow(
       'explicit slow failure',
     );
     const staleRecovery = { count: 2, completedSteps: 1, at: new Date().toISOString() };
@@ -159,15 +164,17 @@ describe('marked run interruptions', () => {
     workflow.state.fail = false;
     workflow.state.blocked = true;
     const controller = new AbortController();
-    const pending = runWorkflow(workflow.definition, {
-      ...options(),
-      resume: true,
-      signal: controller.signal,
-    }).catch((error: unknown) => error);
+    const pending = runs
+      .run(workflow.definition, {
+        ...options(stateDir),
+        resume: true,
+        signal: controller.signal,
+      })
+      .catch((error: unknown) => error);
     await workflow.entered.promise;
     controller.abort(new RunInterruptedError('Tick timeout reached.'));
     expect(await pending).toBeInstanceOf(WorkflowRunError);
-    expect(await readRun(options())).toMatchObject({
+    expect(await readRun(options(stateDir))).toMatchObject({
       status: 'suspended',
       interruptedBy: { reason: 'Tick timeout reached.' },
       staleRecovery,
@@ -176,10 +183,10 @@ describe('marked run interruptions', () => {
 });
 
 describe('unmarked aborts and explicit failures', () => {
-  it('save cancelled for an abort whose reason is a plain Error', async () => {
-    const error = await interrupt(interruptible(), new Error('Embedder stop.'));
+  it('save cancelled for an abort whose reason is a plain Error', async ({ stateDir, runs }) => {
+    const error = await interrupt(stateDir, runs, interruptible(), new Error('Embedder stop.'));
     expect(error).toBeInstanceOf(WorkflowRunError);
-    const saved = await readRun(options());
+    const saved = await readRun(options(stateDir));
     expect(saved).toMatchObject({
       status: 'cancelled',
       error: 'Embedder stop.',
@@ -189,7 +196,10 @@ describe('unmarked aborts and explicit failures', () => {
     expect(saved.executions?.at(-1)?.outcome).toBe('cancelled');
   });
 
-  it('save cancelled for a CancelledError thrown by the body without any signal', async () => {
+  it('save cancelled for a CancelledError thrown by the body without any signal', async ({
+    stateDir,
+    runs,
+  }) => {
     const definition = defineWorkflow({
       name: 'scoped-cancel',
       version: '1',
@@ -197,13 +207,16 @@ describe('unmarked aborts and explicit failures', () => {
       output: z.null(),
       run: (): Promise<null> => Promise.reject(new CancelledError(null, new Error('stop'))),
     });
-    await expect(runWorkflow(definition, options())).rejects.toBeInstanceOf(WorkflowRunError);
-    const saved = await readRun(options());
+    await expect(runs.run(definition, options(stateDir))).rejects.toBeInstanceOf(WorkflowRunError);
+    const saved = await readRun(options(stateDir));
     expect(saved.status).toBe('cancelled');
     expect(saved.interruptedBy).toBeUndefined();
   });
 
-  it('save failed for an explicit failure even when a marked signal also fired', async () => {
+  it('save failed for an explicit failure even when a marked signal also fired', async ({
+    stateDir,
+    runs,
+  }) => {
     const waiting = deferred();
     const definition = defineWorkflow({
       name: 'explicit-failure',
@@ -224,14 +237,14 @@ describe('unmarked aborts and explicit failures', () => {
         }),
     });
     const controller = new AbortController();
-    const pending = runWorkflow(definition, { ...options(), signal: controller.signal }).catch(
-      (error: unknown) => error,
-    );
+    const pending = runs
+      .run(definition, { ...options(stateDir), signal: controller.signal })
+      .catch((error: unknown) => error);
     await waiting.promise;
     controller.abort(new RunInterruptedError());
     const error = await pending;
     expect(error).toBeInstanceOf(WorkflowRunError);
-    const saved = await readRun(options());
+    const saved = await readRun(options(stateDir));
     expect(saved).toMatchObject({ status: 'failed', error: 'application failure' });
     expect(saved.interruptedBy).toBeUndefined();
   });
