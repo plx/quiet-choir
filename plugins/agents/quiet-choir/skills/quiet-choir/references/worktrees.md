@@ -406,8 +406,10 @@ So a draft that you never committed, or a new file that the run wrote with `ctx.
 stop the publication. A tracked file that the run changed with `ctx.writeFile` does.
 
 If the merge adds a file where the checkout has an untracked or ignored one, Git refuses the
-fast-forward. That file stays as it is, and the reason is `publish-refused`. Move it away and
-resume: the recorded integration is published without computing it again.
+fast-forward. That file stays as it is, and the reason is `publish-refused`. If the merge threw,
+move the file away and resume: the recorded integration is published without computing it again.
+With `onError: 'return'` the refusal is saved and a resume replays it, so move the file away and
+merge again under a new step ID, or fork the run and invalidate the step.
 
 The merge runs after the agent calls. Check the checkout before the first one, so that nothing is
 paid for in vain:

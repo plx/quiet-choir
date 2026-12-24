@@ -339,9 +339,10 @@ decides in the real fast-forward whether an untracked file is in the way. A prev
 there would pass where the real merge fails, which #312 ruled out. So a preview into a `checkout`
 target, a recorded preparation included, lists the paths that the merge adds
 (`diff-tree --diff-filter=A` from the target's previewed tip) and asks Git which of those that the
-checkout already holds are untracked (`ls-files --others`, ignored files included). Any of them
-fails the preview with the real refusal's reason and target. The message is the preview's own,
-because Git's comes only from the command that the preview must not run.
+checkout already holds are untracked (`ls-files --others`, ignored files included). A file inside a
+nested repository counts as untracked, because Git does not list it. Any of them fails the preview
+with the real refusal's reason and target. The message is the preview's own, because Git's comes
+only from the command that the preview must not run.
 
 The read-only driver gains exactly these two forms and the changed `status` form, and the
 quarantined driver gains `diff-tree`, since the previewed commit exists only there.

@@ -1,6 +1,8 @@
 # 0022: Runtime-owned worktree attempts and explicit integration
 
-Status: accepted
+Status: accepted. Amended below, most recently by #759 (a merge into the checkout refuses only
+uncommitted changes to tracked files, so the Decision's "clean source checkout" describes the
+original rule) and #771 (one base pin per commit, and no shared checkouts).
 
 ## Context
 
@@ -33,8 +35,7 @@ final commit.
 Persist the initial target value and resolved inputs before computation, and the computed result
 before publication. A compare-and-swap publishes refs; retries recognize an already-published
 result. Branch targets must be unoccupied, and only explicit checkout targets may fast-forward a
-source checkout without uncommitted changes to tracked files (amended by #759 below). Integration
-locks remain held through the final effect checkpoint.
+clean source checkout. Integration locks remain held through the final effect checkpoint.
 
 Cleanup uses only recorded run-owned paths and refs, never global pruning or garbage collection.
 Default retention removes all caches on completion but keeps failed attempts while recovery remains
@@ -171,7 +172,7 @@ completed, where neither `retry` nor `onError` could act on it. A per-call check
 - `ctx.worktree` does not take it: a handle exists to be written by several effects.
 
 The guide does not promise that a read-only call has its checkout to itself, which leaves room for
-readers of one commit to share a checkout (#771, decided below).
+readers of one commit to share a checkout (#771).
 
 ## Amendment: completed checkouts are removed once saved (#795)
 
@@ -364,9 +365,10 @@ touch an unrelated untracked file, and refuses to overwrite one.
   refused also where the merge does not touch the file: a checkout with staged or edited files is
   one that somebody works in. The message names the first ten.
 - Git decides about untracked and ignored files in `git merge --ff-only --no-overwrite-ignore`. A
-  refusal comes after the integration is recorded, with the reason `publish-refused`, and a resume
-  publishes that integration once the file is gone. A second implementation of Git's rule in the
-  real merge could only disagree with it.
+  refusal comes after the integration is recorded, with the reason `publish-refused`. When the merge
+  throws, a resume publishes that integration once the file is gone; under `onError: 'return'` the
+  refusal is saved and replays (ADR 0007). A second implementation of Git's rule in the real merge
+  could only disagree with it.
 - The dry-run preview cannot run that command, so it looks for such files itself (ADR 0016).
 - The merge's identity does not contain the check, so no step changes its identity.
 
@@ -375,7 +377,8 @@ threw in the body, so its own remedy, to clean the tree and resume, replayed the
 now one local step that fails, as ADR 0007 has it for any effect that did not succeed. A completed
 `assertClean` step of an earlier build is a command, not a local step, so its run does not resume.
 `std` builds on the public entry point only (ADR 0068), so the helper does not share the merge's
-code. With `allowUntracked: true` it asks Git the same question.
+code. With `allowUntracked: true` it asks Git the same question, and a test runs both on the same
+checkouts.
 
 ## Amendment: one base pin per commit, and no shared checkouts (#771, 2026-12-24)
 
