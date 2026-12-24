@@ -36,7 +36,18 @@
     "notes": [
       "retargeted to main with no new head to push, so CI was not re-triggered against the new base"
     ],
-    "headline": "Merged #42, which adds the widget for #41."
+    "headline": "Merged #42, which adds the widget for #41.",
+    "gate": {
+      "round": 1,
+      "head": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+      "ci": "success"
+    }
   },
-  "order": ["gate/1/retarget", "gate/1/push"]
+  "order": ["gate/1/retarget", "gate/1/push"],
+  "agents": [
+    {
+      "step": "report",
+      "includes": ["\"ci\": \"success\"", "Describe CI only from the facts' gate entry"]
+    }
+  ]
 }

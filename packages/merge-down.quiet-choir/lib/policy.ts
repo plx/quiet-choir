@@ -202,10 +202,62 @@ export function publishPlan(state: {
     };
   if (state.remote === state.sha) return { action: 'skip' };
   if (state.remote !== state.expected)
-    return {
-      refused: `remote head moved to ${state.remote || 'nothing'} (expected ${state.expected}); someone else pushed`,
-    };
+    return { refused: remoteMoved(state.remote, state.expected) };
   return { action: 'push' };
+}
+
+/** The refusal of a push to a branch that is neither where this run left it nor at the pushed head. */
+export function remoteMoved(remote: string, expected: string): string {
+  return `remote head moved to ${remote || 'nothing'} (expected ${expected || 'no branch'}); someone else pushed`;
+}
+
+/**
+ * Why a head other than `head`, the one this run left on the branch, stops it. `reported` is what
+ * GitHub says the PR's head is and `remote` what the branch really points at: null for no branch,
+ * undefined when it could not be read. A branch still at `head` means that GitHub never updated the
+ * PR after a push, and nobody else pushed.
+ */
+export function headMovedReason(state: {
+  readonly reported: string | null;
+  readonly head: string;
+  readonly remote: string | null | undefined;
+}): string {
+  const reported = state.reported ?? 'an unknown head';
+  if (state.remote === state.head)
+    return `GitHub has not synced the PR head to ${state.head}: it still reports ${reported}, although the branch is at ${state.head}; close and reopen the PR, then start a new run`;
+  if (state.remote === undefined)
+    return `PR head moved to ${reported}, and the branch could not be read to tell whether someone else pushed`;
+  return `PR head moved to ${reported}; someone else pushed (the branch is at ${state.remote ?? 'nothing'}, not ${state.head})`;
+}
+
+/** What git or GitHub prints when it refuses a push: a stale lease, or a rule of the repository. */
+const PUSH_REFUSED =
+  /stale info|non-fast-forward|fetch first|protected branch|hook declined|\bGH\d{3}:|required signature|signed commits|repository rule violation/i;
+/** What a push prints when GitHub, or the connection to it, failed. */
+const PUSH_FAILED =
+  /fatal error in commit_refs|internal server error|returned error: 5\d\d|HTTP 5\d\d|remote end hung up unexpectedly|connection (?:was )?(?:reset|timed out)/i;
+
+/**
+ * Whether a failed push may work when repeated: GitHub or the connection failed, rather than refused
+ * the push. An output this does not recognize is a refusal.
+ */
+export function transientPush(stderr: string): boolean {
+  return !PUSH_REFUSED.test(stderr) && PUSH_FAILED.test(stderr);
+}
+
+/**
+ * What git prints when another git process holds a ref or its lock file, or has just changed the ref.
+ * Git 2.51 to 2.53 report a changed ref as `fetching ref ... failed` with one of three reasons.
+ */
+const REF_CONTENDED =
+  /cannot lock ref|Unable to create '[^']*\.lock': File exists|fetching ref \S+ failed: (?:incorrect old value provided|reference already exists|reference does not exist)/i;
+
+/**
+ * Whether git failed because of another git process that was working on the same refs, which lasts a
+ * moment: a fetch running at the same time in a checkout that shares the refs, for example.
+ */
+export function refLockContention(stderr: string): boolean {
+  return REF_CONTENDED.test(stderr);
 }
 
 /** Counts of Codex's `[P0]`-`[P3]` priority tags in a review. */
@@ -331,7 +383,7 @@ export function ciItem(input: {
     title: `CI failed: ${names}`,
     severity: 'major',
     complexity: 'mechanical',
-    plan: `Diagnose with \`gh pr checks ${String(input.pr)} -R ${input.repo}\` and \`gh run view <run-id> -R ${input.repo} --log-failed\`, reproduce locally if possible${node}, and fix the cause.${survived} If the failing code is outside this PR's changes, make the narrowest fix and say so in notes.`,
+    plan: `Diagnose with \`gh pr checks ${String(input.pr)} -R ${input.repo}\` and \`gh run view <run-id> -R ${input.repo} --log-failed\`, reproduce locally if possible${node}, and fix the cause.${survived} If the failing code is outside this PR's changes, make the narrowest fix and say so in notes. If you cannot reproduce such a failure, change nothing for it and report the item not-fixed with what you saw; that does not stop the other items.`,
     detail: '',
     files: [],
   };
@@ -403,8 +455,9 @@ export function canonicalizeKeys<T extends { readonly key: string }>(
 
 /**
  * A minor finding of the workflow's own review that the fixer could not fully address becomes a
- * follow-up instead of blocking the merge. Threads still need a truthful reply, check and CI items a
- * green suite, and anything above minor is a real defect to fix here.
+ * follow-up instead of blocking the merge. Threads still need a truthful reply, check items a green
+ * suite, and anything above minor is a real defect to fix here. A CI item is never deferred: see
+ * {@link leftToCi}.
  */
 export function deferrable(report: FixReport, work: readonly WorkItem[]): boolean {
   return (
@@ -415,6 +468,16 @@ export function deferrable(report: FixReport, work: readonly WorkItem[]): boolea
 }
 
 /**
+ * A red CI run that the fixer could not fix, or only partly, such as a flake it cannot reproduce. It
+ * does not block the round, because the report decides nothing: the merge needs green CI at the
+ * gated head whatever the fixer says, so the next CI run judges the failure, on the new head or
+ * after a re-run of the failed jobs. `maxCiRepairs` still bounds the rounds.
+ */
+export function leftToCi(report: FixReport): boolean {
+  return report.key.startsWith('ci:') && report.status !== 'fixed';
+}
+
+/**
  * Whether a fixed item must name the commit that fixed it. A failed check or CI run may be resolved
  * by a green re-run at the same head, with no commit; the suite at the published head still gates it.
  */
@@ -422,11 +485,16 @@ export function needsCommit(key: string): boolean {
   return !/^(check|ci):/.test(key);
 }
 
-/** The items a fixer left unfinished that block the round: neither deferrable nor really fixed. */
+/**
+ * The items a fixer left unfinished that block the round: neither deferrable, nor left to CI, nor
+ * really fixed.
+ */
 export function unfixed(reports: readonly FixReport[], work: readonly WorkItem[]): FixReport[] {
   return reports.filter(
     (i) =>
-      !deferrable(i, work) && (i.status !== 'fixed' || (needsCommit(i.key) && !i.commit.trim())),
+      !deferrable(i, work) &&
+      !leftToCi(i) &&
+      (i.status !== 'fixed' || (needsCommit(i.key) && !i.commit.trim())),
   );
 }
 
@@ -565,6 +633,20 @@ export function dirtyTreeLog(head: string, porcelain: string): string | null {
   ].join('\n');
 }
 
+/** The reports of the items a fixer fixed, at least partly; a run can merge with one it left open. */
+export function fixesMade<R extends Pick<FixReport, 'status'>>(reports: readonly R[]): R[] {
+  return reports.filter((f) => f.status !== 'not-fixed');
+}
+
+/** A dependency PR's headline, with what the fixer did when it fixed something. */
+export function dependencyHeadline(
+  headline: string | null,
+  reports: readonly Pick<FixReport, 'status' | 'summary'>[],
+): string | null {
+  const fixes = fixesMade(reports).map((f) => f.summary);
+  return fixes.length ? `${headline ?? ''} During merge-down: ${fixes.join(' ')}`.trim() : headline;
+}
+
 /** The facts the fallback headline reads when no scribe wrote one. */
 export interface HeadlineFacts {
   readonly kind: 'change' | 'dependency';
@@ -576,7 +658,7 @@ export interface HeadlineFacts {
 
 /** The native ledger line for a merged PR without an issue summary. */
 export function fallbackHeadline(facts: HeadlineFacts): string {
-  const fixedCount = facts.fixes.filter((f) => f.status !== 'not-fixed').length;
+  const fixedCount = fixesMade(facts.fixes).length;
   if (facts.kind === 'change') {
     const outcome = [
       fixedCount ? `${String(fixedCount)} fix(es) during merge-down` : 'no changes needed',

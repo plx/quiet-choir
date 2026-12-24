@@ -1,0 +1,20 @@
+{
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7,
+    "codex": "never"
+  },
+  "expect": {
+    "status": "blocked",
+    "blocked": {
+      "stage": "gate",
+      "reason": "CI failed and the repair made no changes: The test timed out in code this PR does not touch, and it passes locally."
+    },
+    "rounds": 1,
+    "ciRepairs": 1,
+    "mergeCommit": null,
+    "notes": ["CI failed on test (22); re-ran the failed jobs: failed again"]
+  },
+  "order": ["gate/1/rerun-failed", "gate/1/rerun/ci", "fix/1/verify"]
+}

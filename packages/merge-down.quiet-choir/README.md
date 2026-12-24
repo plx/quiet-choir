@@ -89,6 +89,17 @@ the native script's (`-merge-down/`, `merge-down/pr-N`), so a package run never 
 native script while both existed. The fork-point refs (`refs/merge-down/fork-point/<pr>`) are
 deliberately shared, so a stack recorded by either tool is honored by both.
 
+The worktree shares all its refs with the checkout the run was launched from. A `git fetch` that you
+or an editor runs there can hold a ref lock, or change a ref, at the moment the run fetches, so a
+fetch that fails on that is repeated up to three times within a few seconds. A lock file that stays
+(left by a crashed git) fails the run with git's own message.
+
+A push that GitHub answers with a server error (`fatal error in commit_refs_rules`, a 5xx), or whose
+connection breaks, is repeated up to three times, after 1, 10 and 30 seconds. The remote head is
+read before each repeat: the push goes out again only while that head is still the leased one. A
+refused push (a moved branch, a protected branch, a repository rule) blocks at `publish` at once, as
+does an error the package does not recognize.
+
 One root serves one unfinished run at a time: every run checks out its own PR's branch in the same
 `worktree/`. A run resumed after another PR's run used the root finds that branch checked out, and
 blocks (`worktree belongs to another run`) instead of working there: each agent that edits the
@@ -139,8 +150,9 @@ output goes to `state/pr-N/<label>.log`; the step returns a small verdict pinned
 run focused checks only; no head is published without a passing suite at that exact head. The suite
 certifies a clean HEAD only: a worktree with uncommitted or untracked changes (a fixer's unfinished
 edit, or one an interrupted attempt left) fails as `dirty worktree` without running the suite, with
-the changes listed in the log and excerpt so the repair commits or discards them, and a HEAD that
-moves while the suite runs fails as `HEAD moved`.
+the changes listed in the log and excerpt so the repair commits or discards them (an editing agent
+may delete an untracked file with `git clean -f -- <path>`), and a HEAD that moves while the suite
+runs fails as `HEAD moved`.
 
 The local Codex review is a command effect, not an agent call:
 `codex review --base origin/<default>` with the native `-c model`, `review_model`,
@@ -150,6 +162,15 @@ lockfile match, else `npm ci`), with a 54-minute deadline, and removed in a `fin
 failed setup too. Its IDs are keyed by round, SHA, model and effort, so a resume reuses a finished
 review; the runtime's process lifecycle replaces the native start, wait, stop and reap subcommands.
 Tags are counted in pure code.
+
+A red CI run is judged by CI, not by the fixer. When the gate has nothing else to do, it first
+re-runs the failed jobs once. Otherwise the failure goes to the fixer with the round's threads, and
+one the fixer reports not fixed, or only partly (a flake in code the PR does not touch, for
+example), does not stop the run: `notes` says so, and CI decides at the new head, or after that one
+re-run when nothing changed. A head the fixer moved is reviewed by Codex like any other fix,
+whatever the fixer reports, and an item left open is not counted as a fix. The run blocks at `gate`
+when the failure survives the re-run and the fixer changes nothing, or after `maxCiRepairs` repairs.
+A merge always needs green CI at the gated head (unless `ci` is `ignore`).
 
 ## Input
 
@@ -205,8 +226,10 @@ The ledger record keeps the native field names and shape (`MergeDownResult` in `
 `status`, `pr`, `url`, `title`, `kind`, `issue`, `mergeCommit`, `rebase`, `review`, `threads`,
 `codexReviewsRequested`, `codexMode`, `localReviews`, `codexFindings`, `rounds`, `ciRepairs`,
 `followups`, `followupEpic`, `summaryCommentUrl`, `headline`, `notes` and `blocked`, plus
-`children`, `dependency`, `fixes`, `fixNotes`, `triageNotes`, `deferredFindings` and `flakyChecks`
-when they apply. `agents.clerkRuns` is gone with the relay.
+`children`, `dependency`, `fixes`, `fixNotes`, `triageNotes`, `deferredFindings`, `flakyChecks` and
+`gate` when they apply. `gate` is `{ round, head, ci }` of a merged PR: the CI state read at the
+merged head right before the merge (`success`, `no-checks` or `not-consulted`), which is also what
+the issue summary says about CI. `agents.clerkRuns` is gone with the relay.
 
 | Status     | When                                                                                                               |
 | ---------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -244,7 +267,11 @@ invalid input fails before the run starts.
 - **Stale heads.** After a push, a poll confirms that GitHub reports the new head before the closing
   keyword is edited and Codex is asked for a review: `pr.edit` refuses to write while it reads
   another head. The waits that follow get the head the push replaced as `previousHead`, so a late
-  view of it does not end them.
+  view of it does not end them. When GitHub still reports another head after that, the run blocks,
+  and it reads the branch itself to say why. A branch at the pushed head means that GitHub never
+  synced the PR: close and reopen the PR, then start a new run. The package does not do that itself,
+  because it notifies people and starts workflows. A branch at any other head means that someone
+  else pushed.
 - **Codex in `github` mode** counts as having reviewed when a Codex thread exists; the summary-row
   and reaction history the native helper read is the `codexReviewer` wait's business now.
 - **Thread replies and alert dismissals** that fail fail the run (resumable; the writes are
@@ -276,27 +303,39 @@ checks its `package` section, refuses `ctx.claude`, `ctx.codex` and `ctx.agent(`
 any multi-line literal in `workflows/`, and rehearses the cases in
 [`packages/rehearsals/merge-down/`](../rehearsals/merge-down) (kept outside the package root, which
 is fingerprinted) with `execute --dry-run --harness fixture:<case>.fixtures.json`: `clean-land` (a
-stacked PR retargeted to `main` with nothing to push, noted, merged in round 1), `fix-round` (a
-stacked PR retargeted before the push, a Codex thread fixed with a commit and replied to, a review
-finding filed under a new follow-up epic and listed in its checklist, a gate whose first view of the
-PR still shows the replaced head, a new thread that only the gate's refresh read after CI sees
-triaged, merged in round 2), `stop-at-fix` (`until: fix`, with the planned `Addressed in` reply),
-`dependabot-close` (a Dependabot PR that stays open after its closing comment and is closed by the
-workflow), `dirty-fix` (the fixer leaves uncommitted edits, so its check fails as `dirty worktree`
-and the surgeon's repair is checked instead), `blocked-gate` (red CI, a rerun that fails again,
-`maxCiRepairs: 0`), `rerun-reconciled` (red CI whose failed jobs were already re-run: the gate still
-waits, records the flake and calls no fixer), `land-red-ci` (a CodeQL check that settles without
-alerts and green CI at the gate, but the land-time wait sees red: blocked at `land`, no merge),
-`land-required-check` (a required check that the gate and the land-time wait see green is missing
-from the land guards' rollup: blocked at `land`, no merge), `fork-head` (a PR whose head is in a
-fork: blocked at `prepare` before any git command or push), `land-retry` (the first merge attempt
-passes its guards but its PUT fails; the retry rereads them, finds a new unanswered thread and
-blocks at `land` without a second PUT), `multi-issue` (a PR that closes three issues of its
-repository and one of another: reviewed against its own three, of which land confirms two and leaves
-the one whose closing reference is gone by the merge), `multi-issue-keep-open` (the review finds one
-of them unfinished: blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose
-checks all failed and whose body names an issue that does not exist: no CI wait or rollup read,
-merged without a linked issue and with the note that CI was not consulted), and `toolchain`
+stacked PR retargeted to `main` with nothing to push, noted, merged in round 1; the report scribe is
+told the CI state at the merge), `fix-round` (a stacked PR retargeted before the push, a Codex
+thread fixed with a commit and replied to, a review finding filed under a new follow-up epic and
+listed in its checklist, a gate whose first view of the PR still shows the replaced head, a new
+thread that only the gate's refresh read after CI sees triaged, merged in round 2), `stop-at-fix`
+(`until: fix`, with the planned `Addressed in` reply), `dependabot-close` (a Dependabot PR that
+stays open after its closing comment and is closed by the workflow), `dirty-fix` (the fixer leaves
+uncommitted edits, so its check fails as `dirty worktree` and the surgeon's repair is checked
+instead), `dirty-resolve` (`until: fix`; the rebase conflicts, the resolver leaves an untracked
+scratch file, `check-0` fails as `dirty worktree`, and the fixer deletes it), `blocked-gate` (red
+CI, a rerun that fails again, `maxCiRepairs: 0`), `unsynced-head` (a rebased head is pushed, but the
+CI wait keeps seeing the head it replaced while the branch is at the pushed one: blocked at `gate`
+with the advice to close and reopen the PR), `flaky-with-thread` (a red check and a Codex thread
+arrive in the same round, and the fixer fixes the thread but cannot reproduce the check: CI at the
+new head decides, merged in round 2), `flaky-unreproduced` (the same round, but the thread is
+rejected, so nothing changes: round 2 re-runs the failed jobs, which pass), `flaky-new-head` (as
+`flaky-unreproduced`, but the fixer leaves a commit that its not-fixed report does not name: Codex
+reviews the new head before the merge), `red-ci-unfixed` (red CI alone, a rerun that fails again,
+and a fixer that changes nothing: blocked at `gate` with its summary), `rerun-reconciled` (red CI
+whose failed jobs were already re-run: the gate still waits, records the flake and calls no fixer),
+`land-red-ci` (a CodeQL check that settles without alerts and green CI at the gate, but the
+land-time wait sees red: blocked at `land`, no merge), `land-required-check` (a required check that
+the gate and the land-time wait see green is missing from the land guards' rollup: blocked at
+`land`, no merge), `fork-head` (a PR whose head is in a fork: blocked at `prepare` before any git
+command or push), `land-retry` (the first merge attempt passes its guards but its PUT fails; the
+retry rereads them, finds a new unanswered thread and blocks at `land` without a second PUT),
+`multi-issue` (a PR that closes three issues of its repository and one of another: reviewed against
+its own three, of which land confirms two and leaves the one whose closing reference is gone by the
+merge), `multi-issue-keep-open` (the review finds one of them unfinished: blocked at `review` before
+any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed and whose body names an issue
+that does not exist: no CI wait or rollup read, merged without a linked issue and with the note that
+CI was not consulted), `ci-ignore-codex-limit` (the same PR with `maxCodexRounds: 1`: the fix of a
+finding from the last Codex round is noted as gated on the local check suite only), and `toolchain`
 (`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its shell rules and
 guidance and no npm ones). Every agent call and command is answered by its fixtures
 (`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case

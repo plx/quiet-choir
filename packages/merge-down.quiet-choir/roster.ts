@@ -40,7 +40,10 @@ const verify = [
   'Bash(npx vitest:*)',
   'Bash(node --test:*)',
 ];
+// `git clean -f -- <path>` deletes an untracked file (#690). Git keeps it inside the worktree and off
+// tracked and ignored files; an `rm -f` rule would have neither limit.
 const commit = [
+  'Bash(git clean -f --:*)',
   'Bash(git add:*)',
   'Bash(git commit:*)',
   'Bash(git rm:*)',

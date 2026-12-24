@@ -27,7 +27,15 @@ import {
 import { FOREIGN_WORKTREE, runCheck } from '../lib/checks.js';
 import { localCodexReview, type LocalReview } from '../lib/codex.js';
 import { insertChecklist } from '../lib/epic.js';
-import { cleanupBranch, ownedAgent, publish, snapshot, sync, verifyFixes } from '../lib/git.js';
+import {
+  cleanupBranch,
+  ownedAgent,
+  publish,
+  remoteHead,
+  snapshot,
+  sync,
+  verifyFixes,
+} from '../lib/git.js';
 import { confirmClosed, landMerge } from '../lib/land.js';
 import {
   canonicalizeKeys,
@@ -37,15 +45,18 @@ import {
   closedOnMerge,
   deferrable,
   deferredDetail,
+  dependencyHeadline,
   ensureClosesBody,
   issueRef,
   escalationReasons,
   fallbackHeadline,
   followupFooter,
+  headMovedReason,
   isDependency,
   itemsFrom,
   keepOpenBody,
   latestMajor,
+  leftToCi,
   majorBump,
   plain,
   reopenNote,
@@ -119,6 +130,8 @@ export default defineWorkflow({
     // The code-scanning reviewer waits for an analysis check, which CI publishes: without CI it
     // would wait out its deadline. The reviewer wait still reads the open threads and alerts.
     const scanner = () => (IGNORE_CI ? CI_IGNORED_REVIEWER : codeqlReviewer());
+    // What gates a head that no Codex review covers.
+    const gatedOn = IGNORE_CI ? 'the local check suite' : 'CI';
     const ciNotConsulted = (sha: string): WaitChecksResult => ({
       status: 'success',
       headRefOid: sha,
@@ -245,7 +258,7 @@ export default defineWorkflow({
     if (SYNC.origHead !== null && SYNC.origHead !== PR.headRefOid)
       return blocked(
         'rebase',
-        `origin/${PR.headRefName} is ${SYNC.origHead}, not the PR head ${PR.headRefOid}; the head moved since Prepare or lives elsewhere; re-run`,
+        `origin/${PR.headRefName} is ${SYNC.origHead}, not the PR head ${PR.headRefOid}; the head moved since Prepare or lives elsewhere, or GitHub has not synced the PR; re-run, and close and reopen the PR first if its head stays behind the branch`,
       );
     if (SYNC.forkSource && SYNC.forkSource !== 'recorded' && PR.baseRefName !== DEF)
       record.notes.push(
@@ -720,7 +733,8 @@ export default defineWorkflow({
     };
 
     // The fixer's report, checked: every item reported, nothing unfinished but a deferrable minor
-    // finding, and every fixed item backed by a commit that is in the branch.
+    // finding or a CI failure left to the next CI run, and every fixed item backed by a commit that
+    // is in the branch.
     const settle = async (
       items: WorkItem[],
       reported: FixResult,
@@ -829,6 +843,7 @@ export default defineWorkflow({
     ): Promise<RoundResult> => {
       if (!round.fix.length && !round.followup.length)
         return { replies: threads.flatMap((t) => replyFor(t, null, null) ?? []), changed: false };
+      const from = checkedHead ?? reviewHead;
       ctx.phase('Fix');
       const [fixedResult, filedResult] = await Promise.all([
         round.fix.length ? implement(round.fix) : Promise.resolve(null),
@@ -885,9 +900,11 @@ export default defineWorkflow({
       if (fixed?.notes.length) record.fixNotes = [...(record.fixNotes ?? []), ...fixed.notes];
       record.fixes = [...(record.fixes ?? []), ...(fixed?.items ?? [])];
       const replies = threads.flatMap((t) => replyFor(t, fixed?.items ?? null, filed) ?? []);
-      const changed = (fixed?.items ?? []).some(
-        (i) => i.status !== 'not-fixed' && i.commit.trim() !== '',
-      );
+      // A report can leave out a commit, or call the item it belongs to not fixed. The new head still
+      // needs the review that any other new head gets.
+      const changed =
+        (checkedHead ?? reviewHead) !== from ||
+        (fixed?.items ?? []).some((i) => i.status !== 'not-fixed' && i.commit.trim() !== '');
       return { replies, changed };
     };
 
@@ -928,6 +945,20 @@ export default defineWorkflow({
         "GitHub CI was not consulted (ci: 'ignore'); the local check suite and the reviewers gated the merge",
       );
 
+    // Why GitHub reports another head than this run left on the branch. Only the branch itself tells
+    // a foreign push from a PR that GitHub never updated after this run's own (#678).
+    const headMoved = async (id: string, reported: string | null): Promise<string> => {
+      const branch = await remoteHead(ctx, id, { workdir: W, branch: PR.headRefName });
+      return headMovedReason({ reported, head, remote: branch.ok ? branch.value : undefined });
+    };
+    const editRefused = (
+      id: string,
+      edit: { reason: 'closed' | 'head-moved' | null; head: string },
+    ): Promise<string> =>
+      edit.reason === 'closed'
+        ? Promise.resolve('it is closed or merged')
+        : headMoved(id, edit.head);
+
     // Retarget, push, confirm GitHub sees the head, fix the closing keyword, reply to threads.
     const publishRound = async (
       r: number,
@@ -943,7 +974,9 @@ export default defineWorkflow({
           write,
         );
         if (moved.reason !== null)
-          return { error: `could not retarget the PR (${moved.reason}, head ${moved.head})` };
+          return {
+            error: `could not retarget the PR: ${await editRefused(ctx.id('gate', r, 'retarget', 'remote-head'), moved)}`,
+          };
         base = DEF;
         retargeted = moved.changed.includes('base');
       }
@@ -1001,7 +1034,9 @@ export default defineWorkflow({
           write,
         );
         if (edited.reason !== null)
-          return { error: `could not edit the PR (${edited.reason}, head ${edited.head})` };
+          return {
+            error: `could not edit the PR: ${await editRefused(ctx.id('gate', r, 'edit', 'remote-head'), edited)}`,
+          };
       }
       if (closesIssue) {
         // GitHub links a closing keyword shortly after the edit, or after the retarget.
@@ -1065,13 +1100,13 @@ export default defineWorkflow({
       record.codexReviewsRequested = codexRequests;
       return { since, previousHead: pushed.value.previousHead };
     };
-    const blockedIf = (
+    const blockedIf = async (
+      id: string,
       statuses: readonly { status: string; headRefOid: string | null }[],
       what: string,
-    ): string | null => {
+    ): Promise<string | null> => {
       const moved = statuses.find((s) => s.status === 'head-moved');
-      if (moved)
-        return `PR head moved to ${String(moved.headRefOid)} while waiting; someone else pushed`;
+      if (moved) return headMoved(id, moved.headRefOid);
       if (statuses.some((s) => s.status === 'closed'))
         return `the PR closed while waiting for ${what}`;
       if (statuses.some((s) => s.status === 'timeout')) return `timed out waiting for ${what}`;
@@ -1111,16 +1146,22 @@ export default defineWorkflow({
         wantCodex && LOCAL ? reviewAt(`r${String(r)}`, head) : Promise.resolve(null),
       ]);
       const early =
-        blockedIf([ci0, reviewed0], 'CI and reviews') ??
-        unregisteredRequired(ci0, A.requiredChecks);
+        (await blockedIf(
+          ctx.id('gate', r, 'wait', 'remote-head'),
+          [ci0, reviewed0],
+          IGNORE_CI ? 'reviews' : 'CI and reviews',
+        )) ?? unregisteredRequired(ci0, A.requiredChecks);
       if (early) return blocked('gate', early);
       // Either the local review or CI can outlast the reviewer wait, so threads and alerts can
       // arrive meanwhile: read the gate again, which costs only the settle delay now that both are
       // done.
       const [ci, reviewed] = await waitAll('refresh', [scanner()]);
       const late =
-        blockedIf([ci, reviewed], 'the refreshed gate') ??
-        unregisteredRequired(ci, A.requiredChecks);
+        (await blockedIf(
+          ctx.id('gate', r, 'refresh', 'remote-head'),
+          [ci, reviewed],
+          'the refreshed gate',
+        )) ?? unregisteredRequired(ci, A.requiredChecks);
       if (late) return blocked('gate', late);
       const codexVerdict = reviewed0.by.find((b) => b.name === 'codex')?.status ?? null;
       ctx.log(
@@ -1129,7 +1170,7 @@ export default defineWorkflow({
       let ciFailed = ci.status === 'failure';
       let failedChecks = ci.failed.map((f) => f.name);
       if (githubCodex && codexVerdict === 'error')
-        record.notes.push(`Codex review errored in round ${String(r)}; proceeding on CI`);
+        record.notes.push(`Codex review errored in round ${String(r)}; proceeding on ${gatedOn}`);
       // GitHub Codex findings arrive as threads; local ones as a review file triaged separately.
       const codexFindings = githubCodex && codexVerdict === 'findings';
       const localFindings = localReview?.error === null && localReview.findings > 0;
@@ -1154,8 +1195,11 @@ export default defineWorkflow({
         // changed the wait returns at once with the same failure.
         const [again, againReview] = await waitAll('rerun', [scanner()]);
         const stuck =
-          blockedIf([again, againReview], 'the re-run CI') ??
-          unregisteredRequired(again, A.requiredChecks);
+          (await blockedIf(
+            ctx.id('gate', r, 'rerun', 'remote-head'),
+            [again, againReview],
+            'the re-run CI',
+          )) ?? unregisteredRequired(again, A.requiredChecks);
         if (stuck) return blocked('gate', stuck);
         const flaky = again.status === 'success' || again.status === 'no-checks';
         const action = rerun.rerun.length ? 're-ran' : 'found already re-run';
@@ -1260,13 +1304,21 @@ export default defineWorkflow({
       if ((codexFindings || localFindings) && next.changed && !wantCodex)
         record.notes.push(
           major
-            ? `Codex hard cap (${String(A.codexRoundsHardCap)}) reached with a major finding in the last round; its fixes were gated on CI only`
-            : `Codex round limit reached after round ${String(codexRequests)} (latest findings minor); the last fixes were gated on CI only`,
+            ? `Codex hard cap (${String(A.codexRoundsHardCap)}) reached with a major finding in the last round; its fixes were gated on ${gatedOn} only`
+            : `Codex round limit reached after round ${String(codexRequests)} (latest findings minor); the last fixes were gated on ${gatedOn} only`,
         );
+      const left = record.fixes?.find((f) => f.key === `ci:${String(r)}` && leftToCi(f));
       // Triage that changed nothing still has replies to publish, and the failed jobs deserve their
       // one re-run on this head before anyone concludes the failure is real.
       if (ciFailed && !next.changed && rerunHeads.has(head))
-        return blocked('gate', 'CI failed and the repair made no changes');
+        return blocked(
+          'gate',
+          `CI failed and the repair made no changes${left ? `: ${left.summary}` : ''}`,
+        );
+      if (left)
+        record.notes.push(
+          `the fixer left the CI failure on ${failedChecks.join(', ')} (${left.summary}); ${checkedHead === head ? 'the next round reads CI again' : 'CI on the new head decides'}`,
+        );
     }
 
     // ── Land ────────────────────────────────────────────────────────────────────────────────
@@ -1283,7 +1335,8 @@ export default defineWorkflow({
           ...(A.requiredChecks.length ? { requiredChecks: A.requiredChecks } : {}),
         });
     const landCiBlock =
-      blockedIf([landCi], 'CI before landing') ?? unregisteredRequired(landCi, A.requiredChecks);
+      (await blockedIf(ctx.id('land', 'remote-head'), [landCi], 'CI before landing')) ??
+      unregisteredRequired(landCi, A.requiredChecks);
     if (landCiBlock) return blocked('land', landCiBlock);
     if (landCi.status === 'failure')
       return blocked(
@@ -1307,6 +1360,11 @@ export default defineWorkflow({
     if (!landed.merged) return blocked('land', landed.reason);
     const mergeCommit = landed.mergeCommit ?? 'unknown';
     record.mergeCommit = mergeCommit;
+    record.gate = {
+      round: record.rounds,
+      head,
+      ci: IGNORE_CI ? 'not-consulted' : landCi.status === 'no-checks' ? 'no-checks' : 'success',
+    };
     if (kind === 'change' && ISSUE && record.issue) {
       let state: string;
       let closedManually = false;
@@ -1409,6 +1467,8 @@ export default defineWorkflow({
         summaryNotes: review.summaryNotes,
         escalatedReview: reviewSummary.escalated,
         codexReviewsRequested: codexRequests,
+        gate: record.gate,
+        flakyChecks: record.flakyChecks ?? [],
         notes: record.notes,
       };
       const report = await R.Scribe.value('report', {
@@ -1437,10 +1497,8 @@ export default defineWorkflow({
         }
       } else record.notes.push('the report scribe returned nothing; no summary was posted');
     }
-    if (kind === 'dependency' && record.fixes?.length) {
-      const fixes = record.fixes.map((f) => f.summary).join(' ');
-      record.headline = `${record.headline ?? ''} During merge-down: ${fixes}`.trim();
-    }
+    if (kind === 'dependency')
+      record.headline = dependencyHeadline(record.headline, record.fixes ?? []);
     if (!record.headline) {
       const lead =
         'summaryNotes' in review

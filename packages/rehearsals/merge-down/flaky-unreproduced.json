@@ -1,0 +1,21 @@
+{
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7,
+    "codex": "never"
+  },
+  "expect": {
+    "status": "merged",
+    "mergeCommit": "9e8d7c6b5a49382716051f2e3d4c5b6a79881726",
+    "rounds": 2,
+    "ciRepairs": 1,
+    "flakyChecks": ["test (22)"],
+    "blocked": null,
+    "notes": [
+      "the fixer left the CI failure on test (22) (The test timed out in code this PR does not touch, and it passes locally.); the next round reads CI again",
+      "CI failed on test (22); re-ran the failed jobs: passed (flaky)"
+    ]
+  },
+  "order": ["fix/1/verify", "gate/2/push", "gate/2/rerun-failed", "gate/2/rerun/ci"]
+}

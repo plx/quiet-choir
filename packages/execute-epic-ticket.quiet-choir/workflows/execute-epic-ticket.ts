@@ -19,7 +19,7 @@ import {
 } from 'quiet-choir/github';
 import { MergeDownInput } from '../../merge-down.quiet-choir/contracts.js';
 import { insertChecklist, tick } from '../../merge-down.quiet-choir/lib/epic.js';
-import { toolchainNote } from '../../merge-down.quiet-choir/lib/policy.js';
+import { fixesMade, toolchainNote } from '../../merge-down.quiet-choir/lib/policy.js';
 import { resolveRepo } from '../../merge-down.quiet-choir/lib/prepare.js';
 import mergeDownPr from '../../merge-down.quiet-choir/workflows/merge-down-pr.js';
 import {
@@ -263,6 +263,7 @@ export default defineWorkflow({
     let target: Target | null = null;
     let worked: Candidate = first;
     let planFile: string | null = null;
+    let landingPlan: Pick<PlanBody, 'approach' | 'outOfScope'> | null = null;
     for (const c of list) {
       const n = c.number;
       const id = (...parts: (string | number)[]): string => ctx.id('ticket', n, ...parts);
@@ -578,6 +579,7 @@ export default defineWorkflow({
       const [firstId, ...otherIds] = ids;
       if (firstId === undefined) return blocked('plan', 'the plan lists no acceptance criteria');
       planFile = join(dir, 'plan.json');
+      landingPlan = plan;
       await ctx.writeFile(id('state', 'plan.json'), planFile, JSON.stringify(plan, null, 2), {
         allowOutsideCwd: true,
       });
@@ -970,7 +972,7 @@ export default defineWorkflow({
           standingNotes: A.standingNotes,
           ticket: T.number,
           epic: E,
-          planFile,
+          plan: landingPlan,
           verifyOnPr: record.verifyOnPr ?? [],
           deviations: record.deviations ?? [],
         }),
@@ -980,7 +982,7 @@ export default defineWorkflow({
       status: landed.status,
       mergeCommit: landed.mergeCommit,
       threads: landed.threads.length,
-      fixes: landed.fixes?.length ?? 0,
+      fixes: fixesMade(landed.fixes ?? []).length,
       followups: landed.followups,
       summaryCommentUrl: landed.summaryCommentUrl,
       headline: landed.headline,

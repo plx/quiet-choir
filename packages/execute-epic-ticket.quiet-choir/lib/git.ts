@@ -13,7 +13,14 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { Settled, StepContext, WorkflowContext } from 'quiet-choir';
-import { checkedOut, git, rebaseInProgress, run } from '../../merge-down.quiet-choir/lib/git.js';
+import {
+  checkedOut,
+  fetchRefs,
+  git,
+  pushWithLease,
+  rebaseInProgress,
+  run,
+} from '../../merge-down.quiet-choir/lib/git.js';
 import { stripAnsi } from '../../merge-down.quiet-choir/lib/policy.js';
 import {
   Published,
@@ -199,16 +206,15 @@ export function start(ctx: WorkflowContext, id: string, input: StartInput): Prom
       let worktreeCreated = false;
       if (!existsSync(join(W, '.git'))) {
         await mkdir(paths.root, { recursive: true });
-        await git(context, context.cwd, ['fetch', '--quiet', 'origin', base]);
+        await fetchRefs(context, context.cwd, ['--quiet', 'origin', base]);
         await git(context, context.cwd, ['worktree', 'add', '--detach', W, target]);
         worktreeCreated = true;
       }
       await mkdir(input.dir, { recursive: true });
-      await git(context, W, ['fetch', '--quiet', 'origin', base]);
+      await fetchRefs(context, W, ['--quiet', 'origin', base]);
       // --prune drops the tracking ref of a ticket branch deleted on origin (only under this
       // refspec's destination), so a deleted branch's last SHA never becomes the push lease.
-      await git(context, W, [
-        'fetch',
+      await fetchRefs(context, W, [
         '--quiet',
         '--prune',
         'origin',
@@ -468,7 +474,8 @@ export function publishRefusal(state: {
  * Push `sha`, the head the full check suite passed at, to `origin/<branch>`, with a lease on
  * `lease` (the remote head the start step saw, or no branch). It refuses when the worktree is not
  * on the branch, is dirty, or has moved off `sha`, and when the remote moved to anything else. A
- * remote already at `sha` (pushed before a crash) is skipped.
+ * remote already at `sha` (pushed before a crash) is skipped, and a push that failed on
+ * GitHub's side is repeated as merge-down's is.
  */
 export function publish(
   ctx: WorkflowContext,
@@ -497,13 +504,7 @@ export function publish(
       const refused = publishRefusal({ ...input, current, head, dirty, remote });
       if (refused !== null) throw new Error(refused);
       if (remote === input.sha) return { head: input.sha, pushed: false };
-      await git(context, W, [
-        'push',
-        '--quiet',
-        `--force-with-lease=${ref}:${input.lease ?? ''}`,
-        'origin',
-        `${input.sha}:${ref}`,
-      ]);
+      await pushWithLease(context, W, { ref, sha: input.sha, lease: input.lease ?? '' });
       return { head: input.sha, pushed: true };
     },
   });

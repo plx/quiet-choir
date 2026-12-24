@@ -22,6 +22,45 @@
   an interrupted removal, and names the process and the tombstone. Prune lists such a run as
   `locked`. If the process no longer works on the run, delete the tombstone directory and retry.
   `workflow inspect` shows the lock in a `Lock moved aside` line and in `ownership.displaced`.
+- Stop naming CI as the gate in merge-down's notes when the run ignores CI. With `ci: 'ignore'`, a
+  run that reached the limit on Codex rounds still noted that its last fixes were "gated on CI
+  only", and one whose Codex review failed that it was "proceeding on CI". Both notes now name the
+  local check suite.
+- Tell the agent that writes merge-down's issue summary how CI stood at the merge (#712). It was not
+  told, and once wrote that CI was still pending on a green pull request. The ledger record has a
+  new `gate: { round, head, ci }` for a merged pull request, where `ci` is `success`, `no-checks` or
+  `not-consulted`, and the summary describes CI only from it.
+- Quote the plan's approach and scope in what execute-epic-ticket tells its landing child (#691).
+  The note named the path of `plan.json`, which merge-down's agents cannot read. They now get the
+  text as background, not as a decision.
+- Let the editing agents of the merge-down and execute-epic-ticket packages delete a scratch file
+  they left in the worktree (#690). Such a file fails the next check as `dirty worktree`, and the
+  prompts named no command that could remove it. `Mechanic` and `Surgeon` may now run
+  `git clean -f -- <path>`, which leaves tracked and ignored files and everything outside the
+  worktree alone. The prompts say to put scratch files in the state directory. The prompts and the
+  allowed tools of these agents changed, so finish running merges and tickets before you update.
+- Let CI decide on a failure that merge-down's fixer cannot reproduce (#722). When a red check and a
+  review thread arrived in the same gate round, a check that the fixer reported not fixed blocked
+  the run, although the thread's fix gave CI a new head to judge. Such a check is now noted and the
+  run goes on: CI at the new head decides, or one re-run of the failed jobs when nothing changed. A
+  merge still needs green CI, and `maxCiRepairs` still applies. A new head gets the Codex review of
+  any other fix, whatever the fixer reports. A check left open is not counted as a fix in
+  execute-epic-ticket's ledger, nor quoted as one in the headline of a dependency pull request.
+- Say in merge-down when GitHub has not synced a pull request to its pushed branch (#678). The run
+  blocked with "someone else pushed", although nobody had. It now reads the branch when GitHub
+  reports another head. If the branch is at the pushed head, the reason says so and tells you to
+  close and reopen the pull request and start a new run. Otherwise the reason names the head the
+  branch is at.
+- Repeat a push that GitHub fails with a server error in the merge-down and execute-epic-ticket
+  packages (#733). One `fatal error in commit_refs_rules` or 5xx blocked the run at publish,
+  although the same push worked minutes later. The push now goes out up to four times within a
+  minute. The remote head is read before each repeat, which stops when someone else pushed. A
+  refused push, such as a stale lease or a protected branch, still blocks at once.
+- Repeat a fetch that lost a race for a ref lock in the merge-down and execute-epic-ticket packages
+  (#750). Their worktrees share refs with the checkout the run was launched from, so a `git fetch`
+  there at the wrong moment failed the whole run. The fetch now runs up to four times within a few
+  seconds. The message of Git 2.51 to 2.53 for the same race is recognized too. Any other failure
+  still fails at once.
 - Point a repeated `workflow cancel` at the next tick after a force-kill, not at `workflow unlock`
   (#491; amends ADR 0058). Following the old advice made the kept cancel request useless. The
   `run.locked` refusal now says that the next `workflow tick` ends the run, with

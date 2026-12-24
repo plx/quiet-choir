@@ -14,6 +14,7 @@ import {
   z,
   type WorkflowContext,
 } from '../src/index.js';
+import { shimGit } from './git-shim.js';
 
 // The package imports `quiet-choir`, which resolves to dist/, and npm run check typechecks and
 // tests before it builds. So the import maps to src/ here, and the modules load by a computed
@@ -217,6 +218,19 @@ describe('start', () => {
     await commit(paths.workdir, 'widget.ts', 'export {};\n', 'Add the widget');
     const again = await inWorkflow(checkout, (ctx) => start(ctx, 'start', startInput(paths)));
     expect(again).toMatchObject({ refused: null, branch: BRANCH, source: 'local', ahead: 1 });
+  });
+
+  it('repeats each fetch that lost a race for a ref lock (#750)', async () => {
+    const { checkout } = await origin();
+    const paths = pathsAt(join(real, 'root'));
+    const locked = {
+      stderr:
+        "error: cannot lock ref 'refs/remotes/origin/main': is at 1111111 but expected 2222222\n",
+    };
+    const fetches = await shimGit(real, 'fetch', { 1: locked, 3: locked, 5: locked });
+    const started = await inWorkflow(checkout, (ctx) => start(ctx, 'start', startInput(paths)));
+    expect(started).toMatchObject({ refused: null, branch: BRANCH, source: 'new' });
+    expect(await fetches()).toBe(6);
   });
 
   it('adopts a remote ticket branch another run pushed, recording its head for the lease', async () => {
@@ -456,6 +470,24 @@ describe('verify, runCheck and publish', () => {
     await writeFile(join(paths.workdir, 'stray.txt'), 'x\n');
     const dirty = await push(head);
     expect(dirty.ok ? '' : dirty.error.message).toContain('uncommitted changes');
+  });
+});
+
+describe('publish when GitHub fails (#733)', () => {
+  it('repeats the push that creates the branch', async () => {
+    const { remote, checkout } = await origin();
+    const paths = pathsAt(join(real, 'root'));
+    await inWorkflow(checkout, (ctx) => start(ctx, 'start', startInput(paths)));
+    const sha = await commit(paths.workdir, 'widget.ts', 'export {};\n', 'Add the widget');
+    const pushes = await shimGit(real, 'push', {
+      1: { stderr: 'remote: fatal error in commit_refs_rules\n' },
+    });
+    const pushed = await inWorkflow(checkout, (ctx) =>
+      publish(ctx, 'push', { workdir: paths.workdir, branch: BRANCH, sha, lease: null }),
+    );
+    expect(pushed).toEqual({ ok: true, value: { head: sha, pushed: true } });
+    expect(await pushes()).toBe(2);
+    expect(sh(remote, 'rev-parse', `refs/heads/${BRANCH}`)).toBe(sha);
   });
 });
 

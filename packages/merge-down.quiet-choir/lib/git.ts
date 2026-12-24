@@ -10,6 +10,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   z,
   type ExecResult,
@@ -18,7 +19,16 @@ import {
   type WorkflowContext,
 } from 'quiet-choir';
 import { Sync, type Sync as SyncResult } from '../contracts.js';
-import { foreignWorktree, forkPointRef, localBranch, publishPlan, stripAnsi } from './policy.js';
+import {
+  foreignWorktree,
+  forkPointRef,
+  localBranch,
+  publishPlan,
+  refLockContention,
+  remoteMoved,
+  stripAnsi,
+  transientPush,
+} from './policy.js';
 
 /** Where a run keeps its worktree and state: `<root>/worktree` and `<root>/state/pr-N`. */
 export interface Paths {
@@ -51,6 +61,12 @@ export async function run(
   return result;
 }
 
+/** The error of a git command that exited nonzero, with the output's tail. */
+function gitFailure(args: readonly string[], result: ExecResult): Error {
+  const detail = (result.stderr || result.stdout).trim().slice(-2000);
+  return new Error(`git ${args.join(' ')} exited ${String(result.code)}: ${detail}`);
+}
+
 /** Run git in `cwd` and return its trimmed stdout; a nonzero exit throws with the output's tail. */
 export async function git(
   context: StepContext,
@@ -63,10 +79,7 @@ export async function git(
     ...(options.env === undefined ? {} : { env: options.env }),
     ...(options.large ? { maxOutputBytes: LARGE } : {}),
   });
-  if (result.code !== 0) {
-    const detail = (result.stderr || result.stdout).trim().slice(-2000);
-    throw new Error(`git ${args.join(' ')} exited ${String(result.code)}: ${detail}`);
-  }
+  if (result.code !== 0) throw gitFailure(args, result);
   if (result.truncated) throw new Error(`git ${args.join(' ')}: output was truncated`);
   return result.stdout.trim();
 }
@@ -74,6 +87,31 @@ export async function git(
 /** Whether git exits 0. */
 async function gitOk(context: StepContext, cwd: string, args: readonly string[]): Promise<boolean> {
   return (await run(context, ['git', ...args], { cwd })).code === 0;
+}
+
+/** The waits before each repeated fetch, in milliseconds. */
+const FETCH_DELAYS_MS = [500, 2_000, 5_000];
+
+/**
+ * Run `git fetch` with `args` in `cwd`. The worktree shares its refs with the checkout the run was
+ * launched from, so a fetch someone runs there can hold a ref lock for a moment: a fetch that fails
+ * on one is repeated after each of `delaysMs`. Any other failure, or the last attempt's, throws.
+ */
+export async function fetchRefs(
+  context: StepContext,
+  cwd: string,
+  args: readonly string[],
+  delaysMs: readonly number[] = FETCH_DELAYS_MS,
+): Promise<void> {
+  const argv = ['fetch', ...args];
+  for (let attempt = 0; ; attempt++) {
+    // Git translates its messages, and the retry reads them.
+    const result = await run(context, ['git', ...argv], { cwd, env: { LC_ALL: 'C' } });
+    if (result.code === 0) return;
+    const wait = delaysMs[attempt];
+    if (wait === undefined || !refLockContention(result.stderr)) throw gitFailure(argv, result);
+    await delay(wait, undefined, { signal: context.signal });
+  }
 }
 
 const remoteBranchExists = (context: StepContext, W: string, branch: string): Promise<boolean> =>
@@ -98,7 +136,7 @@ export async function rebaseInProgress(context: StepContext, W: string): Promise
 async function ensureWorktree(context: StepContext, paths: Paths, base: string): Promise<boolean> {
   if (existsSync(join(paths.workdir, '.git'))) return false;
   await mkdir(paths.root, { recursive: true });
-  await git(context, context.cwd, ['fetch', '--quiet', 'origin', base]);
+  await fetchRefs(context, context.cwd, ['--quiet', 'origin', base]);
   await git(context, context.cwd, ['worktree', 'add', '--detach', paths.workdir, `origin/${base}`]);
   return true;
 }
@@ -204,7 +242,7 @@ export function sync(ctx: WorkflowContext, id: string, input: SyncInput): Promis
       const W = paths.workdir;
       const created = await ensureWorktree(context, paths, base);
       await mkdir(paths.dir, { recursive: true });
-      await git(context, W, ['fetch', '--quiet', '--prune', 'origin']);
+      await fetchRefs(context, W, ['--quiet', '--prune', 'origin']);
       await run(context, ['git', 'rebase', '--abort'], { cwd: W });
       await run(context, ['git', 'merge', '--abort'], { cwd: W });
       await git(context, W, ['reset', '--quiet', '--hard']);
@@ -462,6 +500,41 @@ export async function ownedAgent<T>(
   return { value };
 }
 
+/** The waits before each repeated push, in milliseconds. */
+const PUSH_DELAYS_MS = [1_000, 10_000, 30_000];
+
+/**
+ * Push `sha` to `ref` on origin with a lease on `lease`, the head read there just before ('' for no
+ * branch). When GitHub or the connection fails, the remote head is read again after each of
+ * `delaysMs`: at `sha` the push has landed after all, at `lease` the same push is repeated, and
+ * anywhere else someone else pushed, which throws. A refused push (a stale lease, a rule of the
+ * repository) throws at once, and so does the last failed attempt.
+ */
+export async function pushWithLease(
+  context: StepContext,
+  W: string,
+  input: { readonly ref: string; readonly sha: string; readonly lease: string },
+  delaysMs: readonly number[] = PUSH_DELAYS_MS,
+): Promise<void> {
+  const { ref, sha, lease } = input;
+  const args = ['push', '--quiet', `--force-with-lease=${ref}:${lease}`, 'origin', `${sha}:${ref}`];
+  // Git translates its messages, and the retry reads them.
+  const push = () => run(context, ['git', ...args], { cwd: W, env: { LC_ALL: 'C' } });
+  let result = await push();
+  for (const wait of delaysMs) {
+    if (result.code === 0 || !transientPush(result.stderr)) break;
+    await delay(wait, undefined, { signal: context.signal });
+    const listed = await run(context, ['git', 'ls-remote', 'origin', ref], { cwd: W });
+    // While the remote head cannot be read, nothing is pushed over it.
+    if (listed.code !== 0) continue;
+    const remote = listed.stdout.trim().split(/\s+/)[0] ?? '';
+    if (remote === sha) return;
+    if (remote !== lease) throw new Error(remoteMoved(remote, lease));
+    result = await push();
+  }
+  if (result.code !== 0) throw gitFailure(args, result);
+}
+
 /** What {@link publish} reports. */
 export const Published = z.object({
   head: z.string(),
@@ -478,7 +551,8 @@ export type Published = z.output<typeof Published>;
  * took the worktree over must not push what it finds there. It reads the remote head first and
  * accepts either the expected head or `sha`, so a retry after a crash that already pushed finds
  * the remote at `sha` and skips the push instead of failing its lease. Any other remote head means
- * someone else pushed, and the step fails.
+ * someone else pushed, and the step fails. {@link pushWithLease} repeats a push
+ * that failed on GitHub's side.
  */
 export function publish(
   ctx: WorkflowContext,
@@ -514,14 +588,28 @@ export function publish(
         // Pushed already, by this step before a crash or because nothing changed.
         return { head: sha, previousHead: expected === sha ? null : expected, pushed: false };
       }
-      await git(context, W, [
-        'push',
-        '--quiet',
-        `--force-with-lease=${ref}:${remote}`,
-        'origin',
-        `${sha}:${ref}`,
-      ]);
+      await pushWithLease(context, W, { ref, sha, lease: remote });
       return { head: sha, previousHead: remote, pushed: true };
+    },
+  });
+}
+
+/** The head of `branch` on origin as Git serves it, not as GitHub reports it; null for no branch. */
+export function remoteHead(
+  ctx: WorkflowContext,
+  id: string,
+  input: { readonly workdir: string; readonly branch: string },
+): Promise<Settled<string | null>> {
+  return ctx.step(id, {
+    identity: 'version',
+    version: 'merge-down.remote-head/1',
+    input: { ...input },
+    schema: z.string().nullable(),
+    onError: 'return',
+    async run(context) {
+      const ref = `refs/heads/${input.branch}`;
+      const listed = await git(context, input.workdir, ['ls-remote', 'origin', ref]);
+      return listed === '' ? null : (listed.split(/\s+/)[0] ?? null);
     },
   });
 }

@@ -57,6 +57,15 @@
     "blocked": null,
     "headline": "#9 \"Add a widget\" landed as PR #42 (9e8d7c6). Merged #42, which adds the widget for #9."
   },
+  "agents": [
+    {
+      "step": "land/review",
+      "includes": [
+        "Background, not a decision: the plan's approach was \"Add src/widget.ts and its test, then document it.\", and it left out \"Widget themes (#10).\""
+      ],
+      "excludes": ["plan.json"]
+    }
+  ],
   "child": {
     "label": "land",
     "workflow": "merge-down-pr"

@@ -6,23 +6,29 @@ import {
   checkItem,
   ciItem,
   deferrable,
+  dependencyHeadline,
   dirtyTreeLog,
   ensureClosesBody,
   escalationReasons,
   failedStep,
   fallbackHeadline,
+  fixesMade,
+  headMovedReason,
   isDependency,
   itemsFrom,
   keepOpenBody,
   laterInStack,
   latestMajor,
+  leftToCi,
   linkedIssue,
   majorBump,
   needsCommit,
   plain,
   publishPlan,
+  refLockContention,
   replyFor,
   reviewFindings,
+  transientPush,
   underLimit,
   unfixed,
   unregisteredRequired,
@@ -183,6 +189,71 @@ describe('publishPlan', () => {
   });
 });
 
+describe('headMovedReason', () => {
+  const head = '1b2c3d4e5f60718293a4b5c6d7e8f90123456789';
+  const reported = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567';
+
+  it('names a PR that GitHub never synced to the pushed branch, and how to recover (#678)', () => {
+    const reason = headMovedReason({ reported, head, remote: head });
+    expect(reason).toBe(
+      `GitHub has not synced the PR head to ${head}: it still reports ${reported}, although the branch is at ${head}; close and reopen the PR, then start a new run`,
+    );
+    expect(reason).not.toContain('someone else pushed');
+  });
+
+  it('says that someone else pushed when the branch is elsewhere or gone', () => {
+    expect(headMovedReason({ reported, head, remote: reported })).toBe(
+      `PR head moved to ${reported}; someone else pushed (the branch is at ${reported}, not ${head})`,
+    );
+    expect(headMovedReason({ reported, head, remote: null })).toContain('the branch is at nothing');
+  });
+
+  it('claims neither when the branch could not be read', () => {
+    expect(headMovedReason({ reported, head, remote: undefined })).toBe(
+      `PR head moved to ${reported}, and the branch could not be read to tell whether someone else pushed`,
+    );
+  });
+});
+
+describe('transientPush', () => {
+  it.each([
+    "remote: fatal error in commit_refs_rules\n ! [remote rejected] 0a1b2c3 -> epic-576/726-x (fatal error in commit_refs_rules)\nerror: failed to push some refs to 'github.com:acme/widgets.git'",
+    'remote: Internal Server Error\n ! [remote rejected] 0a1b2c3 -> x (Internal Server Error)',
+    "fatal: unable to access 'https://github.com/acme/widgets/': The requested URL returned error: 502",
+    'error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503',
+    'fatal: the remote end hung up unexpectedly',
+    'Connection reset by peer',
+  ])('repeats a push that failed on GitHub’s side: %s', (stderr) => {
+    expect(transientPush(stderr)).toBe(true);
+  });
+
+  it.each([
+    ' ! [rejected] 0a1b2c3 -> x (stale info)',
+    'remote: error: GH006: Protected branch update failed for refs/heads/x.\n ! [remote rejected] 0a1b2c3 -> x (protected branch hook declined)',
+    'remote: error: GH013: Repository rule violations found for refs/heads/x.\nremote: - Commits must have verified signatures.\n ! [remote rejected] 0a1b2c3 -> x (push declined due to repository rule violations)',
+    'remote: error: GH001: Large files detected.\n ! [remote rejected] 0a1b2c3 -> x (pre-receive hook declined)\nfatal: the remote end hung up unexpectedly',
+    'remote: Permission to acme/widgets.git denied to someone.\nfatal: The requested URL returned error: 403',
+    'something git never printed before',
+  ])('does not repeat one that was refused, or that it does not know: %s', (stderr) => {
+    expect(transientPush(stderr)).toBe(false);
+  });
+});
+
+describe('refLockContention', () => {
+  it.each([
+    ["error: cannot lock ref 'refs/remotes/origin/main': is at 1a but expected 2b", true],
+    // What Git 2.51 to 2.53 print for the race of the line above.
+    ['error: fetching ref refs/remotes/origin/main failed: incorrect old value provided', true],
+    ['error: fetching ref refs/remotes/origin/main failed: reference already exists', true],
+    ['error: fetching ref refs/remotes/origin/main failed: invalid new value provided', false],
+    ["fatal: Unable to create '/repo/.git/packed-refs.lock': File exists.", true],
+    ["fatal: Unable to create '/repo/.git/packed-refs.lock': Permission denied", false],
+    ['fatal: Could not read from remote repository.', false],
+  ])('%s: %s', (stderr, contended) => {
+    expect(refLockContention(stderr)).toBe(contended);
+  });
+});
+
 describe('reviewFindings', () => {
   it('counts the [P0] to [P3] tags', () => {
     expect(reviewFindings('[P1] a\n[P2] b\n[P1] c\n[P3] d\n[P4] not a tag\nP0 bare')).toEqual({
@@ -260,6 +331,18 @@ describe('work items', () => {
     expect(item).toMatchObject({ key: 'ci:2', title: 'CI failed: test (22)', severity: 'major' });
     expect(item.plan).toContain('survived one re-run');
     expect(item.plan).toContain('reproduce locally if possible (CI runs Node 26), and fix');
+  });
+
+  it('asks for a not-fixed report on a failure outside the PR that does not reproduce (#722)', () => {
+    const plan = ciItem({
+      round: 1,
+      failed: ['test'],
+      pr: 42,
+      repo,
+      rerun: false,
+      toolchain: false,
+    }).plan;
+    expect(plan).toContain('change nothing for it and report the item not-fixed');
   });
 
   it('does not say what Node.js version CI runs when the run has a toolchain (#735)', () => {
@@ -391,6 +474,24 @@ describe('fix round rules', () => {
     expect(deferrable(report('finding:M', 'fixed'), work)).toBe(false);
     expect(deferrable(report('finding:J', 'partly'), work)).toBe(false);
     expect(deferrable(report('thread:T', 'not-fixed'), work)).toBe(false);
+  });
+
+  it('leaves a CI failure the fixer could not fix to the next CI run (#722)', () => {
+    const left = [
+      report('ci:1', 'not-fixed'),
+      report('ci:1', 'partly'),
+      report('ci:1', 'partly', 'abc1234'),
+    ];
+    expect(left.map(leftToCi)).toEqual([true, true, true]);
+    expect(unfixed(left, work)).toEqual([]);
+    expect(leftToCi(report('ci:1', 'fixed'))).toBe(false);
+    // Nothing else is judged again later, so it still blocks.
+    const blocking = [
+      report('check:check-0', 'not-fixed'),
+      report('thread:T', 'partly', 'abc1234'),
+    ];
+    expect(blocking.map(leftToCi)).toEqual([false, false]);
+    expect(unfixed(blocking, work)).toEqual(blocking);
   });
 
   it('exempts check: and ci: items from needing a commit', () => {
@@ -545,6 +646,18 @@ describe('small rules', () => {
     expect(
       laterInStack([...open, { ...child, number: 13, headRefName: 'b' }], 'a').map((e) => e.pr),
     ).toEqual([11, 13, 12]);
+  });
+
+  it('counts and quotes only the fixes that were made', () => {
+    const left = { status: 'not-fixed', summary: 'Could not reproduce the timeout.' } as const;
+    const partly = { status: 'partly', summary: 'Raised the timeout.' } as const;
+    const fixed = { status: 'fixed', summary: 'Updated the lockfile.' } as const;
+    expect(fixesMade([left, partly, fixed])).toEqual([partly, fixed]);
+    expect(dependencyHeadline('Safe patch update.', [left, partly, fixed])).toBe(
+      'Safe patch update. During merge-down: Raised the timeout. Updated the lockfile.',
+    );
+    expect(dependencyHeadline('Safe patch update.', [left])).toBe('Safe patch update.');
+    expect(dependencyHeadline(null, [])).toBeNull();
   });
 
   it('writes the native fallback headlines', () => {

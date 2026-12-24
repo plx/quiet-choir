@@ -21,10 +21,12 @@ import {
   runWorkflow,
   z,
   type ProcessRunner,
+  type StepContext,
   type WorkflowContext,
 } from '../src/index.js';
 import { github, type GithubClient } from '../src/integrations/github.js';
 import { parseGithubRepo, prHeadRead } from '../src/integrations/github-model.js';
+import { shimGit } from './git-shim.js';
 
 // The package imports `quiet-choir`, which resolves to dist/, and npm run check typechecks and
 // tests before it builds. So the import maps to src/ here, and the modules load by a computed
@@ -42,7 +44,33 @@ const { runCheck } = await lib<{
     input: { workdir: string; pr: number; dir: string; label: string; command: string },
   ) => Promise<unknown>;
 }>('checks');
-const { ownedAgent, sync } = await lib<{
+interface PublishInput {
+  workdir: string;
+  pr: number;
+  branch: string;
+  expected: string;
+  synced: string;
+  sha: string;
+}
+const { fetchRefs, ownedAgent, publish, pushWithLease, remoteHead, sync } = await lib<{
+  remoteHead: (
+    ctx: WorkflowContext,
+    id: string,
+    input: { workdir: string; branch: string },
+  ) => Promise<unknown>;
+  publish: (ctx: WorkflowContext, id: string, input: PublishInput) => Promise<unknown>;
+  pushWithLease: (
+    context: StepContext,
+    W: string,
+    input: { ref: string; sha: string; lease: string },
+    delaysMs?: readonly number[],
+  ) => Promise<void>;
+  fetchRefs: (
+    context: StepContext,
+    cwd: string,
+    args: readonly string[],
+    delaysMs?: readonly number[],
+  ) => Promise<void>;
   sync: (
     ctx: WorkflowContext,
     id: string,
@@ -382,6 +410,53 @@ describe('sync of a PR into the default branch', () => {
     });
   });
 
+  // A fetch in the checkout that shares the worktree's refs, caught at the wrong moment (#750).
+  const locked = {
+    stderr:
+      "error: cannot lock ref 'refs/remotes/origin/main': is at 1111111 but expected 2222222\n",
+  };
+
+  it('repeats a fetch that lost a race for a ref lock (#750)', async () => {
+    // The first fetch creates the worktree; the third updates every ref.
+    const fetches = await shimGit(real, 'fetch', { 1: locked, 3: locked });
+    expect(await synced(false)).toMatchObject({ status: 'rebased', ownCommits: 1 });
+    expect(await fetches()).toBe(4);
+    // measured: 3.4 s alone, 3.7 s beside two other suites, on a loaded machine (1 s is the waits)
+  }, 15_000);
+
+  it('does not repeat a fetch that failed for another reason', async () => {
+    const fetches = await shimGit(real, 'fetch', {
+      1: { stderr: 'fatal: Could not read from remote repository.\n' },
+    });
+    await expect(synced(false)).rejects.toThrow('Could not read from remote repository');
+    expect(await fetches()).toBe(1);
+  });
+
+  it('gives up on a ref lock that stays, with git’s own message', async () => {
+    const stale = {
+      stderr:
+        "error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/r/.git/refs/remotes/origin/main.lock': File exists.\n",
+    };
+    const fetches = await shimGit(real, 'fetch', { 1: stale, 2: stale, 3: stale });
+    const run = runWorkflow(
+      definition((ctx) =>
+        ctx.step('fetch', {
+          input: null,
+          schema: z.null(),
+          run: async (context) => {
+            await fetchRefs(context, real, ['--quiet', 'origin'], [0, 0]);
+            return null;
+          },
+        }),
+      ),
+      setup(),
+    );
+    await expect(run).rejects.toThrow(
+      /git fetch --quiet origin exited 1: .*main\.lock': File exists/u,
+    );
+    expect(await fetches()).toBe(3);
+  });
+
   it.each([
     ['base_ref_changed', true],
     ['automatic_base_change_succeeded', true],
@@ -412,6 +487,154 @@ describe('sync of a PR into the default branch', () => {
       { ...setup(), processRunner },
     );
     expect(run.output).toBe(stacked);
+  });
+});
+
+describe('publish', () => {
+  const ref = 'refs/heads/feature';
+  const git = (dir: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    }).trim();
+  // What GitHub answered in run execute-epic-ticket-576-loop-18 (#733).
+  const failed =
+    'remote: fatal error in commit_refs_rules\n ! [remote rejected] feature (fatal error in commit_refs_rules)\n';
+
+  /** PR 1's worktree with one unpublished commit on top of origin's `feature`. */
+  async function unpublished(): Promise<PublishInput> {
+    const origin = join(real, 'origin.git');
+    const workdir = join(real, 'worktree');
+    const published = await repository(workdir, 'merge-down/package/pr-1');
+    git(real, 'init', '-q', '--bare', origin);
+    git(workdir, 'remote', 'add', 'origin', origin);
+    git(workdir, 'push', '-q', 'origin', `HEAD:${ref}`);
+    await writeFile(join(workdir, 'fix.txt'), 'fix\n');
+    git(workdir, 'add', '.');
+    git(workdir, 'commit', '-q', '-m', 'fix');
+    return {
+      workdir,
+      pr: 1,
+      branch: 'feature',
+      expected: published,
+      synced: published,
+      sha: git(workdir, 'rev-parse', 'HEAD'),
+    };
+  }
+  /** Where origin's `feature` is now. */
+  const tip = (): string => git(join(real, 'origin.git'), 'rev-parse', ref);
+  const publishing = async (input: PublishInput) => {
+    const run = await runWorkflow(
+      definition((ctx) => publish(ctx, 'push', input)),
+      setup(),
+    );
+    return run.output;
+  };
+  /** Push without real waits, in a step of its own. */
+  const pushing = (input: PublishInput) =>
+    runWorkflow(
+      definition((ctx) =>
+        ctx.step('push', {
+          input: null,
+          schema: z.null(),
+          run: async (context) => {
+            const push = { ref, sha: input.sha, lease: input.expected };
+            await pushWithLease(context, input.workdir, push, [0, 0]);
+            return null;
+          },
+        }),
+      ),
+      setup(),
+    );
+
+  it('repeats a push that failed on GitHub’s side, while the remote is still at the lease (#733)', async () => {
+    const pr = await unpublished();
+    const pushes = await shimGit(real, 'push', { 1: { stderr: failed } });
+    expect(await publishing(pr)).toEqual({
+      ok: true,
+      value: { head: pr.sha, previousHead: pr.expected, pushed: true },
+    });
+    expect(await pushes()).toBe(2);
+    expect(tip()).toBe(pr.sha);
+    // measured: 2.0 s alone, 4.3 s beside two other suites on a loaded machine (1 s is the wait)
+  }, 15_000);
+
+  it.each([
+    ' ! [rejected] feature (stale info)',
+    ' ! [remote rejected] feature (protected branch hook declined)',
+  ])('does not repeat a refused push:%s', async (stderr) => {
+    const pr = await unpublished();
+    const pushes = await shimGit(real, 'push', { 1: { stderr } });
+    expect(await publishing(pr)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining(stderr.trim()) as unknown },
+    });
+    expect(await pushes()).toBe(1);
+    expect(tip()).toBe(pr.expected);
+  });
+
+  it('does not push over a head someone else pushed between two attempts', async () => {
+    const pr = await unpublished();
+    const other = git(pr.workdir, 'commit-tree', '-p', pr.expected, '-m', 'other', 'HEAD^{tree}');
+    const pushes = await shimGit(real, 'push', {
+      1: {
+        stderr: failed,
+        before: `git -C '${pr.workdir}' push -q origin ${other}:${ref}`,
+      },
+    });
+    await expect(pushing(pr)).rejects.toThrow(
+      `remote head moved to ${other} (expected ${pr.expected}); someone else pushed`,
+    );
+    expect(await pushes()).toBe(1);
+    expect(tip()).toBe(other);
+  });
+
+  it('takes a push that landed although it reported a failure', async () => {
+    const pr = await unpublished();
+    const pushes = await shimGit(real, 'push', {
+      1: {
+        stderr: failed,
+        before: `git -C '${pr.workdir}' push -q origin ${pr.sha}:${ref}`,
+      },
+    });
+    await expect(pushing(pr)).resolves.toMatchObject({ status: 'completed' });
+    expect(await pushes()).toBe(1);
+  });
+
+  it('gives up after the last attempt, with GitHub’s message', async () => {
+    const pr = await unpublished();
+    const failure = { stderr: failed };
+    const pushes = await shimGit(real, 'push', { 1: failure, 2: failure, 3: failure });
+    await expect(pushing(pr)).rejects.toThrow('fatal error in commit_refs_rules');
+    expect(await pushes()).toBe(3);
+    expect(tip()).toBe(pr.expected);
+  });
+});
+
+describe('remoteHead', () => {
+  it('reads the branch from origin, null when it is gone, and settles a failed read', async () => {
+    const origin = join(real, 'origin');
+    const clone = join(real, 'clone');
+    const head = await repository(origin, 'feature');
+    execFileSync('git', ['clone', '-q', origin, clone]);
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const read = (id: string, workdir: string, branch: string) =>
+          remoteHead(ctx, id, { workdir, branch });
+        return [
+          await read('branch', clone, 'feature'),
+          await read('gone', clone, 'other'),
+          await read('no-origin', origin, 'feature'),
+        ];
+      }),
+      setup(),
+    );
+    expect(run.output).toMatchObject([
+      { ok: true, value: head },
+      { ok: true, value: null },
+      { ok: false, error: { message: expect.stringContaining('git ls-remote') as unknown } },
+    ]);
   });
 });
 

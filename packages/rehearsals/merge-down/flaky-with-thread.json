@@ -1,0 +1,29 @@
+{
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7,
+    "codex": "never"
+  },
+  "expect": {
+    "status": "merged",
+    "mergeCommit": "9e8d7c6b5a49382716051f2e3d4c5b6a79881726",
+    "rounds": 2,
+    "ciRepairs": 1,
+    "fixes": [
+      {
+        "key": "thread:PRRT_T1",
+        "status": "fixed"
+      },
+      {
+        "key": "ci:1",
+        "status": "not-fixed"
+      }
+    ],
+    "blocked": null,
+    "notes": [
+      "the fixer left the CI failure on test (22) (The test timed out in code this PR does not touch, and it passes locally.); CI on the new head decides"
+    ]
+  },
+  "order": ["gate/1/refresh/ci", "fix/1/verify", "gate/2/push", "gate/2/wait/ci"]
+}

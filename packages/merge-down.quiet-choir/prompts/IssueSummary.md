@@ -4,6 +4,12 @@ been {% if method == "squash" %}squash-merged{% else %}merged{% endif %} into {{
 Facts from the merge-down workflow (the source of truth; don't re-investigate the code):
 {{ facts }}
 
+Describe CI only from the facts' gate entry, which is the state read at the merged head right before
+the merge: `success`, `no-checks` (the head has no checks) or `not-consulted` (this run was told to
+ignore CI). Do not check CI yourself. When the entry says `success`, never write that CI was pending
+or not seen to finish, whatever the notes say about earlier rounds. flakyChecks lists the checks that
+failed once and passed when re-run.
+
 Comment on #{{ issue }} only if it records something a future reader could not see from the PR
 itself: fixes made during merge-down (review-thread or our own findings, semantic-rebase
 adaptations), feedback rejected and why, gaps or deviations versus the issue, follow-ups filed, what
