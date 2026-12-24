@@ -126,7 +126,7 @@ export type ReviewOptionsOf<O> = O extends unknown
 /** What a {@link ReviewingAgentClient} has and an ordinary {@link AgentClient} has not. */
 export interface AgentReviewer<TOptions extends AgentOptions> {
   /** Fix every option except the per-call ones, as {@link AgentClient.bind} does. */
-  bind<const B extends BindOptions<TOptions>>(
+  bind<const B extends BindOptions<TOptions> & object>(
     options: B & BindExcess<B, TOptions>,
   ): ReviewingAgentClient<BoundOptionsOf<SelectBranch<TOptions, B>, B>>;
   /**
