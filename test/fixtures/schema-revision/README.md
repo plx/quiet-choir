@@ -764,6 +764,20 @@ Stack paths are scrubbed to `/fixture/...` and the file was formatted with Prett
 was edited. Its read-view digest and the fixture file it exports, both pinned in
 `test/record-schema-revision.test.ts`, were computed on the same unmodified main from this file.
 
+`written-files-checkpoint.json` was generated the same way at origin/main `5645dc3`, before a new
+file in the workspace followed the umask (#798). That change added no field, so it has no revision
+of its own. Its run ID is `written-files`. It ran the definition that the tests of completed writes
+in `test/record-schema-revision.test.ts` still run (`writtenFiles` there), once, and then failed
+with `throw new Error('fixture tail')`.
+
+It carries `schemaRevision: 28`, the completed `ctx.now` effect `prepare` and two completed writes:
+`inside`, without options, and `allowed`, with `ifMatch: null`, `allowOutsideCwd` and
+`onError: 'return'`. The generator created `/quiet-choir-fixture/written/` for them; the tests need
+neither file, because a replay does not look at it. The journal was empty, so only `run.json` is
+checked in. Stack paths are scrubbed to `/fixture/...` and the file was formatted with Prettier;
+nothing else was edited. Its read-view digest was computed on the same unmodified main from this
+file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

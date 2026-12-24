@@ -195,6 +195,8 @@ const revisionTwentyTwoExportDigest =
 // computed on unmodified main 5645dc3.
 const cutOutputReadDigest = 'c72af5dd4b1896489ce6d2f7f95efda2765a12fee7befc2f2dec753a36824aba';
 const cutOutputExportDigest = '32a0df5c413561afac4b12bc6be80cc6e7ff72907b36404f9245fd8de5910053';
+// digest(readRun(...)) of the installed written-files fixture, computed on unmodified main 5645dc3.
+const writtenFilesReadDigest = '45ebdf77fada9faf36e3e46d15ffad190b0d1c1d87a4ea6675bb100ab130fc6e';
 // digest(readRun(...)) of the installed revision-twenty-three fixture, computed on unmodified main a4fd4a2.
 const revisionTwentyThreeReadDigest =
   '2d7aff703c64c3eae8cdf22c2f08447b0353984c2203ffe624552ad3830200d9';
@@ -3731,6 +3733,57 @@ describe('records of cut output before its ends were kept apart (#764)', () => {
       await edit(stdout, omitted);
       await expect(readRun({ stateDir, runId })).rejects.toThrow();
     }
+  });
+});
+
+describe('records of completed writes before new files followed the umask (#798)', () => {
+  const runId = 'written-files';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/written-files-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  // The generating run's definition, without the throw that ended its body.
+  const writtenFiles = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.json(),
+    async run(ctx) {
+      await ctx.now('prepare');
+      const path = (name: string) => `quiet-choir-fixture/written/${name}.md`;
+      const inside = await ctx.writeFile('inside', path('inside'), 'text');
+      const allowed = await ctx.writeFile('allowed', path('allowed'), 'text', {
+        ifMatch: null,
+        allowOutsideCwd: true,
+        onError: 'return',
+      });
+      return z.json().parse({ inside, allowed });
+    },
+  });
+
+  it('read exactly as on main', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(28);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(writtenFilesReadDigest);
+  });
+
+  it('resume with every write replayed as saved', async () => {
+    await install();
+    const original = await readRun({ stateDir, runId });
+    const resumed = await runWorkflow(writtenFiles, { ...options, stateDir, runId, resume: true });
+    expect(resumed.output).toEqual({
+      inside: original.steps['inside']?.output,
+      allowed: { ok: true, value: original.steps['allowed']?.output },
+    });
+    // A write that ran again would add an attempt.
+    expect((await readRun({ stateDir, runId })).steps).toEqual(original.steps);
   });
 });
 
