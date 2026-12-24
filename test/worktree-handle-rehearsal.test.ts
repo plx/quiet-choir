@@ -327,11 +327,24 @@ it('stands in forty zeros for the base outside a Git working tree', async ({ run
 });
 
 const foreign = 'Worktree handle does not belong to this run; create it with ctx.worktree.';
-it.for<[string, string, (ctx: WorkflowContext, handle: WorktreeHandle) => Promise<unknown>]>([
+it.for<
+  [
+    name: string,
+    message: string,
+    body: (ctx: WorkflowContext, handle: WorktreeHandle) => Promise<unknown>,
+    worktrees?: WorktreePolicy,
+  ]
+>([
   [
     'an unresolvable base',
     'Worktree isolation cannot resolve base missing to a commit.',
     (ctx) => ctx.worktree('effect', { base: 'missing' }),
+  ],
+  [
+    'ctx.worktree with a cache root inside the checkout',
+    'worktrees.root must be outside the source checkout.',
+    (ctx) => ctx.worktree('effect'),
+    { root: 'caches' },
   ],
   [
     'an agent call on a foreign handle',
@@ -350,11 +363,13 @@ it.for<[string, string, (ctx: WorkflowContext, handle: WorktreeHandle) => Promis
       ctx.step('effect', { input: null, schema: z.null(), worktree: handle, run: () => null }),
   ],
   ['a merge of a foreign handle', foreign, (ctx, handle) => ctx.merge('effect', [handle])],
-])('fails %s with the error of the real run', async ([, message, body], { runs }) => {
+])('fails %s with the error of the real run', async ([, message, body, worktrees], { runs }) => {
   const handle = { id: 'foreign', path: join(root, 'foreign'), base };
   const dry = rehearse('effect');
   const invoke = vi.fn(() => Promise.resolve(reply));
-  for (const settings of [options(), { ...dry.options, stateDir: join(directory, 'dry') }]) {
+  const policy = options(worktrees);
+  const dryRun = { ...dry.options, ...policy, processRunner: dry.options.processRunner };
+  for (const settings of [policy, { ...dryRun, stateDir: join(directory, 'dry') }]) {
     const failure: unknown = await runs
       .run(
         workflow((ctx) => body(ctx, handle)),

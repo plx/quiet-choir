@@ -3079,6 +3079,7 @@ it.each([
     'an isolated call',
     (ctx: WorkflowContext) => ctx.codex.text('edit', { prompt: 'edit', worktree: true }),
   ],
+  ['ctx.worktree', (ctx: WorkflowContext) => ctx.worktree('tree')],
   ['a merge', (ctx: WorkflowContext) => ctx.merge('publish', [])],
 ] as const)(
   'refuses Git older than 2.38 for %s under dry-run like the real run',
@@ -3155,6 +3156,7 @@ it.each([
     'an isolated call',
     (ctx: WorkflowContext) => ctx.codex.text('edit', { prompt: 'edit', worktree: true }),
   ],
+  ['ctx.worktree', (ctx: WorkflowContext) => ctx.worktree('tree')],
   ['a merge', (ctx: WorkflowContext) => ctx.merge('publish', [])],
 ] as const)(
   'records the real uncommitted-changes warning for %s under dry-run, and none when clean',

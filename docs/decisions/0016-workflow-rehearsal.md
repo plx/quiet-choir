@@ -221,8 +221,10 @@ computation, in a quarantined object store:
   (`latest`, or no commit when it equals the base), and a foreign handle fails with the real
   `ConfigurationError`. A handle reaches a dry-run merge only as a replayed completed `ctx.worktree`
   in a dry-run resume, and dry-run still refuses `ctx.worktree` and handle isolation, so the ledger
-  holds exactly what a real resume would merge. ADR 0022 forbids fork reuse of handles, so a fork
-  brings only changes.
+  holds exactly what a real resume would merge. (Superseded by the
+  [#681 amendment](#amendment-placeholder-handles-for-ctxworktree-681-2026-12-24): both are
+  synthesized now, and neither changes the ledger.) ADR 0022 forbids fork reuse of handles, so a
+  fork brings only changes.
 - Unchanged inputs keep the no-op path and create no store. A captured commit or handle without a
   resolvable repository (no process runner, outside a Git working tree, or a runner that answers
   nothing) fails with a `ConfigurationError`: placeholders cannot represent `merged` or `conflicts`.
