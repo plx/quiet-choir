@@ -277,8 +277,10 @@ export function formatRunSummary(
     const request = step.request;
     if (step.worktree) {
       const w = step.worktree;
+      // A command or a local step on a fresh checkout is not captured, whatever it changed.
+      const discards = (step.kind === 'exec' || step.kind === 'step') && w.handleId === null;
       lines.push(
-        `Worktree ${step.id}: base ${w.base}, commit ${w.commit ?? 'unchanged'}; ${w.directoryState} ${w.path}`,
+        `Worktree ${step.id}: base ${w.base}, ${discards ? 'changes thrown away' : `commit ${w.commit ?? 'unchanged'}`}; ${w.directoryState} ${w.path}`,
       );
       for (const file of w.files) lines.push(`  ${file.status} ${JSON.stringify(file.path)}`);
     }

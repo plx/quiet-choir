@@ -10,6 +10,15 @@
   out. A run whose finished call printed `None` stops at that render when it resumes. Change the
   template to `{{ x | or_none }}`, which renders the same text, and resume with
   `--accept-code-change`. A null inside a printed list, `join` or `~` still shows as `None`.
+- Run a command or a local step in a fresh checkout (#772, #795; amends ADR 0016 and ADR 0022).
+  `ctx.exec`, `ctx.exec.json` and `ctx.step` now take `worktree: true` and `worktree: { base }`, as
+  agent calls do: the base is saved before the first attempt, `worktrees.setup` runs, and a retry
+  starts from a clean checkout. What the command or the callback writes there is thrown away, so a
+  formatter run this way loses its work; pass a `ctx.worktree` handle when the files matter. The
+  checkout of a completed one is removed as soon as its result is saved, so a workflow needs no
+  handle for each probe. A dry run plans these commands without a checkout. It refuses a local step
+  with a `worktree` unless `--stub-steps` matches it, because the callback would have no directory.
+  The new type is `CommandWorktree`.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

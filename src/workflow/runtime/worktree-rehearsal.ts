@@ -113,6 +113,11 @@ export function canSynthesizeIsolation(isolation: ResolvedWorktree): boolean {
   return !('id' in isolation);
 }
 
+/** The refusal of an isolated local step whose callback would run in a dry-run. @internal */
+export function unstubbedStepMessage(id: string): string {
+  return `Step ${id} runs its callback in a worktree, and dry-run never creates one. Stub the step with --stub-steps, or rehearse it with a fixture harness in a temporary repository, where the callback runs for real.`;
+}
+
 /** The refusal of a merge preview over captured commits without a repository. @internal */
 export const previewNeedsRepositoryMessage =
   'Dry-run needs the Git repository to preview a merge of captured commits or a worktree handle; the workflow cwd is not in a Git working tree, or no process runner resolved it.';

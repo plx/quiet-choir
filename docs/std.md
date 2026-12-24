@@ -552,7 +552,10 @@ Git would read it as an option, so text from data cannot change the command. `gi
 - `check(ctx, id, command, options?)` records `command` as `id`, accepting every exit code, and
   returns a `CheckOutcome`, so a failing exit is data and a resume returns the same outcome. A
   command that cannot start, times out or is ended by a signal throws its `ExecError` and fails the
-  run; it is not recorded as completed, so a resume runs it again.
+  run; it is not recorded as completed, so a resume runs it again. To check one commit away from
+  everything else, pass `worktree: { base: { commit } }`: the command runs
+  [in a fresh checkout](worktrees.md#commands-and-steps-in-a-fresh-checkout), whose changes are
+  thrown away.
 - `head(ctx, id, options?)` records `git rev-parse HEAD` and returns the full commit ID. It throws
   as `git` does (a repository without a commit, for example) or when the output is not a full object
   ID.

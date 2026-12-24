@@ -588,3 +588,16 @@ result rule (`json` or `stdout`) gains an optional `truncated`, default false. C
 - The replay goes through the usual checks, so a truncated result still fails `exec.json` and
   `overflow: 'fail'` with kind `output-limit`.
 - An `exec.json` exit failure with a truncated capture keeps its error rule from #507.
+
+## Amendment: commands and local steps with a fresh checkout (#772, 2026-12-24)
+
+`ctx.exec` and `ctx.step` now take the fresh checkouts of agent calls (ADR 0022), and a dry run
+plans them in the same placeholder directory, with the same checks of the base and the repository.
+
+- A command needs nothing new, because a rehearsed command never starts. Its report entry names the
+  placeholder as its `cwd`.
+- A local step's callback does run in a rehearsal, and there it would fail, or create files at the
+  placeholder path. So a step with a `worktree` must be stubbed. Without a stub it fails as a
+  `ConfigurationError`, whose message names `--stub-steps`, before the callback runs. Skipping the
+  callback without being asked was the alternative. It would break the rule that local callbacks run
+  for real, and the user would not see it.

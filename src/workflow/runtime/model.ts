@@ -23,7 +23,12 @@ import type {
   MergeStepError,
   WorktreePolicy,
 } from './worktree-model.js';
-import type { WorktreeChange, WorktreeHandle, WorktreeCreateOptions } from './worktree-model.js';
+import type {
+  CommandWorktree,
+  WorktreeChange,
+  WorktreeHandle,
+  WorktreeCreateOptions,
+} from './worktree-model.js';
 import type {
   ReadFileOptions,
   FileStepError,
@@ -799,8 +804,13 @@ export interface StepContext {
 export interface StepDefinition<T> {
   /** JSON labels for inspection, excluded from semantic identity; never put credentials here. */
   readonly meta?: Readonly<Record<string, JsonValue>>;
-  /** Serialize on this handle and snapshot its tree after a validated result. */
-  readonly worktree?: WorktreeHandle;
+  /**
+   * Run the callback in a runtime-owned checkout, its `context.cwd`. `true` or `{ base }` gives each
+   * attempt a fresh one from HEAD or another commit, and throws away whatever the callback writes
+   * there. A `ctx.worktree` handle keeps the changes: it serializes the step on that shared checkout
+   * and snapshots its tree after a validated result.
+   */
+  readonly worktree?: CommandWorktree;
   /** Persist and return final failures as Settled<T>; cancellation still rejects. */
   readonly onError?: ErrorMode | undefined;
   /** Explicit revision for captured values, helpers, or environment not visible in callback source. */

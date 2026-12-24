@@ -1,4 +1,4 @@
-import type { WorktreeHandle } from './worktree-model.js';
+import type { CommandWorktree } from './worktree-model.js';
 import type { z } from 'zod';
 import type {
   EffectResult,
@@ -20,8 +20,12 @@ export type Command =
 
 /** Semantic command inputs and changeable execution limits. */
 export interface ExecOptions {
-  /** Run on a shared checkout, serializing preparation, execution, and snapshot persistence. */
-  readonly worktree?: WorktreeHandle;
+  /**
+   * Run in a runtime-owned checkout. `true` or `{ base }` gives each attempt a fresh one from HEAD or
+   * another commit, and throws away whatever the command writes there. A `ctx.worktree` handle keeps
+   * the changes: it serializes preparation, execution and the snapshot on that shared checkout.
+   */
+  readonly worktree?: CommandWorktree;
   /** Directory relative to the workflow cwd. */
   readonly cwd?: string;
   /** Fingerprinted overlay; keep rotating credentials in the inherited environment. */
@@ -103,10 +107,10 @@ export interface ExecOptions {
  * {@link ExecDiagnostics} and are absent when the failure carried none (for example a custom
  * `ProcessRunner`'s plain error, or a record saved before these fields existed).
  *
- * With a `worktree`, the runtime's Git and `setup` run before the command, and Git again after it.
- * When one of those fails, `started` is false before the command and true after it, `message` has
- * the reason, and the other process fields are empty: Git's exit code and output are not the
- * command's.
+ * With a `worktree`, the runtime's Git and `setup` run before the command, and on a handle Git again
+ * after it. When one of those fails, `started` is false before the command and true after it,
+ * `message` has the reason, and the other process fields are empty: Git's exit code and output are
+ * not the command's.
  */
 export interface ExecStepError extends StepError {
   /** Observed exit code, or null when the process did not exit normally. */

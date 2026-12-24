@@ -19,6 +19,11 @@ export const worktreeBaseSchema = z.union([text, z.strictObject({ commit: oid })
 export const worktreeHandleSchema = z.strictObject({ id: text, path: text, base: oid });
 /** @internal */
 export const worktreeCreateSchema = z.strictObject({ base: worktreeBaseSchema.optional() });
+/** Checkout selection of a command or a local step, which has no legacy spelling. @internal */
+export const commandWorktreeSchema = z.union(
+  [z.literal(true), worktreeCreateSchema, worktreeHandleSchema],
+  'Expected true, { base } or a ctx.worktree handle',
+);
 const agentWorktreeOptionsSchema = worktreeCreateSchema.extend({
   access: z.enum(['read', 'write']).optional(),
 });
@@ -41,8 +46,8 @@ export const legacyWorktreeIsolationSchema = z.union([
   worktreeHandleSchema,
 ]);
 /**
- * Canonical checkout selection: a fresh per-attempt checkout, whose default `access` is left out, or
- * a shared handle. @internal
+ * Canonical checkout selection of any isolated effect: a fresh per-attempt checkout, whose default
+ * `access` is left out, or a shared handle. @internal
  */
 export type ResolvedWorktree = AgentWorktreeOptions | WorktreeHandle;
 /** Normalize any accepted (including legacy) checkout selection to its canonical form. @internal */

@@ -3,32 +3,35 @@
 Use `worktree: true` on a Claude or Codex call when writers may touch the same files, concurrent
 commands need a stable tree, or failed partial edits are unsafe to build on. Keep file sharding when
 writers have structurally disjoint targets and do not run commands that observe each other's edits.
-Isolation is explicit; ordinary calls still run in their configured directory.
+Isolation is explicit; ordinary calls still run in their configured directory. Commands and local
+steps can run [in a fresh checkout](#commands-and-steps-in-a-fresh-checkout) too, for a test or a
+probe of one commit.
 
 The runtime creates detached Git worktrees above the harness interface. The harness receives an
 absolute `cwd`; native Claude/Codex worktree flags are never used. Git 2.38+ is required. Embedded
 callers supply `RunOptions.processRunner`, usually `new NodeProcessRunner()`; the CLI supplies it.
-Dry-run synthesizes fresh isolation instead of creating it. An isolated Claude or Codex call
-(`worktree: true` or `worktree: { base }`) is planned in an absolute placeholder directory under the
-cache root that is never created, runs no `worktrees.setup`, and returns an unchanged change
-`{ base, commit: null, ref: null, files: [] }`. The base is resolved with a read-only
-`git rev-parse`, so an unresolvable base or an isolated `cwd` outside the repository fails with the
-same configuration error as a real run. A rehearsal runs only read-only Git: `rev-parse`,
-`--version`, `git status` of the source checkout, a merge target's `check-ref-format`,
-`worktree list` and `symbolic-ref -q`, configuration reads, and a merge preview's quarantined
-commands (below). Git older than 2.38, an invalid branch name, a `branch` target that is checked out
-in any worktree (the current checkout included) or is a symbolic ref, and a dirty `checkout` target
-fail as in a real run, and a dirty source checkout records the real uncommitted-changes warning.
-Outside a Git working tree a placeholder of forty zeros stands in, with a warning that the real run
-would fail. `ctx.merge` over unchanged changes returns the real no-op result
-`{ base, commit, merged: [], conflicts: [] }`, where `base` and `commit` are the existing target
-branch or `HEAD`. `onto` and `from` refuse a moved target as in a real run. A dry-run resume or fork
-that reaches `ctx.merge` with captured commits (a replayed or reused isolated step) or a replayed
-`ctx.worktree` handle previews the merge with the real integration code, so `merged` and `conflicts`
-(and an `onConflict: 'fail'` error) match a real merge. Its objects go to a temporary object
-directory, with the repository's objects as a read-only alternate, that is removed when the
-rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves only
-during the rehearsal and differs from a later real run's. A merge that already recorded its
+Dry-run synthesizes fresh isolation instead of creating it. An agent call or command with
+`worktree: true` or `worktree: { base }` is planned in an absolute placeholder directory under the
+cache root that is never created, runs no `worktrees.setup`, and an agent call returns an unchanged
+change `{ base, commit: null, ref: null, files: [] }`. A local step's callback would find no
+directory there, so a step with a `worktree` fails with a configuration error unless `--stub-steps`
+matches it. The base is resolved with a read-only `git rev-parse`, so an unresolvable base or an
+isolated `cwd` outside the repository fails with the same configuration error as a real run. A
+rehearsal runs only read-only Git: `rev-parse`, `--version`, `git status` of the source checkout, a
+merge target's `check-ref-format`, `worktree list` and `symbolic-ref -q`, configuration reads, and a
+merge preview's quarantined commands (below). Git older than 2.38, an invalid branch name, a
+`branch` target that is checked out in any worktree (the current checkout included) or is a symbolic
+ref, and a dirty `checkout` target fail as in a real run, and a dirty source checkout records the
+real uncommitted-changes warning. Outside a Git working tree a placeholder of forty zeros stands in,
+with a warning that the real run would fail. `ctx.merge` over unchanged changes returns the real
+no-op result `{ base, commit, merged: [], conflicts: [] }`, where `base` and `commit` are the
+existing target branch or `HEAD`. `onto` and `from` refuse a moved target as in a real run. A
+dry-run resume or fork that reaches `ctx.merge` with captured commits (a replayed or reused isolated
+step) or a replayed `ctx.worktree` handle previews the merge with the real integration code, so
+`merged` and `conflicts` (and an `onConflict: 'fail'` error) match a real merge. Its objects go to a
+temporary object directory, with the repository's objects as a read-only alternate, that is removed
+when the rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves
+only during the rehearsal and differs from a later real run's. A merge that already recorded its
 preparation is previewed from the recorded base, inputs, date, identity and result, as a resume
 continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it
 fails with a configuration error. The rehearsal report marks synthesized calls with
@@ -148,6 +151,50 @@ modified, and `worktrees.captureExclude` matches do not. This is a check after t
 sandbox: give the role read-only tools as well. A read-only call is not promised a checkout of its
 own. `'write'` is the default, and only `'read'` enters the step identity. A `ctx.worktree` handle
 takes no `access`.
+
+### Commands and steps in a fresh checkout
+
+`ctx.exec`, `ctx.exec.json` and `ctx.step` take `worktree: true` and `worktree: { base }` too. Each
+attempt runs in a fresh checkout after `worktrees.setup`, from a base that is resolved once and
+saved, as for an agent call. This suits a test or a probe of one commit:
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx and a merge result. -->
+
+```ts
+const tests = await ctx.exec('test', ['npm', 'test'], {
+  worktree: { base: { commit: integrated.commit } },
+  onError: 'return',
+});
+```
+
+**What a command or a callback writes in a fresh checkout is thrown away.** There is no snapshot and
+no receipt, and nothing reports which files changed. A formatter, a code generator or `npm install`
+run this way loses its work. When the files matter, use a
+[`ctx.worktree` handle](#shared-write-test-fix-sequences), which keeps them for later effects and
+for `ctx.merge`.
+
+These effects do not wait for each other, and a completed one's checkout is removed as soon as its
+result is saved, so a fan-out of probes needs no handle for each probe. When a probe needs its own
+preparation, run both commands in one local step, which has one checkout:
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx, z, a commit and a probe command. -->
+
+```ts
+const probe = await ctx.step('probe', {
+  worktree: { base: { commit } },
+  input: { argv },
+  schema: z.object({ code: z.number().nullable(), stdout: z.string() }),
+  run: async ({ exec }) => {
+    await exec(['npm', 'ci']);
+    const { code, stdout } = await exec(argv, { okExitCodes: 'any' });
+    return { code, stdout };
+  },
+});
+```
+
+`okExitCodes: 'any'` makes a failing probe a completed step. Without it the attempt fails, and the
+default `keep` holds a failed attempt's checkout until the run completes. `access` is for agent
+calls only.
 
 ## Runs started in a subdirectory
 
@@ -340,8 +387,7 @@ and publish that result with `from`:
 
 ```ts
 const integrated = await ctx.merge('integrate', [edit.worktree]);
-const check = await ctx.worktree('check', { base: { commit: integrated.commit } });
-await ctx.exec('test', ['npm', 'test'], { worktree: check });
+await ctx.exec('test', ['npm', 'test'], { worktree: { base: { commit: integrated.commit } } });
 const published = await ctx.merge('publish', [], {
   from: integrated,
   target: 'checkout',
@@ -460,16 +506,17 @@ different state containers.
 
 An execution ends when the run completes, fails or suspends. So a fan-out of isolated calls holds
 only the checkouts that are in use, but every handle holds its checkout, with whatever was installed
-in it, until the execution ends. By default, a handle whose last effect failed keeps its checkout
-until the run completes. Pins remain in all three cases. The effect returns once the removal, which
-takes the repository's administration lock, is done; its agent slot is free before that. A removal
-that fails is a warning, is tried again when the execution ends, and never repeats validated agent
-work. If `git worktree remove` takes longer than 10 seconds, or an earlier one was stopped halfway,
-quiet-choir deletes the rest of the directory itself and Git drops only that registration. It does
-the same with a checkout whose `git worktree add` was killed. A checkout that you locked with
-`git worktree lock` stays, with a warning. Under `'none'`, a failed attempt loses its checkout
-before any retry delay, but an attempt whose `worktrees.setup` fails keeps it until the execution
-ends.
+in it, until the execution ends. A handle has no earlier release: give an effect that shares no
+files with another one a fresh checkout instead. By default, a handle whose last effect failed keeps
+its checkout until the run completes. Pins remain in all three cases. The effect returns once the
+removal, which takes the repository's administration lock, is done; its agent slot is free before
+that. A removal that fails is a warning, is tried again when the execution ends, and never repeats
+validated agent work. If `git worktree remove` takes longer than 10 seconds, or an earlier one was
+stopped halfway, quiet-choir deletes the rest of the directory itself and Git drops only that
+registration. It does the same with a checkout whose `git worktree add` was killed. A checkout that
+you locked with `git worktree lock` stays, with a warning. Under `'none'`, a failed attempt loses
+its checkout before any retry delay, but an attempt whose `worktrees.setup` fails keeps it until the
+execution ends.
 
 `setup(context)` provisions dependencies after creation/reset, for per-call attempts and for shared
 handles (at `ctx.worktree` and before each effect on the handle). Its context includes `path`,
@@ -478,7 +525,8 @@ keep provisioning repeatable. It is a live callback, not a durable step; do not 
 operations. Meaningful dependency changes still require explicit workflow version/dependency
 discipline. It never runs under `--dry-run`.
 
-`workflow inspect RUN` includes base, commit, changed files, and current directory state.
+`workflow inspect RUN` includes base, commit, changed files, and current directory state. A command
+or a local step in a fresh checkout has no commit or changed files there, whatever it wrote.
 `workflow clean RUN` acquires the usual writer/orphan guards and removes owned leftover caches
 without loading workflow source. `--refs` additionally deletes recorded pins only if their values
 still match. It does not delete user branches or run Git garbage collection. Removing pins can make

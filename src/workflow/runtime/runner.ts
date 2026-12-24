@@ -48,16 +48,19 @@ import { effectiveWorktreePolicy } from './worktree-policy.js';
 import {
   WorktreeRehearsal,
   canSynthesizeIsolation,
+  unstubbedStepMessage,
   type RehearsalWorktreeEvent,
 } from './worktree-rehearsal.js';
 import { isolationIdentity } from './worktree-identity.js';
 import { resolveIsolation } from './agent-isolation.js';
 import { environmentEdits } from './agent-environment.js';
 import {
+  commandWorktreeSchema,
   resolveWorktree,
   worktreeChangeSchema,
   worktreeHandleSchema,
   worktreeCreateSchema,
+  type ResolvedWorktree,
 } from './worktree-schema.js';
 import type {
   WorktreePolicy,
@@ -1885,6 +1888,9 @@ export async function runWorkflow<
             signal,
             probe,
           );
+    // Only the accepted-replay probe synthesizes an effect on a handle.
+    const synthesizes = (isolation: ResolvedWorktree): boolean =>
+      probe || (rehearsalWorktrees !== undefined && canSynthesizeIsolation(isolation));
     const notifyWorktree = (event: RehearsalWorktreeEvent): void => {
       try {
         options.rehearsal?.onWorktree?.(event);
@@ -2791,11 +2797,13 @@ export async function runWorkflow<
         const jsonSchema = schemaJson(outputSchema);
         options.rehearsal?.onSchema?.(id, outputSchema);
         const summary = jsonValue(prepared.summary) as Record<string, JsonValue>;
+        const isolation =
+          prepared.settings.worktree === undefined
+            ? undefined
+            : resolveWorktree(prepared.settings.worktree);
         const identity = stepIdentity({
           kind: 'exec',
-          ...(prepared.settings.worktree === undefined
-            ? {}
-            : { worktree: isolationIdentity(prepared.settings.worktree) }),
+          ...(isolation === undefined ? {} : { worktree: isolationIdentity(isolation) }),
           // A helper's stable value stands in for the argv, which can embed paths and program text.
           ...(helper === undefined
             ? summary
@@ -2818,8 +2826,7 @@ export async function runWorkflow<
               processRequest(
                 prepared,
                 {
-                  cwd:
-                    prepared.settings.worktree === undefined ? prepared.summary.cwd : context.cwd,
+                  cwd: isolation === undefined ? prepared.summary.cwd : context.cwd,
                   timeoutMs: execution.policy.timeoutMs ?? 300_000,
                   maxOutputBytes: execution.policy.maxOutputBytes ?? 1_048_576,
                 },
@@ -2834,12 +2841,11 @@ export async function runWorkflow<
           ...(onError === undefined ? {} : { onError }),
           exec: prepared.summary,
           ...(meta === undefined ? {} : { meta }),
-          ...(prepared.settings.worktree === undefined
+          ...(isolation === undefined
             ? {}
             : {
-                isolation: { value: prepared.settings.worktree, cwd: prepared.summary.cwd },
-                // Only the accepted-replay probe synthesizes an isolated command.
-                rehearsalSynthesized: probe,
+                isolation: { value: isolation, cwd: prepared.summary.cwd },
+                rehearsalSynthesized: synthesizes(isolation),
               }),
         });
       });
@@ -3409,9 +3415,7 @@ export async function runWorkflow<
               ? {}
               : {
                   isolation: { value: isolation, cwd: request.cwd },
-                  rehearsalSynthesized:
-                    probe ||
-                    (rehearsalWorktrees !== undefined && canSynthesizeIsolation(isolation)),
+                  rehearsalSynthesized: synthesizes(isolation),
                 }),
           });
           return select(result);
@@ -3765,6 +3769,10 @@ export async function runWorkflow<
       id: string,
       step: StepDefinition<T> & { readonly onError?: TMode | undefined },
     ): Promise<EffectResult<T, TMode>> {
+      const isolation =
+        step.worktree === undefined
+          ? undefined
+          : resolveWorktree(commandWorktreeSchema.parse(step.worktree));
       return effect<T, TMode>({
         id,
         kind: 'step',
@@ -3784,16 +3792,17 @@ export async function runWorkflow<
             : (context) => {
                 options.rehearsal?.onSchema?.(id, step.schema);
                 const stub = options.rehearsal?.localStep?.(id, schemaJson(step.schema));
-                return stub === undefined ? step.run(context) : step.schema.parse(stub.output);
+                if (stub !== undefined) return step.schema.parse(stub.output);
+                if (isolation !== undefined) throw new ConfigurationError(unstubbedStepMessage(id));
+                return step.run(context);
               },
         local: step,
         ...(step.onError === undefined ? {} : { onError: step.onError }),
-        ...(step.worktree === undefined
+        ...(isolation === undefined
           ? {}
           : {
-              isolation: { value: worktreeHandleSchema.parse(step.worktree), cwd },
-              // Only the accepted-replay probe synthesizes an isolated local step.
-              rehearsalSynthesized: probe,
+              isolation: { value: isolation, cwd },
+              rehearsalSynthesized: synthesizes(isolation),
             }),
       });
     }

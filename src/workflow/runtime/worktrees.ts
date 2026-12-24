@@ -331,6 +331,10 @@ function readViolation(id: string, files: WorktreeChange['files']): Error {
 /** A live attempt owns the handle through result validation, capture, and durable save. @internal */
 export interface WorktreeLease {
   readonly cwd: string;
+  /**
+   * Snapshot the checkout and return its change. For a command or a local step on a fresh checkout
+   * it takes no snapshot, and the change is always empty.
+   */
   capture(): Promise<WorktreeStep>;
   completed(): void;
   failed(): void;
@@ -876,7 +880,10 @@ export class RunWorktrees {
         runId: this.record.id,
         stepId: id,
       });
-      await this.recordSetupPaths(path, cache, invocation);
+      // Only an agent's result has a place for its change. What a command or a local step writes in a
+      // fresh checkout is thrown away with it, so nothing is staged, committed or pinned.
+      const captures = saved !== undefined || step.kind === 'agent';
+      if (captures) await this.recordSetupPaths(path, cache, invocation);
       // The tree a read-only call must leave as it is. It can differ from the base's before the call,
       // since setup may modify tracked files.
       let expected: string | undefined;
@@ -906,6 +913,7 @@ export class RunWorktrees {
           await this.removeCache(ledger, cache);
         },
         capture: async () => {
+          if (!captures) return state;
           // A resolved valid result remains durable after cancellation. Internal capture is bounded
           // and registered under the same owner, but does not inherit the already-aborted scope.
           const capture = { ...invocation, signal: new AbortController().signal };

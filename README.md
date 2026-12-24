@@ -173,7 +173,8 @@ output. With `onError: 'return'`, it returns `Settled<T>` or `Settled<string>`. 
 again. Observers receive a detached copy.
 
 Set agent `worktree: true` for a fresh checkout on every attempt, or pass a shared
-`ctx.worktree(id)` handle as `worktree` for write → test → fix effects. Isolated result methods
+`ctx.worktree(id)` handle as `worktree` for write → test → fix effects. A command or a local step
+takes both too, but what it writes in a fresh checkout is thrown away. Isolated result methods
 include a pinned `worktree` change; `ctx.merge(id, changes)` integrates in input order to a
 run-owned ref by default. The source checkout changes only with explicit `target: 'checkout'`. Use
 sharding for structurally disjoint files; isolate overlapping writers or commands that observe

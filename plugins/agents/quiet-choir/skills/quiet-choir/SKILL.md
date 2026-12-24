@@ -113,10 +113,11 @@ same run after delivery.
   cannot resume the workflow.
 - Rehearse agent work with `--dry-run --json`. Commands are synthesized unless the fixture file has
   exec rules (`workflow fixtures RUN` exports them from a real run); files/local callbacks/imports
-  still run unless a step is explicitly stubbed. Fresh isolated agent calls are synthesized (marked
-  `worktree.synthesized`) with only read-only Git; merges are listed under `merges` and fail the
-  real target checks (invalid, checked-out or symbolic branch, dirty checkout), and a resume or
-  fork's merge of captured commits is previewed in a discarded temporary object store, with real
+  still run unless a step is explicitly stubbed, and a local step with a `worktree` must be. Agent
+  calls and commands with a fresh checkout are synthesized (calls marked `worktree.synthesized`)
+  with only read-only Git; merges are listed under `merges` and fail the real target checks
+  (invalid, checked-out or symbolic branch, dirty checkout), and a resume or fork's merge of
+  captured commits is previewed in a discarded temporary object store, with real
   `merged`/`conflicts`. `ctx.worktree` and handle isolation still need a fixture harness in a
   temporary repository. Native calls retain native authentication and default to restricted
   configuration; see [harness isolation](references/harness-isolation.md).

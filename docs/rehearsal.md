@@ -486,6 +486,11 @@ never created, and returns an unchanged change `{ base, commit: null, ref: null,
 real run would compute, `{ base, commit, merged: [], conflicts: [] }`, with `base` and `commit` the
 existing target branch or `HEAD`. Step IDs and fingerprints are those of the real run.
 
+A command with `worktree: true` or `worktree: { base }` is planned in the same way: it is answered
+by a fixture rule or from its schema, like any command, and its `cwd` in `commands` is a placeholder
+directory. A local step's callback would find no directory there. So a step with a `worktree` fails
+with a configuration error, before its callback runs, unless `--stub-steps` matches it.
+
 A dry-run resume or fork reaches `ctx.merge` with real inputs when it replays or reuses a completed
 isolated step that captured a commit, or replays a `ctx.worktree` handle (resolved from the copied
 run's ledger, with the real ownership check). Such a merge is previewed with the real integration

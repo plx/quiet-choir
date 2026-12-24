@@ -281,3 +281,25 @@ worktree failed until someone ran `workflow clean`.
 - A resume still refuses a `.git` file that names a missing registration anywhere else, because that
   checkout is linked to something that this run did not create. All other checks of the registration
   are unchanged.
+
+## Amendment: fresh checkouts for commands and local steps (#772, 2026-12-24)
+
+Only agent calls could ask for a fresh checkout. A test or a probe of one commit needed a handle:
+one more effect, one lock for every command on it, a snapshot whenever a test wrote a file, and a
+checkout that stayed until the execution ended. `ctx.exec`, `ctx.exec.json` and `ctx.step` now take
+`true` and `{ base }`, with the attempts, base pin, `setup` and early removal of an agent call. The
+identity is that of an agent's selection, and a handle's is unchanged.
+
+- What the effect writes is thrown away. Nothing is staged, committed or pinned beside the base, and
+  the saved receipt is the empty one. `exec.json` and `ctx.step` return the author's own value, so
+  they have no place for a change, and most of these commands are tests that would pay for a capture
+  that nobody reads. The cost is that a formatter run this way loses its work without a warning. The
+  guides and API comments say so, and a handle covers that case.
+- An opt-in capture for plain `ctx.exec` can be added later without changing this default.
+- `access` stays an option of agent calls. A command's writes go with its checkout, so there is
+  nothing to check.
+
+This also settles the release of a handle that #795 asked for. Its workflow made one handle for each
+probe only because a local step could not have a checkout of its own. With one, the checkout goes
+when the step is saved. So there is no early release: a handle is for effects that share files, and
+its checkout still stays until the execution ends.

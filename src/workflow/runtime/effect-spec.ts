@@ -73,12 +73,12 @@ interface KindFields<T, TMode extends ErrorMode> {
   readonly wakeAt: number;
   /** Failure mode; omitted means `'throw'`. */
   readonly onError: TMode;
-  /** Worktree isolation the effect runs inside; an agent's captured change joins its result. */
+  /** The checkout the effect runs in; an agent's captured change joins its result. */
   readonly isolation: { readonly value: ResolvedWorktree; readonly cwd: string };
   /**
-   * Under rehearsal, the effect is synthesized instead of running real worktree Git: a fresh
-   * isolated agent call, or any merge (a no-op for unchanged changes, otherwise a quarantined
-   * preview); under the accepted-replay probe, every Git effect. Omitted means false.
+   * Under rehearsal, the effect is synthesized instead of running real worktree Git: an effect on a
+   * fresh checkout, or any merge (a no-op for unchanged changes, otherwise a quarantined preview);
+   * under the accepted-replay probe, every Git effect. Omitted means false.
    */
   readonly rehearsalSynthesized: boolean;
   /** Why a file effect's path did not resolve, so that `identity` holds its lexical path. */
