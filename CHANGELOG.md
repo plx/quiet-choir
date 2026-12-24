@@ -59,17 +59,19 @@
   Codex. The original Zod schema checks a report at once, refinements included, and a refusal lists
   the broken rules, so a wrong answer costs one more request and not another session. The verdict is
   saved before the agent hears it, and an accepted answer counts even when the program then hangs or
-  fails. New error kinds: `no-report` for a session that ends without a report, and `declined`, with
-  the agent's reason, which `retry` never repeats. A subagent's report is refused. The default stays
-  `answerBy: 'native'` for now, so nothing changes for a call that does not ask. Fixtures can list
-  `reports` and use kind `declined`. The harness kit has `serveReport`, the capability
-  `structuredOutput: 'tool'` and conformance scenarios for other adapters. Code that switches over
-  every `ErrorKind` needs the two new kinds. Run records use schema revision 32.
+  fails. Under `onPermissionDenied: 'fail'` it then counts only if the program had said how many
+  tools it refused. New error kinds: `no-report` for a session that ends without a report, and
+  `declined`, with the agent's reason, which `retry` never repeats. A subagent's report is refused.
+  The default stays `answerBy: 'native'` for now, so nothing changes for a call that does not ask.
+  Fixtures can list `reports` and use kind `declined`. The harness kit has `serveReport`, the
+  capability `structuredOutput: 'tool'` and conformance scenarios for other adapters. Code that
+  switches over every `ErrorKind` needs the two new kinds. Run records use schema revision 32.
 - Print a schema failure as one `path: message` line per broken rule (#757). The message of a failed
   or settled step, of the run and of its root cause was Zod's JSON dump over many lines. It now
-  reads `items.0.id: T9 should be numbered T1`, with the nested causes of record keys and unions.
-  The raw issues stay in the attempt's `validationIssues`, and a message that is already saved
-  replays as it was. Code that parsed the JSON out of `error.message` must read the issues instead.
+  reads `items.0.id: T9 should be numbered T1`, with the nested causes of record keys and unions. A
+  message that is already saved replays as it was. Code that parsed the JSON out of `error.message`
+  has to change. An agent attempt and a decision keep the raw issues in `validationIssues`. A local
+  step, `ctx.exec.json` and the input or output of a child keep only the lines.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that
