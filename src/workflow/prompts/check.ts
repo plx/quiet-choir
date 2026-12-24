@@ -326,16 +326,20 @@ export function checkPromptSets(descriptors: readonly PromptSetDescriptor[]): Pr
 }
 
 /**
- * The prompt roots a description's static tree declares: the workflow's own prompt sets, then
- * each declared child's, depth first, deduplicated in that order. A child invoked only at runtime
- * by definition is not in the description, so its roots are not listed. @internal
+ * The prompt sets a description's static tree declares: the workflow's own, then each declared
+ * child's, depth first. A set that several workflows list is repeated. @internal
+ */
+export function declaredPromptSets(description: WorkflowDescription): PromptSetCheck[] {
+  return [...description.prompts, ...description.children.flatMap(declaredPromptSets)];
+}
+
+/**
+ * The roots of the {@link declaredPromptSets}, deduplicated in that order. The source fingerprint
+ * covers these roots, so `ctx.workflow` refuses an undeclared child whose own roots are not among
+ * them. @internal
  */
 export function promptRoots(description: WorkflowDescription): string[] {
-  const visit = (workflow: WorkflowDescription): string[] => [
-    ...workflow.prompts.map((set) => set.root),
-    ...workflow.children.flatMap(visit),
-  ];
-  return [...new Set(visit(description))];
+  return [...new Set(declaredPromptSets(description).map((set) => set.root))];
 }
 
 /**

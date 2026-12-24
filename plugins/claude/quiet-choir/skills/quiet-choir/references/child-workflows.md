@@ -38,9 +38,11 @@ contained no effects.
 Inside a settled map or a settled child frame, every invoked child must appear in its immediate
 parent's `children` declaration. A committed mapper or settled frame is not invoked again: its saved
 child ownership is reclaimed, and the declared tree permits version/schema checks before replay
-skips it. Dynamic undeclared children remain supported outside settled maps and frames. As with the
-root, library callers must supply an appropriate code fingerprint or bump versions for semantic
-body/dependency changes; the CLI hashes local source.
+skips it. Elsewhere an undeclared child may run, unless it, or a child it declares, has
+[prompt templates](prompts.md#templates-are-execution-dependencies): only the templates of declared
+workflows are in the run's source fingerprint, so `ctx.workflow` refuses the call until the parent
+has `children: [child]`. As with the root, library callers must supply an appropriate code
+fingerprint or bump versions for semantic body/dependency changes; the CLI hashes local source.
 
 A child failure is catchable, and its frame remains failed even if the parent completes. When a
 resumed body no longer invokes a frame that is still running, parked, failed or cancelled, a
@@ -69,7 +71,8 @@ durable, pass `{ onError: 'return' }` as the options: the call returns `Settled<
 records a terminal `settled` outcome with the effect, settled-map and child-frame IDs it owned. A
 settled success stays `completed`; a settled failure stays `failed`, and `error.stepId` names the
 failing effect (null for a body error), whose attempt also gives `error.kind`. Resume returns the
-saved outcome without running the body or its effects, even if the failure would now succeed.
+saved outcome without running the body or its effects, even if the failure would now succeed; an
+accepted edit to a [prompt template](prompts.md#templates-are-execution-dependencies) only warns.
 Cancellation, latched budget stops, configuration and checkpoint failures, authoring guards, input
 validation, the depth guard and identity refusals still reject. So does a failure whose kind is in
 `throwOn`, such as `['rate-limit', 'overloaded']`: the frame stays unsettled, and a resume runs its
@@ -190,6 +193,5 @@ revalidated, never served. `--refresh` forces revalidation and imports. Descript
 static; use refresh if external configuration affects module exports. Cache failure falls back to
 validation. Execution always loads the selected module anew and verifies its registered name.
 
-Separate-run `ctx.child`, linked-run IDs and a `run` wait source remain later work tracked by
-[#18](https://github.com/plx/quiet-choir/issues/18). They are not implemented by inline composition.
-No scheduler or distributed worker is introduced.
+A child always runs inside its parent's run. No call starts a separate run, links two runs, or waits
+for another run. No scheduler or distributed worker is introduced.

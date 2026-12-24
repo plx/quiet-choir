@@ -145,12 +145,28 @@ every file a render reads is hashed.
   `check-resume` refuse with `Workflow code (prompts/Review.md) changed; ...`, the path also in
   `files`.
 - `--accept-code-change` waives that and records the files in `codeChanges`, but a completed step
-  whose rendered prompt changed still fails its own fingerprint check: the preflight refuses with
-  `Step <id>: prompt changed on a completed step` and a `--fork-from ... --invalidate <id>` command,
-  and changes nothing. An edit no completed step renders (an unused fragment) resumes under the
-  flag.
-- Forks follow the code rules. A dynamic `ctx.workflow` child outside the static tree is checked at
-  start but not fingerprinted. A run launched by an earlier build from a prompt-declaring workflow
+  that the body reaches again still fails its own fingerprint check when its rendered prompt
+  changed: the preflight refuses with `Step <id>: prompt changed on a completed step` and a
+  `--fork-from ... --invalidate <id>` command, and changes nothing. An edit no completed step
+  renders (an unused fragment) resumes under the flag.
+- Finished items of an `onError: 'return'` map and settled child frames do not render again. The
+  accepted resume keeps their old answers and adds a warning to `warnings`:
+  `Settled map <id> keeps its saved items, although prompt templates were edited or removed (<files>). …`.
+  Preview it with `--dry-run --resume --accept-code-change`. If the old answers are not good enough,
+  use the fork that the warning names: it runs only the calls whose prompt changed. The record has
+  the prompt's name, not its files, so an unrelated template edit can warn too: any edited or
+  removed file under the root that declares the name, any removed template, and any edited template
+  when no set declares the name any more. To refuse such an edit instead, put the rendered prompt in
+  the map's items, or change the map's or the child's `version` in the same edit.
+- These edits give no such warning: a template behind a string `prompt`
+  (`prompts.Ask(params).text`); a template used only in `systemPrompt` or `appendSystemPrompt`,
+  unless it counts through the call's `prompt` template, for example because both are under one
+  root; code alone, such as a mapper or an entry that now uses another template; an edited template
+  whose entry is renamed too, when another set declares the old name; and an embedded `runWorkflow`
+  whose `source.files` do not list the templates.
+- A child with prompt templates must be declared: `ctx.workflow` refuses an undeclared one before it
+  starts, and asks for `children: [child]` on its parent.
+- Forks follow the code rules. A run launched by an earlier build from a prompt-declaring workflow
   needs one `--accept-code-change`.
 - Keep varying text in parameters, not in template edits, when a prompt must change without an
   acceptance.

@@ -12,6 +12,14 @@ export interface SourceFingerprint {
   readonly hash: string;
   /** Real files named relative to the workflow project root, with SHA-256 content hashes. */
   readonly files: Readonly<Record<string, string>>;
+  /**
+   * The prompt roots each declared prompt name renders from, relative to the project root like the
+   * keys of `files`. Only for the warning about settled work under an accepted template edit, so it
+   * is not part of the identity.
+   *
+   * @internal
+   */
+  readonly promptRoots?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /** Components used for run compatibility and actionable drift reports. */

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ChildOptions, ChildRecord, WorkflowDeclaration } from './child-model.js';
 import { checkedDefinition, describeWorkflow } from './definition.js';
 import { delegateCapabilities, type ChildCapabilities } from './child-profiles.js';
+import { promptRoots } from '../prompts/check.js';
 import { digest, jsonValue } from './json.js';
 import { schemaJson } from './schema.js';
 import type { JsonValue, WorkflowContext, WorkflowDefinition } from './model.js';
@@ -34,6 +35,8 @@ interface Frame {
 
 interface Dependencies {
   readonly definition: WorkflowDeclaration;
+  /** The prompt roots of the run's declared workflows, which its source fingerprint covers. */
+  readonly promptRoots: ReadonlySet<string>;
   readonly capabilities: CapabilityManifest;
   readonly grants: readonly string[];
   readonly pins: Readonly<Record<string, string>>;
@@ -227,14 +230,22 @@ export class RunChildren {
           throw error;
         }
         // The run validated only the root's declaration tree; a dynamic child's own tree is checked
-        // here so duplicate names cannot make named dispatch and resume select different children,
-        // and so its prompt sets pass their load-time checks before it runs (ADR 0064 section 3).
+        // here so duplicate names cannot make named dispatch and resume select different children.
+        // Its templates are not in the run's source fingerprint, so a child with prompt sets must be
+        // declared, or a resume could miss an edit to them (ADR 0064 section 4).
         if (
           !declared &&
           (definition.children !== undefined || definition.prompts !== undefined) &&
           !this.#described.has(definition)
         ) {
-          describeWorkflow(definition);
+          const roots = promptRoots(describeWorkflow(definition));
+          if (!roots.every((root) => d.promptRoots.has(root))) {
+            const error = new Error(
+              `Child ${definition.name} ${definition.prompts?.length ? 'has' : 'declares a child with'} prompt templates, so its parent ${(parent?.definition ?? d.definition).name} must list it in its children (children: [child]). The templates of an undeclared child are not checked at launch, and a resume could miss an edit to them.`,
+            );
+            d.origins.markFatal(error);
+            throw error;
+          }
           this.#described.add(definition);
         }
         const chain = [...(parent?.chain ?? [d.definition.name]), definition.name];

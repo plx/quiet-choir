@@ -104,6 +104,23 @@
     an option.
   - A run whose `assertClean` step an earlier build completed does not resume: fork it, or start a
     new run.
+- Add a recipe for per-stage limits, and stop calling a pipeline primitive or separate-run child
+  workflows pending (#18; amends ADR 0026). Neither is planned. `examples/patterns/` and the skills'
+  `patterns.md` show a named map with a small permit pool that runs fewer calls of one stage.
+- Warn when `--accept-code-change` accepts an edited prompt template that finished settled work
+  rendered (#758; amends ADR 0008 and ADR 0064). A finished item of an `onError: 'return'` map and a
+  settled child frame keep the answers to the old prompt, and nothing said so. The resume and its
+  `--dry-run` preview now add a warning for each such map or frame to the run's `warnings`, with the
+  edited or removed files and the fork that runs the calls again, also when the edit renames the
+  prompt or moves its folder. An unrelated template edit can warn too. A call whose `prompt` was a
+  string, and a template used only as a system prompt, are not covered; `docs/prompts.md` has the
+  full list.
+- Refuse a `ctx.workflow` call to an undeclared child that has prompt templates (#636; amends ADR
+  0064 and ADR 0026). The run's source fingerprint covers the templates of declared workflows only,
+  so a resume could miss an edit to the child's templates. Add the child to its parent's `children`.
+  A run that already called such a child is refused at that call on its next resume. Declaring the
+  child is a source edit, so that resume also needs `--accept-code-change`. An undeclared child
+  without templates still runs.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

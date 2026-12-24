@@ -8,6 +8,7 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -18,11 +19,11 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, vi } from 'vitest';
 
 import { ThresholdLogger } from '../src/application/execution.js';
-import { readRun } from '../src/index.js';
+import { readRun, type ForkOptions } from '../src/index.js';
 import WorkflowValidate from '../src/commands/workflow/validate.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { readHarnessSelection } from '../src/workflow/loader/harness-selection.js';
-import { withPromptSources } from '../src/workflow/loader/source.js';
+import { withPackageSources, withPromptSources } from '../src/workflow/loader/source.js';
 import { digest } from '../src/workflow/runtime/json.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
 import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
@@ -310,12 +311,35 @@ describe('prompt checks in the CLI loader', { timeout: 90_000 }, () => {
   });
 });
 
+const askReview = `(await ctx.claude.text('review', { prompt: prompts.Review({ title: 'T' }) })).output`;
+
+/** Where the workflow of {@link resumable} renders `Review`: the ID of the step, and the code. */
+const renderers = {
+  body: { step: 'review', code: `const reply = ${askReview};` },
+  child: { step: 'kid/review', code: `const reply = await ctx.workflow('kid', kid, null);` },
+  settledMap: {
+    step: 'm/0/review',
+    code: `const [item] = await ctx.map('m', ['a'], { concurrency: 1, onError: 'return' }, async () => ${askReview});
+    if (!item?.ok) throw new Error('No review.');
+    const reply = item.value;`,
+  },
+  settledChild: {
+    step: 'kid/review',
+    code: `const settled = await ctx.workflow('kid', kid, null, { onError: 'return' });
+    if (!settled.ok) throw new Error('No review.');
+    const reply = settled.value;`,
+  },
+} as const;
+
 /**
  * A project whose workflow renders `Review` in step `review` and then calls `second`, which has no
  * fixture, so a first execute fails after `review` completes. `prompts/_fragments/unused.md` is
- * under the root but no template includes it.
+ * under the root but no template includes it. Only the declared child `kid` lists the prompt set
+ * when it is the one that renders.
  */
-async function resumable() {
+async function resumable(from: keyof typeof renderers = 'body') {
+  const { step, code } = renderers[from];
+  const inChild = code.includes('kid');
   const made = await project('Review {{ title }}.\n');
   await mkdir(join(made.root, 'prompts', '_fragments'));
   await writeFile(join(made.root, 'prompts', '_fragments', 'unused.md'), 'Unused fragment.\n');
@@ -325,22 +349,35 @@ async function resumable() {
 const prompts = definePrompts(${JSON.stringify(join(made.root, 'prompts'))}, {
   Review: { file: 'Review.md', params: z.object({ title: z.string() }) },
 });
-export default defineWorkflow({
-  name: 'review',
-  version: '1',
-  input: z.null(),
-  output: z.string(),
+const base = { version: '1', input: z.null(), output: z.string() };
+export const kid = defineWorkflow({
+  ...base,
+  name: 'kid',
   prompts: [prompts],
+  run: async (ctx) => ${askReview},
+});
+export default defineWorkflow({
+  ...base,
+  name: 'review',
+  ${inChild ? 'children: [kid]' : 'prompts: [prompts]'},
   async run(ctx) {
-    const reply = await ctx.claude.text('review', { prompt: prompts.Review({ title: 'T' }) });
+    ${code}
     const next = await ctx.claude.text('second', { prompt: 'Second.' });
-    return reply.output + next.output;
+    return reply + next.output;
   },
 });
 `,
   );
+  await writeFile(
+    join(made.root, 'fixtures.json'),
+    JSON.stringify({ version: 1, calls: [{ step, text: 'reviewed' }] }),
+  );
   const stateDir = join(made.root, 'state');
-  const execute = async (resume: boolean, acceptCodeChange?: boolean) =>
+  const execute = async (
+    resume: boolean,
+    acceptCodeChange?: boolean,
+    extra: { dryRun?: boolean; runId?: string; forkFrom?: ForkOptions } = {},
+  ) =>
     executor().execute({
       kind: 'workflow.execute',
       typecheck: made.typecheck,
@@ -351,6 +388,7 @@ export default defineWorkflow({
       resume,
       ...(acceptCodeChange === undefined ? {} : { acceptCodeChange }),
       harness: await readHarnessSelection('fixture:fixtures.json', undefined, made.root),
+      ...extra,
     });
   const checkResume = (acceptCodeChange?: boolean) =>
     executor().execute({
@@ -361,13 +399,13 @@ export default defineWorkflow({
       cwd: made.root,
       ...(acceptCodeChange === undefined ? {} : { acceptCodeChange }),
     });
-  const addSecondFixture = () =>
+  const addSecondFixture = (reviewed = 'reviewed') =>
     writeFile(
       join(made.root, 'fixtures.json'),
       JSON.stringify({
         version: 1,
         calls: [
-          { step: 'review', text: 'reviewed' },
+          { step, text: reviewed },
           { step: 'second', text: ' twice' },
         ],
       }),
@@ -376,8 +414,10 @@ export default defineWorkflow({
 }
 
 // measured: 2.5 s for the first case alone (its full engine compile), 1.2-1.7 s for later ones
-// in a whole-file run without coverage (three or four imports each; coverage slows compiles 2.5x).
-// The first case took 9.7 s on CI's Node 22.13 leg, so the budget is 60 s.
+// in a whole-file run without coverage (two to four imports each; coverage slows compiles 2.5x).
+// The two settled cases do five imports: 4.3 s and 5.6 s on a loaded machine (Dec 2026), against
+// 2.4-4.1 s for the other later ones. The first case took 9.7 s on CI's Node 22.13 leg, so the
+// budget is 60 s.
 describe('prompt templates as execution dependencies (#582)', { timeout: 60_000 }, () => {
   it('lists every prompt-root file in validate --json identity, matching the executed run', async ({
     cli,
@@ -434,6 +474,107 @@ describe('prompt templates as execution dependencies (#582)', { timeout: 60_000 
     expect(await readRun({ stateDir: made.stateDir, runId: 'templated' })).toEqual(before);
   });
 
+  it('refuses an edit to a template that only a declared child renders (#636)', async () => {
+    const made = await resumable('child');
+    expect(await made.execute(false)).toMatchObject({ ok: false });
+    await writeFile(join(made.root, 'prompts', 'Review.md'), 'Review {{ title }} carefully.\n');
+    expect(await made.execute(true)).toMatchObject({
+      ok: false,
+      code: 'run.incompatible',
+      details: { files: ['prompts/Review.md'], changed: ['code'] },
+    });
+  });
+
+  it.for([
+    ['settledMap', 'Settled map m keeps its saved items'],
+    ['settledChild', 'Settled child frame kid keeps its saved outcome'],
+  ] as const)(
+    'accepts an edit to a template that a %s rendered, and warns (#758)',
+    async ([from, kept]) => {
+      const made = await resumable(from);
+      expect(await made.execute(false)).toMatchObject({ ok: false });
+      await writeFile(join(made.root, 'prompts', 'Review.md'), 'Review {{ title }} carefully.\n');
+      await writeFile(join(made.root, 'prompts', 'Later.md'), 'A new template.\n');
+      await made.addSecondFixture('rewritten');
+      expect(await made.execute(true)).toMatchObject({ ok: false, code: 'run.incompatible' });
+      const before = await readRun({ stateDir: made.stateDir, runId: 'templated' });
+      const warnings = [
+        `${kept}, although prompt templates were edited or removed (prompts/Review.md). Its calls rendered Review from the earlier files and are not run again. To run the calls whose prompt changed, use a new run with --fork-from templated --reuse matching.`,
+      ];
+      expect(await made.execute(true, true, { dryRun: true })).toMatchObject({
+        ok: true,
+        run: { status: 'completed', warnings },
+      });
+      expect(await readRun({ stateDir: made.stateDir, runId: 'templated' })).toEqual(before);
+      expect(await made.execute(true, true)).toMatchObject({
+        ok: true,
+        run: {
+          status: 'completed',
+          output: 'reviewed twice',
+          // The rule of the kept call matched nothing, which is a warning of its own.
+          warnings: [...warnings, expect.stringContaining('Agent fixture rules 0 ') as string],
+        },
+      });
+      const run = await readRun({ stateDir: made.stateDir, runId: 'templated' });
+      expect(run.replayWarnings).toEqual(warnings);
+      expect(run.codeChanges).toEqual([
+        expect.objectContaining({ files: ['prompts/Later.md', 'prompts/Review.md'] }),
+      ]);
+      // The fork that the warning names runs the call with the new prompt and reuses the other one.
+      const forked = await made.execute(false, undefined, {
+        runId: 'forked',
+        forkFrom: { runId: 'templated', reuse: 'matching' },
+      });
+      expect(forked).toMatchObject({ ok: true, run: { output: 'rewritten twice' } });
+      const steps = (await readRun({ stateDir: made.stateDir, runId: 'forked' })).steps;
+      expect(steps['second']?.reusedFrom).toBeDefined();
+      expect(Object.values(steps).filter((step) => step.reusedFrom === undefined)).toHaveLength(1);
+    },
+  );
+
+  it.for([
+    ['renames the entry', 'prompts', 'Review.md', 'CarefulReview', 'prompts/Review.md'],
+    ['replaces the template and the entry', 'prompts', 'Deep.md', 'Deep', 'prompts/Review.md'],
+    [
+      'moves the prompt root',
+      'templates',
+      'Review.md',
+      'Review',
+      'prompts/Review.md, prompts/_fragments/unused.md',
+    ],
+  ] as const)(
+    'still warns about settled work when the template edit also %s (#758)',
+    async ([, root, file, name, files]) => {
+      const made = await resumable('settledMap');
+      expect(await made.execute(false)).toMatchObject({ ok: false });
+      await rename(join(made.root, 'prompts'), join(made.root, root));
+      await rm(join(made.root, root, 'Review.md'));
+      await writeFile(join(made.root, root, file), 'Review {{ title }} carefully.\n');
+      const code = await readFile(made.file, 'utf8');
+      await writeFile(
+        made.file,
+        code
+          .replace(
+            JSON.stringify(join(made.root, 'prompts')),
+            JSON.stringify(join(made.root, root)),
+          )
+          .replace("Review: { file: 'Review.md'", `${name}: { file: '${file}'`)
+          .replaceAll('prompts.Review(', `prompts.${name}(`),
+      );
+      await made.addSecondFixture('rewritten');
+      expect(await made.execute(true, true)).toMatchObject({
+        ok: true,
+        run: { output: 'reviewed twice' },
+      });
+      const run = await readRun({ stateDir: made.stateDir, runId: 'templated' });
+      expect(run.replayWarnings).toEqual([
+        expect.stringContaining(
+          `prompt templates were edited or removed (${files}). Its calls rendered Review from`,
+        ),
+      ]);
+    },
+  );
+
   it('refuses an edit to a fragment no template includes, and accepts it with the flag', async () => {
     const made = await resumable();
     expect(await made.execute(false)).toMatchObject({ ok: false });
@@ -477,7 +618,12 @@ describe('withPromptSources', { timeout: 30_000 }, () => {
       hash: digest({ 'review.workflow.ts': 'x' }),
       files: { 'review.workflow.ts': 'x' },
     };
-    const first = await withPromptSources(typecheck, base, [join(root, 'linked')]);
+    const entry = { file: 'Review.md', description: null, variables: [], warnings: [] };
+    const set = (directory: string) => ({
+      root: directory,
+      entries: [{ ...entry, name: 'Review' }],
+    });
+    const first = await withPromptSources(typecheck, base, [set(join(root, 'linked'))]);
     expect(first.files).toEqual({
       'prompts/A.md': sha256('A\n'),
       'prompts/B.md': sha256('B\n'),
@@ -488,6 +634,13 @@ describe('withPromptSources', { timeout: 30_000 }, () => {
     });
     expect(Object.keys(first.files)).toEqual(Object.keys(first.files).sort());
     expect(first.hash).toBe(digest(first.files));
+    expect(first.promptRoots).toEqual(new Map([['Review', new Set(['prompts'])]]));
+    // A package run adds its walked files and keeps the roots.
+    const walked = [{ path: join(await realpath(root), 'package.json'), sha256: 'y' }];
+    expect(await withPackageSources(typecheck, first, walked)).toMatchObject({
+      files: { ...first.files, 'package.json': 'y' },
+      promptRoots: first.promptRoots,
+    });
     // Each key resolves from the project root to the bytes it hashes.
     const real = await realpath(root);
     for (const [key, value] of Object.entries(first.files))
@@ -495,12 +648,15 @@ describe('withPromptSources', { timeout: 30_000 }, () => {
     // Moving a link between two existing in-root files changes the map under the link's path.
     await rm(join(prompts, 'Review.md'));
     await symlink('B.md', join(prompts, 'Review.md'));
-    const second = await withPromptSources(typecheck, base, [prompts]);
+    const second = await withPromptSources(typecheck, base, [set(prompts)]);
     expect(second.files['prompts/Review.md']).toBe(sha256('B\n'));
     expect(second.hash).not.toBe(first.hash);
     // No roots, or only a missing root, keeps the fingerprint as it was.
     expect(await withPromptSources(typecheck, base, [])).toBe(base);
-    expect(await withPromptSources(typecheck, base, [join(root, 'missing')])).toEqual(base);
+    expect(await withPromptSources(typecheck, base, [set(join(root, 'missing'))])).toEqual({
+      ...base,
+      promptRoots: new Map(),
+    });
   });
 
   it('leaves a workflow without prompts with only its TypeScript sources', async () => {

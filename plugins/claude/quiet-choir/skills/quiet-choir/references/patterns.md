@@ -27,6 +27,7 @@ the workflow calls it.
 | Preserve a quorum decision despite failed reviewers                           | [Failure-tolerant panel](#failure-tolerant-panel)                   |
 | Discover until no new findings appear                                         | [Loop until dry](#loop-until-dry)                                   |
 | Run sequential stages for each item                                           | [Per-item pipeline](#per-item-pipeline)                             |
+| Run fewer calls of one costly stage than items                                | [Per-stage limits](#per-stage-limits)                               |
 | Stop revising after approval or a round limit; fill a typed team              | [Bounded review/revise](#bounded-reviewrevise)                      |
 | Reuse a helper without ID collisions                                          | [Scoped helper](#reusable-helper)                                   |
 | Isolate parallel file edits                                                   | [Worktree per item](#worktree-per-item)                             |
@@ -280,8 +281,53 @@ export default defineWorkflow({
 ```
 
 **Cost:** three calls per item, with completed stages and sibling items reusable on resume.
-**Superseded when:** [#18](https://github.com/plx/quiet-choir/issues/18) supplies a higher-level
-pipeline-stage API; explicit async stages are the current form.
+**Supersession:** none planned; a named map with one `await` per stage is the pipeline API.
+
+## Per-stage limits
+
+**Rule:** the map's `concurrency` bounds the items in flight. To run fewer calls of one costly
+stage, pass that stage through a small permit pool. Create the pool in the body, so that every run
+starts with free permits.
+
+<!-- skills-check: example pattern-stage-limits -->
+
+```ts
+import { defineWorkflow, z } from '../../src/index.js';
+
+/** Runs at most `size` tasks at once; the others wait in order. */
+function permits(size: number) {
+  const waiting: (() => void)[] = [];
+  let free = size;
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (free-- <= 0) await new Promise<void>((admit) => waiting.push(admit));
+    try {
+      return await task();
+    } finally {
+      free++;
+      waiting.shift()?.();
+    }
+  };
+}
+export default defineWorkflow({
+  name: 'stage-limits',
+  version: '1',
+  input: z.object({ files: z.array(z.string()).max(12) }),
+  output: z.array(z.string()),
+  async run(ctx, { files }) {
+    const verifying = permits(2);
+    return ctx.map('file', files, { concurrency: 8 }, async (file) => {
+      const defects = await ctx.claude.value('find', { prompt: `Find the defects in ${file}` });
+      return verifying(() => ctx.codex.value('verify', { prompt: `Verify: ${defects}` }));
+    });
+  },
+});
+```
+
+A replayed stage returns its saved result and passes straight through, and a failed stage gives its
+permit back. For work that must not overlap on one resource, keep a `permits(1)` pool per key, such
+as the file path, and hold it over the write and its check. A pool is memory of one process: it is
+not saved, and it cannot limit runs in separate processes together. **Cost:** two calls per file.
+**Supersession:** none planned.
 
 ## Bounded review/revise
 

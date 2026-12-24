@@ -673,7 +673,10 @@ has one entry per argv, whose `why` says what diverged: the changed step with it
 status (completed or settled-failed), the changed map with its components, the kind of skipped
 record with the first skipped ID and the count of the others, or the step at which strict replay
 stops. `execute --dry-run --resume --accept-code-change` returns the same code, message and details,
-with an empty `next`. A missing run includes `details.runId` (the run that was not found, which is a
+with an empty `next`. An edited prompt template that only settled work rendered is not refused: the
+resume and its dry run add one entry per settled map or child frame to the run's `warnings`.
+[Prompt templates](prompts.md#templates-as-execution-dependencies) lists the edits that give no
+warning. A missing run includes `details.runId` (the run that was not found, which is a
 `--fork-from` source when that is what is missing), `details.stateDir`, sorted `details.available`
 (at most 20 IDs), `details.count`, and `details.candidates`: at most 10 other runs containers that
 hold the ID, as `{stateDir, cwd}` sorted by `stateDir`, or an empty array. The search covers every

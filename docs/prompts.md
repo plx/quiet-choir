@@ -462,18 +462,51 @@ workflow, so `workflow validate --json` (`workflow.identity.files`), `workflow c
 - **Resume.** A changed, added or removed file under a root is a code change: resume and
   `check-resume` refuse it with `Workflow code (prompts/Review.md) changed; ...` and list the path
   in the report's `files`. `--accept-code-change` waives the run-level check and records the files
-  in `codeChanges`. A completed step whose rendered prompt changed still fails its own fingerprint
-  check, because the prompt text is step identity: the accepted-change preflight refuses with
-  `Step <id>: prompt changed on a completed step` and the `--fork-from ... --invalidate <id>`
-  command to run instead, and the run is left unchanged. An edit that changes no completed step's
-  prompt, such as an unused fragment or a template only later steps render, resumes under the flag.
+  in `codeChanges`. A completed step that the body reaches again still fails its own fingerprint
+  check when its rendered prompt changed, because the prompt text is step identity: the
+  accepted-change preflight refuses with `Step <id>: prompt changed on a completed step` and the
+  `--fork-from ... --invalidate <id>` command to run instead, and the run is left unchanged. An edit
+  that changes no completed step's prompt, such as an unused fragment or a template only later steps
+  render, resumes under the flag.
+- **Settled work keeps its answers, with a warning.** A finished item of an `onError: 'return'` map
+  and a settled child frame return their saved outcome. Their mapper or body does not run again, so
+  no prompt is rendered and no step can refuse. The accepted resume keeps them and warns once per
+  map or frame, in the run's `warnings` and in `workflow inspect`:
+
+  ```text
+  Settled map m keeps its saved items, although prompt templates were edited or removed (prompts/_fragments/Tail.md). Its calls rendered Ask from the earlier files and are not run again. To run the calls whose prompt changed, use a new run with --fork-from r1 --reuse matching.
+  ```
+
+  `--dry-run --resume --accept-code-change` shows the warning before you accept. Only the resume
+  that accepts the edit warns; `codeChanges` keeps the file names. To refuse such an edit instead,
+  put the rendered prompt in the map's items, as most `quiet-choir/std` patterns do, or change the
+  map's or the child's `version` in the same edit.
+
+  The record names the prompt a call rendered, not its files. An edited or removed file therefore
+  counts when it is under the root of the set that declares the name now. The edit can also rename
+  the entry or move the template: every removed template counts, and every edited template counts
+  when no prompt set declares the name any more. So an unrelated edit can warn too. There is no
+  warning for:
+
+  - a call whose `prompt` was a string, such as `prompts.Ask(params).text`;
+  - a template used only in `systemPrompt` or `appendSystemPrompt`, unless it counts through the
+    call's own `prompt` template, for example because both are under one root;
+  - an edit of code alone, such as an entry or a mapper that now uses another template, also a new
+    one. This is an accepted mapper edit like any other;
+  - an edited template whose entry is renamed too, when another prompt set declares the old name;
+  - an embedded `runWorkflow` caller, unless its `source.files` list the templates. Every changed
+    `.md` file there then counts.
+
 - **Forks** follow the same rules as code: a forked step reuses its result only when its own
   identity, including the rendered prompt, still matches.
 - **Scope.** The roots are those of the static workflow tree: the root workflow's `prompts` and
-  those of its declared `children`, recursively. A child known only at runtime (`ctx.workflow` given
-  a definition outside the static tree) has its templates checked when it starts, but its prompt
-  roots are not part of the launch fingerprint. An embedded `runWorkflow` caller supplies its own
-  `source` and is not affected.
+  those of its declared `children`, recursively. A child with prompt templates must therefore be
+  declared. `ctx.workflow` refuses an undeclared one before it starts:
+  `Child kid has prompt templates, so its parent review must list it in its children (children: [child]).`
+  The same goes for a child that declares such a child. No declaration is needed when a declared
+  workflow of the run lists the same prompt roots, as when a workflow calls itself. The refusal also
+  applies in a package, although a package run hashes every file, and in an embedded `runWorkflow`
+  call, although that caller supplies its own `source`.
 
 A workflow that declares no prompts keeps a byte-identical fingerprint. A run launched by an earlier
 build from a workflow that declares prompts sees the template files as new entries once, so its

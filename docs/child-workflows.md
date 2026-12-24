@@ -38,10 +38,13 @@ contained no effects.
 Inside a settled map or a settled child frame, every invoked child must appear in its immediate
 parent's `children` declaration. A committed mapper or settled frame is not invoked again: its saved
 child ownership is reclaimed, and the declared tree permits version/schema checks before replay
-skips it. Dynamic undeclared children remain supported outside settled maps; their own declaration
-trees are validated, like the root's, before their frames start. As with the root, library callers
-must supply an appropriate code fingerprint or bump versions for semantic body/dependency changes;
-the CLI hashes local source.
+skips it. Elsewhere an undeclared child may run, and its own declaration tree is validated, like the
+root's, before its frame starts. The exception is a child that has
+[prompt templates](prompts.md#templates-as-execution-dependencies), or declares a child that has
+them: the run's source fingerprint covers only the templates of declared workflows, so
+`ctx.workflow` refuses the call until the parent has `children: [child]`. As with the root, library
+callers must supply an appropriate code fingerprint or bump versions for semantic body/dependency
+changes; the CLI hashes local source.
 
 A child failure is catchable, and its frame remains failed even if the parent completes. When a
 resumed body no longer invokes a frame that is still running, parked, failed or cancelled, a
@@ -83,18 +86,20 @@ body ends, a terminal `settled` outcome with the effect, settled-map and child-f
 settled success keeps status `completed`; a settled failure keeps `failed`, and `error.stepId` names
 the effect that failed (null for a body error). `error.kind` is the kind that effect's attempt
 recorded, also when a mapper inside the child wrapped its error. Resume returns the saved outcome
-without running the body, its effects or `child.started`, even if the failure would now succeed.
-Cancellation, latched run-budget stops, configuration and checkpoint failures, and authoring guards
-still reject, as do input validation, the depth guard and identity refusals, which happen before the
-frame starts. A failure whose `kind` is in `throwOn` rejects too: the frame stays `failed` without a
-saved outcome, and a resume runs its body again. `throwOn` is policy and may change on resume. A
-settled frame's descendants must be declared, as in a settled map. Its name, version, input, schemas
-and `onError` cannot change on resume, and the refusal does not suggest `--accept-code-change`; an
-unsettled frame may switch modes, so a child that failed can be resumed with `onError: 'return'`
-added. Supersession skips settled frames. A fork does not copy frames: it runs a settled frame's
-body again, reusing its completed and settled-failed steps, so an `--invalidate` glob matching an
-owned step recomputes the outcome and a plain failed step inside it runs again. A fixtures export
-replays a settled frame's failed steps the same way; see [rehearsal](rehearsal.md#fixtures). See
+without running the body, its effects or `child.started`, even if the failure would now succeed. An
+accepted edit to a prompt template therefore does not reach it, and the resume
+[warns](prompts.md#templates-as-execution-dependencies). Cancellation, latched run-budget stops,
+configuration and checkpoint failures, and authoring guards still reject, as do input validation,
+the depth guard and identity refusals, which happen before the frame starts. A failure whose `kind`
+is in `throwOn` rejects too: the frame stays `failed` without a saved outcome, and a resume runs its
+body again. `throwOn` is policy and may change on resume. A settled frame's descendants must be
+declared, as in a settled map. Its name, version, input, schemas and `onError` cannot change on
+resume, and the refusal does not suggest `--accept-code-change`; an unsettled frame may switch
+modes, so a child that failed can be resumed with `onError: 'return'` added. Supersession skips
+settled frames. A fork does not copy frames: it runs a settled frame's body again, reusing its
+completed and settled-failed steps, so an `--invalidate` glob matching an owned step recomputes the
+outcome and a plain failed step inside it runs again. A fixtures export replays a settled frame's
+failed steps the same way; see [rehearsal](rehearsal.md#fixtures). See
 [ADR 0007](decisions/0007-durable-failure-outcomes.md).
 
 `RunOptions.maxChildDepth` defaults to 8, with root depth zero. `--max-child-depth N` on execute or
@@ -236,6 +241,5 @@ revalidated, never served. `--refresh` forces revalidation and imports. Descript
 static; use refresh if external configuration affects module exports. Cache failure falls back to
 validation. Execution always loads the selected module anew and verifies its registered name.
 
-Separate-run `ctx.child`, linked-run IDs and a `run` wait source remain later work tracked by
-[#18](https://github.com/plx/quiet-choir/issues/18). They are not implemented by inline composition.
-No scheduler or distributed worker is introduced.
+A child always runs inside its parent's run. No call starts a separate run, links two runs, or waits
+for another run, and there is no scheduler or distributed worker.

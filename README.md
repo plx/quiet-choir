@@ -513,8 +513,8 @@ settled mappers receive JSON copies of that snapshot. Put captured dependencies 
 so an ordinary mapper-body failure cannot heal and change a downstream fingerprint. Incomplete items
 execute again. A change after an item committed is refused with the changed component named;
 `--accept-code-change` accepts a mapper-only change, keeping committed outcomes and running
-unfinished items with the new mapper. Forks start fresh map journals and use the normal per-step
-reuse rules.
+unfinished items with the new mapper. It keeps them after an edit to a prompt template too, with a
+warning. Forks start fresh map journals and use the normal per-step reuse rules.
 
 ## Durable commands and files
 

@@ -23,6 +23,13 @@ Amended by #873 (2026-12-24): under `requireGrants`, a child role that a run-wid
 no parent role and is not refused for exceeding one, unless `options.profiles` maps it. See the #873
 amendment of [ADR 0063](0063-bound-agents-and-typed-rosters.md).
 
+Amended by #636 (2026-12-24): a child with prompt templates must be declared everywhere, not only
+inside settled maps and settled frames. See
+[ADR 0064](0064-prompt-templates-as-execution-dependencies.md).
+
+Amended by #18 (2026-12-24): separate-run children and a wait source for another run, called later
+work under Consequences, are no longer planned. No workflow or package has needed them.
+
 ## Context
 
 Handwritten scoped contexts cannot record child identity, describe required input or reliably
