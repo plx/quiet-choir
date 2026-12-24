@@ -164,6 +164,8 @@ describe('drainSignal', { timeout: 60_000 }, () => {
     expect(record.steps['plan']?.attemptHistory).toMatchObject([
       { status: 'completed', usage: { costUsd: 1 } },
     ]);
+    // The deadline did not end this session, so nothing says that it was interrupted.
+    expect(record.steps['plan']?.attemptHistory?.[0]).not.toHaveProperty('endedBy');
     expect(record.steps['after']).toBeUndefined();
     expect(record.nextWakeAt).toBeLessThanOrEqual(Date.now());
 
@@ -408,10 +410,15 @@ describe('drainSignal', { timeout: 60_000 }, () => {
       work.finish(first, json('first'));
       await expect(run).rejects.toBeInstanceOf(WorkflowRunError);
       expect(work.started).toEqual([first]);
-      expect(await saved()).toMatchObject({
+      const record = await saved();
+      expect(record).toMatchObject({
         status: 'suspended',
         steps: { [first]: { status: 'completed' } },
       });
+      // Without a cap the refused attempt is saved, but no agent ran in it, so it is no session.
+      const [other = ''] = ['a', 'b'].filter((id) => id !== first);
+      for (const attempt of record.steps[other]?.attemptHistory ?? [])
+        expect(attempt.endedBy).toBe('no-session');
     },
   );
 
@@ -426,7 +433,7 @@ describe('drainSignal', { timeout: 60_000 }, () => {
           ctx.claude.value('plan', {
             prompt: 'plan',
             schema: z.string(),
-            retry: { maxAttempts, delayMs: 1 },
+            retry: { maxAttempts, delayMs: 1, on: ['turn-limit'] },
           }),
         z.string(),
       );
@@ -441,6 +448,8 @@ describe('drainSignal', { timeout: 60_000 }, () => {
     expect(retryable.steps['plan']?.attemptHistory).toMatchObject([
       { status: 'failed', errorKind: 'turn-limit', usage: { costUsd: 7 } },
     ]);
+    // It failed by itself, so it counts as a session that did, and not as an interrupted one.
+    expect(retryable.steps['plan']?.attemptHistory?.[0]).not.toHaveProperty('endedBy');
 
     const again = setup(stateDir);
     const second = runs.run(

@@ -71,7 +71,7 @@ export const failureOriginSchema = z.enum([
  *
  * - `no-session`: no agent ran, because the program did not start, its checkout could not be
  *   prepared, or the attempt was still waiting for its turn when it was stopped or its runner died.
- * - `interruption`: a signal or tick's deadline stopped the run, which can be resumed.
+ * - `interruption`: a signal such as Ctrl-C stopped the run, which can be resumed.
  * - `cancellation`: `workflow cancel` or the embedding application cancelled the run.
  * - `other-failure`: the failure of another step, or of the run itself, stopped the session.
  */

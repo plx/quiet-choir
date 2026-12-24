@@ -97,10 +97,11 @@ the default, so the rule also holds for runs that are older than it.
 **What counts.** A session is an attempt in which an agent ran. An attempt does not count when no
 agent ran, when another step's failure or a cancellation stopped it, or when the provider refused
 it, for load or for an expired login (#791), before it did any work. Everything else counts, also a
-rate limit in the middle of a session and a session that tick's deadline stopped, because those are
-the ways in which a run could repeat a session without an end. Only attempts with the same
-fingerprint, requested model and effort count, and raising the limit that ended the last session
-starts a new count.
+rate limit in the middle of a session and a session that a signal stopped, because those are the
+ways in which a run could repeat a session without an end. Tick's deadline no longer stops a session
+(see [ADR 0029](0029-persist-interruptions-as-resumable-suspensions.md)). Only attempts with the
+same fingerprint, requested model and effort count, and raising the limit that ended the last
+session starts a new count.
 
 **The attempt says why it ended.** The attempts already held definition, kind, cost and limits. They
 did not say why a session was stopped: tick, Ctrl-C, `workflow cancel` and a failing sibling all
