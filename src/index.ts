@@ -399,6 +399,12 @@ export type {
   MergeStepError,
 } from './workflow/runtime/worktree-model.js';
 
+export type { WorkflowHook, WorkflowHooks, WorktreeFiles } from './workflow/runtime/hooks-model.js';
+export type {
+  ConfigurationEntry,
+  ConfigurationSource,
+} from './workflow/runtime/configuration-layers.js';
+
 export type { HarnessIsolation, AgentWorktree } from './workflow/runtime/agent-isolation.js';
 export type {
   AgentEnvironment,

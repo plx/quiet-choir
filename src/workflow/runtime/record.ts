@@ -12,6 +12,7 @@ import {
   type WorktreeStep,
   type WorktreeLedger,
 } from './worktree-schema.js';
+import type { ConfigurationEntry } from './configuration-layers.js';
 import type { ExecSummary, ExecDiagnostics } from './exec-model.js';
 import {
   capturedOutputSchema,
@@ -492,6 +493,12 @@ export interface RunRecord {
   };
   /** Random UUID namespace used to derive Claude attempt session IDs. */
   sessionSalt?: string;
+  /**
+   * Which layer set the settings of new checkouts (`worktrees.files` and `hooks`) in the latest
+   * execution, and which value counts. Absent when no layer sets one. It is for people and for
+   * `workflow inspect`: no execution takes a command from it.
+   */
+  configuration?: ConfigurationEntry[];
   /** Runtime-owned worktree caches, handles, and durable pins. */
   worktrees?: WorktreeLedger;
   /** Nonfatal isolation and cache cleanup diagnostics. */
@@ -1007,6 +1014,19 @@ const recordFieldsSchema = z.object({
         ),
     )
     .optional(),
+  configuration: z
+    .array(
+      z.object({
+        setting: z.enum(['worktrees.files', 'hooks.worktree.created']),
+        source: z.enum(['project', 'workflow', 'options', 'flag']),
+        path: z.string().optional(),
+        value: z.union([z.enum(['auto', 'off']), commandSchema, z.null()]),
+        timeoutMs: z.number().int().positive().optional(),
+        effective: z.boolean(),
+        approvedAt: z.string().optional(),
+      }),
+    )
+    .optional(),
   worktrees: worktreeLedgerSchema.optional(),
   worktreeWarnings: z.array(z.string()).optional(),
   waitWarnings: z.array(z.string()).optional(),
@@ -1512,9 +1532,12 @@ export function withProjectInstructions(
  * Revision 33 (#23) changed only nested shapes: `runBudget.maxStepAgentAttempts`, that metric and the
  * optional `assumedCostUsd`, `nextLimit` and `errorKind` of `budgetStop`, and the optional `endedBy`
  * and `simulated` of an agent attempt in `steps`.
+ * Revision 34 (#773) added the top-level `configuration`, the settings of new checkouts by layer. It
+ * also changed nested shapes: `created` and `copied` of a checkout in `worktrees.caches`, and
+ * `worktrees.files` and `hooks` of `launch.policy`.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 33;
+export const SUPPORTED_SCHEMA_REVISION = 34;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

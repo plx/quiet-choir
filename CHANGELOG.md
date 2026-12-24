@@ -144,6 +144,20 @@
   and the reset is known (#23). If it was the run's only attempt, the run ended `failed`, and tick
   never resumes such a run. The call is made again after the reset, also with `onError: 'return'`.
   These runs use record schema revision 33.
+- Prepare every new checkout once, before its agent or command starts (#773; amends ADR 0022 and ADR
+  0035). First, ignored files are copied: if the repository's main worktree has a
+  `.worktreeinclude`, quiet-choir now runs [waft](https://github.com/plx/waft) without being asked.
+  Agents in the checkout can then read these files, such as `.env`. The run prints the names, and
+  saves only the names. Then a hook runs: `--hook 'worktree.created=npm ci'`, or `hooks` in
+  `defineWorkflow` and `RunOptions`. **If your repository has a `.worktreeinclude`, install waft or
+  pass `--worktree-files off`**; without waft a run now stops at its first new checkout, before the
+  agent starts. `--worktree-files` also takes a command that replaces waft. A command that fails is
+  a configuration error: it is never retried or settled, and a resume runs it again. Snapshots never
+  contain what either step made. A resume, `answer --resume` and `tick` use both flags again, and
+  `--hook worktree.created=` switches a hook off. A dry run only says what would run.
+  `workflow inspect` shows each value and its source. With a fixture harness only flags and
+  `RunOptions` count. The merge-down, execute-epic-ticket and epic-burndown packages ask for neither
+  step. The new fields are record schema revision 34.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that

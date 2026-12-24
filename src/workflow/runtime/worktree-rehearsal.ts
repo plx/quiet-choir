@@ -56,6 +56,7 @@ import { CheckpointError } from './checkpoint.js';
 import { ConfigurationError } from './configuration-error.js';
 import { filePath } from './files.js';
 import type { ProcessRunner } from './exec-model.js';
+import { commandText, hookCommand } from './configuration-layers.js';
 import { digest } from './json.js';
 import { refusedMerge } from './merge-refusal.js';
 import type { HarnessInvocation, StepContext } from './model.js';
@@ -89,6 +90,7 @@ import type {
 } from './worktree-model.js';
 import type { MergePreparation, ResolvedWorktree, WorktreeStep } from './worktree-schema.js';
 import { resolveWorktree } from './worktree-schema.js';
+import { filesCommand, mainWorktree, type PreparationSettings } from './worktree-preparation.js';
 import {
   defaultWorktreeRoot,
   gitVersionRefusal,
@@ -287,6 +289,7 @@ export class WorktreeRehearsal {
     ) => HarnessInvocation,
     private readonly runSignal?: AbortSignal,
     private readonly probe = false,
+    private readonly settings: PreparationSettings = { files: 'off' },
   ) {
     this.runner = runner;
     this.readOnly = runner === undefined ? undefined : new WorktreeGit(runner, true);
@@ -597,6 +600,28 @@ export class WorktreeRehearsal {
   }
 
   /**
+   * What a real run would do first in a new checkout of `repo`, without doing it. It only reads: it
+   * looks for waft's files in the main worktree and for waft on PATH, so a missing waft fails the
+   * rehearsal as it fails the real run, and an unusable main worktree gives the real warning.
+   * Undefined without a repository.
+   */
+  private async preparation(
+    repo: string | null,
+    invocation: HarnessInvocation,
+  ): Promise<Extract<RehearsalWorktreeEvent, { kind: 'isolation' }>['preparation']> {
+    const checks = repo === null ? undefined : this.targetChecks(repo, invocation);
+    if (checks === undefined) return undefined;
+    const { files, hook } = this.settings;
+    const main = files === 'auto' ? await mainWorktree(checks, invocation) : null;
+    const copies = await filesCommand(files, checks.repo, main, (message) => this.warn(message));
+    const command = hookCommand(hook);
+    return {
+      files: copies?.name ?? null,
+      hook: command === null ? null : commandText(command),
+    };
+  }
+
+  /**
    * `ctx.worktree` without a checkout: after the real run's ledger checks, a placeholder handle at
    * the commit a real one would pin. Its directory is never created, and its tree never changes.
    * The temporary checkpoint's `step.worktree` is what later tells it from a foreign handle. The
@@ -613,6 +638,7 @@ export class WorktreeRehearsal {
     const repo = await this.repo(invocation);
     if (repo !== null) await this.initialize(repo, invocation);
     const start = await this.start(repo, base, step, invocation);
+    const preparation = await this.preparation(repo, invocation);
     const handle: WorktreeHandle = {
       id: `dry-run:${digest([id, step.fingerprint])}`,
       path: this.placeholder(repo, `handle:${id}`),
@@ -636,6 +662,7 @@ export class WorktreeRehearsal {
         base: handle.base,
         baseSource: start.baseSource,
         cwd: handle.path,
+        ...(preparation && { preparation }),
       },
     };
   }
@@ -690,8 +717,13 @@ export class WorktreeRehearsal {
     if (repo !== null) await this.initialize(repo, invocation);
     let state: WorktreeStep;
     let baseSource: 'resolved' | 'recorded' | 'placeholder';
+    // Whether a real run would prepare the checkout: a new one, or that of a handle of the resumed
+    // run, which is usually gone.
+    let unprepared = true;
     if ('id' in parsed) {
       const { change, recorded } = this.handleState(parsed);
+      unprepared =
+        recorded && this.record.worktrees?.caches[digest(parsed.path)]?.created === undefined;
       baseSource = recorded ? 'recorded' : repo === null ? 'placeholder' : 'resolved';
       state = { ...change, files: [...change.files], path: parsed.path, handleId: parsed.id };
     } else {
@@ -706,6 +738,7 @@ export class WorktreeRehearsal {
         files: [],
       };
     }
+    const preparation = unprepared ? await this.preparation(repo, invocation) : undefined;
     let inside = '';
     if (repo !== null) {
       const canonical = await realpath(logicalCwd);
@@ -734,6 +767,7 @@ export class WorktreeRehearsal {
         base: state.base,
         baseSource,
         cwd,
+        ...(preparation && { preparation }),
       },
     };
   }

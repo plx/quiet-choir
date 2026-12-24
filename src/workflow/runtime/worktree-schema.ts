@@ -105,6 +105,12 @@ export const worktreeLedgerSchema = z.object({
       outcome: z.enum(['running', 'completed', 'failed']),
       setupPaths: z.array(text).optional(),
       preparedPaths: z.array(text).optional(),
+      created: z
+        .object({ steps: z.array(z.enum(['files', 'hook'])), paths: z.array(text) })
+        .optional(),
+      copied: z
+        .object({ names: z.array(text), omitted: z.number().int().positive().optional() })
+        .optional(),
     }),
   ),
   handles: z.record(
@@ -140,19 +146,37 @@ export interface WorktreeLedger {
       /** Last effect outcome, used by automatic retention policy. */
       outcome: 'running' | 'completed' | 'failed';
       /**
-       * Untracked paths that `worktrees.setup` created in the latest preparation, relative to the
-       * checkout root (a new directory is one entry); capture never stages them. Absent when no
-       * setup ran or it created none.
+       * Untracked paths that the latest preparation left (ignored files that were copied, the hook
+       * `worktree.created` and `worktrees.setup`), relative to the checkout root (a new directory is
+       * one entry); capture never stages them. Absent when there are none.
        */
       setupPaths?: readonly string[];
       /**
        * Everything Git ignores or does not track that preparation put in this shared checkout,
        * named as `git status --ignored=matching` does, relative to the checkout root. A snapshot
-       * never contains it. Absent for a per-call checkout, and while setup runs: after one that did
-       * not finish, the next preparation counts everything it finds, even if the policy has no setup
-       * any more. So a handle that never had a setup has an empty list.
+       * never contains it. Absent for a per-call checkout, and while a preparation runs: after one
+       * that did not finish, the next preparation counts everything it finds, even if nothing
+       * prepares checkouts any more. So a handle that was never prepared has an empty list.
        */
       preparedPaths?: readonly string[];
+      /**
+       * Which of the steps that run once in a checkout have finished in this shared one, and every
+       * path they left there, named as in `preparedPaths`. The reset before an effect keeps these
+       * paths. Absent when none has finished; then they run, or run again, before the next effect.
+       */
+      created?: {
+        /** `files`: the ignored files were copied. `hook`: `worktree.created` succeeded. */
+        readonly steps: readonly ('files' | 'hook')[];
+        /** Relative to the checkout root. */
+        readonly paths: readonly string[];
+      };
+      /** The ignored files that were copied into this checkout, by name, never their contents. */
+      copied?: {
+        /** Relative to the checkout root, at most 50. A whole ignored directory is one name. */
+        readonly names: readonly string[];
+        /** How many more there were. */
+        readonly omitted?: number | undefined;
+      };
     }
   >;
   /** Shared checkout identities and latest committed snapshots. */

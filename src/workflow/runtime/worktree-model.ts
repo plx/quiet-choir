@@ -1,3 +1,4 @@
+import type { WorktreeFiles } from './hooks-model.js';
 import type { ErrorMode, StepContext, StepError } from './model.js';
 
 /** A ref resolved once, or an explicitly pinned commit. */
@@ -88,8 +89,9 @@ export interface WorktreeSetupContext extends Omit<StepContext, 'exec'> {
 /**
  * Run-wide cache policy, independent of the semantic identity of an isolated call. It can be
  * declared on the root workflow definition (`defineWorkflow({ worktrees })`) and supplied as
- * `RunOptions.worktrees` (the CLI's `--worktree-keep` and `--worktree-root`); a field the options
- * set replaces the definition's field. No field enters step identity or the workflow fingerprint.
+ * `RunOptions.worktrees` (the CLI's `--worktree-keep`, `--worktree-root` and `--worktree-files`); a
+ * field the options set replaces the definition's field. No field enters step identity or the
+ * workflow fingerprint.
  */
 export interface WorktreePolicy {
   /**
@@ -104,6 +106,13 @@ export interface WorktreePolicy {
    * `'all'` keeps every checkout.
    */
   readonly keep?: 'all' | 'failed' | 'none';
+  /**
+   * How ignored files, such as `.env`, get into a new checkout, once per checkout and before the
+   * hook `worktree.created` and `setup`. By default (`'auto'`) waft copies them if the repository's
+   * main worktree has a `.worktreeinclude`. Agents in the checkout can read the copies. A snapshot
+   * never contains them.
+   */
+  readonly files?: WorktreeFiles;
   /**
    * Provision dependencies after creation/reset; honor the supplied cancellation signal. Ignored and
    * untracked files that setup creates are left out of the captured snapshot, also when the agent

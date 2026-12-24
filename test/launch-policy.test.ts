@@ -471,10 +471,63 @@ describe('sticky launch policy', { timeout: 60_000 }, () => {
     expect((await f.record()).launch?.policy?.worktrees).toEqual({ keep: 'none', root: caches });
   });
 
+  it('records --worktree-files and --hook, inherits each on a resume and a tick, and emits them', async () => {
+    const f = await setup('worktree');
+    const log = join(f.root, 'state', 'log.txt');
+    const hook = (word: string) => ({ 'worktree.created': `echo ${word} >> '${log}'` });
+    const caches = await mkdtemp(join(tmpdir(), 'choir-launch-caches-'));
+    roots.push(caches);
+    const first = ok(
+      await f.execute({ worktrees: { root: caches, files: 'off' }, hooks: hook('one') }),
+    );
+    const flags = (word: string) => [
+      '--worktree-files',
+      'off',
+      '--hook',
+      `worktree.created=echo ${word} >> '${log}'`,
+    ];
+    expect(first.resumeCommand?.slice(-4)).toEqual(flags('one'));
+    // A tick has neither flag, and an explicit hook replaces only the hook.
+    expect(ok(await f.resume({}, { waitModeOnce: 'suspend' })).resumeCommand?.slice(-4)).toEqual(
+      flags('one'),
+    );
+    expect(ok(await f.resume({}, { hooks: hook('two') })).resumeCommand?.slice(-4)).toEqual(
+      flags('two'),
+    );
+    expect((await f.record()).launch?.policy).toMatchObject({
+      worktrees: { files: 'off' },
+      hooks: hook('two'),
+    });
+    f.state.mode = 'advance';
+    const completed = ok(await f.resume());
+    expect(completed.configuration).toEqual([
+      { setting: 'worktrees.files', source: 'flag', value: 'off', effective: true },
+      {
+        setting: 'hooks.worktree.created',
+        source: 'flag',
+        value: { shell: hook('two')['worktree.created'] },
+        effective: true,
+      },
+    ]);
+    // It ran for the one checkout, although the harness is a fixture: a flag is given for the run.
+    expect(await readFile(log, 'utf8')).toBe('two\n');
+  });
+
+  it('switches a recorded hook off with an empty one, and refuses a blank command', async () => {
+    const f = await setup();
+    ok(await f.execute({ hooks: { 'worktree.created': 'exit 1' } }));
+    const off = ok(await f.resume({}, { hooks: { 'worktree.created': null } }));
+    expect(off.resumeCommand?.slice(-2)).toEqual(['--hook', 'worktree.created=']);
+    expect((await f.record()).launch?.policy?.hooks).toEqual({ 'worktree.created': null });
+    for (const extra of [{ hooks: { 'worktree.created': ' ' } }, { worktrees: { files: '' } }])
+      expect(await f.resume({}, extra)).toMatchObject({ ok: false, code: 'usage.flag' });
+  });
+
   it('records no worktree field without the flags and refuses a relative root from a plan', async () => {
     const f = await setup();
     expect(ok(await f.execute()).status).toBe('suspended');
     expect((await f.record()).launch?.policy).not.toHaveProperty('worktrees');
+    expect((await f.record()).launch?.policy).not.toHaveProperty('hooks');
     // A relative root from a plan is refused before anything runs.
     const refused = await f.resume({}, { worktrees: { root: 'relative' } });
     expect(refused).toMatchObject({ ok: false, code: 'usage.flag' });

@@ -19,6 +19,7 @@ import { Args, type Interfaces } from '@oclif/core';
 
 import { WorkflowCommand } from '../../cli/workflow-command.js';
 import { requestedFull } from '../../cli/workflow-errors.js';
+import { configurationLines } from '../../cli/inspection-view.js';
 import { formatWorkflowDiagnostic } from '../../cli/presentation.js';
 import {
   readHarnessSelection,
@@ -79,7 +80,7 @@ export default class WorkflowExecute extends WorkflowCommand {
     let harness: HarnessSelection;
     let worktrees: ReturnType<typeof worktreePlan>;
     try {
-      worktrees = worktreePlan(flags['worktree-keep'], flags['worktree-root'], process.cwd());
+      worktrees = worktreePlan(flags, process.cwd());
       runBudget = parseRunBudget(
         flags['max-run-cost-usd'],
         flags['max-run-agent-attempts'],
@@ -243,6 +244,15 @@ export default class WorkflowExecute extends WorkflowCommand {
   /** Print a rehearsal's warnings and one-line summary to stderr, on success and failure alike. */
   private rehearsalSummary(report: RehearsalReport): void {
     for (const warning of report.warnings) this.logToStderr(`Warning: ${warning}`);
+    for (const line of configurationLines(report.summary ?? {})) this.logToStderr(line);
+    const { files = null, hook = null } = report.checkoutPreparation ?? {};
+    if (files !== null || hook !== null)
+      this.logToStderr(
+        `The real run prepares each new checkout first: ${[
+          ...(files === null ? [] : [`copy ignored files with ${files}`]),
+          ...(hook === null ? [] : [`run ${hook}`]),
+        ].join(', then ')}. Nothing of it ran here.`,
+      );
     const commands = (source: 'synthesized' | 'fixture' | 'live'): string =>
       String(report.commands.filter((entry) => entry.outputSource === source).length);
     const live = commands('live');

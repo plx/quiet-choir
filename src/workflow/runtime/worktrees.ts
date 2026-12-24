@@ -6,6 +6,14 @@ import { lstat, mkdir, readdir, readlink, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { WorktreeGit, changedFiles, commitId } from '../../worktrees/git.js';
 import type { ProcessRunner } from './exec-model.js';
+import { hookCommand } from './configuration-layers.js';
+import {
+  CheckoutPreparation,
+  filesCommand,
+  mainWorktree,
+  type NewCheckout,
+  type PreparationSettings,
+} from './worktree-preparation.js';
 import type { HarnessInvocation, StepContext } from './model.js';
 import type { RunRecord, StepRecord, AttemptRecord } from './record.js';
 import type {
@@ -37,6 +45,8 @@ import {
   capturePathspecs,
   capturedSymlinks,
   coveringName,
+  exactPattern,
+  hasTrackedChange,
   rawTreeChanges,
   stepNames,
   symlinkEscapes,
@@ -358,6 +368,9 @@ function fileList(files: readonly string[]): string {
   return `${files.slice(0, filesShown).join(', ')}${more > 0 ? `, and ${String(more)} more` : ''}`;
 }
 
+/** Names of copied files that the run saves for one checkout. */
+const copiedNamesKept = 50;
+
 /** The failure of a call with `access: 'read'` that changed its checkout. */
 function readViolation(id: string, files: WorktreeChange['files']): Error {
   return Object.assign(
@@ -396,7 +409,10 @@ export class RunWorktrees {
   private readonly locks = new HandleLocks();
   /** The base pins of per-call isolation that this execution made or is making, by commit. */
   private readonly basePins = new Map<string, Promise<void>>();
+  /** The repository's main worktree (null when it is bare), looked up once per execution. */
+  private main: Promise<string | null> | undefined;
   private readonly git: WorktreeGit | undefined;
+  private readonly preparation: CheckoutPreparation | undefined;
 
   public constructor(
     private readonly record: RunRecord,
@@ -413,8 +429,11 @@ export class RunWorktrees {
      * every Git command here is refused before it reaches the runner.
      */
     private readonly rehearsal = false,
+    /** What prepares new checkouts. `workflow clean` and `rm` make none and leave it out. */
+    private readonly settings: PreparationSettings = { files: 'off' },
   ) {
     this.git = runner === undefined ? undefined : new WorktreeGit(runner);
+    this.preparation = runner === undefined ? undefined : new CheckoutPreparation(runner, settings);
     checkWorktreePolicy(policy);
   }
 
@@ -551,23 +570,73 @@ export class RunWorktrees {
     return this.initialization;
   }
 
+  /** The repository's main worktree, or null when it is bare. Memoized once it is found. */
+  private mainWorktree(
+    ledger: WorktreeLedger,
+    invocation: HarnessInvocation,
+  ): Promise<string | null> {
+    const shared = { ...invocation, signal: this.runSignal ?? invocation.signal };
+    this.main ??= mainWorktree(
+      {
+        git: this.driver(),
+        repo: ledger.repo,
+        administer: async (work) =>
+          administer(await this.adminKey(ledger, shared), shared.signal, work),
+      },
+      shared,
+    ).catch((error: unknown) => {
+      this.main = undefined;
+      throw error;
+    });
+    return this.main;
+  }
+
   /**
-   * Run setup in a ready checkout and return the names of what preparation put there: everything
-   * that Git ignores or does not track, except what an earlier step on the handle left and this
-   * setup did not change. A whole ignored or new directory is one name. The untracked names are
-   * saved, because staging passes over them. All names are saved only for a handle, whose ignored
-   * files outlive this step and a resume; the ledger is written often, and a build in setup can
-   * leave thousands of them.
+   * What copies ignored files into the checkout of `cache`, or null when nothing does or it was
+   * done. Called before `git worktree add` too, so that no checkout is made when waft is missing.
    */
-  private async setUp(
+  private async filesFor(
+    ledger: WorktreeLedger,
+    cache: WorktreeLedger['caches'][string] | undefined,
+    invocation: HarnessInvocation,
+  ): Promise<Awaited<ReturnType<typeof filesCommand>>> {
+    const { files } = this.settings;
+    if (files === 'off' || cache?.created?.steps.includes('files')) return null;
+    const main = files === 'auto' ? await this.mainWorktree(ledger, invocation) : null;
+    return filesCommand(files, ledger.repo, main, (message) => {
+      this.warn(message);
+    });
+  }
+
+  /**
+   * Make a ready checkout usable: copy the ignored files and run the hook, each once per checkout,
+   * and then run `worktrees.setup`. Returns the names of what this put there: everything that Git
+   * ignores or does not track, except what an earlier step on the handle left and nothing here
+   * changed. A whole ignored or new directory is one name. The untracked names are saved, because
+   * staging passes over them. All names are saved only for a handle, whose files outlive this step
+   * and a resume; the ledger is written often, and a build can leave thousands of them. What a
+   * command or a local step does in a checkout of its own is not captured (`captures` is false), so
+   * nothing is listed there.
+   */
+  private async prepareCheckout(
     context: WorktreeSetupContext,
-    cache: WorktreeLedger['caches'][string],
-    shared: boolean,
+    ledger: WorktreeLedger,
+    { cache, fresh }: { cache: WorktreeLedger['caches'][string]; fresh: boolean },
+    {
+      shared,
+      captures,
+      access,
+    }: { shared: boolean; captures: boolean; access: NewCheckout['access'] },
     invocation: HarnessInvocation,
   ): Promise<ReadonlySet<string>> {
+    const { setup } = this.policy;
     const prior = cache.preparedPaths;
-    // A handle without the list is new, or had a setup that did not finish: list what is there.
-    if (this.policy.setup === undefined && (prior || !shared)) return new Set(prior);
+    const files = await this.filesFor(ledger, cache, invocation);
+    const { hook } = this.settings;
+    const command = cache.created?.steps.includes('hook') ? null : hookCommand(hook);
+    const creates = files !== null || command !== null;
+    // A handle without the list is new, or had a preparation that did not finish: list what is there.
+    if (!creates && setup === undefined && (prior || !shared)) return new Set(prior);
     const status = async (): Promise<string> =>
       (
         await this.driver().run(
@@ -579,19 +648,81 @@ export class RunWorktrees {
     let before = new Map<string, string>();
     if (prior) {
       before = await fileStates(cache.path, stepNames(untrackedPaths(await status(), true), prior));
-      // Without the list, a preparation after an interrupted setup counts everything it finds.
+      // Without the list, a preparation after an interrupted one counts everything it finds.
       delete cache.preparedPaths;
       await this.save();
     }
-    await this.policy.setup?.(context);
-    const after = await fileStates(cache.path, before.keys());
-    const present = await status();
-    const untracked = untrackedPaths(present);
-    if (untracked.length) cache.setupPaths = untracked;
-    else delete cache.setupPaths;
-    const prepared = untrackedPaths(present, true).filter(
-      (name) => !before.has(name) || before.get(name) !== after.get(name),
-    );
+    const listed = async (present: string): Promise<string[]> => {
+      const after = await fileStates(cache.path, before.keys());
+      const untracked = untrackedPaths(present);
+      if (untracked.length) cache.setupPaths = untracked;
+      else delete cache.setupPaths;
+      return untrackedPaths(present, true).filter(
+        (name) => !before.has(name) || before.get(name) !== after.get(name),
+      );
+    };
+    let prepared: string[] | undefined;
+    if (creates) {
+      const checkout: NewCheckout = {
+        path: cache.path,
+        base: context.base,
+        access,
+        source: ledger.repo,
+        main: await this.mainWorktree(ledger, invocation),
+      };
+      const { preparation } = this;
+      if (!preparation) throw new Error('Unreachable: driver() requires the runner.');
+      let present = '';
+      if (files) {
+        const known = new Set(fresh ? [] : untrackedPaths(await status(), true));
+        await preparation.copyFiles(files.name, files.command(cache.path), checkout, invocation);
+        present = await this.restoreTracked(
+          context,
+          cache.path,
+          `the command that copies ignored files (${files.name})`,
+          status,
+          invocation,
+        );
+        const names = untrackedPaths(present, true).filter((name) => !known.has(name));
+        await this.recordCopied(ledger, cache, files.name, names, preparation);
+      }
+      if (hook && command !== null) {
+        await preparation.runHook(
+          hook,
+          command,
+          checkout,
+          await this.adminKey(ledger, invocation),
+          invocation,
+        );
+        present = await this.restoreTracked(
+          context,
+          cache.path,
+          'the hook worktree.created',
+          status,
+          invocation,
+        );
+      }
+      if (captures) prepared = await listed(present);
+      if (shared && prepared) {
+        // Saved only now: after an interruption both run again, so both must be safe to repeat.
+        cache.created = {
+          steps: [
+            ...new Set([
+              ...(cache.created?.steps ?? []),
+              ...(files ? ['files' as const] : []),
+              ...(command === null ? [] : ['hook' as const]),
+            ]),
+          ],
+          paths: [...new Set([...(cache.created?.paths ?? []), ...prepared])],
+        };
+        await this.save();
+      }
+    }
+    if (setup !== undefined || prepared === undefined) {
+      await setup?.(context);
+      if (!captures) return new Set();
+      prepared = await listed(await status());
+    }
     if (shared) cache.preparedPaths = prepared;
     await this.save();
     return new Set(prepared);
@@ -611,6 +742,63 @@ export class RunWorktrees {
       invocation,
       { input: pathspecs.map((pathspec) => `${pathspec}\0`).join('') },
     );
+  }
+
+  /**
+   * Put tracked files back as they were in the starting commit, if `source` changed them, with a
+   * warning: such a change would otherwise count as the agent's, or vanish before a handle's first
+   * step. Returns the checkout's `status`, taken after that.
+   */
+  private async restoreTracked(
+    context: WorktreeSetupContext,
+    path: string,
+    source: string,
+    status: () => Promise<string>,
+    invocation: HarnessInvocation,
+  ): Promise<string> {
+    const present = await status();
+    const git = this.driver();
+    const moved = (await git.text(path, ['rev-parse', 'HEAD'], invocation)) !== context.base;
+    if (!moved && !hasTrackedChange(present)) return present;
+    // A submodule whose own files changed still has the recorded commit.
+    const diff = ['diff-index', '-z', '--no-renames', '--ignore-submodules=dirty', context.base];
+    const changed: string[] = [];
+    for (const { oldMode, newMode, oldOid, path: file } of rawTreeChanges(
+      (await git.run(path, [...diff, '--'], invocation)).stdout,
+    ))
+      // Git also names a file that it would only store in another form; see `stage`.
+      if (oldMode !== newMode || !(await holdsBlob(join(path, file), oldOid))) changed.push(file);
+    if (!changed.length && !moved) return present;
+    this.warn(
+      `Step ${context.stepId}: ${source} ${[
+        ...(changed.length ? [`changed tracked files: ${fileList(changed)}`] : []),
+        ...(moved ? ['moved HEAD'] : []),
+      ].join(
+        ' and ',
+      )}. The runtime restored the starting commit. What prepares a checkout may only add files that Git ignores or does not track.`,
+    );
+    await git.run(path, ['reset', '--hard', context.base], invocation);
+    return status();
+  }
+
+  /** Save the names of copied files, and tell the operator about the first ones of the run. */
+  private async recordCopied(
+    ledger: WorktreeLedger,
+    cache: WorktreeLedger['caches'][string],
+    name: string,
+    found: readonly string[],
+    preparation: CheckoutPreparation,
+  ): Promise<void> {
+    if (!found.length) return;
+    const first = Object.values(ledger.caches).every(({ copied }) => copied === undefined);
+    const names = [...new Set([...(cache.copied?.names ?? []), ...found])];
+    const omitted = (cache.copied?.omitted ?? 0) + Math.max(0, names.length - copiedNamesKept);
+    cache.copied = {
+      names: names.slice(0, copiedNamesKept),
+      ...(omitted ? { omitted } : {}),
+    };
+    if (first) preparation.copied(name, fileList(found));
+    await this.save();
   }
 
   /**
@@ -637,7 +825,7 @@ export class RunWorktrees {
     const undecodable = names.filter((name) => name.includes('\uFFFD'));
     if (undecodable.length)
       throw new Error(
-        `Cannot leave files that worktrees.setup created out of the snapshot, because their names are not valid UTF-8: ${fileList(undecodable)}.`,
+        `Cannot leave files that prepared the checkout out of the snapshot, because their names are not valid UTF-8: ${fileList(undecodable)}.`,
       );
     const pathspecs = names.map((name) => `:(top,literal)${name}`);
     await this.restoreIndex(path, start, pathspecs, invocation);
@@ -645,7 +833,7 @@ export class RunWorktrees {
   }
 
   /**
-   * Stage everything a capture may take, reading setup's paths from the saved ledger entry. Staging
+   * Stage everything a capture may take, reading the prepared paths from the saved ledger entry. Staging
    * a file again can store it in another form, such as one committed with CRLF that .gitattributes
    * now declares as text. A file with exactly the bytes that `start` stores keeps that blob, so a
    * capture never reports a file that only Git changes. Returns the `prepared` names that had to be
@@ -843,13 +1031,15 @@ export class RunWorktrees {
     base: string,
     id: string,
     context: Omit<StepContext, 'exec'>,
-  ): Promise<WorktreeLedger['caches'][string]> {
+  ): Promise<{ cache: WorktreeLedger['caches'][string]; fresh: boolean }> {
     const git = this.driver(),
       invocation = this.invocation(id, context);
     if (!within(join(ledger.root, `${this.record.id}-${ledger.namespace}`), path))
       throw new Error('Worktree cache is outside this run’s directory.');
     const key = digest(path);
     const prior = ledger.caches[key];
+    // Nothing is created when its preparation cannot run.
+    await this.filesFor(ledger, prior, invocation);
     const cache: WorktreeLedger['caches'][string] = (ledger.caches[key] = {
       path,
       stepId: id,
@@ -857,6 +1047,8 @@ export class RunWorktrees {
       state: prior?.state ?? 'planned',
       outcome: 'running',
       ...(prior?.preparedPaths && { preparedPaths: prior.preparedPaths }),
+      ...(prior?.created && { created: prior.created }),
+      ...(prior?.copied && { copied: prior.copied }),
     });
     await this.save();
     let stat = await lstatIfPresent(path);
@@ -889,8 +1081,11 @@ export class RunWorktrees {
         stat = undefined;
       }
     }
-    if (!stat) {
+    const fresh = !stat;
+    if (fresh) {
       delete cache.preparedPaths;
+      delete cache.created;
+      delete cache.copied;
       if (cache.state !== 'planned') {
         // Saved before Git starts, so that a later cleanup finds this checkout if Git is killed.
         cache.state = 'planned';
@@ -922,11 +1117,36 @@ export class RunWorktrees {
       if (top !== path || common !== expected)
         throw new Error('Worktree cache no longer belongs to the recorded repository.');
       await git.run(path, ['reset', '--hard', base], invocation);
-      await git.run(path, ['clean', '-ffd'], invocation);
+      const spared = await this.sparedPaths(cache, invocation);
+      await git.run(
+        path,
+        ['clean', '-ffd', ...spared.flatMap((name) => ['-e', exactPattern(name)])],
+        invocation,
+      );
+      if (spared.length) cache.setupPaths = spared;
     }
     cache.state = 'ready';
     await this.save();
-    return cache;
+    return { cache, fresh };
+  }
+
+  /**
+   * What the reset of a handle must not delete: the paths that the copied files and the hook left,
+   * as far as Git would clean them. Git leaves ignored files alone by itself. After the reset these
+   * are the only untracked files, so staging passes over exactly them.
+   */
+  private async sparedPaths(
+    cache: WorktreeLedger['caches'][string],
+    invocation: HarnessInvocation,
+  ): Promise<string[]> {
+    const kept = new Set(cache.created?.paths);
+    if (!kept.size) return [];
+    const { stdout } = await this.driver().run(
+      cache.path,
+      ['status', '--porcelain', '-z', '--untracked-files=all'],
+      invocation,
+    );
+    return [...new Set(untrackedPaths(stdout).flatMap((path) => coveringName(path, kept) ?? []))];
   }
 
   private async directory(
@@ -970,9 +1190,9 @@ export class RunWorktrees {
       files: [],
     };
     await this.save();
-    const cache = await this.ensureCache(ledger, saved.handle.path, saved.latest, id, context);
+    const ready = await this.ensureCache(ledger, saved.handle.path, saved.latest, id, context);
     const cwd = await this.directory(ledger, saved.handle.path, this.record.cwd);
-    await this.setUp(
+    await this.prepareCheckout(
       {
         ...setupContext(context),
         cwd,
@@ -981,11 +1201,12 @@ export class RunWorktrees {
         runId: this.record.id,
         stepId: id,
       },
-      cache,
-      true,
+      ledger,
+      ready,
+      { shared: true, captures: true, access: 'write' },
       invocation,
     );
-    cache.outcome = 'completed';
+    ready.cache.outcome = 'completed';
     return { ...saved.handle };
   }
 
@@ -1028,7 +1249,8 @@ export class RunWorktrees {
       await this.save();
       if (!saved) await this.pinBase(ledger, base, invocation);
       const cwd = await this.directory(ledger, path, logicalCwd);
-      const cache = await this.ensureCache(ledger, path, start, id, context);
+      const ready = await this.ensureCache(ledger, path, start, id, context);
+      const { cache } = ready;
       const setup = {
         ...setupContext(context),
         cwd,
@@ -1040,13 +1262,18 @@ export class RunWorktrees {
       // Only an agent's result has a place for its change. What a command or a local step writes in a
       // fresh checkout is thrown away with it, so nothing is listed, staged, committed or pinned.
       const captures = saved !== undefined || step.kind === 'agent';
-      let prepared: ReadonlySet<string> = new Set();
-      if (captures) prepared = await this.setUp(setup, cache, saved !== undefined, invocation);
-      else await this.policy.setup?.(setup);
+      const access = !('id' in parsed) && parsed.access === 'read' ? 'read' : 'write';
+      const prepared = await this.prepareCheckout(
+        setup,
+        ledger,
+        ready,
+        { shared: saved !== undefined, captures, access },
+        invocation,
+      );
       // The tree a read-only call must leave as it is. It can differ from the base's before the call,
       // since setup may modify tracked files.
       let expected: string | undefined;
-      if (!('id' in parsed) && parsed.access === 'read') {
+      if (access === 'read') {
         await this.stage(ledger, path, start, prepared, invocation);
         expected = commitId(await this.driver().text(path, ['write-tree'], invocation));
       }
@@ -1091,7 +1318,7 @@ export class RunWorktrees {
           }
           if (left.length)
             this.warn(
-              `Step ${id} added files that worktrees.setup had put in its checkout; its snapshot leaves them out: ${fileList(left)}.`,
+              `Step ${id} added files that the preparation of its checkout had put there; its snapshot leaves them out: ${fileList(left)}.`,
             );
           const tree = commitId(await git.text(path, ['write-tree'], capture));
           const treeOf = async (commit: string): Promise<string> =>
@@ -1331,6 +1558,7 @@ export class RunWorktrees {
       }
       cache.state = 'removed';
       delete cache.preparedPaths;
+      delete cache.created;
       return undefined;
     } catch (error) {
       if (error instanceof CheckpointError) throw error;

@@ -7,11 +7,36 @@ import {
   stepNames,
   symlinkEscapes,
   untrackedPaths,
+  exactPattern,
+  hasTrackedChange,
 } from '../src/workflow/runtime/worktree-capture.js';
 
 const oid = 'a'.repeat(40);
 const other = 'b'.repeat(40);
 const zero = '0'.repeat(40);
+
+describe('hasTrackedChange', () => {
+  it.each([
+    ['', false],
+    ['?? new\0!! .env\0', false],
+    ['?? new\0 M a.txt\0', true],
+    ['D  gone\0', true],
+    ['R  now\0?? then\0', true],
+  ])('%j', (output, changed) => {
+    expect(hasTrackedChange(output)).toBe(changed);
+  });
+});
+
+describe('exactPattern', () => {
+  it.each([
+    ['node_modules', '/node_modules'],
+    ['a b/[x]*?', '/a\\ b/\\[x]\\*\\?'],
+    ['back\\slash', '/back\\\\slash'],
+    ['!not #this', '/!not\\ #this'],
+  ])('%s', (path, pattern) => {
+    expect(exactPattern(path)).toBe(pattern);
+  });
+});
 
 describe('untrackedPaths', () => {
   it.each([

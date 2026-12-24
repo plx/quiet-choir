@@ -649,7 +649,17 @@ another session of the step) and `errorKind` (how its last session failed). An a
 replay unchanged. A resume applies the default limit of 3 to them and counts their attempts, except
 cancelled ones, which do not say why they ended. A revision-32 build cannot read a record that this
 limit stopped (`run.incompatible`), and refuses to resume, fork or rewrite any other revision-33
-record.
+record. Revision 34 (#773) adds the top-level `configuration`: one entry per layer that sets
+`worktrees.files` or the hook `worktree.created` in the latest execution, as
+`{setting, source, path?, value, timeoutMs?, effective, approvedAt?}`
+([new checkouts](worktrees.md#prepare-new-checkouts)). It is there to be read; no execution takes a
+command from it. Nested, a checkout in `worktrees.caches` gains the optional `copied`, the names of
+ignored files that were copied into it, and for a `ctx.worktree` handle `created`, which of the
+copying and the hook are done and what they left. `launch.policy` gains `worktrees.files` and
+`hooks`, the text of the two flags. Older records read and resume unchanged. A checkout that such a
+run still has counts as not prepared, so its next step copies the files and runs the hook there. A
+revision-33 build cannot read a record whose launch policy has one of the flags, and refuses to
+resume, fork or rewrite any other revision-34 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

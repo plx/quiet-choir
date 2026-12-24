@@ -41,6 +41,8 @@ import {
   selectedAdapters,
 } from './harness-selection.js';
 import { checkWorktreeKeep, checkWorktreeRoot } from '../runtime/worktree-policy.js';
+import { checkFilesFlag, checkHooks } from '../runtime/hooks-model.js';
+import { fixtureNotices, flagLayer } from './configuration-notices.js';
 import {
   closestClaudeTool,
   unrecognizedClaudeTools,
@@ -811,6 +813,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       let selection = plan.kind === 'workflow.execute' ? plan.harness : undefined;
       let waitMode = plan.kind === 'workflow.execute' ? plan.waitMode : undefined;
       let worktreeFlags = plan.kind === 'workflow.execute' ? plan.worktrees : undefined;
+      let hookFlags = plan.kind === 'workflow.execute' ? plan.hooks : undefined;
+      if (hookFlags !== undefined) checkHooks(hookFlags, '--hook');
       if (worktreeFlags?.keep !== undefined)
         checkWorktreeKeep(worktreeFlags.keep, '--worktree-keep');
       if (worktreeFlags?.root !== undefined) {
@@ -818,6 +822,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         if (!isAbsolute(worktreeFlags.root))
           throw new Error('--worktree-root must be resolved to an absolute path.');
       }
+      if (worktreeFlags?.files !== undefined) checkFilesFlag(worktreeFlags.files);
       let saved: RunRecord | undefined;
       if (plan.kind === 'workflow.execute' && plan.resume) {
         saved = await readRequiredRun({ runId: plan.runId, stateDir: plan.stateDir });
@@ -833,10 +838,13 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         // Each worktree flag the invocation left out keeps the run's recorded value, field by field.
         const keep = worktreeFlags?.keep ?? recorded?.worktrees?.keep;
         const root = worktreeFlags?.root ?? recorded?.worktrees?.root;
+        const files = worktreeFlags?.files ?? recorded?.worktrees?.files;
         worktreeFlags = {
           ...(keep === undefined ? {} : { keep }),
           ...(root === undefined ? {} : { root }),
+          ...(files === undefined ? {} : { files }),
         };
+        hookFlags = { ...recorded?.hooks, ...hookFlags };
       }
       if (plan.kind === 'workflow.execute') {
         if ((plan.stubSteps?.length ?? 0) > 0 && !plan.dryRun)
@@ -1186,7 +1194,17 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
             'warn',
             `Decision provider ${name} is not declared in the static workflow tree; this setting only applies if a child invoked dynamically (via ctx.workflow) declares it.`,
           );
-      const policy = launchPolicyOf(selection, waitMode ?? 'suspend', worktreeFlags);
+      const policy = launchPolicyOf(selection, waitMode ?? 'suspend', worktreeFlags, hookFlags);
+      const flags = flagLayer({
+        ...(worktreeFlags && { worktrees: worktreeFlags }),
+        ...(hookFlags && { hooks: hookFlags }),
+      });
+      if (selection?.kind === 'fixture')
+        for (const line of fixtureNotices([
+          { source: 'workflow', worktrees: definition.worktrees, hooks: definition.hooks },
+          flags,
+        ]))
+          this.#options.logger.log('info', line);
       // A selection built from data (a fixture with no source file, a named selection without
       // sources) has no policy a later resume could reproduce. State that explicitly: a launch
       // without a policy keeps the recorded one, which that resume would then silently inherit.
@@ -1273,10 +1291,20 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
             : { execRunner }
           : { execRunner: rehearsal.processRunner }),
         ...(effectiveWaitMode === undefined ? {} : { waitMode: effectiveWaitMode }),
-        // The CLI's worktree flags replace the definition's fields.
-        ...(worktreeFlags?.keep === undefined && worktreeFlags?.root === undefined
-          ? {}
-          : { worktrees: worktreeFlags }),
+        // The CLI's worktree flags replace the definition's fields. What prepares new checkouts goes
+        // in as a layer of its own, so that the record can say that a flag set it.
+        worktrees: {
+          ...(worktreeFlags?.keep === undefined ? {} : { keep: worktreeFlags.keep }),
+          ...(worktreeFlags?.root === undefined ? {} : { root: worktreeFlags.root }),
+        },
+        configuration: {
+          layers: [flags],
+          // The harness of a dry run says nothing about the real run's.
+          ...(rehearsal === undefined ? {} : { fixture: selection?.kind === 'fixture' }),
+          notice: (message) => {
+            this.#options.logger.log('info', message);
+          },
+        },
         ...(this.#options.store === undefined ? {} : { store: this.#options.store }),
         ...(this.#options.commandLauncher === undefined
           ? {}

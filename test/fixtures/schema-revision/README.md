@@ -738,6 +738,15 @@ empty, so only `run.json` is checked in. The temporary paths are scrubbed to `/f
 key of the cache entry is not the digest of its path. The file was formatted with Prettier; nothing
 else was edited. Its read-view digest was computed on the same unmodified main from this file.
 
+`checkout-without-hooks-checkpoint.json` was generated the same way at base `5785f0c`, before new
+checkouts were prepared by copied files and a hook (#773) in revision 34. Its run ID is
+`checkout-without-hooks` and it carries `schemaRevision: 31`. It ran the workflow described above
+once more, with a launch policy that has `worktrees.keep: 'all'` and a root. Its cache entry holds
+`setupPaths` and `preparedPaths`, but does not say that files or a hook were done. The journal was
+empty, so only `run.json` is checked in. The temporary paths are scrubbed to `/fixture/...`, and the
+file was formatted with Prettier; nothing else was edited. Its read-view digest was computed on the
+same unmodified base from this file.
+
 `network-roles-checkpoint.json` was generated the same way at origin/main `5645dc3`, before the
 access classes `read+network` and `write+network` (#779) entered `capabilities` in revision 30. Its
 run ID is `revision-twenty-eight`, and it carries `schemaRevision: 28`. It ran the definition of the

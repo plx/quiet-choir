@@ -115,14 +115,21 @@ export interface ExecuteWorkflowPlan extends ExecutionPlan {
    */
   readonly waitModeOnce?: 'suspend' | 'block';
   /**
-   * Sticky worktree flags (`--worktree-keep`, and `--worktree-root` as an absolute path), passed as
-   * `RunOptions.worktrees` over the definition's `worktrees` field and recorded in the launch policy.
-   * On resume, an omitted field is the run's recorded one.
+   * Sticky worktree flags (`--worktree-keep`, `--worktree-root` as an absolute path, and
+   * `--worktree-files` as `auto`, `off` or a shell command), which replace the definition's
+   * `worktrees` fields and are recorded in the launch policy. On resume, an omitted field is the
+   * run's recorded one.
    */
   readonly worktrees?: {
     readonly keep?: 'all' | 'failed' | 'none';
     readonly root?: string;
+    readonly files?: string;
   };
+  /**
+   * Sticky `--hook` commands by event, which replace the definition's `hooks`; null runs nothing.
+   * Recorded and inherited like the worktree flags.
+   */
+  readonly hooks?: { readonly 'worktree.created'?: string | null };
   /**
    * On resume, replace the kind and fixtures of `harness` with the run's recorded launch policy,
    * keeping its configuration. The CLI sets it when no `--harness` flag was given.

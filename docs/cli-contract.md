@@ -12,43 +12,47 @@ a run with current ownership diagnostics, validate returns workflow metadata wit
 returns a compatible comparison in `check`. `inspect --json --summary` returns the compact
 dashboard, including the completed run's `output` (null otherwise), an `agents` roll-up and, when an
 attempt reported Claude subscription rate-limit windows, a per-harness `rateLimits` map, and, when
-the latest execution was refused by a run cap, its saved `budgetStop`. `workflow list --json`
-returns `{kind, ok, stateDir, runs, warnings}` with compact rows: `id`, `workflow`, `status`,
-`recordedStatus`, `errorKind`, `retryable`, `counts`, `updatedAt`, `ownership`, `nextWakeAt`, `cwd`,
-`stateDir`, `warnings`, `bytes` and a six-field `usage`; `--full` restores whole run summaries,
-which carry `bytes` too. `errorKind` is the root cause's failure kind of a run whose
-`recordedStatus` is `failed` (the stored kind, else the root step's last attempt for older records)
-and `retryable` is whether that kind is transient. Both are `null` and `false` for a body failure, a
-record without a recoverable kind and every other status, including a cancelled or interrupted run
-that keeps a `rootCause`. For a failed run `errorKind` equals `rootCause.errorKind` in the `--full`
-summary. `bytes` is the apparent size of the run's regular files in its runs container: everything
-under `<runId>/` (record, journal, `attempts/` transcripts, artifacts, `launch/`, inbox) plus the
-legacy `<runId>.json`, `<runId>.json.v<N>`, `<runId>.cancel.json` and `<runId>.inbox/`, without
-following symbolic links. Worktree caches are not counted. It is null, with a list warning, when the
-size cannot be measured; inspect and watch do not compute it. The text view shows it in a `SIZE`
-column (B, KiB, MiB or GiB). `validate --json` and `list-defs --json` print a compact document that
-states each capability fact once, at every depth of `children`: no `harnesses[].options` JSON
-Schema; no `capabilities.defaults` (read `capabilities.profiles[defaultProfile]`); the default
-entry's environment summaries once as `capabilities.environment`, with an entry's own `environment`
-listing only the harnesses (`claude`, `codex`) that differ from it (read
-`entry.environment?.[h] ?? capabilities.environment[h]`), where `capabilities.profiles` holds the
-`text` role and each roster entry under its name with the `harness` it is pinned to
-([roster](roster.md#manifest-and-validate-output)); and no root `workflow.entrypoint`, which equals
-the top-level `entrypoint` (children keep theirs). `--harness-schemas` prints the complete document
-instead: option schemas, `defaults`, every entry's environment and both entrypoint copies. The
-golden-path `validate --json` is about 2.7 KB. Run records and checkpoints keep the full manifest.
-`list-defs` discovers `*.workflow.ts`, `*.workflow.mts` and `*.workflow.cts` files (not `.d.ts` or
-`.tsx`). The `configuration` topic has one command, `configuration doctor`. `list --all` discovers
-registered XDG projects without imports; rows include `cwd` and `stateDir`.
-`execute --resume --run-id ID` may omit FILE and use stored launch paths, as does `resume ID`. A
-supplied different FILE is refused before import. See [storage](storage.md).
-`inspect --watch --json` emits JSONL per checkpoint/ownership change, ending with a snapshot and
-exit 0/1/75/130/3 for completed/failed/suspended/cancelled/stale (an interrupted run ends as
-suspended). It does not add an error document for an observed failure. An interrupted watcher emits
-an error document and leaves the observed run untouched. Three opt-in flags bound the watch for
-hosts with time limits. `--timeout DURATION` is measured from the first successful read: a run still
-running then ends the watch with `watch.timeout` (exit 79), whose error document carries the last
-observed `status` (`running`) and `details.timeoutMs`; the run keeps running.
+the latest execution was refused by a run cap, its saved `budgetStop`. When a flag, `RunOptions` or
+the workflow sets how [new checkouts](worktrees.md#which-value-counts) are prepared, it also has
+`configuration`, a list with one entry per source that sets something:
+`{setting, source, path?, value, timeoutMs?, effective, approvedAt?}`, where `effective: true` marks
+the value that counts. A step's `worktree` has `copied: {names, omitted?}` when ignored files were
+copied into its checkout. `workflow list --json` returns `{kind, ok, stateDir, runs, warnings}` with
+compact rows: `id`, `workflow`, `status`, `recordedStatus`, `errorKind`, `retryable`, `counts`,
+`updatedAt`, `ownership`, `nextWakeAt`, `cwd`, `stateDir`, `warnings`, `bytes` and a six-field
+`usage`; `--full` restores whole run summaries, which carry `bytes` too. `errorKind` is the root
+cause's failure kind of a run whose `recordedStatus` is `failed` (the stored kind, else the root
+step's last attempt for older records) and `retryable` is whether that kind is transient. Both are
+`null` and `false` for a body failure, a record without a recoverable kind and every other status,
+including a cancelled or interrupted run that keeps a `rootCause`. For a failed run `errorKind`
+equals `rootCause.errorKind` in the `--full` summary. `bytes` is the apparent size of the run's
+regular files in its runs container: everything under `<runId>/` (record, journal, `attempts/`
+transcripts, artifacts, `launch/`, inbox) plus the legacy `<runId>.json`, `<runId>.json.v<N>`,
+`<runId>.cancel.json` and `<runId>.inbox/`, without following symbolic links. Worktree caches are
+not counted. It is null, with a list warning, when the size cannot be measured; inspect and watch do
+not compute it. The text view shows it in a `SIZE` column (B, KiB, MiB or GiB). `validate --json`
+and `list-defs --json` print a compact document that states each capability fact once, at every
+depth of `children`: no `harnesses[].options` JSON Schema; no `capabilities.defaults` (read
+`capabilities.profiles[defaultProfile]`); the default entry's environment summaries once as
+`capabilities.environment`, with an entry's own `environment` listing only the harnesses (`claude`,
+`codex`) that differ from it (read `entry.environment?.[h] ?? capabilities.environment[h]`), where
+`capabilities.profiles` holds the `text` role and each roster entry under its name with the
+`harness` it is pinned to ([roster](roster.md#manifest-and-validate-output)); and no root
+`workflow.entrypoint`, which equals the top-level `entrypoint` (children keep theirs).
+`--harness-schemas` prints the complete document instead: option schemas, `defaults`, every entry's
+environment and both entrypoint copies. The golden-path `validate --json` is about 2.7 KB. Run
+records and checkpoints keep the full manifest. `list-defs` discovers `*.workflow.ts`,
+`*.workflow.mts` and `*.workflow.cts` files (not `.d.ts` or `.tsx`). The `configuration` topic has
+one command, `configuration doctor`. `list --all` discovers registered XDG projects without imports;
+rows include `cwd` and `stateDir`. `execute --resume --run-id ID` may omit FILE and use stored
+launch paths, as does `resume ID`. A supplied different FILE is refused before import. See
+[storage](storage.md). `inspect --watch --json` emits JSONL per checkpoint/ownership change, ending
+with a snapshot and exit 0/1/75/130/3 for completed/failed/suspended/cancelled/stale (an interrupted
+run ends as suspended). It does not add an error document for an observed failure. An interrupted
+watcher emits an error document and leaves the observed run untouched. Three opt-in flags bound the
+watch for hosts with time limits. `--timeout DURATION` is measured from the first successful read: a
+run still running then ends the watch with `watch.timeout` (exit 79), whose error document carries
+the last observed `status` (`running`) and `details.timeoutMs`; the run keeps running.
 `--wait-created DURATION` is measured from the start of the watch: until the first successful read,
 a missing record is retried at the interval instead of failing with `run.not_found` (exit 3), and
 when the bound expires the watch fails with `watch.record_not_created` (exit 66), `status: null` and
@@ -1053,11 +1057,11 @@ Each execution records a non-secret launch policy in the run's launch metadata (
 outside the workflow fingerprint and step identity: the global harness kind (`cli` or `fixture`),
 each fixture file as its absolute path (resolved against the command's working directory) with the
 SHA-256 of its bytes (unnamed for `fixture:<file>`, named for `name=fixture:<file>`), the wait mode,
-and `--worktree-keep` and `--worktree-root` (as an absolute path) when given. An execution that
-states a policy replaces the previous one, so an explicit flag becomes the new sticky value. An
-execution whose launch states none keeps the recorded policy, and `policy: null` clears it; the CLI
-passes null for a selection built from data, which a later resume could not reproduce. No
-`--harness-config` value is recorded; only its digest is, as before.
+and `--worktree-keep`, `--worktree-root` (as an absolute path), `--worktree-files` and `--hook` (as
+their text) when given. An execution that states a policy replaces the previous one, so an explicit
+flag becomes the new sticky value. An execution whose launch states none keeps the recorded policy,
+and `policy: null` clears it; the CLI passes null for a selection built from data, which a later
+resume could not reproduce. No `--harness-config` value is recorded; only its digest is, as before.
 
 - `resume`, `execute --resume` and `answer --resume` without `--harness` use the recorded harness
   kind and fixtures, combined with this invocation's `--harness-config` (or its default); without
@@ -1076,6 +1080,13 @@ passes null for a selection built from data, which a later resume could not repr
   no worktree flags. A run keeps the cache root it first used; a different `--worktree-root` later
   adds a worktree warning instead of relocating it. See
   [worktrees](worktrees.md#cache-policy-and-cleanup).
+- The same commands accept `--worktree-files auto|off|COMMAND` and `--hook EVENT=COMMAND`, which
+  prepare [new checkouts](worktrees.md#prepare-new-checkouts). The only event is `worktree.created`.
+  An empty command (`--hook worktree.created=`) runs nothing and is saved as null. An unknown event,
+  a repeated event or a blank command is `usage.flag`. They are recorded and inherited like the
+  other worktree flags, and replace the values of `RunOptions` and of the root definition. `tick`
+  runs an inherited hook unattended. If waft is missing, or a command fails, the run fails (exit 1)
+  with `errorKind: "configuration"`, before the step starts.
 - `execute` (with or without `--resume`, and with `--fork-from`), `start` and `resume` accept
   `--require-grants`, which turns on launch grants and child delegation ceilings for the run
   ([launch grants](roster.md#requiregrants-launch-grants-and-pins)). It is saved as the record's
@@ -1108,9 +1119,9 @@ passes null for a selection built from data, which a later resume could not repr
   recorded one; with a `LaunchPolicy` it replaces it, and with `null` it clears it.
 
 Emitted resume commands carry `--harness fixture:<abs>`, `--harness <name>=fixture:<abs>`,
-`--wait-mode block`, `--worktree-keep` and `--worktree-root` as recorded; the defaults (`cli`,
-`suspend`) are omitted, and `--harness-config` is never emitted. `answerCommand` only delivers an
-answer, so it carries none; the resume entry after it does.
+`--wait-mode block`, `--worktree-keep`, `--worktree-root`, `--worktree-files` and `--hook` as
+recorded; the defaults (`cli`, `suspend`) are omitted, and `--harness-config` is never emitted.
+`answerCommand` only delivers an answer, so it carries none; the resume entry after it does.
 
 Workflow `console.log` and `process.stdout.write` during import/execution are redirected to stderr
 in JSON mode. `Run ID:`, debug logs, warnings, and human diagnostics also use stderr. Redirecting

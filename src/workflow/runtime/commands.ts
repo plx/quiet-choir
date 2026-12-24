@@ -72,8 +72,8 @@ function harnessSpecifiers(harness: NonNullable<WorkflowLaunch['policy']>['harne
 /**
  * The flags that repeat a run's recorded launch policy on an emitted resume command:
  * `--harness fixture:<abs>` for the global fixture, `--harness <name>=fixture:<abs>` for each named
- * fixture, `--wait-mode block`, and the recorded `--worktree-keep` and `--worktree-root`. The
- * defaults (`cli`, `suspend`) and launches without a policy add nothing. `--harness-config` is never
+ * fixture, `--wait-mode block`, and the recorded `--worktree-keep`, `--worktree-root`,
+ * `--worktree-files` and `--hook`. The defaults (`cli`, `suspend`) and launches without a policy add nothing. `--harness-config` is never
  * emitted, because its values are not recorded. @internal
  */
 export function launchPolicyFlags(launch: WorkflowLaunch | undefined): string[] {
@@ -84,6 +84,11 @@ export function launchPolicyFlags(launch: WorkflowLaunch | undefined): string[] 
     ...(policy.waitMode === 'block' ? ['--wait-mode', 'block'] : []),
     ...(policy.worktrees?.keep === undefined ? [] : ['--worktree-keep', policy.worktrees.keep]),
     ...(policy.worktrees?.root === undefined ? [] : ['--worktree-root', policy.worktrees.root]),
+    ...(policy.worktrees?.files === undefined ? [] : ['--worktree-files', policy.worktrees.files]),
+    ...Object.entries(policy.hooks ?? {}).flatMap(([event, command]) => [
+      '--hook',
+      `${event}=${command ?? ''}`,
+    ]),
   ];
 }
 

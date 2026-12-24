@@ -178,8 +178,11 @@ takes both too, but what it writes in a fresh checkout is thrown away. Isolated 
 include a pinned `worktree` change; `ctx.merge(id, changes)` integrates in input order to a
 run-owned ref by default. The source checkout changes only with explicit `target: 'checkout'`. Use
 sharding for structurally disjoint files; isolate overlapping writers or commands that observe
-concurrent edits. See [worktree isolation, policies, and cleanup](docs/worktrees.md).
-`workflow clean RUN [--refs]` removes owned caches and optionally pins without importing source.
+concurrent edits. `--hook 'worktree.created=npm ci'` prepares each new checkout, and the ignored
+files that the repository's `.worktreeinclude` lists are copied into it with
+[waft](https://github.com/plx/waft). See
+[worktree isolation, policies, and cleanup](docs/worktrees.md). `workflow clean RUN [--refs]`
+removes owned caches and optionally pins without importing source.
 `workflow rm RUN [--force] [--refs] [--dry-run]` removes a whole saved run with its caches (pins
 only with `--refs`); it never overrides a held lock, and refuses a running, suspended or waiting run
 without `--force` (see [removing runs](docs/storage.md#removing-runs)).

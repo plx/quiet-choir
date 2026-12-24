@@ -133,6 +133,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '32': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 33 (#23) changed only nested shapes of the run budget and attempts, so it repeats 32.
   '33': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 34 (#773) added the top-level configuration, the settings of new checkouts by layer.
+  '34': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -219,6 +221,9 @@ const agentDefinitionsReadDigest =
 // digest(readRun(...)) of the installed prepared-worktree fixture, computed on unmodified main 5645dc3.
 const preparedWorktreeReadDigest =
   'b7b793daf2c4c078a15d741f0cf56a30fa4816b82070ab7b8d0f443b9e7b3743';
+// digest(readRun(...)) of the installed checkout-without-hooks fixture, computed on unmodified base 5785f0c.
+const checkoutWithoutHooksReadDigest =
+  '550d56ce954c5d461caedc3e3580664847fcf7179452443edcf33dbc1d8072fe';
 // digest(readRun(...)) of the installed network-roles fixture, computed on unmodified main 5645dc3.
 const networkRolesReadDigest = '4913a4d0f9d32c661d1791901ef66d2f32d3b41eb8d57f9c1495f3f5649a1902';
 // digest(readRun(...)) of the installed typed-answers fixture, computed on unmodified base 02f8fbb.
@@ -313,6 +318,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.6.7',
     run: 'eb93ec75b2cf538f52f8c89de3f8d9e4e0c67c2782213f8779ef6f78aa4464c9',
     steps: 'e4a6b8fa3539521ae176eecfa4a0c2cee76986ad25bdf6b2012a99f02ece69c5',
+  },
+  '34': {
+    zod: '4.6.7',
+    run: 'a22440eae343c64560c289fe2bcf8fe3e784412e991c385d8fc21b2c695e9b6a',
+    steps: '69c0b6ca2576575e250a523fe692fd7b345b1aefa32b04eab647314de10a4059',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -1982,7 +1992,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(33);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(34);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -4223,6 +4233,82 @@ describe('records before the prepared files of a handle (#913)', () => {
     for (const bad of ['.env', [1], ['']]) {
       await edit(bad);
       await expect(caches()).rejects.toThrow();
+    }
+  });
+});
+
+describe('records before the preparation of new checkouts (#773)', () => {
+  const runId = 'checkout-without-hooks';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/checkout-without-hooks-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  /** The three places that revision 34 added to, as the newer record has them. */
+  const added = {
+    configuration: [
+      { setting: 'worktrees.files', source: 'project', path: '/r', value: 'off', effective: false },
+      { setting: 'worktrees.files', source: 'flag', value: ['cp', '.env', '.'], effective: true },
+      {
+        setting: 'hooks.worktree.created',
+        source: 'workflow',
+        value: null,
+        effective: true,
+        timeoutMs: 5,
+        approvedAt: '2026-12-24T10:00:00.000Z',
+      },
+    ],
+    policy: { files: 'cp .env .', hooks: { 'worktree.created': null } },
+    cache: {
+      created: { steps: ['files', 'hook'], paths: ['.env', 'node_modules'] },
+      copied: { names: ['.env'], omitted: 3 },
+    },
+  };
+  const write = (change: typeof added) =>
+    editSnapshot(runId, (raw) => {
+      raw['schemaRevision'] = SUPPORTED_SCHEMA_REVISION;
+      raw['configuration'] = change.configuration;
+      const { policy } = raw['launch'] as {
+        policy: { worktrees: Record<string, unknown>; hooks?: unknown };
+      };
+      policy.worktrees['files'] = change.policy.files;
+      policy.hooks = change.policy.hooks;
+      const ledger = raw['worktrees'] as { caches: Record<string, object> };
+      for (const cache of Object.values(ledger.caches)) Object.assign(cache, change.cache);
+    });
+
+  it('read exactly as on main', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(31);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(checkoutWithoutHooksReadDigest);
+  });
+
+  it('keep what a newer record adds, and refuse other values', async () => {
+    await install();
+    await write(added);
+    const record = await readRun({ stateDir, runId });
+    expect(record.configuration).toEqual(added.configuration);
+    expect(record.launch?.policy).toMatchObject({
+      worktrees: { keep: 'all', files: added.policy.files },
+      hooks: added.policy.hooks,
+    });
+    expect(Object.values(record.worktrees?.caches ?? {})).toMatchObject([added.cache]);
+    for (const bad of [
+      { configuration: [{ ...added.configuration[0], source: 'user' }] },
+      { configuration: [{ ...added.configuration[0], value: 'npm ci' }] },
+      { policy: { ...added.policy, files: '' } },
+      { policy: { ...added.policy, hooks: { 'worktree.removed': 'x' } } },
+      { cache: { ...added.cache, created: { steps: ['setup'], paths: [] } } },
+      { cache: { ...added.cache, copied: { names: [''] } } },
+    ]) {
+      await write({ ...added, ...bad } as typeof added);
+      await expect(readRun({ stateDir, runId })).rejects.toThrow();
     }
   });
 });

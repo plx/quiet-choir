@@ -1,3 +1,4 @@
+import { checkWorktreeFiles } from './hooks-model.js';
 import type { WorktreePolicy } from './worktree-model.js';
 
 // The one validator of worktree policy, shared by `RunOptions.worktrees`, a definition's `worktrees`
@@ -32,6 +33,7 @@ export function checkWorktreePolicy(value: unknown, label = 'worktrees'): Worktr
   const policy = value as Record<string, unknown>;
   if (policy['keep'] !== undefined) checkWorktreeKeep(policy['keep'], `${label}.keep`);
   if (policy['root'] !== undefined) checkWorktreeRoot(policy['root'], `${label}.root`);
+  if (policy['files'] !== undefined) checkWorktreeFiles(policy['files'], `${label}.files`);
   if (policy['setup'] !== undefined && typeof policy['setup'] !== 'function')
     throw new Error(`${label}.setup must be a function.`);
   const exclude = policy['captureExclude'];

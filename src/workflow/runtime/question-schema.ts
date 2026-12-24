@@ -96,7 +96,12 @@ const launchPolicySchema = z
       .object({
         keep: z.enum(['all', 'failed', 'none']).optional(),
         root: z.string().refine(isAbsolute).optional(),
+        files: z.string().min(1).optional(),
       })
+      .strict()
+      .optional(),
+    hooks: z
+      .object({ 'worktree.created': z.string().min(1).nullable().optional() })
       .strict()
       .optional(),
   })

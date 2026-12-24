@@ -19,6 +19,15 @@ describe('checkWorktreePolicy', () => {
     ['an empty root', { root: '' }, 'worktrees.root must be a nonempty path.'],
     ['a NUL root', { root: 'a\0b' }, 'worktrees.root must be a nonempty path.'],
     ['a numeric root', { root: 7 }, 'worktrees.root must be a nonempty path.'],
+    ['a shell command as text', { files: 'npm ci' }, "worktrees.files must be 'auto', 'off',"],
+    ['an empty argument list', { files: [] }, "worktrees.files must be 'auto', 'off',"],
+    ['a NUL argument', { files: ['cp', 'a\0'] }, "worktrees.files must be 'auto', 'off',"],
+    ['a blank shell command', { files: { shell: ' ' } }, "worktrees.files must be 'auto', 'off',"],
+    [
+      'an unknown key beside shell',
+      { files: { shell: 'x', cwd: '.' } },
+      "worktrees.files must be 'auto', 'off',",
+    ],
     ['a non-function setup', { setup: 'npm ci' }, 'worktrees.setup must be a function.'],
     [
       'a string captureExclude',
@@ -50,6 +59,9 @@ describe('checkWorktreePolicy', () => {
     ['a relative root', { root: 'caches' }],
     ['each keep mode', { keep: 'none' }],
     ['an empty captureExclude', { captureExclude: [] }],
+    ['the default files', { files: 'auto' }],
+    ['files as an argument list', { files: ['cp', '../.env', ''] }],
+    ['files as a shell command', { files: { shell: 'cp ../.env .' } }],
   ])('accepts %s', (_label, value) => {
     expect(checkWorktreePolicy(value)).toBe(value);
   });

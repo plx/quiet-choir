@@ -176,26 +176,30 @@ Worktree isolation belongs above harness adapters and uses ProcessRunner for tra
 Pin the logical base before any invocation; retries never reuse failed per-call directories. Shared
 handle and integration locks span durable outcome saves, not only callbacks. A valid result after
 abort still gets captured. Only an agent call's fresh checkout is captured: what a command or a
-local step writes in one is thrown away. Forks may reuse immutable changes, never another run’s
-handle ownership. Git merge computations leave checkouts alone; only an explicit checkout target
-without uncommitted changes to tracked files may update its tree. Cleanup touches only ledger-owned
-caches/refs, and failed cleanup cannot repeat valid work. Rehearsal never mutates the repository:
-`worktree-rehearsal.ts` synthesizes every worktree effect. It plans checkouts, `ctx.worktree`
-handles and unchanged merges through a read-only driver (an exact allowlist of reads, with
-`GIT_OPTIONAL_LOCKS=0`), makes the real ledger and merge target checks through that never-replaced
-driver with the shared `checkMergeTarget`/`gitVersionRefusal` code (its worktree listing takes only
-the in-process administration queue, never the lock file), and previews merges of captured commits
-with the real `computeIntegration` through a quarantined driver (a temporary object directory, the
-repository's objects as an alternate, no ref updates) that the runner removes after the run drains;
-neither driver lazy-fetches missing objects from a partial clone's promisor remote, and since only
-Git 2.44+ honors `GIT_NO_LAZY_FETCH`, a merge preview in a partial clone on older Git is refused
-before any input lookup, and so is a rehearsal `status` read (the ledger's dirty-source check or a
-`checkout` target's check) instead of running it, which is also refused on older Git with an
-populated submodule (an index gitlink whose `<path>/.git` exists), since `status` (unlike
-`merge-tree`) recurses into submodules; `RunWorktrees` refuses every command under rehearsal. A
-command declared `live: true` goes to the real runner instead of these drivers, so a helper must not
-declare one that writes or fetches. The accepted-replay probe has no process runner at all, so its
-merges are placeholders. See
+local step writes in one is thrown away. A new checkout is prepared before its first effect: ignored
+files, the hook `worktree.created`, then `worktrees.setup`. The first two run once per checkout, and
+their failure is a configuration failure. `configuration-layers.ts` is the single place that knows
+which layer's setting counts, `CheckoutPreparation.runHook` is the only function that starts a hook,
+and no execution reads a command from the record's `configuration`. Forks may reuse immutable
+changes, never another run’s handle ownership. Git merge computations leave checkouts alone; only an
+explicit checkout target without uncommitted changes to tracked files may update its tree. Cleanup
+touches only ledger-owned caches/refs, and failed cleanup cannot repeat valid work. Rehearsal never
+mutates the repository: `worktree-rehearsal.ts` synthesizes every worktree effect. It plans
+checkouts, `ctx.worktree` handles and unchanged merges through a read-only driver (an exact
+allowlist of reads, with `GIT_OPTIONAL_LOCKS=0`), makes the real ledger and merge target checks
+through that never-replaced driver with the shared `checkMergeTarget`/`gitVersionRefusal` code (its
+worktree listing takes only the in-process administration queue, never the lock file), and previews
+merges of captured commits with the real `computeIntegration` through a quarantined driver (a
+temporary object directory, the repository's objects as an alternate, no ref updates) that the
+runner removes after the run drains; neither driver lazy-fetches missing objects from a partial
+clone's promisor remote, and since only Git 2.44+ honors `GIT_NO_LAZY_FETCH`, a merge preview in a
+partial clone on older Git is refused before any input lookup, and so is a rehearsal `status` read
+(the ledger's dirty-source check or a `checkout` target's check) instead of running it, which is
+also refused on older Git with an populated submodule (an index gitlink whose `<path>/.git` exists),
+since `status` (unlike `merge-tree`) recurses into submodules; `RunWorktrees` refuses every command
+under rehearsal. A command declared `live: true` goes to the real runner instead of these drivers,
+so a helper must not declare one that writes or fetches. The accepted-replay probe has no process
+runner at all, so its merges are placeholders. See
 [ADR 0022](../../../docs/decisions/0022-runtime-owned-worktree-isolation.md).
 
 Identity hashes the frozen `mergeResultIdentitySchema`: a new merge result field goes only into

@@ -95,3 +95,18 @@ One consequence: an embedder that resumes a CLI fixture run with a different har
 the fixture policy in the record, so a later plain CLI resume inherits the fixture selection and
 needs `--harness` or `--allow-harness-change`. That is the run continuing as it started; an embedder
 that wants the old behavior passes `policy: null`.
+
+## Amendment: the commands of new checkouts (#773, 2026-12-24)
+
+`--worktree-files` joins the policy as `worktrees.files`, and `--hook` as
+`hooks: { 'worktree.created': string | null }`. Both are saved as the text of the flag, inherited
+one by one on every resume path, and repeated by `launchPolicyFlags`. As for the other worktree
+flags, only a flag is recorded, never the definition's value.
+
+- `null` is the empty flag `--hook worktree.created=`. It has to be saved, because it can switch off
+  a hook of the definition, and a resume without the flag would otherwise run it again.
+- `tick` runs an inherited command unattended. The operator gave it for this run, as with the native
+  CLIs that tick starts.
+- The text is readable in the record. The documentation says that it must not hold a secret.
+- The effective values go into the run's top-level `configuration` with their sources, not into the
+  policy. The policy says what a resume repeats; the list says what the latest execution used.
