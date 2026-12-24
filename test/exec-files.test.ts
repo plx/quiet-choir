@@ -27,6 +27,7 @@ import {
   HarnessError,
   WorkflowRunError,
   guardFile,
+  writeAnswer,
   type WorkflowContext,
   type ProcessRunner,
   type ExecOptions,
@@ -1375,7 +1376,8 @@ it('guardFile restores after an ordinary body failure and replays that terminal 
 });
 
 describe('guardFile after a body failure that says "not now" (#921)', () => {
-  const guarded = () => {
+  type Around = (ctx: WorkflowContext, guard: () => Promise<string>) => Promise<string>;
+  const guarded = (around: Around = (_ctx, guard) => guard()) => {
     const state = {
       kind: 'rate-limit' as 'rate-limit' | 'overloaded' | undefined,
       restores: true,
@@ -1415,10 +1417,12 @@ describe('guardFile after a body failure that says "not now" (#921)', () => {
     const workflow = definition(async (ctx) => {
       await ctx.exec('init', ['git', 'init', '-q']);
       await ctx.writeFile('original', 'file', 'baseline');
-      const verdict = await guardFile(ctx, 'guard', 'file', async () => {
-        await ctx.writeFile('mutate', 'file', 'mutated');
-        return ctx.claude.value('judge', { prompt: 'judge the mutation' });
-      });
+      const verdict = await around(ctx, () =>
+        guardFile(ctx, 'guard', 'file', async () => {
+          await ctx.writeFile('mutate', 'file', 'mutated');
+          return ctx.claude.value('judge', { prompt: 'judge the mutation' });
+        }),
+      );
       await ctx.writeFile('after', 'file', 'after the guard');
       if (state.tail) throw new Error('tail');
       return verdict;
@@ -1484,6 +1488,56 @@ describe('guardFile after a body failure that says "not now" (#921)', () => {
     expect(finished.output).toBe('judged');
     const { blob } = finished.steps['guard/baseline']?.output as { blob: string };
     expect(finished.steps['guard/round-2/baseline']?.output).toMatchObject({ blob });
+  });
+
+  describe('when the workflow takes a fallback and goes on', () => {
+    const fallback = async (ctx: WorkflowContext) => {
+      const output = await ctx.step('fallback', {
+        input: null,
+        schema: z.string(),
+        run: () => 'fell back',
+      });
+      await ctx.ask('gate', { prompt: 'Continue?', schema: z.boolean() });
+      return output;
+    };
+
+    it('keeps the fallback when a settled map saves the failure', async ({ cwd, runs }) => {
+      const { state, options, workflow } = guarded(async (ctx, guard) => {
+        const [judged] = await ctx.map('once', [0], { concurrency: 1, onError: 'return' }, guard);
+        return judged?.ok ? judged.value : fallback(ctx);
+      });
+      expect((await runs.run(workflow, options(cwd))).status).toBe('suspended');
+      expect(await content(cwd)).toBe('baseline');
+      state.kind = undefined;
+      const waiting = await runs.run(workflow, { ...options(cwd), resume: true });
+      expect(waiting.status).toBe('suspended');
+      expect(waiting.maps?.['once']?.items[0]?.outcome).toMatchObject({
+        ok: false,
+        error: { kind: 'rate-limit' },
+      });
+      await writeAnswer({ ...options(cwd), stepId: 'gate', value: true });
+      const finished = await runs.run(workflow, { ...options(cwd), resume: true });
+      expect(finished.output).toBe('fell back');
+      expect(state.seen).toHaveLength(1);
+    });
+
+    it('runs the body again on every resume when the workflow caught the failure', async ({
+      cwd,
+      runs,
+    }) => {
+      const { state, options, workflow } = guarded((ctx, guard) =>
+        guard().catch(() => fallback(ctx)),
+      );
+      expect((await runs.run(workflow, options(cwd))).status).toBe('suspended');
+      const waiting = await runs.run(workflow, { ...options(cwd), resume: true });
+      expect(waiting.status).toBe('suspended');
+      expect(state.seen).toHaveLength(2);
+      // The fallback was no durable decision, so a body that succeeds leaves the recorded path.
+      state.kind = undefined;
+      await expect(runs.run(workflow, { ...options(cwd), resume: true })).rejects.toThrow(
+        'Replay skipped recorded steps (fallback)',
+      );
+    });
   });
 });
 

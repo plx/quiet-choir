@@ -159,6 +159,11 @@ that reaches a command without a rule, fails at that step instead of running the
 shorten `argvPrefix` or drop a digest by hand when a value legitimately changes per run. A run
 without commands exports exactly as before. It does not modify the source checkpoint.
 
+A [`guardFile`](commands-files.md#guarding-a-mutation) that ran its body again after a used-up usage
+window or an overloaded provider exports the rules of every round. The failed call of an ended round
+is an error rule, so a fresh rehearsal stops there. Before you rehearse, delete the rules of the
+ended rounds and remove `round-<n>/` from the step IDs of the last one.
+
 Steps inside an `onError: 'return'` child frame export like any absorbed failure: the frame settles
 its error but leaves each failed step `failed`, so its rules appear under frame-prefixed step IDs
 (`c/probe`, `c/inner/probe`). A replay, `--dry-run` or fork reruns the frame body against them and

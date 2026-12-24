@@ -173,12 +173,21 @@ error as the cause. The resume replays the ended rounds and starts the next one.
 
 - **What tells a resume from the first failure.** The body's outcome is saved for its round, as
   before. If the body threw in this execution, the guard fails. If the saved outcome replayed, an
-  earlier execution already ended there, so the guard goes on. No new record is needed, and a guard
+  earlier execution had this failure, so the guard goes on. No new record is needed, and a guard
   that an older build left in this state runs its body again too.
+- **A caught failure is not durable.** The guard cannot see whether the workflow caught its failure
+  and went on, so a resume starts a round in that case too. A body that then succeeds skips the
+  fallback, and the replay check refuses the run. Before, a caught guard failure replayed. Now it is
+  like an agent call that throws: only a settled outcome keeps a branch from changing
+  ([ADR 0007](0007-durable-failure-outcomes.md)). A guard with a fallback belongs in a one-item map
+  with `onError: 'return'` and without `throwOn`, which saves the failure.
 - **The whole body runs again.** With the old IDs its completed steps would replay, although the
   restore has undone what they did to the file, and a later step would then work on the wrong text.
   The cost is that completed agent calls in the body are paid again.
 - **A fresh baseline.** The file may change while the run waits, and the restore releases the ref
   that keeps the old blob. The next round therefore saves the file as it is then.
+- **Two limits.** The steps of a context view bound outside the guard keep their IDs, so they cannot
+  run in a second round. An edited body is refused as before, because its source is part of the
+  identity of the ended round's map.
 - **The two kinds are fixed**, as in every pattern of `quiet-choir/std`
   ([ADR 0068](0068-standard-library-scope.md)). Other failures stay final for the guard ID.

@@ -83,7 +83,9 @@ async function guardOnce<T>(
  * Preserve an uncommitted UTF-8 Git blob and restore in code after one journaled body outcome.
  * The body must return JSON. Its success or ordinary failure is terminal for this guard ID. After a
  * `rate-limit` or `overloaded` failure the file is restored and the run fails, and a resume runs the
- * whole body again, under new step IDs (`round-2/…`), because the file is back at its baseline.
+ * whole body again, under new step IDs (`round-2/…`), because the file is back at its baseline. That
+ * also happens when the workflow caught the failure. For a durable fallback, call the guard in a
+ * one-item `ctx.map` with `onError: 'return'` and branch on its result.
  * No concurrent-writer protection or automatic restore before an interrupted body reruns.
  */
 export function guardFile<T>(
@@ -136,7 +138,8 @@ export function guardFile<T>(
       const message = `Guarded body failed: ${outcome.error.message}`;
       if (!notNow.includes(outcome.error.kind)) throw new Error(message);
       if (thrown.length > 0) throw new Error(message, { cause: thrown[0] });
-      // An earlier execution of the run ended with this failure, so this resume starts a round.
+      // The outcome replayed, so an earlier execution had this failure and this one starts a round.
+      // That also holds when the workflow caught it, as for an agent call that throws.
     }
   });
 }

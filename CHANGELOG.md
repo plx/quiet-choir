@@ -14,7 +14,9 @@
   resume now saves the file as it is then, runs the whole body again and restores the file after it.
   The new steps are under `<id>/round-2/`. Steps that the body had completed run again too, because
   the restore undid what they did to the file. This also repairs a run that failed this way before.
-  Any other failure of the body stays final.
+  Any other failure of the body stays final. A workflow that catches such a failure and goes on must
+  change: the caught failure no longer replays, so each resume runs the body again. Call the guard
+  in a one-item `ctx.map` with `onError: 'return'` instead, and branch on its result.
 - Resume an interrupted `cancelSiblings` map with `onError: 'return'` when a cancelled item had
   completed a step (#919; amends ADR 0008). The resume saved the item as cancelled without its
   completed steps, so every resume failed with `Replay skipped recorded steps`. The saved outcome
