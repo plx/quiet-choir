@@ -45,8 +45,8 @@ function killed(...args) {
   const result = command(...args);
   assert.equal(result.signal, 'SIGKILL', result.stderr || result.stdout);
 }
-async function until(condition, what) {
-  const deadline = Date.now() + 30_000;
+async function until(condition, what, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
   while (!condition()) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`);
     await delay(25);
@@ -261,7 +261,7 @@ export default defineWorkflow({ name: 'held', version: '1',
     '--full',
   );
   await delay(Math.max(0, parked.run.nextWakeAt - Date.now() + 100));
-  // Here and in part 5 the timeout must leave room to import the workflow and start the step.
+  // The timeout must leave room to import the workflow and start the step.
   const timedOut = document(
     75,
     'tick',
@@ -305,29 +305,40 @@ export default defineWorkflow({ name: 'suite', version: '1', input: z.object({})
   );
   const napping = document(75, 'execute', suiteFile, '--run-id', 'U', '--json', '--full');
   await delay(Math.max(0, napping.run.nextWakeAt - Date.now() + 100));
-  const long = spawn(
-    process.execPath,
-    cliArgs(['tick', '--run', 'U', '--timeout', '10s', '--claim-margin', '0ms']),
-    { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
-  );
+  // A tick whose timeout passes before the command has started refuses it; try again with more time.
   let longOut = '';
-  let longErr = '';
-  long.stdout.setEncoding('utf8').on('data', (chunk) => {
-    longOut += chunk;
-  });
-  long.stderr.setEncoding('utf8').on('data', (chunk) => {
-    longErr += chunk;
-  });
-  const longExit = once(long, 'close');
-  await until(
-    () =>
-      longErr.includes('Tick timeout reached while run U was active.') || long.exitCode !== null,
-    'the tick deadline',
-  );
-  assert.equal(long.exitCode, null, longErr || longOut);
-  writeFileSync(marker('U', 'gate'), 'go');
-  const [longCode] = await longExit;
-  assert.equal(longCode, 75, longErr);
+  for (let seconds = 5; longOut === ''; seconds *= 2) {
+    assert.ok(seconds <= 80, 'The command never started before the tick deadline.');
+    const long = spawn(
+      process.execPath,
+      cliArgs(['tick', '--run', 'U', '--timeout', `${String(seconds)}s`, '--claim-margin', '0ms']),
+      { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    let out = '';
+    let err = '';
+    long.stdout.setEncoding('utf8').on('data', (chunk) => {
+      out += chunk;
+    });
+    long.stderr.setEncoding('utf8').on('data', (chunk) => {
+      err += chunk;
+    });
+    const exit = once(long, 'close');
+    const exited = () => long.exitCode !== null;
+    await until(
+      () => err.includes('Tick timeout reached while run U was active.') || exited(),
+      'the tick deadline',
+      seconds * 1000 + 30_000,
+    );
+    await until(() => existsSync(marker('U', 'started')) || exited(), 'the command or the end');
+    const started = existsSync(marker('U', 'started'));
+    if (started) {
+      assert.ok(!exited(), err || out);
+      writeFileSync(marker('U', 'gate'), 'go');
+    }
+    const [code] = await exit;
+    assert.equal(code, 75, err || out);
+    if (started) longOut = out;
+  }
   assert.match(
     longOut,
     /^U: suspended: Tick timeout reached\. \(next wake [^)]+\); ran [0-9]+m?s past --timeout to let suite finish$/mu,
