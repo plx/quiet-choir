@@ -338,6 +338,182 @@ describe('whitespace recipes (docs/prompts.md)', () => {
   });
 });
 
+// The engine reports a failure inside a fragment only as a failed include of the outermost one (#914).
+describe('a failed include (#914)', () => {
+  const params = z.object({
+    threads: z.array(z.object({ body: z.string(), reply: z.string().optional() })),
+    note: z.string().nullable(),
+  });
+  const values = { threads: [{ body: 'a', reply: 'b' }, { body: 'c' }], note: null };
+  const unexplained =
+    '. The engine does not say why. Most often the fragment, or one that it includes, reads a variable or a key that its includer does not have';
+
+  it.for([
+    [
+      'a missing variable',
+      { 'Main.md': 'one\n{% include "_fragments/f.md" %}', '_fragments/f.md': '\n{{ missing }}' },
+      'error in "_fragments/f.md" (in Main.md:2): undefined value (in _fragments/f.md:2)',
+    ],
+    [
+      'a missing variable in a nested include',
+      {
+        'Main.md': 'one\n{% include "_fragments/outer.md" %}',
+        '_fragments/outer.md': '---\ndescription: x\n---\n\n{% include "inner.md" %}',
+        '_fragments/inner.md': '\n\n{{ missing }}',
+      },
+      'error in "_fragments/outer.md" (in Main.md:2): undefined value (in _fragments/inner.md:3)',
+    ],
+    [
+      // The fragment does not fail on its first line, or in the first pass of the loop.
+      'a missing key of a loop variable',
+      {
+        'Main.md': 'é {% for t in threads %}{%- include "f.md" -%}{% endfor %}',
+        'f.md': '{{ loop.index }} {{ t.body }} {{ note is none }} {{ range(2) }}\n{{ t.reply }}',
+      },
+      'error in "f.md" (in Main.md:1): undefined value (in f.md:2)',
+    ],
+    [
+      'a missing variable in an include of a child block',
+      {
+        'Main.md': '{% extends "base.md" %}\n{% block b %}{% include "f.md" %}{% endblock %}',
+        'base.md': '{% block b %}{% endblock %}',
+        'f.md': '{{ missing }}',
+      },
+      'error in "f.md" (in Main.md:2): undefined value (in f.md:1)',
+    ],
+    [
+      'a method the engine does not have',
+      { 'Main.md': '{% include "f.md" %}', 'f.md': '{{ threads.items() }}' },
+      'error in "f.md" (in Main.md:1): unknown method: sequence has no method named items (in f.md:1)',
+    ],
+    [
+      // The fragment uses its includer's group, macro and loop, and fails after that.
+      'a wrong operand in a groupby group',
+      {
+        'Main.md':
+          '{% import "m.md" as m %}\n{% for g in threads | groupby("body") %}{% include "_fragments/f.md" %}\n{% endfor %}',
+        'm.md': '{% macro title(x) %}## {{ x }}{% endmacro %}',
+        '_fragments/f.md':
+          '{{ m.title(g.grouper) }} ({{ g.list | length }}) {{ loop.cycle("a", "b") }}\n{% for t in g.list %}\n{{ t.body + 1 }}\n{% endfor %}',
+      },
+      'error in "_fragments/f.md" (in Main.md:2): invalid operation: tried to use + operator on unsupported types string and number (in _fragments/f.md:3)',
+    ],
+    [
+      'a missing variable after one that shadows an engine global',
+      {
+        'Main.md':
+          '{% set dict = {"a": 1} %}{% for debug in threads %}{% include "f.md" %}{% endfor %}',
+        'f.md': '{{ dict.a }} {{ debug.body }}\n{{ missing }}',
+      },
+      'error in "f.md" (in Main.md:1): undefined value (in f.md:2)',
+    ],
+    [
+      // The fragment runs its includer's loop again, which includes the fragment again.
+      'a missing key in a recursive loop',
+      {
+        'Main.md':
+          '{% for t in [{"n": 1, "in": threads}] recursive %}\n{% include "f.md" %}{% endfor %}',
+        'f.md':
+          '{% if t.in is defined %}{{ loop(t.in) }}{% endif %}\n{% if t.n is undefined %}\n{{ t.reply }}{% endif %}',
+      },
+      'error in "f.md" (in Main.md:2): undefined value (in f.md:3)',
+    ],
+    [
+      'a missing key in a fragment that includes itself',
+      {
+        'Main.md': '{% set t = {"in": threads} %}{% include "_fragments/t.md" %}',
+        '_fragments/t.md':
+          '{% raw %}{% include "x.md" %}{% endraw %} the block itself\n{% for u in t.in | default([]) %}{% set t = u %}{%- include "t.md" -%}{% endfor %}\n{% if t.body is defined %}{{ t.reply }}{% endif %}',
+      },
+      'error in "_fragments/t.md" (in Main.md:1): undefined value (in _fragments/t.md:3)',
+    ],
+    [
+      'a missing variable in an include of a macro',
+      {
+        'Main.md': '{% macro show(t) %}{% include "f.md" %}{% endmacro %}\n{{ show(1) }}',
+        'f.md': '{{ t }}\n{{ missing }}',
+      },
+      'error in "f.md" (in Main.md:1): undefined value (in f.md:2)',
+    ],
+    [
+      'a missing template',
+      { 'Main.md': '{% include "a/f.md" %}', 'a/f.md': '\n{% include "g.md" %}', 'g.md': '' },
+      `error in "a/f.md" (in Main.md:1): template not found: tried to include non-existing template 'g.md' (in a/f.md:2)`,
+    ],
+    [
+      // The error of the filter arrives with the failed include.
+      'a wrong call of or_none',
+      { 'Main.md': '{% include "f.md" %}', 'f.md': '\n{{ note | or_none(1, 2) }}' },
+      'error in "f.md" (in Main.md:1): too many arguments: or_none takes one fallback, by position and not a mapping, as in or_none("unknown") (in f.md:2)',
+    ],
+    [
+      'a wrong call of or_none in a block',
+      {
+        'Main.md': '{% include "f.md" %}',
+        'f.md': '{% block b %}{{ note | or_none(1, 2) }}{% endblock %}',
+      },
+      'error in "f.md" (in Main.md:1): or_none takes one fallback, by position and not a mapping, as in or_none("unknown")',
+    ],
+    [
+      'a runaway loop',
+      {
+        'Main.md': '{% include "f.md" %}',
+        'f.md': '{% for a in range(9999) %}{% for b in range(9999) %}{% endfor %}{% endfor %}',
+      },
+      'error in "f.md" (in Main.md:1): engine ran out of fuel (in f.md:1)',
+    ],
+  ] as const)('says why the fragment failed for %s', async ([, files, expected]) => {
+    const error = await renderError(files, 'Main.md', params, values);
+    expect(error).toMatchObject({ kind: 'BadInclude', prompt: 'Main', file: 'Main.md' });
+    expect(error.message).toBe(`Prompt Main (Main.md): could not render include: ${expected}`);
+  });
+
+  it.for([
+    [
+      // A block would take the place of the includer's block of the same name.
+      'a fragment with blocks of its own',
+      { 'Main.md': '{% include "f.md" %}', 'f.md': '{% block b %}{{ missing }}{% endblock %}' },
+      'f.md',
+    ],
+    ['endless recursion', { 'Main.md': '{% include "Main.md" %}' }, 'Main.md'],
+  ] as const)('gives only the likely reason for %s', async ([, files, fragment]) => {
+    const error = await renderError(files);
+    expect(error.message).toBe(
+      `Prompt Main (Main.md): could not render include: error in "${fragment}" (in Main.md:1)${unexplained}`,
+    );
+  });
+
+  // A search whose cost grows with the square of the list runs into the test timeout.
+  it('says why the fragment failed after 2,000 includes in a loop', async () => {
+    const threads = Array.from({ length: 2000 }, () => ({ body: 'a', reply: 'b' }));
+    const error = await renderError(
+      {
+        'Main.md': '{% for t in threads %}{% include "f.md" %}{% endfor %}',
+        'f.md': '- {{ t.body }}\n{{ t.reply }}',
+      },
+      'Main.md',
+      params,
+      { threads: [...threads, { body: 'c' }], note: null },
+    );
+    expect(error.message).toMatch(/: undefined value \(in f\.md:2\)$/u);
+  });
+
+  it('renders the same text before and after a failure', async () => {
+    const prompts = definePrompts(
+      await root({
+        'Main.md': '{% for t in threads %}{% include "f.md" +%}\n{% endfor %}',
+        'f.md': '{{ loop.index }}: {{ t.reply }}',
+      }),
+      { Main: { file: 'Main.md', params } },
+    );
+    const complete = { ...values, threads: values.threads.slice(0, 1) };
+    const before = prompts.Main(complete).text;
+    expect(before).toBe('1: b\n');
+    expect(() => prompts.Main(values)).toThrow(/undefined value \(in f\.md:1\)$/u);
+    expect(prompts.Main(complete).text).toBe(before);
+  });
+});
+
 // Printing a null fails, and the or_none filter allows it (#777). Text that rendered before the
 // finalizer existed must not move, so the engine's own forms are pinned here too.
 describe('null values (#777)', () => {

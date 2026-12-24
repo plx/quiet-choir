@@ -259,7 +259,7 @@ export type RosterClaudeAgent = {
    * Bind again: `addDirs` and `allowedTools` append to what is already bound, and a deadline
    * replaces it. Any other key fails typecheck and throws a `TypeError`, as the entry fixed it.
    */
-  bind<const B extends RosterClaudeBindOptions>(
+  bind<const B extends RosterClaudeBindOptions & object>(
     options: B & Readonly<Record<Exclude<keyof B, keyof RosterClaudeBindOptions>, never>>,
   ): RosterClaudeAgent;
 } & Agent;

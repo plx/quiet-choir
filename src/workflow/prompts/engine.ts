@@ -4,6 +4,7 @@ import { join, posix, sep } from 'node:path';
 import type * as Minijinja from 'minijinja-js';
 
 import { directoryProblem, joinTemplateName, templateNameProblem } from './paths.js';
+import { includeTags, usesBlocks } from './scan.js';
 
 // ADR 0064 section 1: the one module that knows the template engine. Callers see a narrow
 // interface (render, undeclared variables, source reads), so the engine can be replaced without
@@ -79,10 +80,20 @@ export interface EngineFailure {
 export interface PromptEnvironment {
   /** Render the root-relative template `name` with `context`. Throws engine errors as is. */
   render(name: string, context: Readonly<Record<string, unknown>>): string;
+  /**
+   * Unwrap what `render(name, context)` threw, as {@link engineFailure} does, and add to a failed
+   * include why its fragment failed.
+   */
+  failure(error: unknown, name: string, context: Readonly<Record<string, unknown>>): EngineFailure;
   /** The template's undeclared variables, as MiniJinja reports them; `nested` gives dotted paths. */
   undeclared(name: string, nested: boolean): string[];
   /** Whether the identifier `name` is an engine global (`range`, `dict`, `namespace`, ...). */
   isGlobal(name: string): boolean;
+  /**
+   * Whether the engine has the filter or test `name`, an identifier that may contain dots. MiniJinja
+   * looks a name up only when it renders the expression, so parsing a template does not tell.
+   */
+  has(kind: 'filter' | 'test', name: string): boolean;
   /**
    * Read a template through the confined loader: null when it does not exist, a
    * {@link TemplateFileError} when its path is refused or its front matter is invalid.
@@ -299,6 +310,170 @@ function templateLoader(
   return (name) => read(name)?.text ?? null;
 }
 
+/** What `call` throws, or undefined when it returns. */
+function thrownBy(call: () => unknown): unknown {
+  try {
+    call();
+    return undefined;
+  } catch (error) {
+    return error;
+  }
+}
+
+/** The function that the templates of a {@link replay} call. */
+const PROBE = '__quiet_choir_probe__';
+
+/** The template and block that a {@link replay} calls instead of an include it replaces. */
+const REPLACED = '__quiet_choir_replaced__';
+
+/** The template and block with the text of replaced fragment `index`, from 1. 0 is the entry. */
+function alias(index: number): string {
+  return `__quiet_choir_${String(index)}__`;
+}
+
+/** How many nested includes {@link includeReason} follows. */
+const INCLUDE_DEPTH = 10;
+
+/** One execution of an `include` tag. */
+interface IncludeCall {
+  /** Its place in the order in which the render executes includes. */
+  readonly ordinal: number;
+  /** The template it includes, or undefined when none loads and parses. */
+  fragment: string | undefined;
+}
+
+/**
+ * The template `text` with a probe before and after each include, which says whether to call
+ * {@link REPLACED} instead. Line numbers and printed text stay the same.
+ */
+function withProbes(text: string): string {
+  let result = '';
+  let from = 0;
+  for (const { start, end } of includeTags(text)) {
+    const tag = text.slice(start, end);
+    const open = /^\{%[-+]?/u.exec(tag)?.[0] ?? '{%';
+    const close = /[-+]?%\}$/u.exec(tag)?.[0] ?? '%}';
+    result += `${text.slice(from, start)}${open} if ${PROBE}("enter") %}{{ self.${REPLACED}() }}{% else %}${tag}{% endif %}{% if ${PROBE}("leave") %}{% endif ${close}`;
+    from = end;
+  }
+  return result + text.slice(from);
+}
+
+/**
+ * Repeat a failed render, with the text of its fragment in place of each include in `replaced`. The
+ * engine passes on an error in a block, but not one in an include, so the text becomes a block. A
+ * block sees the same variables, loops and macros as an include. This runs in an environment of its
+ * own, so it cannot change what a template renders to. Returns the error, the includes that were
+ * being executed when it was thrown, outermost first, and how many of the blocks had started.
+ */
+function replay(
+  load: (name: string) => string | null,
+  name: string,
+  context: Readonly<Record<string, unknown>>,
+  replaced: readonly { readonly ordinal: number; readonly fragment: string }[],
+): {
+  readonly error: unknown;
+  readonly executing: readonly Readonly<IncludeCall>[];
+  readonly blocks: number;
+} {
+  const own = new Map<string, string>();
+  const names = new Map<string, string>();
+  let choices = '';
+  for (const [index, { ordinal, fragment }] of replaced.entries()) {
+    const block = alias(index + 1);
+    names.set(block, fragment);
+    own.set(
+      block,
+      `{% extends "${alias(index)}" %}{% block ${block} %}{% if ${PROBE}("start") %}{% endif %}${withProbes(load(fragment) ?? '')}{% endblock %}`,
+    );
+    choices += `{% if ${PROBE}("at", ${String(ordinal)}) %}{{ self.${block}() }}{% endif %}`;
+  }
+  own.set(
+    REPLACED,
+    `{% extends "${alias(replaced.length)}" %}{% block ${REPLACED} %}${choices}{% endblock %}`,
+  );
+  const executing: IncludeCall[] = [];
+  let calls = 0;
+  let blocks = 0;
+  const env = configuredEnvironment((template) => {
+    const text = own.get(template);
+    if (text !== undefined) return text;
+    const source = load(template);
+    return source === null ? null : withProbes(source);
+  });
+  try {
+    env.addFunction(PROBE, (event: 'enter' | 'leave' | 'start' | 'at', at?: number): boolean => {
+      if (event === 'at') return executing.at(-1)?.ordinal === at;
+      if (event === 'start') blocks++;
+      if (event === 'leave') executing.pop();
+      if (event !== 'enter') return false;
+      const ordinal = calls++;
+      executing.push({ ordinal, fragment: undefined });
+      return replaced.some((include) => include.ordinal === ordinal);
+    });
+    env.setPathJoinCallback((target, parent) => {
+      if (target === alias(0)) return name;
+      if (own.has(target)) return target;
+      const joined = joinTemplateName(target, names.get(parent) ?? parent);
+      const include = executing.at(-1);
+      // The first target that loads is the included one. The fragment itself may name later ones.
+      if (include !== undefined && include.fragment === undefined)
+        thrownBy(() => {
+          if (load(joined) !== null) include.fragment = joined;
+        });
+      return joined;
+    });
+    const error = thrownBy(() => env.renderTemplate(REPLACED, context));
+    const last = executing.at(-1);
+    if (last?.fragment !== undefined) {
+      const { fragment } = last;
+      // One that does not parse fails at its include tag, not inside it.
+      if (thrownBy(() => env.undeclaredVariablesInTemplate(fragment)) !== undefined)
+        last.fragment = undefined;
+    }
+    return { error, executing, blocks };
+  } finally {
+    env.free();
+  }
+}
+
+/**
+ * Why the fragment of a failed include failed: the engine's own error with the fragment's name and
+ * line, or null when the render cannot be repeated to the same point. The first repeat finds the
+ * includes that fail and the second one replaces them, so the search takes two renders, however
+ * many includes there are.
+ */
+function includeReason(
+  load: (name: string) => string | null,
+  failure: EngineFailure,
+  name: string,
+  context: Readonly<Record<string, unknown>>,
+): string | null {
+  const first = replay(load, name, context, []);
+  if (engineFailure(first.error).message !== failure.message) return null;
+  const replaced = first.executing.flatMap(({ ordinal, fragment }) =>
+    fragment === undefined ? [] : [{ ordinal, fragment }],
+  );
+  if (
+    replaced.length === 0 ||
+    replaced.length > INCLUDE_DEPTH ||
+    // A block of a fragment would replace the includer's block of the same name.
+    replaced.some(({ fragment }) => usesBlocks(load(fragment) ?? ''))
+  )
+    return null;
+  const second = replay(load, name, context, replaced);
+  const samePoint =
+    second.blocks === replaced.length &&
+    second.executing.length === first.executing.length &&
+    second.executing.every(({ ordinal }, index) => ordinal === first.executing[index]?.ordinal);
+  const { kind, message } = engineFailure(second.error);
+  if (!samePoint || kind === 'BadInclude') return null;
+  return message.replace(
+    /__quiet_choir_(\d+)__/gu,
+    (_, index: string) => replaced[Number(index) - 1]?.fragment ?? name,
+  );
+}
+
 /**
  * A confined environment over the template directory `root` (an absolute path). Template names are
  * root-relative POSIX paths; the loader refuses an absolute, backslashed, NUL-containing or escaping
@@ -312,12 +487,28 @@ export function createPromptEnvironment(root: string): PromptEnvironment {
   const load = templateLoader(read);
   let env: InstanceType<typeof Minijinja.Environment> | undefined;
   const globals = new Map<string, boolean>();
+  const operations = new Map<string, boolean>();
   const engineEnv = (): InstanceType<typeof Minijinja.Environment> => {
     env ??= configuredEnvironment(load);
     return env;
   };
   return {
     render: (name, context) => engineEnv().renderTemplate(name, context),
+    failure: (error, name, context) => {
+      const failure = engineFailure(error);
+      if (failure.kind !== 'BadInclude') return failure;
+      const cause = field(error, 'cause');
+      const reason =
+        includeReason(load, failure, name, context) ??
+        (cause instanceof Error ? cause.message : null);
+      return {
+        ...failure,
+        message:
+          reason === null
+            ? `${failure.message}. The engine does not say why. Most often the fragment, or one that it includes, reads a variable or a key that its includer does not have`
+            : `${failure.message}: ${reason}`,
+      };
+    },
     undeclared: (name, nested) => engineEnv().undeclaredVariablesInTemplate(name, nested),
     isGlobal: (name) => {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/u.test(name)) return false;
@@ -325,6 +516,17 @@ export function createPromptEnvironment(root: string): PromptEnvironment {
       if (known === undefined) {
         known = engineEnv().evalExpr(`${name} is defined`, {}) === true;
         globals.set(name, known);
+      }
+      return known;
+    },
+    has: (kind, name) => {
+      const expression = kind === 'filter' ? `1|${name}` : `1 is ${name}`;
+      let known = operations.get(expression);
+      if (known === undefined) {
+        // A known name gives a value or another kind of error, such as a missing argument.
+        const error = thrownBy(() => engineEnv().evalExpr(expression, {}) as unknown);
+        known = field(error, 'kind') !== (kind === 'filter' ? 'UnknownFilter' : 'UnknownTest');
+        operations.set(expression, known);
       }
       return known;
     },

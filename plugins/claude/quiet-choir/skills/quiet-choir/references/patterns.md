@@ -1319,6 +1319,7 @@ marked with a rule code are also reported before the run by the [durability lint
 | Start `void` chains or ignore a durable promise ([QC001](#qc001))                           | Owned operations drain, ignored failures reject, and new operations after closure are refused; unowned async chains remain unsafe | Await each stage as in the [per-item pipeline](#per-item-pipeline)                                                                                                  |
 | Call `ctx.step`/`ctx.exec` inside a step `run` or a poll `observe`/`done` ([QC003](#qc003)) | The runtime rejects the nested durable call when the callback runs, after earlier effects already ran                             | The callback's own `context.exec`/`context.exec.json`, or move the call into the workflow body                                                                      |
 | Reuse a literal effect ID or prefix, or put one in a loop ([QC005](#qc005))                 | `Duplicate step ID` at the second use                                                                                             | Unique IDs, `ctx.id(...)` per item, `ctx.within`/`ctx.scope`, or a named `ctx.map` as in the [per-item pipeline](#per-item-pipeline)                                |
+| Put `result.stdout` of a plain command straight into a prompt ([QC007](#qc007))             | A stream longer than its cap is an object, so the prompt says `[object Object]`                                                   | `overflow: 'fail'` for the whole text, or [`std.text.excerpt`](commands-files.md) to show the gap                                                                   |
 | Raise limits by changing completed semantic inputs/model/tool grants                        | Limits/retry are now policy; semantic changes still invalidate terminal identity                                                  | Keep the [bounded loop](#bounded-reviewrevise), raise authorized sticky limits, and use [fork reuse](#salvage-an-old-run) for semantic edits                        |
 | Run parallel editing calls in one checkout                                                  | Filesystem edits race and checkpoints cannot roll them back                                                                       | [Worktree per item](#worktree-per-item), with explicit ownership and grants                                                                                         |
 | Verify one merge, then merge the same changes again into the checkout                       | A commit made in between lands under a tree that no check ran on                                                                  | [Publish exactly what was verified](worktrees.md#publish-exactly-what-was-verified) with `from`                                                                     |
@@ -1392,6 +1393,16 @@ inside a nested function or scope callback does not count. Use `ctx.id(...)` for
 prefix, or a named map. Views and agents that are reassigned, destructured or passed to a helper are
 not checked. A function with a context parameter of its own is checked only for that context, and
 not at all when it has two.
+
+#### QC007
+
+A captured `stdout` or `stderr` in a template literal, or joined to a string with `+` or `+=`, when
+its type still includes `OutputExcerpt`: a stream longer than its cap would become `[object Object]`
+there. Pass `overflow: 'fail'` to the command to get the whole output or a failure, or render the
+stream with `std.text.excerpt(...)`, which shows the gap. A stream narrowed with
+`typeof stdout === 'string'` is not reported; a check of `truncated` does not narrow it. The rule
+also covers `context.exec` in a callback and helpers that take a `CapturedOutput`. It does not cover
+`String(stdout)`, `join` or a tagged template. There is no QC006: that rule was retired.
 
 #### Suppress a finding
 

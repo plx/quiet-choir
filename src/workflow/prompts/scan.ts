@@ -3,7 +3,7 @@
 // nondeterministic built-ins, which no template may name. It looks for them only inside `{{ }}` and
 // `{% %}` tags, not in `{# #}` comments and `{% raw %}` blocks, so prose that mentions them is fine;
 // MiniJinja's own parser decides everything else. It also finds the tags and comments that end a
-// line of output, whose newline `trimBlocks` removes.
+// line of output, whose newline `trimBlocks` removes, and the filters and tests that tags name.
 
 /** A template dependency written as a single string literal. @internal */
 export interface TemplateDependency {
@@ -35,6 +35,17 @@ export interface TemplateComparison {
   readonly line: number;
 }
 
+/** A filter or test that a tag applies by name, such as `x | trim` or `x is odd`. @internal */
+export interface TemplateOperation {
+  readonly kind: 'filter' | 'test';
+  /** The name, with its dots if it has any. */
+  readonly name: string;
+  /** 1-based line of the tag. */
+  readonly line: number;
+  /** The tag as an error quotes it. */
+  readonly tag: string;
+}
+
 /** The scan of one template source. @internal */
 export interface TemplateScan {
   /** Literal dependency targets in source order. */
@@ -43,6 +54,8 @@ export interface TemplateScan {
   readonly problems: readonly ScanProblem[];
   /** Tags and comments that end a line of output and lose its line break, in source order. */
   readonly joins: readonly ScanProblem[];
+  /** Filters and tests in source order, without the refused `random`. */
+  readonly operations: readonly TemplateOperation[];
   /** Comparisons of a name with a string literal, in source order. */
   readonly comparisons: readonly TemplateComparison[];
   /** Names the template binds itself, so that they may not be the render's parameters. */
@@ -303,6 +316,45 @@ function comparisonsIn(
   return found;
 }
 
+/** Keywords inside a tag after which `is` is a variable's own name. The tag's keyword is another. */
+const beforeOperand: ReadonlySet<string> = new Set('and or not in if else as import'.split(' '));
+
+/**
+ * The filters and tests in a tag's tokens: the name after `|`, after `is` or `is not`, and of a
+ * `{% filter name %}` block. `is` can also name a variable or a key, so it counts only after the
+ * end of an operand.
+ */
+function operationsIn(
+  parts: readonly Token[],
+  block: boolean,
+): Pick<TemplateOperation, 'kind' | 'name'>[] {
+  const found: Pick<TemplateOperation, 'kind' | 'name'>[] = [];
+  const add = (kind: TemplateOperation['kind'], start: number): void => {
+    const first = parts[start];
+    if (first?.kind !== 'name') return;
+    let name = first.value;
+    for (let dot = start + 1; isMark(parts[dot], '.'); dot += 2) {
+      const next = parts[dot + 1];
+      if (next?.kind !== 'name') break;
+      name += `.${next.value}`;
+    }
+    found.push({ kind, name });
+  };
+  const endsOperand = (index: number): boolean => {
+    const token = parts[index];
+    if (token === undefined || (block && index === 0)) return false;
+    if (token.kind === 'other') return /[)\]}\p{L}\p{N}]/u.test(token.value);
+    return token.kind === 'string' || !beforeOperand.has(token.value);
+  };
+  for (const [index, token] of parts.entries()) {
+    if (isMark(token, '|') || (block && index === 0 && isName(token, 'filter')))
+      add('filter', index + 1);
+    else if (isName(token, 'is') && endsOperand(index - 1))
+      add('test', isName(parts[index + 1], 'not') ? index + 2 : index + 1);
+  }
+  return found;
+}
+
 /**
  * The names a block tag may bind for the template: a `for` target and its `loop`, a `set` target,
  * the parameters of a macro or call block, and import names. Where telling a target from a value
@@ -361,6 +413,22 @@ function withoutStrings(body: string): string {
     }
   }
   return result;
+}
+
+/** The `include` tags of a template, by the offsets of `{%` and just past `%}`. @internal */
+export function includeTags(
+  source: string,
+): readonly { readonly start: number; readonly end: number }[] {
+  return tags(source).filter((tag) => tag.kind === 'block' && /^include\b/u.test(tag.body));
+}
+
+/** Whether a template has a parent or blocks, or names blocks with `self` or `super`. @internal */
+export function usesBlocks(source: string): boolean {
+  return tags(source).some(
+    (tag) =>
+      (tag.kind === 'block' && /^(?:block|extends)\b/u.test(tag.body)) ||
+      (tag.kind !== 'comment' && /\b(?:self|super)\b/u.test(withoutStrings(tag.body))),
+  );
 }
 
 /** The nondeterministic built-ins of ADR 0064 section 1, removed from the environment. */
@@ -468,11 +536,12 @@ function lineJoins(source: string, found: readonly Tag[]): ScanProblem[] {
 
 /**
  * Scan a template source (front matter already replaced) for its dependencies, refusals, joined
- * lines, and comparisons with string literals. @internal
+ * lines, filters and tests, and comparisons with string literals. @internal
  */
 export function scanTemplate(source: string): TemplateScan {
   const dependencies: TemplateDependency[] = [];
   const problems: ScanProblem[] = [];
+  const operations: TemplateOperation[] = [];
   const comparisons: TemplateComparison[] = [];
   const bound = new Set<string>();
   const found = tags(source);
@@ -487,6 +556,9 @@ export function scanTemplate(source: string): TemplateScan {
           message: `${shown} ${what}, a nondeterministic built-in that templates cannot use`,
         });
     const parts = tokens(tag.body);
+    for (const { kind, name } of operationsIn(parts, tag.kind === 'block'))
+      if (kind !== 'filter' || name !== 'random')
+        operations.push({ kind, name, line: tag.line, tag: shown });
     for (const { path, literals } of comparisonsIn(parts))
       for (const literal of literals) {
         const value = decodeStringLiteral(literal.value);
@@ -539,5 +611,12 @@ export function scanTemplate(source: string): TemplateScan {
       line: tag.line,
     });
   }
-  return { dependencies, problems, joins: lineJoins(source, found), comparisons, bound };
+  return {
+    dependencies,
+    problems,
+    joins: lineJoins(source, found),
+    operations,
+    comparisons,
+    bound,
+  };
 }

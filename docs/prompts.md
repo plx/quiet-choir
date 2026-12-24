@@ -370,6 +370,9 @@ known, the file and line of the problem. Checks fail when:
   string literal, uses `ignore missing`, resolves outside the root, or does not exist;
 - a tag in the entry or its closure names `random` as a filter, `randrange` or `lipsum`. The scan
   skips prose, `{# #}` comments, `{% raw %}` blocks and quoted strings;
+- a tag in the entry or its closure uses a filter or a test that does not exist, such as
+  `{{ commit | or_nome }}` or `{% if n is evne %}`, also in a branch that a rehearsal does not take.
+  A name given as a string, as in `map("uper")`, and the number of arguments are not checked;
 - the entry reads a top-level variable that is not a key of its `params`;
 - a dotted path such as `issue.titel` names a key missing from a plain `z.object` (best effort). The
   walk unwraps `optional`, `nullable`, `default` and `readonly`. It stops at arrays, records,
@@ -396,7 +399,7 @@ shadows the global, so reading it counts as reading the key. Variables read insi
 count: MiniJinja gives a macro the render's context whatever the `import` or `from` tag's context
 clause says. Fragments are not held to the schema, because a fragment may read its includer's loop
 variables. A misspelled variable in a fragment is therefore caught only at render, where strict
-undefined still makes it a fatal `PromptError`.
+undefined still makes it a fatal `PromptError` that [names the fragment](#errors).
 
 A block tag or comment that ends a line of text, in the entry or anywhere in its closure, is also a
 warning when the newline it eats changes the render ([Whitespace](#whitespace)): the next line joins
@@ -539,6 +542,19 @@ passed through: `SyntaxError`, `UndefinedError`, `TemplateNotFound`, `OutOfFuel`
 `UnknownFunction` and others. quiet-choir adds its own kinds: `InvalidDefinition` for a
 `definePrompts` argument, `InvalidParams`, `InvalidFrontMatter`, `TemplateRefused` for a path
 outside the root, and `PrintedNull` for a [printed null](#null-values).
+
+For a failure inside a fragment, the engine reports only the outermost `include`, with the kind
+`BadInclude`. `file` and `line` are those of that `include`. To find the reason, quiet-choir repeats
+the render with the fragment's text in place of the `include`, and adds that error to the message:
+
+```text
+Prompt Review (Review.md): could not render include: error in "_fragments/threads.md" (in Review.md:4): undefined value (in _fragments/thread.md:2)
+```
+
+The fragment has the same variables, loops and macros as in the failed render. When the repeat does
+not show the reason, the message says so and gives the most likely one. That is so for a fragment
+with a `block`, `extends`, `self` or `super` of its own, and for more than ten nested includes. The
+repeat happens only after a failure and never changes a rendered text.
 
 A render is not an effect. A `PromptError` is a fatal authoring error, recognized across module
 instances like the other public errors

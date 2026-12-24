@@ -1154,6 +1154,7 @@ class DurabilityLinter {
       if (ts.isCallExpression(node)) this.#call(node, state);
       else if (ts.isNewExpression(node)) this.#new(node, state);
       else if (ts.isPropertyAccessExpression(node)) this.#property(node, state);
+      else if (ts.isTemplateSpan(node) || ts.isBinaryExpression(node)) this.#text(node);
     } catch {
       /* An unexpected shape yields no finding. */
     }
@@ -1328,6 +1329,46 @@ class DurabilityLinter {
       });
   }
 
+  /**
+   * Report a captured command stream that a template literal, `+` or `+=` turns into text. One that
+   * was longer than its cap is an `OutputExcerpt`, whose text is `[object Object]`, and TypeScript
+   * accepts it there. A tagged template passes the value to its tag, so it is left alone.
+   */
+  #text(node: ts.TemplateSpan | ts.BinaryExpression): void {
+    let operands: readonly ts.Expression[];
+    if (ts.isTemplateSpan(node)) {
+      if (ts.isTaggedTemplateExpression(node.parent.parent)) return;
+      operands = [node.expression];
+    } else {
+      const operator = node.operatorToken.kind;
+      if (operator !== ts.SyntaxKind.PlusToken && operator !== ts.SyntaxKind.PlusEqualsToken)
+        return;
+      operands = [node.left, node.right];
+    }
+    for (const operand of operands) {
+      if (!this.#mayBeExcerpt(operand)) continue;
+      const text = operand.getText();
+      const label = text.length <= 40 && !text.includes('\n') ? text : 'This captured stream';
+      this.#report(
+        'QC007',
+        operand,
+        `${label} is { head, tail, omittedBytes } when the command prints more than its cap, and becomes '[object Object]' in this text; pass overflow: 'fail' to the command to get the whole output or a failure, or use std.text.excerpt(...) to show the gap.`,
+      );
+    }
+  }
+
+  /** Whether the type of an expression is, or is a union with, the runtime's `OutputExcerpt`. */
+  #mayBeExcerpt(expression: ts.Expression): boolean {
+    const type = this.#checker.getTypeAtLocation(expression);
+    return (type.isUnion() ? type.types : [type]).some((part) =>
+      (this.#checker.getPropertyOfType(part, 'omittedBytes')?.declarations ?? []).some(
+        (declaration) =>
+          ownerName(declaration) === 'OutputExcerpt' &&
+          isRuntimeFile(declaration.getSourceFile().fileName),
+      ),
+    );
+  }
+
   #nondeterminism(node: ts.CallExpression): { api: string; use: string } | undefined {
     const info = this.#resolve(node);
     if (!info) return undefined;
@@ -1482,8 +1523,8 @@ function suppressed(file: ts.SourceFile, line: number, rule: DurabilityRule): bo
 
 /**
  * Lint every workflow source file of a type-checked program for replay hazards (QC001-QC005) and
- * return findings sorted by file, line, column and rule. A
- * `// quiet-choir-ignore QCnnn[, QCnnn] <reason>` line directly before a finding's line silences
+ * for captured streams used as text (QC007), and return findings sorted by file, line, column and
+ * rule. A `// quiet-choir-ignore QCnnn[, QCnnn] <reason>` line directly before a finding's line silences
  * the listed rules for findings that start on that line.
  */
 export function lintDurability(program: ts.Program): DurabilityFinding[] {

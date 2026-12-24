@@ -319,7 +319,7 @@ export type RegisteredAgentClient<
        * Fix every option except the per-call ones and return a text-only agent; see
        * {@link AgentClient.bind} for the merge rules.
        */
-      bind<const B extends BindOptions<O>>(
+      bind<const B extends BindOptions<O> & object>(
         options: B & BindExcess<B, O>,
       ): RegisteredAgentClient<BoundOptionsOf<SelectBranch<O, B>, B>, C>;
       /** Invoke a text response and retain session/usage diagnostics. */

@@ -72,6 +72,31 @@
   message that is already saved replays as it was. Code that parsed the JSON out of `error.message`
   has to change. An agent attempt and a decision keep the raw issues in `validationIssues`. A local
   step, `ctx.exec.json` and the input or output of a child keep only the lines.
+- Refuse at typecheck a `bind` variable that holds only unknown keys (#926).
+  `const extra = { model: 'x' }; agent.bind(extra)` typechecked and threw a `TypeError` at run time,
+  although one with a known key beside it was refused. This applies to `ctx.claude`, `ctx.codex`,
+  `ctx.agent(name)`, bound agents and roster agents. To give a generic helper over `bind` the same
+  check, constrain its parameter by `BindOptions<O> & object`; other helpers still compile.
+- Report a captured command stream that is put straight into text (#932; amends ADR 0041).
+  `` `Diff:\n${result.stdout}` `` compiles, but a stream longer than its cap is an object, so the
+  prompt said `[object Object]`. The new durability rule QC007 reports a template literal, `+` or
+  `+=` with such an operand. `workflow validate` fails on it, and the running commands warn. Pass
+  `overflow: 'fail'` to the command, or render the stream with `std.text.excerpt`. A stream narrowed
+  with `typeof` is not reported.
+- Fail `workflow validate` on a prompt template that uses a filter or test that does not exist
+  (#915; amends ADR 0064). `{{ commit | or_nome }}` or `{% if n is evne %}` in a branch that a
+  rehearsal did not take failed only in a real run, after paid calls. Every load-time check now
+  reports the name with the file and line, in included fragments too. A name given as a string, as
+  in `map("uper")`, still fails only at render. A run whose template has such a name stops before
+  its next effect: fix the template and resume with `--accept-code-change`.
+- Say why an included prompt fragment failed (#914). A misspelled variable in a fragment gave only
+  `could not render include: error in "_fragments/f.md" (in Review.md:2)`, because the engine does
+  not pass the reason on. The message now ends with the fragment's own error and line, such as
+  `undefined value (in _fragments/f.md:2)`, also for a nested include. The reason comes from
+  repeating the render with the fragment's text in place of the `include`, only after a failure.
+  When that does not show it, as for a fragment with a `block` of its own, the message says so and
+  gives the most likely reason. `kind`, `file` and `line` of the `PromptError` do not change, and
+  neither does any rendered text.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that

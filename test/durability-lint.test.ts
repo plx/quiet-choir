@@ -34,7 +34,8 @@ function found(fixture: string): string[] {
 }
 
 // One program over every fixture, as validate builds it under the root tsconfig, plus its type
-// check. measured: 1.3 s alone; in a full coverage run the type check alone took 2.2 s.
+// check. measured: 11 s alone at a load of 6, and 19.5 s in a sharded coverage run in CI.
+// A fixture that imports all of src/std adds half of that again; import one of its modules.
 beforeAll(() => {
   const configured = configuredProgram(files, join(projectRoot, 'tsconfig.json'));
   if ('error' in configured) throw new Error('tsconfig.json could not be read');
@@ -44,7 +45,7 @@ beforeAll(() => {
     .getPreEmitDiagnostics(program)
     .filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error)
     .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
-}, 30_000);
+}, 60_000);
 
 describe('durability lint', () => {
   it('type-checks every fixture cleanly, so the lint sees a valid program', () => {
@@ -302,6 +303,28 @@ describe('durability lint', () => {
     // workflow's own run shorthand add nothing; the let (34-35) and destructured (40) callbacks and
     // the bound workflow function (11) keep their body findings.
     expect(found('zone-unresolved')).toEqual(['QC002@11', 'QC002@34', 'QC002@35', 'QC002@40']);
+  });
+
+  it('flags a captured stream in a template literal or a concatenation, and names both fixes', () => {
+    // A CapturedOutput parameter of a helper (8), a template literal (23), + (25), += (26), one
+    // branch of a conditional in a template literal (28) and a stream known to be cut inside a step
+    // callback (34). A stream from a call with overflow: 'fail', one rendered by std.text.excerpt or
+    // narrowed to a string, a tagged template and the workflow's own type with the same property are
+    // clean.
+    expect(found('qc007-forms')).toEqual([
+      'QC007@8',
+      'QC007@23',
+      'QC007@25',
+      'QC007@26',
+      'QC007@28',
+      'QC007@34',
+    ]);
+    const message = (line: number) =>
+      of('qc007-forms').find((finding) => finding.line === line)?.message;
+    expect(message(23)).toBe(
+      "big.stdout is { head, tail, omittedBytes } when the command prints more than its cap, and becomes '[object Object]' in this text; pass overflow: 'fail' to the command to get the whole output or a failure, or use std.text.excerpt(...) to show the gap.",
+    );
+    expect(message(28)).toMatch(/^This captured stream is \{ head, tail, omittedBytes \}/u);
   });
 
   it('silences exactly the rules a suppression comment names, on the next line only', () => {
