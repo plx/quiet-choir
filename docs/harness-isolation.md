@@ -229,14 +229,15 @@ inherited mode if a CLI rejects the flags.
 
 ## Verified native behavior
 
-`npm run test:contract:isolation` after a build is an opt-in local fake-API regression for installed
-Claude 2.1.283 and Codex 0.157.1, last run on Claude 2.1.357 and Codex 0.160.0. It uses fresh homes
-and dummy keys. Keep `TMPDIR` outside `/tmp/claude-<uid>`, where Claude 2.1.335 and later load no
-`CLAUDE.md`; the script refuses to run there. It confirms hook and project-instruction suppression,
-explicit settings/MCP/plugin/prompt/tool opt-ins, outside-read denial and `addDirs` restoration,
-protected settings-write denial, and Codex's explicit provider override. For restricted Codex it
-also records, without asserting, whether canaries in a user `AGENTS.md`, a user skill description
-and a project `AGENTS.md` reach the request body (`userInstructionsReachedRequest`,
+`npm run test:contract:isolation` after a build is an opt-in local fake-API regression for the
+installed CLIs. It last passed on Linux with Claude 2.1.283, 2.1.290, 2.1.293, 2.1.314, 2.1.335 and
+2.1.357 and with Codex 0.157.1 and 0.160.0. It uses fresh homes and dummy keys. Keep `TMPDIR`
+outside `/tmp/claude-<uid>`, where Claude 2.1.335 and later load no `CLAUDE.md`; the script refuses
+to run there. It confirms hook and project-instruction suppression, explicit
+settings/MCP/plugin/prompt/tool opt-ins, outside-read denial and `addDirs` restoration, protected
+settings-write denial, and Codex's explicit provider override. For restricted Codex it also records,
+without asserting, whether canaries in a user `AGENTS.md`, a user skill description and a project
+`AGENTS.md` reach the request body (`userInstructionsReachedRequest`,
 `projectInstructionsReachedRequest` and `userSkillReachedRequest`, all true on 0.157.1, and the same
 with an explicit `instructions: 'native'`), how `AGENTS.override.md` replaces `AGENTS.md`, that
 discovery runs from the Git root down to `cwd`, and that an empty user-level override falls back to

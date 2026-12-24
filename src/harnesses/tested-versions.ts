@@ -1,7 +1,8 @@
 /**
- * Contract-tested version bounds. They describe the range that `npm run test:contract` verified;
- * widen them only with that evidence. Versions inside the range pass the doctor's version check, an
- * untested patch of a tested major.minor warns, and anything else fails.
+ * Contract-tested version bounds. They describe the range that `npm run test:contract` and
+ * `npm run test:contract:isolation` verified; widen them only with that evidence. Versions inside
+ * the range pass the doctor's version check, an untested patch of a tested major.minor warns, and
+ * anything else fails.
  */
 export const testedHarnessVersions = {
   /** Captured Claude Code installation. */
@@ -9,7 +10,7 @@ export const testedHarnessVersions = {
     /** Oldest verified version. */
     minimum: '2.1.283',
     /** Newest verified version. */
-    maximum: '2.1.283',
+    maximum: '2.1.357',
   },
   /** Captured Codex CLI installation. */
   codex: {

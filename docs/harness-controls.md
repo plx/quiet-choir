@@ -170,14 +170,14 @@ quiet-choir configuration doctor --harness codex --codex-home /path/to/.codex --
 
 The exported `probeHarnessContracts(options)` runs the same checks for CI. It returns five checks
 per requested provider: tested version, exact adapter argv, hidden/plumbing flags, enum drift and
-inherited defaults. `testedHarnessVersions` is the contract-tested range, currently Claude 2.1.283
-and Codex 0.157.1..0.160.0 (minimum and maximum are inclusive and may differ).
+inherited defaults. `testedHarnessVersions` is the contract-tested range, currently Claude
+2.1.283..2.1.357 and Codex 0.157.1..0.160.0 (minimum and maximum are inclusive and may differ).
 
 The version check grades what `--version` reports. Inside the range is `PASS`. Outside it but on the
-same major.minor as a bound (an untested patch such as 2.1.285) is `WARN`. Another major.minor, an
-unparseable or prerelease/build-suffixed version, a nonzero exit and process or stderr warnings are
-`FAIL`. Each check has `status` `pass`, `warn` or `fail` (`ok` is `status !== 'fail'`); only the
-version check and the Codex enums check (below) can warn. See
+same major.minor as a bound (an untested patch, such as one above the maximum) is `WARN`. Another
+major.minor, an unparseable or prerelease/build-suffixed version, a nonzero exit and process or
+stderr warnings are `FAIL`. Each check has `status` `pass`, `warn` or `fail` (`ok` is
+`status !== 'fail'`); only the version check and the Codex enums check (below) can warn. See
 [ADR 0040](decisions/0040-grade-harness-versions-against-a-tested-range.md).
 
 Exact-argv probes use a nonexistent Claude model (404, zero cost), or for Codex both a fresh
@@ -224,10 +224,12 @@ remaining exposure is a CLI that silently substitutes a known model for the unkn
 and fails unless every request carries the sentinel model and the bogus effort. See
 [ADR 0040](decisions/0040-grade-harness-versions-against-a-tested-range.md).
 
-To widen the range after a CLI update, run `npm run build && npm run test:contract` (and, for Codex,
-`npm run test:contract -- --tools` and `npm run test:contract:doctor`) from a quiet-choir checkout,
-review the captures, then raise `testedHarnessVersions` `maximum` (or lower `minimum`) in
-`src/harnesses/tested-versions.ts`.
+To widen the range after a CLI update, run `npm run build && npm run test:contract`, the same with
+`-- --stream`, and `npm run test:contract:isolation` (and, for Codex, `npm run test:contract` with
+`-- --tools` and `-- --usage`, and `npm run test:contract:doctor`) from a quiet-choir checkout.
+These use local fake APIs and dummy keys. Keep `TMPDIR` outside `/tmp/claude-<uid>`
+([why](harness-isolation.md#verified-native-behavior)). Review the captures, then raise
+`testedHarnessVersions` `maximum` (or lower `minimum`) in `src/harnesses/tested-versions.ts`.
 
 `CliHarness` also reads `--version` on each provider's first live use in a run invocation. Saved
 `harnesses` record binary/version, and inspect shows them. Discovery failures and version changes on

@@ -201,14 +201,14 @@ inherited mode if a CLI rejects the flags.
 
 ## Verified native behavior
 
-Claude 2.1.283 and Codex 0.157.1 were checked using fresh homes, dummy credentials, and local fake
-APIs, and re-checked on Claude 2.1.357 and Codex 0.160.0. The tests verified inherited hook
-suppression, explicit opt-ins, file boundaries, and Codex provider configuration. For restricted
-Codex they also recorded that user and project `AGENTS.md` and user skill descriptions reach the
-request, how `AGENTS.override.md` takes precedence, and that discovery runs from the Git root down
-to `cwd`. With `instructions: 'none'` none of those, and no skill description from any root, reached
-the request, and the real `CODEX_HOME` stayed unchanged; a prompt that names a skill as
-`$skill-name` still loaded its body until `skills.config` disabled the file. On 0.160.0 they
+Claude 2.1.283, 2.1.290, 2.1.293, 2.1.314, 2.1.335 and 2.1.357 and Codex 0.157.1 and 0.160.0 were
+checked on Linux using fresh homes, dummy credentials, and local fake APIs. The tests verified
+inherited hook suppression, explicit opt-ins, file boundaries, and Codex provider configuration. For
+restricted Codex they also recorded that user and project `AGENTS.md` and user skill descriptions
+reach the request, how `AGENTS.override.md` takes precedence, and that discovery runs from the Git
+root down to `cwd`. With `instructions: 'none'` none of those, and no skill description from any
+root, reached the request, and the real `CODEX_HOME` stayed unchanged; a prompt that names a skill
+as `$skill-name` still loaded its body until `skills.config` disabled the file. On 0.160.0 they
 recorded the skill roots above and that memories load only with `features.memories`. For Claude they
 confirmed that every file an inherit call loaded in the tested layouts is one the run records, and
 that restricted Claude loads no instruction file, rule, skill or command from an `addDirs`

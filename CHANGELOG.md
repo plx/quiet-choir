@@ -245,11 +245,17 @@
   kinds are unchanged, except that a refused fast-forward reads `Git merge failed`, not
   `Git -c failed`. Run records are now schema revision 25; older records replay without the fields.
   `Git -c failed`. Run records are now schema revision 23; older records replay without the fields.
+- Widen the tested Claude Code range to 2.1.283..2.1.357 (#437). `configuration doctor` and runs no
+  longer warn inside it. The zero-cost contracts passed on Linux with 2.1.283, 2.1.290, 2.1.293,
+  2.1.314, 2.1.335 and 2.1.357: `test:contract`, `test:contract -- --stream` and
+  `test:contract:isolation`. The Codex range stays 0.157.1..0.160.0. The recipe for widening a range
+  in `docs/harness-controls.md` now includes the isolation contract. That script refuses to test
+  Claude below `/tmp/claude-<uid>`, where 2.1.335 and later load no `CLAUDE.md`.
 - Record more of the files that Claude loads on its own (#436, #568, #569). For an `inherit` call,
-  `projectInstructions` listed only the user `CLAUDE.md`. It now also lists, by path and
-  digest, the `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules` files from the
-  filesystem root down to `cwd`, the user's `rules/`, `@` imports, the auto-memory index, and the
-  skills and commands of `addDirs` directories. A call that restores
+  `projectInstructions` listed only the user `CLAUDE.md`. It now also lists, by path and digest, the
+  `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules` files from the filesystem
+  root down to `cwd`, the user's `rules/`, `@` imports, the auto-memory index, and the skills and
+  commands of `addDirs` directories. A call that restores
   `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` through `env.set` also gets the `CLAUDE.md` and
   rule files of its `addDirs`, in restricted mode too. `docs/harness-isolation.md` has the rules and
   what is still not detected, such as the project's own `.claude/skills`. Detection now also runs
