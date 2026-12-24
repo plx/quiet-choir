@@ -109,6 +109,8 @@ export const boundExcess = defineWorkflow({
     const misspelled = { modle: 'opus' };
     // @ts-expect-error A raw client refuses a misspelled option in a variable too.
     ctx.claude.bind(misspelled);
+    // @ts-expect-error So does a Claude entry's agent.
+    Reviewer.bind(misspelled);
     const mixed = { addDirs: ['docs'], model: 'x' };
     // @ts-expect-error One known key does not admit an unknown one.
     agent.bind(mixed);
