@@ -231,10 +231,14 @@ lossy snapshot; use binary-specific local callbacks for binary content.
 
 `ctx.writeFile(id, path, content, options)` writes exact UTF-8 bytes and records only
 `{ path, sha256, bytes, previousSha256 }`. Content hashes participate in identity; content is not
-stored by the write effect. Workflow inputs or an earlier read may separately contain the content.
-Missing parent directories are created privately; new files use mode 0600 and existing file modes
-are preserved. Publication uses a same-directory temporary file, file fsync, rename, and directory
-fsync. File effects accept regular files only, not devices, FIFOs, or directories.
+stored by the write effect. Workflow inputs or an earlier read may separately contain the content. A
+new file inside the workflow's directory, and each parent directory it needs, get the permissions
+that the umask gives, usually 0644 and 0755, as from Git and `std.exec.committedArtifact`. Outside
+that directory (`allowOutsideCwd`) they are private: 0600 and 0700. What counts is where the file
+really is, after symlinks. An existing file keeps its mode, and existing directories do not change.
+Write a secret outside the directory, or set the umask to 077. Publication uses a same-directory
+temporary file, file fsync, rename, and directory fsync. File effects accept regular files only, not
+devices, FIFOs, or directories.
 
 `ifMatch: null` creates exclusively. A SHA-256 requires that baseline, checked again immediately
 before publication. If the desired bytes are already present, either form succeeds without writing.

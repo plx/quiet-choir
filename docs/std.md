@@ -644,8 +644,9 @@ whole path segments, return `.` for the directory itself, and throw a `TypeError
 absolute path or one that leaves the repository. The result holds functions, so it is not JSON: pass
 `prefix` or `root`, not the object, to a step's `input` or a workflow's output.
 
-`committedArtifact` publishes a file through a managed checkout: it creates the worktree `document`,
-writes `content` to `path` in the local step `write` (identified by the constant
+`committedArtifact` publishes a file through a managed checkout, with the permissions that Git and
+the umask give, as `ctx.writeFile` does inside the workflow's directory: it creates the worktree
+`document`, writes `content` to `path` in the local step `write` (identified by the constant
 `committed-artifact/1`, the path, the content and a given `ifMatch`, not the callback text), and
 merges it into the workflow checkout as `publish` (`target: 'checkout'`, `onConflict: 'fail'`). It
 throws before any effect for a path that is not repository-relative; the step refuses a parent that

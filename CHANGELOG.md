@@ -121,6 +121,12 @@
   A run that already called such a child is refused at that call on its next resume. Declaring the
   child is a source edit, so that resume also needs `--accept-code-change`. An undeclared child
   without templates still runs.
+- Give a file that `ctx.writeFile` creates in the workspace the usual permissions (#798; amends ADR
+  0021). A new file had mode 0600 and each new parent directory 0700, whatever your umask. Inside
+  the workflow's directory they now follow the umask, usually 0644 and 0755, as from Git and
+  `std.exec.committedArtifact`. Outside it, with `allowOutsideCwd`, they stay private. An existing
+  file keeps its mode. If a workflow writes something sensitive into the checkout, write it outside,
+  or set the umask to 077. No step identity changes.
 - Let a dry run read the real repository (#793; amends ADR 0016). `ctx.exec` and `ctx.exec.json`
   take `live: true`, as poll observers and command polls already did, and so do the `std.exec`
   helpers, as in `std.exec.head(ctx, 'base', { live: true })`. Such a command runs for real under

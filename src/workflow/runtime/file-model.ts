@@ -1,10 +1,18 @@
 import type { ErrorMode, StepError } from './model.js';
 
-/** Guarded UTF-8 write options. */
+/**
+ * Guarded UTF-8 write options. There is none for permissions. A new file inside the workflow
+ * directory, and each parent directory it needs, get the modes that the umask gives, as from Git or
+ * Node. Outside that directory they are private: 0600 and 0700. An existing file keeps its mode, and
+ * existing directories do not change.
+ */
 export interface WriteFileOptions {
   /** Null creates only; a SHA-256 requires that baseline. Desired content already present succeeds. */
   readonly ifMatch?: string | null;
-  /** Explicitly permit paths outside the workflow directory, including symlink targets. */
+  /**
+   * Explicitly permit paths outside the workflow directory, including symlink targets. What it
+   * creates there is private to its owner.
+   */
   readonly allowOutsideCwd?: boolean;
   /**
    * Throw failures by default, or save the final failure as a {@link FileStepError} and return it as

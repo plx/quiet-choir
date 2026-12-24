@@ -80,6 +80,7 @@ import {
   fileTarget,
   fileDigest,
   snapshotFile,
+  contained,
   replaceFile,
   readFileOptionsSchema,
   writeFileOptionsSchema,
@@ -3966,6 +3967,8 @@ export async function runWorkflow<
                       checked as WriteFileOptions,
                       context.signal,
                       path,
+                      // By where the file really is, not by `allowOutsideCwd`.
+                      contained(cwd, resolved) ? 'umask' : 'private',
                     ),
                   );
             },

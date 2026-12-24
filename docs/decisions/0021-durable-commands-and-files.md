@@ -5,8 +5,9 @@ not JSON is kind `process`), by #792 (`passEnv` passes host variables by name), 
 (`overflow: 'fail'` refuses partial plain output), by #755 (a file failure says why; see
 [ADR 0007](0007-durable-failure-outcomes.md#amendment-why-a-file-effect-failed-755)), by #756 (a
 path that does not resolve is the effect's failure; see
-[ADR 0007](0007-durable-failure-outcomes.md#amendment-a-file-path-that-does-not-resolve-756)) and by
-#764 (a cut stream keeps its ends as separate values).
+[ADR 0007](0007-durable-failure-outcomes.md#amendment-a-file-path-that-does-not-resolve-756)), by
+#764 (a cut stream keeps its ends as separate values) and by #798 (a file written into the workspace
+gets the umask's permissions).
 
 ## Context
 
@@ -125,3 +126,29 @@ shape with the other end empty. Choices:
 
 The nested shapes are record schema revision 31 ([ADR 0052](0052-run-record-schema-revision.md)).
 Native protocols do not change: their streams are text, and one past its cap fails the call.
+
+## Amendment: permissions of written files (#798)
+
+Date: 2026-12-24.
+
+`ctx.writeFile` created every file with mode 0600 and every missing parent with 0700, whatever the
+umask. No record said why. Run state is private because it holds prompts and answers, but a document
+in the checkout is not state. Git commits a 0600 file as `100644`, so the file was private only
+until the next clone, while a 0700 directory went on hiding files that a later checkout put in it.
+The same document published by `std.exec.committedArtifact` had 0644.
+
+A new file inside the workflow's directory, and the parents it needs, now get the modes that the
+umask gives. Outside that directory both stay 0600 and 0700. Choices:
+
+- **The place decides, not an option.** An option would have to be remembered by every package that
+  publishes a document. The umask is where an operator already asks for private files.
+- **The resolved path decides.** `allowOutsideCwd` only permits a place, so a write that passes it
+  but lands inside the directory follows the umask, and a symlink that leads out is private.
+- **Outside stays private.** Such a path is usually the workflow's own state or a shared directory,
+  where nothing says that others should read it.
+- **Existing files keep their mode, and existing directories do not change**, as before.
+- **Permissions are not identity.** They were not recorded before either, so completed writes replay
+  and a file already written keeps its mode.
+
+The cost: a workflow that writes something sensitive into the checkout no longer gets a private file
+without asking. Write it outside the directory, or run with umask 077.

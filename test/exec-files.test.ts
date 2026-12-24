@@ -929,7 +929,7 @@ it('dry-run synthesizes a guardFile baseline without spawning a child process', 
   await expect(readFile(join(cwd, 'guarded.txt'))).rejects.toThrow();
 });
 
-it('atomically writes private files and replays read snapshots and hash-only receipts', async ({
+it('atomically writes files and replays read snapshots and hash-only receipts', async ({
   cwd,
   runs,
 }) => {
@@ -951,13 +951,92 @@ it('atomically writes private files and replays read snapshots and hash-only rec
     bytes: 15,
     previousSha256: null,
   });
-  expect((await stat(join(cwd, 'nested/out.txt'))).mode & 0o777).toBe(0o600);
   await writeFile(join(cwd, 'nested/out.txt'), 'external change');
   fail = false;
   const after = await runs.run(workflow, { ...setup(cwd), resume: true });
   expect(after.output).toMatchObject({ snapshot: { content: 'private content' } });
   expect(await readFile(join(cwd, 'nested/out.txt'), 'utf8')).toBe('external change');
   expect(await readdir(join(cwd, 'nested'))).toEqual(['out.txt']);
+});
+
+describe('permissions of what writeFile creates (#798)', () => {
+  const mode = async (path: string) => ((await stat(path)).mode & 0o777).toString(8);
+  /** Run `body` under `mask`, like a process started with that umask. */
+  async function masked<T>(mask: number, body: () => Promise<T>): Promise<T> {
+    const previous = process.umask(mask);
+    try {
+      return await body();
+    } finally {
+      process.umask(previous);
+    }
+  }
+
+  it.for([
+    ['022', '644', '755'],
+    ['002', '664', '775'],
+    ['077', '600', '700'],
+  ] as const)(
+    'follow a umask of %s inside cwd and stay private outside it',
+    async ([mask, file, directory], { cwd, runs }) => {
+      const outside = `${cwd}-outside`;
+      const state = join(cwd, 'state');
+      await mkdir(join(cwd, 'open'), { mode: 0o755 });
+      await symlink(cwd, join(cwd, 'open', 'here'));
+      try {
+        await mkdir(outside);
+        await symlink(outside, join(cwd, 'out'));
+        await masked(Number.parseInt(mask, 8), () =>
+          runs.run(
+            definition(async (ctx) => {
+              const allowed = { allowOutsideCwd: true };
+              await ctx.writeFile('new', 'docs/a/file.md', 'text');
+              // The option alone does not make a file private: where it lies does.
+              await ctx.writeFile('allowed', 'docs/b/file.md', 'text', allowed);
+              await ctx.writeFile('linked-in', 'open/here/c/file.md', 'text', allowed);
+              await ctx.writeFile('outside', join(outside, 'a/file.md'), 'text', allowed);
+              await ctx.writeFile('linked-out', 'out/b/file.md', 'text', allowed);
+              return null;
+            }),
+            { ...setup(cwd), stateDir: state },
+          ),
+        );
+        for (const path of ['docs', 'docs/a', 'docs/b', 'c'])
+          expect(await mode(join(cwd, path)), path).toBe(directory);
+        for (const path of ['docs/a/file.md', 'docs/b/file.md', 'c/file.md'])
+          expect(await mode(join(cwd, path)), path).toBe(file);
+        for (const path of ['a', 'b']) {
+          expect(await mode(join(outside, path)), path).toBe('700');
+          expect(await mode(join(outside, path, 'file.md')), path).toBe('600');
+        }
+        expect(await mode(join(cwd, 'open'))).toBe('755');
+        // A run's own state stays private whatever the umask is.
+        expect(await mode(join(state, 'test'))).toBe('700');
+        expect(await mode(join(state, 'test', 'run.json'))).toBe('600');
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('keep an existing file as it is, and are not part of the identity', async ({ cwd, runs }) => {
+    await writeFile(join(cwd, 'existing'), 'old');
+    await chmod(join(cwd, 'existing'), 0o664);
+    let fail = true;
+    const workflow = definition(async (ctx) => {
+      await ctx.writeFile('replace', 'existing', 'new');
+      await ctx.writeFile('create', 'created', 'text');
+      if (fail) throw new Error('tail');
+      return null;
+    });
+    await masked(0o022, () => expect(runs.run(workflow, setup(cwd))).rejects.toThrow('tail'));
+    expect(await mode(join(cwd, 'existing'))).toBe('664');
+    expect(await mode(join(cwd, 'created'))).toBe('644');
+    fail = false;
+    const saved = (await readRun(setup(cwd))).steps['create'];
+    const resumed = await masked(0o077, () => runs.run(workflow, { ...setup(cwd), resume: true }));
+    expect(resumed.steps['create']).toEqual(saved);
+    expect(await mode(join(cwd, 'created'))).toBe('644');
+  });
 });
 
 it('supports expected hashes, create-only conflicts, and desired-content idempotency', async ({
