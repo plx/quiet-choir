@@ -1182,6 +1182,66 @@ tracked(
   },
 );
 
+tracked.for([
+  ['another item', false],
+  ['the body', true],
+] as const)(
+  'saves no outcome of an item that waits for a step of %s which came after the run had failed',
+  async ([, outside], { stateDir, runs }) => {
+    let broken = true;
+    let release = (): void => undefined;
+    // Resolved once the body has rejected and the runtime has closed it.
+    const closed = new Promise<void>((resolve) => {
+      release = () => setImmediate(resolve);
+    });
+    const definition = defineWorkflow({
+      name: 'shared',
+      version: '1',
+      input: z.null(),
+      output: z.json(),
+      run: async (ctx) => {
+        const step = (id: string, run: () => string | Promise<string>) =>
+          ctx.step(id, { input: null, schema: z.string(), run });
+        let shared: Promise<string> | undefined;
+        const start = () => (shared ??= step('shared', () => 'shared'));
+        const started = outside
+          ? closed.then(() => {
+              start().catch(() => undefined);
+            })
+          : undefined;
+        try {
+          return await Promise.all([
+            step('other', () => {
+              if (broken) throw new Error('other failed');
+              return 'other';
+            }),
+            ctx.map('items', ['a', 'b'], { onError: 'return', concurrency: 2 }, async (id) => {
+              await step(`${id}-slow`, () => closed.then(() => 'slow'));
+              await started;
+              return start().catch(() => 'fallback');
+            }),
+          ]);
+        } finally {
+          release();
+        }
+      },
+    });
+    const run = { stateDir, runId: 'shared', input: null };
+    await expect(runs.run(definition, run)).rejects.toThrow('other failed');
+    const saved = await readRun(run);
+    expect(saved.maps?.['items']?.items).toMatchObject([
+      { status: 'running', outcome: null },
+      { status: 'running', outcome: null },
+    ]);
+    broken = false;
+    const done = { ok: true, value: 'shared' };
+    expect(await runs.run(definition, { ...run, resume: true })).toMatchObject({
+      status: 'completed',
+      output: ['other', [done, done]],
+    });
+  },
+);
+
 tracked(
   'saves the failure of an item whose own step failed after the run had failed',
   async ({ stateDir, runs }) => {
