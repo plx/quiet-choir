@@ -21,6 +21,7 @@ output. The capture leaves those lines out and keeps `session_meta` (only the fi
 the session), `token_count` and the end of the review. UUIDs are numbered, so the second file still
 names the first. The repository is `/fixture` and the private home `/fixture/codex-home`.
 
-The findings are made up by the scripted model. What a real model replies is not shown here.
+The findings are made up by the scripted model. What a real model replies is not shown here;
+`npm run experiment:review` writes captures of the same form from paid reviews.
 `test/bin/fake-codex.mjs` replays these files, session files included, when it is called with
 `review`.

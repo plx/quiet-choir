@@ -11,6 +11,7 @@ import { parseClaude, parseCodex } from '../dist/harnesses/protocol.js';
 import { HarnessStream } from '../dist/harnesses/stream.js';
 import { reviewScenarios, runReviewContract } from './contracts/codex-review.mjs';
 import { fakeApi } from './contracts/local-api.mjs';
+import { uuid } from './contracts/review-capture.mjs';
 
 const refresh = process.argv.includes('--refresh');
 const usage = process.argv.includes('--usage');
@@ -179,7 +180,7 @@ function sanitize(text, ids = () => '00000000-0000-4000-8000-000000000000') {
     .replaceAll(mcpServerPath, '/fixture/mcp-server.mjs')
     .replaceAll(repositoryRoot, '/repo')
     .replaceAll(process.execPath, '/fixture/node')
-    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu, (id) => ids(id))
+    .replace(uuid, (id) => ids(id))
     .replace(/127\.0\.0\.1:\d+/gu, '127.0.0.1:12345')
     .replace(/sk-(?:ant-)?quiet-choir-fake/gu, '<fake-key>');
 }

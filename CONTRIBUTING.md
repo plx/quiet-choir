@@ -557,3 +557,15 @@ CI, and no agent may run it for you. It says what it can cost at most and waits 
 `-- --dry-run` prints the plan and calls nobody. At the end it prints a short block to paste into
 the issue, with the reason of every call that was not accepted. After such a call it also keeps the
 run with its transcripts, and prints where it is.
+
+## Paid experiments
+
+`npm run experiment:review` (after `npm run build`) lets the Codex installed on your machine review
+a small prepared change three times, with your login (#670): once with a planted bug, once without
+one, and once with a `focus`. It shows what a loopback API cannot: what a real model replies, and
+that the login works in the private home. It uses your plan or costs money. It is never part of
+`npm test`, `npm run check` or CI, and no agent may run it for you. It says what it can cost at most
+and waits for you to type `yes`; without a terminal it stops. `-- --dry-run` prints the plan and
+calls nobody. At the end it names a folder to send back. The folder holds a short result and the
+captures, without your name, your paths, email addresses and keys; look at them before you send
+them. A capture that the adapter tests should replay goes into `test/fixtures/harness-review/`.

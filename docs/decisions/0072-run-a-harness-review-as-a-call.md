@@ -79,7 +79,10 @@ text without findings fails, because a clean review and an unusable reply look t
 ## Consequences
 
 - A new Codex release can change the session file without notice. The findings survive, and
-  `npm run test:contract -- --review` shows it before the tested range is widened.
+  `npm run test:contract -- --review` shows it before the tested range is widened. Its model is
+  scripted. `npm run experiment:review` captures a real one, which only a person may start.
+- merge-down's local review is this call. It runs no tests any more, because its sandbox is
+  read-only and its checkout has no dependencies; the package's check suite runs beside it.
 - A review cannot use `isolation: 'inherit'` on Codex, since the private home has no `config.toml`.
   Images, `config.developer_instructions` and `config.review_model` are refused too, because they
   would be dropped or overwritten without a word.

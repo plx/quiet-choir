@@ -9,6 +9,7 @@ import { codexReviewOutcome } from '../../dist/harnesses/codex-review.js';
 import { materializeInvocation } from '../../dist/harnesses/invocation.js';
 import { CodexProtocol } from '../../dist/harnesses/protocol.js';
 import { fakeApi } from './local-api.mjs';
+import { numberedIds, readableSession } from './review-capture.mjs';
 
 /** Where Codex must put the focus and the user's AGENTS.md, by the text that stands for each. */
 const texts = {
@@ -140,30 +141,6 @@ async function prepareChange(cwd) {
   );
   git(cwd, 'commit', '--quiet', '-am', 'Change add');
   return { from: git(cwd, 'rev-parse', 'HEAD~1'), to: git(cwd, 'rev-parse', 'HEAD') };
-}
-
-/** Only what the adapter reads: the rest of a session file is Codex's own prompts and this machine. */
-function readableSession(text) {
-  const kept = [];
-  for (const line of text.split('\n').filter(Boolean)) {
-    const { type, payload } = JSON.parse(line);
-    if (type === 'session_meta') {
-      const { session_id, id, parent_thread_id, cli_version, source } = payload;
-      kept.push({ type, payload: { session_id, id, parent_thread_id, cli_version, source } });
-    } else if (payload?.type === 'token_count')
-      kept.push({ type, payload: { type: 'token_count', info: payload.info } });
-    else if (payload?.item?.type === 'ExitedReviewMode') kept.push({ type, payload });
-  }
-  return kept.map((line) => JSON.stringify(line)).join('\n') + '\n';
-}
-
-/** Number the UUIDs, so that the two session files still name each other. */
-function numberedIds() {
-  const ids = new Map();
-  return (id) => {
-    if (!ids.has(id)) ids.set(id, ids.size + 1);
-    return `00000000-0000-4000-8000-${String(ids.get(id)).padStart(12, '0')}`;
-  };
 }
 
 /** Run one review as the adapter plans it, and keep its session files before the home goes. */
