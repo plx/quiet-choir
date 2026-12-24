@@ -227,3 +227,57 @@ and a read-only call could still be blamed when the agent only touched the file.
 
 A warning that names the files was the alternative. It would leave `owns` unusable in such a
 repository until someone converts the files.
+
+## Amendment: a creation that was killed (#893)
+
+`git worktree add` locks its registration with the reason `initializing` until the checkout is
+complete. A killed one leaves that lock, so Git refused to remove the checkout or to create it
+again. Every cleanup only warned, `workflow rm` stopped, and a handle could not be used again.
+
+- The runtime discards such a checkout when its cache is still `planned` and the reason is exactly
+  `initializing`. The ledger saves `planned` before Git starts, now also when a handle's removed
+  checkout is created again, and `ready` after Git has finished. So a lock with this reason on a
+  `ready` cache is not Git's, and is kept like every other lock.
+- It deletes the directory first, with the checks of #889, and then runs `git worktree remove` or
+  `add` with a second `--force`. Git refuses to remove a checkout that it had not linked yet, even
+  with both, but it accepts a registered path that is missing.
+- Nothing is discarded while a recorded Git process still runs. Only the run itself creates the
+  path, and it opens only when no recorded process of an earlier owner is alive. In the same
+  process, a running `git worktree add` holds the administration lock of ADR 0032, which listing the
+  registration needs.
+- A Git process that its killed owner had not recorded yet is not seen, as
+  [process ownership](../process-lifecycle.md) says. If it still runs, a resume deletes its checkout
+  and creates it again at the same path. That Git then fails, because nothing reads its output, and
+  deletes the new checkout and its registration. The step that uses the checkout fails, and another
+  resume creates it again. Before this change the resume failed instead and deleted nothing. The gap
+  lasts only until the process record is written, so the runtime accepts it.
+- The repair of an empty `commondir` on resume now passes over a registration that has this lock and
+  no `commondir` yet, and an empty `.git` file. Both stopped the resume. Git can still list these.
+- A cleanup now makes the same repair for each `planned` cache before it lists the registrations.
+  Otherwise one empty file blocks the removal of every checkout until the run is resumed.
+- Git can also leave a directory that it does not list: before it has written the registration's
+  `gitdir`, or when it is killed while it undoes its own work after a cancellation or a time limit.
+  A cleanup deletes such a directory only for a `planned` cache, and only if it has no `.git` file
+  or one that names a missing registration of the recorded repository. A `ready` cache can hold
+  work, so an unregistered one is still refused. A resume still refuses a `.git` file that names a
+  missing registration, as before; `workflow clean` removes the checkout first. (Amended by #899
+  below.)
+
+## Amendment: resuming after a creation that Git was undoing (#899)
+
+On a cancellation or at its time limit, `git worktree add` deletes the registration and then the
+checkout. If it is killed in between, the `.git` file can still name the registration that is gone.
+A cleanup already deleted such a checkout, but a resume refused it, and every step that needed a
+worktree failed until someone ran `workflow clean`.
+
+- A resume now passes over this checkout, and the next use of a handle deletes it and creates it
+  again. The conditions are those of a cleanup: the cache is `planned`, Git does not list the path,
+  and the `.git` file names a missing registration directly inside the recorded repository's
+  `worktrees` directory.
+- This is safe because a `planned` checkout holds only what the unfinished `git worktree add` wrote.
+  The cache becomes `ready` before setup or any effect can use the checkout, so a `ready` one is
+  never deleted this way. The files come again from the handle's pinned commit.
+- The gap above for a Git process that nobody recorded is the same here.
+- A resume still refuses a `.git` file that names a missing registration anywhere else, because that
+  checkout is linked to something that this run did not create. All other checks of the registration
+  are unchanged.

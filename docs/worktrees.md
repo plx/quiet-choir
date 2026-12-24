@@ -451,9 +451,11 @@ until the run completes. Pins remain in all three cases. The effect returns once
 takes the repository's administration lock, is done; its agent slot is free before that. A removal
 that fails is a warning, is tried again when the execution ends, and never repeats validated agent
 work. If `git worktree remove` takes longer than 10 seconds, or an earlier one was stopped halfway,
-quiet-choir deletes the rest of the directory itself and Git drops only that registration. Under
-`'none'`, a failed attempt loses its checkout before any retry delay, but an attempt whose
-`worktrees.setup` fails keeps it until the execution ends.
+quiet-choir deletes the rest of the directory itself and Git drops only that registration. It does
+the same with a checkout whose `git worktree add` was killed. A checkout that you locked with
+`git worktree lock` stays, with a warning. Under `'none'`, a failed attempt loses its checkout
+before any retry delay, but an attempt whose `worktrees.setup` fails keeps it until the execution
+ends.
 
 `setup(context)` provisions dependencies after creation/reset, for per-call attempts and for shared
 handles (at `ctx.worktree` and before each effect on the handle). Its context includes `path`,
@@ -541,14 +543,35 @@ Git commands run outside quiet-choir, such as a manual `git worktree add`, are n
 
 A hard kill can still interrupt Git while it writes a new worktree's `commondir` file. An empty file
 prevents later Git worktree commands, including Git's own repair command. On the next live use after
-ownership/orphan recovery, quiet-choir repairs this specific empty-file state only for a saved
-`planned` cache. It requires both the checkout's `.git` pointer and the registration's `gitdir`
-backlink to match the run-owned path and recorded repository, then conditionally replaces the empty
-file and records an inspection warning. The failed per-call checkout is still not reused.
+ownership/orphan recovery, and before a cleanup or `workflow clean` removes a checkout, quiet-choir
+repairs this specific empty-file state only for a saved `planned` cache. It requires both the
+checkout's `.git` pointer and the registration's `gitdir` backlink to match the run-owned path and
+recorded repository, then conditionally replaces the empty file and records an inspection warning.
+The failed per-call checkout is still not reused.
+
+A kill also leaves a lock. Git locks a new registration with the reason `initializing` until the
+checkout is complete, and then refuses to remove it or to create it again. If the saved cache is
+still `planned` and the reason is exactly `initializing`, the next cleanup or `workflow clean`
+deletes the directory and drops the registration, and the next use of a handle creates its checkout
+again. A checkout locked for any other reason is left alone. So is the live `git worktree add` of
+another run: a cleanup touches only the caches of its own run, and it starts only when no recorded
+process of that run is alive.
+
+Git can also be killed before it has registered the checkout, or while it deletes an unfinished one
+because the run was cancelled or the command reached its time limit. The directory is then there,
+but `git worktree list` does not name it. A cleanup or `workflow clean` deletes it if the saved
+cache is `planned` and the directory has no `.git` file, or one that names a registration of the
+recorded repository that is gone. In the same case, the next use of a handle deletes the directory
+and creates its checkout again, so the run can be resumed at once. In a cleanup, any other directory
+that Git does not list stays, with a warning. A resume stops with
+`Interrupted worktree metadata is missing.` if the `.git` file of a `planned` cache names a missing
+registration anywhere else. A kill before Git has registered the checkout can also leave a small
+directory in `<common Git dir>/worktrees` that Git ignores. quiet-choir does not delete it.
 
 This is not arbitrary repository repair: changed owners, redirected metadata, nonempty corruption
 and unrelated worktrees are not rewritten. Other interrupted Git states may still require manual
-repair. Every such refusal throws `ConfigurationError`, since it is validation that fails before the
-harness launches: it is never retried or settled, and the step stays resumable once an operator
-corrects the underlying registration. The Workflow Lab SIGKILL matrix exercises the writer boundary;
-deterministic runtime tests cover this registration window and a mismatched-owner refusal.
+repair. A cleanup only warns. On a live use, every such refusal throws `ConfigurationError`, since
+it is validation that fails before the harness launches: it is never retried or settled, and the
+step stays resumable once an operator corrects the underlying registration. The Workflow Lab SIGKILL
+matrix exercises the writer boundary; deterministic runtime tests cover this registration window and
+a mismatched-owner refusal.

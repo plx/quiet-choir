@@ -17,6 +17,12 @@ export async function lstatIfPresent(path: string): Promise<Stats | undefined> {
   });
 }
 
+/**
+ * The reason of the lock that `git worktree add` holds on a registration until its checkout is
+ * complete. `WorktreeGit` fixes the locale, so Git never translates it. @internal
+ */
+export const creationLockReason = 'initializing';
+
 /** A cache directory name: `RunWorktrees` names each cache by a SHA-256 digest. */
 const cacheName = /^[0-9a-f]{64}$/u;
 
@@ -116,13 +122,36 @@ async function replaceRegistrationFile(
   }
 }
 
-// A removed or only partially created metadata directory is validation, not a filesystem crash:
-// surface it the same way as every other pre-launch registration check.
+/**
+ * Whether a checkout that Git does not list lost its registration: Git had not linked it yet, or its
+ * `.git` file names a registration of this repository that is gone. A checkout linked to anything
+ * else is not ours to judge. @internal
+ */
+export async function lostRegistration(
+  path: string,
+  common: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const pointer = await regularText(join(path, '.git'), signal);
+  if (pointer === undefined) return true;
+  const target = /^gitdir: (.+)\n?$/u.exec(pointer)?.[1];
+  if (target === undefined) return false;
+  const metadata = resolve(path, target);
+  return (
+    dirname(metadata) === join(common, 'worktrees') &&
+    (await lstatIfPresent(metadata)) === undefined
+  );
+}
+
+// A path below a file, a symlink loop, or a directory that disappears between two checks is
+// validation, not a filesystem crash: surface it the same way as every other pre-launch
+// registration check.
 const missingMetadataCodes = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
 
-async function metadataLstat(path: string): ReturnType<typeof lstat> {
+/** `lstat`, or undefined when nothing is there. A path below a file or a symlink loop is refused. */
+async function metadataLstat(path: string): Promise<Stats | undefined> {
   try {
-    return await lstat(path);
+    return await lstatIfPresent(path);
   } catch (error) {
     if (error instanceof Error && 'code' in error && missingMetadataCodes.has(error.code as string))
       throw new ConfigurationError('Interrupted worktree metadata is missing.', { cause: error });
@@ -155,12 +184,18 @@ export async function repairWorktreeRegistrations(
     if (!part || isAbsolute(part) || part === '..' || part.startsWith(`..${sep}`))
       throw new ConfigurationError('Interrupted worktree cache escaped its run directory.');
     const pointer = await regularText(join(cache.path, '.git'), signal);
-    if (pointer === undefined) continue; // Git had not linked this checkout yet.
+    if (!pointer) continue; // Git had not linked this checkout yet.
     const match = /^gitdir: (.+)\n?$/u.exec(pointer);
     if (!match?.[1])
       throw new ConfigurationError('Interrupted worktree has an invalid Git pointer.');
     const metadata = resolve(cache.path, match[1]);
     const info = await metadataLstat(metadata);
+    if (info === undefined) {
+      // Git was killed while it undid this creation, after it had deleted the registration. The next
+      // use or removal of the checkout deletes the rest.
+      if (await lostRegistration(cache.path, common, signal)) continue;
+      throw new ConfigurationError('Interrupted worktree metadata is missing.');
+    }
     if (
       !info.isDirectory() ||
       info.isSymbolicLink() ||
@@ -183,6 +218,13 @@ export async function repairWorktreeRegistrations(
     // own repair cannot read either) — that empty case alone is repaired. Anything else, missing
     // or corrupt, is registration data this recovery cannot trust.
     if (content?.trimEnd() === '../..') continue;
+    // Git was killed before it wrote commondir. It can still list this registration, so the next
+    // use or removal of the checkout discards both.
+    if (
+      content === undefined &&
+      (await regularText(join(metadata, 'locked'), signal))?.trimEnd() === creationLockReason
+    )
+      continue;
     if (content !== '')
       throw new ConfigurationError('Interrupted worktree registration has an invalid commondir.');
     const expected = await registrationFile(path, signal);

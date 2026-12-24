@@ -19,7 +19,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { basename, join, dirname, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
@@ -4507,8 +4507,28 @@ it('rethrows a filesystem failure of worktree registration recovery as it is, no
   }
 });
 
-it('throws ConfigurationError when a resumed worktree registration is missing its metadata directory', async () => {
-  let interrupted = false;
+// A missing registration of the recorded repository is what a cancelled `git worktree add` leaves:
+// test/worktree-killed-add.test.ts.
+it.each([
+  {
+    label: 'is missing from another repository',
+    lose: async (path: string, metadata: string) => {
+      await rm(metadata, { recursive: true });
+      const other = join(directory, 'someone-else', '.git', 'worktrees', basename(metadata));
+      await writeFile(join(path, '.git'), `gitdir: ${other}\n`);
+    },
+  },
+  {
+    label: 'is missing below a file',
+    lose: async (_path: string, metadata: string) => {
+      await rm(dirname(metadata), { recursive: true });
+      await writeFile(dirname(metadata), '');
+    },
+  },
+])('throws ConfigurationError when a resumed worktree registration $label', async ({ lose }) => {
+  let path = '',
+    pointer = '',
+    interrupted = false;
   const breakingRunner: ProcessRunner = {
     async run(request, invocation) {
       const result = await processRunner.run(request, invocation);
@@ -4519,14 +4539,13 @@ it('throws ConfigurationError when a resumed worktree registration is missing it
         request.command.includes('add')
       ) {
         interrupted = true;
-        const path = z.string().parse(request.command.at(-2));
+        path = z.string().parse(request.command.at(-2));
         const metadata = resolve(
           path,
           (await readFile(join(path, '.git'), 'utf8')).replace(/^gitdir: /u, '').trimEnd(),
         );
-        // The checkout's `.git` pointer survives while Git's own metadata directory was only
-        // partially created (or removed) before the interruption.
-        await rm(metadata, { recursive: true, force: true });
+        await lose(path, metadata);
+        pointer = await readFile(join(path, '.git'), 'utf8');
         throw new Error('fixture interrupted registration');
       }
       return result;
@@ -4563,6 +4582,7 @@ it('throws ConfigurationError when a resumed worktree registration is missing it
   expect(rejection).toBeInstanceOf(Error);
   expect((rejection as Error).cause).toBeInstanceOf(ConfigurationError);
   expect((rejection as Error).message).toContain('metadata is missing');
+  expect(await readFile(join(path, '.git'), 'utf8')).toBe(pointer);
   expect(invoke).not.toHaveBeenCalled();
 });
 
