@@ -187,6 +187,29 @@
   identities of `pr.view`, `waitChecks` and `waitReview` changed, so a run that has a completed
   `pr.view`, or a `waitChecks` or `waitReview` in any state, open or completed, refuses to resume:
   start a new run. `waitPr` is unaffected.
+- Keep `truncated` when `workflow fixtures` exports a command whose output was cut (#865; amends ADR
+  0016). An exec result rule takes an optional `truncated`, and export writes it for a completed
+  command, for one that failed on its exit code and for a `context.exec` command, which got no rule
+  before. The replay used to report `truncated: false`, so a body that branches on it took the other
+  path. Rules for complete output do not change.
+- Bound the output of `context.exec` commands that a run records for fixture export to 16 MiB over
+  all its steps (#524; amends ADR 0016). Only each step's attempt was bounded, to 1 MiB, so a map of
+  many chatty steps kept growing the record. Past the bound a step counts its commands as omitted,
+  and `workflow fixtures` now warns, naming the steps whose commands it cannot export. A replay
+  fails at the first missing command, as before.
+- Let an exec fixture rule find a command by its `op` label (#675; amends ADR 0016 and ADR 0044).
+  `{ "step": "review", "op": "pr.head", "json": … }` answers that read of a GitHub wait, where a
+  rule had to repeat the whole GraphQL query. Every read of `quiet-choir/github` and of its waits
+  has an op; `docs/github.md` lists those of the waits. `context.exec` and a command poll's
+  `commandOptions` now accept `meta`, which only labels the command, and a custom process runner
+  sees it as `ProcessRunRequest.meta`. Identity does not change, so waiting runs resume.
+- Warn about unused fixture rules after a real run (#508; amends ADR 0016). A run under
+  `--harness fixture` or `--harness NAME=fixture:FILE` that completes now names the agent rules,
+  exec rules and decision entries that matched nothing, in the result's `warnings` and on stderr.
+  Before, only `--dry-run` did, so a mistyped exec rule went unnoticed while the real command ran.
+  After a resume, the rules for steps replayed from a checkpoint are listed too.
+  `workflow answer --resume` now prints the warnings of a completed run on stderr, as `execute` and
+  `resume` do; before, only its JSON result had them.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

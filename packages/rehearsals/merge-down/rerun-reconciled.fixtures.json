@@ -399,19 +399,7 @@
     },
     {
       "step": "gate/1/wait/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "graphql",
-        "-f",
-        "query=query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { number state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion startedAt detailsUrl checkSuite { workflowRun { databaseId event workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } } } } } } } } } }",
-        "-f",
-        "owner=acme",
-        "-f",
-        "name=widgets",
-        "-F",
-        "number=42"
-      ],
+      "op": "pr.head",
       "json": {
         "data": {
           "repository": {
@@ -459,21 +447,7 @@
     },
     {
       "step": "gate/1/wait/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "graphql",
-        "--paginate",
-        "--slurp",
-        "-f",
-        "query=query($owner: String!, $name: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { id isResolved isOutdated path line originalLine comments(first: 100) { pageInfo { hasNextPage } nodes { databaseId author { login __typename } body url createdAt } } } } } } }",
-        "-f",
-        "owner=acme",
-        "-f",
-        "name=widgets",
-        "-F",
-        "number=42"
-      ],
+      "op": "pr.reviewThreads",
       "json": [
         {
           "data": {
@@ -491,17 +465,7 @@
     },
     {
       "step": "gate/1/wait/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "graphql",
-        "-f",
-        "query=query($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) { nameWithOwner isPrivate viewerPermission defaultBranchRef { name } } }",
-        "-f",
-        "owner=acme",
-        "-f",
-        "name=widgets"
-      ],
+      "op": "repo.info",
       "json": {
         "data": {
           "viewer": { "login": "merge-bot" },
@@ -516,12 +480,7 @@
     },
     {
       "step": "gate/1/wait/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "--paginate",
-        "repos/acme/widgets/code-scanning/alerts?ref=refs%2Fpull%2F42%2Fmerge&state=open&per_page=100"
-      ],
+      "op": "codeScanning.alerts",
       "code": 1,
       "json": {
         "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
@@ -578,19 +537,7 @@
     },
     {
       "step": "gate/1/refresh/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "graphql",
-        "-f",
-        "query=query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { number state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion startedAt detailsUrl checkSuite { workflowRun { databaseId event workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } } } } } } } } } }",
-        "-f",
-        "owner=acme",
-        "-f",
-        "name=widgets",
-        "-F",
-        "number=42"
-      ],
+      "op": "pr.head",
       "json": {
         "data": {
           "repository": {
@@ -638,21 +585,7 @@
     },
     {
       "step": "gate/1/refresh/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "graphql",
-        "--paginate",
-        "--slurp",
-        "-f",
-        "query=query($owner: String!, $name: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { id isResolved isOutdated path line originalLine comments(first: 100) { pageInfo { hasNextPage } nodes { databaseId author { login __typename } body url createdAt } } } } } } }",
-        "-f",
-        "owner=acme",
-        "-f",
-        "name=widgets",
-        "-F",
-        "number=42"
-      ],
+      "op": "pr.reviewThreads",
       "json": [
         {
           "data": {
@@ -670,17 +603,7 @@
     },
     {
       "step": "gate/1/refresh/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "graphql",
-        "-f",
-        "query=query($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) { nameWithOwner isPrivate viewerPermission defaultBranchRef { name } } }",
-        "-f",
-        "owner=acme",
-        "-f",
-        "name=widgets"
-      ],
+      "op": "repo.info",
       "json": {
         "data": {
           "viewer": { "login": "merge-bot" },
@@ -695,12 +618,7 @@
     },
     {
       "step": "gate/1/refresh/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "--paginate",
-        "repos/acme/widgets/code-scanning/alerts?ref=refs%2Fpull%2F42%2Fmerge&state=open&per_page=100"
-      ],
+      "op": "codeScanning.alerts",
       "code": 1,
       "json": {
         "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
@@ -781,19 +699,7 @@
     },
     {
       "step": "gate/1/rerun/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "graphql",
-        "-f",
-        "query=query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { number state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion startedAt detailsUrl checkSuite { workflowRun { databaseId event workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } } } } } } } } } }",
-        "-f",
-        "owner=acme",
-        "-f",
-        "name=widgets",
-        "-F",
-        "number=42"
-      ],
+      "op": "pr.head",
       "json": {
         "data": {
           "repository": {
@@ -841,21 +747,7 @@
     },
     {
       "step": "gate/1/rerun/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "graphql",
-        "--paginate",
-        "--slurp",
-        "-f",
-        "query=query($owner: String!, $name: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { id isResolved isOutdated path line originalLine comments(first: 100) { pageInfo { hasNextPage } nodes { databaseId author { login __typename } body url createdAt } } } } } } }",
-        "-f",
-        "owner=acme",
-        "-f",
-        "name=widgets",
-        "-F",
-        "number=42"
-      ],
+      "op": "pr.reviewThreads",
       "json": [
         {
           "data": {
@@ -873,17 +765,7 @@
     },
     {
       "step": "gate/1/rerun/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "graphql",
-        "-f",
-        "query=query($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) { nameWithOwner isPrivate viewerPermission defaultBranchRef { name } } }",
-        "-f",
-        "owner=acme",
-        "-f",
-        "name=widgets"
-      ],
+      "op": "repo.info",
       "json": {
         "data": {
           "viewer": { "login": "merge-bot" },
@@ -898,12 +780,7 @@
     },
     {
       "step": "gate/1/rerun/review",
-      "argvPrefix": [
-        "gh",
-        "api",
-        "--paginate",
-        "repos/acme/widgets/code-scanning/alerts?ref=refs%2Fpull%2F42%2Fmerge&state=open&per_page=100"
-      ],
+      "op": "codeScanning.alerts",
       "code": 1,
       "json": {
         "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",

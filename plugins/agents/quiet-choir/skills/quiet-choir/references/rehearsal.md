@@ -74,6 +74,12 @@ Fixture execution writes ordinary durable records. Use `--dry-run --harness fixt
 for temporary state, immediate sleeps, and synthesis of unmatched calls regardless of the file's
 `unmatched` setting. Fixture overrides can direct branches and supply data that synthesis cannot.
 
+A run under `--harness fixture` that completes warns, on stderr and in the result's `warnings`,
+about exec rules, decision entries and agent rules it never used, by their index in their own file.
+A run that `tick` completes does not report them. Usage is counted per process, so after a resume
+the rules for steps replayed from a checkpoint are listed too. A failed or suspended run warns about
+none. A dry run lists them in its report.
+
 Export successful agent outputs, command results and decisions from a completed run without
 importing its workflow or acquiring its lock:
 
@@ -96,19 +102,20 @@ error class. Workflow code that must replay faithfully should branch on `kind` r
 full argv as `argvPrefix` (omitted for a shell command), and the recorded `envSha256` and
 `inputSha256`; environment overlay values and stdin are never read or written, only those digests. A
 structured command exports its parsed value as `json`; a plain one exports `stdout`, plus `stderr`
-and `code` when they are not empty or zero. A command failure the run settled (`onError: 'return'`)
-or absorbed (a step left `failed` in a completed run) becomes the same kind of rule when a command
-result can reproduce it: an exit code outside `okExitCodes`, an `exec.json` accepted nonzero exit
-whose stdout is not JSON (kind `process`), or an `exec.json` stdout that did not parse or match its
-schema (kind `schema`). The rule carries the exit `code`, the recorded stderr as `stderr`, and
-either the failure's `parsed` value as `json` or the recorded stdout as `stdout` (complete
+and `code` when they are not empty or zero and `truncated: true` when its output was cut. A command
+failure the run settled (`onError: 'return'`) or absorbed (a step left `failed` in a completed run)
+becomes the same kind of rule when a command result can reproduce it: an exit code outside
+`okExitCodes`, an `exec.json` accepted nonzero exit whose stdout is not JSON (kind `process`), or an
+`exec.json` stdout that did not parse or match its schema (kind `schema`). The rule carries the exit
+`code`, the recorded stderr as `stderr`, `truncated: true` when a plain command's output was cut,
+and either the failure's `parsed` value as `json` or the recorded stdout as `stdout` (complete
 pretty-printed JSON under 2048 characters keeps its bytes). The recorded output of a stream is its
 head followed by its tail, at most 1024 characters each. The replay sends that result through the
 same exit-code and schema checks, so the settled error or thrown `ExecError` has the same message,
-kind, code, signal, heads, tails and `parsed`. Long pretty-printed JSON replays compact (its
-`stdoutHead` and `stdoutTail` differ in whitespace), output rebuilt from `parsed` uses the
+kind, code, signal, `truncated`, heads, tails and `parsed`. Long pretty-printed JSON replays compact
+(its `stdoutHead` and `stdoutTail` differ in whitespace), output rebuilt from `parsed` uses the
 checkpoint's sorted key order (a schema failure's message can list its issues in a different order),
-and a replayed `ExecError` reports `truncated: false` and `durationMs: 0`.
+and a replayed `ExecError` reports `durationMs: 0`.
 
 Every other command failure becomes an [exec error rule](#command-fixtures): a command that could
 not start, a timeout, a signal kill, an `output-limit` failure or a custom runner's own error. It
@@ -144,23 +151,24 @@ observation that completed a wait. Each rule's `step` is the parent's ID, with t
 are never stored. The record does keep the raw stdout and stderr, up to 1 MiB per attempt, even when
 an `exec.json` schema parsed only part of it, so output a command prints, including secrets, can be
 stored in the checkpoint and journal and exported into the fixture file; keep secrets out of command
-output. The rule carries the raw result (`stdout`, plus `stderr` and `code` when not empty or zero),
-so a replay runs the same `okExitCodes` and `exec.json` schema checks and inner failures, thrown,
-caught or returned, replay the same way. A rule gets `call` only when another recorded command of
-the parent meets its filters (the same argv prefix, or any command for a shell rule, with equal
-digests), so two identical `gh pr checks` get calls 1 and 2 and a unique command gets none. No rule
-pins an attempt. A poll exports only its terminal check, so a replay completes on its first check
-(`checks: 1`) under `--dry-run`, suspend mode or `--wait-mode block`; an observer whose terminal
-argv depends on `previous` can fail as unmatched and needs a hand-written rule. Waits that ended by
-deadline or signal, failed waits and asks export no inner rules. A command whose runner gave no
-result (a spawn failure or a timeout) gets an error rule with its kind, message and `started`, but
-not a timeout's signal or partial output. A cancelled one, one of kind `configuration` or `unknown`
-(a configuration error in older records) and a result with a signal, no exit code or truncated
-output get no rule. Recording keeps at most 256 commands and 1 MiB of stdout plus stderr per parent
-attempt, as a contiguous prefix with the rest counted as `omitted`; export emits rules for the
-prefix, each with `call` when the record is incomplete, so an omitted command matching a retained
-rule's filters fails as unmatched. A parent with any recorded inner command sets
-`"commands": "fixture"`. Runs recorded before schema revision 15 have no inner command records.
+output. The rule carries the raw result (`stdout`, plus `stderr` and `code` when not empty or zero
+and `truncated: true` when it was cut), so a replay runs the same `okExitCodes` and `exec.json`
+schema checks and inner failures, thrown, caught or returned, replay the same way. A rule gets
+`call` only when another recorded command of the parent meets its filters (the same argv prefix, or
+any command for a shell rule, with equal digests), so two identical `gh pr checks` get calls 1 and 2
+and a unique command gets none. No rule pins an attempt. A poll exports only its terminal check, so
+a replay completes on its first check (`checks: 1`) under `--dry-run`, suspend mode or
+`--wait-mode block`; an observer whose terminal argv depends on `previous` can fail as unmatched and
+needs a hand-written rule. Waits that ended by deadline or signal, failed waits and asks export no
+inner rules. A command whose runner gave no result (a spawn failure or a timeout) gets an error rule
+with its kind, message and `started`, but not a timeout's signal or partial output. A cancelled one,
+one of kind `configuration` or `unknown` (a configuration error in older records) and a result with
+a signal or no exit code get no rule. Recording keeps at most 256 commands and 1 MiB of stdout plus
+stderr per parent attempt, and 16 MiB of that output per run, as a contiguous prefix with the rest
+counted as `omitted`; export warns about each parent it cannot cover and emits rules for the prefix,
+each with `call` when the record is incomplete, so an omitted command matching a retained rule's
+filters fails as unmatched. A parent with any recorded inner command sets `"commands": "fixture"`.
+Runs recorded before schema revision 15 have no inner command records.
 
 Completed `ctx.decide` steps export as `decisions` entries keyed by full step ID, with their
 `answers`, the served `model` when one was recorded and the last attempt's known token counts as
@@ -206,31 +214,41 @@ takes:
 Exec rules are first match, separate from agent `calls` and numbered in their own index space. A
 rule matches a command when every filter it has holds: `step` (the same glob as agent rules),
 `argvPrefix` (leading argv elements, compared exactly; a rule with a prefix never matches a
-`{ shell }` command), `envSha256` and `inputSha256` (the digests the step's exec summary records),
-`attempt` (cumulative, so a retry can see a different answer), `occurrence`, and `call`. A rule's
-occurrence is the one-based position of the step among the distinct step IDs that met its step, argv
-and digest filters so far; every rule counts every command, so it does not depend on earlier rules,
-and retries keep their occurrence. Above, `gate-1` gets `failure` and `gate-2` `success`.
-Occurrences count only commands that reach the process runner in this process: steps replayed from a
-checkpoint never do, and concurrent commands count in launch order, so prefer full step IDs for a
-run you will resume. A command from a callback's or observer's `context.exec` matches by its parent
-step or wait ID. All of one parent's commands share its occurrence, so tell them apart with `call`.
+`{ shell }` command), `op` (the command's label), `envSha256` and `inputSha256` (the digests the
+step's exec summary records), `attempt` (cumulative, so a retry can see a different answer),
+`occurrence`, and `call`. A rule's occurrence is the one-based position of the step among the
+distinct step IDs that met its step, argv, op and digest filters so far; every rule counts every
+command, so it does not depend on earlier rules, and retries keep their occurrence. Above, `gate-1`
+gets `failure` and `gate-2` `success`. Occurrences count only commands that reach the process runner
+in this process: steps replayed from a checkpoint never do, and concurrent commands count in launch
+order, so prefer full step IDs for a run you will resume. A command from a callback's or observer's
+`context.exec` matches by its parent step or wait ID. All of one parent's commands share its
+occurrence, so tell them apart with `call`.
+
+`op` matches the command's `op` label exactly: the `op` in the `meta` option of `ctx.exec`, of
+`context.exec` or of a command poll's `commandOptions`. A command without the label never matches.
+The reads of [`quiet-choir/github`](github.md) carry one, and so do the reads of its waits, so a
+rule can name a read instead of spelling its GraphQL query, which a later version may change:
+`{ "step": "review", "op": "codeScanning.alerts", "json": [] }`.
+[Rehearsing GitHub waits](github.md#waits-under-rehearsal) lists the op of each read.
+`workflow fixtures` writes `argvPrefix`, never `op`.
 
 `call` (a positive integer) selects the nth command of one parent. For a command issued through
-`context.exec` it is the one-based position among the commands that met the rule's step, argv and
-digest filters for the same parent ID and attempt, in this process. Like occurrence it is counted
-per rule, so it does not depend on earlier rules, and with `argvPrefix` it counts only the matching
-commands (the second `gh pr checks`, even with other commands in between). It is per attempt: a
-retry reruns the callback, so its first command is call 1 again; combine `call` with `attempt` to
-give a retry its own answers. A poll observation always runs as attempt 1, so a wait's count keeps
-growing across its checks, and each check of a command poll is one call. A `ctx.exec` effect runs
-exactly one command per attempt, so its call is always 1: `call: 1` matches it, `call: 2` never does
-(and is reported stale). `occurrence` still chooses the parent and combines with `call`. Like
-occurrences, calls count only in this process: concurrent commands count in the order they reach the
-process runner, a `live: true` command kept real under `--dry-run` is not counted, and a poll that
-suspends and is checked again in a new process (`tick`, `resume`) starts again at call 1. A dry run
-checks a poll several times in one process (see [repeated poll checks](#repeated-poll-checks)), so
-such rules answer its successive checks under plain `--dry-run`:
+`context.exec` it is the one-based position among the commands that met the rule's step, argv, op
+and digest filters for the same parent ID and attempt, in this process. Like occurrence it is
+counted per rule, so it does not depend on earlier rules, and with `argvPrefix` or `op` it counts
+only the matching commands (the second `gh pr checks`, even with other commands in between). It is
+per attempt: a retry reruns the callback, so its first command is call 1 again; combine `call` with
+`attempt` to give a retry its own answers. A poll observation always runs as attempt 1, so a wait's
+count keeps growing across its checks, and each check of a command poll is one call. A `ctx.exec`
+effect runs exactly one command per attempt, so its call is always 1: `call: 1` matches it,
+`call: 2` never does (and is reported stale). `occurrence` still chooses the parent and combines
+with `call`. Like occurrences, calls count only in this process: concurrent commands count in the
+order they reach the process runner, a `live: true` command kept real under `--dry-run` is not
+counted, and a poll that suspends and is checked again in a new process (`tick`, `resume`) starts
+again at call 1. A dry run checks a poll several times in one process (see
+[repeated poll checks](#repeated-poll-checks)), so such rules answer its successive checks under
+plain `--dry-run`:
 
 ```json
 {
@@ -256,19 +274,21 @@ such rules answer its successive checks under plain `--dry-run`:
 Here the poll `ci` sees `pending` on its first check and `success` on its second.
 
 Exactly one of `json` (serialized as stdout), `stdout` and `error` is required. A result rule takes
-`stderr`, default empty, and `code` (0-255), default 0; the result then goes through the step's
-usual checks: a code outside `okExitCodes` fails like a real exit (kind `process`), and
-`ctx.exec.json` parses and validates the stdout with its schema.
+`stderr`, default empty, `code` (0-255), default 0, and `truncated`, default false, for output that
+was cut; the result then goes through the step's usual checks: a code outside `okExitCodes` fails
+like a real exit (kind `process`), and `ctx.exec.json` parses and validates the stdout with its
+schema. A truncated result completes a plain command with `truncated: true`, and fails
+`ctx.exec.json` and `overflow: 'fail'` with kind `output-limit`.
 
 An error rule (`error`: the message, plus an optional `kind` and `diagnostics` that require `error`;
-the rule's own `stderr` and `code` are refused beside it) simulates a command with no result, such
-as a missing binary or a timeout. It matches like any rule (filters, first match, occurrence and
-call counting) and the command rejects immediately with an `ExecError` of that `kind` (default
-`process`, not the `unknown` of agent rules, because the real runner reports unclassified failures
-as `process`) whose message is the `error` text verbatim, with no `Step <id>: ` prefix. Without
-`diagnostics` the error has a null `code` and `signal`, no output and `truncated: false`, and does
-not say whether the command started. `diagnostics` sets any of `code`, `signal`, `stdout`, `stderr`,
-`truncated`, `started` and, for `ctx.exec.json`, `parsed`, such as
+the rule's own `stderr`, `code` and `truncated` are refused beside it) simulates a command with no
+result, such as a missing binary or a timeout. It matches like any rule (filters, first match,
+occurrence and call counting) and the command rejects immediately with an `ExecError` of that `kind`
+(default `process`, not the `unknown` of agent rules, because the real runner reports unclassified
+failures as `process`) whose message is the `error` text verbatim, with no `Step <id>: ` prefix.
+Without `diagnostics` the error has a null `code` and `signal`, no output and `truncated: false`,
+and does not say whether the command started. `diagnostics` sets any of `code`, `signal`, `stdout`,
+`stderr`, `truncated`, `started` and, for `ctx.exec.json`, `parsed`, such as
 `{ "signal": "SIGTERM", "stdout": "FAIL a.test.ts", "started": true }` for a timeout or
 `{ "started": false }` for a missing binary. The duration is always 0. `retry.on` (`transient`
 covers `timeout`), `onError: 'return'` and `try/catch` then behave as with the real runner, so
@@ -277,9 +297,9 @@ result rule rehearses a retry that recovers.
 
 A command no rule matches is synthesized under `--dry-run` and runs for real under
 `--harness fixture`. With `"commands": "fixture"` it instead fails at its step as a configuration
-error, naming the step, the JSON argv and the attempt; it is never retried or settled. Unlike
-`unmatched`, which `--dry-run` overrides, `commands: "fixture"` is honored under `--dry-run`,
-because its purpose is to forbid synthesis.
+error, naming the step, the JSON argv, the `op` when there is one and the attempt; it is never
+retried or settled. Unlike `unmatched`, which `--dry-run` overrides, `commands: "fixture"` is
+honored under `--dry-run`, because its purpose is to forbid synthesis.
 
 Under `--harness fixture` without `--dry-run`, matched commands are answered without spawning
 through `RunOptions.execRunner`; worktree Git operations always use the real process runner, so

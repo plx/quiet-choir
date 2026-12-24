@@ -73,6 +73,13 @@ export interface FixtureExecCall {
   readonly step: string;
   /** Leading argv elements, compared exactly; a rule with a prefix never matches a shell command. */
   readonly argvPrefix?: readonly [string, ...string[]];
+  /**
+   * The command's `op` label, compared exactly: `meta.op` in the options of `ctx.exec`, of
+   * `context.exec` or of a command poll's command. `quiet-choir/github` labels its reads and the
+   * reads of its waits, so `op: 'pr.head'` finds that read without spelling its GraphQL query. A
+   * command without the label never matches.
+   */
+  readonly op?: string;
   /** SHA-256 of the explicit environment overlay, as recorded in the step's exec summary. */
   readonly envSha256?: string;
   /** SHA-256 of stdin, as recorded in the step's exec summary. */
@@ -80,8 +87,8 @@ export interface FixtureExecCall {
   /** Restrict this rule to a cumulative one-based attempt. */
   readonly attempt?: number;
   /**
-   * Restrict this rule to the nth distinct step ID (one-based) that meets its step, argv and digest
-   * filters in this process. Retries of one step keep their occurrence. A step ID is the parent's
+   * Restrict this rule to the nth distinct step ID (one-based) that meets its step, argv, op and
+   * digest filters in this process. Retries of one step keep their occurrence. A step ID is the parent's
    * for a command a callback or observer issues through `context.exec`, so all of one parent's
    * commands share an occurrence: use {@link FixtureExecCall.call} to choose among them.
    */
@@ -89,9 +96,9 @@ export interface FixtureExecCall {
   /**
    * Restrict this rule to the nth command (one-based) of one parent. For a command a callback or
    * observer issues through `context.exec`, it is the command's position among those that meet
-   * this rule's step, argv and digest filters for the same parent ID and attempt, in this process.
-   * The count is per rule, so it never depends on the rules before it, and `argvPrefix` makes it
-   * count only the matching commands. A retry reruns the callback, so its first command is call 1
+   * this rule's step, argv, op and digest filters for the same parent ID and attempt, in this
+   * process. The count is per rule, so it never depends on the rules before it, and `argvPrefix` or
+   * `op` makes it count only the matching commands. A retry reruns the callback, so its first command is call 1
    * again; poll observations always run as attempt 1, so a wait's count keeps growing across its
    * checks in one process. A `ctx.exec` effect runs exactly one command per attempt, so its call is
    * always 1: `call: 1` matches it and `call: 2` never does. Steps replayed from a checkpoint are
@@ -109,10 +116,17 @@ export interface FixtureExecCall {
   /** Exit code, default 0; checked against the step's `okExitCodes` like a real exit. */
   readonly code?: number;
   /**
+   * Whether the captured output was cut, default false, as `ExecResult.truncated` reports it. A
+   * truncated result fails `exec.json` and `overflow: 'fail'` with kind `output-limit`, as a real one
+   * does. `workflow fixtures` writes it for a command whose output was cut.
+   */
+  readonly truncated?: boolean;
+  /**
    * Simulated command failure, such as a missing binary or a timeout: the command rejects with an
    * `ExecError` whose message is this text verbatim (no step prefix), immediately, as a real
    * spawn failure does. Its diagnostics have a zero duration and what `diagnostics` says, or else a
-   * null exit code and signal and no output. The rule's own `stderr` and `code` do not apply.
+   * null exit code and signal and no output. The rule's own `stderr`, `code` and `truncated` do not
+   * apply.
    */
   readonly error?: string;
   /**
@@ -280,6 +294,7 @@ const execRule = z
   .object({
     step: stepGlob,
     argvPrefix: z.tuple([z.string()], z.string()).optional(),
+    op: z.string().min(1).optional(),
     envSha256: sha256.optional(),
     inputSha256: sha256.optional(),
     attempt: z.number().int().positive().optional(),
@@ -289,6 +304,7 @@ const execRule = z
     stdout: z.string().optional(),
     stderr: z.string().optional(),
     code: z.number().int().min(0).max(255).optional(),
+    truncated: z.boolean().optional(),
     error: z.string().min(1).optional(),
     kind: errorKindSchema.optional(),
     diagnostics: execDiagnostics.optional(),
@@ -301,8 +317,9 @@ const execRule = z
   .refine((value) => value.kind === undefined || value.error !== undefined, 'kind requires error.')
   .refine(
     (value) =>
-      value.error === undefined || (value.stderr === undefined && value.code === undefined),
-    'stderr and code require json or stdout; an error rule takes them in diagnostics.',
+      value.error === undefined ||
+      [value.stderr, value.code, value.truncated].every((field) => field === undefined),
+    'stderr, code and truncated require json or stdout; an error rule takes them in diagnostics.',
   )
   .refine(
     (value) => value.diagnostics === undefined || value.error !== undefined,
@@ -329,11 +346,17 @@ export class FixtureHarness implements Harness {
   /** Recorded provenance; changing to native execution requires explicit authorization. */
   public readonly kind: string = 'fixture';
   private readonly fixtures: HarnessFixtures;
+  /** Indices of the agent rules and step IDs of the decision entries that matched so far. */
+  private readonly usedCalls = new Set<number>();
+  private readonly usedDecisions = new Set<string>();
   /** Copy and validate fixture rules so later caller mutation cannot change routing. */
   public constructor(fixtures: HarnessFixtures) {
     this.fixtures = parseHarnessFixtures(fixtures);
   }
-  /** Find the first rule for a named attempt; exposed for rehearsal output-source diagnostics. */
+  /**
+   * Find the first rule for a named attempt and count it as used; exposed for rehearsal
+   * output-source diagnostics.
+   */
   protected match(
     request: HarnessRequest,
   ): { readonly fixture: FixtureCall; readonly index: number } | undefined {
@@ -344,14 +367,35 @@ export class FixtureHarness implements Harness {
         (entry.attempt === undefined || entry.attempt === request.call.attempt),
     );
     const fixture = this.fixtures.calls[index];
-    return fixture === undefined ? undefined : { fixture, index };
+    if (fixture === undefined) return undefined;
+    this.usedCalls.add(index);
+    return { fixture, index };
   }
-  /** The decision entry for exactly this step ID, or undefined. */
+  /** The decision entry for exactly this step ID, counted as used, or undefined. */
   protected matchDecision(stepId: string): FixtureDecision | undefined {
     const { decisions } = this.fixtures;
-    return decisions !== undefined && Object.hasOwn(decisions, stepId)
-      ? decisions[stepId]
-      : undefined;
+    if (decisions === undefined || !Object.hasOwn(decisions, stepId)) return undefined;
+    this.usedDecisions.add(stepId);
+    return decisions[stepId];
+  }
+  /**
+   * Agent rules that have matched no call so far, with their indices. The state is per process, so
+   * a rule for a step replayed from a checkpoint is always here.
+   *
+   * @internal
+   */
+  public staleCalls(): { readonly fixture: FixtureCall; readonly index: number }[] {
+    return this.fixtures.calls
+      .map((fixture, index) => ({ fixture, index }))
+      .filter(({ index }) => !this.usedCalls.has(index));
+  }
+  /**
+   * Step IDs of the decision entries that have answered no attempt so far.
+   *
+   * @internal
+   */
+  public staleDecisions(): string[] {
+    return Object.keys(this.fixtures.decisions ?? {}).filter((key) => !this.usedDecisions.has(key));
   }
   /**
    * Answer one `ctx.decide` attempt for the runtime's decision fixture hook: the step's own entry,

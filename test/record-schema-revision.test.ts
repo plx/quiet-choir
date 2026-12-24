@@ -3410,11 +3410,20 @@ describe('revision-twenty-two records (failed commands before started and heads,
     expect(digest(record)).toBe(revisionTwentyTwoReadDigest);
   });
 
-  it('export exactly as on main, plus an error rule for each other command failure (#507)', async () => {
+  it('export exactly as on main, plus an error rule for each other command failure (#507) and truncated on cut output (#865)', async () => {
     await install();
     const record = await readRun({ stateDir, runId });
     const exported = fixturesFromRun(record);
-    expect(digest(withoutErrorRules(exported))).toBe(revisionTwentyTwoExportDigest);
+    const results = withoutErrorRules(exported);
+    // The settled `cut` and the completed `log` were cut. Without that flag, both rules are as before.
+    expect(results.exec?.filter((rule) => rule.truncated).map((rule) => rule.step)).toEqual([
+      'cut',
+      'log',
+    ]);
+    const exec = results.exec?.map((rule) =>
+      Object.fromEntries(Object.entries(rule).filter(([name]) => name !== 'truncated')),
+    );
+    expect(digest({ ...results, exec })).toBe(revisionTwentyTwoExportDigest);
     const tail = long.slice(-1024);
     const errors = exported.exec?.filter((rule) => rule.error !== undefined) ?? [];
     expect(
@@ -3457,9 +3466,15 @@ describe('revision-twenty-two records (failed commands before started and heads,
     expect(replay.steps['timeout']?.settledError).toMatchObject(
       record.steps['timeout']?.settledError ?? {},
     );
-    expect(fixturesFromRun(replay).exec?.filter((rule) => rule.error !== undefined)).toEqual(
-      errors,
-    );
+    // The helper of `log` now refuses cut output while the command runs (#790), which the replay of
+    // its truncated rule shows. The old run refused the same output after the step had completed.
+    const replayed = fixturesFromRun(replay).exec?.filter((rule) => rule.error !== undefined);
+    expect(replayed?.filter((rule) => rule.step !== 'log')).toEqual(errors);
+    expect(replayed?.find((rule) => rule.step === 'log')).toMatchObject({
+      error: 'Command output is incomplete.',
+      kind: 'output-limit',
+      diagnostics: { truncated: true },
+    });
   });
 
   it('resume with every settled command replayed as saved', async () => {

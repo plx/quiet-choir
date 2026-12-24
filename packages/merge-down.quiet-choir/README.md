@@ -344,4 +344,3 @@ follow-up epic #594:
 | The Codex harness has no review mode, so `codex review` is a command effect               | 0063      | #670  |
 | `std` has no shell-capable roster fragment and no limits sized for long fix rounds        | 0063      | #671  |
 | `identity: 'version'` is internal, but package mechanics need source-independent identity | 0063/0065 | #672  |
-| Fixtures for multi-read waits must spell full GraphQL argv                                | 0065      | #675  |

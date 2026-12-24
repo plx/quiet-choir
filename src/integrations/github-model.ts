@@ -1601,7 +1601,7 @@ export function mapCodeScanning(raw: RawCodeScanningResponse): GithubCodeScannin
 
 /** Everything one read needs: label, argv, schema, accepted exits and mapper. @internal */
 export interface GithubReadSpec<R, T> {
-  /** `meta.op`, such as `pr.view`. */
+  /** `meta.op`, such as `pr.view`. Exec fixture rules match it, so a rename breaks them. */
   readonly op: string;
   /** Pure `gh` argv. */
   readonly argv: [string, ...string[]];

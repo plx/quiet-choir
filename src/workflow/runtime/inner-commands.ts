@@ -8,6 +8,11 @@ export const MAX_INNER_COMMANDS = 256;
  * @internal
  */
 export const MAX_INNER_COMMAND_BYTES = 1_048_576;
+/**
+ * Most UTF-8 bytes of stdout plus stderr one run records across the inner commands of all its
+ * steps, reused ones included. Sixteen parents can record their full share. @internal
+ */
+export const MAX_RUN_INNER_COMMAND_BYTES = 16 * 1_048_576;
 /** Longest recorded message of an inner command that produced no result. @internal */
 export const MAX_INNER_COMMAND_MESSAGE = 4096;
 
@@ -69,8 +74,9 @@ export interface InnerCommands {
   /** A contiguous prefix of the commands, in the order they reached the process runner. */
   readonly commands: readonly InnerCommand[];
   /**
-   * How many later commands were not recorded because the prefix reached 256 commands or 1 MiB
-   * of stdout plus stderr. Absent when every command was recorded.
+   * How many later commands were not recorded because the prefix reached 256 commands or 1 MiB of
+   * stdout plus stderr, or the run reached 16 MiB of them over all its steps. Absent when every
+   * command was recorded.
    */
   readonly omitted?: number;
 }
@@ -177,4 +183,58 @@ export class InnerCommandRecorder {
     const omitted = this.#total - commands.length;
     return { attempt: this.attempt, commands, ...(omitted > 0 ? { omitted } : {}) };
   }
+}
+
+/** Output bytes by record, which never changes once it is on a step; summed again at each save. */
+const recordedBytes = new WeakMap<InnerCommands, number>();
+
+function outputBytes({ result }: InnerCommand): number {
+  return result === undefined
+    ? 0
+    : Buffer.byteLength(result.stdout, 'utf8') + Buffer.byteLength(result.stderr, 'utf8');
+}
+
+function innerCommandBytes(inner: InnerCommands): number {
+  let bytes = recordedBytes.get(inner);
+  if (bytes === undefined) {
+    bytes = inner.commands.reduce((sum, entry) => sum + outputBytes(entry), 0);
+    recordedBytes.set(inner, bytes);
+  }
+  return bytes;
+}
+
+/**
+ * Put what a parent's commands did on its step, or remove the field when it ran none. The step gets
+ * the longest prefix that fits in what the other steps leave of the run's bound, and the rest count
+ * as omitted. The bound is summed from the steps, so it also holds after a resume, for a retry that
+ * replaces its record and for a step a fork copied. A record from an older build can already be past
+ * it: nothing more is then kept. @internal
+ */
+export function recordInnerCommands(
+  steps: Readonly<Record<string, { readonly innerCommands?: InnerCommands }>>,
+  step: { innerCommands?: InnerCommands },
+  inner: InnerCommands | undefined,
+): void {
+  if (inner === undefined) {
+    delete step.innerCommands;
+    return;
+  }
+  let left = MAX_RUN_INNER_COMMAND_BYTES;
+  for (const other of Object.values(steps))
+    if (other !== step && other.innerCommands) left -= innerCommandBytes(other.innerCommands);
+  if (innerCommandBytes(inner) <= left) {
+    step.innerCommands = inner;
+    return;
+  }
+  let kept = 0;
+  for (const entry of inner.commands) {
+    left -= outputBytes(entry);
+    if (left < 0) break;
+    kept++;
+  }
+  step.innerCommands = {
+    ...inner,
+    commands: inner.commands.slice(0, kept),
+    omitted: (inner.omitted ?? 0) + inner.commands.length - kept,
+  };
 }

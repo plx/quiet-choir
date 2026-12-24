@@ -329,10 +329,10 @@ export interface StepRecord {
   /**
    * The commands a step's latest settled callback attempt ran through `context.exec`, or those of
    * a wait's terminal poll observation, with their raw process results and only the digests of
-   * their environment and stdin. Bounded to 256 commands and 1 MiB of output per attempt; removed
-   * when an attempt ran none. `workflow fixtures` exports it as exec rules; it is never part of
-   * step identity and no replay, resume or fork reads it. Absent in checkpoints saved before
-   * schema revision 15.
+   * their environment and stdin. Bounded to 256 commands and 1 MiB of output per attempt, and to
+   * 16 MiB of output over all steps of the run; removed when an attempt ran none.
+   * `workflow fixtures` exports it as exec rules; it is never part of step identity and decides no
+   * replay, resume or fork reuse. Absent in checkpoints saved before schema revision 15.
    */
   innerCommands?: InnerCommands;
   /** Source checkpoint of a reused completed effect. */

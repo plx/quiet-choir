@@ -13,9 +13,15 @@ import { SETTLED_PARSED_MAX_BYTES } from '../runtime/exec.js';
 import { EXEC_HEAD_LIMIT, EXEC_TAIL_LIMIT } from '../runtime/exec-error.js';
 import type { ExecStepError, ExecSummary } from '../runtime/exec-model.js';
 import { execResultSchema, execSummarySchema } from '../runtime/exec-schema.js';
+import {
+  MAX_INNER_COMMAND_BYTES,
+  MAX_INNER_COMMANDS,
+  MAX_RUN_INNER_COMMAND_BYTES,
+} from '../runtime/inner-commands.js';
 import { RunRefusedError } from '../runtime/run-errors.js';
 import type { FailureOrigin, InnerCommand, RunRecord, StepRecord } from '../runtime/store.js';
 import { stepErrorKind, stepFailureOrigin } from './failure-kind.js';
+import { nameList } from './name-list.js';
 
 /**
  * Export saved agent outputs, settled agent failures, absorbed agent failures (steps left `failed`
@@ -310,6 +316,7 @@ function topLevelExecRules(stepId: string, step: StepRecord): FixtureExecCall[] 
       stdout: result.stdout,
       ...(result.stderr === '' ? {} : { stderr: result.stderr }),
       ...(result.code === null || result.code === 0 ? {} : { code: result.code }),
+      ...(result.truncated ? { truncated: true } : {}),
     },
   ];
 }
@@ -332,6 +339,22 @@ function innerCommandsExported(step: StepRecord): boolean {
 const pollCompletion = z.object({ by: z.literal('poll') });
 
 /**
+ * The warning for an export that cannot answer every command of a step callback or poll observer,
+ * because the run recorded only a prefix of them; undefined when it can. @internal
+ */
+export function incompleteExportWarning(run: RunRecord): string | undefined {
+  const parents = Object.entries(run.steps)
+    .filter(([, step]) => innerCommandsExported(step) && (step.innerCommands?.omitted ?? 0) > 0)
+    .sort((a, b) => (a[1].seq ?? 0) - (b[1].seq ?? 0))
+    .map(([stepId]) => stepId);
+  return parents.length === 0
+    ? undefined
+    : `The run did not record every command that ${parents.length === 1 ? 'step' : 'steps'} ${nameList(parents)} ran through context.exec, so a replay fails there at the first command without a rule. A run keeps at most ${String(MAX_INNER_COMMANDS)} commands and ${mebibytes(MAX_INNER_COMMAND_BYTES)} of output per attempt, and ${mebibytes(MAX_RUN_INNER_COMMAND_BYTES)} in all. Write exec rules for the missing commands by hand.`;
+}
+
+const mebibytes = (bytes: number): string => `${String(bytes / 1_048_576)} MiB`;
+
+/**
  * One exec rule per recorded inner command of `parentId` that a replay can reproduce, in recorded
  * order. A rule carries the raw result, so the replayed command goes through the same `okExitCodes`
  * and `exec.json` schema checks and succeeds or fails as it did. A command whose runner gave no
@@ -339,8 +362,7 @@ const pollCompletion = z.object({ by: z.literal('poll') });
  * which is all the record holds: a timeout's signal and partial output do not replay. Three kinds
  * get none. `cancelled` comes from the parent's own end. `configuration` is a `ConfigurationError`,
  * which must stay fatal. `unknown` can be one in a record from before that kind (#514). A result
- * with a signal, no exit code or truncated output gets no rule either, because a result rule can
- * carry none of those.
+ * with a signal or no exit code gets no rule either, because a result rule can carry neither.
  *
  * A rule gets `call` only when another recorded command of the parent also meets its filters (the
  * same argv prefix, or any command for a `{ shell }` rule, with equal digests): it is then 1 plus
@@ -387,25 +409,20 @@ function innerOutcome({ result, error }: InnerCommand): ExecOutcome | undefined 
     return ['cancelled', 'configuration', 'unknown'].includes(error.kind)
       ? undefined
       : errorOutcome(error);
-  if (
-    result?.signal !== null ||
-    result.code === null ||
-    result.truncated ||
-    result.code < 0 ||
-    result.code > 255
-  )
+  if (result?.signal !== null || result.code === null || result.code < 0 || result.code > 255)
     return undefined;
   return {
     stdout: result.stdout,
     ...(result.stderr === '' ? {} : { stderr: result.stderr }),
     ...(result.code === 0 ? {} : { code: result.code }),
+    ...(result.truncated ? { truncated: true } : {}),
   };
 }
 
 /** The part of an exec rule that answers the command. */
 type ExecOutcome = Pick<
   FixtureExecCall,
-  'json' | 'stdout' | 'stderr' | 'code' | 'error' | 'kind' | 'diagnostics'
+  'json' | 'stdout' | 'stderr' | 'code' | 'truncated' | 'error' | 'kind' | 'diagnostics'
 >;
 
 /** The recorded fields of a command failure that an exec rule can reproduce. */
@@ -503,13 +520,13 @@ function errorOutcome(failure: ExecFailure): ExecOutcome {
  * values that print longer than they were written), the replay would lose `parsed`, so there is no
  * result.
  *
- * An `exec.json` exit failure whose capture was truncated also has no result: the runtime keeps no
- * `parsed` for a truncated capture, but a short tail can still be valid JSON that the replay would
- * record as an invented `parsed`. A schema failure cannot be truncated, so it is unaffected.
+ * A plain `exec` exit failure whose capture was truncated says so in the rule's `truncated`. An
+ * `exec.json` one keeps the error rule that it had before a result rule could say it. A schema
+ * failure cannot be truncated.
  *
  * Two more edges are lossy. Output reconstructed from `parsed` uses the checkpoint's sorted key
  * order, so a schema failure's message can list its issues in a different order than the original.
- * A replayed `ExecError` reports `truncated: false` and `durationMs: 0`.
+ * A replayed `ExecError` reports `durationMs: 0`.
  */
 function rejectedOutcome(summary: ExecSummary, failure: ExecFailure): ExecOutcome | undefined {
   const { code, signal } = failure;
@@ -541,6 +558,7 @@ function rejectedOutcome(summary: ExecSummary, failure: ExecFailure): ExecOutcom
     ...output,
     ...(stderr === '' ? {} : { stderr }),
     ...(code === 0 ? {} : { code }),
+    ...(failure.truncated === true ? { truncated: true } : {}),
   };
 }
 

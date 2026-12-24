@@ -354,8 +354,9 @@ The report also lists agent rules that matched no call as `staleCallFixtures`, w
 `staleExecFixtures` does for exec rules. Entries are `{ harness, index }` with the index in the
 rule's own file (`harness` is the name of a `--harness NAME=fixture:FILE` file, or null for the
 global file), not the combined index that `calls[].fixtureIndex` uses, because a combined index
-means nothing to the author of named files. Tracking is rehearsal-only, and rules for steps replayed
-from a checkpoint are always stale.
+means nothing to the author of named files. Rules for steps replayed from a checkpoint are always
+stale. Tracking was rehearsal-only until the
+[#508 amendment](#amendment-unused-rules-of-a-real-run-508).
 
 ## Amendment: a call selector for inner commands (#318)
 
@@ -401,7 +402,10 @@ schema revision 15) and export turns them into exec rules. Choices:
   logic. A runner rejection (spawn failure, timeout, cancellation) is recorded as `{kind, message}`
   and exports no rule, like a top-level one; a result with a signal, no exit code or truncated
   output exports none either, since a rule can carry no signal and a truncated `exec.json` result
-  would replay as a schema error instead of `output-limit`.
+  would replay as a schema error instead of `output-limit`. (Superseded in part by the
+  [#507](#amendment-exported-command-failures-507) and
+  [#865](#amendment-truncated-results-in-exec-rules-865) amendments: most rejections now export an
+  error rule, and a result with truncated output a result rule with `truncated: true`.)
 - Store only `envSha256` and `inputSha256`, the digests the rules filter on; environment values and
   stdin are never stored.
 - A step's record is replaced when an attempt's callback settles (after its inner commands are
@@ -418,6 +422,11 @@ schema revision 15) and export turns them into exec rules. Choices:
   pinned with `call` when the record is incomplete, so a replay fails at the first omitted command
   rather than answering it wrongly, even when it repeats a retained command. Without a bound a
   looping callback would grow a record that every save rewrites.
+- (#524) Bound the output over a whole run as well, to 16 MiB, since a map of many such steps grew
+  the record by up to 1 MiB for each. Later parents then record their commands as `omitted`. The sum
+  is taken from the saved steps at each commit, so it also holds for resumes, retries and the steps
+  a fork copies. The bound is a constant, and recording has no off switch: nobody has asked for one,
+  and a policy field is hard to take back.
 - A poll exports only its terminal observation, and only when a poll completed the wait. Its first
   replayed check then gets the terminal answers and completes, which also works under `--dry-run`
   (one observation, #323), under suspend mode across processes (where call counters restart) and
@@ -515,8 +524,9 @@ rule cannot reproduce the failure. Choices:
   which can settle or be retried; the unmatched command is fatal, as the original was.
 - An inner command's error exports its kind, message and `started`, which is all its record holds.
   Kind `unknown` gets no rule, since the record cannot tell a `ConfigurationError` from an ordinary
-  error, and neither does `cancelled`. An inner result with a signal or truncated output still gets
-  none.
+  error, and neither does `cancelled`. An inner result with a signal still gets none, and one with
+  truncated output got none until the
+  [#865 amendment](#amendment-truncated-results-in-exec-rules-865).
 
 ## Amendment: virtual time for the GitHub waits (#673)
 
@@ -533,3 +543,48 @@ the wall clock. Choices:
   that the waits store in their notes.
 - It is set only when the offset is not zero, so no live check carries it.
 - An author's own observer still sees real time from `Date.now()`.
+
+## Amendment: unused rules of a real run (#508)
+
+A run under `--harness fixture` without `--dry-run` ignored rules that matched nothing. An unused
+exec rule then let the real command run. `FixtureHarness` and `FixtureExecRules` now count the rules
+they use, a dry run reads the same counts, and a real run returns them as warnings. Choices:
+
+- The warnings are part of the invocation's result, like a failed lock release. They are not saved,
+  because a later resume uses other rules.
+- Only a run that completes in this invocation reports them. A failed or suspended run has not
+  reached all its rules yet.
+- Counts stay per process. After a resume, the rules that an earlier process used are reported as
+  unused, and the warning says so.
+- There is one warning per kind of rule, naming at most ten rules, because a compact result shows a
+  limited number of warnings.
+
+## Amendment: an op filter for exec rules (#675)
+
+One check of a GitHub wait runs several reads at once, so `call` cannot tell them apart and a rule
+had to repeat each read's whole GraphQL query. The bundled packages' fixtures held 72 such queries,
+and a changed query broke every rule that spelled it. Exec rules gain an optional `op`. Choices:
+
+- It matches the `op` in the command's `meta`, which the GitHub reads already recorded, exactly and
+  without a glob. `ProcessRunRequest` carries `meta`, and `context.exec` and a command poll's
+  `commandOptions` accept it. It stays out of identity, so a wait that gains a label resumes.
+- It is a filter like `argvPrefix`, so `occurrence` and `call` count only the commands that meet it.
+- Exported fixture builders were the alternative. They would make each query part of the public API
+  and would not help a fixture file, which is plain JSON.
+- `innerCommands` does not record the label, and export still writes the full argv. A record needs
+  no new field, and an exported rule still notices a changed command.
+- The commands of a GitHub write have no `op`. One step runs them in order, so `argvPrefix` and
+  `call` are enough.
+
+## Amendment: truncated results in exec rules (#865)
+
+A plain command whose output was cut completes with `truncated: true`, but its exported rule could
+not say so. The replay reported `false`, and a body that branches on it took the other path. A
+result rule (`json` or `stdout`) gains an optional `truncated`, default false. Choices:
+
+- Export writes it only when it is true, so rules for complete output stay as they were.
+- It covers a completed plain command, a plain command that failed on its exit code, and an inner
+  command, which now gets a rule.
+- The replay goes through the usual checks, so a truncated result still fails `exec.json` and
+  `overflow: 'fail'` with kind `output-limit`.
+- An `exec.json` exit failure with a truncated capture keeps its error rule from #507.

@@ -72,9 +72,10 @@ Add the `quiet-choir/github` subpath. `github(ctx, { repo })` returns `repo.info
   settling. `onError: 'return'` is never used, since it would settle a transient failure
   permanently.
 - **`ExecOptions.meta`.** Exec options gain JSON labels recorded on the step like
-  `StepDefinition.meta`, outside identity and policy; a callback's `context.exec` rejects them
-  because it writes no record. Each read records `{ integration: 'github', op }`, which `inspect`
-  shows as `github.pr.view` and so on.
+  `StepDefinition.meta`, outside identity and policy. A callback's `context.exec` rejected them,
+  because it writes no record, until #675 made them a label that exec fixture rules match
+  ([ADR 0016](0016-workflow-rehearsal.md#amendment-an-op-filter-for-exec-rules-675)). Each read
+  records `{ integration: 'github', op }`, which `inspect` shows as `github.pr.view` and so on.
 - **Hosts.** `HOST/OWNER/REPO` adds `--hostname HOST` right after `api`; `OWNER/REPO` uses gh's
   default host. `parseGithubRepo` accepts only `[A-Za-z0-9_.-]` segments that do not start with `-`
   and a hostname, so a spec cannot inject a flag or a path. The `-R` mapping for `pr`/`issue`

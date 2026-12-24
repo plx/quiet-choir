@@ -209,12 +209,14 @@ attempt totals may be low, because of legacy checkpoints or attempts with unknow
 `counts` is the step total by status, `rootCause` the failing effect as `{stepId, error, errorKind}`
 (`errorKind` is null for a body failure and for a record from before the kind was stored without an
 attempt to read it from) or null, and `warnings` the run's warnings, de-duplicated and capped at 20
-followed by a note that says how many more exist. `errorKind` is `configuration`, which is never
-retryable, for a configuration failure of the root effect: a refusal before its attempt, such as a
-dry-run refusing a Git worktree effect or a missing grant, or a failure inside it, such as a missing
-harness adapter. The same kind fills the `workflow list` row's `errorKind` and the `workflow.failed`
-document's `error.details`. Older records keep the `unknown` they recorded: for a refusal, those
-from before schema revision 14, and for a failure inside an attempt, those from before #514.
+followed by a note that says how many more exist. When a run under `--harness fixture` completes,
+they include the [fixture rules it never used](rehearsal.md#fixtures). `errorKind` is
+`configuration`, which is never retryable, for a configuration failure of the root effect: a refusal
+before its attempt, such as a dry-run refusing a Git worktree effect or a missing grant, or a
+failure inside it, such as a missing harness adapter. The same kind fills the `workflow list` row's
+`errorKind` and the `workflow.failed` document's `error.details`. Older records keep the `unknown`
+they recorded: for a refusal, those from before schema revision 14, and for a failure inside an
+attempt, those from before #514.
 
 A suspension (exit 75) returns
 `{kind:"workflow.run.suspended", ok:true, exitCode:75, runId, stateDir, pending, resumeCommand, nextWakeAt, summary}`,
@@ -552,7 +554,8 @@ their `kind` unless it is `process`, and their exit code, signal, output and `st
 `call` only when the parent ran more than one matching command. `ctx.decide` steps become
 `decisions` entries: completed ones with their answers, settled and absorbed failures as `error`
 entries, except a configuration failure, which gets none. `"commands": "fixture"` is set when the
-run has at least one completed or failed command, or any recorded inner command. See
+run has at least one completed or failed command, or any recorded inner command. A warning on stderr
+names the steps for which the run kept only part of those commands. See
 [workflow rehearsal](rehearsal.md).
 
 Failures have these fields:

@@ -322,10 +322,26 @@ export function harnessConfigDigest(selection?: HarnessSelection): string {
   });
 }
 
-/** Construct only operator-selected adapters; declared custom factories stay lazy in the runtime. @internal */
+/** The fixture harness of each `--harness NAME=fixture:FILE`, by harness name. @internal */
+export function namedFixtureHarnesses(
+  selection: HarnessSelection | undefined,
+): ReadonlyMap<string, FixtureHarness> {
+  return new Map(
+    Object.entries(selection?.named ?? {}).map(([name, fixtures]) => [
+      name,
+      new FixtureHarness(fixtures),
+    ]),
+  );
+}
+
+/**
+ * Construct only operator-selected adapters; declared custom factories stay lazy in the runtime.
+ * Pass `named` to keep the fixture harnesses and see which of their rules a run used. @internal
+ */
 export function selectedAdapters(
   selection: HarnessSelection | undefined,
   fallback?: Harness,
+  named = namedFixtureHarnesses(selection),
 ): HarnessAdapters {
   const result: Record<string, HarnessAdapters[string]> = {};
   const nativeConfig = (name: string) => {
@@ -349,8 +365,7 @@ export function selectedAdapters(
       ...nativeConfig('codex'),
     });
   }
-  for (const [name, fixtures] of Object.entries(selection?.named ?? {})) {
-    const fixture = new FixtureHarness(fixtures);
+  for (const [name, fixture] of named) {
     result[name] = {
       kind: fixture.kind,
       invoke: (request, signal, invocation) => {

@@ -94,8 +94,9 @@ commands through `context.exec`.
 `meta` attaches JSON labels to the step record, like `StepDefinition.meta`. It is neither identity
 nor policy, so relabelling never refuses a resume. `inspect` shows a step with a string
 `integration` label as `integration.op`; integration helpers such as
-[`quiet-choir/github`](github.md) record `{ integration, op }`. A non-JSON value is rejected before
-the command runs.
+[`quiet-choir/github`](github.md) record `{ integration, op }`. An
+[exec fixture rule](rehearsal.md#command-fixtures) can match a command by its `op`. A non-JSON value
+is rejected before the command runs.
 
 The default environment inherits the parent plus `env`. `inheritEnv: false` supplies only the
 variables that `passEnv` names, that overlay and engine metadata (the selected executable or shell
@@ -143,10 +144,10 @@ completed replay does not read the environment. A custom `ProcessRunner` receive
 A `ctx.step` callback or `ctx.poll` observer cannot call durable `ctx.exec`. It runs commands
 through its own context instead: `context.exec(argv, options)` and
 `context.exec.json(argv, { schema })` take the same command and options as `ctx.exec`, without an
-ID, `worktree`, `retry` or `meta`. They go through the same runner as `ctx.exec`
-(`RunOptions.execRunner`, or `processRunner`), with the same five-minute and 1 MiB defaults,
-environment overlay, opt-in `scrubEnv`, `passEnv`, reserved `QUIET_CHOIR_` prefix, exit-code and
-JSON rules.
+ID, `worktree` or `retry`; `meta` is not recorded and only labels the command for exec fixture
+rules. They go through the same runner as `ctx.exec` (`RunOptions.execRunner`, or `processRunner`),
+with the same five-minute and 1 MiB defaults, environment overlay, opt-in `scrubEnv`, `passEnv`,
+reserved `QUIET_CHOIR_` prefix, exit-code and JSON rules.
 
 These commands are **not durable effects**. They are never replayed or reused, and they run again
 whenever the parent reruns: on a retry, on a resume of an unfinished step, and on every poll check.
@@ -161,7 +162,8 @@ aborted with its observation signal, so `observeTimeoutMs` and the deadline boun
 The runtime does keep a record of them, for `workflow fixtures` only: the parent's step or wait
 record carries `innerCommands`, each command's argv or shell source, its `envSha256` and
 `inputSha256` digests (never environment values or stdin) and its raw result (exit code, signal,
-stdout and stderr), at most 256 commands and 1 MiB of output per attempt.
+stdout and stderr), at most 256 commands and 1 MiB of output per attempt and 16 MiB of output per
+run.
 
 > **Command output is retained.** Whatever a command prints, including secrets, can be stored in the
 > checkpoint and journal, whether the command succeeds or fails. For `context.exec.json` the

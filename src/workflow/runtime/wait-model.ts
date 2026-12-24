@@ -232,8 +232,8 @@ export interface CommandPollSource<T, O = unknown, N extends JsonInput = JsonVal
   readonly output: z.ZodType<O>;
   /**
    * How to run the command. `cwd`, `env`, `inheritEnv`, `scrubEnv` (when enabled), the names in
-   * `passEnv`, `input` and `okExitCodes` are identity; `maxOutputBytes` is policy. Output that
-   * exceeds the cap fails the check.
+   * `passEnv`, `input` and `okExitCodes` are identity; `maxOutputBytes` is policy, and `meta` only
+   * labels the command for exec fixture rules. Output that exceeds the cap fails the check.
    */
   readonly commandOptions?: PollCommandExecOptions;
   /**

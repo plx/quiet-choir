@@ -90,6 +90,7 @@ export function processRequest(
     capture: schema !== null || prepared.settings.overflow === 'fail' ? 'error' : 'truncate',
     schema,
     ...(nested ? { nested: true } : {}),
+    ...(prepared.settings.meta === undefined ? {} : { meta: prepared.settings.meta }),
   };
 }
 

@@ -24,6 +24,13 @@ import { disposableRunCopy } from '../runtime/accepted-replay-preflight.js';
 import { resolveStateDir } from '../runtime/paths.js';
 import type { HarnessSelection } from './harness-selection.js';
 import { summarizeRun, type RunSummary } from './inspection.js';
+import { nameList } from './name-list.js';
+import {
+  callRuleName,
+  staleCallWarning,
+  staleDecisionWarning,
+  staleExecWarning,
+} from './stale-fixtures.js';
 
 /** One attempted live call in rehearsal order, including planner/fixture failures. @internal */
 export interface RehearsalCall {
@@ -166,14 +173,9 @@ export class RehearsalHarness extends FixtureHarness {
   private readonly calls: RehearsalCall[] = [];
   private readonly commands: RehearsalCommand[] = [];
   private readonly decisions: RehearsalDecision[] = [];
-  /** Step IDs of the global file's decision entries, and those that answered an attempt. */
-  private readonly decisionKeys: readonly string[];
-  private readonly usedDecisions = new Set<string>();
   private readonly execRules: FixtureExecRules;
   /** Per combined agent rule, the fixture file it came from and its index in that file. */
   private readonly callSources: readonly { harness: string | null; index: number }[];
-  /** Combined indices of agent rules that matched a call. */
-  private readonly usedCalls = new Set<number>();
   public readonly processRunner: ProcessRunner = {
     run: (request, invocation) => {
       invocation.signal.throwIfAborted();
@@ -274,7 +276,6 @@ export class RehearsalHarness extends FixtureHarness {
         ? {}
         : { decisions: selection.fixtures.decisions }),
     });
-    this.decisionKeys = Object.keys(selection.fixtures?.decisions ?? {});
     this.callSources = [
       ...named.flatMap(([harness, fixtures]) =>
         fixtures.calls.map((_, index) => ({ harness: harness, index })),
@@ -298,7 +299,6 @@ export class RehearsalHarness extends FixtureHarness {
   ): Promise<HarnessResponse> {
     invocation.signal.throwIfAborted();
     const match = this.match(request);
-    if (match) this.usedCalls.add(match.index);
     const call: RehearsalCall = {
       stepId: request.call.stepId,
       harness: request.harness,
@@ -353,8 +353,7 @@ export class RehearsalHarness extends FixtureHarness {
   /** Answer a decision attempt from the global file or by synthesis, and record it. @internal */
   public override decide(request: DecisionFixtureRequest): DecisionFixtureResponse {
     const matched = this.matchDecision(request.stepId) !== undefined;
-    if (matched) this.usedDecisions.add(request.stepId);
-    else
+    if (!matched)
       this.warnings.add(
         'Decisions without a fixture entry are synthesized: every choice and score answer is one-hot on its first option or level and noul answers are 0, so a branch on the answers can differ from a real run.',
       );
@@ -429,13 +428,8 @@ export class RehearsalHarness extends FixtureHarness {
   private refinementWarnings(): string[] {
     if (this.refinedSteps.size === 0) return [];
     const ids = [...this.refinedSteps];
-    const shown = ids.slice(0, REFINEMENT_WARNING_IDS).join(', ');
-    const more =
-      ids.length > REFINEMENT_WARNING_IDS
-        ? ` and ${String(ids.length - REFINEMENT_WARNING_IDS)} more`
-        : '';
     return [
-      `${ids.length === 1 ? 'Step' : 'Steps'} ${shown}${more}: custom Zod refinements cannot be expressed in JSON Schema; fixture/synthesized values still undergo the original validation.`,
+      `${ids.length === 1 ? 'Step' : 'Steps'} ${nameList(ids)}: custom Zod refinements cannot be expressed in JSON Schema; fixture/synthesized values still undergo the original validation.`,
     ];
   }
 
@@ -474,26 +468,15 @@ export class RehearsalHarness extends FixtureHarness {
           : 'Rehearsal stopped at an unresolved external wait. Temporary state is removed; start a real run to keep polling or resume later.',
       );
     const staleExecFixtures = this.execRules.stale();
-    if (staleExecFixtures.length)
-      this.warnings.add(
-        `Exec fixture rules ${staleExecFixtures.join(', ')} matched no command; check their step, argvPrefix, digests, occurrence and call. Rules for steps replayed from a checkpoint are always stale.`,
-      );
-    const staleDecisionFixtures = this.decisionKeys.filter((key) => !this.usedDecisions.has(key));
-    if (staleDecisionFixtures.length)
-      this.warnings.add(
-        `Decision fixture entries ${staleDecisionFixtures.join(', ')} answered no decision; check their step IDs, which must be exact and fully qualified. Entries for steps replayed from a checkpoint or stubbed with --stub-steps are always stale.`,
-      );
-    const staleCallFixtures = this.callSources.filter((_, index) => !this.usedCalls.has(index));
-    if (staleCallFixtures.length)
-      this.warnings.add(
-        `Agent fixture rules ${staleCallFixtures
-          .map(({ harness, index }) =>
-            harness === null ? String(index) : `${harness}:${String(index)}`,
-          )
-          .join(
-            ', ',
-          )} matched no call; check their step, harness and attempt. Rules for steps replayed from a checkpoint are always stale.`,
-      );
+    const staleDecisionFixtures = this.staleDecisions();
+    const staleCalls = new Set(this.staleCalls().map(({ index }) => index));
+    const staleCallFixtures = this.callSources.filter((_, index) => staleCalls.has(index));
+    for (const warning of [
+      ...staleExecWarning(staleExecFixtures.join(', ')),
+      ...staleDecisionWarning(staleDecisionFixtures.join(', '), ' or stubbed with --stub-steps'),
+      ...staleCallWarning(staleCallFixtures.map(callRuleName).join(', ')),
+    ])
+      this.warnings.add(warning);
     // A resume of a completed run returns its output without running the body or emitting an event,
     // so all its saved effects replay as a unit.
     const replayed =
@@ -562,9 +545,6 @@ function commandEntry(
     structured: request.schema !== null,
   };
 }
-
-/** The most step ids the grouped refinement warning names. */
-const REFINEMENT_WARNING_IDS = 10;
 
 function hasRefinement(schema: z.ZodType): boolean {
   const seen = new Set<object>();

@@ -7,7 +7,7 @@ import type {
 } from '../workflow/runtime/exec-model.js';
 import { ExecError } from '../workflow/runtime/exec-error.js';
 import { digest } from '../workflow/runtime/json.js';
-import type { HarnessInvocation } from '../harness-kit.js';
+import type { HarnessInvocation, JsonValue } from '../harness-kit.js';
 import { ConfigurationError, matchesStepGlob } from '../harness-kit.js';
 import { parseHarnessFixtures, type FixtureExecCall, type HarnessFixtures } from './fixture.js';
 
@@ -24,7 +24,7 @@ export interface FixtureExecMatch {
  */
 export class FixtureExecRules {
   readonly #rules: readonly FixtureExecCall[];
-  /** Per rule, the distinct step IDs that met its step, argv and digest filters, in arrival order. */
+  /** Per rule, the distinct step IDs that met its filters, in arrival order. */
   readonly #seen: string[][];
   /**
    * Per rule, the commands of each parent and attempt (keyed by step ID and attempt) that met its
@@ -63,7 +63,9 @@ export class FixtureExecRules {
     const inputSha256 = createHash('sha256').update(request.input).digest('hex');
     let found: FixtureExecMatch | undefined;
     this.#rules.forEach((rule, index) => {
-      if (!filtersMatch(rule, request.command, invocation.stepId, envSha256, inputSha256)) return;
+      const op = request.meta?.['op'];
+      if (!filtersMatch(rule, request.command, invocation.stepId, envSha256, inputSha256, op))
+        return;
       const seen = this.#seen[index] ?? [];
       if (!seen.includes(invocation.stepId)) seen.push(invocation.stepId);
       const occurrence = seen.indexOf(invocation.stepId) + 1;
@@ -96,7 +98,7 @@ export class FixtureExecRules {
       signal: null,
       stdout: Object.hasOwn(rule, 'json') ? JSON.stringify(rule.json) : (rule.stdout ?? ''),
       stderr: rule.stderr ?? '',
-      truncated: false,
+      truncated: rule.truncated ?? false,
       durationMs: 0,
     };
   }
@@ -129,8 +131,9 @@ export class FixtureExecRules {
     request: ProcessRunRequest,
     invocation: Pick<HarnessInvocation, 'stepId' | 'attempt'>,
   ): ConfigurationError {
+    const op = request.meta?.['op'];
     return new ConfigurationError(
-      `No exec fixture matches step ${invocation.stepId}: ${JSON.stringify(request.command)} (attempt ${String(invocation.attempt)}).`,
+      `No exec fixture matches step ${invocation.stepId}: ${JSON.stringify(request.command)} (${typeof op === 'string' ? `op ${op}, ` : ''}attempt ${String(invocation.attempt)}).`,
     );
   }
 
@@ -141,19 +144,22 @@ export class FixtureExecRules {
 }
 
 /**
- * Whether a command meets a rule's step, argv-prefix and digest filters, before its `attempt`,
+ * Whether a command meets a rule's step, argv-prefix, op and digest filters, before its `attempt`,
  * `occurrence` and `call` selectors: the test {@link FixtureExecRules} counts calls with. A rule
  * without `argvPrefix` (such as a `{ shell }` command's) meets every command with its digests.
- * Fixture export uses it to tell when an inner command's rule needs a `call`. @internal
+ * Fixture export uses it to tell when an inner command's rule needs a `call`; the rules it writes
+ * have no `op`, which the record does not hold. @internal
  */
 export function filtersMatch(
-  rule: Pick<FixtureExecCall, 'step' | 'argvPrefix' | 'envSha256' | 'inputSha256'>,
+  rule: Pick<FixtureExecCall, 'step' | 'argvPrefix' | 'op' | 'envSha256' | 'inputSha256'>,
   command: Command,
   stepId: string,
   envSha256: string,
   inputSha256: string,
+  op?: JsonValue,
 ): boolean {
   if (!matchesStepGlob(rule.step, stepId)) return false;
+  if (rule.op !== undefined && rule.op !== op) return false;
   if (rule.argvPrefix !== undefined) {
     if (!Array.isArray(command)) return false;
     const argv = command as readonly string[];
@@ -189,5 +195,10 @@ export class FixtureProcessRunner implements ProcessRunner {
     if (this.#rules.commands === 'fixture')
       return Promise.reject(this.#rules.unmatched(request, invocation));
     return this.#fallback.run(request, invocation);
+  }
+
+  /** Indices of rules that have matched no command so far. */
+  public stale(): number[] {
+    return this.#rules.stale();
   }
 }

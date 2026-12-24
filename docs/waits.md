@@ -258,14 +258,14 @@ const outcome = await ctx.poll('ci', {
 ```
 
 `command` is an argv or `{ shell }`, and `output` the Zod schema of its stdout. `commandOptions`
-takes `cwd`, `env`, `inheritEnv`, `scrubEnv`, `passEnv`, `input`, `okExitCodes` and
-`maxOutputBytes`, but no `timeoutMs` (`observeTimeoutMs` bounds each check), no `onError` (the
-poll's `onError` applies) and no `overflow` (output past the cap always fails the check).
-`live: true` keeps the command real under `--dry-run`. `input`, `schema`, `every`, `noteSchema`,
-`observeTimeoutMs`, `onError` and the time bound mean what they mean for an observer; `noteSchema`
-types and validates the notes `done` returns and `previous.note`. `ctx.wait(id, { poll })` accepts
-the same source, but there `done`'s output is typed `unknown`; `ctx.poll` infers it from `output`.
-`noteSchema` types `previous.note` in both.
+takes `cwd`, `env`, `inheritEnv`, `scrubEnv`, `passEnv`, `input`, `okExitCodes`, `maxOutputBytes`
+and `meta` (a label for exec fixture rules, never identity), but no `timeoutMs` (`observeTimeoutMs`
+bounds each check), no `onError` (the poll's `onError` applies) and no `overflow` (output past the
+cap always fails the check). `live: true` keeps the command real under `--dry-run`. `input`,
+`schema`, `every`, `noteSchema`, `observeTimeoutMs`, `onError` and the time bound mean what they
+mean for an observer; `noteSchema` types and validates the notes `done` returns and `previous.note`.
+`ctx.wait(id, { poll })` accepts the same source, but there `done`'s output is typed `unknown`;
+`ctx.poll` infers it from `output`. `noteSchema` types `previous.note` in both.
 
 Each check runs the command as an observer's `context.exec.json(command, { schema: output })` would:
 through `RunOptions.execRunner` (or `processRunner`), registered under the wait ID and attempt 1 so
