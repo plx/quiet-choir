@@ -22,6 +22,10 @@
   an interrupted removal, and names the process and the tombstone. Prune lists such a run as
   `locked`. If the process no longer works on the run, delete the tombstone directory and retry.
   `workflow inspect` shows the lock in a `Lock moved aside` line and in `ownership.displaced`.
+- Tell the agent that writes merge-down's issue summary how CI stood at the merge (#712). It was not
+  told, and once wrote that CI was still pending on a green pull request. The ledger record has a
+  new `gate: { round, head, ci }` for a merged pull request, where `ci` is `success`, `no-checks` or
+  `not-consulted`, and the summary describes CI only from it.
 - Quote the plan's approach and scope in what execute-epic-ticket tells its landing child (#691).
   The note named the path of `plan.json`, which merge-down's agents cannot read. They now get the
   text as background, not as a decision.

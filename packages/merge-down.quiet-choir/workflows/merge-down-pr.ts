@@ -1355,6 +1355,11 @@ export default defineWorkflow({
     if (!landed.merged) return blocked('land', landed.reason);
     const mergeCommit = landed.mergeCommit ?? 'unknown';
     record.mergeCommit = mergeCommit;
+    record.gate = {
+      round: record.rounds,
+      head,
+      ci: IGNORE_CI ? 'not-consulted' : landCi.status === 'no-checks' ? 'no-checks' : 'success',
+    };
     if (kind === 'change' && ISSUE && record.issue) {
       let state: string;
       let closedManually = false;
@@ -1457,6 +1462,8 @@ export default defineWorkflow({
         summaryNotes: review.summaryNotes,
         escalatedReview: reviewSummary.escalated,
         codexReviewsRequested: codexRequests,
+        gate: record.gate,
+        flakyChecks: record.flakyChecks ?? [],
         notes: record.notes,
       };
       const report = await R.Scribe.value('report', {

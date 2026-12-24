@@ -404,6 +404,17 @@ export const MergeDownResult = z.object({
     )
     .optional(),
   flakyChecks: z.array(z.string()).optional(),
+  /**
+   * The CI state the merge landed on, read at the merged head just before the merge. `no-checks`:
+   * the head has none; `not-consulted`: the run ignored CI.
+   */
+  gate: z
+    .object({
+      round: z.int(),
+      head: z.string(),
+      ci: z.enum(['success', 'no-checks', 'not-consulted']),
+    })
+    .optional(),
   alsoClosed: z
     .array(z.object({ number: z.int(), state: z.string(), closedManually: z.boolean() }))
     .optional(),

@@ -15,7 +15,11 @@
     "notes": [
       "GitHub CI was not consulted (ci: 'ignore'); the local check suite and the reviewers gated the merge",
       "retargeted to main with no new head to push, so CI was not re-triggered against the new base"
-    ]
+    ],
+    "gate": {
+      "round": 1,
+      "ci": "not-consulted"
+    }
   },
   "logs": ["#41 is not in this repository", "Round 1: CI not consulted; Codex not run"]
 }
