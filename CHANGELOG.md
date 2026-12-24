@@ -2,6 +2,13 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Let a Claude call's `effort` win over `CLAUDE_CODE_EFFORT_LEVEL` (#959; amends ADR 0043). Claude
+  Code takes that variable first, so on the machine of a person who had it set, a role with
+  `effort: 'low'` ran at their level, and the attempt still recorded `low`. The variable is now
+  removed from a call that names an `effort`, for itself or for one of its `agents`. Other calls
+  still use it as the default. To keep it for a call with an `effort`, set it in the call's
+  `env.set`. `CLAUDE_CODE_SUBAGENT_MODEL` stays: Claude Code uses it only for subagents that name no
+  model.
 - Start another session after a changed refinement (#958; amends ADR 0025). A step that failed twice
   in the same way was refused although the broken Zod refinement had been corrected, because a
   refinement is in no JSON Schema. A session from before the last accepted code change no longer

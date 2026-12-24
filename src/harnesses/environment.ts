@@ -3,6 +3,7 @@ import type {
   AgentEnvironment,
   HostEnvironmentSummary,
 } from '../workflow/runtime/agent-environment-model.js';
+import type { ClaudeOptions } from './builtins/claude-options.js';
 
 /**
  * Additional exact host names to scrub on top of the built-in host-session patterns, or false to
@@ -35,6 +36,20 @@ function hostSession(name: string): boolean {
   if (sessionNames.has(name)) return true;
   if (!sessionPrefixes.some((prefix) => name.startsWith(prefix))) return false;
   return !keptClaudeCode.test(name);
+}
+
+/**
+ * Variables of the person's own environment that would win over what a Claude call names. Claude Code
+ * takes `CLAUDE_CODE_EFFORT_LEVEL` before `--effort` and before the `effort` of a subagent. It takes
+ * `CLAUDE_CODE_SUBAGENT_MODEL` only for a subagent that names no model, so that one stays. @internal
+ */
+export function claudeCallScrub({
+  effort,
+  agents = {},
+}: Pick<ClaudeOptions, 'effort' | 'agents'>): readonly string[] {
+  const named =
+    effort !== undefined || Object.values(agents).some((agent) => agent['effort'] !== undefined);
+  return named ? ['CLAUDE_CODE_EFFORT_LEVEL'] : [];
 }
 const behavior =
   /^(?:ANTHROPIC_|CLAUDE_CODE_USE_|OPENAI_|CODEX_API_KEY$|CODEX_HOME$|CLAUDE_CODE_EFFORT_LEVEL$|CLAUDE_CODE_SUBAGENT_MODEL$|CLAUDE_CODE_OAUTH_TOKEN$|MAX_THINKING_TOKENS$|CLAUDE_CONFIG_DIR$)/u;

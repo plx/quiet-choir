@@ -11,6 +11,7 @@ import {
   runWorkflow,
   testedHarnessVersions,
   z,
+  type ClaudeOptions,
   type CodexOptions,
   type Harness,
   type HarnessIsolation,
@@ -50,7 +51,7 @@ async function fakeBinary(version: string = testedHarnessVersions.codex.minimum)
 const fs=require('node:fs');const args=process.argv.slice(2);
 if(args.includes('--version')){console.log(${JSON.stringify(`fixture ${version}`)});process.exit(0);}
 let input='';process.stdin.on('data',b=>input+=b);process.stdin.on('end',()=>{
- const names=['CLAUDECODE','CLAUDE_CODE_MESSAGING_TOKEN','CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS','CODEX_THREAD_ID','TRACEPARENT','QC_REMOVE','QC_VALUE','ANTHROPIC_API_KEY','QUIET_CHOIR_RUN_ID'];
+ const names=['CLAUDECODE','CLAUDE_CODE_MESSAGING_TOKEN','CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS','CODEX_THREAD_ID','TRACEPARENT','QC_REMOVE','QC_VALUE','CLAUDE_CODE_EFFORT_LEVEL','CLAUDE_CODE_SUBAGENT_MODEL','ANTHROPIC_API_KEY','QUIET_CHOIR_RUN_ID'];
  fs.writeFileSync('capture.json',JSON.stringify({args,input,env:Object.fromEntries(names.map(k=>[k,process.env[k]??null]))}));
  console.log(args[0]==='exec'?[JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'ok'}}),JSON.stringify({type:'turn.completed'})].join('\\n'):JSON.stringify({type:'result',subtype:'success',result:'ok'}));
 });`,
@@ -244,6 +245,51 @@ it('pins the resolved mode and explicit environment identity while keeping check
   fail = false;
   await runWorkflow(workflow, { ...options, resume: true });
   expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it("lets the effort that a call names win over the person's own default", async () => {
+  vi.stubEnv('PATH', `${directory}${delimiter}${process.env['PATH'] ?? ''}`);
+  vi.stubEnv('CLAUDE_CODE_EFFORT_LEVEL', 'max');
+  vi.stubEnv('CLAUDE_CODE_SUBAGENT_MODEL', 'haiku');
+  const binary = await fakeBinary();
+  const seen = async (
+    options: Pick<ClaudeOptions, 'effort' | 'agents' | 'env'>,
+    adapter: ConstructorParameters<typeof CliHarness>[0] = {},
+  ) => {
+    await new CliHarness({ claudeBinary: binary, ...adapter }).invoke(
+      {
+        harness: 'claude',
+        cwd: directory,
+        outputSchema: null,
+        options: { prompt: 'x', ...options },
+      },
+      testInvocation(),
+    );
+    const { env } = JSON.parse(await readFile(join(directory, 'capture.json'), 'utf8')) as {
+      env: Record<string, string | null>;
+    };
+    return [env['CLAUDE_CODE_EFFORT_LEVEL'], env['CLAUDE_CODE_SUBAGENT_MODEL']];
+  };
+  const helper = (fields: Readonly<Record<string, string>>) => ({
+    agents: {
+      other: { description: 'x', prompt: 'x' },
+      helper: { description: 'x', prompt: 'x', ...fields },
+    },
+  });
+  expect(await seen({})).toEqual(['max', 'haiku']);
+  expect(await seen({ effort: 'low' })).toEqual([null, 'haiku']);
+  expect(await seen(helper({ effort: 'low' }))).toEqual([null, 'haiku']);
+  // Claude Code itself uses the variable only for a subagent without a model.
+  expect(await seen(helper({ model: 'opus' }))).toEqual(['max', 'haiku']);
+  // What the workflow or the adapter configuration sets on purpose counts.
+  expect(await seen({ effort: 'low', env: { set: { CLAUDE_CODE_EFFORT_LEVEL: 'high' } } })).toEqual(
+    ['high', 'haiku'],
+  );
+  expect(await seen({ effort: 'low' }, { scrubEnv: false })).toEqual(['max', 'haiku']);
+  expect(await seen({ effort: 'low' }, { scrubEnv: ['CLAUDE_CODE_SUBAGENT_MODEL'] })).toEqual([
+    null,
+    null,
+  ]);
 });
 
 it('rejects conflicting or reserved environment edits without echoing secret values', () => {

@@ -5,6 +5,7 @@
 - Amends: [0023](0023-restricted-harness-configuration.md) (the host-session scrub list)
 - Amended by #24 on 2026-12-24 ([ADR 0071](0071-answer-through-a-report-tool.md)): the kit gains
   `serveReport`, the capability `structuredOutput: 'tool'` and the `report` conformance scenarios
+- Amended by #959 on 2026-12-24: a call that names an `effort` does not get the person's own
 
 ## Context
 
@@ -75,6 +76,18 @@ tells discovery and authors that the adapter, not the CLI, enforces the schema, 
 Authentication and config-home names stay. `scrubEnv` still adds exact names, `false` still disables
 scrubbing, explicit `env.set` still applies afterward, and `summary.scrubbed` lists every removed
 name. `ctx.exec` keeps inheriting the full environment.
+
+**Amended on 2026-12-24 (#959): what a call names wins.** `CLAUDE_CODE_EFFORT_LEVEL` and
+`CLAUDE_CODE_SUBAGENT_MODEL` are kept because they are a person's defaults, like the login. But
+Claude Code takes the first one before `--effort` and before the `effort` of a subagent, so a role
+with `effort: 'low'` ran at `max` while its attempt recorded `low`. The Claude adapter now removes
+it from the environment of a call that names an `effort`, for itself or in its `agents`. A call
+without one still gets the default. `CLAUDE_CODE_SUBAGENT_MODEL` stays in every case: against a
+loopback API, Claude Code 2.1.283, 2.1.335 and 2.1.358 used it only for a subagent that named no
+`model`, so removing it would only take the default from the others. A review removes both
+([ADR 0072](0072-run-a-harness-review-as-a-call.md)), because it always names a level and its
+reviewer names no model. `env.set` is applied afterward and `scrubEnv: false` keeps everything, as
+before. `childEnvironment` itself is unchanged, because it does not know the call.
 
 ## Consequences
 

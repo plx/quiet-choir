@@ -4,8 +4,10 @@ Both providers take one `effort` field. Claude accepts `'low' | 'medium' | 'high
 and maps it to `--effort`; Codex also accepts `'none'` and `'minimal'` and sends it as
 `model_reasoning_effort`. A raw call's `effort` replaces one inherited from `defaults`; a roster
 entry's `effort` is fixed, so a variant needs its own entry. Omission uses native defaults under the
-selected configuration mode. Accepted enum values do not guarantee support for every model. Each
-attempt records `requested.model` and `requested.effort`, using `"inherited"` for omissions.
+selected configuration mode, and for Claude also `CLAUDE_CODE_EFFORT_LEVEL` in your environment,
+which a named `effort` [switches off](harness-isolation.md#environment-and-diagnostics). Accepted
+enum values do not guarantee support for every model. Each attempt records `requested.model` and
+`requested.effort`, using `"inherited"` for omissions.
 
 ## Typed controls
 
