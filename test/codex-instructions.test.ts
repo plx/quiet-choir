@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir, userInfo } from 'node:os';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   codexHomeOf,
@@ -12,12 +13,19 @@ import {
 } from '../src/harnesses/codex-instructions.js';
 import { userHomeOf } from '../src/harnesses/instruction-files.js';
 
+const inRepository = (folder: string): boolean =>
+  existsSync(join(folder, '.git')) || (dirname(folder) !== folder && inRepository(dirname(folder)));
+// The walk to the Git root goes on above the test's folder, and some sandboxes leave a `/tmp/.git`.
+const temporary =
+  [tmpdir(), '/var/tmp', homedir()].find((folder) => existsSync(folder) && !inRepository(folder)) ??
+  tmpdir();
+
 let root: string;
 let codexHome: string;
 // The child's HOME, kept inside the temporary root so the real ~/.agents/skills never leaks in.
 let home: string;
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'choir-codex-instructions-'));
+  root = await mkdtemp(join(temporary, 'choir-codex-instructions-'));
   codexHome = join(root, 'codex-home');
   home = join(root, 'home');
   await mkdir(codexHome);

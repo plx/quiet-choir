@@ -68,13 +68,13 @@ message is saved with the attempt (`continues`). An author's prompt is never edi
 | may still have a running program                           | the process record is not released        | starts again                                                        |
 
 An attempt that left nothing of its own stands for the session that it was to continue, when that
-conversation was not the cause. Something stopped it, the model provider was not ready, the login
-had expired, or its program ended before it named a session, such as over its own configuration. So
-a second interruption or a missing login loses nothing. The agent is told why its own session ended,
-because it does not know of the attempts between. When the program says that it cannot open the
-conversation, the attempt has kind `invalid-request`, and the next one starts again. If a program
-fails there in words that quiet-choir does not know, every attempt fails in the same way, the limit
-on sessions stops the step, and `session: 'fresh'` gets it going.
+conversation was not the cause. Something stopped it, the model provider was not ready or could not
+be reached, the login had expired, or its program ended before it named a session, such as over its
+own configuration. So a second interruption or a missing login loses nothing. The agent is told why
+its own session ended, because it does not know of the attempts between. When the program says that
+it cannot open the conversation, the attempt has kind `invalid-request`, and the next one starts
+again. If a program fails there in words that quiet-choir does not know, every attempt fails in the
+same way, the limit on sessions stops the step, and `session: 'fresh'` gets it going.
 
 **A changed schema is no obstacle.** The message then has the new JSON Schema, because Claude Code
 goes on showing the agent the old definition of the tool.
