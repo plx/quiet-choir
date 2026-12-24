@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { TestSpecification, Vitest } from 'vitest/node';
 
+import vitestConfig from '../vitest.config.js';
 import { DurationSequencer } from './setup/duration-sequencer.js';
 import {
   assignShards,
@@ -94,6 +95,10 @@ describe('DurationSequencer', () => {
   const specifications = files.map(
     (path) => ({ moduleId: `${root}/${path}` }) as unknown as TestSpecification,
   );
+
+  it('is the sequencer that the Vitest configuration uses', () => {
+    expect(vitestConfig.test?.sequence?.sequencer).toBe(DurationSequencer);
+  });
 
   it('gives each --shard its own files, together all of them', async () => {
     const shards = await Promise.all(
