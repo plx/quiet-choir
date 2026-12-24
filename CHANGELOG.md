@@ -20,6 +20,7 @@
   completed steps, so every resume failed with `Replay skipped recorded steps`. The saved outcome
   now claims the steps, settled maps and child frames that the item had completed, and has
   `attempts: 1`. The mapper does not run again. A run that already failed this way must be forked.
+  ADR 0008 names two rare kinds of work that are still not claimed.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that

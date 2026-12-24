@@ -1869,7 +1869,7 @@ describe('completed work of an item that its map cancelled after an interruption
     expect(resumed.maps?.['x']?.items[1]).toMatchObject({
       steps: [`${String(hashed[0])}/leaf`, 'x/a/first', 'x/a/inner/0/deep', 'x/a/kid/leaf'],
       maps: ['x/a/inner'],
-      children: ['x/a/kid', ...hashed],
+      children: [...hashed, 'x/a/kid'],
     });
     // The item of the longer key keeps its own map.
     expect(resumed.maps?.['x']?.items[2]?.maps).toEqual(['x/a/b/inner']);
@@ -1883,39 +1883,59 @@ describe('completed work of an item that its map cancelled after an interruption
   });
 
   it.for([
-    ['never starts again', 1],
-    ['is stopped before it reaches all of it', 2],
-  ] as const)(
-    'claims it when the map fails only on the resume, and the item %s',
-    async ([, concurrency], { stateDir, runs }) => {
+    { item: 'never starts again', concurrency: 1 },
+    { item: 'is stopped before it reaches all of it', concurrency: 2 },
+    { item: 'is stopped then, and returns a value', concurrency: 2, returns: true },
+    { item: 'is stopped then, in a child frame with a hashed ID', concurrency: 2, child: true },
+  ])(
+    'claims it when the map fails only on the resume, and the item $item',
+    async ({ concurrency, returns = false, child = false }, { stateDir, runs }) => {
       const interrupt = new AbortController();
       const [failing, stopped] = [deferred(), deferred()];
       const again = deferred();
       let resuming = false;
-      const definition = workflow((ctx) =>
-        ctx.map(
-          'x',
-          [0, 1],
-          { concurrency: resuming ? concurrency : 2, onError: 'return', cancelSiblings: true },
-          async (index) => {
-            if (index === 0) {
+      const work = async (ctx: WorkflowContext) => {
+        await text(ctx, 'first');
+        if (resuming) {
+          const { signal } = ctx;
+          await new Promise((resolve) => {
+            signal.addEventListener('abort', resolve);
+            again.resolve();
+          });
+          if (returns) return 'stopped';
+        }
+        await ctx.map('inner', [0], { concurrency: 1, onError: 'return' }, () =>
+          text(ctx, 'second'),
+        );
+        return blocked(ctx, stopped.resolve, () => undefined);
+      };
+      const worker = defineWorkflow({
+        name: 'worker',
+        version: '1',
+        input: z.null(),
+        output: z.string(),
+        run: work,
+      });
+      const definition = defineWorkflow({
+        name: 'fanout',
+        version: '1',
+        input: z.null(),
+        output: z.unknown(),
+        children: [worker],
+        run: (ctx) =>
+          ctx.map(
+            'x',
+            [0, 1],
+            { concurrency: resuming ? concurrency : 2, onError: 'return', cancelSiblings: true },
+            async (index) => {
+              if (index === 1)
+                return child ? ctx.workflow('k'.repeat(100), worker, null) : work(ctx);
               if (!resuming) return blocked(ctx, failing.resolve, () => undefined);
               if (concurrency === 2) await again.promise;
               throw new Error('item failed');
-            }
-            await text(ctx, 'first');
-            if (resuming) {
-              const { signal } = ctx;
-              await new Promise((resolve) => {
-                signal.addEventListener('abort', resolve);
-                again.resolve();
-              });
-            }
-            await text(ctx, 'second');
-            return blocked(ctx, stopped.resolve, () => undefined);
-          },
-        ),
-      );
+            },
+          ),
+      });
       const pending = runs.run(definition, { ...options(stateDir), signal: interrupt.signal });
       const rejected = expect(pending).rejects.toThrow('Workflow interrupted.');
       await Promise.race([Promise.all([failing.promise, stopped.promise]), rejected]);
@@ -1929,9 +1949,15 @@ describe('completed work of an item that its map cancelled after an interruption
           ok: false,
           error: { message: 'item failed', kind: 'unknown', attempts: 1, stepId: null },
         },
-        cancelledBy(null, 1, null),
+        returns ? { ok: true, value: 'stopped' } : cancelledBy(null, 1, null),
       ]);
-      expect(resumed.maps?.['x']?.items[1]?.steps).toEqual(['x/1/first', 'x/1/second']);
+      const scope = child ? String(Object.keys(resumed.children ?? {})[0]) : 'x/1';
+      expect(scope).toMatch(child ? /^child:/u : /^x/u);
+      expect(resumed.maps?.['x']?.items[1]).toMatchObject({
+        steps: [`${scope}/first`, `${scope}/inner/0/second`],
+        maps: [`${scope}/inner`],
+        children: child ? [scope] : [],
+      });
     },
   );
 });

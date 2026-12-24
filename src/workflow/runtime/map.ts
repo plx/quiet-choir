@@ -419,6 +419,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                         claim(
                           unclaimedItemWork({
                             item: path.item,
+                            frame: frame(),
                             record,
                             used,
                             visitedMaps,

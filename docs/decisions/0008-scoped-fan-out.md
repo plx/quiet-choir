@@ -284,9 +284,10 @@ still means an item without completed work.
   calls whose result the map no longer waits for, and the same journal must give the same outcome on
   every resume.
 - **How the work is found.** A step records the map items around it. A map or child frame is found
-  by the item's ID prefix, or by a step inside a frame whose long ID was hashed. Work that the item
-  did through a view bound outside the map (`ctx.within`) has no trace of the item. It is not
-  claimed, and such a run is still refused.
+  by the item's ID prefix, or by a step inside a frame whose long ID was hashed.
+- **Not found.** Two kinds of work have no trace of the item in the record: work that it did through
+  a view bound outside the map (`ctx.within`), and a completed child frame with a hashed ID that
+  recorded no step. They are not claimed, and such a run is still refused.
 - **Unfinished work** is not claimed. A completed run marks it superseded, as before.
 
 The saved shape does not change. An item that an older build already saved without its steps keeps

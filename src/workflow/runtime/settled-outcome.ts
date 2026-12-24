@@ -140,6 +140,8 @@ export function ownedRecords(scope: MapperScope, record: RunRecord): OwnedRecord
 export interface ItemClaimFacts {
   /** The item's ID prefix, such as `review/3/`. */
   readonly item: string;
+  /** The child frame that runs the map, or null at the root. */
+  readonly frame: string | null;
   readonly record: RunRecord;
   /** The step and child frame IDs this execution visited. */
   readonly used: ReadonlySet<string>;
@@ -156,20 +158,26 @@ export interface ItemClaimFacts {
  * completed run marks it superseded.
  *
  * Steps record the items around them. Maps and child frames do not, so they are found by the item's
- * ID prefix, or by the steps inside a child frame whose long ID was hashed. Work done through a bound
- * view from outside the map has no trace of the item, so it is not found. @internal
+ * ID prefix, or by the steps inside a child frame whose long ID was hashed. Two kinds of work have no
+ * trace of the item, so they are not found: work done through a bound view from outside the map, and
+ * a hashed child frame without a recorded step. @internal
  */
 export function unclaimedItemWork(facts: ItemClaimFacts): OwnedRecords {
-  const { item, record, used, visitedMaps, saved } = facts;
+  const { item, frame, record, used, visitedMaps, saved } = facts;
   const children = record.children ?? {};
   const steps = Object.entries(record.steps).filter(([, step]) =>
     step.mapItems?.some((scope) => scope.item === item),
   );
-  const frames = new Set(Object.keys(children).filter((id) => id.startsWith(item)));
+  const frames = new Set<string>();
   for (const [, step] of steps)
-    // The frame that runs the map is used already.
-    for (let id = step.frame; id != null && !used.has(id); id = children[id]?.parent)
+    // A frame that this execution entered again counts too: it may hold a map that it did not reach.
+    for (
+      let id = step.frame;
+      id != null && id !== frame && !frames.has(id);
+      id = children[id]?.parent
+    )
       frames.add(id);
+  for (const id of Object.keys(children)) if (id.startsWith(item)) frames.add(id);
   return {
     steps: steps.filter(([id, step]) => !used.has(id) && isTerminalStep(step)).map(([id]) => id),
     maps: Object.entries(record.maps ?? {})
@@ -181,11 +189,14 @@ export function unclaimedItemWork(facts: ItemClaimFacts): OwnedRecords {
           (map.status === 'completed' || map.items.some((entry) => entry.status === 'completed')),
       )
       .map(([id]) => id),
-    children: [...frames].filter(
-      (id) =>
-        !used.has(id) &&
-        !saved.has(id) &&
-        (children[id]?.status === 'completed' || children[id]?.settled !== undefined),
-    ),
+    children: Object.entries(children)
+      .filter(
+        ([id, child]) =>
+          frames.has(id) &&
+          !used.has(id) &&
+          !saved.has(id) &&
+          (child.status === 'completed' || child.settled !== undefined),
+      )
+      .map(([id]) => id),
   };
 }
