@@ -142,17 +142,17 @@ entry workflow's name or null. `workflows` lists every declared workflow in decl
 `{name, version, description, whenToUse, entrypoint, inputSchema, roster}`, where `entrypoint` is
 its module and `roster` lists its roster entries in key order as
 `{name, harness, access, model, description}` (`model` is the entry's model for its harness, or
-null). `prompts` lists `{root, entries: [{name, file, description, params, variables}]}` once per
-prompt root, package sets first, then each workflow's static tree; `params` are the sorted keys of
-the entry's params schema. `files` is `{count, bytes, sha256}` over every regular file under the
-root except `node_modules/` and `.git/`, with `sha256` a digest of root-relative paths and contents
-that does not depend on where the package sits. `validate` describes every declared workflow, so a
-failure in any one of them (such as a broken template) fails it as `load.definition`. A package
-run's `launch.sources` holds those same files with the compiler's dependencies and prompt roots
-outside the root, so editing any of them between execute and resume is a code change
-(`run.incompatible` with `details.changed: ["code"]`, accepted by `--accept-code-change`).
-`validate` and `execute` log one warning when the files total more than 10 MiB, naming the five
-largest.
+null). `prompts` lists `{root, entries: [{name, file, description, params, variables, warnings}]}`
+once per prompt root, package sets first, then each workflow's static tree; `params` are the sorted
+keys of the entry's params schema, and `warnings` its load-time findings, which `validate` also
+logs. `files` is `{count, bytes, sha256}` over every regular file under the root except
+`node_modules/` and `.git/`, with `sha256` a digest of root-relative paths and contents that does
+not depend on where the package sits. `validate` describes every declared workflow, so a failure in
+any one of them (such as a broken template) fails it as `load.definition`. A package run's
+`launch.sources` holds those same files with the compiler's dependencies and prompt roots outside
+the root, so editing any of them between execute and resume is a code change (`run.incompatible`
+with `details.changed: ["code"]`, accepted by `--accept-code-change`). `validate` and `execute` log
+one warning when the files total more than 10 MiB, naming the five largest.
 
 `list-defs` lists each workflow of a `*.quiet-choir` package as `<package>/<workflow>` and does not
 scan a package for loose definition files; a package directory without `package.ts`, or with a
@@ -523,32 +523,35 @@ usually leaving `running` behind its dead lock, and cancel reports `run.unowned`
 `requestKept: true`. The cancelled owner itself exits 130 with `workflow.interrupted` and a saved
 `cancelled` status, which tick observes and never resumes.
 
-`execute --dry-run --json` returns a `workflow.rehearsal` document with `ok:true`, calls (each with
-`worktree`, `{synthesized: true, base, baseSource}` for a synthesized isolated call or null),
-commands (each with `stepId`, `parentStepId` (the step or wait whose callback issued it through
-`context.exec`, or null for `ctx.exec`), `outputSource` (`synthesized`, `fixture`, or `live` for an
-observer's `live: true` command), the matched exec `fixtureIndex` or null, and `error`, which also
-carries a matched exec error rule's message), `merges` (synthesized `ctx.merge` effects with
-`stepId`, `synthesized`, `commit`, `inputs`, `target` and `baseSource`), replays, provider counts,
-nominal Claude ceiling, `staleExecFixtures`, `staleCallFixtures` (agent rules that matched no call,
-as `{ harness, index }` with per-file indices), warnings, and its in-memory run record. Failures
-retain the usual error document and exits, adding `rehearsal` and `error.stack`; the rehearsal
-warnings and `Rehearsal: ...` stderr summary are printed on both paths. Temporary state has already
-been removed on normal exit; dry-run never overwrites the requested/default state directory.
-`workflow fixtures ID --json` returns version-1 fixture JSON from a completed run: its agent
-outputs, settled agent failures and agent failures the workflow absorbed (a body `try/catch` or a
-settled map item) as `error` rules with their recorded `kind` when it is not `unknown`, and its
-completed command results as `exec` rules with environment and stdin digests only. Settled and
-absorbed command failures that a command result reproduces (an exit code outside `okExitCodes` or an
-`exec.json` schema failure) become `exec` rules with their exit `code` and recorded output; other
-command failures become `exec` rules with `error`, their `kind` unless it is `process`, and their
-exit code, signal, output and `started` in `diagnostics`. Commands that step callbacks and poll
-observers ran through `context.exec` become `exec` rules keyed by the parent's ID, from a step's
-latest attempt or a poll's terminal check, with `call` only when the parent ran more than one
-matching command. `ctx.decide` steps become `decisions` entries: completed ones with their answers,
-settled and absorbed failures as `error` entries, except a configuration failure, which gets none.
-`"commands": "fixture"` is set when the run has at least one completed or failed command, or any
-recorded inner command. See [workflow rehearsal](rehearsal.md).
+`execute --dry-run --json` returns a `workflow.rehearsal` document with `ok:true`, `summary` (the
+rehearsed run in the shape of `inspect --json --summary`, without `stateDir` and `next`, or null
+when the resume was refused before the body ran; it is not the compact `summary` that other run
+documents carry), calls (each with `worktree`, `{synthesized: true, base, baseSource}` for a
+synthesized isolated call or null), commands (each with `stepId`, `parentStepId` (the step or wait
+whose callback issued it through `context.exec`, or null for `ctx.exec`), `outputSource`
+(`synthesized`, `fixture`, or `live` for an observer's `live: true` command), the matched exec
+`fixtureIndex` or null, and `error`, which also carries a matched exec error rule's message),
+`merges` (synthesized `ctx.merge` effects with `stepId`, `synthesized`, `commit`, `inputs`,
+`target`, `baseSource` (`resolved`, `recorded` or `placeholder`), `merged` and `conflicts`),
+replays, provider counts, nominal Claude ceiling, `staleExecFixtures`, `staleCallFixtures` (agent
+rules that matched no call, as `{ harness, index }` with per-file indices), warnings, and its
+in-memory run record. Failures retain the usual error document and exits, adding `rehearsal` and
+`error.stack`; the rehearsal warnings and `Rehearsal: ...` stderr summary are printed on both paths.
+Temporary state has already been removed on normal exit; dry-run never overwrites the
+requested/default state directory. `workflow fixtures ID --json` returns version-1 fixture JSON from
+a completed run: its agent outputs, settled agent failures and agent failures the workflow absorbed
+(a body `try/catch` or a settled map item) as `error` rules with their recorded `kind` when it is
+not `unknown`, and its completed command results as `exec` rules with environment and stdin digests
+only. Settled and absorbed command failures that a command result reproduces (an exit code outside
+`okExitCodes` or an `exec.json` schema failure) become `exec` rules with their exit `code` and
+recorded output; other command failures become `exec` rules with `error`, their `kind` unless it is
+`process`, and their exit code, signal, output and `started` in `diagnostics`. Commands that step
+callbacks and poll observers ran through `context.exec` become `exec` rules keyed by the parent's
+ID, from a step's latest attempt or a poll's terminal check, with `call` only when the parent ran
+more than one matching command. `ctx.decide` steps become `decisions` entries: completed ones with
+their answers, settled and absorbed failures as `error` entries, except a configuration failure,
+which gets none. `"commands": "fixture"` is set when the run has at least one completed or failed
+command, or any recorded inner command. See [workflow rehearsal](rehearsal.md).
 
 Failures have these fields:
 
@@ -647,11 +650,23 @@ version or cwd changed after an item completed (a `SettledMapChangedError`; a ma
 accepted), the refusal is the same except that `error.details.divergent` is
 `[{stepId, components, map: true}]` with the map ID as `stepId`, plus `legacy: true` and an empty
 `components` for a journal saved before per-component digests, and the fork command invalidates the
-map ID. The failure's top-level `next` has one entry with that argv, whose `why` says what diverged:
-the changed step with its components and status (completed or settled-failed), the changed map with
-its components, or the kind of skipped record with the first skipped ID and the count of the others.
-`execute --dry-run --resume --accept-code-change` returns the same code, message and details, with
-an empty `next`. A missing run includes `details.runId` (the run that was not found, which is a
+map ID. With `--strict-replay`, a replay that strict replay would stop is refused too (a
+`ReplayDivergenceError`): `error.details.divergent` has one `{stepId, skipped, before}` entry per
+recorded step or settled map not yet revisited, where `before` is the live step about to start, or
+one `{stepId, healed: true, dependents}` entry for a step that had failed. For a healed step the
+fork command invalidates the first dependent, which runs again; in the other case it has no
+`--invalidate`, because the body only reaches the recorded work later and the fork reuses it. Only
+this refusal has a second argv in `error.details.next`:
+`resume RUN --state-dir DIR --accept-code-change` with the run's recorded launch policy flags, the
+same resume without strict replay, which only warns. An embedded run has no stored entrypoint, so
+its second argv is `execute FILE --resume --run-id RUN --state-dir DIR --accept-code-change`. The
+copy assumes that every unfinished step succeeds at once, so a strict resume can be refused that a
+live one would finish, in particular when branches run concurrently. The failure's top-level `next`
+has one entry per argv, whose `why` says what diverged: the changed step with its components and
+status (completed or settled-failed), the changed map with its components, the kind of skipped
+record with the first skipped ID and the count of the others, or the step at which strict replay
+stops. `execute --dry-run --resume --accept-code-change` returns the same code, message and details,
+with an empty `next`. A missing run includes `details.runId` (the run that was not found, which is a
 `--fork-from` source when that is what is missing), `details.stateDir`, sorted `details.available`
 (at most 20 IDs), `details.count`, and `details.candidates`: at most 10 other runs containers that
 hold the ID, as `{stateDir, cwd}` sorted by `stateDir`, or an empty array. The search covers every
@@ -933,6 +948,7 @@ placeholders. Text inspect and human failure messages print each entry as
 | `run.incompatible`, code or schema change only        | `resume … --accept-code-change` (unless the run completed), then a fork                                                   |
 | `run.incompatible`, other run-level changes           | a fork from the stored entrypoint; none when the workflow name changed or for a legacy checkpoint                         |
 | `run.incompatible`, divergent, skipped or map path    | the fork command from `error.details.next`; its `why` names what diverged                                                 |
+| `run.incompatible`, stop of `--strict-replay`         | that fork command, then `resume … --accept-code-change` without strict replay                                             |
 | `run.incompatible`, different requested FILE          | `resume` with the stored entrypoint, then a fork from the requested FILE                                                  |
 | `run.incompatible`, `entrypoint_missing`              | `execute <ENTRYPOINT> --fork-from RUN --run-id <NEW_RUN_ID> --state-dir DIR`                                              |
 | `run.incompatible`, `record_schema`                   | none: upgrade quiet-choir                                                                                                 |
@@ -954,18 +970,19 @@ package run's `entrypoint_missing` entry has `<PACKAGE_DIR> --workflow NAME` ins
 recorded workflow, and `<PACKAGE_DIR>` the package's new directory) and `<LIMIT>` (a higher value
 for the stopping cap's flag, or `off`). `answer` refuses the unreplaced `human:<NAME>`, and the
 budget flags refuse an unreplaced `<LIMIT>`. A run without stored launch paths (an embedded run)
-gets no entries, since it cannot be resumed by ID.
+gets no entries, since it cannot be resumed by ID, except from the refusal of a divergent accepted
+resume: its commands name the FILE that the refused command loaded.
 
 With `error.details.inputRequired`, every entry supplies the input: a fork ends with
 `--input <INPUT_JSON>`, and a resume is spelled `execute --resume`, because `resume` takes no
 `--input`. The resume carries `--accept-code-change` when code or schemas changed too, and is left
 out when they did and the run completed: `canResupplyInput` can then be true while `next` holds only
-the fork, and the message names the fork first. The fork command of a divergent accepted resume ends
-with `--input <INPUT_JSON>` too when the saved input cannot be restored. Entries chosen from the
-saved run alone (summaries, `workflow.failed`, an entrypoint that differs or is gone, tick's
-crash-loop command) do not say whether its input can be restored. If it cannot, a resume they name
-is refused without changes and its own `next` supplies the input, and a fork is refused without
-creating a run and its message names `--input`.
+the fork, and the message names the fork first. The commands of a divergent accepted resume supply
+`--input <INPUT_JSON>` too when the saved input cannot be restored. Entries chosen from the saved
+run alone (summaries, `workflow.failed`, an entrypoint that differs or is gone, tick's crash-loop
+command) do not say whether its input can be restored. If it cannot, a resume they name is refused
+without changes and its own `next` supplies the input, and a fork is refused without creating a run
+and its message names `--input`.
 
 A failed run's entries follow its saved `recoveryCause`, the same typed cause that chooses its
 `recoveryHint` ([ADR 0006](decisions/0006-code-change-recovery.md#cause-aware-next-entries-284)): a

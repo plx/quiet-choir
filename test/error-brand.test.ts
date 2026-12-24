@@ -86,6 +86,12 @@ function samples(api: Api): Record<string, Error> {
       components: ['items'],
       legacy: false,
     }),
+    ReplayDivergenceError: new api.ReplayDivergenceError('strict replay stopped', {
+      reason: 'before-live',
+      stepId: 'late',
+      steps: ['early'],
+      maps: ['reviews'],
+    }),
     WorkflowInputError: new api.WorkflowInputError(null, new Error('invalid')),
     PromptError: new api.PromptError('Prompt A (A.md): bad', {
       prompt: 'A',

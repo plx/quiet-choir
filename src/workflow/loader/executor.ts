@@ -44,7 +44,11 @@ import { FixtureHarness } from '../../harnesses/fixture.js';
 import { FixtureProcessRunner } from '../../harnesses/fixture-exec.js';
 import { RehearsalHarness, rehearsalState } from './rehearsal.js';
 import { divergenceRefusal } from './code-change-preflight.js';
-import { isAcceptedReplayRefusal } from '../runtime/accepted-replay-preflight.js';
+import {
+  acceptedReplayDivergence,
+  isAcceptedReplayRefusal,
+  observeAcceptedReplay,
+} from '../runtime/accepted-replay-preflight.js';
 import { jsonValue } from '../runtime/json.js';
 import {
   inspectRun,
@@ -69,7 +73,6 @@ import {
   type WorktreeAdminLockView,
 } from '../runtime/worktree-admin-lock.js';
 import {
-  findAcceptedReplayDivergence,
   isValidRunId,
   runIdMessage,
   RunRefusedError,
@@ -355,8 +358,12 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
     // turns its interruption into a cancellation (ADR 0039).
     let cancellable: CancellableRunSignal | undefined;
     let runSignal = this.#options.signal;
-    // Whether the fork command of a refused accepted resume must carry --input (ADR 0017).
+    // The first divergence a previewed accepted resume threw, even one its body caught (#604).
+    let recordedDivergence: ReturnType<typeof observeAcceptedReplay> | undefined;
+    // Whether the commands of a refused accepted resume must carry --input (ADR 0017).
     let inputRequired = false;
+    // The launch the resumed run recorded, before this execution could replace it.
+    let recordedLaunch: RunRecord['launch'];
     /**
      * Stop before the runtime on an abort. A honoured cancel request continues instead: the runtime
      * then saves `cancelled` before the workflow body starts, which covers tick's claim window.
@@ -792,6 +799,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         saved = await readRequiredRun({ runId: plan.runId, stateDir: plan.stateDir });
         // Before the type check, a dry-run copy or an accepted-change preflight copy.
         refuseRecordSchemaDrift(saved);
+        recordedLaunch = saved.launch;
         const recorded = saved.launch?.policy;
         if (recorded && plan.inheritHarness)
           selection = await inheritHarnessSelection(selection, recorded.harness, (message) => {
@@ -1170,6 +1178,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       // A one-execution mode (tick's suspend) applies now; the recorded policy keeps waitMode.
       const effectiveWaitMode = plan.waitModeOnce ?? waitMode;
       const answerer = decisionHarness;
+      if (rehearsal && plan.resume && plan.acceptCodeChange)
+        recordedDivergence = observeAcceptedReplay(rehearsal.hooks);
       const run = await runWorkflow(definition, {
         runId: plan.runId,
         launch,
@@ -1273,6 +1283,9 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           this.#options.logger.log(entry.level, entry.message);
         },
       });
+      // The real accepted resume refuses this divergence although the body caught it.
+      const caught = recordedDivergence?.();
+      if (caught) throw caught;
       return {
         kind: 'workflow.run.result',
         ok: true,
@@ -1288,14 +1301,16 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       };
     } catch (thrown: unknown) {
       // An accepted resume reports a changed completed step, a settled map changed beyond its
-      // mapper (#303), or a skipped completed step, settled map or child frame, as run.incompatible, with the real state directory and entrypoint:
-      // from a dry run's failure, or from runWorkflow's own preflight refusal. Only that marked
-      // refusal left the run unchanged; a real run that failed on the divergence after its
-      // preflight found nothing stays workflow.failed.
+      // mapper (#303), a skipped completed step, settled map or child frame, or a stop of the strict
+      // replay it asked for (#422) as run.incompatible, with the real state directory and
+      // entrypoint: from a dry run, whether the divergence escaped its body or was caught (#604), or
+      // from runWorkflow's own preflight refusal. Only that marked refusal left the run unchanged; a
+      // real run that failed on the divergence after its preflight found nothing stays
+      // workflow.failed.
       const divergence =
         plan.kind === 'workflow.execute' && plan.resume && plan.acceptCodeChange
           ? plan.dryRun
-            ? findAcceptedReplayDivergence(thrown)
+            ? acceptedReplayDivergence(thrown, recordedDivergence?.())
             : isAcceptedReplayRefusal(thrown)
               ? thrown
               : undefined
@@ -1312,6 +1327,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
                       () => plan.typecheck.entrypoint,
                     ),
                     inputRequired,
+                    launch: recordedLaunch,
                   }
                 : {
                     runId: plan.runId,
@@ -1319,6 +1335,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
                     entrypoint: packageSelection.root,
                     workflow: packageSelection.workflow,
                     inputRequired,
+                    launch: recordedLaunch,
                   },
               this.#options.commandLauncher,
             )
@@ -1375,13 +1392,13 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           ...(rehearsal === undefined
             ? {}
             : {
-                rehearsal: rehearsal.report(run),
+                rehearsal: rehearsal.report(run, 'failed'),
                 stack: thrown instanceof Error ? (thrown.stack ?? thrown.message) : String(thrown),
               }),
           stepId: error instanceof WorkflowRunError ? error.stepId : null,
           // The typed divergence is known only here. An interrupt outranks the refusal's code, and
           // then the saved run decides the entries.
-          ...(refusal?.error.code === code ? { next: [refusal.next] } : {}),
+          ...(refusal?.error.code === code ? { next: refusal.next } : {}),
           details:
             code === 'workflow.failed' && error instanceof WorkflowRunError
               ? failureKind(rootCauseErrorKind(error.run))

@@ -283,7 +283,8 @@ matching completed effects; repeat `--invalidate 'reports/**'` to force chosen e
 cannot be combined with `--resume`. `--accept-code-change` requires `--resume` and records accepted
 source/schema changes while retaining step checks; when a completed step changed it refuses with
 `run.incompatible` before recording anything, and `error.details.next` holds the fork command.
-`--strict-replay` stops at the early ordering warning or a healed-failure warning before live work;
+`--strict-replay` stops at the early ordering warning or a healed-failure warning before live work,
+and with `--accept-code-change` refuses the resume there before recording anything;
 `workflow resume RUN --strict-replay` accepts it too. See
 [durability](durability.md#choose-a-recovery-path).
 

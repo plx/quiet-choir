@@ -14,6 +14,7 @@ import { defaultStateDir } from './paths.js';
 import { digest } from './json.js';
 import { CheckpointError } from './checkpoint.js';
 import { ConfigurationError } from './configuration-error.js';
+import { ExecError } from './exec-error.js';
 import { filePath } from './files.js';
 import { repairWorktreeRegistrations } from './worktree-recovery.js';
 import { acquireWorktreeAdminLock, worktreeAdminLockPath } from './worktree-admin-lock.js';
@@ -66,6 +67,39 @@ export function gitVersionRefusal(version: string): string | null {
   return !match || Number(match[1]) < 2 || (Number(match[1]) === 2 && Number(match[2]) < 38)
     ? `Worktree isolation requires Git 2.38 or newer; found ${version}.`
     : null;
+}
+
+/**
+ * The warning a run records when `worktrees.root` asks for another cache root than the one its
+ * ledger pinned on first use, which a later execution cannot relocate; null when no root is asked
+ * for or it is the pinned one. Reads paths only; shared with dry-run rehearsal, which records the
+ * same text. @internal
+ */
+export async function pinnedRootWarning(
+  cwd: string,
+  root: string | undefined,
+  pinned: string,
+): Promise<string | null> {
+  if (root === undefined) return null;
+  const requested = await filePath(cwd, root, true).catch(() => resolve(cwd, root));
+  return requested === pinned
+    ? null
+    : `worktrees.root ${requested} differs from the cache root ${pinned} this run pinned on first use; the run keeps using ${pinned}.`;
+}
+
+/**
+ * Whether Git ran and refused the command with a nonzero exit, as outside a repository. A spawn or
+ * I/O error, a timeout, a signal or oversized output is a failure of Git itself.
+ */
+function gitRefused(cause: unknown): boolean {
+  if (!(cause instanceof ExecError) || cause.kind !== 'process') return false;
+  const { code, signal } = cause.diagnostics;
+  return code !== null && code !== 0 && signal === null;
+}
+
+/** The cause's message for one line of a configuration error; Git's stderr ends in a newline. */
+function causeText(cause: unknown): string {
+  return (cause instanceof Error ? cause.message : String(cause)).trim();
 }
 
 /** The default cache container for a repository, outside the checkout. @internal */
@@ -298,7 +332,8 @@ export class RunWorktrees {
     if (this.record.worktrees) {
       const ledger = this.record.worktrees;
       this.recovery ??= (async () => {
-        await this.checkPinnedRoot(ledger);
+        const relocated = await pinnedRootWarning(this.record.cwd, this.policy.root, ledger.root);
+        if (relocated !== null) this.warn(relocated);
         if (!Object.values(ledger.caches).some((cache) => cache.state === 'planned')) return;
         const signal = this.runSignal ?? invocation.signal;
         const common = await this.adminKey(ledger, { ...invocation, signal });
@@ -321,27 +356,40 @@ export class RunWorktrees {
     this.initialization ??= (async () => {
       const git = this.driver();
       const sharedInvocation = { ...invocation, signal: this.runSignal ?? invocation.signal };
+      // Checkpoint failures and aborts keep their kind; anything else is a configuration error.
+      const keepsKind = (cause: unknown): boolean =>
+        cause instanceof CheckpointError || sharedInvocation.signal.aborted;
       let version: string;
       try {
         version = await git.text(this.record.cwd, ['--version'], sharedInvocation);
       } catch (cause) {
-        if (cause instanceof CheckpointError || sharedInvocation.signal.aborted) throw cause;
+        if (keepsKind(cause)) throw cause;
         throw new ConfigurationError(
-          'Worktree isolation requires an executable Git 2.38 or newer.',
+          `Worktree isolation requires an executable Git 2.38 or newer: ${causeText(cause)}`,
           { cause },
         );
       }
       const refusal = gitVersionRefusal(version);
       if (refusal !== null) throw new ConfigurationError(refusal);
+      let top: string;
+      try {
+        top = await git.text(this.record.cwd, ['rev-parse', '--show-toplevel'], sharedInvocation);
+      } catch (cause) {
+        if (keepsKind(cause)) throw cause;
+        throw new ConfigurationError(
+          gitRefused(cause)
+            ? `Worktree isolation requires a Git working tree with a committed HEAD: ${causeText(cause)}`
+            : `Worktree isolation could not resolve the Git working tree because Git failed: ${causeText(cause)}`,
+          { cause },
+        );
+      }
       let repo: string;
       try {
-        repo = await realpath(
-          await git.text(this.record.cwd, ['rev-parse', '--show-toplevel'], sharedInvocation),
-        );
+        repo = await realpath(top);
       } catch (cause) {
-        if (cause instanceof CheckpointError || sharedInvocation.signal.aborted) throw cause;
+        if (keepsKind(cause)) throw cause;
         throw new ConfigurationError(
-          'Worktree isolation requires a Git working tree with a committed HEAD.',
+          `Worktree isolation could not resolve the Git working tree: ${causeText(cause)}`,
           { cause },
         );
       }
@@ -379,21 +427,6 @@ export class RunWorktrees {
       throw error;
     });
     return this.initialization;
-  }
-
-  /**
-   * The ledger pins its cache root on first live use, so a later execution's different
-   * `worktrees.root` cannot relocate it. Say so instead of ignoring the request silently.
-   */
-  private async checkPinnedRoot(ledger: WorktreeLedger): Promise<void> {
-    if (this.policy.root === undefined) return;
-    const requested = await filePath(this.record.cwd, this.policy.root, true).catch(() =>
-      resolve(this.record.cwd, this.policy.root ?? ''),
-    );
-    if (requested !== ledger.root)
-      this.warn(
-        `worktrees.root ${requested} differs from the cache root ${ledger.root} this run pinned on first use; the run keeps using ${ledger.root}.`,
-      );
   }
 
   /**

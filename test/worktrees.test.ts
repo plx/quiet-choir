@@ -23,6 +23,7 @@ import { join, dirname, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
+  CheckpointError,
   ConfigurationError,
   defineWorkflow,
   ExecError,
@@ -735,6 +736,90 @@ it('fails isolation outside a repository before invoking a harness', async () =>
     runWorkflow(definition, { ...options('outside'), cwd: dirname(repo), input: null, harness }),
   ).rejects.toThrow('requires a Git working tree');
   expect(invoke).not.toHaveBeenCalled();
+});
+
+/** Run one isolated call whose repository lookup `lookup` answers, and return what it rejected with. */
+async function failedLookup(
+  runId: string,
+  lookup: ProcessRunner['run'],
+  signal?: AbortSignal,
+): Promise<Error> {
+  const definition = defineWorkflow({
+    version: '1',
+    name: 'lookup',
+    input: z.null(),
+    output: z.string(),
+    async run(ctx) {
+      return (await ctx.claude.text('edit', { prompt: 'edit', worktree: true })).output;
+    },
+  });
+  const failure: unknown = await runWorkflow(definition, {
+    ...options(runId),
+    input: null,
+    harness: { invoke: () => Promise.reject(new Error('the harness was invoked')) },
+    processRunner: {
+      run: (request, context) =>
+        Array.isArray(request.command) && request.command.includes('--show-toplevel')
+          ? lookup(request, context)
+          : processRunner.run(request, context),
+    },
+    ...(signal === undefined ? {} : { signal }),
+  }).catch((error: unknown) => error);
+  assert(failure instanceof Error);
+  return failure;
+}
+const answered = { signal: null, stderr: '', truncated: false, durationMs: 0 };
+
+it('says that Git failed, with its error, when the repository lookup itself fails (#534)', async () => {
+  const failed = await failedLookup('spawn', () => Promise.reject(new Error('write ENOTCONN\n')));
+  expect(failed.cause).toBeInstanceOf(ConfigurationError);
+  expect((failed.cause as Error).message).toBe(
+    'Worktree isolation could not resolve the Git working tree because Git failed: write ENOTCONN',
+  );
+  const killed = await failedLookup('killed', () =>
+    Promise.resolve({ ...answered, code: null, signal: 'SIGKILL', stdout: '' }),
+  );
+  expect((killed.cause as Error).message).toBe(
+    'Worktree isolation could not resolve the Git working tree because Git failed: Git rev-parse failed: SIGKILL',
+  );
+  // Git answered, but its answer does not exist: not a failure of Git.
+  const missing = await failedLookup('missing', () =>
+    Promise.resolve({ ...answered, code: 0, stdout: `${join(directory, 'gone')}\n` }),
+  );
+  expect((missing.cause as Error).message).toMatch(
+    /^Worktree isolation could not resolve the Git working tree: ENOENT/u,
+  );
+});
+
+it('keeps the working-tree requirement when Git refuses the lookup, and adds its reason (#534)', async () => {
+  const refused = await failedLookup('refused', () =>
+    Promise.resolve({
+      ...answered,
+      code: 128,
+      stdout: '',
+      stderr: 'fatal: not a git repository (or any of the parent directories): .git\n',
+    }),
+  );
+  expect(refused.cause).toBeInstanceOf(ConfigurationError);
+  expect((refused.cause as Error).message).toBe(
+    'Worktree isolation requires a Git working tree with a committed HEAD: Git rev-parse failed: fatal: not a git repository (or any of the parent directories): .git',
+  );
+});
+
+it('rethrows a checkpoint failure or an abort during the repository lookup unchanged (#534)', async () => {
+  const unsaved = new CheckpointError('save', 'disk full', undefined);
+  const stored = await failedLookup('stored', () => Promise.reject(unsaved));
+  expect(stored.cause).toBe(unsaved);
+  const controller = new AbortController();
+  const aborted = await failedLookup(
+    'aborted',
+    () => {
+      controller.abort(new Error('stop'));
+      return Promise.reject(new Error('Git was stopped'));
+    },
+    controller.signal,
+  );
+  expect(aborted.message).not.toContain('Worktree isolation');
 });
 
 it('keeps a missing repository a configuration failure that settled maps cannot journal or retry', async () => {
@@ -2372,6 +2457,211 @@ it('does not chain previews into ref targets, which move no ref', async () => {
   expect(JSON.parse(real.output ?? 'null')).toEqual(preview);
 });
 
+/** The real runner, except that the first Git command `subcommand` fails instead of running. */
+function interruptedBefore(subcommand: string): ProcessRunner {
+  let interrupted = false;
+  return {
+    run: (request, context) => {
+      if (
+        !interrupted &&
+        Array.isArray(request.command) &&
+        (request.command as string[]).includes(subcommand)
+      ) {
+        interrupted = true;
+        return Promise.reject(new Error(`interrupted before ${subcommand}`));
+      }
+      return processRunner.run(request, context);
+    },
+  };
+}
+/** Run `workflow` until its merge is prepared and fails, then return that saved preparation. */
+async function preparedMerge(
+  runId: string,
+  workflow: ReturnType<typeof capturedMerge>,
+  runner: ProcessRunner,
+  failure: string,
+) {
+  await expect(
+    runWorkflow(workflow, {
+      ...options(runId),
+      harness: editingHarness(),
+      input: null,
+      processRunner: runner,
+    }),
+  ).rejects.toThrow(failure);
+  const saved = (await readRun({ stateDir, runId })).steps['integrate']?.merge;
+  assert(saved);
+  return saved;
+}
+/** Commit a change to file.txt that conflicts with every edit. */
+async function advanceHead(): Promise<void> {
+  await writeFile(join(repo, 'file.txt'), 'advanced\n');
+  await commit('advance HEAD');
+}
+
+it('previews a failed merge from its recorded preparation, with the error of the real resume (#512)', async () => {
+  const gate: PreviewGate = { stop: false, options: { onConflict: 'fail' } };
+  const workflow = capturedMerge('prepared-conflict', ['one', 'two'], gate);
+  const prepared = await preparedMerge('prepared', workflow, processRunner, 'conflicts');
+  const [, two] = prepared.changes;
+  assert(two?.commit);
+  await advanceHead();
+  const copy = await copyRun('prepared');
+  const before = await repositoryState();
+  // Onto the advanced HEAD the first input would conflict; the recorded base still accepts it.
+  const message = `Merge input ${two.commit} conflicts: file.txt`;
+  await expect(
+    runWorkflow(workflow, { ...dryRun('prepared', copy, [], processRunner), resume: true }),
+  ).rejects.toThrow(message);
+  expect(await repositoryState()).toEqual(before);
+  await expect(
+    runWorkflow(workflow, { ...options('prepared'), harness: editingHarness(), resume: true }),
+  ).rejects.toThrow(message);
+}, 20_000);
+
+it('previews a prepared merge without a result on its recorded base, date and identity (#512)', async () => {
+  await command('config', 'user.name', 'First');
+  await command('config', 'user.email', 'first@localhost');
+  const gate: PreviewGate = {
+    stop: false,
+    options: { commit: { message: 'Recorded', author: 'git-config' } },
+  };
+  const workflow = capturedMerge('prepared', ['edit'], gate);
+  const runner = interruptedBefore('merge-tree');
+  const prepared = await preparedMerge('prepared', workflow, runner, 'interrupted before');
+  expect(prepared.result).toBeUndefined();
+  await advanceHead();
+  await command('config', 'user.name', 'Second');
+  const copy = await copyRun('prepared');
+  const before = await repositoryState();
+  const quarantines = await temporaryParent();
+  const spy = objectSpy();
+  const events: WorktreeEvent[] = [];
+  const dry = await runWorkflow(workflow, {
+    ...dryRun('prepared', copy, events, spy.runner),
+    resume: true,
+  });
+  const preview = JSON.parse(dry.output ?? 'null') as MergeResult;
+  expect(preview).toMatchObject({ merged: [prepared.changes[0]?.commit], conflicts: [] });
+  expect(events).toEqual([
+    expect.objectContaining({ kind: 'merge', commit: preview.commit, baseSource: 'recorded' }),
+  ]);
+  expect(spy.commands.map(({ args }) => args[0])).not.toContain('var');
+  expect(await repositoryState()).toEqual(before);
+  expect(await quarantines()).toEqual([]);
+  // The copy keeps the preparation as it was: no result, no new pins.
+  expect((await readRun({ stateDir: copy, runId: 'prepared' })).steps['integrate']?.merge).toEqual(
+    prepared,
+  );
+  // The recorded date and identity make the real commit the same one, at a later attempt.
+  const real = await runWorkflow(workflow, {
+    ...options('prepared'),
+    harness: editingHarness(),
+    resume: true,
+  });
+  expect(JSON.parse(real.output ?? 'null')).toEqual(preview);
+  expect(await command('show', `${preview.commit}:file.txt`)).toBe('base\nedit');
+  expect(await command('log', '-1', '--format=%an', preview.commit)).toBe('First');
+}, 20_000);
+
+it('previews a merge with a recorded result without computing it again (#512)', async () => {
+  const gate: PreviewGate = { stop: false, options: { target: { branch: 'release' } } };
+  const workflow = capturedMerge('prepared-result', ['edit'], gate);
+  // Interrupt the branch check that follows the computation and precedes the publication.
+  let computed = false;
+  const runner: ProcessRunner = {
+    run: (request, context) => {
+      const argv = Array.isArray(request.command) ? (request.command as string[]) : [];
+      computed ||= argv.includes('merge-tree');
+      return computed && argv.includes('symbolic-ref')
+        ? Promise.reject(new Error('interrupted before publication'))
+        : processRunner.run(request, context);
+    },
+  };
+  const prepared = await preparedMerge('prepared', workflow, runner, 'interrupted before');
+  assert(prepared.result);
+  await advanceHead();
+  const copy = await copyRun('prepared');
+  const before = await repositoryState();
+  const quarantines = await temporaryParent();
+  const spy = objectSpy();
+  const events: WorktreeEvent[] = [];
+  const dry = await runWorkflow(workflow, {
+    ...dryRun('prepared', copy, events, spy.runner),
+    resume: true,
+  });
+  expect(JSON.parse(dry.output ?? 'null')).toEqual(prepared.result);
+  expect(events).toEqual([
+    expect.objectContaining({ commit: prepared.result.commit, baseSource: 'recorded' }),
+  ]);
+  // Only the checks before publication ran.
+  const commands = new Set(spy.commands.map(({ args }) => args[0]));
+  for (const computing of ['merge-tree', 'commit-tree', 'config', 'check-ref-format'])
+    expect(commands).not.toContain(computing);
+  expect(commands).toContain('worktree');
+  expect(await repositoryState()).toEqual(before);
+  expect(await quarantines()).toEqual([]);
+  const real = await runWorkflow(workflow, {
+    ...options('prepared'),
+    harness: editingHarness(),
+    resume: true,
+  });
+  expect(JSON.parse(real.output ?? 'null')).toEqual(prepared.result);
+  expect(await command('rev-parse', 'refs/heads/release')).toBe(prepared.result.commit);
+}, 20_000);
+
+it.each([
+  {
+    name: 'a branch that someone else created',
+    target: { branch: 'release' },
+    move: () => command('branch', 'release'),
+    message: 'Merge target changed since integration was prepared.',
+  },
+  {
+    name: 'a branch that is now checked out elsewhere',
+    target: { branch: 'release' },
+    move: () => command('worktree', 'add', '-q', '-b', 'release', join(directory, 'other')),
+    message: 'is checked out',
+  },
+  {
+    name: 'a checkout whose HEAD advanced',
+    target: 'checkout',
+    move: advanceHead,
+    message: 'Merge target changed since integration was prepared.',
+  },
+  {
+    name: 'a checkout on another branch',
+    target: 'checkout',
+    move: () => command('switch', '-q', '-c', 'elsewhere'),
+    message: 'Merge checkout branch changed since integration was prepared.',
+  },
+  {
+    name: 'a dirty checkout',
+    target: 'checkout',
+    move: () => writeFile(join(repo, 'file.txt'), 'uncommitted\n'),
+    message: 'Merge target checkout is dirty',
+  },
+] as const)(
+  'refuses a prepared merge into $name in the preview as in the real resume (#512)',
+  async ({ target, move, message }) => {
+    const gate: PreviewGate = { stop: false, options: { target } };
+    const workflow = capturedMerge('prepared-target', ['edit'], gate);
+    const runner = interruptedBefore('merge-tree');
+    await preparedMerge('prepared', workflow, runner, 'interrupted before');
+    await move();
+    const copy = await copyRun('prepared');
+    const before = await repositoryState();
+    await expect(
+      runWorkflow(workflow, { ...dryRun('prepared', copy, [], processRunner), resume: true }),
+    ).rejects.toThrow(message);
+    expect(await repositoryState()).toEqual(before);
+    await expect(
+      runWorkflow(workflow, { ...options('prepared'), harness: editingHarness(), resume: true }),
+    ).rejects.toThrow(message);
+  },
+  20_000,
+);
+
 /**
  * Two isolated edits `one` and `two` (both append to file.txt, so they conflict once either is on a
  * target), then, once `gate.stop` is cleared, `body` with their captured changes.
@@ -3077,6 +3367,30 @@ it("keeps the copied ledger's pinned cache root in a dry-run resume, as the real
   });
   expect(real.status).toBe('completed');
   expect(real.steps['second']?.worktree?.path.startsWith(join(pinned, 'pinned-root-'))).toBe(true);
+  // Both say that the run keeps its root, in the same words (#517).
+  expect(dry.worktreeWarnings).toEqual([
+    `worktrees.root ${join(repo, 'missing', 'caches')} differs from the cache root ${pinned} this run pinned on first use; the run keeps using ${pinned}.`,
+  ]);
+  expect(dry.worktreeWarnings).toEqual(real.worktreeWarnings);
+});
+
+it.each([
+  { name: 'the pinned root', worktrees: () => ({ root }) },
+  { name: 'no root', worktrees: () => ({}) },
+])('records no root warning in a dry-run resume that asks for $name (#517)', async (policy) => {
+  const gate: PreviewGate = { stop: true, options: {} };
+  const workflow = capturedMerge('same-root', ['edit'], gate);
+  await expect(
+    runWorkflow(workflow, { ...options('same-root'), harness: editingHarness(), input: null }),
+  ).rejects.toThrow('stopped before the merge');
+  gate.stop = false;
+  const dry = await runWorkflow(workflow, {
+    ...dryRun('same-root', await copyRun('same-root'), [], processRunner),
+    worktrees: policy.worktrees(),
+    resume: true,
+  });
+  expect(dry.status).toBe('completed');
+  expect(dry.worktreeWarnings ?? []).toEqual([]);
 });
 
 it('runs the dry-run status checks without rename detection, which reads blob contents', async () => {
@@ -3719,7 +4033,7 @@ it('treats a failed Git version probe as a configuration error that settled maps
       processRunner: runner,
       harness: { invoke },
     }),
-  ).rejects.toThrow('executable Git 2.38 or newer');
+  ).rejects.toThrow('executable Git 2.38 or newer: spawn git ENOENT');
   const failed = await readRun({ stateDir, runId: 'missing-git' });
   const steps = Object.values(failed.steps);
   expect(steps).toHaveLength(1);

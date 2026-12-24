@@ -1,6 +1,6 @@
 import type { ClaudeOptions } from '../runtime/model.js';
 import type { Command, ProcessRunRequest, ProcessRunner } from '../runtime/exec-model.js';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { z } from 'zod';
@@ -19,9 +19,11 @@ import { matchesStepGlob, policyOverrideSchema, type ExecutionPolicy } from '../
 import type { RunOptions, WorkflowEvent } from '../runtime/runner.js';
 import type { DecisionFixtureRequest, DecisionFixtureResponse } from '../runtime/decisions.js';
 import { readRequiredRun } from '../runtime/read-required-run.js';
-import { refuseRecordSchemaDrift, writeRun, type RunRecord } from '../runtime/store.js';
-import { runDirectory } from '../runtime/paths.js';
+import { refuseRecordSchemaDrift, type RunRecord } from '../runtime/store.js';
+import { disposableRunCopy } from '../runtime/accepted-replay-preflight.js';
+import { resolveStateDir } from '../runtime/paths.js';
 import type { HarnessSelection } from './harness-selection.js';
+import { summarizeRun, type RunSummary } from './inspection.js';
 
 /** One attempted live call in rehearsal order, including planner/fixture failures. @internal */
 export interface RehearsalCall {
@@ -53,21 +55,23 @@ export interface RehearsalCall {
 }
 /**
  * One synthesized `ctx.merge`: the no-op integration of unchanged changes, or a preview over
- * captured commits computed in a temporary object store that is removed after the rehearsal.
- * @internal
+ * captured commits computed in a temporary object store that is removed after the rehearsal. A
+ * merge that already recorded its preparation is previewed from that record. @internal
  */
 export interface RehearsalMerge {
   readonly stepId: string;
   readonly synthesized: true;
   /**
-   * The previewed integration commit (it exists only during the rehearsal), the target's current
-   * commit when nothing was merged, or forty zeros outside a Git working tree.
+   * The previewed integration commit (it exists only during the rehearsal, unless an earlier
+   * execution recorded it), the target's current commit when nothing was merged, or forty zeros
+   * outside a Git working tree.
    */
   readonly commit: string;
   /** Number of merged inputs. */
   readonly inputs: number;
   readonly target: 'ref' | 'checkout' | 'branch';
-  readonly baseSource: 'resolved' | 'placeholder';
+  /** `recorded` when the merge continues its own recorded preparation. */
+  readonly baseSource: 'resolved' | 'recorded' | 'placeholder';
   /** Input commits the preview integrated, as a real merge's `merged`. */
   readonly merged: readonly string[];
   /** Conflicting inputs and paths, as a real merge's `conflicts`. */
@@ -119,6 +123,12 @@ export interface RehearsalDecision {
 /** Plain-data report; its checkpoint has already been removed from temporary storage. @internal */
 export interface RehearsalReport {
   readonly kind: 'workflow.rehearsal';
+  /**
+   * The rehearsed run as `workflow inspect --summary` describes a run, without `stateDir` and
+   * `next`, since the temporary state is gone. Null when nothing was rehearsed: no record, or a
+   * resume refused before the body ran.
+   */
+  readonly summary: RunSummary | null;
   readonly calls: readonly RehearsalCall[];
   readonly commands: readonly RehearsalCommand[];
   /** Decision attempts, in attempt order. */
@@ -234,6 +244,8 @@ export class RehearsalHarness extends FixtureHarness {
   /** Synthesized isolation by `stepId` and attempt, recorded before the call is invoked. */
   private readonly isolations = new Map<string, NonNullable<RehearsalCall['worktree']>>();
   private readonly replays: string[] = [];
+  /** Whether the workflow body ran: `run.started` is emitted only just before it does. */
+  private bodyStarted = false;
   private readonly stubbedSteps = new Set<string>();
   private readonly skippedSleeps = new Set<string>();
   /** Steps whose schema carries an authored refinement, in first-seen order. */
@@ -376,7 +388,7 @@ export class RehearsalHarness extends FixtureHarness {
     },
     onWorktree: (event) => {
       this.warnings.add(
-        'Worktree effects are synthesized: isolated calls are planned in a placeholder directory that is never created, report unchanged trees and run no worktrees.setup, and merges of unchanged changes integrate nothing. Merges of captured commits are computed in a temporary object store that is discarded after the rehearsal, so their commit exists only during the preview. A branch on a captured change can differ from a real run.',
+        'Worktree effects are synthesized: isolated calls are planned in a placeholder directory that is never created, report unchanged trees and run no worktrees.setup, and merges of unchanged changes integrate nothing. Merges of captured commits are computed in a temporary object store that is discarded after the rehearsal, so their commit exists only during the preview. A merge that already recorded its preparation is previewed from that record. A branch on a captured change can differ from a real run.',
       );
       if (event.baseSource === 'placeholder')
         this.warnings.add(
@@ -406,7 +418,9 @@ export class RehearsalHarness extends FixtureHarness {
       );
     },
   };
+  /** Take in one runtime event; the executor passes every event of the rehearsed run. */
   public observe(event: WorkflowEvent): void {
+    if (event.type === 'run.started') this.bodyStarted = true;
     if (event.type === 'step.replayed' || event.type === 'step.reused')
       this.replays.push(event.stepId);
     if (event.type === 'step.completed') this.skippedSleeps.add(event.stepId);
@@ -425,7 +439,15 @@ export class RehearsalHarness extends FixtureHarness {
     ];
   }
 
-  public report(record: RunRecord | null): RehearsalReport {
+  /**
+   * The report for the rehearsed `record`, or null when there is none. `outcome` is `failed` when
+   * the rehearsal threw: a refused resume then still has the source run's record, although nothing
+   * was rehearsed.
+   */
+  public report(
+    record: RunRecord | null,
+    outcome: 'returned' | 'failed' = 'returned',
+  ): RehearsalReport {
     for (const call of this.calls) {
       const policy = record?.steps[call.stepId]?.attemptHistory?.find(
         (attempt) => attempt.attempt === call.attempt,
@@ -472,13 +494,10 @@ export class RehearsalHarness extends FixtureHarness {
             ', ',
           )} matched no call; check their step, harness and attempt. Rules for steps replayed from a checkpoint are always stale.`,
       );
-    // A fully completed resume short-circuits before body events; all saved effects replay as a unit.
+    // A resume of a completed run returns its output without running the body or emitting an event,
+    // so all its saved effects replay as a unit.
     const replayed =
-      this.calls.length === 0 &&
-      this.commands.length === 0 &&
-      this.decisions.length === 0 &&
-      this.replays.length === 0 &&
-      record?.status === 'completed'
+      outcome === 'returned' && !this.bodyStarted && record?.status === 'completed'
         ? Object.entries(record.steps)
             .filter(([, step]) => step.status === 'completed' || step.status === 'settled-failed')
             .sort((a, b) => (a[1].seq ?? 0) - (b[1].seq ?? 0))
@@ -489,6 +508,11 @@ export class RehearsalHarness extends FixtureHarness {
           }));
     return structuredClone({
       kind: 'workflow.rehearsal',
+      summary:
+        record === null || (outcome === 'failed' && !this.bodyStarted)
+          ? null
+          : // The rehearsal owned its temporary run and has released it.
+            summarizeRun(record, { locked: false, owner: null, processes: [], locks: [] }),
       calls: this.calls,
       commands: this.commands,
       decisions: this.decisions,
@@ -557,27 +581,24 @@ function hasRefinement(schema: z.ZodType): boolean {
   return visit(schema);
 }
 
-/** Copy only checkpoint data, never source locks or child process registries. @internal */
+/**
+ * The temporary state directory a dry run writes to. A resume starts from a copy of the source
+ * run's record and of the pending answer deliveries of its waiting questions
+ * ({@link disposableRunCopy}), never of source locks, rejected deliveries, cancel requests or child
+ * process registries. Without `resume` the directory is empty. @internal
+ */
 export async function rehearsalState(
   runId: string,
   sourceStateDir: string,
   resume: boolean,
-): Promise<{ stateDir: string; dispose: () => Promise<void> }> {
-  const stateDir = await mkdtemp(join(tmpdir(), 'quiet-choir-rehearsal-'));
-  const dispose = async (): Promise<void> => {
-    await rm(stateDir, { recursive: true, force: true });
-  };
-  try {
-    if (resume) {
-      await mkdir(runDirectory(stateDir, runId), { recursive: true, mode: 0o700 });
-      const source = await readRequiredRun({ runId, stateDir: sourceStateDir });
-      // The copy would drop what this build does not know and rehearse a different run.
-      refuseRecordSchemaDrift(source);
-      await writeRun(stateDir, source);
-    }
-    return { stateDir, dispose };
-  } catch (error) {
-    await dispose();
-    throw error;
+): Promise<{ readonly stateDir: string; readonly dispose: () => Promise<void> }> {
+  const prefix = 'quiet-choir-rehearsal-';
+  if (resume) {
+    const source = await readRequiredRun({ runId, stateDir: sourceStateDir });
+    // The copy would drop what this build does not know and rehearse a different run.
+    refuseRecordSchemaDrift(source);
+    return disposableRunCopy(source, resolveStateDir({ stateDir: sourceStateDir }), prefix);
   }
+  const stateDir = await mkdtemp(join(tmpdir(), prefix));
+  return { stateDir, dispose: () => rm(stateDir, { recursive: true, force: true }) };
 }

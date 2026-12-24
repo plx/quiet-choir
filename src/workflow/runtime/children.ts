@@ -51,8 +51,8 @@ interface Dependencies {
   /** Whether an error is this run's own checkpoint failure, not a domain error reusing the class. */
   readonly isCheckpointFailure: (error: unknown) => boolean;
   /**
-   * Record a skip refusal where it is thrown, for the accepted-replay preflight (#502); a no-op
-   * outside the preflight's probe.
+   * Record a skip refusal where it is thrown, for the accepted-replay preflight (#502) or a CLI
+   * preview of an accepted resume (#604); a no-op in any other run.
    */
   readonly divergence: (error: ReplaySkippedError) => void;
   /** Claim a replayed leaf step: emits step.replayed and marks matched policy, as map replay does. */

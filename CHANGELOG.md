@@ -46,6 +46,47 @@
   adds or changes an entry, such as `{ ...roster, Extra: { … } }`, is refused: name the entries in a
   `defineRoster` call instead. A generic helper that passes a `TRoster extends AnyRoster` parameter
   on to `defineWorkflow` must take `AnyRoster` instead.
+- List prompt warnings in a package's `validate --json` (#860). A package that declares its prompt
+  sets on the manifest got them only on stderr. `package.prompts[].entries[].warnings` now carries
+  them, as `workflow.prompts[].entries[].warnings` does for a workflow's own sets. A set listed in
+  several places gets the warnings of all of them once.
+- Put the run summary in the dry-run report (#686). `execute --dry-run --json` has a `summary` in
+  the shape of `inspect --json --summary`, also under `rehearsal` in a failure document, so a script
+  can read child frames and counts without importing from `dist/`. It is null when a resume was
+  refused before the body ran.
+- List only replayed effects under `replays` in a dry-run report (#656). A first rehearsal of a
+  workflow with nothing but local effects listed all of them, although they had just run, and so did
+  a refused preview of a completed run.
+- Say why worktree isolation could not find the repository (#534). Every failure of the lookup was
+  reported as `Worktree isolation requires a Git working tree with a committed HEAD.`, also when Git
+  itself failed. That message now ends with Git's own reason, and a spawn or I/O error, a timeout or
+  a signal gets `could not resolve the Git working tree because Git failed: …` instead. The message
+  for a missing or unusable Git ends with the cause too. Both stay configuration errors.
+- Warn in a dry-run resume when `worktrees.root` differs from the cache root the run pinned (#517;
+  amends ADR 0016). The preview already kept the pinned root but did not say that it ignored the
+  other one. It now records the real resume's warning.
+- Preview a merge that already recorded its preparation as the real resume finishes it (#512; amends
+  ADR 0016). After a merge failed or was interrupted and `HEAD` or the target moved, a dry-run
+  resume merged onto the new commit and could report other conflicts. It now uses the recorded base,
+  inputs, date, identity and result, writes nothing, and reports `baseSource: "recorded"`. A target
+  that changed since fails the preview with the real run's error.
+- Refuse an accepted resume that strict replay would stop before the run changes (#422; amends ADR
+  0006). `--strict-replay --accept-code-change` recorded the acceptance and then failed when a live
+  step came before unvisited recorded work, or after a healed step. It now returns
+  `run.incompatible` with nothing changed, as the other divergences do, and `next` offers the fork
+  and the same resume without `--strict-replay`. The fork reuses the recorded work that the body
+  reaches later, and repeats only the first dependent of a healed step. `runWorkflow` rejects with a
+  bare `ReplayDivergenceError`, which is now public. The check assumes that unfinished steps succeed
+  at once, so it can refuse a strict resume of concurrent branches that used to complete: drop
+  `--strict-replay` for it.
+- Refuse in the `--dry-run --resume --accept-code-change` preview what the real accepted resume
+  refuses, also when the workflow body catches the refusal and falls back (#604; amends ADR 0006).
+  The preview reported such a resume as admitted. It now returns the same `run.incompatible`
+  document, with its rehearsal report.
+- Rehearse a resume past an answer that is already delivered (#425). `execute --dry-run --resume`
+  copied only the run record, so a question answered with `workflow answer` but not yet consumed
+  still ended the preview as suspended, while the real resume continued. The preview now consumes a
+  copy of the delivery, and the real resume still finds the original.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.
@@ -921,8 +962,6 @@
   uncaught case. That holds when the copy later fails for an unrelated reason, such as a synthesis
   gap, and a caught settled-map refusal now names the map instead of the skip of its unclaimed leaf
   steps. A mapper-only map change is still accepted. Fork with `details.next` to adopt such an edit.
-  The `--dry-run --resume --accept-code-change` preview still reports only a refusal that escapes
-  the body.
 - The doctor's Codex exact-argv probe now passes `features.plugins=false`, so codex-cli 0.160.0
   passes the argv check (#494). `codex exec` starts a background curated-plugin git sync
   (`ls-remote`/`fetch` of github.com/openai/plugins) and exits without waiting; the git processes

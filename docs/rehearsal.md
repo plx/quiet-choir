@@ -473,15 +473,23 @@ time in call order, as real merges do; and a later fresh isolation based on `HEA
 branch starts from its previewed tip. The directory is removed when the rehearsal ends (a killed
 process can leave it behind), so the preview `commit` no longer exists afterwards; it is dated at
 the rehearsal attempt's start, so it also differs from a later real run's commit. A preview records
-no merge preparation and pins, publishes or locks nothing. Without a resolvable repository, a
-preview fails with a configuration error. So does a preview while any custom merge driver
-(`merge.<name>.driver`) is configured, or while `merge.renormalize` is set and any clean, smudge or
-process filter (`filter.<name>.clean`, `.smudge` or `.process`) is configured: `merge-tree` would
-run that command, and it could write outside the quarantine, so the first preview reads this
-configuration with read-only `git config` before any merge and refuses instead of merging
-differently from the real run. Rehearsal Git runs with `GIT_NO_LAZY_FETCH`, so it never fetches a
-missing object from a partial clone's promisor remote, but only Git 2.44 or later honors it: merge
-previews of captured commits in a partial clone (`extensions.partialClone` or a
+no merge preparation and pins, publishes or locks nothing.
+
+A merge that already failed or was interrupted may have recorded its preparation: the base, the
+inputs, the date, the commit identity and perhaps the result. A resume continues from that record,
+wherever `HEAD` or the target is now, and so does its preview (`baseSource: 'recorded'`). It returns
+the recorded result, or computes it from the recorded values, so its `commit` is the one the real
+resume creates or already created. It then makes the real checks before publication: a target that
+moved since, a checkout on another branch and a dirty checkout fail with the real run's error.
+
+Without a resolvable repository, a preview fails with a configuration error. So does a preview while
+any custom merge driver (`merge.<name>.driver`) is configured, or while `merge.renormalize` is set
+and any clean, smudge or process filter (`filter.<name>.clean`, `.smudge` or `.process`) is
+configured: `merge-tree` would run that command, and it could write outside the quarantine, so the
+first preview reads this configuration with read-only `git config` before any merge and refuses
+instead of merging differently from the real run. Rehearsal Git runs with `GIT_NO_LAZY_FETCH`, so it
+never fetches a missing object from a partial clone's promisor remote, but only Git 2.44 or later
+honors it: merge previews of captured commits in a partial clone (`extensions.partialClone` or a
 `remote.<name>.promisor` is configured) need Git 2.44 or later. So does any `git status` read (the
 dirty-source check or a `checkout` target's check), and since `git status` recurses into submodules,
 any of which can be a partial clone, so does that read whenever a submodule is populated (the index
@@ -512,9 +520,10 @@ makes when it creates one: Git older than 2.38 and a cache root inside the check
 symlinks are resolved, as a real run resolves them) fail with the real configuration error, and a
 source checkout with uncommitted or untracked changes records the real warning in
 `worktreeWarnings`. A dry-run resume of a run that already has a ledger skips them and keeps the
-cache root the ledger pinned, whatever `worktrees.root` now says, as the real resume does. Every
-merge, a no-op included, first makes the real merge's target checks: a `branch` target with an
-invalid name, one checked out in any worktree (the current checkout included; use
+cache root the ledger pinned, whatever `worktrees.root` now says, as the real resume does; when that
+asks for another root, it records the real warning in `worktreeWarnings` too. Every merge without a
+recorded preparation, a no-op included, first makes the real merge's target checks: a `branch`
+target with an invalid name, one checked out in any worktree (the current checkout included; use
 `target: 'checkout'` for it) or a symbolic ref, and a `checkout` target with uncommitted or
 untracked changes fail with the real run's error. The worktree listing waits only for other runs in
 the same process, not for the repository's lock file, so a `git worktree add` in another process can
@@ -551,20 +560,25 @@ still fail at their call site.
 Successful `--dry-run --json` output is `{kind:"workflow.rehearsal", ok:true, ...report, run}`. The
 report contains:
 
+- `summary`: the rehearsed run in the shape of `inspect --json --summary`, without `stateDir` and
+  `next`, since the temporary state is gone; its `children` list the child frames. It is null when a
+  resume was refused before the body ran. `run` is the raw record.
 - `calls`: attempted live calls in invocation order, with full step ID, cumulative attempt, harness,
   cwd, prompt, original schema, output source (`fixture` or `synthesized`), fixture index, process
   plan, resolved limits, and planning/fixture error when present. `worktree` is
   `{ synthesized: true, base, baseSource }` for a synthesized isolated call (`baseSource` is
   `resolved`, `recorded` or `placeholder`) and null otherwise.
 - `merges`: synthesized `ctx.merge` effects with step ID, `synthesized: true`, `commit` (a previewed
-  commit exists only during the rehearsal), the number of `inputs`, the `target` kind (`ref`,
-  `checkout` or `branch`), `baseSource`, and the `merged` commits and `conflicts`
-  (`{ commit, files }`) a real merge would report.
+  commit exists only during the rehearsal, unless its result was recorded), the number of `inputs`,
+  the `target` kind (`ref`, `checkout` or `branch`), `baseSource` (`resolved`, `recorded` when the
+  merge continues its own recorded preparation, or `placeholder`), and the `merged` commits and
+  `conflicts` (`{ commit, files }`) a real merge would report.
 - `plan`: binary, argv, stdin, cwd, process limits, and private-file placeholders. File contents are
   omitted from the report. The same pure `CliHarness.plan()` validates real invocations, including
   Codex strict-schema checks, before materializing private files.
 - `replays`: reused effect IDs/kinds. Their full original prompts were never saved, so they do not
-  appear as new live calls. A completed-run preview lists all reused terminal effects.
+  appear as new live calls. A completed-run preview lists all reused terminal effects; a refused
+  preview lists none.
 - `commands`: commands that reached the rehearsal runner, with step ID, `parentStepId` (the step or
   wait whose callback or observer ran it through `context.exec`, the wait of a command poll's check,
   or null for `ctx.exec`), command, cwd, whether it is structured, output source (`fixture`,
@@ -610,25 +624,28 @@ node bin/run.js workflow execute workflow.ts \
   --dry-run --resume --run-id real-run --json
 ```
 
-The executor copies the source record into temporary storage, then runs ordinary compatibility,
-input, step-identity, and replay checks. Completed effects return their real saved outputs;
-unfinished effects use fixtures or synthesis. Source locks/process registries are neither copied nor
-recovered. Fork sources remain read-only. `--accept-code-change` and `--strict-replay` retain their
-normal meanings. A preview deliberately allows the harness change only in its disposable copy; it
-never grants future native execution.
+The executor copies the source record, and any answer already delivered to a waiting question, into
+temporary storage, then runs ordinary compatibility, input, step-identity, and replay checks.
+Completed effects return their real saved outputs; a delivered answer is consumed from the copy, so
+the preview continues past its question and the real resume still finds the delivery; unfinished
+effects use fixtures or synthesis. Source locks, process registries, rejected deliveries and cancel
+requests are neither copied nor recovered. Fork sources remain read-only. `--accept-code-change` and
+`--strict-replay` retain their normal meanings. A preview deliberately allows the harness change
+only in its disposable copy; it never grants future native execution.
 
 `--dry-run --resume --accept-code-change` previews an accepted code change. When the replay reaches
 a completed or settled-failed step whose identity changed, meets a settled map whose items, keys,
-version or cwd changed (a `SettledMapChangedError`), or ends with a `ReplaySkippedError` because it
-skipped a completed step, settled map or child frame, it returns the same `run.incompatible` refusal
-as the real command, with `error.details.divergent` and `error.details.next` spelled for the real
-state directory (see [ADR 0006](decisions/0006-code-change-recovery.md)). The real command, like any
-`runWorkflow` accepted resume, runs the same replay on its own before it changes anything, with
-every unfinished agent call, local step, file effect, poll observer and command synthesized and no
-fixtures. That inner replay also synthesizes every worktree effect without Git, including the
-`ctx.worktree` and handle isolation a preview refuses, gives every merge a placeholder result
-instead of a quarantined preview, and consumes copies of the run's delivered but unconsumed answers.
-A preview skips that inner replay, since it is already a disposable copy.
+version or cwd changed (a `SettledMapChangedError`), is stopped by a `--strict-replay` it was given
+(a `ReplayDivergenceError`), or ends with a `ReplaySkippedError` because it skipped a completed
+step, settled map or child frame, it returns the same `run.incompatible` refusal as the real
+command, also when the body catches the error and falls back, with `error.details.divergent` and
+`error.details.next` spelled for the real state directory (see
+[ADR 0006](decisions/0006-code-change-recovery.md)). The real command, like any `runWorkflow`
+accepted resume, runs the same replay on its own before it changes anything, with every unfinished
+agent call, local step, file effect, poll observer and command synthesized and no fixtures. That
+inner replay also synthesizes every worktree effect without Git, including the `ctx.worktree` and
+handle isolation a preview refuses, and gives every merge a placeholder result instead of a
+quarantined preview. A preview skips that inner replay, since it is already a disposable copy.
 
 New records save `harness.kind`: `cli`, `fixture`, `dry-run`, `custom` for an unnamed embedded
 adapter, or `none` without an adapter. A different kind on resume or fork requires

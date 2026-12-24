@@ -9,7 +9,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import childProcess from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -25,6 +25,7 @@ import {
   readRun,
   runWorkflow,
   WorkflowRunError,
+  writeAnswer,
   z,
   type Harness,
   type HarnessRequest,
@@ -34,12 +35,15 @@ import {
   type PromptText,
   NodeProcessRunner,
   type ProcessRunner,
+  type RunOptions,
+  type RunRecord,
 } from '../src/index.js';
 import { ThresholdLogger } from '../src/application/execution.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
 import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
 import { RehearsalHarness, rehearsalState } from '../src/workflow/loader/rehearsal.js';
+import { writeCancelRequest } from '../src/workflow/runtime/cancel-request.js';
 import { helperRefinements } from '../src/workflow/runtime/helper-refinements.js';
 import { schemaJson } from '../src/workflow/runtime/schema.js';
 import { fixturesFromRun } from '../src/workflow/loader/fixtures.js';
@@ -65,6 +69,21 @@ afterEach(async () => {
   syncBuiltinESMExports();
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
+/** Every file under a state directory, by relative path, with its text. */
+async function stateFiles(stateDir: string): Promise<Record<string, string>> {
+  const files = (await readdir(stateDir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .sort();
+  return Object.fromEntries(
+    await Promise.all(
+      files.map(async (path): Promise<[string, string]> => [
+        relative(stateDir, path),
+        await readFile(path, 'utf8'),
+      ]),
+    ),
+  );
+}
 function workflow(run: (ctx: WorkflowContext) => Promise<string>) {
   return defineWorkflow({
     name: 'rehearsal',
@@ -1302,6 +1321,244 @@ describe('rehearsal execution and isolation', () => {
     ).toEqual(before);
     await expect(readdir(temporary.stateDir)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(rehearsalState('missing', options.stateDir, true)).rejects.toThrow('not found');
+  });
+
+  /** Rehearse a run as the executor does, passing every event to the collector. */
+  async function observed<T extends RunRecord>(
+    start: (
+      hooks: Pick<RunOptions, 'harness' | 'rehearsal' | 'allowHarnessChange' | 'onEvent'>,
+    ) => Promise<T>,
+  ) {
+    const harness = new RehearsalHarness({ kind: 'cli', config: {} });
+    const run = await start({
+      harness,
+      rehearsal: harness.hooks,
+      allowHarnessChange: true,
+      onEvent: (event) => {
+        harness.observe(event);
+      },
+    });
+    return { run, report: harness.report(run) };
+  }
+  const local = (id: string, value = id) => ({
+    input: null,
+    schema: z.string(),
+    run: () => {
+      if (value === 'fails') throw new Error(id);
+      return value;
+    },
+  });
+
+  it('reports no replays for a first rehearsal of local effects only (#656)', async () => {
+    const options = await setup();
+    const definition = workflow(async (ctx) => {
+      await ctx.now('now');
+      await ctx.writeFile('write', 'out.txt', 'x');
+      return ctx.step('step', local('step'));
+    });
+    const { run, report } = await observed((hooks) =>
+      runWorkflow(definition, { ...options, ...hooks, cwd: options.stateDir }),
+    );
+    expect(run.status).toBe('completed');
+    expect(Object.keys(run.steps)).toHaveLength(3);
+    expect(report.replays).toEqual([]);
+  });
+
+  it('lists every saved effect in launch order for a completed resume, whose body does not run (#656)', async () => {
+    const options = await setup();
+    const definition = workflow(async (ctx) => {
+      await ctx.step('b', local('b'));
+      await ctx.step('settled', { ...local('settled', 'fails'), onError: 'return' });
+      return ctx.step('a', local('a'));
+    });
+    await runWorkflow(definition, options);
+    const { run, report } = await observed((hooks) =>
+      runWorkflow(definition, { ...options, ...hooks, resume: true }),
+    );
+    expect(report.replays).toEqual([
+      { stepId: 'b', kind: 'step' },
+      { stepId: 'settled', kind: 'step' },
+      { stepId: 'a', kind: 'step' },
+    ]);
+    // The same record under a rehearsal that threw, as a refused resume does, replayed nothing.
+    const refused = new RehearsalHarness({ kind: 'cli', config: {} });
+    expect(refused.report(run, 'failed').replays).toEqual([]);
+  });
+
+  it('summarizes a rehearsal as inspect does, or not at all when nothing was rehearsed (#686)', async () => {
+    const options = await setup();
+    const kid = defineWorkflow({
+      name: 'kid',
+      version: '3',
+      input: z.null(),
+      output: z.string(),
+      run: (ctx) => ctx.step('inner', local('inner')),
+    });
+    const definition = defineWorkflow({
+      name: 'rehearsal',
+      version: '1',
+      input: z.null(),
+      output: z.string(),
+      children: [kid],
+      run: (ctx) => ctx.workflow('kid', kid, null),
+    });
+    const { run, report } = await observed((hooks) =>
+      runWorkflow(definition, { ...options, ...hooks }),
+    );
+    expect(report.summary).toMatchObject({
+      id: run.id,
+      status: 'completed',
+      recordedStatus: 'completed',
+      output: 'inner',
+      counts: { total: 1, completed: 1 },
+      children: [{ label: 'kid', workflow: { name: 'kid', version: '3' }, status: 'completed' }],
+      ownership: { locked: false, owner: null },
+    });
+    // The temporary state is gone, so nothing points to it.
+    expect(report.summary).not.toHaveProperty('stateDir');
+    expect(report.summary).not.toHaveProperty('next');
+    const failing = workflow((ctx) => ctx.step('broken', local('broken', 'fails')));
+    const harness = new RehearsalHarness({ kind: 'cli', config: {} });
+    const error: unknown = await runWorkflow(failing, {
+      ...options,
+      runId: 'failing',
+      harness,
+      rehearsal: harness.hooks,
+      onEvent: (event) => {
+        harness.observe(event);
+      },
+    }).catch((cause: unknown) => cause);
+    if (!(error instanceof WorkflowRunError)) throw error;
+    expect(harness.report(error.run, 'failed').summary).toMatchObject({
+      status: 'failed',
+      steps: [{ id: 'broken', status: 'failed' }],
+    });
+    const refused = new RehearsalHarness({ kind: 'cli', config: {} });
+    expect(refused.report(null).summary).toBeNull();
+    // The record of a refused resume is the source run's, which another owner may still hold.
+    expect(refused.report(run, 'failed').summary).toBeNull();
+  });
+
+  it('lists each replayed effect once for a completed run with a child, whose body runs again (#656)', async () => {
+    const options = await setup();
+    const kid = defineWorkflow({
+      name: 'kid',
+      version: '1',
+      input: z.null(),
+      output: z.string(),
+      run: (ctx) => ctx.step('inner', local('inner')),
+    });
+    const definition = defineWorkflow({
+      name: 'rehearsal',
+      version: '1',
+      input: z.null(),
+      output: z.string(),
+      children: [kid],
+      async run(ctx) {
+        await ctx.workflow('kid', kid, null);
+        return ctx.step('outer', local('outer'));
+      },
+    });
+    await runWorkflow(definition, options);
+    const { report } = await observed((hooks) =>
+      runWorkflow(definition, { ...options, ...hooks, resume: true }),
+    );
+    expect(report.replays.map(({ kind }) => kind)).toEqual(['step', 'step']);
+    expect(new Set(report.replays.map(({ stepId }) => stepId)).size).toBe(2);
+  });
+
+  /** What a rehearsal copy holds besides the run record's own snapshot and journal. */
+  const copiedBeyondRecord = async (stateDir: string): Promise<Record<string, string>> =>
+    Object.fromEntries(
+      Object.entries(await stateFiles(stateDir)).filter(
+        ([path]) => !['run.json', 'journal.jsonl'].includes(basename(path)),
+      ),
+    );
+
+  /** A resume rehearsal of `definition` in `stateDir`, with a dry-run harness. */
+  const rehearse = (
+    definition: ReturnType<typeof workflow>,
+    options: Awaited<ReturnType<typeof setup>>,
+    stateDir: string,
+  ) => {
+    const harness = new RehearsalHarness({ kind: 'cli', config: {} });
+    return runWorkflow(definition, {
+      ...options,
+      stateDir,
+      harness,
+      rehearsal: harness.hooks,
+      resume: true,
+      allowHarnessChange: true,
+    });
+  };
+
+  it('copies a delivered but unconsumed answer into the resume copy and leaves the source delivery', async () => {
+    const options = await setup();
+    const definition = workflow(async (ctx) => {
+      const answer = await ctx.ask('q', { prompt: 'Text?', schema: z.string() });
+      return ctx.step('after', { input: null, schema: z.string(), run: () => `${answer}!` });
+    });
+    expect((await runWorkflow(definition, options)).status).toBe('suspended');
+    const delivery = await writeAnswer({ ...options, stepId: 'q', value: 'yes' });
+    // Neither a rejected delivery nor a cancel request belongs to the preview.
+    await writeFile(`${delivery.path}.rejected.0.json`, 'rejected');
+    await writeCancelRequest(options.stateDir, options.runId, {
+      version: 1,
+      requestId: 'request',
+      token: 'earlier-owner',
+      pid: process.pid,
+      host: 'host',
+      osStartTime: 'start',
+      requestedAt: new Date().toISOString(),
+    });
+    const sourceFiles = await stateFiles(options.stateDir);
+    const temporary = await rehearsalState(options.runId, options.stateDir, true);
+    try {
+      const copied = relative(options.stateDir, delivery.path);
+      expect(await copiedBeyondRecord(temporary.stateDir)).toEqual({
+        [copied]: sourceFiles[copied],
+      });
+      expect(await rehearse(definition, options, temporary.stateDir)).toMatchObject({
+        status: 'completed',
+        output: 'yes!',
+      });
+    } finally {
+      await temporary.dispose();
+    }
+    expect(await stateFiles(options.stateDir)).toEqual(sourceFiles);
+  });
+
+  it('rehearses a waiting question with no delivery, or a withdrawn one, up to its suspension', async () => {
+    const options = await setup();
+    const definition = workflow((ctx) => ctx.ask('q', { prompt: 'Text?', schema: z.string() }));
+    expect((await runWorkflow(definition, options)).status).toBe('suspended');
+    const suspends = async (): Promise<void> => {
+      const temporary = await rehearsalState(options.runId, options.stateDir, true);
+      try {
+        expect(await copiedBeyondRecord(temporary.stateDir)).toEqual({});
+        expect((await rehearse(definition, options, temporary.stateDir)).status).toBe('suspended');
+      } finally {
+        await temporary.dispose();
+      }
+    };
+    await suspends();
+    // A dangling link is what a delivery withdrawn while it is being copied looks like: ENOENT.
+    const delivery = await writeAnswer({ ...options, stepId: 'q', value: 'yes' });
+    await rm(delivery.path);
+    await symlink(join(options.stateDir, 'withdrawn'), delivery.path);
+    await suspends();
+  });
+
+  it('starts a rehearsal without resume from an empty directory', async () => {
+    const options = await setup();
+    await runWorkflow(
+      workflow(() => Promise.resolve('done')),
+      options,
+    );
+    const temporary = await rehearsalState(options.runId, options.stateDir, false);
+    expect(await readdir(temporary.stateDir)).toEqual([]);
+    await temporary.dispose();
+    await expect(readdir(temporary.stateDir)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
 

@@ -105,10 +105,11 @@ step/workflow versions for semantic changes these hashes cannot see. Do not edit
 Every terminal step must still be visited on resume. Before the first live effect with unvisited
 earlier terminal steps or committed settled maps (by shared `seq`), the runner emits
 `replay.divergence` and records `replayWarnings`. `--strict-replay` aborts before that effect and
-cancels/drains other work; default mode warns and the end-of-body skipped-step/map checks remain.
-Launch order can vary under `ctx.map`, so this early check is a heuristic, not proof of incompatible
-logic. A warning may precede paid effects in default mode. Results are revalidated on replay;
-dependencies/results must be lossless JSON.
+cancels/drains other work (with `--accept-code-change` it refuses before the run changes instead);
+default mode warns and the end-of-body skipped-step/map checks remain. Launch order can vary under
+`ctx.map`, so this early check is a heuristic, not proof of incompatible logic. A warning may
+precede paid effects in default mode. Results are revalidated on replay; dependencies/results must
+be lossless JSON.
 
 Terminal steps are `completed` successes or `settled-failed` outcomes explicitly requested with
 `onError: 'return'`. Both are immutable on resume and eligible for fork reuse. A failed/running
@@ -135,9 +136,10 @@ first failure. A `Promise.all` sibling launched in the same tick as the failing 
 whichever settled first, and neither is a sibling relaunched beside a later failing launch of the
 healed step after an earlier run's failure. If any are flagged, `replay.divergence` warns
 immediately, names the healed step and those IDs, and saves the warning. `--strict-replay` then
-stops before the next live effect, while permitting terminal replay; `--strict-replay` works the
-same with `workflow resume RUN` and with `execute --resume`. Concurrent work already in flight can
-still finish. The end-of-run skipped-path error also names healed steps.
+stops before the next live effect, while permitting terminal replay, or with `--accept-code-change`
+refuses the resume before the run changes; `--strict-replay` works the same with
+`workflow resume RUN` and with `execute --resume`. Concurrent work already in flight can still
+finish. The end-of-run skipped-path error also names healed steps.
 
 The rule is a watermark, not proof of dependence: a step launched after the failure by unrelated
 control flow (for example, a step started when another sibling completed after the failure had
@@ -239,17 +241,25 @@ first failing check, which tests child frames, then maps, then steps), and the f
 invalidates the first. That includes an accepted fix to a failed step whose `catch` fallback already
 completed; fork to adopt such a fix. A settled map changed beyond its mapper is refused the same way
 (`{stepId: MAP_ID, components, map: true}`, plus `legacy: true` and no components for a journal
-saved before per-component digests), and the fork invalidates the map ID. The failure's top-level
-`next` has the same fork with a `why` naming what diverged: a completed or settled-failed step, a
-changed map, or skipped steps, maps or child frames. `--dry-run --resume --accept-code-change`
-returns the same refusal with an empty `next`. Any other preflight outcome lets the real resume
-proceed; the copy is taken under the run's writer lock, and the workflow body (not its unfinished
-callbacks) runs once more. If only the body tail/output validation failed, a tail-only fix can
-finish with zero repeated effects. `recoveryHint` and CLI errors identify this case, subject to step
-checks. The hint follows the typed failure cause: a grant, replay-divergence, settled-map change,
-run-budget stop or effect failure gets its own advice instead. A dry-run gets none, and a run with
-nothing recorded gets one only for a grant failure. The accepted source becomes the basis for later
-strict resumes.
+saved before per-component digests), and the fork invalidates the map ID. With `--strict-replay`, a
+body that strict replay would stop is refused the same way: each recorded step or settled map not
+yet revisited gets `{stepId, skipped, before: LIVE_STEP}`, and a healed step
+`{stepId, healed: true, dependents}`. The fork invalidates the first dependent of a healed step, so
+that step runs again; for work not yet revisited it invalidates nothing and reuses it. This refusal
+also offers `workflow resume RUN --accept-code-change` without strict replay, which only warns (for
+an embedded run, `execute FILE --resume --run-id RUN --accept-code-change`); use it when the order
+is not a problem, because the copy assumes every unfinished step succeeds at once and can refuse
+concurrent branches that a live strict resume would finish. The failure's top-level `next` has the
+same commands with a `why` naming what diverged: a completed or settled-failed step, a changed map,
+skipped steps, maps or child frames, or the strict-replay stop.
+`--dry-run --resume --accept-code-change` returns the same refusal with an empty `next`. Any other
+preflight outcome lets the real resume proceed; the copy is taken under the run's writer lock, and
+the workflow body (not its unfinished callbacks) runs once more. If only the body tail/output
+validation failed, a tail-only fix can finish with zero repeated effects. `recoveryHint` and CLI
+errors identify this case, subject to step checks. The hint follows the typed failure cause: a
+grant, replay-divergence, settled-map change, run-budget stop or effect failure gets its own advice
+instead. A dry-run gets none, and a run with nothing recorded gets one only for a grant failure. The
+accepted source becomes the basis for later strict resumes.
 
 Local callback identity uses the loaded function's `toString()` plus optional `version`. Under the
 CLI's tsx loader, comment/formatting-only callback edits preserve that source string; logic changes
@@ -274,20 +284,20 @@ An embedded accepted resume runs the same preflight: on a changed completed or s
 it rejects with a bare `StepIdentityChangedError` (not a `WorkflowRunError`), and on a skipped
 completed step, settled map or child frame with a bare `ReplaySkippedError` (`kind`, `skipped`,
 `healed`), and on a settled map whose items, keys, version or cwd changed with a bare
-`SettledMapChangedError` (`mapId`, `components`, `legacy`), and changes nothing. A
-`WorkflowRunError` whose cause is one of these errors means the preflight could not reach it and the
-run did fail; a plain resume reports a skip the same way. An abort of the run's signal during the
-preflight ends the run `cancelled` (or suspended and due now for a `RunInterruptedError`) without
-recording the acceptance: the fingerprint, `codeChanges`, output and steps stay as they were. The
-saved run gains an execution entry with that outcome and a `run.cancelled` or `run.suspended` event,
-also sent to `onEvent`.
+`SettledMapChangedError` (`mapId`, `components`, `legacy`), and with `strictReplay: true` on a
+strict-replay stop with a bare `ReplayDivergenceError` (`reason`, `stepId`, `steps`, `maps`), and
+changes nothing. A `WorkflowRunError` whose cause is one of these errors means the preflight could
+not reach it and the run did fail; a plain resume reports a skip the same way. An abort of the run's
+signal during the preflight ends the run `cancelled` (or suspended and due now for a
+`RunInterruptedError`) without recording the acceptance: the fingerprint, `codeChanges`, output and
+steps stay as they were. The saved run gains an execution entry with that outcome and a
+`run.cancelled` or `run.suspended` event, also sent to `onEvent`.
 
 The CLI and embedded accepted-resume refusals hold even when the body catches the error and falls
 back, or a settled boundary (an `onError: 'return'` child or map item) absorbs it: the preflight's
 copy records each of these divergences where it is thrown, so a fallback cannot hide it. A skip is
 always raised after the body returns, so a body cannot catch one. The
-`--dry-run --resume --accept-code-change` preview still reports only a divergence that escapes the
-body, so it can admit a resume whose caught refusal the real accepted resume refuses.
+`--dry-run --resume --accept-code-change` preview reports the same caught divergences.
 
 ## Settled map replay
 

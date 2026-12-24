@@ -27,13 +27,15 @@ step) or a replayed `ctx.worktree` handle previews the merge with the real integ
 `merged` and `conflicts` (and an `onConflict: 'fail'` error) match a real merge. Its objects go to a
 temporary object directory, with the repository's objects as a read-only alternate, that is removed
 when the rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves
-only during the rehearsal and differs from a later real run's. A preview needs the repository:
-outside a Git working tree it fails with a configuration error. The rehearsal report marks
-synthesized calls with `worktree.synthesized` and lists the merges under `merges`, with `merged` and
-`conflicts`; no refs, worktrees, cache directories or repository objects are created. `ctx.worktree`
-and effects isolated on a handle still fail with a configuration error before Git or agent
-invocation. Rehearse them with a fixture harness in a temporary repository; Git, commands, and local
-callbacks remain real, while agent responses incur no model calls.
+only during the rehearsal and differs from a later real run's. A merge that already recorded its
+preparation is previewed from the recorded base, inputs, date, identity and result, as a resume
+continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it
+fails with a configuration error. The rehearsal report marks synthesized calls with
+`worktree.synthesized` and lists the merges under `merges`, with `merged` and `conflicts`; no refs,
+worktrees, cache directories or repository objects are created. `ctx.worktree` and effects isolated
+on a handle still fail with a configuration error before Git or agent invocation. Rehearse them with
+a fixture harness in a temporary repository; Git, commands, and local callbacks remain real, while
+agent responses incur no model calls.
 
 The source directory must belong to a Git working tree with committed history. Dirty source files
 produce a warning: isolated calls start from committed files only. Unmet prerequisites (Git version,

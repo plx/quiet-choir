@@ -278,10 +278,10 @@ as open, and an unrelated ready ticket is still picked), `conventions` (with `br
 `needs-decision` hold theirs) and `toolchain` (`ready-landed`'s fixtures with a `toolchain` input:
 the planner, the implementer and the landing child's reviewer get its shell rules and guidance and
 no npm ones). Every agent call and command is answered by the fixtures (`"commands": "fixture"`) and
-no rule may go unused. For `ready-landed` and `toolchain` the script also requires the run record's
-`land` frame of `merge-down-pr` to be completed, and the summary that `workflow inspect` prints
-(`summarizeRun` and `formatRunSummary` from `dist/`) to show `land: merge-down-pr@1 completed`. It
-runs in `npm run check` and in the Package rehearsals CI job.
+no rule may go unused. For `ready-landed` and `toolchain` the script also requires the `land` frame
+of `merge-down-pr` to be completed in the dry-run report's `summary`, which has the shape of
+`workflow inspect --json --summary`. It runs in `npm run check` and in the Package rehearsals CI
+job.
 
 ## Measurements
 
@@ -338,5 +338,4 @@ issues:
 | `issue.create` reconciles only by a run-scoped marker, so a fresh run refiles without a title lookup    | 0046      | #683           |
 | `nextTicket` has no preferred-ticket option (the native `--prefer`)                                     | 0048      | #684           |
 | Package mechanics (command wrappers, the check-suite runner) are imported across packages, not in `std` | 0063/0065 | #685; see #671 |
-| The dry-run rehearsal report has no `RunSummary`, so the rehearsal renders it from `dist/`              | 0065      | #686           |
 | Epic body edits (checklist tick and insert-after) need an `issue.edit` with a conditional body update   | 0046/0047 | #668           |
