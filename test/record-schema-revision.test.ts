@@ -293,8 +293,8 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   },
   '31': {
     zod: '4.6.7',
-    run: 'd6456434a95cd6bf538eb46f75453917031d29322f7713e4eeded170d1c962e0',
-    steps: '289957dde49b4ee95f0d9100e7e7f853439494fa15be16126a5206467b666c74',
+    run: 'dcbaf0d3b1f2fc007694970c31f1b3e575cac184a4c156d2a4ad86d67b31e8a7',
+    steps: '69c0b6ca2576575e250a523fe692fd7b345b1aefa32b04eab647314de10a4059',
   },
 };
 const FIRST_SHAPE_PIN = 17;
