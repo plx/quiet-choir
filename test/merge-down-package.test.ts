@@ -17,6 +17,7 @@ import {
   keepOpenBody,
   laterInStack,
   latestMajor,
+  leftToCi,
   linkedIssue,
   majorBump,
   needsCommit,
@@ -326,6 +327,18 @@ describe('work items', () => {
     expect(item.plan).toContain('reproduce locally if possible (CI runs Node 26), and fix');
   });
 
+  it('asks for a not-fixed report on a failure outside the PR that does not reproduce (#722)', () => {
+    const plan = ciItem({
+      round: 1,
+      failed: ['test'],
+      pr: 42,
+      repo,
+      rerun: false,
+      toolchain: false,
+    }).plan;
+    expect(plan).toContain('change nothing for it and report the item not-fixed');
+  });
+
   it('does not say what Node.js version CI runs when the run has a toolchain (#735)', () => {
     const facts = { round: 1, failed: ['build'], pr: 9, repo, rerun: false };
     const { plan } = ciItem({ ...facts, toolchain: true });
@@ -455,6 +468,24 @@ describe('fix round rules', () => {
     expect(deferrable(report('finding:M', 'fixed'), work)).toBe(false);
     expect(deferrable(report('finding:J', 'partly'), work)).toBe(false);
     expect(deferrable(report('thread:T', 'not-fixed'), work)).toBe(false);
+  });
+
+  it('leaves a CI failure the fixer could not fix to the next CI run (#722)', () => {
+    const left = [
+      report('ci:1', 'not-fixed'),
+      report('ci:1', 'partly'),
+      report('ci:1', 'partly', 'abc1234'),
+    ];
+    expect(left.map(leftToCi)).toEqual([true, true, true]);
+    expect(unfixed(left, work)).toEqual([]);
+    expect(leftToCi(report('ci:1', 'fixed'))).toBe(false);
+    // Nothing else is judged again later, so it still blocks.
+    const blocking = [
+      report('check:check-0', 'not-fixed'),
+      report('thread:T', 'partly', 'abc1234'),
+    ];
+    expect(blocking.map(leftToCi)).toEqual([false, false]);
+    expect(unfixed(blocking, work)).toEqual(blocking);
   });
 
   it('exempts check: and ci: items from needing a commit', () => {

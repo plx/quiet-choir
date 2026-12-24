@@ -376,7 +376,7 @@ export function ciItem(input: {
     title: `CI failed: ${names}`,
     severity: 'major',
     complexity: 'mechanical',
-    plan: `Diagnose with \`gh pr checks ${String(input.pr)} -R ${input.repo}\` and \`gh run view <run-id> -R ${input.repo} --log-failed\`, reproduce locally if possible${node}, and fix the cause.${survived} If the failing code is outside this PR's changes, make the narrowest fix and say so in notes.`,
+    plan: `Diagnose with \`gh pr checks ${String(input.pr)} -R ${input.repo}\` and \`gh run view <run-id> -R ${input.repo} --log-failed\`, reproduce locally if possible${node}, and fix the cause.${survived} If the failing code is outside this PR's changes, make the narrowest fix and say so in notes. If you cannot reproduce such a failure, change nothing for it and report the item not-fixed with what you saw; that does not stop the other items.`,
     detail: '',
     files: [],
   };
@@ -448,8 +448,9 @@ export function canonicalizeKeys<T extends { readonly key: string }>(
 
 /**
  * A minor finding of the workflow's own review that the fixer could not fully address becomes a
- * follow-up instead of blocking the merge. Threads still need a truthful reply, check and CI items a
- * green suite, and anything above minor is a real defect to fix here.
+ * follow-up instead of blocking the merge. Threads still need a truthful reply, check items a green
+ * suite, and anything above minor is a real defect to fix here. A CI item is never deferred: see
+ * {@link leftToCi}.
  */
 export function deferrable(report: FixReport, work: readonly WorkItem[]): boolean {
   return (
@@ -460,6 +461,16 @@ export function deferrable(report: FixReport, work: readonly WorkItem[]): boolea
 }
 
 /**
+ * A red CI run that the fixer could not fix, or only partly, such as a flake it cannot reproduce. It
+ * does not block the round, because the report decides nothing: the merge needs green CI at the
+ * gated head whatever the fixer says, so the next CI run judges the failure, on the new head or
+ * after a re-run of the failed jobs. `maxCiRepairs` still bounds the rounds.
+ */
+export function leftToCi(report: FixReport): boolean {
+  return report.key.startsWith('ci:') && report.status !== 'fixed';
+}
+
+/**
  * Whether a fixed item must name the commit that fixed it. A failed check or CI run may be resolved
  * by a green re-run at the same head, with no commit; the suite at the published head still gates it.
  */
@@ -467,11 +478,16 @@ export function needsCommit(key: string): boolean {
   return !/^(check|ci):/.test(key);
 }
 
-/** The items a fixer left unfinished that block the round: neither deferrable nor really fixed. */
+/**
+ * The items a fixer left unfinished that block the round: neither deferrable, nor left to CI, nor
+ * really fixed.
+ */
 export function unfixed(reports: readonly FixReport[], work: readonly WorkItem[]): FixReport[] {
   return reports.filter(
     (i) =>
-      !deferrable(i, work) && (i.status !== 'fixed' || (needsCommit(i.key) && !i.commit.trim())),
+      !deferrable(i, work) &&
+      !leftToCi(i) &&
+      (i.status !== 'fixed' || (needsCommit(i.key) && !i.commit.trim())),
   );
 }
 

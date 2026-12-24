@@ -55,6 +55,7 @@ import {
   itemsFrom,
   keepOpenBody,
   latestMajor,
+  leftToCi,
   majorBump,
   plain,
   reopenNote,
@@ -729,7 +730,8 @@ export default defineWorkflow({
     };
 
     // The fixer's report, checked: every item reported, nothing unfinished but a deferrable minor
-    // finding, and every fixed item backed by a commit that is in the branch.
+    // finding or a CI failure left to the next CI run, and every fixed item backed by a commit that
+    // is in the branch.
     const settle = async (
       items: WorkItem[],
       reported: FixResult,
@@ -1299,10 +1301,19 @@ export default defineWorkflow({
             ? `Codex hard cap (${String(A.codexRoundsHardCap)}) reached with a major finding in the last round; its fixes were gated on CI only`
             : `Codex round limit reached after round ${String(codexRequests)} (latest findings minor); the last fixes were gated on CI only`,
         );
+      const left = record.fixes?.find((f) => f.key === `ci:${String(r)}` && leftToCi(f));
+      const moved = checkedHead !== head;
       // Triage that changed nothing still has replies to publish, and the failed jobs deserve their
       // one re-run on this head before anyone concludes the failure is real.
-      if (ciFailed && !next.changed && rerunHeads.has(head))
-        return blocked('gate', 'CI failed and the repair made no changes');
+      if (ciFailed && !next.changed && !moved && rerunHeads.has(head))
+        return blocked(
+          'gate',
+          `CI failed and the repair made no changes${left ? `: ${left.summary}` : ''}`,
+        );
+      if (left)
+        record.notes.push(
+          `the fixer left the CI failure on ${failedChecks.join(', ')} (${left.summary}); ${moved ? 'CI on the new head decides' : 'the next round reads CI again'}`,
+        );
     }
 
     // ── Land ────────────────────────────────────────────────────────────────────────────────

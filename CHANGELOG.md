@@ -22,6 +22,11 @@
   an interrupted removal, and names the process and the tombstone. Prune lists such a run as
   `locked`. If the process no longer works on the run, delete the tombstone directory and retry.
   `workflow inspect` shows the lock in a `Lock moved aside` line and in `ownership.displaced`.
+- Let CI decide on a failure that merge-down's fixer cannot reproduce (#722). When a red check and a
+  review thread arrived in the same gate round, a check that the fixer reported not fixed blocked
+  the run, although the thread's fix gave CI a new head to judge. Such a check is now noted and the
+  run goes on: CI at the new head decides, or one re-run of the failed jobs when nothing changed. A
+  merge still needs green CI, and `maxCiRepairs` still applies.
 - Say in merge-down when GitHub has not synced a pull request to its pushed branch (#678). The run
   blocked with "someone else pushed", although nobody had. It now reads the branch when GitHub
   reports another head. If the branch is at the pushed head, the reason says so and tells you to
