@@ -94,6 +94,7 @@ describe('the number of sessions', () => {
     ['an old record does not say why it was cancelled', { status: 'cancelled' }],
     ['a rate limit came before any cost', { errorKind: 'rate-limit', usage: usage(0, 0) }],
     ['a rate limit came without a report', { errorKind: 'rate-limit', usage: null }],
+    ['the login had expired', { errorKind: 'authentication', error: 'same', usage: null }],
     [
       'an overload came before the first item of a harness without prices',
       {
@@ -245,6 +246,7 @@ describe('two equal failures in a row', () => {
     const between: Partial<AttemptRecord>[] = [
       { errorKind: 'rate-limit' },
       { errorKind: 'overloaded' },
+      { errorKind: 'authentication' },
       { endedBy: 'interruption', status: 'cancelled', errorKind: 'cancelled' },
       { endedBy: 'other-failure', status: 'cancelled', errorKind: 'cancelled' },
     ];

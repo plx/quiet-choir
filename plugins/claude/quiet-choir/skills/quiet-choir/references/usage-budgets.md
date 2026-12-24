@@ -147,10 +147,10 @@ ends this way fails with the step's own error, which `onError: 'return'` saves; 
 the step is a run-budget stop, which a `catch` or a settled map cannot hide.
 
 Not counted: an attempt in which no agent ran, also because it still waited for its turn, a rate
-limit or overload before any work, and a session that another step's failure or `workflow cancel`
-stopped. Counted: everything else, also a session that Ctrl-C or tick's deadline stopped.
-`attemptHistory[].endedBy` says what stopped an attempt from outside. A workflow that catches a
-failure and goes on repeats the call at every resume and reaches the limit too; use
+limit, overload or refused login before any work, and a session that another step's failure or
+`workflow cancel` stopped. Counted: everything else, also a session that Ctrl-C or tick's deadline
+stopped. `attemptHistory[].endedBy` says what stopped an attempt from outside. A workflow that
+catches a failure and goes on repeats the call at every resume and reaches the limit too; use
 `onError: 'return'`.
 
 ## Subscription rate-limit windows
@@ -170,8 +170,8 @@ usage lines. Only Claude reports windows; Codex attempts are unchanged.
 ### Gate on the windows
 
 A call that hits a used-up window fails with the kind `rate-limit`, from Claude and from Codex. Add
-`throwOn: ['rate-limit', 'overloaded']` to every call and settled map with `onError: 'return'`, so
-that this fails the run resumably instead of being saved
+`throwOn: ['rate-limit', 'overloaded', 'authentication']` to every call and settled map with
+`onError: 'return'`, so that this fails the run resumably instead of being saved
 ([failures that say "not now"](workflow-authoring.md#failures-that-say-not-now)). With the gate
 below, the run waits for the window instead.
 

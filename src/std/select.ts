@@ -1047,8 +1047,8 @@ export interface RouteOptions<K extends string> {
   readonly routes: Readonly<Record<K, string>>;
   /**
    * The safe route: the default prompt tells the router to take it when no route clearly fits,
-   * and a failed router call takes it instead of throwing, unless it failed with `rate-limit` or
-   * `overloaded`.
+   * and a failed router call takes it instead of throwing, unless it failed with a kind in
+   * `std.patterns.throwOn`.
    */
   readonly fallback?: K | undefined;
   /** Replacement prompts. */
@@ -1139,8 +1139,8 @@ function routePrompt(
  * Step IDs: `<id>/route`, the router's structured call.
  *
  * With a `fallback`, the call runs with `onError: 'return'`: a failed call is journaled and the
- * fallback taken (`fallback: true`, logged), and a resume replays that decision. A `rate-limit` or
- * `overloaded` failure throws instead, and a resume asks the router again. Without a fallback,
+ * fallback taken (`fallback: true`, logged), and a resume replays that decision. A failure of a kind
+ * in `std.patterns.throwOn` throws instead, and a resume asks the router again. Without a fallback,
  * every failure throws (the error names the step) and a resume retries the call, since a journaled
  * failure with nothing to fall back on would fail every resume the same way.
  *

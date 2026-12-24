@@ -105,7 +105,7 @@ describe('PromptRecord', () => {
       .toEqualTypeOf<kit.PromptRecord>();
   });
 
-  it('stays out of std and std.patterns, which re-exports only CallDefaults from the kit', () => {
+  it('stays out of std and std.patterns, which re-exports only CallDefaults and throwOn from the kit', () => {
     expectTypeOf<std.patterns.CallDefaults>().toEqualTypeOf<kit.CallDefaults>();
     // Each directive covers one name lookup and no assertion, so exporting the type leaves it unused.
     // @ts-expect-error -- not public.
@@ -116,7 +116,9 @@ describe('PromptRecord', () => {
     expectTypeOf<std.patterns.Keyed<string>>();
     // @ts-expect-error -- not public.
     expectTypeOf<std.patterns.FanOutOptions>();
-    expect(Object.keys(kit).filter((name) => name in std || name in std.patterns)).toEqual([]);
+    expect(Object.keys(kit).filter((name) => name in std || name in std.patterns)).toEqual([
+      'throwOn',
+    ]);
   });
 });
 

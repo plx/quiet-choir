@@ -233,8 +233,8 @@ cancellation inside an `onError: 'return'` map, which is journaled as described 
 reports it, unless the mapper throws its own error instead; authoring errors, configuration errors
 (a missing harness or process adapter, or an adapter's pre-launch `ConfigurationError` such as a
 Claude schema without an object root), and checkpoint failures also reject instead of becoming
-fallback data. To keep a used-up usage window or an overloaded provider from becoming it, add
-[`throwOn`](#failures-that-say-not-now).
+fallback data. To keep a used-up usage window, an overloaded provider or an expired login from
+becoming it, add [`throwOn`](#failures-that-say-not-now).
 
 For best-effort fan-out, use a named map with `onError: 'return'`:
 
@@ -244,7 +244,7 @@ For best-effort fan-out, use a named map with `onError: 'return'`:
 const results = await ctx.map(
   'reviewers',
   topics,
-  { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded'] },
+  { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded', 'authentication'] },
   (topic) => ctx.claude.value('review', { prompt: topic }),
 );
 const votes = results.flatMap((result) => (result.ok ? [result.value] : []));
@@ -306,14 +306,15 @@ last refused answer. Classification uses structured protocol metadata, process c
 types. Codex prints an HTTP failure only as text. Its adapter reads the status from the start of
 Codex's own messages (`unexpected status 401 ...`, `exceeded retry limit, last status: 429 ...`),
 and classifies `rate limit exceeded` errors, reconnect notices and a used-up plan window
-(`You’ve hit your usage limit ...`) as `rate-limit`, and the fixed sentences for HTTP 500 and for a
-model at capacity as `overloaded`. Other messages are never guessed: a dropped stream, a spent quota
-and, on newer Codex versions, an unknown model are `unknown`. Custom adapters can set
-`HarnessErrorDetails.kind`, or `ProtocolFailure.kind` from their protocol parser; the first wins
-over the second, which wins over the HTTP status; an adapter kind of `configuration` is classified
-`unknown`, since that kind is reserved for a `ConfigurationError`. Broadly typed options with a
-dynamic `onError` produce a union result; preserve the literal mode (or explicitly use
-`onError: 'throw'`) to narrow it.
+(`You’ve hit your usage limit ...`) as `rate-limit`, the fixed sentences for HTTP 500 and for a
+model at capacity as `overloaded`, and a missing login or one that Codex cannot renew
+(`Your access token could not be refreshed ...`) as `authentication`. Other messages are never
+guessed: a dropped stream, a spent quota and, on newer Codex versions, an unknown model are
+`unknown`. Custom adapters can set `HarnessErrorDetails.kind`, or `ProtocolFailure.kind` from their
+protocol parser; the first wins over the second, which wins over the HTTP status; an adapter kind of
+`configuration` is classified `unknown`, since that kind is reserved for a `ConfigurationError`.
+Broadly typed options with a dynamic `onError` produce a union result; preserve the literal mode (or
+explicitly use `onError: 'throw'`) to narrow it.
 
 Do not use `Promise.race` or `Promise.any` over durable operations. Replay timing can pick a
 different winner, and the runner drains losing work instead of cancelling it. Use an agent's
@@ -330,9 +331,9 @@ use it only with complete declared dependencies. See [durability](durability.md)
 ### Failures that say "not now"
 
 A saved failure is final, and no resume can change it. That is the wrong record for a used-up usage
-window (`rate-limit`) or an `overloaded` provider: they say nothing about the work. With
-`onError: 'return'` alone the workflow takes its fallback, and the run completes without the work.
-Name these kinds in `throwOn`:
+window (`rate-limit`), an `overloaded` provider or an expired or missing login (`authentication`):
+they say nothing about the work. With `onError: 'return'` alone the workflow takes its fallback, and
+the run completes without the work. Name these kinds in `throwOn`:
 
 <!-- skills-check: fragment; reason: Workflow-body pattern with ctx, roster, and schemas omitted. -->
 
@@ -341,15 +342,15 @@ const plan = await ctx.roster.Planner.value('plan', {
   prompt: 'Plan the change.',
   schema: Plan,
   onError: 'return',
-  throwOn: ['rate-limit', 'overloaded'],
+  throwOn: ['rate-limit', 'overloaded', 'authentication'],
 });
 if (!plan.ok) return { status: 'blocked', reason: plan.error.message };
 ```
 
 After the call's retries, a failure of a listed kind is thrown and not saved. The run fails, and
-`workflow resume <run-id>` makes the call again, for example when the window is open. Every other
-failure still settles. Set it on every agent call and settled map whose fallback or missing answer
-would end the work early or lose it.
+`workflow resume <run-id>` makes the call again, when the window is open or you have signed in.
+Every other failure still settles. Set it on every agent call and settled map whose fallback or
+missing answer would end the work early or lose it.
 
 - `throwOn` takes the entries of `retry.on`, `'transient'` included. Agent calls, `ctx.step`,
   `ctx.decide`, `ctx.map` and `ctx.workflow` accept it, and only together with `onError: 'return'`.
@@ -360,7 +361,8 @@ would end the work early or lose it.
   `--invalidate` to make that call again.
 - Leave it out when the fallback asks another provider. A used-up window is then a reason to take
   the fallback, as in the [latch recipe](patterns.md#latch-an-outcome).
-- The patterns of `quiet-choir/std` always set `['rate-limit', 'overloaded']`. `guardFile` treats
+- The patterns of `quiet-choir/std` always set these three kinds. The list is public as
+  `std.patterns.throwOn`, so a workflow that imports std need not repeat it. `guardFile` treats
   these kinds in the same way, but a resume runs its whole
   [body](commands-files.md#guarding-a-mutation) again.
 - The resume can warn `Healed step ... now succeeded` and list steps that another branch, such as

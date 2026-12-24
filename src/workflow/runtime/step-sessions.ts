@@ -8,7 +8,7 @@
  * - Only attempts with the same definition count: the same fingerprint, requested model and effort.
  * - Raising the limit that ended the last session starts a new count.
  * - An attempt counts unless no agent ran, the run was cancelled or another failure stopped it, or
- *   the provider refused it for load before the agent did any work.
+ *   the provider refused it, for load or for its login, before the agent did any work.
  * - A step stops at the limit, or at its call's `retry.maxAttempts` when that is higher.
  * - It also stops after two equal failures in a row, unless the limit was raised above the default.
  *
@@ -64,8 +64,12 @@ export interface StepSessionRefusal {
   readonly sessions: StepSessions;
 }
 
-/** Failures that say "not now" about the provider, and nothing about the step. */
-const loadKinds: readonly (ErrorKind | undefined)[] = ['rate-limit', 'overloaded'];
+/** Failures that say "not now" about the provider or the login, and nothing about the step. */
+const notNowKinds: readonly (ErrorKind | undefined)[] = [
+  'rate-limit',
+  'overloaded',
+  'authentication',
+];
 
 /** The policy fields whose limit ended a session of each kind. */
 const limitFields: Readonly<Partial<Record<ErrorKind, readonly string[]>>> = {
@@ -106,7 +110,9 @@ function counts(attempt: AttemptRecord): boolean {
   if (attempt.endedBy !== undefined) return attempt.endedBy === 'interruption';
   // Saved before the reason was: a cancelled session may be another step's fault, so it is free.
   if (attempt.status === 'cancelled' || attempt.errorKind === 'configuration') return false;
-  return !(attempt.status === 'failed' && loadKinds.includes(attempt.errorKind)) || worked(attempt);
+  return (
+    !(attempt.status === 'failed' && notNowKinds.includes(attempt.errorKind)) || worked(attempt)
+  );
 }
 
 /** Whether a word has a digit, then a letter, then a digit, as UUIDs and hashes have. */
@@ -140,12 +146,12 @@ function brokenRule(issue: unknown): string {
 
 /**
  * What a failed session has in common with another that failed in the same way, or null when it
- * cannot repeat: the provider was busy, the attempt was cancelled, or it has no recorded failure.
+ * cannot repeat: the provider refused it, the attempt was cancelled, or it has no recorded failure.
  */
 function failureFingerprint(attempt: AttemptRecord): string | null {
   const { errorKind: kind, validationIssues: issues } = attempt;
   if (attempt.status !== 'failed' || kind === undefined || kind === 'cancelled') return null;
-  if (loadKinds.includes(kind)) return null;
+  if (notNowKinds.includes(kind)) return null;
   // An agent words its reason or its last message differently each time.
   if (kind === 'declined' || kind === 'no-report') return kind;
   return kind === 'schema' && issues?.length

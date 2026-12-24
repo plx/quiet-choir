@@ -17,6 +17,7 @@ import {
   type GithubIssue,
   type GithubIssueWithComments,
 } from 'quiet-choir/github';
+import * as std from 'quiet-choir/std';
 import { MergeDownInput } from '../../merge-down.quiet-choir/contracts.js';
 import { insertChecklist, tick } from '../../merge-down.quiet-choir/lib/epic.js';
 import {
@@ -399,13 +400,13 @@ export default defineWorkflow({
           `branch ${started.branch} from an earlier run no longer rebases cleanly onto origin/${DEF}; resolve it by hand or delete the branch`,
         );
       const W = paths.workdir;
-      // A failed agent is an answer the run acts on, but a used-up usage window or an overloaded
-      // provider is not one: it fails the run, and a resume asks the agent again.
+      // A failed agent is an answer the run acts on, but a used-up usage window, an overloaded
+      // provider or an expired login is not one: it fails the run, and a resume asks the agent again.
       const place = {
         cwd: W,
         addDirs: [dir],
         onError: 'return',
-        throwOn: ['rate-limit', 'overloaded'],
+        throwOn: std.patterns.throwOn,
       } as const;
       const situation = (file: string | null): Situation => ({
         repo,

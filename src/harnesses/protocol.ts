@@ -112,6 +112,12 @@ const codexRateLimit = /^rate limit exceeded/iu;
 // A closed plan window. The rest of the message depends on the plan and names the reset time. A spent
 // quota or workspace budget has other sentences and stays `unknown`, because waiting does not fix it.
 const codexUsageLimit = /^You’ve hit your usage limit\b/u;
+// A ChatGPT login that Codex cannot renew: the token expired, was used, was revoked, or belongs to
+// another account. A renewal that failed at the server says `Failed to refresh token: <status>`.
+const codexSignIn =
+  /^(?:Your access token could not be refreshed(?:\.| because )|Your authentication session could not be refreshed automatically\.)/u;
+// Codex 0.180.0 without a login prints only this stderr line; older versions send the call.
+const codexNotLoggedIn = /^Error: (Not logged in\. .*)$/mu;
 const codexRateLimitReconnect = /^Reconnecting\.\.\. \d+\/\d+ \(rate limit exceeded/iu;
 const codexStatus = /^(?:unexpected status|exceeded retry limit, last status:) (\d{3}) /u;
 // These two carry no status. In the source of those versions, only HTTP 500 gives the first one, and
@@ -138,6 +144,7 @@ function codexKind(error: ApiError | undefined, notices: readonly string[]): Err
     return codexRateLimitReconnect.test(notices.at(-1) ?? '') ? 'rate-limit' : undefined;
   if (error.type === 'invalid_request_error') return 'invalid-request';
   if (codexOverloaded.has(error.reason)) return 'overloaded';
+  if (codexSignIn.test(error.reason)) return 'authentication';
   return codexRateLimit.test(error.reason) || codexUsageLimit.test(error.reason)
     ? 'rate-limit'
     : undefined;
@@ -321,6 +328,7 @@ export class CodexProtocol {
   }
   #text: string | undefined;
   #sessionId: string | null = null;
+  #sawEvent = false;
   #completed = false;
   #tokens: AgentUsage | null = null;
   #failed: ApiError | undefined;
@@ -351,6 +359,7 @@ export class CodexProtocol {
 
   public feed(data: Record<string, unknown>): void {
     if (typeof data['type'] !== 'string') throw new Error('Codex event is missing its type.');
+    this.#sawEvent = true;
     switch (data['type']) {
       case 'thread.started':
         if (typeof data['thread_id'] === 'string') this.#sessionId ??= data['thread_id'];
@@ -382,9 +391,26 @@ export class CodexProtocol {
     }
   }
 
-  /** The terminal outcome. Codex reports its failures on stdout, so it reads no stderr. */
-  public finish(): ProtocolOutcome {
+  /**
+   * The terminal outcome. Codex reports its failures on stdout, except a missing login: that is a
+   * line of `stderr`, and it counts only when Codex sent no event.
+   */
+  public finish(stderr = ''): ProtocolOutcome {
     return classify(() => {
+      const notLoggedIn = this.#sawEvent ? undefined : codexNotLoggedIn.exec(stderr)?.[1];
+      if (notLoggedIn !== undefined)
+        return {
+          kind: 'failure',
+          failure: {
+            reason: notLoggedIn,
+            subtype: null,
+            terminalReason: null,
+            apiStatus: null,
+            sessionId: null,
+            usage: null,
+            kind: 'authentication',
+          },
+        };
       if (this.#failed !== undefined || (!this.#completed && this.#notices.length > 0)) {
         const error = this.#failed ?? this.#lastError;
         const kind = codexKind(error, this.#notices);

@@ -169,14 +169,15 @@ cancellation rather than catching every mapper.
 `onError: 'return'` saves each whole mapper outcome, including failures. This recipe returns
 `quorum:false` as data when too few reviewers succeed. Cancellation, configuration errors,
 checkpoint failures, and authoring guards still reject instead of becoming votes, and so does a
-reviewer that fails with `rate-limit` or `overloaded`: the run fails, and a resume asks it again. In
-a map of your own, set [`throwOn`](workflow-authoring.md#failures-that-say-not-now) for that. Use
-the preceding drain recipe when failed reviewers should be retried on resume.
-`std.patterns.tolerantPanel` from `quiet-choir/std` is that map: it fills a one-slot `PanelTeam`
-(`panelist`), names each call `<id>/<index>/answer`, takes an optional `schema` for typed answers,
-and returns `{ quorum, answers, failed }`. The settled map fingerprints the items but not the
-`prompt` function or the `schema`, so set the optional `version` string and change it when either
-changes in a way that should not reuse the saved votes.
+reviewer that fails with a kind in `std.patterns.throwOn` (`rate-limit`, `overloaded` or
+`authentication`): the run fails, and a resume asks it again. In a map of your own, set
+[`throwOn`](workflow-authoring.md#failures-that-say-not-now) for that. Use the preceding drain
+recipe when failed reviewers should be retried on resume. `std.patterns.tolerantPanel` from
+`quiet-choir/std` is that map: it fills a one-slot `PanelTeam` (`panelist`), names each call
+`<id>/<index>/answer`, takes an optional `schema` for typed answers, and returns
+`{ quorum, answers, failed }`. The settled map fingerprints the items but not the `prompt` function
+or the `schema`, so set the optional `version` string and change it when either changes in a way
+that should not reuse the saved votes.
 
 `std.flow.each(ctx, id, items, options, mapper)` is the same kind of map when you need to know which
 item each result belongs to, or when items go to different agents. It returns
@@ -628,8 +629,8 @@ idle timeout); cancellations, configuration errors, and checkpoint failures neve
 process/authentication/permission kinds out of `retry.on`. This fallback asks another provider, so a
 used-up usage window is a good reason to take it. When your fallback gives up or does less work
 instead, add
-[`throwOn: ['rate-limit', 'overloaded']`](workflow-authoring.md#failures-that-say-not-now), or the
-run completes without the work and no resume can repair it.
+[`throwOn: ['rate-limit', 'overloaded', 'authentication']`](workflow-authoring.md#failures-that-say-not-now),
+or the run completes without the work and no resume can repair it.
 
 <!-- skills-check: example pattern-latch -->
 

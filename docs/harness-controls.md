@@ -267,6 +267,9 @@ adapter reads the status from the start of that message and maps it as for Claud
 | `unexpected status <n> ...` or `exceeded retry limit, last status: <n> ...`              | 401 `authentication`, 403 `permission`, 404/422 `invalid-request`, 408/504 `timeout`, 429 `rate-limit`, 500/502/503/529 `overloaded`, any other `unknown` |
 | `rate limit exceeded: ...`                                                               | `rate-limit`                                                                                                                                              |
 | `You’ve hit your usage limit...`: the plan's window is used up                           | `rate-limit`                                                                                                                                              |
+| `Your access token could not be refreshed...`: the ChatGPT login cannot be renewed       | `authentication`                                                                                                                                          |
+| `Your authentication session could not be refreshed automatically...`                    | `authentication`                                                                                                                                          |
+| `Error: Not logged in...` on stderr, before any event (Codex 0.180.0)                    | `authentication`                                                                                                                                          |
 | `We’re currently experiencing high demand, which may cause temporary errors.` (HTTP 500) | `overloaded`                                                                                                                                              |
 | `Selected model is at capacity. Please try a different model.` (`server_is_overloaded`)  | `overloaded`                                                                                                                                              |
 | The JSON body of an HTTP 400                                                             | `invalid-request`, when the body has `"status": 400` or the type `invalid_request_error`                                                                  |
@@ -274,7 +277,9 @@ adapter reads the status from the start of that message and maps it as for Claud
 Any other message is `unknown`, so `retry.on: ['transient']` does not retry it. Examples are a
 dropped stream and, on Codex 0.170.0 and 0.180.0, an unknown model: they print the server's sentence
 for it without a status. A spent API quota (`Quota exceeded. ...`) and a workspace without credits
-or at its spend cap are `unknown` too, because waiting does not fix them. See
+or at its spend cap are `unknown` too, because waiting does not fix them. So is
+`Failed to refresh token: <status> ...`: the login server failed, and the login may still be good.
+See
 [ADR 0007](decisions/0007-durable-failure-outcomes.md#amendment-the-http-status-in-a-codex-message-900).
 
 ## Configuration doctor

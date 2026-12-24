@@ -3,7 +3,7 @@
 // failure tolerance (a failed call becomes data, is counted, and is not retried on resume), replay
 // after a tail failure without new calls, option validation before any effect, and the Codex
 // schema check of every schema the gates send.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect } from 'vitest';
 import {
   checkCodexSchema,
   defineWorkflow,
@@ -18,6 +18,7 @@ import {
 import * as gates from '../src/std/gates.js';
 import * as lenses from '../src/std/lenses.js';
 import * as types from '../src/std/types.js';
+import { it } from './setup/state-dir.js';
 import {
   ScriptedHarness,
   makeRoot,
@@ -487,14 +488,58 @@ describe('gate', () => {
     for (const call of harness.calls) expect(call.options).toMatchObject(calls);
   });
 
-  it('is conditional-go and degraded when every assessor call fails', async () => {
+  it('is conditional-go when an assessor could not check a dimension', async ({
+    stateDir,
+    runs,
+  }) => {
+    const harness = scripted({ [assess('docs')]: assessed('cannot-check') }, passing);
+    const { output } = await runs.run(gate(), { stateDir, runId: 'gate', harness, input: null });
+    expect(output).toMatchObject({
+      decision: 'conditional-go',
+      cannotCheck: ['docs'],
+      status: 'complete',
+    });
+  });
+
+  it('fails closed on one check that did not run, and a fork asks only that one again', async ({
+    stateDir,
+    runs,
+  }) => {
+    const crashed = scripted({ [assess('docs')]: new Error('assessor crashed') }, passing);
+    const { output } = await runs.run(gate(), {
+      stateDir,
+      runId: 'gate',
+      harness: crashed,
+      input: null,
+    });
+    expect(output).toMatchObject({
+      decision: 'no-go',
+      blockers: [],
+      undecided: [],
+      failed: ['docs'],
+      reasons: ['docs (failed): The assessor call failed.'],
+      failures: 1,
+      status: 'degraded',
+    });
+    const healed = scripted({}, passing);
+    const fork = await runs.run(gate(), {
+      stateDir,
+      runId: 'fork',
+      harness: healed,
+      forkFrom: { runId: 'gate', reuse: 'matching' },
+    });
+    expect(fork.output).toMatchObject({ decision: 'go', failed: [], status: 'complete' });
+    expect(healed.ids()).toEqual([assess('docs')]);
+  });
+
+  it('is no-go and degraded when every assessor call fails', async () => {
     const harness = scripted({}, (request) =>
       request.stepId.endsWith('/assess') ? new Error('assessor crashed') : verdict(false),
     );
     const result = await replayAfterTail(gate(), null, harness, root);
     const keys = lenses.release.map((lens) => lens.key);
     expect(result.output).toMatchObject({
-      decision: 'conditional-go',
+      decision: 'no-go',
       blockers: [],
       failed: keys,
       reasons: keys.map((key) => `${key} (failed): The assessor call failed.`),

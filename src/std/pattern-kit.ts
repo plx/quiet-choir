@@ -1,8 +1,8 @@
 /**
  * Shared plumbing for the std pattern modules (`panels`, `revise`, `select`, `aggregate`, `gates`,
- * `investigate`, `edits`) and `flow`. Only {@link CallDefaults} is public, re-exported as
- * `std.patterns.CallDefaults`; the other exports are helpers those modules import directly, so they
- * agree on defaults, option validation, settled-map keys, what settled-map records carry, which
+ * `investigate`, `edits`) and `flow`. Only {@link CallDefaults} and {@link throwOn} are public,
+ * re-exported from `std.patterns`; the other exports are helpers those modules import directly, so
+ * they agree on defaults, option validation, settled-map keys, what settled-map records carry, which
  * failures are never tolerated and how result schemas count.
  *
  * ```ts
@@ -46,12 +46,22 @@ import { canonicalJson, uniqueKeys, type Health } from './data.js';
 export type CallDefaults = Omit<BoundCallOptions, 'prompt' | 'onError' | 'throwOn'>;
 
 /**
- * The failures that no pattern tolerates: a used-up usage window and an overloaded provider say "not
- * now", which is neither a vote nor an answer about the work. Every settled call and map of a
- * pattern sets it beside `onError: 'return'`, so such a failure fails the run, and a resume makes
- * the call again instead of replaying a result that lacks it.
+ * The failures that say nothing about the work: a used-up usage window (`rate-limit`), an
+ * `overloaded` provider and an expired or missing login (`authentication`). No pattern tolerates
+ * them. Every settled call and map of a pattern sets this list beside `onError: 'return'`, so such a
+ * failure fails the run, and a resume makes the call again instead of replaying a result that lacks
+ * it. Set it in the same way on a call or map of your own:
+ *
+ * ```ts
+ * const seats = { concurrency: 3, onError: 'return', throwOn: std.patterns.throwOn } as const;
+ * const votes = await ctx.map('seats', ['s1', 's2', 's3'], seats, ask);
+ * ```
  */
-export const throwOn: readonly ErrorKindFilter[] = ['rate-limit', 'overloaded'];
+export const throwOn: readonly ErrorKindFilter[] = Object.freeze([
+  'rate-limit',
+  'overloaded',
+  'authentication',
+] as const);
 
 /**
  * A worktree selection as JSON: a handle by its ID and pinned base, else the base it starts from

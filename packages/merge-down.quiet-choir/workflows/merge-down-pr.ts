@@ -297,13 +297,13 @@ export default defineWorkflow({
     };
     // The roster's roles, with the shell rules of the run's toolchain, or npm's (#735).
     const R = staff(ctx, A.toolchain);
-    // A failed agent is an answer the run acts on, but a used-up usage window or an overloaded
-    // provider is not one: it fails the run, and a resume asks the agent again.
+    // A failed agent is an answer the run acts on, but a used-up usage window, an overloaded
+    // provider or an expired login is not one: it fails the run, and a resume asks the agent again.
     const place = {
       cwd: W,
       addDirs: [DIR],
       onError: 'return',
-      throwOn: ['rate-limit', 'overloaded'],
+      throwOn: std.patterns.throwOn,
     } as const;
     // What an agent that edits the worktree checks first (see ownedAgent).
     const owner = { workdir: W, pr: A.pr, dir: DIR };

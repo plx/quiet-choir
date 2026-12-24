@@ -1,6 +1,7 @@
 // What the settled maps and calls of every std pattern have in common. Each map is identified by a
 // versioned constant, not by the mapper's built source (#663), so a release that only reformats a
-// pattern does not refuse in-flight runs. And none saves a rate limit or an overload (#799).
+// pattern does not refuse in-flight runs. And none saves a failure that says nothing about the work
+// (#799, #791).
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
@@ -287,19 +288,29 @@ const failure = (kind: ErrorKind) =>
     stdout: '',
   });
 
-it.for([
+/** The kinds no pattern saves. */
+const kinds = ['rate-limit', 'overloaded', 'authentication'] as const satisfies ErrorKind[];
+
+it('names the failures that no pattern saves in one public, frozen list', () => {
+  expect([...patterns.throwOn].sort()).toEqual([...kinds].sort());
+  expect(Object.isFrozen(patterns.throwOn)).toBe(true);
+});
+
+const tolerant = [
   ...Object.entries(cases).map(([name, { run }]) => [name, run] as const),
   ...Object.entries(others),
-])(
-  '%s fails the run when any of its calls is rate limited or overloaded, and a resume completes it',
-  async ([name, run], { stateDir, runs }) => {
+];
+
+// Every call with every kind: one kind for a call would not show that it lists the others.
+it.for(tolerant.flatMap(([name, run]) => kinds.map((kind) => [name, kind, run] as const)))(
+  '%s fails the run when one of its calls fails with %s, and a resume completes it',
+  async ([name, kind, run], { stateDir, runs }) => {
     const options = await setUp(name, stateDir);
     const healthy = new ScriptedHarness(answer);
     const whole = await runs.run(workflowOf(run), { ...options, harness: healthy, input: null });
     const steps = healthy.ids();
     expect(steps.length).toBeGreaterThan(0);
     for (const [index, stepId] of steps.entries()) {
-      const kind = index % 2 === 0 ? 'rate-limit' : 'overloaded';
       let limited = true;
       const harness = new ScriptedHarness((request) => {
         if (limited && request.stepId === stepId) throw failure(kind);

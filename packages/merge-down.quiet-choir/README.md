@@ -58,11 +58,12 @@ node bin/run.js workflow execute packages/merge-down.quiet-choir \
   it.
 - After an interruption, `node bin/run.js workflow resume merge-down-pr-<PR>` restarts the body and
   reuses every completed effect: reads, agent calls, the check suite, pushes and writes.
-- When an agent call fails because the usage window is used up (`rate-limit`) or the provider is
-  `overloaded`, the run fails there instead of ending `blocked` or going on without the agent. Wait
-  for the window, then resume it with the same command. Any other failure of an agent still selects
-  the documented fallback. The local Codex review is a command, not an agent call: when it fails,
-  the run goes on without it and notes that, whatever the reason.
+- When an agent call fails because the usage window is used up (`rate-limit`), the provider is
+  `overloaded` or the login has expired (`authentication`), the run fails there instead of ending
+  `blocked` or going on without the agent. Wait for the window or sign in again, then resume it with
+  the same command. Any other failure of an agent still selects the documented fallback. The local
+  Codex review is a command, not an agent call: when it fails, the run goes on without it and notes
+  that, whatever the reason.
 - Read the ledger record with `node bin/run.js workflow inspect merge-down-pr-<PR> --json` (the
   run's `output`).
 - A zero-publish rehearsal of a real PR: the same command with `"until":"review"` in the input and a
@@ -288,8 +289,8 @@ invalid input fails before the run starts.
 - **Thread replies and alert dismissals** that fail fail the run (resumable; the writes are
   reconciled) instead of becoming a ledger note.
 - **Mechanics that fail** (`sync` aside) settle into `blocked`; `sync` and the GitHub reads throw,
-  so a transient failure leaves a resumable run, as does an agent call that fails with `rate-limit`
-  or `overloaded`.
+  so a transient failure leaves a resumable run, as does an agent call that fails with `rate-limit`,
+  `overloaded` or `authentication`.
 
 ## Known limitations
 

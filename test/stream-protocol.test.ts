@@ -435,8 +435,39 @@ it.each([
   'Quota exceeded. Check your plan and billing details.',
   'Your workspace is out of credits. Add credits to continue.',
   'You hit your spend cap set in your workspace. Increase your spend cap to continue.',
+  // The login server failed, which does not say that the login is spent (#791).
+  'Failed to refresh token: 500 Internal Server Error',
+  'The server said: Your access token could not be refreshed. Please log out and sign in again.',
+  'Not logged in. Run `codex login` or set CODEX_API_KEY.',
 ])('reads no status or kind from other text: %s', (message) => {
   expect(terminal(message)).toEqual({ status: null, kind: 'unknown' });
+});
+
+// A ChatGPT login that Codex cannot renew (#791).
+it.each([
+  'Your access token could not be refreshed. Please log out and sign in again.',
+  'Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.',
+  'Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.',
+  'Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.',
+  'Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.',
+  'Your authentication session could not be refreshed automatically. Please log out and sign in again.',
+])('classifies a login that Codex cannot renew: %s', (message) => {
+  expect(terminal(message)).toEqual({ status: null, kind: 'authentication' });
+});
+
+it('reads a missing Codex login from stderr only when Codex sent no event', async () => {
+  const { stderr } = await capture('codex-not-logged-in');
+  expect(new CodexProtocol().finish(stderr)).toMatchObject({
+    kind: 'failure',
+    failure: {
+      reason: 'Not logged in. Run `codex login` or set CODEX_API_KEY.',
+      kind: 'authentication',
+    },
+  });
+  expect(new CodexProtocol().finish('tool: Error: Not logged in. x').kind).toBe('unparseable');
+  const state = new CodexProtocol();
+  state.feed(started);
+  expect(state.finish(stderr).kind).toBe('unparseable');
 });
 
 it('takes the status that Codex wrote over one that the server quotes', () => {

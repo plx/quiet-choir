@@ -405,7 +405,7 @@ export const GateDisposition: z.ZodEnum<
  * - `undecided`: a reported blocker whose panel failed seats left open; it still blocks.
  * - `downgraded`: a reported blocker the panel refuted; it counts as a concern.
  * - `cannot-check`: the assessor could not assess the dimension.
- * - `failed`: the assessor call failed.
+ * - `failed`: the assessor call failed, so the dimension was never checked; it blocks.
  */
 export type GateDisposition =
   'pass' | 'concern' | 'blocker' | 'undecided' | 'downgraded' | 'cannot-check' | 'failed';
@@ -466,8 +466,9 @@ export const GateDimension: z.ZodType<GateDimension> = z.strictObject({
 /** Result of {@link gate}. */
 export interface GateResult {
   /**
-   * `'no-go'` when a blocker was confirmed or left undecided; otherwise `'conditional-go'` when a
-   * dimension has a concern, a downgraded blocker, could not be checked or failed; else `'go'`.
+   * `'no-go'` when a blocker was confirmed or left undecided or an assessor call failed; otherwise
+   * `'conditional-go'` when a dimension has a concern, a downgraded blocker or could not be
+   * checked; else `'go'`.
    */
   readonly decision: GateDecision;
   /** Every dimension with its assessment, challenge and disposition, in dimension order. */
@@ -482,7 +483,7 @@ export interface GateResult {
   readonly concerns: string[];
   /** Keys of the dimensions the assessor rated `cannot-check`. */
   readonly cannotCheck: string[];
-  /** Keys of the dimensions whose assessor call failed; the failures are saved and not retried. */
+  /** Keys of the dimensions whose assessor call failed; they block, and no resume retries them. */
   readonly failed: string[];
   /**
    * Why the decision is not `go`: one line per dimension that is not a pass, in dimension order,
@@ -584,11 +585,11 @@ function dispositionOf(
  * of dimension `k` records `<id>/blocker/<k>/seat/<n>/verdict` (schema `std.types.Refutation`),
  * decided with `std.data.tally` under `rule`. No blocker, no `<id>/blocker` map.
  *
- * The decision: a confirmed blocker is `no-go`; so is a blocker whose panel failed seats left
- * undecided, because a gate fails closed. A refuted blocker is downgraded to a concern. Any
- * concern, downgraded blocker, `cannot-check` or failed assessor call makes it `conditional-go`,
- * with one line per such dimension in `reasons`; otherwise it is `go`. Failed calls are journaled,
- * so a resume decides the same way.
+ * The decision: a confirmed blocker is `no-go`. A gate fails closed, so a blocker whose panel failed
+ * seats left undecided and a failed assessor call are `no-go` too. A refuted blocker is downgraded
+ * to a concern. Any concern, downgraded blocker or `cannot-check` makes it `conditional-go`;
+ * otherwise it is `go`. `reasons` has one line per dimension that is not a pass. Failed calls are
+ * journaled, so a resume decides the same way; a fork of the run asks a failed assessor again.
  *
  * The default prompts are `std.text.brief`s: the assessor's opens with `task`, names the dimension
  * and its charter, and names `concern` or `cannot-check` (never `pass`) as the safe default; the
@@ -719,7 +720,7 @@ export async function gate(ctx: WorkflowContext, options: GateOptions): Promise<
       );
     return {
       decision:
-        blockers.length + undecided.length > 0
+        blockers.length + undecided.length + failed.length > 0
           ? 'no-go'
           : reasons.length > 0
             ? 'conditional-go'

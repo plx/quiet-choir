@@ -140,7 +140,7 @@ export function namesErrorKind(
 export function throwOnProblem(throwOn: unknown, onError: unknown): string | undefined {
   if (throwOn === undefined) return undefined;
   if (!throwOnSchema.safeParse(throwOn).success)
-    return "throwOn must be a list of failure kinds, such as ['rate-limit', 'overloaded'].";
+    return "throwOn must be a list of failure kinds, such as ['rate-limit', 'overloaded', 'authentication'].";
   return onError === 'return' ? undefined : "throwOn requires onError: 'return'.";
 }
 

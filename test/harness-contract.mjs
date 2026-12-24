@@ -49,6 +49,11 @@ const codexHttpFailures = {
   'codex-usage-limit': ['You’ve hit your usage limit.', 'rate-limit'],
   // Waiting does not refill a spent quota, so it is no rate limit.
   'codex-quota-exceeded': ['Quota exceeded. Check your plan and billing details.', 'unknown'],
+  // A ChatGPT login that Codex cannot renew.
+  'codex-login-expired': [
+    'Your access token could not be refreshed because your refresh token has expired.',
+    'authentication',
+  ],
 };
 const scenarios = tools
   ? [
@@ -141,6 +146,26 @@ function execute(binary, argv, input, cwd, env) {
     child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
+}
+/** A made-up ChatGPT login whose tokens expired in 2001 and that no server ever signed. */
+function expiredLogin() {
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const token = [
+    encode({ alg: 'none', typ: 'JWT' }),
+    encode({ exp: 1e9, 'https://api.openai.com/auth': { chatgpt_account_id: 'fixture' } }),
+    encode('fake'),
+  ].join('.');
+  return {
+    auth_mode: 'chatgpt',
+    OPENAI_API_KEY: null,
+    tokens: {
+      id_token: token,
+      access_token: token,
+      refresh_token: 'quiet-choir-fake',
+      account_id: 'fixture',
+    },
+    last_refresh: '2001-01-01T00:00:00Z',
+  };
 }
 function sanitize(text) {
   return text
@@ -311,6 +336,8 @@ try {
     const config = join(cwd, 'configuration');
     await mkdir(config);
     const api = await fakeApi(name);
+    // The ChatGPT login instead of a key. It also calls the ChatGPT backend, here on loopback.
+    const chatgpt = name === 'codex-login-expired';
     const environment = {
       PATH: process.env['PATH'],
       HOME: cwd,
@@ -327,15 +354,22 @@ try {
             DISABLE_ERROR_REPORTING: '1',
             DISABLE_AUTOUPDATER: '1',
           }
-        : { CODEX_HOME: config, QUIET_CHOIR_FAKE_API_KEY: 'sk-quiet-choir-fake' }),
+        : {
+            CODEX_HOME: config,
+            ...(chatgpt
+              ? { CODEX_REFRESH_TOKEN_URL_OVERRIDE: `${api.url}/oauth/token` }
+              : { QUIET_CHOIR_FAKE_API_KEY: 'sk-quiet-choir-fake' }),
+          }),
     };
     if (provider === 'codex')
       await writeFile(
         join(config, 'config.toml'),
         // Top-level keys must precede the first table. These calls inherit the user configuration,
         // where Codex would sync its curated plugins from github.com; this keeps them on loopback.
-        `model_provider = "fixture"\nmodel = "gpt-5.5"\n${name === 'codex-web-search-success' ? 'web_search = "live"\n' : ''}[features]\nplugins = false\n[model_providers.fixture]\nname = "Local contract API"\nbase_url = "${api.url}/v1"\nwire_api = "responses"\nenv_key = "QUIET_CHOIR_FAKE_API_KEY"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 2\n${name === 'codex-mcp-tool-success' ? `[mcp_servers.fixture]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(mcpServerPath)}]\n` : ''}`,
+        `model_provider = "fixture"\nmodel = "gpt-5.5"\n${chatgpt ? `chatgpt_base_url = "${api.url}/backend-api"\ncli_auth_credentials_store = "file"\n` : ''}${name === 'codex-web-search-success' ? 'web_search = "live"\n' : ''}[features]\nplugins = false\n[model_providers.fixture]\nname = "Local contract API"\nbase_url = "${api.url}/v1"\nwire_api = "responses"\n${chatgpt ? 'requires_openai_auth = true' : 'env_key = "QUIET_CHOIR_FAKE_API_KEY"\nrequires_openai_auth = false'}\nrequest_max_retries = 0\nstream_max_retries = 2\n${name === 'codex-mcp-tool-success' ? `[mcp_servers.fixture]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(mcpServerPath)}]\n` : ''}`,
       );
+    if (chatgpt)
+      await writeFile(join(config, 'auth.json'), JSON.stringify(expiredLogin()), { mode: 0o600 });
     if (name === 'codex-tool-call-success')
       await writeFile(
         join(cwd, 'image.png'),

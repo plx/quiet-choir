@@ -6,8 +6,9 @@ just the answer: text without `schema`, or a locally validated value with `schem
 `object` return `{ output, sessionId, usage, diagnostics }`. All three checkpoint the same full
 result and effect identity. Use `onError: 'return'` for a durable `Settled` outcome; cancellation,
 checkpoint, and pre-launch configuration failures still reject. Add
-`throwOn: ['rate-limit', 'overloaded']` so that a used-up usage window is not saved as that outcome.
-See [failure handling](workflow-authoring.md#failure-handling).
+`throwOn: ['rate-limit', 'overloaded', 'authentication']` so that a used-up usage window or an
+expired login is not saved as that outcome. See
+[failure handling](workflow-authoring.md#failure-handling).
 
 ## Shared options and enforcement
 

@@ -16,7 +16,7 @@
  * ```ts
  * import * as std from 'quiet-choir/std';
  *
- * const options = { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded'] } as const;
+ * const options = { concurrency: 3, onError: 'return', throwOn: std.patterns.throwOn } as const;
  * const votes = await ctx.map('seats', ['s1', 's2', 's3'], options, ask);
  * const ballots = std.data.oks(votes);
  * const upheld = ballots.filter((ballot) => ballot.yes).length;

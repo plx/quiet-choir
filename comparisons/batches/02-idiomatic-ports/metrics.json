@@ -633,7 +633,7 @@
           }
         },
         "2": {
-          "formattedLines": 155,
+          "formattedLines": 156,
           "agentCalls": 9,
           "writeToolCalls": 0,
           "strictErrors": 0,

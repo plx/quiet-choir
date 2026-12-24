@@ -160,6 +160,27 @@
   `workflow inspect` shows each value and its source. With a fixture harness only flags and
   `RunOptions` count. The merge-down, execute-epic-ticket and epic-burndown packages ask for neither
   step. The new fields are record schema revision 34.
+- Answer `no-go` from `std.patterns.gate` when a check did not run (#791; amends ADR 0068). A failed
+  assessor call made the decision `conditional-go`, also when no check ran at all. The dimension is
+  still listed in `failed`, and a dimension the assessor answered with `cannot-check` still gives
+  `conditional-go`. The steps do not change, so a run that resumes after its gate decides again from
+  the saved answers. To ask the failed assessors again, fork the run with `--reuse matching`.
+- Fail the run, resumably, on an expired or missing login instead of saving it as the final failure
+  (#791; amends ADR 0007 and 0068). `authentication` joins `rate-limit` and `overloaded` in the
+  `throwOn` list of every pattern of `quiet-choir/std`, of `std.flow.waves` and `std.flow.each`, and
+  of the merge-down and execute-epic-ticket packages. When the login expired in the middle of a
+  panel, the missing answers were saved, and the run completed without them. Now sign in again and
+  resume the run. This also stops a run when only one of two providers is logged out. The list is
+  public as `std.patterns.throwOn`. Use it in your own workflows, or add `'authentication'` to the
+  lists you wrote. `guardFile` runs its body again on a resume after such a failure too, and a call
+  that the login refused does not count toward the sessions of its step.
+- Classify an expired or missing Codex login as `authentication` (#791; amends ADR 0007). When Codex
+  cannot renew a ChatGPT login, it prints `Your access token could not be refreshed ...` or
+  `Your authentication session could not be refreshed automatically. ...` without an HTTP status,
+  and the call had the kind `unknown`. Without any login, Codex 0.180.0 prints only
+  `Error: Not logged in. ...` on stderr, and the call had the kind `protocol`. A retry policy or
+  workflow that names `authentication` now sees all of them, as it already did for an HTTP 401. A
+  failure of the login server itself (`Failed to refresh token: 500 ...`) stays `unknown`.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that
@@ -198,9 +219,9 @@
   no longer reports such a failure as a missing vote, and `route` no longer takes its `fallback` for
   it: resume the failed run once the provider answers again. Your own workflows must add the option.
   It is policy, so adding it keeps every saved step and map item, but a failure that is already
-  saved still replays. `guardFile` does not set it: the outcome of its body stays final. After such
-  a failure the resume can warn that a healed step has possible dependents, and the warning now says
-  that this matters only for a fallback. No record shape or identity changes.
+  saved still replays. `guardFile` runs its body again instead (#921). After such a failure the
+  resume can warn that a healed step has possible dependents, and the warning now says that this
+  matters only for a fallback. No record shape or identity changes.
 - Classify a used-up Codex plan window as `rate-limit`, as for Claude (#906; amends ADR 0007). A
   Codex call that failed with `You’ve hit your usage limit. ...` had the kind `unknown`, so
   `retry: { on: ['transient'] }` did not retry it, and a workflow could not tell it from other

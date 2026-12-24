@@ -8,8 +8,8 @@
  * callbacks inside deterministic scopes, so a resume replays the same steps. {@link waves} and
  * {@link each} pass the caller's function itself to `ctx.map` as the mapper, so the settled map's
  * fingerprint covers that function's source; their items must be plain lossless JSON. As in
- * `std.patterns`, an item that fails with `rate-limit` or `overloaded` is no failed item: it fails
- * the run, and a resume runs it again.
+ * `std.patterns`, an item that fails with a kind in `std.patterns.throwOn` is no failed item: it
+ * fails the run, and a resume runs it again.
  *
  * ```ts
  * import * as std from 'quiet-choir/std';
@@ -332,8 +332,8 @@ export interface WavesResult<T, U> {
  * keyed by item key, so an item's effects record as `<id>/wave/<n>/<key>/<leaf>`. An item runs
  * only when all of its dependencies are done: a dependent of a failed or skipped item is skipped
  * without running, and a wave with nothing left to run records no map. Failures are journaled by
- * the settled maps, so a resume skips the same items again. A `rate-limit` or `overloaded` failure
- * is not journaled: it throws, and a resume runs the item again.
+ * the settled maps, so a resume skips the same items again. A failure of a kind in
+ * `std.patterns.throwOn` is not journaled: it throws, and a resume runs the item again.
  *
  * @typeParam T - The item type.
  * @typeParam U - The value `run` returns.
@@ -474,8 +474,8 @@ export interface EachResult<T, U> {
  * the caller's `mapper` passed as is (so its source is fingerprinted) and the results split into
  * done and failed items. Item `i` records under `<id>/<key>/`, where the key is the index or, with
  * `key`, the item's unique ID-safe label. Each item's whole outcome is journaled, so a resume
- * neither reruns a done item nor retries a failed one. `throwOn` names `rate-limit` and
- * `overloaded`: such a failure throws, and a resume runs the item again.
+ * neither reruns a done item nor retries a failed one. `throwOn` is `std.patterns.throwOn`: a
+ * failure of those kinds throws, and a resume runs the item again.
  *
  * @typeParam T - The item type; items must be plain lossless JSON.
  * @typeParam U - The mapper's value.

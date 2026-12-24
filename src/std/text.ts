@@ -658,7 +658,7 @@ export interface GateReport {
  * as nested bullets (or that the assessor call failed).
  *
  * ```markdown
- * Decision: **conditional-go**
+ * Decision: **no-go**
  *
  * - **tests** (pass): The suite passes and covers the new flag.
  *   - test/cli.test.ts:40 checks the flag.

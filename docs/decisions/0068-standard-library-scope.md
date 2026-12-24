@@ -6,11 +6,13 @@
 - Amended by #799 on 2026-12-24 ([ADR 0007](0007-durable-failure-outcomes.md)): no pattern tolerates
   a `rate-limit` or `overloaded` failure; see the amendment below.
 - Amended by #23 on 2026-12-24: `hunt` ends when every finder of a round failed, and admits 80 calls
-  by default; see the last section.
+  by default; see the amendment below.
 - Amended by #685: step mechanics that two packages share stay in a package; see the amendment
   below.
 - Amended by #766 on 2026-12-24: `std.flow.untilApproved` is the review and revise loop for typed
-  drafts and the caller's own calls; see the last amendment.
+  drafts and the caller's own calls; see the amendment below.
+- Amended by #791 on 2026-12-24: nor an `authentication` failure, the list is public, and `gate`
+  answers `no-go` when a check did not run; see the last section.
 - Issue: #588 (the first modules; #802 built the rest)
 - Builds on: [0063](0063-bound-agents-and-typed-rosters.md) §3 (entries to spread),
   [0065](0065-workflow-packages.md) (packages) and [0067](0067-teams-as-typed-slots.md) §3 (patterns
@@ -224,3 +226,18 @@ skeptics judged every finding, 360 calls for 120 findings.
 The new value changes the JSON Schema of `HuntResult` on purpose. A workflow that returns it as its
 `output` has a new output schema, so an unfinished run of it needs `--accept-code-change`. The step
 IDs, the prompts and the mapper versions stay the same, and a finished hunt replays.
+
+## Amendment: an expired login, a public list and a gate without an answer (#791)
+
+- **`authentication` joins the list.** An expired login fails every call after it, often in the
+  middle of a panel. The rest of the panel then became missing votes, for good. The reason is the
+  same as in #799: it says nothing about the work.
+- **The list is public** as `std.patterns.throwOn`. The packages, a pattern outside the library and
+  any workflow that imports std set it on their own calls and maps, instead of a copy that a later
+  kind would miss. It lives here and not in the core, because which failures say nothing about the
+  work is an opinion, and the core has none.
+- **`gate` answers `no-go` when a check did not run.** A failed assessor call made the decision only
+  `conditional-go`, so a gate whose six checks all crashed still let the subject through on
+  conditions. A gate fails closed, which already held for a missing skeptic. A dimension that the
+  assessor answered with `cannot-check` stays `conditional-go`: the check ran, and its summary names
+  the condition.
