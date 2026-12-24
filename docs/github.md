@@ -412,7 +412,9 @@ keeps the snapshot one command and the selector pure.
 
 [`examples/patterns/next-ticket.workflow.ts`](../examples/patterns/next-ticket.workflow.ts) reads
 the repository, the epic snapshot keyed by round, the outside references and the picked ticket with
-its comments, and returns the pick and every skip reason:
+its comments, and returns the pick and every skip reason. It uses the snapshot alone; for an epic
+whose checklist names more than its sub-issues, add the
+[read of those tickets](#checklist-tickets-that-are-not-sub-issues):
 
 ```sh
 node bin/run.js workflow execute examples/patterns/next-ticket.workflow.ts \

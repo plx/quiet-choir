@@ -13,7 +13,7 @@ export default defineWorkflow({
   description:
     'Burn an epic down: run execute-epic-ticket once per ticket until the epic is done, stalled, blocked or waiting on a decision',
   whenToUse:
-    'Unattended burn-down of an epic with native sub-issues. Input: {ticketInput: <execute-epic-ticket input without ticket>, maxTickets?}.',
+    'Unattended burn-down of an epic, whose tickets are its checklist and its sub-issues. Input: {ticketInput: <execute-epic-ticket input without ticket>, maxTickets?}.',
   input: BurndownInput,
   output: BurndownResult,
   children: [executeEpicTicket],

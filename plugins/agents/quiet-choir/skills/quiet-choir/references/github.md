@@ -337,7 +337,8 @@ with `issue.view` and pass the results, which already have `number` and `state`,
 
 `examples/patterns/next-ticket.workflow.ts` in the runtime checkout reads the repository, the epic
 snapshot keyed by round, the outside references and the picked ticket with its comments, and returns
-the pick and every skip reason:
+the pick and every skip reason. It uses the snapshot alone; for an epic whose checklist names more
+than its sub-issues, add the [read of those tickets](#checklist-tickets-that-are-not-sub-issues):
 
 ```sh
 node "$QC_CHECKOUT/bin/run.js" workflow execute \
