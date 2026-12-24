@@ -53,6 +53,11 @@
   ignored name, such as `tmp/**` in a repository that ignores `tmp/`, and when the agent replaced a
   directory that holds a file from setup with a symbolic link. Such a step now succeeds, and its
   snapshot holds the agent's change without the files that setup created.
+- Print a schema failure as one `path: message` line per broken rule (#757). The message of a failed
+  or settled step, of the run and of its root cause was Zod's JSON dump over many lines. It now
+  reads `items.0.id: T9 should be numbered T1`, with the nested causes of record keys and unions.
+  The raw issues stay in the attempt's `validationIssues`, and a message that is already saved
+  replays as it was. Code that parsed the JSON out of `error.message` must read the issues instead.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that

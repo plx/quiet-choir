@@ -211,10 +211,12 @@ const draft = primary.ok
 
 Every effect that can fail takes `onError: 'return'`. `value`, `text`, `object` and `ctx.step`
 return `Settled<T>` in this mode: `{ ok: true, value }` or
-`{ ok: false, error: { message, kind, attempts } }`. `ctx.readFile` and `ctx.writeFile` return
-`Settled<T, FileStepError>`, whose error adds a `reason` such as `missing` or `changed`, the `path`
-and, after a failed `ifMatch`, `foundSha256`. `ctx.exec` and `ctx.exec.json` return
-`Settled<T, ExecStepError>`, whose error adds the exit `code`, `signal`, whether the command
+`{ ok: false, error: { message, kind, attempts } }`. The `message` of a `schema` failure is one
+`path: message` line per broken rule, such as `items.0.id: T9 should be numbered T1`; an agent
+attempt keeps the raw issues in `attemptHistory[].validationIssues`. `ctx.readFile` and
+`ctx.writeFile` return `Settled<T, FileStepError>`, whose error adds a `reason` such as `missing` or
+`changed`, the `path` and, after a failed `ifMatch`, `foundSha256`. `ctx.exec` and `ctx.exec.json`
+return `Settled<T, ExecStepError>`, whose error adds the exit `code`, `signal`, whether the command
 `started`, output heads and tails and, for `exec.json`, the bounded `parsed` stdout (see
 [commands and files](commands-files.md)). `ctx.merge` returns
 `Settled<MergeResult, MergeStepError>`, whose error adds the `reason` for the refusal, the

@@ -213,7 +213,7 @@ import { optionData, validateAgentOptions } from './options.js';
 import { promptRoots } from '../prompts/check.js';
 import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
-import { CancelledError, FailureOrigins, rememberedError } from './fan-out.js';
+import { CancelledError, FailureOrigins, errorMessage, rememberedError } from './fan-out.js';
 import { createMap, settledMapChange } from './map.js';
 import { settledTemplateWarnings } from './settled-templates.js';
 import { ExecutionScopes } from './scopes.js';
@@ -744,7 +744,7 @@ function recordedMapItems(scopes: readonly MapItemScope[]): StepMapItem[] | unde
 }
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorMessage(error);
 }
 
 /** The refusal for a non-resume execution onto an ID that already has a run. */
