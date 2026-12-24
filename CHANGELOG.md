@@ -8,7 +8,7 @@
   map, and a child frame with a long ID that ran no step. Steps, settled maps and child frames now
   record which items launched them (`launchItems`, record schema revision 35). Older records resume
   as before. A run that was interrupted with such work before this change still needs a fork.
-  record which items launched them (`launchItems`, record schema revision 33). Older records resume
+  record which items launched them (`launchItems`, record schema revision 35). Older records resume
   as before. A run that was interrupted with such work before this change still needs a fork. A step
   that several items share through such a view belongs to the item that launched it, now also when
   that item is cancelled: a resume refuses a later call of it with `Duplicate step ID`, so run a
