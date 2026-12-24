@@ -324,7 +324,9 @@ const failure = (kind: ErrorKind) => () =>
     }),
   );
 
-describe('after a change of only the schema', () => {
+// Several of these runs use a real Git repository. measured: 1.3 s for the slowest at a load average
+// of 16 on 4 cores, and once 5.2 s beside three other test processes.
+describe('after a change of only the schema', { timeout: 20_000 }, () => {
   /** Run `first` until it fails with `harness`; then resume it as `second`. */
   const again = async (
     { stateDir, runs }: { readonly stateDir: string; readonly runs: RunScope },
