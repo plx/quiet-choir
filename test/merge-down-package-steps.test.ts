@@ -1065,6 +1065,29 @@ describe('localCodexReview', () => {
     expect(await readFile(file, 'utf8')).toBe('- [P2] Something to fix\n');
   });
 
+  it.each([
+    [
+      'is longer than the capture',
+      "echo '- [P1] first'; head -c 9000000 /dev/zero | tr '\\0' '.'; echo; echo '- [P2] last'",
+      { findings: 2, priorities: { P0: 0, P1: 1, P2: 1, P3: 0 }, error: null },
+      /^- \[P1\] first\n\.+\n\[… \d+ bytes omitted …\]\n\.+\n- \[P2\] last\n$/u,
+    ],
+    [
+      'lost its end, because another process kept its output open',
+      `echo '- [P1] first'; exec '${process.execPath}' -e 'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { detached: true, stdio: ["ignore", 1, "ignore"] }).unref()'`,
+      { findings: 1, priorities: { P0: 0, P1: 1, P2: 0, P3: 0 }, error: null },
+      /^- \[P1\] first\n$/u,
+    ],
+  ])(
+    'keeps the findings of a review that %s, so that they still gate (#764)',
+    async (_name, script, output, text) => {
+      const { run, file } = await reviewWith(script);
+      expect(run.output).toMatchObject(output);
+      expect(run.output).toMatchObject({ file });
+      expect(await readFile(file, 'utf8')).toMatch(text);
+    },
+  );
+
   it('reports an error for a review whose stdout is empty', async () => {
     const { run } = await reviewWith('exit 0');
     expect(run.output).toMatchObject({ findings: 0, error: 'codex review printed no review' });

@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z, type StepContext, type WorkflowContext } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
 import { dependencyKey, dependencyStamp, provisionDependencies } from './checks.js';
 import { git, run, type Paths } from './git.js';
 import { reviewFindings, stripAnsi, tail } from './policy.js';
@@ -167,14 +168,14 @@ export async function localCodexReview(
         okExitCodes: 'any',
         timeoutMs: 54 * MINUTE,
         maxOutputBytes: 8 * 1024 * 1024,
-        // Findings are counted in the text, so a review that is cut short is no review.
-        overflow: 'fail',
         onError: 'return',
       },
     );
     if (!review.ok)
       return failed(`codex review failed to run: ${review.error.message}`, { deps, log });
-    const text = stripAnsi(review.value.stdout).trim();
+    const { stdout, stderr } = review.value;
+    // A review that was cut still gates on the findings that are left, and its file marks the gap.
+    const text = stripAnsi(std.text.excerpt(stdout)).trim();
     const file = `${stem}.md`;
     await ctx.writeFile(at('file'), file, `${text}\n`, { allowOutsideCwd: true });
     const counts = reviewFindings(text);
@@ -191,7 +192,7 @@ export async function localCodexReview(
       priorities: counts.priorities,
       error:
         review.value.code !== 0
-          ? `codex review exited ${String(review.value.code)}: ${tail(stripAnsi(review.value.stderr), 5)}`
+          ? `codex review exited ${String(review.value.code)}: ${tail(stripAnsi(std.text.excerpt(stderr)), 5)}`
           : text
             ? null
             : 'codex review printed no review',
