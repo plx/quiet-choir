@@ -215,6 +215,28 @@
   `noteSchema` (TS7006, TS2322) when an observer poll with the same note type came earlier in the
   workflow, and TypeScript 7.0 rejected every one. The inline form always worked. Only the order of
   the members of `CommandPollSource` changes.
+- Report literal step IDs reused on a `ctx.within` view held in `let` or `var` (#532, ADR 0041).
+  QC005 checked only views in a `const`. It now also checks a `let` or `var` that has an initializer
+  and is never assigned again, for agents too. Views passed to a helper are still not checked.
+- Report literal step IDs reused through roster and bound agents (#612, ADR 0041). QC005 now covers
+  `ctx.roster.Name`, agents from `bind` and a `const` that holds one. An agent uses the ID namespace
+  of its context, so an ID shared by `ctx.claude` and `ctx.roster.Name` is a reuse. A decision
+  through a roster decider now counts as a durable effect, so QC001 reports one that is not awaited.
+  `workflow validate` can therefore fail on a workflow that passed before.
+- Stop QC005 from reporting IDs that run under different prefixes (#612, ADR 0041). It compared the
+  IDs of a helper with the workflow body around it even when the helper was passed by name, as in
+  `ctx.scope('plan', plan)`, and it treated two contexts in one function, such as
+  `compare(left, right)`, as one. It now compares a helper with the body only where the body calls
+  it directly. In a function with a context parameter of its own it checks only that context, and
+  none when there are two.
+- Keep the package text of a human `workflow list-defs` row in the fourth column (#646). A package
+  workflow without its own description now has an empty description column; before, the package text
+  moved into it.
+- Read a JSON file again when a CommonJS module requires it from outside the workflow's or package's
+  directory (#641). After an edit, a second load in the same process, such as a later run of one
+  `tick`, used the old contents while the source fingerprint had the new ones. The tsx update below
+  fixes the same problem for code. It also lets a `.cts` module that an ESM workflow or package
+  imports require `helper.cts` as `./helper.cjs`, which failed with `Cannot find module` (#644).
 - Let `defineRoster` type entries with free-form JSON controls (#710). A Claude entry with
   `mcpServers`, `settings` or `agents`, or a Codex entry with `config`, failed to type-check with
   TS2589, so authors had to hide those keys behind a cast. `DeepReadonlyOption` now stops at
@@ -841,8 +863,7 @@
   `strictProfiles: true` a bound Claude agent keeps a raw call's pairing of `profile` and `addDirs`:
   binding a profile without `claude.addDirRoots` leaves its calls no `addDirs`. A hand-written
   `AgentClient` or `WorkflowContext` wrapper now needs a `bind` member; forward it through the
-  wrapper, as in `bind: (options) => wrap(inner.bind(options))`. The durability lint does not yet
-  check literal-ID reuse through a bound agent.
+  wrapper, as in `bind: (options) => wrap(inner.bind(options))`.
 
 - Launch grants and child delegation ceilings are now opt-in, and `strictProfiles` defaults to
   `false` (#577, [ADR 0063](docs/decisions/0063-bound-agents-and-typed-rosters.md) §5). A write- or

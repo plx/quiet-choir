@@ -72,11 +72,59 @@ describe('durability lint', () => {
     },
   );
 
-  it('neither crashes on nor falsely flags calls through bound agents', () => {
-    // bind is not an effect, and bound calls with distinct IDs are clean. ID namespaces resolve
-    // only through .claude, .codex and .agent(x) receivers, so the fixture's reused ID through a
-    // bound agent goes unreported: a known coverage gap of #578, not a regression.
-    expect(found('bound-agent')).toEqual([]);
+  it('flags an ID reused through a bound agent, but not bind or distinct IDs', () => {
+    expect(found('bound-agent')).toEqual(['QC005@19']);
+  });
+
+  it('keys the IDs of roster and bound agents by the context they come from', () => {
+    // A roster agent, a decider and a raw client sharing one ID (24-26), a looped ID (28), a step
+    // and an agent under one within prefix (30), a literal within prefix in a loop (32), a const
+    // agent bound again and one from a const roster (38, 39), an agent from a const view (44), one
+    // from an inline within in a loop (46) and a voided decision (48). One agent under several
+    // prefixes, in named-map items, in its view's own scope and under a per-item prefix is clean; a
+    // destructured agent and one passed to a helper are unknown.
+    expect(found('agent-receivers')).toEqual([
+      'QC005@24',
+      'QC005@25',
+      'QC005@26',
+      'QC005@28',
+      'QC005@30',
+      'QC005@32',
+      'QC005@38',
+      'QC005@39',
+      'QC005@44',
+      'QC005@46',
+      'QC001@48',
+    ]);
+    const message = (line: number) =>
+      of('agent-receivers').find((finding) => finding.line === line)?.message;
+    expect(message(25)).toContain("Literal ID 'one' is already used at line 23");
+    expect(message(32)).toContain("Literal prefix 'q' in ctx.within(...) is inside a loop");
+    expect(message(44)).toContain("Literal ID 'nap' is already used at line 43");
+    expect(message(46)).toContain("Literal ID 'looped' is inside a loop of its ID namespace");
+  });
+
+  it('compares a helper with the body around it only where it runs under the same prefix', () => {
+    // An ID shared with a helper called in the body (26), through a standard-library callback (29)
+    // or also run by a scope (33); with a function called at once and one passed to a package (36,
+    // 37); reused (43) and looped (44) in a function passed to a scope; and reused in a helper with
+    // its own context (50). Clean: helpers run by a scope, phase, named map, workflow function or a
+    // package function given the context, helpers in an object, functions that see two contexts
+    // and helpers called in exclusive branches.
+    expect(found('qc005-helpers')).toEqual([
+      'QC005@26',
+      'QC005@29',
+      'QC005@33',
+      'QC005@36',
+      'QC005@37',
+      'QC005@43',
+      'QC005@44',
+      'QC005@50',
+    ]);
+  });
+
+  it('checks let and var views and agents only while nothing writes them again', () => {
+    expect(found('qc005-let-views')).toEqual(['QC005@16', 'QC005@18', 'QC005@21']);
   });
 
   it('flags discarded effect, scope and phase promises, also through then chains', () => {

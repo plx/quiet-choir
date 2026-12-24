@@ -1283,20 +1283,26 @@ from them. Use one [`ctx.wait`](#polling-and-deadlines) for a durable choice.
 
 A literal effect ID (a string or plain template literal) used twice in one ID namespace, or inside a
 loop of it: `for`, `while`, `do`, an array callback (`map`, `forEach`, `reduce`, `sort`, ...), or
-`Array.from` with a mapper. The receiver is the context (`ctx`, `ctx.claude`, `ctx.codex`,
-`ctx.agent(name)`, `ctx.exec`, `ctx.exec.json`), a `const a = ctx.within('a')` view or an inline
-`ctx.within('a')`. The namespace is the literal prefix path, as the runtime builds it:
+`Array.from` with a mapper. The receiver is the context (`ctx`, `ctx.exec`, `ctx.exec.json`), an
+agent of it (`ctx.roster.Name`, `ctx.claude`, `ctx.codex`, `ctx.agent(name)`, or `.bind(...)` on
+one), or a `ctx.within('a')` view. A view or agent may be held in a `const`, or in a `let` or `var`
+that is never assigned again. An agent uses the namespace of its context, so `ctx.roster.Name` and
+`ctx.claude` share IDs. The namespace is the literal prefix path, as the runtime builds it:
 `ctx.scope('a', ...)` and `ctx.within('a')` both give `a/`, so `a/x` and `b/x` are distinct while
 two `ctx.scope('s', ...)` blocks share `s/`. The workflow function, a named-map mapper, a child
 workflow and a non-literal prefix (`ctx.within(ctx.id('item', item))`) each start a separate
-namespace. A view keeps its own path, except inside a scope or named map launched through it, where
-it uses that callback's path; root calls in a view's `phase` body use the view's path. A literal
-`ctx.scope('x', ...)` or `ctx.within('x')` created inside a loop is reported at the prefix when a
-literal-ID effect runs under it. Reuse in different branches of one `if`/`else`, `?:` or `switch`,
-or in an `if` branch that ends in `return`/`throw` versus code after it in the same function, is not
-reported; a `return` inside a nested function or scope callback does not count. Use `ctx.id(...)`
-for the ID or the prefix, or a named map. Views stored in `let`/`var`, destructured or passed to a
-helper are not checked.
+namespace. So does a function in the body that can run under another prefix, such as one passed by
+name (`ctx.scope('plan', plan)`), stored in an object or given to a function of your own; a function
+that the body also calls directly by name shares the body's namespace. A view keeps its own path,
+except inside a scope or named map launched through it, where it uses that callback's path; root
+calls in a view's `phase` body use the view's path. A literal `ctx.scope('x', ...)` or
+`ctx.within('x')` created inside a loop is reported at the prefix when a literal-ID effect runs
+under it. Reuse in different branches of one `if`/`else`, `?:` or `switch`, or in an `if` branch
+that ends in `return`/`throw` versus code after it in the same function, is not reported; a `return`
+inside a nested function or scope callback does not count. Use `ctx.id(...)` for the ID or the
+prefix, or a named map. Views and agents that are reassigned, destructured or passed to a helper are
+not checked. A function with a context parameter of its own is checked only for that context, and
+not at all when it has two.
 
 #### Suppress a finding
 
@@ -1312,8 +1318,7 @@ callback passed by name and direct calls by name from a callback to same-file `c
 function declarations, but not imports, `let`/`var`, parameters, destructuring, method calls or
 callbacks passed on (`items.map(helper)`), and an options object stored in an untyped variable is
 not a callback zone. A `Date.now()` in a helper that only callbacks call is still reported where the
-helper is written; move it into the callback or suppress it. It does not check literal `ctx.scope`
-or `ctx.within` prefixes inside loops, IDs on a `ctx.within(...)` context, or reads through
+helper is written; move it into the callback or suppress it. It does not check reads through
 `fs/promises` and `child_process`. Runtime guards still catch duplicate IDs and nested effects when
 they execute.
 

@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { compactWorkflowMetadata } from '../../cli/workflow-metadata-view.js';
 import { WorkflowCommand } from '../../cli/workflow-command.js';
 import { WorkflowExecutor } from '../../workflow/loader/executor.js';
+import type { ValidatedWorkflow } from '../../workflow/loader/model.js';
 import { listingName } from '../../workflow/loader/registry.js';
 
 export default class WorkflowListDefinitions extends WorkflowCommand {
@@ -60,12 +61,17 @@ export default class WorkflowListDefinitions extends WorkflowCommand {
                 workflow: compactWorkflowMetadata(entry.workflow, entry.entrypoint),
               })),
             },
-        result.definitions
-          .map(
-            (entry) =>
-              `${listingName(entry)}@${entry.workflow.version}\t${entry.entrypoint}${entry.workflow.description ? `\t${entry.workflow.description}` : ''}${entry.package?.description ? `\tpackage ${entry.package.name}@${entry.package.version}: ${entry.package.description}` : ''}`,
-          )
-          .join('\n') || 'No workflow definitions found.',
+        result.definitions.map(row).join('\n') || 'No workflow definitions found.',
       );
   }
+}
+
+/** A tab-separated human row; the description column is empty rather than missing before a package. */
+function row(entry: ValidatedWorkflow): string {
+  const columns = [`${listingName(entry)}@${entry.workflow.version}`, entry.entrypoint];
+  const { description } = entry.workflow;
+  const pkg = entry.package;
+  if (description || pkg?.description) columns.push(description ?? '');
+  if (pkg?.description) columns.push(`package ${pkg.name}@${pkg.version}: ${pkg.description}`);
+  return columns.join('\t');
 }

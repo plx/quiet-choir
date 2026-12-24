@@ -2,9 +2,9 @@ import { defineWorkflow, z } from '../../../src/index.js';
 
 const verdict = z.object({ ok: z.boolean() });
 
-// Calls through bound agents (ADR 0063): binding is not an effect, and distinct IDs are clean.
-// The lint resolves ID namespaces only through .claude, .codex and .agent(x) receivers, so the
-// reused 'again' ID through a bound agent is not reported (a known coverage gap, not a finding).
+// Calls through bound agents (ADR 0063): binding is not an effect, and distinct IDs are clean. A
+// bound agent uses the ID namespace of the context it was bound from, so the reused 'again' ID is
+// reported.
 export default defineWorkflow({
   name: 'durability-bound-agent',
   version: '1',
