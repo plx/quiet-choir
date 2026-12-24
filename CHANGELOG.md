@@ -113,6 +113,11 @@
   there at the wrong moment failed the whole run. The fetch now runs up to four times within a few
   seconds. The message of Git 2.51 to 2.53 for the same race is recognized too. Any other failure
   still fails at once.
+- Build the rosters of the bundled merge-down and execute-epic-ticket packages from
+  `quiet-choir/std` (#671): `std.claude.shell` and `editShell`, `std.bash`, `std.tiers` and
+  `std.limits`. Every entry keeps its tools, rules, model, effort and limits, so completed agent
+  calls keep their identity. An unfinished run still needs `--accept-code-change` to resume, as
+  after any edit of a package.
 - Point a repeated `workflow cancel` at the next tick after a force-kill, not at `workflow unlock`
   (#491; amends ADR 0058). Following the old advice made the kept cancel request useless. The
   `run.locked` refusal now says that the next `workflow tick` ends the run, with

@@ -333,7 +333,7 @@ the follow-up epic body and section) and by the headless shell rules every agent
 Awkwardness met in the port, filed with this change under the follow-up epic, or extending existing
 issues:
 
-| Gap                                                                                                     | ADR       | Issue          |
-| ------------------------------------------------------------------------------------------------------- | --------- | -------------- |
-| `ctx.worktree` cannot be rehearsed under `--dry-run`, and a handle cannot adopt a branch across runs    | 0063      | #681           |
-| Package mechanics (command wrappers, the check-suite runner) are imported across packages, not in `std` | 0063/0065 | #685; see #671 |
+| Gap                                                                                                     | ADR       | Issue |
+| ------------------------------------------------------------------------------------------------------- | --------- | ----- |
+| `ctx.worktree` cannot be rehearsed under `--dry-run`, and a handle cannot adopt a branch across runs    | 0063      | #681  |
+| Package mechanics (command wrappers, the check-suite runner) are imported across packages, not in `std` | 0063/0065 | #685  |

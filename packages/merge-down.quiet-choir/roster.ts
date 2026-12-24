@@ -1,7 +1,7 @@
 // The tier map as a roster (ADR 0063): the native script's models and efforts, with the tools and
-// limits a headless Claude Code call needs. Mechanic, Surgeon and Scribe spread std.tiers; Reviewer
-// (opus, medium) and Judge (opus, xhigh) are local. There is no Clerk or Copyist: every mechanical
-// step is a durable effect now.
+// limits a headless Claude Code call needs. Each entry is a std.claude shell, then a std.tiers tier,
+// then std.limits; only Reviewer (opus, medium) has no std tier. There is no Clerk or Copyist: every
+// mechanical step is a durable effect now.
 //
 // Each agent works with its cwd set to the PR worktree and the state directory added, so its prompt
 // uses plain `git` and `npx` commands, and the allowed shell patterns below are what the prompts
@@ -14,100 +14,52 @@ import { defineRoster, type Agent, type WorkflowContext } from 'quiet-choir';
 import * as std from 'quiet-choir/std';
 import type { Toolchain } from './contracts.js';
 
-const read = ['Read', 'Grep', 'Glob'];
-const edit = [...read, 'Edit', 'Write'];
+// What every role may run: read-only git, gh, ls and wc.
 const inspect = [
-  'Bash(git log:*)',
-  'Bash(git diff:*)',
-  'Bash(git show:*)',
-  'Bash(git status:*)',
-  'Bash(git rev-parse:*)',
-  'Bash(git blame:*)',
-  'Bash(git ls-files:*)',
-  'Bash(git grep:*)',
-  'Bash(gh issue view:*)',
-  'Bash(gh issue list:*)',
-  'Bash(gh pr view:*)',
-  'Bash(gh pr checks:*)',
-  'Bash(gh run view:*)',
-  'Bash(ls:*)',
-  'Bash(wc:*)',
-];
-const verify = [
-  'Bash(npx tsc:*)',
-  'Bash(npx eslint:*)',
-  'Bash(npx prettier:*)',
-  'Bash(npx vitest:*)',
-  'Bash(node --test:*)',
+  ...std.bash.gitRead,
+  std.bash.rule('gh', 'issue', 'view'),
+  std.bash.rule('gh', 'issue', 'list'),
+  std.bash.rule('gh', 'pr', 'view'),
+  std.bash.rule('gh', 'pr', 'checks'),
+  std.bash.rule('gh', 'run', 'view'),
+  ...std.bash.files,
 ];
 // `git clean -f -- <path>` deletes an untracked file (#690). Git keeps it inside the worktree and off
 // tracked and ignored files; an `rm -f` rule would have neither limit.
-const commit = [
-  'Bash(git clean -f --:*)',
-  'Bash(git add:*)',
-  'Bash(git commit:*)',
-  'Bash(git rm:*)',
-  'Bash(git mv:*)',
-  'Bash(git checkout --ours:*)',
-  'Bash(git checkout --theirs:*)',
-  'Bash(git -c core.editor=true rebase --continue:*)',
-];
-const change = [...commit, 'Bash(npm install:*)', 'Bash(npm ci:*)'];
-const noPush = ['Bash(git push:*)'];
+const clean = std.bash.rule('git', 'clean', '-f', '--');
+// What the editing roles add: commits, and conflict resolution during a rebase.
+const commit = [clean, ...std.bash.gitCommit, ...std.bash.gitRebase];
 
-const reader = {
-  tools: [...read, 'Bash'],
-  allowedTools: [...read, ...inspect, ...verify],
-  disallowedTools: noPush,
-};
-const editor = {
-  tools: [...edit, 'Bash'],
-  allowedTools: [...edit, ...inspect, ...verify, ...change],
-  disallowedTools: noPush,
-};
+const reader = std.claude.shell([...inspect, ...std.bash.nodeCheck]);
+const editor = std.claude.editShell([
+  ...inspect,
+  ...std.bash.nodeCheck,
+  ...commit,
+  std.bash.rule('npm', 'install'),
+  std.bash.rule('npm', 'ci'),
+]);
 
 const entries = {
   Reviewer: {
-    harness: 'claude',
+    ...reader,
     model: 'opus',
     effort: 'medium',
     description: 'First-pass review against the issue and thread triage; never edits.',
-    ...reader,
+    ...std.limits.Hour,
     maxTurns: 120,
     maxBudgetUsd: 15,
-    timeoutMs: 3_600_000,
   },
   Judge: {
-    harness: 'claude',
-    model: 'opus',
-    effort: 'xhigh',
-    description: 'Escalated review only; its assessment replaces the first pass.',
     ...reader,
+    ...std.tiers.Judge,
+    description: 'Escalated review only; its assessment replaces the first pass.',
     maxTurns: 150,
     maxBudgetUsd: 25,
     timeoutMs: 5_400_000,
   },
-  Mechanic: {
-    ...std.tiers.Mechanic,
-    ...editor,
-    maxTurns: 200,
-    maxBudgetUsd: 15,
-    timeoutMs: 7_200_000,
-  },
-  Surgeon: {
-    ...std.tiers.Surgeon,
-    ...editor,
-    maxTurns: 200,
-    maxBudgetUsd: 25,
-    timeoutMs: 7_200_000,
-  },
-  Scribe: {
-    ...std.tiers.Scribe,
-    ...reader,
-    maxTurns: 60,
-    maxBudgetUsd: 5,
-    timeoutMs: 1_800_000,
-  },
+  Mechanic: { ...editor, ...std.tiers.Mechanic, ...std.limits.Long, maxBudgetUsd: 15 },
+  Surgeon: { ...editor, ...std.tiers.Surgeon, ...std.limits.Long },
+  Scribe: { ...reader, ...std.tiers.Scribe, ...std.limits.Extended, maxTurns: 60 },
 } as const;
 
 export const roster = defineRoster(entries);
@@ -122,15 +74,22 @@ export type Staff = Record<keyof typeof entries, Agent>;
  * entries, rather than declared twice.
  */
 export function toolchainAgents(ctx: WorkflowContext, toolchain: Toolchain): Staff {
+  // Not std.claude.shell: a toolchain may give a bare `Bash` rule, which that function refuses.
   const reading = {
-    tools: [...read, 'Bash'],
-    allowedTools: [...read, ...inspect, ...toolchain.read],
+    tools: reader.tools,
+    allowedTools: [...std.claude.ReadOnly.tools, ...inspect, ...toolchain.read],
   };
   const editing = {
-    tools: [...edit, 'Bash'],
-    allowedTools: [...edit, ...inspect, ...toolchain.read, ...commit, ...toolchain.edit],
+    tools: editor.tools,
+    allowedTools: [
+      ...std.claude.Edit.tools,
+      ...inspect,
+      ...toolchain.read,
+      ...commit,
+      ...toolchain.edit,
+    ],
   };
-  const role = (name: keyof typeof entries, shell: typeof reading): Agent => {
+  const role = (name: keyof typeof entries, shell: typeof reading | typeof editing): Agent => {
     const entry = entries[name];
     return ctx.claude.bind({
       model: entry.model,
@@ -139,7 +98,7 @@ export function toolchainAgents(ctx: WorkflowContext, toolchain: Toolchain): Sta
       maxBudgetUsd: entry.maxBudgetUsd,
       timeoutMs: entry.timeoutMs,
       ...shell,
-      disallowedTools: noPush,
+      disallowedTools: entry.disallowedTools,
     });
   };
   return {

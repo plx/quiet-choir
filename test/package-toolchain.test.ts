@@ -121,6 +121,15 @@ describe.each([
         expect.arrayContaining([...swift.edit, 'Edit', 'Bash(git commit:*)']),
       );
   });
+
+  it('accepts a bare Bash rule, which allows every command', () => {
+    const open = Toolchain.parse({ read: ['Bash'], guidance: 'Run what you need.' });
+    const any = module.toolchainAgents(binder, open);
+    for (const name of [...readers, ...editors]) {
+      expect(any[name]?.allowedTools).toContain('Bash');
+      expect(any[name]?.disallowedTools).toEqual(['Bash(git push:*)']);
+    }
+  });
 });
 
 describe.each([

@@ -1,9 +1,9 @@
 // quiet-choir/std roster side: std.bash rules, the std.claude web and shell fragments, std.limits,
 // std.personas, std.roles and std.rosters. Every entry is golden-tested through the capability
 // manifest of a workflow that uses it (the access class the runtime derives, and the values it
-// resolves), and the shell fragments reproduce the hand-written blocks of the bundled package
-// rosters exactly. The type assertions are checked by `npm run typecheck`: a workflow body that
-// never runs holds one `@ts-expect-error` per rejected entry.
+// resolves). The rosters of the bundled packages are built from these fragments, so their entries
+// are pinned here as literal values. The type assertions are checked by `npm run typecheck`: a
+// workflow body that never runs holds one `@ts-expect-error` per rejected entry.
 import { createHash } from 'node:crypto';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
@@ -26,9 +26,9 @@ import * as rosters from '../src/std/rosters.js';
 import * as tiers from '../src/std/tiers.js';
 
 // The package rosters import `quiet-choir` and `quiet-choir/std`, which resolve to dist/; map them
-// to src/ as the package suites do. They read only std.tiers.
+// to src/ as the package suites do.
 vi.mock('quiet-choir', () => import('../src/index.js'));
-vi.mock('quiet-choir/std', async () => ({ tiers: await import('../src/std/tiers.js') }));
+vi.mock('quiet-choir/std', () => import('../src/std/index.js'));
 
 const base = { version: '1', input: z.null(), output: z.null() } as const;
 
@@ -55,12 +55,6 @@ async function packageRoster(name: string): Promise<Readonly<Record<string, unkn
   const url = new URL(`../packages/${name}.quiet-choir/roster.ts`, import.meta.url);
   const module = (await import(url.href)) as { roster: Readonly<Record<string, unknown>> };
   return module.roster;
-}
-
-/** The capability keys of a package roster entry, for comparison with a std fragment. */
-function capabilityKeys(entry: unknown): unknown {
-  const { tools, allowedTools, disallowedTools } = entry as Record<string, unknown>;
-  return { tools, allowedTools, disallowedTools };
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -335,57 +329,167 @@ describe('std.claude shells and Web', () => {
     expect(() => call(claude.shell)).toThrow(message);
     expect(() => call(claude.editShell)).toThrow(/^std\.claude\.editShell /u);
   });
+});
 
-  it('reproduces the reader and editor blocks of the bundled package rosters exactly', async () => {
-    const epic = await packageRoster('execute-epic-ticket');
-    const mergeDown = await packageRoster('merge-down');
-    const gh = (commands: readonly string[]): string[] =>
-      bash.ghRead.filter((rule) => commands.includes(rule.slice('Bash(gh '.length, -':*)'.length)));
-    const epicInspect = [
-      ...bash.gitRead,
-      ...gh(['issue view', 'issue list', 'pr view', 'pr list', 'run view']),
-      ...bash.files,
+// An entry's tools and rules are step identity (ADR 0005): a change of a value below re-runs, or
+// refuses on resume, every agent call the package's unfinished runs have completed. So these are
+// literals, not std fragments, and changing one is a decision to state.
+describe('the rosters of the bundled packages', () => {
+  const gitRead = [
+    'Bash(git log:*)',
+    'Bash(git diff:*)',
+    'Bash(git show:*)',
+    'Bash(git status:*)',
+    'Bash(git rev-parse:*)',
+    'Bash(git blame:*)',
+    'Bash(git ls-files:*)',
+    'Bash(git grep:*)',
+  ];
+  const checks = [
+    'Bash(npx tsc:*)',
+    'Bash(npx eslint:*)',
+    'Bash(npx prettier:*)',
+    'Bash(npx vitest:*)',
+    'Bash(node --test:*)',
+  ];
+  const noPush = ['Bash(git push:*)'];
+  const read = ['Read', 'Grep', 'Glob'];
+  const edit = [...read, 'Edit', 'Write'];
+  const reader = (rules: readonly string[]) => ({
+    harness: 'claude',
+    tools: [...read, 'Bash'],
+    allowedTools: [...read, ...rules],
+    disallowedTools: noPush,
+  });
+  const editor = (rules: readonly string[]) => ({
+    harness: 'claude',
+    tools: [...edit, 'Bash'],
+    allowedTools: [...edit, ...rules],
+    disallowedTools: noPush,
+  });
+  const mechanic = {
+    model: 'sonnet',
+    effort: 'high',
+    description: 'Implements mechanical changes.',
+    maxTurns: 200,
+    maxBudgetUsd: 15,
+    timeoutMs: 7_200_000,
+  };
+  const surgeon = {
+    model: 'opus',
+    effort: 'high',
+    description: 'Implements subtle changes; takes over when a mechanic fails.',
+    maxTurns: 200,
+    maxBudgetUsd: 25,
+    timeoutMs: 7_200_000,
+  };
+  const scribe = {
+    model: 'sonnet',
+    effort: 'medium',
+    description: 'Writes descriptions and summaries.',
+    maxTurns: 60,
+    maxBudgetUsd: 5,
+    timeoutMs: 1_800_000,
+  };
+
+  it('merge-down', async () => {
+    const reading = [
+      ...gitRead,
+      'Bash(gh issue view:*)',
+      'Bash(gh issue list:*)',
+      'Bash(gh pr view:*)',
+      'Bash(gh pr checks:*)',
+      'Bash(gh run view:*)',
+      'Bash(ls:*)',
+      'Bash(wc:*)',
+      ...checks,
     ];
-    const mergeInspect = [
-      ...bash.gitRead,
-      ...gh(['issue view', 'issue list', 'pr view', 'pr checks', 'run view']),
-      ...bash.files,
+    const editing = [
+      ...reading,
+      'Bash(git clean -f --:*)',
+      'Bash(git add:*)',
+      'Bash(git commit:*)',
+      'Bash(git rm:*)',
+      'Bash(git mv:*)',
+      'Bash(git checkout --ours:*)',
+      'Bash(git checkout --theirs:*)',
+      'Bash(git -c core.editor=true rebase --continue:*)',
+      'Bash(npm install:*)',
+      'Bash(npm ci:*)',
     ];
-    const reader = (inspect: readonly string[]): unknown =>
-      capabilityKeys(claude.shell([...inspect, ...bash.nodeCheck]));
-    const clean = bash.rule('git', 'clean', '-f', '--');
-    const epicEditor = capabilityKeys(
-      claude.editShell([
-        ...epicInspect,
-        ...bash.nodeCheck,
-        clean,
-        ...bash.gitCommit,
-        ...bash.npmInstall,
-        ...bash.npmRun('build', 'typecheck', 'lint', 'packages:rehearse'),
-      ]),
-    );
-    const mergeEditor = capabilityKeys(
-      claude.editShell([
-        ...mergeInspect,
-        ...bash.nodeCheck,
-        clean,
-        ...bash.gitCommit,
-        ...bash.gitRebase,
-        ...[...bash.npmInstall].reverse(),
-      ]),
-    );
-    for (const name of ['Planner', 'Skeptic', 'Scribe'])
-      expect(capabilityKeys(epic[name]), name).toEqual(reader(epicInspect));
-    for (const name of ['Mechanic', 'Surgeon'])
-      expect(capabilityKeys(epic[name]), name).toEqual(epicEditor);
-    for (const name of ['Reviewer', 'Judge', 'Scribe'])
-      expect(capabilityKeys(mergeDown[name]), name).toEqual(reader(mergeInspect));
-    for (const name of ['Mechanic', 'Surgeon'])
-      expect(capabilityKeys(mergeDown[name]), name).toEqual(mergeEditor);
-    // Judge's local model and effort are std.tiers.Judge.
-    expect(mergeDown['Judge']).toMatchObject({
-      model: tiers.Judge.model,
-      effort: tiers.Judge.effort,
+    expect(await packageRoster('merge-down')).toEqual({
+      Reviewer: {
+        ...reader(reading),
+        model: 'opus',
+        effort: 'medium',
+        description: 'First-pass review against the issue and thread triage; never edits.',
+        maxTurns: 120,
+        maxBudgetUsd: 15,
+        timeoutMs: 3_600_000,
+      },
+      Judge: {
+        ...reader(reading),
+        model: 'opus',
+        effort: 'xhigh',
+        description: 'Escalated review only; its assessment replaces the first pass.',
+        maxTurns: 150,
+        maxBudgetUsd: 25,
+        timeoutMs: 5_400_000,
+      },
+      Mechanic: { ...editor(editing), ...mechanic },
+      Surgeon: { ...editor(editing), ...surgeon },
+      Scribe: { ...reader(reading), ...scribe },
+    });
+  });
+
+  it('execute-epic-ticket', async () => {
+    const reading = [
+      ...gitRead,
+      'Bash(gh issue view:*)',
+      'Bash(gh issue list:*)',
+      'Bash(gh pr view:*)',
+      'Bash(gh pr list:*)',
+      'Bash(gh run view:*)',
+      'Bash(ls:*)',
+      'Bash(wc:*)',
+      ...checks,
+    ];
+    const editing = [
+      ...reading,
+      'Bash(git clean -f --:*)',
+      'Bash(git add:*)',
+      'Bash(git commit:*)',
+      'Bash(git rm:*)',
+      'Bash(git mv:*)',
+      'Bash(npm ci:*)',
+      'Bash(npm install:*)',
+      'Bash(npm run build:*)',
+      'Bash(npm run typecheck:*)',
+      'Bash(npm run lint:*)',
+      'Bash(npm run packages:rehearse:*)',
+    ];
+    expect(await packageRoster('execute-epic-ticket')).toEqual({
+      Planner: {
+        ...reader(reading),
+        model: 'opus',
+        effort: 'high',
+        description: 'Decides whether a ticket is ready, and plans it; never edits.',
+        maxTurns: 150,
+        maxBudgetUsd: 20,
+        timeoutMs: 5_400_000,
+      },
+      Skeptic: {
+        ...reader(reading),
+        model: 'opus',
+        effort: 'medium',
+        description: 'Tries to prove an obsolete verdict wrong before a ticket is closed.',
+        maxTurns: 100,
+        maxBudgetUsd: 10,
+        timeoutMs: 3_600_000,
+      },
+      Mechanic: { ...editor(editing), ...mechanic },
+      Surgeon: { ...editor(editing), ...surgeon },
+      Scribe: { ...reader(reading), ...scribe },
     });
   });
 });

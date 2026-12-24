@@ -2,8 +2,8 @@
  * `Bash(...)` permission rules for shell-capable Claude entries (`std.claude.shell` and
  * `std.claude.editShell`). Each rule is a Claude Code prefix rule, `Bash(<command>:*)`, which
  * approves the command with any arguments; the sets below are frozen arrays to spread into one
- * allowlist. The rule strings match the ones the bundled package rosters spell by hand, so an entry
- * built from them is the same configuration as that list in the same order.
+ * allowlist. An entry built from them is the same configuration as one that spells the same rules by
+ * hand in the same order; the bundled package rosters are built from them.
  *
  * ```ts
  * import * as std from 'quiet-choir/std';

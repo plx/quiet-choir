@@ -257,9 +257,10 @@ invalid input fails before the run starts.
   Dependabot PR that does not close itself within 90 s of its closing comment is closed with
   `pr.close`, and `notes` says so. One merged instead of closed meanwhile is `blocked` at `close`
   (its merge commit in `mergeCommit` when the wait saw it).
-- **The follow-up epic** gets each new follow-up as a sub-issue, then one `- [ ] #N title` line each
-  at the end of its checklist, as natively. A body that someone else keeps editing is left alone
-  after five reads, and `notes` names the lines it lacks.
+- **The follow-up epic** gets each new follow-up as a sub-issue (GitHub allows 100 per parent; past
+  that the follow-up is filed without the link and only the checklist lists it), then one
+  `- [ ] #N title` line each at the end of its checklist, as natively. A body that someone else
+  keeps editing is left alone after five reads, and `notes` names the lines it lacks.
 - **Closing links** are confirmed by a bounded poll; the native script's re-save of the body after a
   retarget is not repeated. A missing link is a note, and land closes the issue explicitly.
 - **A retarget with nothing to push** leaves CI as it ran against the old base, since only the push
@@ -381,5 +382,4 @@ follow-up epic #594:
 | Gap                                                                                       | ADR       | Issue |
 | ----------------------------------------------------------------------------------------- | --------- | ----- |
 | The Codex harness has no review mode, so `codex review` is a command effect               | 0063      | #670  |
-| `std` has no shell-capable roster fragment and no limits sized for long fix rounds        | 0063      | #671  |
 | `identity: 'version'` is internal, but package mechanics need source-independent identity | 0063/0065 | #672  |
