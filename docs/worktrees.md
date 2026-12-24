@@ -36,10 +36,11 @@ directory, with the repository's objects as a read-only alternate, that is remov
 rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves only
 during the rehearsal and differs from a later real run's. A preview into the checkout also fails when an untracked or ignored file is in its way. A merge that already recorded its preparation is previewed from the recorded base, inputs, date, identity and result, as a resume continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it fails with a configuration error. The rehearsal report marks synthesized calls with `worktree.synthesized` and lists the merges under `merges`, with `merged` and `conflicts`; no refs, worktrees, cache directories or repository objects are created. To see real captures or run a local step's callback, rehearse with a fixture harness in a temporary repository: Git, commands, and local callbacks remain real, while agent responses incur no model calls.
 
-The source directory must belong to a Git working tree with committed history. Dirty source files
-produce a warning: isolated calls start from committed files only. Unmet prerequisites (Git version,
-repository, cache root, isolated `cwd`, or a foreign handle) are configuration failures: they are
-never retried or settled as data, so correcting them and resuming runs the call live.
+The source directory must belong to a Git working tree with committed history. Isolated calls and
+handles start from a commit, so [commit or stash first](#commit-or-stash-before-the-run). Unmet
+prerequisites (Git version, repository, cache root, isolated `cwd`, or a foreign handle) are
+configuration failures: they are never retried or settled as data, so correcting them and resuming
+runs the call live.
 
 ```ts
 // roster: { Editor: { harness: 'codex', sandbox: 'workspace-write' } }
@@ -114,6 +115,21 @@ The directory is a cache, and a completed attempt's directory is removed as soon
 saved. Pinned commits are the durable record. Completed replay runs neither Git nor the harness.
 Effects remain at least once: a crash before checkpoint completion may repeat an agent call, and
 external writes outside the isolated tree are not rolled back.
+
+### Commit or stash before the run
+
+Isolated work starts from a commit, never from the files in your checkout. Uncommitted edits and
+untracked files are not in it, and the run records a warning when there are any. Before you start:
+
+- Commit what the agents must see, on a temporary branch if you like. This includes a workflow that
+  reviews your current changes.
+- Stash the rest with `git stash` if the run publishes to the checkout, because such a merge
+  [refuses](#publish-to-the-checkout) uncommitted changes to tracked files.
+
+The runtime does not make a commit of your working tree by itself. New files are part of the work,
+so it would have to take in every untracked file that Git does not ignore. A forgotten `.env` would
+then be shown to the agents, and stay in the repository's objects after the run. When you commit,
+you see what goes in.
 
 ### Calls that only read
 
