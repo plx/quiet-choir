@@ -14,6 +14,11 @@
   (`savedReports`). An attempt whose last report was refused now keeps that report as its `response`
   however the session ended; before, a session that ended at a limit kept its last message. A fork
   never uses such a report. Run records use schema revision 37.
+- Keep the result's own fields out of the record check of a dry run (#949). A `--dry-run` that
+  stopped at a question or an unresolved wait said in `rehearsal.summary.warnings` that its record
+  has fields that this build does not know: `pending` and `resumeCommand`. A completed dry run with
+  a warning of its own said the same about `warnings`. The records were fine. Nothing else in the
+  report changes.
 - Never move a branch that a step checked out on a `ctx.worktree` handle (#948; amends ADR 0022).
   The reset before the next step was a plain `git reset --hard`. When a command or an agent had
   checked out a branch, the reset moved that branch in the user's repository, and its commits were

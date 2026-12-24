@@ -16,7 +16,7 @@ import type {
 } from '../runtime/model.js';
 import { helperRefinementsKey } from '../runtime/helper-refinements.js';
 import { matchesStepGlob, policyOverrideSchema, type ExecutionPolicy } from '../runtime/policy.js';
-import type { RunOptions, WorkflowEvent } from '../runtime/runner.js';
+import type { RunOptions, SuspendedRun, WorkflowEvent, WorkflowRun } from '../runtime/runner.js';
 import type { DecisionFixtureRequest, DecisionFixtureResponse } from '../runtime/decisions.js';
 import { readRequiredRun } from '../runtime/read-required-run.js';
 import { refuseRecordSchemaDrift, type RunRecord } from '../runtime/store.js';
@@ -179,6 +179,21 @@ export interface RehearsalReport {
   /** IDs of the global fixture file's `steps` entries that stubbed no step. */
   readonly staleStepFixtures: readonly string[];
   readonly warnings: readonly string[];
+}
+
+/** The keys that only the result of `runWorkflow` has, beside those of the record. */
+const resultOnlyKeys: Readonly<
+  Record<Exclude<keyof SuspendedRun | keyof WorkflowRun<unknown>, keyof RunRecord>, true>
+> = { pending: true, resumeCommand: true, warnings: true };
+
+/**
+ * The record in the result of a run. A key that only the result has would otherwise count as a field
+ * of a newer build (#949).
+ */
+function resultRecord(run: RunRecord): RunRecord {
+  return Object.fromEntries(
+    Object.entries(run).filter(([key]) => !Object.hasOwn(resultOnlyKeys, key)),
+  ) as unknown as RunRecord;
 }
 
 /** Process-free harness and observation collector; never delegates metadata or invoke to CliHarness. @internal */
@@ -527,7 +542,12 @@ export class RehearsalHarness extends FixtureHarness {
         record === null || (outcome === 'failed' && !this.bodyStarted)
           ? null
           : // The rehearsal owned its temporary run and has released it.
-            summarizeRun(record, { locked: false, owner: null, processes: [], locks: [] }),
+            summarizeRun(resultRecord(record), {
+              locked: false,
+              owner: null,
+              processes: [],
+              locks: [],
+            }),
       calls: this.calls,
       commands: this.commands,
       decisions: this.decisions,
