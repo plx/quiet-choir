@@ -270,6 +270,10 @@ call already ran outside a child. In detail:
   denial policy and web-search mode that a child role leaves out. If a grant changed those, adding
   one on a resume would change the identity of completed child steps. A parent role of the same name
   on another harness supplies nothing to a covered role.
+- The operator's `--profile` rules reach every depth. Before, a role deep in the tree always had a
+  parent role in each workflow above it, and took the rules from there. Now a workflow in between
+  may lack it, so a `*` rule, and a rule for a role that a child does not have, go on to that
+  child's own children.
 
 Considered and not chosen: keeping children stricter and saying so in the refusal. An operator would
 have had to run each child package on its own.

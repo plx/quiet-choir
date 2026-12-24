@@ -418,6 +418,40 @@ describe('unit delegation ceilings', () => {
     );
     expect(() => delegateCapabilities(orphan, root, [], {}, [], {}, false)).not.toThrow();
   });
+
+  it('renames an override rule along a role map and keeps the order of the rules (#873)', () => {
+    const reader = { harness: 'claude', tools: ['Read'], maxTurns: 40 } as const;
+    const root = resolveCapabilities({ roster: defineRoster({ Judge: reader, Reader: reader }) });
+    const child = delegateCapabilities(
+      declaration('child', defineRoster({ Judge: reader, Critic: reader })),
+      root,
+      [],
+      {},
+      [
+        { profile: 'Reader', maxTurns: 9 },
+        { profile: '*', timeoutMs: 5_000 },
+        { profile: 'Judge', maxTurns: 7 },
+        { profile: 'Reader', maxTurns: 8 },
+      ],
+      { profiles: { Judge: 'Reader', Critic: 'Reader' } },
+      true,
+    );
+    // The child's Judge stands for the parent's Reader, so the parent's Judge rule ends here. The
+    // child has no Reader, so that rule also goes on by its own name, for the child's children.
+    expect(child.overrides).toEqual([
+      { profile: 'Critic', maxTurns: 9 },
+      { profile: 'Judge', maxTurns: 9 },
+      { profile: 'Reader', maxTurns: 9 },
+      { profile: '*', timeoutMs: 5_000 },
+      { profile: 'Critic', maxTurns: 8 },
+      { profile: 'Judge', maxTurns: 8 },
+      { profile: 'Reader', maxTurns: 8 },
+    ]);
+    expect(child.limits('Judge', { maxTurns: 40, timeoutMs: 60_000 })).toMatchObject({
+      maxTurns: 8,
+      timeoutMs: 5_000,
+    });
+  });
 });
 
 /** A fake harness whose requests are recorded; it answers `text` and optional extras. */
@@ -975,6 +1009,73 @@ describe('inline child delegation', () => {
     expect(invoke.mock.calls[1]?.[1].policy?.timeoutMs).toBe(300_000);
     // Fixer has no parent role, so its own limits hold, and the operator's '*' rule still applies.
     expect(invoke.mock.calls[2]?.[0].options).toMatchObject({ maxTurns: 7 });
+  });
+
+  it('hands override rules down past a child that lacks the role (#873)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const shell = {
+      harness: 'claude',
+      tools: ['Read', 'Bash'],
+      maxTurns: 200,
+      maxBudgetUsd: 25,
+    } as const;
+    const land = defineWorkflow({
+      name: 'land',
+      ...base,
+      roster: defineRoster({ Reviewer: shell, Judge: shell }),
+      async run(ctx) {
+        await ctx.roster.Reviewer.text('review', { prompt: 'x' });
+        await ctx.roster.Judge.text('judge', { prompt: 'x' });
+        return null;
+      },
+    });
+    // Neither role of the landing child has an entry here.
+    const ticket = defineWorkflow({
+      name: 'ticket',
+      ...base,
+      children: [land],
+      roster: defineRoster({ Mechanic: shell }),
+      async run(ctx) {
+        await ctx.roster.Mechanic.text('implement', { prompt: 'x' });
+        return ctx.workflow('land', land, null);
+      },
+    });
+    for (const requireGrants of [false, true]) {
+      invoke.mockClear();
+      const root = defineWorkflow({
+        name: 'burndown',
+        ...base,
+        requireGrants,
+        children: [ticket],
+        roster: defineRoster({ Judge: shell }),
+        run: (ctx) => ctx.workflow('ticket', ticket, null),
+      });
+      const run = await runs.run(root, {
+        stateDir,
+        runId: `rules-${String(requireGrants)}`,
+        input: null,
+        harness,
+        grants: ['exec'],
+        profileOverrides: [
+          { profile: '*', maxTurns: 60, maxBudgetUsd: 1 },
+          { profile: 'Judge', maxTurns: 7 },
+        ],
+      });
+      expect(run.status).toBe('completed');
+      expect(
+        invoke.mock.calls.map(([request]) => {
+          const { maxTurns, maxBudgetUsd } = request.options as ClaudeOptions;
+          return [request.stepId, maxTurns, maxBudgetUsd];
+        }),
+      ).toEqual([
+        ['ticket/implement', 60, 1],
+        ['ticket/land/review', 60, 1],
+        ['ticket/land/judge', 7, 1],
+      ]);
+    }
   });
 
   it('ignores a child definition requireGrants: the root decides for every child', async ({

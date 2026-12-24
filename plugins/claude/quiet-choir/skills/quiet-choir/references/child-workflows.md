@@ -130,11 +130,12 @@ baseline's limits; it does not withhold it, and a call through it runs. No mappi
 entry.
 
 Under `requireGrants`, child models/effort inherit the mapped parent's values when omitted. Parent
-`--profile` limit overrides pass through role mappings, and child call limits are bounded by the
-delegated parent limits, also under a run-wide grant. A covered role without a parent role keeps its
-own values. The child's entries remain the source of its requested tools; mapping never promotes it
-to additional parent tools. Workflow JavaScript remains trusted operator code, not a security
-sandbox.
+`--profile` limit overrides pass through role mappings. A `*` rule reaches every role at any depth,
+and a rule for a role that a child does not have goes on to that child's own children. Child call
+limits are bounded by the delegated parent limits, also under a run-wide grant. A covered role
+without a parent role keeps its own values. The child's entries remain the source of its requested
+tools; mapping never promotes it to additional parent tools. Workflow JavaScript remains trusted
+operator code, not a security sandbox.
 
 ### Observation
 

@@ -85,6 +85,18 @@ widen it. Every guard the parent set (permissions, `onPermissionDenied`, limits,
 inherited or clamped. A child that ends up with authority its parent lacked, or without a guard its
 parent set, is Important.
 
+The exception is a child role or call that a run-wide grant (`write`, `network`, `exec`, `all`)
+covers. It needs no parent role and may exceed one of the same name (ADR 0063, the #873 amendment),
+so that is not a finding. A break of one of these rules is Important:
+
+- A role that `options.profiles` maps stays within the parent role it names, whatever the run
+  grants. A named grant stays with its role and does not cover a child role by itself.
+- A grant decides only what is refused. A parent role of the same name and harness still caps the
+  limits, and supplies the model, effort, denial policy and web-search mode that the child role
+  leaves out.
+- The operator's `--profile` rules reach every depth. That includes a `*` rule, and a rule for a
+  role that a child in between does not have.
+
 By default (ADR 0063 section 5) a child's roles are its own and are not compared with its parent's,
 so a wider child role is not a finding there. Only the parent's limit override rules pass through,
 by role name.

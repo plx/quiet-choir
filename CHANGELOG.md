@@ -85,7 +85,8 @@
   `execute-epic-ticket` lands a ticket, and `epic-burndown` runs one, under
   `--require-grants --grant exec`. A named grant stays limited to its roster entry. To hold a child
   role to a limit whatever the run grants, map it in `options.profiles`. The refusal of an elevated
-  child role now names the grant that would admit it.
+  child role now names the grant that would admit it. The run's `--profile` rules reach every depth,
+  also past a child without the role.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

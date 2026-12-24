@@ -56,7 +56,8 @@ the PR, the merge commit, the headline and the blocked stage and reason), `stopp
 [`packages/rehearsals/epic-burndown/`](../rehearsals/epic-burndown) from fixtures:
 `closed-then-done` (the first run closes an obsolete ticket and the second finds the epic done) and
 `stalled` (the first run finds nothing ready, so the loop stops). The tickets' own paths are
-rehearsed by execute-epic-ticket's cases.
+rehearsed by execute-epic-ticket's cases. The `package-grants` CLI smoke also lands a ticket through
+this package, under `--require-grants --grant exec`.
 
 ## Known limitations
 

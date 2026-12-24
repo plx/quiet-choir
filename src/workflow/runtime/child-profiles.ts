@@ -216,6 +216,27 @@ function checkMapping(
 }
 
 /**
+ * The parent's override rules as they hold in a child under `requireGrants`, in their order, so a
+ * later rule still wins. A `*` rule stays as it is. A rule for a parent role takes the name of each
+ * child role that the parent role stands behind. When the child has no role of the rule's own name,
+ * the rule also goes on unchanged: a role deeper down may have that name, and a run-wide grant can
+ * admit it without a role here (#873).
+ */
+function childOverrides(
+  rules: readonly ProfileOverride[],
+  roles: readonly string[],
+  parentName: (role: string) => string,
+): ProfileOverride[] {
+  return rules.flatMap((rule) => {
+    if (rule.profile === '*') return [rule];
+    const renamed = roles
+      .filter((role) => parentName(role) === rule.profile)
+      .map((role) => ({ ...rule, profile: role }));
+    return roles.includes(rule.profile) ? renamed : [...renamed, rule];
+  });
+}
+
+/**
  * Resolve declared child needs and, under `requireGrants`, check them against concrete parent roles
  * before child effects. `addDirs` delegate by literal membership in the parent role's; the parent's
  * roles were themselves checked against their parents', so this bounds every descendant that no
@@ -260,7 +281,11 @@ export function delegateCapabilities(
   // Named grants stay with their role in this workflow; only run-wide grants reach the child as is.
   const grants: string[] = parentGrants.filter(isRunWideGrant);
   const pins: Record<string, string> = {};
-  const overrides: ProfileOverride[] = [];
+  const overrides = childOverrides(
+    parentOverrides,
+    Object.keys(manifest.profiles),
+    (name) => mappedTo(name) ?? name,
+  );
   // A mapped role is held to its parent role: the map is the caller's own restriction.
   const covered = (name: string, access: AccessClass): boolean =>
     mappedTo(name) === undefined && runWideGrantsCover(access, grants);
@@ -280,13 +305,13 @@ export function delegateCapabilities(
       found.harness !== child?.harness &&
       covered(name, child?.access ?? 'exec');
     const role = found === undefined || foreign ? undefined : { ...found };
-    for (const rule of parentOverrides)
-      if (rule.profile === '*' || rule.profile === parentName) {
-        const values = { ...rule };
-        Reflect.deleteProperty(values, 'profile');
-        if (role) Object.assign(role, values);
-        overrides.push({ ...values, profile: name });
-      }
+    if (role)
+      for (const rule of parentOverrides)
+        if (rule.profile === '*' || rule.profile === parentName) {
+          const values = { ...rule };
+          Reflect.deleteProperty(values, 'profile');
+          Object.assign(role, values);
+        }
     bounds.set(name, role);
     return role;
   };
