@@ -268,7 +268,7 @@
   checks `review` calls for replay hazards (QC001, QC003 to QC005) as it does other agent calls. No
   existing step identity or record changes. Code that builds a `WorkflowContext` of its own, for
   example to prefix step IDs, has to pass `codex.review` on; its client type is
-  `ReviewingAgentClient`. See [code review](docs/code-review.md).
+  `ReviewingAgentClient`. Claude has no `review` yet. See [code review](docs/code-review.md).
 - Run merge-down's local Codex review as an agent step (#920, #933; part of #670). A used-up Codex
   usage window, an overloaded provider or an expired login now stops the run, and a resume reviews
   the head again. It used to go on, and could merge, without the review. A review that cannot be
