@@ -280,7 +280,7 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   },
   '30': {
     zod: '4.6.7',
-    run: 'c058f4678dcde6c275f1c3155ca3e44dd4251412389a0a92ace48a0a2f6c72ac',
+    run: 'fda3fa872a55c488937bfc4adacc1aa322595d5240746cd89c505b30a5553ecc',
     steps: '325af08736b4ead0d76e816e7c7eba4f5a012fd663001027245a20be6e1078af',
   },
 };
@@ -1950,7 +1950,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(29);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(30);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
