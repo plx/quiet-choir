@@ -46,13 +46,13 @@ handling drift from port to port.
 2. **The roster inventory composes along independent axes.** A capability fragment (tools or
    sandbox), a model tier, a limits fragment and a persona (a Claude `appendSystemPrompt`) compose
    by spread, in that order, so each later `description` wins. `std.roles` names the useful
-   combinations as complete entries, and `std.rosters.readers` (every role without write or exec
-   access, so it needs no grant under `requireGrants`) and `std.rosters.standard` declare them. A
-   shell is an allowlist: `std.claude.shell(rules)` exposes `Bash` narrowed to `std.bash` rule sets
-   and denies `git push` by default, and it is `exec`, as any shell is; `std.roles.withShell`,
-   `tester` and `fixer` give a role one, joining `std.personas.ShellEtiquette` to its persona.
-   Tiers, limits and personas are Claude-only; Codex has no standing prompt, so a Codex call
-   prepends the persona text instead.
+   combinations as complete entries, and `std.rosters.readers` (every role with `none` or `read`
+   access, so it needs no grant under `requireGrants`; `Researcher` left it in #779) and
+   `std.rosters.standard` declare them. A shell is an allowlist: `std.claude.shell(rules)` exposes
+   `Bash` narrowed to `std.bash` rule sets and denies `git push` by default, and it is `exec`, as
+   any shell is; `std.roles.withShell`, `tester` and `fixer` give a role one, joining
+   `std.personas.ShellEtiquette` to its persona. Tiers, limits and personas are Claude-only; Codex
+   has no standing prompt, so a Codex call prepends the persona text instead.
 
 3. **Agent-output types are strict, bounded and rehearsable.** Every schema an agent answers has an
    object root and required properties (`.nullable()` for absence), uses no record, tuple,

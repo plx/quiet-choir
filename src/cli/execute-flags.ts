@@ -257,12 +257,12 @@ export const executeFlags: Interfaces.FlagInput<WorkflowExecuteFlags> = {
   }),
   grant: Flags.string({
     description:
-      'Authorize an elevated roster entry, write/exec class, or all; saved across resumes and checked under --require-grants',
+      'Authorize an elevated roster entry, the write, network or exec class, or all; saved across resumes and checked under --require-grants',
     multiple: true,
   }),
   'require-grants': Flags.boolean({
     description:
-      'Require --grant for write/exec roles and enforce child delegation ceilings; saved across resumes',
+      'Require --grant for roles that can write, contact any host or run commands, and enforce child delegation ceilings; saved across resumes',
   }),
   policy: Flags.string({
     description: 'JSON policy override; repeat for ordered rules, saved across resumes',

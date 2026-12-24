@@ -167,8 +167,9 @@ export default defineWorkflow({
 ### 5. The authorization layer moves behind `requireGrants`
 
 - A definition may set `requireGrants: true`, or a run may pass `--require-grants`
-  (`RunOptions.requireGrants`). Then write- and exec-capable entries need `--grant` before the body
-  runs, named grants pin as today, and child delegation ceilings are enforced.
+  (`RunOptions.requireGrants`). Then write- and exec-capable entries (since #779 also those with
+  `+network` access, see ADR 0010) need `--grant` before the body runs, named grants pin as today,
+  and child delegation ceilings are enforced.
 - Without it, which is the default, no grant is needed, no role is compared to a parent's, and a
   child package's roster is simply its own. `--grant` is still accepted and recorded. The manifest
   and `validate --json` are unchanged, so the audit trail stays.

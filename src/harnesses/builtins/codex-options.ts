@@ -4,12 +4,15 @@ import type { AgentOptions, Effort, JsonValue } from '../../workflow/runtime/mod
 export interface CodexOptions extends AgentOptions {
   /** Reasoning effort, sent as model_reasoning_effort; Codex also accepts none and minimal. */
   readonly effort?: 'none' | 'minimal' | Effort | undefined;
-  /** Network access for workspace-write; requires that sandbox explicitly. */
+  /**
+   * Network access inside the `workspace-write` sandbox, which must be set explicitly. The role's
+   * access is then `write+network`.
+   */
   readonly networkAccess?: boolean;
   /**
    * Codex's hosted web search, sent as `web_search`: `'disabled'` offers no search tool, `'cached'`
-   * searches without live web access, and `'live'` lets the search reach the web, which is exec
-   * access. Unset sends nothing and enters no step identity. Codex then uses its own default, which
+   * searches without live web access, and `'live'` lets the search reach the web, which adds
+   * `+network` to the role's access. Unset sends nothing and enters no step identity. Codex then uses its own default, which
    * is cached under restricted isolation in the tested versions; with `isolation: 'inherit'` the
    * user's `config.toml` decides.
    */

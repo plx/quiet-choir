@@ -1115,9 +1115,12 @@ describe('cause-aware failed-run entries (#284)', () => {
     access: 'write',
     classOnly: true,
   };
+  // Network access beside write takes two run-wide grants (#779).
+  const networkGrant: RecoveryCause = { ...classGrant, access: 'write+network' };
   const causes: readonly [string, RecoveryCause | undefined, readonly (readonly string[])[]][] = [
     ['grant', grant, [grantResume('edit')]],
     ['grant (call-site capability overrides)', classGrant, [grantResume('write')]],
+    ['grant (write and network)', networkGrant, [grantResume('write', '--grant', 'network')]],
     ['divergence', { kind: 'divergence' }, [fork(entrypoint)]],
     [
       'map-changed (mapper only)',

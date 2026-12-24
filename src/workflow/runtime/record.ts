@@ -1433,9 +1433,11 @@ export function withProjectInstructions(
  * in `harnesses` and `projectInstructions`.
  * Revision 29 (#913) changed only a nested shape: the optional `preparedPaths` of a shared
  * checkout in `worktrees.caches`.
+ * Revision 30 (#779) changed only a nested shape: the access classes `read+network` and
+ * `write+network` of a role in `capabilities`.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 29;
+export const SUPPORTED_SCHEMA_REVISION = 30;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

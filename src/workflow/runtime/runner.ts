@@ -163,12 +163,12 @@ import {
   elevatedRoleNames,
   publicCapabilityManifest,
   grantsSchema,
-  isRunWideGrant,
   profileGrantDigest,
   requireGrant,
   resolveProfileCall,
   validateProfileOverrides,
 } from './profiles.js';
+import { isRunWideGrant } from './access-class.js';
 import type { ProfileOverride, ResolvedRole, RoleRequest } from './profiles-model.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve } from 'node:path';
@@ -533,7 +533,7 @@ export interface RunOptions extends WorkflowCodeOptions {
   readonly profileOverrides?: readonly ProfileOverride[];
   /**
    * Authorize elevated roster entries by name, or the whole run and its children by access class
-   * (write/exec) or with all; saved across resumes. Names are validated and saved, and named grants pin their capabilities, whether
+   * (write, network, exec) or with all; saved across resumes. Names are validated and saved, and named grants pin their capabilities, whether
    * or not the layer is on; they are checked only under `requireGrants`.
    */
   readonly grants?: readonly string[];

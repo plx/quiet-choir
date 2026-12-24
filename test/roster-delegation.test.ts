@@ -827,6 +827,56 @@ describe('inline child delegation', () => {
     ]);
   });
 
+  it('bounds network access in a child like the other classes (#779)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const web = { harness: 'claude', tools: ['Read', 'WebFetch'] } as const;
+    const kid = (tools: readonly string[]) =>
+      defineWorkflow({
+        name: 'kid',
+        ...base,
+        roster: defineRoster({ Scout: { harness: 'claude', tools: [...tools] } }),
+        async run(ctx) {
+          await ctx.roster.Scout.text('look', { prompt: 'x' });
+          return null;
+        },
+      });
+    const launch = (
+      runId: string,
+      grants: string[],
+      tools: readonly string[] = web.tools,
+      scout: { harness: 'claude'; tools: readonly string[] } = {
+        harness: 'claude',
+        tools: ['Read'],
+      },
+    ) => {
+      const child = kid(tools);
+      const parent = defineWorkflow({
+        name: 'parent',
+        ...base,
+        requireGrants: true,
+        roster: defineRoster({ Scout: scout }),
+        run: (ctx) => ctx.workflow('kid', child, null),
+      });
+      return runs.run(parent, { stateDir, runId, input: null, harness, grants });
+    };
+    // Read access in the parent does not delegate the network, and write is not above it.
+    await expect(launch('read', [])).rejects.toThrow(
+      'Child role kid.Scout exceeds parent role Scout: access. Delegate a sufficient parent roster entry explicitly. A grant of read+network access for the whole run (--grant network) also admits it.',
+    );
+    await expect(launch('write', ['write'])).rejects.toThrow('exceeds parent role Scout: access.');
+    await expect(launch('edits', ['network'], ['Read', 'Edit'])).rejects.toThrow(
+      'exceeds parent role Scout: access.',
+    );
+    expect(invoke).not.toHaveBeenCalled();
+    expect((await launch('run-wide', ['network'])).status).toBe('completed');
+    // A named grant of a parent role with the network delegates it.
+    expect((await launch('named', ['Scout'], web.tools, web)).status).toBe('completed');
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
   it('holds a mapped role to its parent role under a run-wide grant too (#873)', async ({
     stateDir,
     runs,

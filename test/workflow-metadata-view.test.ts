@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import {
   compactCapabilityManifest,
   compactWorkflowMetadata,
+  networkAccessLines,
   withoutHarnessOptions,
   type CompactWorkflowMetadataView,
 } from '../src/cli/workflow-metadata-view.js';
@@ -323,4 +324,31 @@ it('leaves a manifest without a matching default role unchanged and never mutate
   expect(view.defaults).toBe(orphan.defaults);
   expect(view.profiles).toBe(orphan.profiles);
   expect(view).not.toHaveProperty('environment');
+});
+
+it('names the roles of every workflow in the tree that can contact any host (#779)', () => {
+  const base = { version: '1', input: z.null(), output: z.null() } as const;
+  const web = { harness: 'claude', tools: ['WebFetch'] } as const;
+  const child = defineWorkflow({
+    ...base,
+    name: 'child',
+    roster: defineRoster({
+      Installer: { harness: 'codex', sandbox: 'workspace-write', networkAccess: true },
+      // exec includes the network, and the entry already shows as exec.
+      Shell: { harness: 'claude', tools: ['Bash', 'WebFetch'] },
+    }),
+    run: () => Promise.resolve(null),
+  });
+  const parent = defineWorkflow({
+    ...base,
+    name: 'parent',
+    children: [child, { ...child, name: 'again', children: [child] }],
+    roster: defineRoster({ Reader: { harness: 'claude', tools: ['WebSearch'] }, Web: web }),
+    run: () => Promise.resolve(null),
+  });
+  expect(networkAccessLines(describeWorkflow(parent))).toEqual([
+    'Can contact any host in parent: Web (read+network).',
+    'Can contact any host in child: Installer (write+network).',
+    'Can contact any host in again: Installer (write+network).',
+  ]);
 });

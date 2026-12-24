@@ -220,6 +220,18 @@ describe('chooseRecoveryHint', () => {
     expect(embedded({ kind: 'grant', profile: 'fixer', access: 'exec', classOnly: true })).toBe(
       "Grant the access class, then resume: set grants: ['exec'] (or grants: ['all']) in the embedding application; a call with call-site capability overrides ignores roster entry grants. Completed steps are reused.",
     );
+    expect(embedded({ kind: 'grant', profile: 'fixer', access: 'write+network' })).toBe(
+      "Grant the access, then resume: set grants: ['fixer'] (or grants: ['write', 'network'], or grants: ['all']) in the embedding application; completed steps are reused.",
+    );
+  });
+
+  it('names each run-wide grant that network access takes (#779)', () => {
+    expect(hint({ cause: { kind: 'grant', profile: 'fixer', access: 'write+network' } })).toBe(
+      'Grant the access, then resume: workflow resume run-1 --grant fixer (or --grant write --grant network, or --grant all); completed steps are reused.',
+    );
+    expect(
+      hint({ cause: { kind: 'grant', profile: 'text', access: 'read+network', classOnly: true } }),
+    ).toContain('workflow resume run-1 --grant network (or --grant all);');
   });
 
   it('leaves every other hint unchanged for an embedded run', () => {

@@ -15,15 +15,19 @@ import { digest } from './json.js';
 import { roleLimitKeys } from './registered-option-keys.js';
 import { compileRoster } from './roster.js';
 import {
-  controlAccess,
-  declaredRoleNames,
+  accessIncludes,
   isElevated,
   isRunWideGrant,
+  runWideGrantsCover,
+  runWideGrantsFor,
+} from './access-class.js';
+import {
+  controlAccess,
+  declaredRoleNames,
   profileGrantDigest,
   requireGrant,
   resolveCapabilities,
   registeredCapabilities,
-  runWideGrantCovers,
 } from './profiles.js';
 
 /** A live child capability boundary; private environment values never enter frame records. @internal */
@@ -95,14 +99,13 @@ function subset(child: ResolvedRole, parent: ResolvedRole, label: string, advice
       `Child role ${label} exceeds parent role ${parent.name}: ${field}. Delegate a sufficient parent roster entry explicitly.${advice}`,
     );
   };
-  const rank = { none: 0, read: 1, write: 2, exec: 3 };
   // A roster entry runs only on its pinned harness, so another harness's block neither grants it
   // anything nor binds it: its blocks there stay at the text baseline.
   const runs = (harness: string): boolean =>
     child.harness === undefined || child.harness === harness;
   for (const [name, access] of Object.entries(child.harnessAccess ?? {})) {
     if (!runs(name)) continue;
-    if (rank[access] > rank[parent.harnessAccess?.[name] ?? 'none']) reject(`${name}.access`);
+    if (!accessIncludes(parent.harnessAccess?.[name] ?? 'none', access)) reject(`${name}.access`);
     const wanted = child.harnessCapabilities?.[name] ?? {};
     const allowed = parent.harnessCapabilities?.[name] ?? {};
     if (digest(wanted) !== digest(allowed)) reject(`${name}.capabilities`);
@@ -175,7 +178,6 @@ function subset(child: ResolvedRole, parent: ResolvedRole, label: string, advice
  */
 function pinned(child: ResolvedRole, parent: ResolvedRole, label: string, advice: string): void {
   if (parent.harness === undefined) return;
-  const rank = { none: 0, read: 1, write: 2, exec: 3 };
   const reject = (field: string): never => {
     throw new Error(
       `Child role ${label} exceeds parent role ${parent.name}: ${field}. Delegate a sufficient parent roster entry explicitly.${advice}`,
@@ -185,7 +187,7 @@ function pinned(child: ResolvedRole, parent: ResolvedRole, label: string, advice
     reject(
       `harness (${child.harness ?? 'unpinned'}; the parent role is pinned to ${parent.harness})`,
     );
-  if (rank[child.access] > rank[parent.access]) reject('access');
+  if (!accessIncludes(parent.access, child.access)) reject('access');
 }
 
 /**
@@ -219,7 +221,7 @@ function checkMapping(
  * roles were themselves checked against their parents', so this bounds every descendant that no
  * run-wide grant covers.
  *
- * A run-wide grant (`write`, `exec`, `all`) holds in every child (#873): a role or call it covers
+ * A run-wide grant (`write`, `network`, `exec`, `all`) holds in every child (#873): a role or call it covers
  * needs no parent role and may exceed one, unless `options.profiles` maps the role. It changes only
  * what is refused. A parent role still supplies limits, model and the like, so adding a grant on a
  * resume does not change the identity of a completed child step.
@@ -261,7 +263,7 @@ export function delegateCapabilities(
   const overrides: ProfileOverride[] = [];
   // A mapped role is held to its parent role: the map is the caller's own restriction.
   const covered = (name: string, access: AccessClass): boolean =>
-    mappedTo(name) === undefined && runWideGrantCovers(access, grants);
+    mappedTo(name) === undefined && runWideGrantsCover(access, grants);
   /**
    * The parent role behind a child role, with the parent's limit overrides. A same-named parent
    * role on another harness has nothing to supply, so a covered role takes none from it.
@@ -322,7 +324,9 @@ export function delegateCapabilities(
     const ceiling = parentRole(name);
     const advice =
       mappedTo(name) === undefined && isElevated(access)
-        ? ` A grant of ${access} access for the whole run (--grant ${access}) also admits it.`
+        ? ` A grant of ${access} access for the whole run (${runWideGrantsFor(access)
+            .map((grant) => `--grant ${grant}`)
+            .join(' ')}) also admits it.`
         : '';
     if (ceiling === undefined) {
       if (covered(name, access)) return role;

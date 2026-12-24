@@ -115,11 +115,11 @@ async function replayAfterTail<I, O>(
   return resumed;
 }
 
-it('needs no grant: both recipes call only read-only roles', () => {
+it('needs a grant only for the role that reads the web', () => {
   const required = (workflow: object) =>
     capabilityManifest(workflow, { requireGrants: true }).requiredGrants;
   expect(required(incident)).toEqual([]);
-  expect(required(research)).toEqual([]);
+  expect(required(research)).toEqual(['Researcher']);
 });
 
 describe('std-incident', () => {

@@ -2,8 +2,12 @@ import type { AgentOptions, ClaudeOptions, CodexOptions, JsonValue } from './mod
 import type { HarnessIsolation } from './agent-isolation.js';
 import type { EnvironmentSummary } from './agent-environment-model.js';
 
-/** Capability classification; exec includes arbitrary command or unknown tool execution. */
-export type AccessClass = 'none' | 'read' | 'write' | 'exec';
+/**
+ * What a role can do. `read` and `write` are about files. `+network` means that the agent can also
+ * contact any host, as with Claude's WebFetch or Codex `networkAccess`; web search alone does not
+ * count. `exec` means any command or unknown tool, which includes the network.
+ */
+export type AccessClass = 'none' | 'read' | 'read+network' | 'write' | 'write+network' | 'exec';
 
 /**
  * Resource limits of a role, which `--profile Name.limit=` launch overrides can change. Codex uses

@@ -45,7 +45,8 @@ map, markdown templates replace the prompt literals and durable steps replace th
   A caught throw is not a durable decision: the call can heal on resume and take the other branch.
 - **The text baseline is far narrower than a native agent.** A raw call has no Claude tools, 10
   turns, $0.50 and 5 minutes. A call that reads, edits or runs commands needs a roster entry or a
-  bound agent, and under `requireGrants` every write or exec entry needs `--grant` at launch.
+  bound agent, and under `requireGrants` every entry that can write, contact any host or run
+  commands needs `--grant` at launch.
 - **Context is restricted.** quiet-choir calls run Claude restricted by default, without CLAUDE.md
   and project instructions, discovered MCP servers, user plugins and skills, or auto-memory. Native
   agents get CLAUDE.md and the session's MCP tools. Put the rules a call needs in its prompt, or opt

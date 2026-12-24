@@ -119,3 +119,21 @@ function compactNode(value: WorkflowDescription): CompactWorkflowMetadataView {
     children: value.children.map((child) => compactNode(child)),
   };
 }
+
+/**
+ * One line per workflow of the tree that has roles with `+network` access, for the human output of
+ * `workflow validate`. A role with `exec` access can reach the network too, and is not listed.
+ * @internal
+ */
+export function networkAccessLines(value: WorkflowDescription): string[] {
+  const lines = new Set<string>();
+  const visit = (node: WorkflowDescription): void => {
+    const roles = Object.entries(node.capabilities.profiles)
+      .filter(([, role]) => role.access.endsWith('+network'))
+      .map(([name, role]) => `${name} (${role.access})`);
+    if (roles.length > 0) lines.add(`Can contact any host in ${node.name}: ${roles.join(', ')}.`);
+    node.children.forEach(visit);
+  };
+  visit(value);
+  return [...lines];
+}

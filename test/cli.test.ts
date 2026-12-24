@@ -217,7 +217,7 @@ describe('workflow lifecycle command adapters', () => {
         name: 'test',
         version: '1',
         fingerprint: 'hash',
-        capabilities: capabilityManifest({}),
+        capabilities: capabilityManifest({ defaults: { claude: { tools: ['WebFetch'] } } }),
         description: null,
         whenToUse: null,
         phases: [],
@@ -234,6 +234,10 @@ describe('workflow lifecycle command adapters', () => {
     expect(output.error).toBeUndefined();
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ kind: 'workflow.validate' }));
     expect(output.stdout).toContain(json ? '"fingerprint":"hash"' : 'Validated test@1');
+    // Both forms show which roles can contact any host (#779).
+    expect(output.stdout).toContain(
+      json ? '"access":"read+network"' : 'Can contact any host in test: text (read+network).',
+    );
   });
 
   it.for([WorkflowValidate, WorkflowExecute])(

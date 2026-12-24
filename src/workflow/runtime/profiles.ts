@@ -27,6 +27,13 @@ import { unrecognizedClaudeTools } from '../../harnesses/builtins/claude-tools.j
 import { codexBlock, legacyEffort, rejectRenamedEffort } from './effort-compat.js';
 import { profileForbiddenHarnessOptions, roleLimitKeys } from './registered-option-keys.js';
 import { compileRoster } from './roster.js';
+import {
+  accessClasses,
+  accessWords,
+  isElevated,
+  joinAccess,
+  runWideGrantsCover,
+} from './access-class.js';
 
 const nameSchema = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/u);
 const limits = {
@@ -48,7 +55,7 @@ const fields = {
   isolation: harnessIsolationSchema.optional(),
   ...limits,
   description: z.string().optional(),
-  access: z.enum(['none', 'read', 'write', 'exec']).optional(),
+  access: z.enum(accessClasses).optional(),
   expectsToolUse: z.boolean().optional(),
   onPermissionDenied: z.enum(['warn', 'fail']).optional(),
   claude: z
@@ -103,49 +110,29 @@ const reservedRoleNames: readonly string[] = [
   'text',
   'readonly',
   'edit',
-  'all',
-  'none',
-  'read',
-  'write',
-  'exec',
+  ...accessWords,
   'constructor',
   'prototype',
   '__proto__',
 ];
-const rank: Record<AccessClass, number> = { none: 0, read: 1, write: 2, exec: 3 };
-/** Whether a role with this access needs a grant under `requireGrants`. @internal */
-export function isElevated(access: AccessClass): boolean {
-  return rank[access] >= rank.write;
-}
-/** The run-wide grants: an access class, or every role. Any other grant names one role. */
-const runWideGrants: readonly string[] = ['write', 'exec', 'all'];
-
-/** Whether a grant is run-wide, so it holds in every child too (ADR 0063 §5). @internal */
-export function isRunWideGrant(grant: string): boolean {
-  return runWideGrants.includes(grant);
-}
-
-/** Whether one of these grants is run-wide and covers `access`. @internal */
-export function runWideGrantCovers(access: AccessClass, grants: readonly string[]): boolean {
-  return (
-    grants.includes('all') ||
-    grants.includes('exec') ||
-    (rank[access] <= rank.write && grants.includes('write'))
-  );
-}
+const toolClasses: ReadonlyMap<string, AccessClass> = new Map<string, AccessClass>([
+  ['Read', 'read'],
+  ['Grep', 'read'],
+  ['Glob', 'read'],
+  // The provider runs the search, so the agent does not choose the host.
+  ['WebSearch', 'read'],
+  // The agent chooses the URL, so a page it read can make it send text to any host (#779).
+  ['WebFetch', 'read+network'],
+  ['Edit', 'write'],
+  ['Write', 'write'],
+  ['NotebookEdit', 'write'],
+]);
 
 /** Infer exposed tool access conservatively; unknown/MCP tools require exec. @internal */
 export function toolAccess(tools: readonly string[]): AccessClass {
-  let access: AccessClass = 'none';
-  for (const tool of tools) {
-    const next = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch'].includes(tool)
-      ? 'read'
-      : ['Edit', 'Write', 'NotebookEdit'].includes(tool)
-        ? 'write'
-        : 'exec';
-    if (rank[next] > rank[access]) access = next;
-  }
-  return access;
+  return tools
+    .map((tool) => toolClasses.get(tool) ?? 'exec')
+    .reduce<AccessClass>(joinAccess, 'none');
 }
 
 /**
@@ -310,7 +297,7 @@ export function resolveCapabilities(
     const codexAccess = controlAccess('codex', { ...data.codex, sandbox });
     validateAgentOptions('claude', { ...data.claude, tools, allowedTools, prompt: '' });
     validateAgentOptions('codex', { ...data.codex, sandbox, prompt: '' });
-    let access = rank[claudeAccess] > rank[codexAccess] ? claudeAccess : codexAccess;
+    let access = joinAccess(claudeAccess, codexAccess);
     for (const registered of Object.keys(data.harnesses ?? {}))
       if (!registrations.has(registered))
         throw new Error(`Role ${name} configures undeclared harness ${registered}.`);
@@ -339,7 +326,7 @@ export function resolveCapabilities(
       });
       harnessAccess[registered] = contract.access;
       harnessCapabilities[registered] = contract.controls;
-      if (rank[contract.access] > rank[access]) access = contract.access;
+      access = joinAccess(access, contract.access);
     }
     // A roster entry's access is its pinned harness's alone, not the cross-harness maximum.
     if (pin !== undefined)
@@ -496,7 +483,7 @@ export function requireGrant(
 ): void {
   if (
     !isElevated(access) ||
-    runWideGrantCovers(access, grants) ||
+    runWideGrantsCover(access, grants) ||
     (grants.includes(profile.name) && pins[profile.name] === profileGrantDigest(profile))
   )
     return;
@@ -643,7 +630,7 @@ const resolvedProfileSchema = z.strictObject({
     .string()
     .regex(/^[a-z][a-z0-9-]{0,31}$/u)
     .optional(),
-  harnessAccess: z.record(z.string(), z.enum(['none', 'read', 'write', 'exec'])).optional(),
+  harnessAccess: z.record(z.string(), z.enum(accessClasses)).optional(),
   harnessCapabilities: z.record(z.string(), z.record(z.string(), z.json())).optional(),
   name: nameSchema,
   environment: z
@@ -664,9 +651,9 @@ const resolvedProfileSchema = z.strictObject({
       harnesses: z.record(z.string(), z.record(z.string(), redactedControlSchema)).optional(),
     })
     .optional(),
-  access: z.enum(['none', 'read', 'write', 'exec']),
-  claudeAccess: z.enum(['none', 'read', 'write', 'exec']),
-  codexAccess: z.enum(['read', 'write', 'exec']),
+  access: z.enum(accessClasses),
+  claudeAccess: z.enum(accessClasses),
+  codexAccess: z.enum(accessClasses).exclude(['none']),
   claude: fields.claude.unwrap().extend({
     tools: z.array(z.string()),
     allowedTools: z.array(z.string()),
@@ -863,15 +850,16 @@ export function controlAccess(
     value.harnessProfile !== undefined ||
     value.config !== undefined ||
     (value.extraArgs?.length ?? 0) > 0 ||
-    value.env !== undefined ||
-    value.networkAccess === true ||
-    value.webSearch === 'live'
+    value.env !== undefined
   )
     return 'exec';
-  if (harness === 'codex')
-    return value.sandbox === 'workspace-write' || (value.addDirs?.length ?? 0) > 0
-      ? 'write'
-      : 'read';
+  if (harness === 'codex') {
+    const files =
+      value.sandbox === 'workspace-write' || (value.addDirs?.length ?? 0) > 0 ? 'write' : 'read';
+    // networkAccess opens the network inside the sandbox, which still confines the writes. It
+    // requires workspace-write, so it is always write as well.
+    return value.networkAccess === true || value.webSearch === 'live' ? `${files}+network` : files;
+  }
   const tools = toolAccess(value.tools ?? []);
   if (tools === 'none' && (value.addDirs?.length ?? 0) > 0) return 'read';
   return tools;
@@ -892,7 +880,7 @@ export function registeredCapabilities(
   options: Readonly<Record<string, unknown>>,
 ): { access: AccessClass; controls: Record<string, JsonValue> } {
   const access = definition.access ? definition.access(options as never) : 'exec';
-  if (!Object.hasOwn(rank, access))
+  if (!accessClasses.includes(access))
     throw new Error(`Harness ${definition.name} returned an invalid access class.`);
   const controls = Object.fromEntries(
     (definition.capabilityKeys ?? [])

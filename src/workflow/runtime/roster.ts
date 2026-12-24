@@ -4,6 +4,7 @@ import type { HarnessDeclaration } from './harness-model.js';
 import type { JsonValue } from './model.js';
 import type { RoleLayer } from './profiles-model.js';
 import type { CheckedRosterEntries, Roster, RosterEntries, RosterOptions } from './roster-model.js';
+import { accessWords } from './access-class.js';
 import { jsonValue } from './json.js';
 import { perCallOnlyKeys } from './per-call-keys.js';
 import { roleLimitKeys } from './registered-option-keys.js';
@@ -28,11 +29,7 @@ const reservedNames: ReadonlySet<string> = new Set([
   'text',
   'readonly',
   'edit',
-  'all',
-  'none',
-  'read',
-  'write',
-  'exec',
+  ...accessWords,
   'constructor',
   'prototype',
   '__proto__',

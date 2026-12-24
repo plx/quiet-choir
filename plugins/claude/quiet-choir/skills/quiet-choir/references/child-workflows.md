@@ -103,10 +103,10 @@ picked.
 
 ### requireGrants: delegation ceilings
 
-Under `requireGrants`, a run-wide grant (`--grant write`, `--grant exec` or `--grant all`) holds in
-every child, at any depth. A child role or raw call that it covers needs no parent role and may ask
-for more than a parent role of the same name has. So a child package runs under
-`--require-grants --grant exec` without a matching entry in its parent. A grant of one entry
+Under `requireGrants`, a run-wide grant (`--grant write`, `--grant network`, `--grant exec` or
+`--grant all`) holds in every child, at any depth. A child role or raw call that it covers needs no
+parent role and may ask for more than a parent role of the same name has. So a child package runs
+under `--require-grants --grant exec` without a matching entry in its parent. A grant of one entry
 (`--grant Fixer`) stays with that entry. A role that `options.profiles` maps is always held to the
 parent role it names, whatever the run grants, so use a map when a child must stay within a limit.
 The map binds the child it is passed to, not that child's own children.

@@ -40,6 +40,9 @@ Amended by #873 (2026-12-24): the class and `all` grants are grants for the whol
 children included. A named grant stays limited to its role. See the #873 amendment of
 [ADR 0063](0063-bound-agents-and-typed-rosters.md).
 
+Amended by #779 (2026-12-24): an agent that can contact any host has `+network` access and needs a
+grant for it (see the last amendment).
+
 ## Context
 
 Shared per-call settings hide role capabilities and place operator controls in workflow input.
@@ -85,3 +88,37 @@ preserved. Turn/budget errors add cap/role/turns/cost and an actionable override
 [ADR 0042](0042-idle-deadlines-and-tool-use-diagnostics.md) (#109). Input-schema publication is #63.
 Hooks/MCP isolation is #60. No paid harness probes are required to verify deterministic profile
 resolution or launch authorization.
+
+## Amendment: network access is its own class (#779, 2026-12-24)
+
+Claude's WebFetch counted as `read` and needed no grant, while Codex network access counted as
+`exec`. An agent that can read the repository and contact any host can send the repository away. The
+same ability needs the same grant on both harnesses, and it is neither a file edit nor a free
+command. An agent that can contact any host now has `+network` access:
+
+| The agent has                                                                                                             | Access                             | Run-wide grant        |
+| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | --------------------- |
+| Claude without tools                                                                                                      | `none`                             | none needed           |
+| Read, Grep, Glob, WebSearch; a Codex `read-only` sandbox, with cached search or none                                      | `read`                             | none needed           |
+| WebFetch; Codex `webSearch: 'live'`                                                                                       | adds `+network`                    | `network`             |
+| Edit, Write, NotebookEdit; a Codex `workspace-write` sandbox or `addDirs`                                                 | `write`                            | `write`               |
+| Codex `networkAccess: true`, which requires `workspace-write`                                                             | `write+network`                    | `write` and `network` |
+| Bash, an MCP server or tool, an unknown tool; `inherit`, plugins, settings, `env`, `config` and the other native controls | `exec`, which includes the network | `exec`                |
+
+The rule for each case:
+
+- **WebFetch** takes a URL that the model chooses. A narrower rule such as
+  `WebFetch(domain:github.com)` does not lower the class, as a narrowed Bash stays `exec`.
+- **Web search stays `read`.** The provider runs WebSearch and Codex's cached search, and the agent
+  chooses no host. Codex `webSearch: 'live'` runs with `external_web_access: true`, so it is
+  network, in the same class as `networkAccess`, as it was before.
+- **Codex `networkAccess`** opens the network inside the `workspace-write` sandbox, which it
+  requires. The sandbox still confines the writes, as it does without the network, so the role needs
+  `write` and `network` and no longer `exec`.
+- **`exec` includes the network.** A shell, an MCP server or an unknown tool can open a connection.
+  A second grant would be one more flag on every shell role and would protect nothing.
+
+The classes are `none`, `read`, `read+network`, `write`, `write+network` and `exec`. `network` is a
+run-wide grant like `write`, and covers `none`, `read` and `read+network` roles. Neither of the two
+includes the other. The word `network` is reserved, so no role may take it. Manifests save the new
+classes from record schema revision 30 on. A registered harness's `access` may return them.

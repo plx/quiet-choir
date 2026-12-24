@@ -201,12 +201,12 @@ describe('std.bash', () => {
 });
 
 describe('std.claude shells and Web', () => {
-  it('Web reads files and the web with the read-only limits, at read access', () => {
+  it('Web reads files and the web with the read-only limits, at read+network access', () => {
     const entry = entryRow(defineRoster({ Entry: claude.Web }));
     expect(entry.harness).toBe('claude');
     expect(entry.claude.tools).toEqual(['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch']);
     expect([entry.maxTurns, entry.maxBudgetUsd, entry.timeoutMs]).toEqual([25, 2, 900_000]);
-    expect(entry.access).toBe('read');
+    expect(entry.access).toBe('read+network');
   });
 
   it('Web can drop its file tools and narrow WebFetch to a site (#782)', () => {
@@ -222,7 +222,7 @@ describe('std.claude shells and Web', () => {
     expect(entry.claude.tools).toEqual(['WebSearch', 'WebFetch']);
     expect(entry.claude.allowedTools).toEqual(['WebSearch', 'WebFetch(domain:github.com)']);
     expect([entry.maxTurns, entry.maxBudgetUsd, entry.timeoutMs]).toEqual([25, 2, 900_000]);
-    expect(entry.access).toBe('read');
+    expect(entry.access).toBe('read+network');
   });
 
   it('shell narrows Bash to its rules, denies git push by default and is exec access', () => {
@@ -646,7 +646,7 @@ const roleTable = {
   Writer: ['none', 'claude', 'sonnet', 'medium'],
   Scout: ['read', 'claude', 'sonnet', 'low'],
   Reader: ['read', 'claude', undefined, undefined],
-  Researcher: ['read', 'claude', 'sonnet', 'medium'],
+  Researcher: ['read+network', 'claude', 'sonnet', 'medium'],
   Reviewer: ['read', 'claude', 'opus', 'high'],
   Skeptic: ['read', 'claude', 'opus', 'medium'],
   Critic: ['read', 'claude', 'opus', 'medium'],
@@ -976,7 +976,7 @@ describe('std.rosters', () => {
       );
   });
 
-  it('standard holds every role, and needs grants for the editing ones', () => {
+  it('standard holds every role, and needs grants for the editing ones and the web reader', () => {
     expect(Object.keys(rosters.standard).sort()).toEqual([...roleNames].sort());
     const resolved = manifest(rosters.standard, true);
     for (const [name, [access]] of Object.entries(roleTable))
@@ -986,6 +986,7 @@ describe('std.rosters', () => {
       'CodexMechanic',
       'Editor',
       'Mechanic',
+      'Researcher',
       'Surgeon',
     ]);
   });
@@ -1000,6 +1001,8 @@ describe('std.rosters', () => {
         expectTypeOf(ctx.roster.CodexReviewer).toExtend<Agent>();
         // @ts-expect-error -- readers holds no editing role.
         expect(ctx.roster.Mechanic).toBeUndefined();
+        // @ts-expect-error -- nor the role that can contact any host.
+        expect(ctx.roster.Researcher).toBeUndefined();
         await Promise.resolve();
         return null;
       },
@@ -1010,6 +1013,7 @@ describe('std.rosters', () => {
       roster: rosters.standard,
       async run(ctx) {
         expectTypeOf(ctx.roster.Mechanic).toExtend<Agent>();
+        expectTypeOf(ctx.roster.Researcher).toExtend<Agent>();
         expectTypeOf(ctx.roster.CodexMechanic).toExtend<Agent>();
         await Promise.resolve();
         return null;

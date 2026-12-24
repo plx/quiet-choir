@@ -157,10 +157,10 @@ plan; SDLC passes a redo answer only to the requesting stage and its new round.
 Batch 01 makes raw calls: it preserves its optional `$claude` input (`model`, `tools`,
 `allowedTools`, `maxTurns`, `maxBudgetUsd`, `timeoutMs`) and sets `strictProfiles: false`. Tools are
 disabled by default; tools imply allowedTools unless narrowed, and under `--require-grants` elevated
-raw tools need write/exec/all launch grants. Its 68 original per-call effort choices are supported.
-Use a roster for new workflows, as Batch 02 does. The local support files shown in the reader are
-batch helpers, not additions to the runtime API; Batch 02's `support.ts` re-exports `json`, `git`
-and `committedArtifact` from `quiet-choir/std`.
+raw tools need write, network, exec or all launch grants. Its 68 original per-call effort choices
+are supported. Use a roster for new workflows, as Batch 02 does. The local support files shown in
+the reader are batch helpers, not additions to the runtime API; Batch 02's `support.ts` re-exports
+`json`, `git` and `committedArtifact` from `quiet-choir/std`.
 
 ## Add a batch
 

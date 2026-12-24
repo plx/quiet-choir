@@ -56,6 +56,17 @@
   longer fails when the agent only commits such a file. This does not stop an agent that pushes a
   commit itself. If setup generates a file that a step should start to track, generate it in a step
   instead. The saved names of a handle are record schema revision 29.
+- Give network access its own access class (#779; amends ADRs 0010, 0011 and 0068). A role that can
+  contact any host now has `read+network` or `write+network` access: Claude's WebFetch, which was
+  `read` and needed no grant, and Codex `networkAccess: true` and `webSearch: 'live'`, which were
+  `exec`. Web search otherwise stays `read`, and `exec` includes the network. `--grant network` is a
+  new run-wide grant, so `network` is no longer a valid roster entry name. Under `requireGrants`, a
+  role with WebFetch now needs `--grant Name`, `network`, `exec` or `all`, also when an older run
+  resumes. A Codex role with network access needs its named grant, `write` together with `network`,
+  or `exec`. `std.roles.Researcher` left `std.rosters.readers`, so take it from `std.roles`.
+  `workflow validate` prints the roles that can contact any host. A registered harness's `access`
+  may return the new classes, and code that compares access classes has to handle them. Record
+  schema revision 30.
 - Pass run-wide grants on to child workflows (#873; amends ADRs 0010, 0026 and 0063). Under
   `requireGrants`, `--grant write`, `--grant exec` and `--grant all` now hold in every child. A
   child role or call that such a grant covers needs no parent roster entry and may exceed one of the

@@ -1,3 +1,4 @@
+import { runWideGrantsFor } from '../runtime/access-class.js';
 import {
   answerArgv,
   formatArgv,
@@ -114,8 +115,9 @@ function failedNext(
             run,
             run.id,
             stateDir,
-            '--grant',
-            cause.classOnly ? cause.access : cause.profile,
+            ...(cause.classOnly ? runWideGrantsFor(cause.access) : [cause.profile]).flatMap(
+              (grant) => ['--grant', grant],
+            ),
           ),
         },
       ];

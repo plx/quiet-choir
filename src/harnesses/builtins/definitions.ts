@@ -5,7 +5,7 @@ import type { ClaudeOptions } from './claude-options.js';
 import type { CodexOptions } from './codex-options.js';
 import { claudeCapabilityKeys, codexCapabilityKeys } from './capability-keys.js';
 import { claudeOptionsSchema, codexOptionsSchema } from '../../workflow/runtime/options.js';
-import { toolAccess } from '../../workflow/runtime/profiles.js';
+import { controlAccess } from '../../workflow/runtime/profiles.js';
 
 /** Pure Claude contract; execution adapters are supplied outside the workflow core. */
 export const claudeDefinition: BuiltInHarnesses['claude'] = defineHarness({
@@ -15,7 +15,7 @@ export const claudeDefinition: BuiltInHarnesses['claude'] = defineHarness({
   capabilities: { structuredOutput: 'native', sandbox: false, sessionResume: false },
   policy: ['timeoutMs', 'idleTimeoutMs', 'maxTurns', 'maxBudgetUsd', 'retry'],
   capabilityKeys: claudeCapabilityKeys,
-  access: (options) => toolAccess(options.tools ?? []),
+  access: (options) => controlAccess('claude', options),
 });
 
 /** Pure Codex contract; adapter-native defaults never enter the registration schema. */
@@ -26,5 +26,5 @@ export const codexDefinition: BuiltInHarnesses['codex'] = defineHarness({
   capabilities: { structuredOutput: 'native', sandbox: true, sessionResume: false },
   policy: ['timeoutMs', 'idleTimeoutMs', 'retry'],
   capabilityKeys: codexCapabilityKeys,
-  access: (options) => (options.sandbox === 'workspace-write' ? 'write' : 'read'),
+  access: (options) => controlAccess('codex', options),
 });

@@ -231,19 +231,31 @@ provider boundaries.
 
 ### requireGrants: launch grants
 
-Launch grants are opt-in: by default a write or exec role runs without one. Set
-`requireGrants: true` on the root definition, or pass `--require-grants` to `workflow execute`,
-`execute --resume`, `execute --fork-from`, `workflow start` or `workflow resume`
-(`RunOptions.requireGrants` when embedding). The run-level flag is saved with the run, even by a
-resume refused for a missing grant before the body: later resumes, `tick` and emitted commands keep
-it, and a fork does not inherit it. Under it, every declared/default write or exec roster entry
-needs a launch grant: `--grant Fixer` (the entry's name), `--grant write`, `--grant exec` (includes
-write), or `--grant all`. The last three are run-wide and also hold in every child workflow; a named
-grant stays with its entry. A write or exec entry is listed in `requiredGrants` and preflights
-before effects, even when no branch uses it; an entry's access is its pinned harness's alone. Grants
-persist on resume. Named grants pin the entry's capability declarations and its harness, and must be
-renewed if those change. Elevated raw call-site controls need class/all grants. Without the layer,
-`--grant` is still validated and saved, so a later `--require-grants` resume honours it.
+Launch grants are opt-in: by default every role runs without one. Set `requireGrants: true` on the
+root definition, or pass `--require-grants` to `workflow execute`, `execute --resume`,
+`execute --fork-from`, `workflow start` or `workflow resume` (`RunOptions.requireGrants` when
+embedding). The run-level flag is saved with the run, even by a resume refused for a missing grant
+before the body: later resumes, `tick` and emitted commands keep it, and a fork does not inherit it.
+Under it, every declared/default roster entry above `read` access needs a launch grant: its name
+(`--grant Fixer`) or a run-wide grant for its class.
+
+| The agent has                                                                            | Access                             | Run-wide grant        |
+| ---------------------------------------------------------------------------------------- | ---------------------------------- | --------------------- |
+| Claude without tools                                                                     | `none`                             | none needed           |
+| Read, Grep, Glob, WebSearch; Codex `read-only`, with cached search or none               | `read`                             | none needed           |
+| WebFetch; Codex `webSearch: 'live'`                                                      | adds `+network`                    | `network`             |
+| Edit, Write, NotebookEdit; Codex `workspace-write` or `addDirs`                          | `write`                            | `write`               |
+| Codex `networkAccess: true`, which requires `workspace-write`                            | `write+network`                    | `write` and `network` |
+| Bash, an MCP server or tool, an unknown tool, `inherit`, `env` and other native controls | `exec`, which includes the network | `exec`                |
+
+`--grant exec` covers every class, as `--grant all` does. A narrower `allowedTools` rule, such as
+`WebFetch(domain:github.com)`, does not lower the class. `workflow validate` prints the roles with
+`+network` access. The run-wide grants also hold in every child workflow; a named grant stays with
+its entry. An elevated entry is listed in `requiredGrants` and preflights before effects, even when
+no branch uses it; an entry's access is its pinned harness's alone. Grants persist on resume. Named
+grants pin the entry's capability declarations and its harness, and must be renewed if those change.
+Elevated raw call-site controls need class/all grants. Without the layer, `--grant` is still
+validated and saved, so a later `--require-grants` resume honours it.
 
 ### Strict call sites
 

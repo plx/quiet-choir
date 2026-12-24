@@ -27,10 +27,11 @@ roster/grant rules.
 Effort omission uses native defaults under the selected configuration mode. Set it explicitly for
 repeatable cost expectations. Model-specific support remains native CLI behavior. Capability
 controls belong on roster entries under `strictProfiles: true` (opt-in). Native
-profiles/config/escape/env, enabled network access and `webSearch: 'live'` are conservatively
-classified as exec access, and additional writable directories as write access; under
-`requireGrants` those classes need grants. `config: { web_search: … }` is refused in favor of
-`webSearch`. The `std.codex` fragments set no mode; use
+profiles/config/escape/env are conservatively classified as exec access, and additional writable
+directories as write access. `networkAccess: true` and `webSearch: 'live'` add network access:
+`write+network` beside workspace-write, which `networkAccess` requires. Under `requireGrants` those
+[classes](agent-calls.md#requiregrants-launch-grants) need grants. `config: { web_search: … }` is
+refused in favor of `webSearch`. The `std.codex` fragments set no mode; use
 `{ ...std.codex.Text, webSearch: 'disabled' }` for an entry that must not search. Explicit config
 values enter identity; external native config files do not. `images` snapshots use 0600 files
 cleaned on every outcome; renaming unchanged bytes can replay, changing bytes cannot. Escape args

@@ -164,7 +164,8 @@ export interface HarnessDefinition<
   readonly sensitiveOptions?: readonly (keyof O & string)[];
   /**
    * Pure access classification of partial role or resolved call options, already parsed by
-   * `options`; omission conservatively requires exec access. A role has no prompt, so `prompt` is an
+   * `options`; omission conservatively requires exec access. Add `+network` to `read` or `write`
+   * when the agent can contact any host. A role has no prompt, so `prompt` is an
    * empty string there, also when `options` refuses one. Do not decide on `timeoutMs`,
    * `idleTimeoutMs`, `maxTurns` or `maxBudgetUsd`: a roster entry's limits are not passed to it.
    */

@@ -119,7 +119,17 @@ describe('defineRoster', () => {
   });
 
   it('rejects built-in preset names and reserved words', () => {
-    for (const name of ['text', 'readonly', 'edit', 'all', 'none', 'read', 'write', 'exec'])
+    for (const name of [
+      'text',
+      'readonly',
+      'edit',
+      'all',
+      'none',
+      'read',
+      'write',
+      'network',
+      'exec',
+    ])
       expect(() => defineRoster({ [name]: { harness: 'claude' } } as never)).toThrow(
         `Roster entry name ${name} is reserved`,
       );

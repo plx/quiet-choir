@@ -1,0 +1,510 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "Mechanic": {
+        "access": "exec",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "networkAccess": true, "sandbox": "workspace-write" },
+        "codexAccess": "exec",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": true,
+        "harness": "codex",
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "Mechanic",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      },
+      "Researcher": {
+        "access": "read",
+        "claude": {
+          "allowedTools": ["Read", "WebSearch", "WebFetch"],
+          "isolation": "restricted",
+          "tools": ["Read", "WebSearch", "WebFetch"]
+        },
+        "claudeAccess": "read",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": true,
+        "harness": "claude",
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "Researcher",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      },
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": ["Mechanic"],
+    "strictProfiles": false
+  },
+  "createdAt": "2026-12-24T13:02:56.793Z",
+  "cwd": "/",
+  "engine": { "node": "v26.15.1", "quietChoir": "0.0.0", "tsx": "4.23.16", "zod": "4.6.7" },
+  "error": "fixture tail",
+  "errorStack": "Error: fixture tail\n    at Object.run (/fixture/gen.mts:22:11)\n    at async executeOwned (/fixture/src/workflow/runtime/runner.ts:4236:22)\n    at async runWorkflow (/fixture/src/workflow/runtime/runner.ts:4487:32)\n    at async <anonymous> (/fixture/gen.mts:25:1)",
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-24T13:02:56.796Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-24T13:02:56.984Z",
+      "data": null,
+      "execution": 1,
+      "message": "fixture tail",
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.failed"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": "2026-12-24T13:02:56.961Z",
+      "error": "fixture tail",
+      "errorStack": "Error: fixture tail\n    at Object.run (/fixture/gen.mts:22:11)\n    at async executeOwned (/fixture/src/workflow/runtime/runner.ts:4236:22)\n    at async runWorkflow (/fixture/src/workflow/runtime/runner.ts:4487:32)\n    at async <anonymous> (/fixture/gen.mts:25:1)",
+      "n": 1,
+      "outcome": "failed",
+      "pid": 17017,
+      "startedAt": "2026-12-24T13:02:56.795Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "91f50d21-2a20-4edd-8433-9b87cb765c20",
+  "grantedProfiles": {
+    "Mechanic": "048c328723bdea9e9523cb530edaa611821eb79b93c3968164f6879d9a3dd83e"
+  },
+  "grants": ["Mechanic"],
+  "harness": { "kind": "custom", "previousKinds": [] },
+  "id": "revision-twenty-eight",
+  "input": null,
+  "maps": {},
+  "maxChildDepth": 8,
+  "nextWakeAt": null,
+  "output": null,
+  "phase": null,
+  "policy": [{ "transcripts": "off" }],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "recoveryCause": { "kind": "authoring" },
+  "recoveryHint": "All recorded work has terminal outcomes, including settled map items. Fix the workflow tail, output or configuration and use --resume --accept-code-change to re-finalize; unchanged identities reuse their results.",
+  "replayWarnings": [],
+  "rootCause": { "effect": null, "error": "fixture tail", "errorKind": null, "stepId": null },
+  "runBudget": { "maxRunAgentAttempts": null, "maxRunCostUsd": null, "maxWindowUtilization": null },
+  "schemaRevision": 28,
+  "seq": 7,
+  "sessionSalt": "21bf6f98-3bb6-4a5d-9a23-f69d2172c29b",
+  "status": "failed",
+  "steps": {
+    "fix": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "diagnostics": {},
+          "durationMs": 6,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "50126d758c44aa66e5484ef55de8dd265cdf2d06848623d28439996ce307d3f1",
+          "finishedAt": "2026-12-24T13:02:56.951Z",
+          "policy": {
+            "maxTranscriptBytes": 67108864,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "off"
+          },
+          "profile": "Mechanic",
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "codex",
+            "instructions": "native",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": null,
+              "maxTurns": null,
+              "sandbox": "workspace-write",
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "Mechanic",
+            "promptPreview": "x",
+            "promptSha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+            "revision": 1,
+            "structured": false,
+            "tools": null
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "sessionId": null,
+          "sources": {
+            "maxTranscriptBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:Mechanic",
+            "transcripts": "override:0"
+          },
+          "startedAt": "2026-12-24T13:02:56.944Z",
+          "status": "completed",
+          "usage": {
+            "completeness": "unavailable",
+            "costUsd": null,
+            "inputTokens": null,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": null
+          }
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 6,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "50126d758c44aa66e5484ef55de8dd265cdf2d06848623d28439996ce307d3f1",
+      "finishedAt": "2026-12-24T13:02:56.951Z",
+      "harness": "codex",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "kind": "08f6b585592467d20717e8abd8dd02b9fb430ba65eb4b745c373ce3001ef5dae",
+        "model": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "option.isolation": "cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03",
+        "option.networkAccess": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "prompt": "ba2df4903a2c14e86dc3bcca58911b44ac1d2514b7227bf6eb08cfb978f55a1b",
+        "reasoningEffort": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "sandbox": "f8e82631b3a8995daf08b3381ac43c35c61047fc3c91df102904cfb207749a8e",
+        "schema": "1a7dffe553dca5717f29f1586271c9a170f0aa97be651b7f2e59bbaecde9bbd1"
+      },
+      "kind": "agent",
+      "launchStamp": 2,
+      "output": {
+        "diagnostics": {},
+        "output": "ok",
+        "sessionId": null,
+        "usage": {
+          "completeness": "unavailable",
+          "costUsd": null,
+          "inputTokens": null,
+          "model": { "effective": null, "requested": null },
+          "outputTokens": null
+        }
+      },
+      "phase": null,
+      "request": {
+        "cwd": "/",
+        "environment": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "harness": "codex",
+        "instructions": "native",
+        "isolation": "restricted",
+        "limits": {
+          "idleTimeoutMs": null,
+          "killGraceMs": null,
+          "maxBudgetUsd": null,
+          "maxTurns": null,
+          "sandbox": "workspace-write",
+          "timeoutMs": 300000
+        },
+        "model": null,
+        "profile": "Mechanic",
+        "promptPreview": "x",
+        "promptSha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+        "revision": 1,
+        "structured": false,
+        "tools": null
+      },
+      "revision": 1,
+      "seq": 3,
+      "settleStamp": 3,
+      "startedAt": "2026-12-24T13:02:56.944Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "look": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "diagnostics": {},
+          "durationMs": 11,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "481385c06f494d1500b4877380367d261e5fbf718d1eb7d213aa0926e03fa2bd",
+          "finishedAt": "2026-12-24T13:02:56.935Z",
+          "policy": {
+            "maxBudgetUsd": 0.5,
+            "maxTranscriptBytes": 67108864,
+            "maxTurns": 10,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "off"
+          },
+          "profile": "Researcher",
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "claude",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": 0.5,
+              "maxTurns": 10,
+              "sandbox": null,
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "Researcher",
+            "promptPreview": "x",
+            "promptSha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+            "revision": 1,
+            "structured": false,
+            "tools": ["Read", "WebSearch", "WebFetch"]
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "requestedSessionId": "f0ad4e53-9e3f-5f36-a46f-2a16d394f495",
+          "sessionId": null,
+          "sources": {
+            "maxBudgetUsd": "profile:Researcher",
+            "maxTranscriptBytes": "runtime",
+            "maxTurns": "profile:Researcher",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:Researcher",
+            "transcripts": "override:0"
+          },
+          "startedAt": "2026-12-24T13:02:56.923Z",
+          "status": "completed",
+          "usage": {
+            "completeness": "unavailable",
+            "costUsd": null,
+            "inputTokens": null,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": null
+          }
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 11,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "481385c06f494d1500b4877380367d261e5fbf718d1eb7d213aa0926e03fa2bd",
+      "finishedAt": "2026-12-24T13:02:56.935Z",
+      "harness": "claude",
+      "identity": {
+        "allowedTools": "b716947af6ba11e8374e2325c8a66e1a566dc395d7d18f6b2af4ce530c502ba3",
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "kind": "389432cbf83f3d1b64029a75864ec96f8fd06451b4c99d7b28385d395d480bfa",
+        "model": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "option.isolation": "cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03",
+        "prompt": "ba2df4903a2c14e86dc3bcca58911b44ac1d2514b7227bf6eb08cfb978f55a1b",
+        "reasoningEffort": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "schema": "1a7dffe553dca5717f29f1586271c9a170f0aa97be651b7f2e59bbaecde9bbd1",
+        "tools": "b716947af6ba11e8374e2325c8a66e1a566dc395d7d18f6b2af4ce530c502ba3"
+      },
+      "kind": "agent",
+      "launchStamp": 1,
+      "output": {
+        "diagnostics": {},
+        "output": "ok",
+        "sessionId": null,
+        "usage": {
+          "completeness": "unavailable",
+          "costUsd": null,
+          "inputTokens": null,
+          "model": { "effective": null, "requested": null },
+          "outputTokens": null
+        }
+      },
+      "phase": null,
+      "request": {
+        "cwd": "/",
+        "environment": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "harness": "claude",
+        "isolation": "restricted",
+        "limits": {
+          "idleTimeoutMs": null,
+          "killGraceMs": null,
+          "maxBudgetUsd": 0.5,
+          "maxTurns": 10,
+          "sandbox": null,
+          "timeoutMs": 300000
+        },
+        "model": null,
+        "profile": "Researcher",
+        "promptPreview": "x",
+        "promptSha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+        "revision": 1,
+        "structured": false,
+        "tools": ["Read", "WebSearch", "WebFetch"]
+      },
+      "revision": 1,
+      "seq": 2,
+      "settleStamp": 2,
+      "startedAt": "2026-12-24T13:02:56.923Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "prepare": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 31,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+          "finishedAt": "2026-12-24T13:02:56.909Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-24T13:02:56.878Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 31,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+      "finishedAt": "2026-12-24T13:02:56.909Z",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "63cd27a58e68ba86d947651d017132f4047c5f4f75d0984e107921b3293f20c4",
+        "version": "ef6a278dd5d8158fa3434604272b65ef77886edc6efaf60cee77ea6e6f0d8e27"
+      },
+      "kind": "step",
+      "launchStamp": 0,
+      "output": 1798117376908,
+      "phase": null,
+      "request": null,
+      "seq": 1,
+      "settleStamp": 1,
+      "startedAt": "2026-12-24T13:02:56.878Z",
+      "status": "completed",
+      "wakeAt": null
+    }
+  },
+  "updatedAt": "2026-12-24T13:02:56.984Z",
+  "workflow": {
+    "fingerprint": "fbd16d6260602af37e4f87392b8a896e7059d0ac8694532f2cd0e55d76565838",
+    "identity": {
+      "code": "schema-revision",
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  }
+}

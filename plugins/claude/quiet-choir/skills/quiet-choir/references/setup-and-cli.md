@@ -261,13 +261,14 @@ recovery.
 
 Launch grants are opt-in. `--require-grants` on `execute` (also with `--resume` or `--fork-from`),
 `start` and `resume` turns them on for the run, as `requireGrants: true` on the root definition
-does: write and exec roles then need `--grant ROLE`, `--grant write`, `--grant exec` or
-`--grant all` before effects. The run-wide grants (`write`, `exec`, `all`) also hold in child
-workflows; other child roles are bounded by their parent's. The flag is saved with the run (even by
-a resume refused for a missing grant), so `resume`, `answer --resume`, `tick` and emitted commands
-keep it without repeating it; a fork does not inherit it. `--grant` (repeatable, on the same
-commands) is accepted and saved with or without it. `--profile`, `--policy`, `--policy-reset` and
-`--allow-model-override` are not on `resume`; use `execute --resume`. See
+does: roles that can write, contact any host or run commands then need `--grant ROLE`,
+`--grant write`, `--grant network`, `--grant exec` or `--grant all` before effects
+([classes](agent-calls.md#requiregrants-launch-grants)). The run-wide grants (all but `ROLE`) also
+hold in child workflows; other child roles are bounded by their parent's. The flag is saved with the
+run (even by a resume refused for a missing grant), so `resume`, `answer --resume`, `tick` and
+emitted commands keep it without repeating it; a fork does not inherit it. `--grant` (repeatable, on
+the same commands) is accepted and saved with or without it. `--profile`, `--policy`,
+`--policy-reset` and `--allow-model-override` are not on `resume`; use `execute --resume`. See
 [agent calls](agent-calls.md#requiregrants-launch-grants).
 
 ## Worktree flags

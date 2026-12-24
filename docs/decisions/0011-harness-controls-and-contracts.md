@@ -71,7 +71,8 @@ named grant pins it, and it enters identity as `option.webSearch` only when set,
 keep their fingerprints and pins.
 
 - `live` is `exec`, the class of `networkAccess` and of the raw config key it replaces. `disabled`
-  and `cached` are `read`.
+  and `cached` are `read`. Since #779, both `live` and `networkAccess` add `+network` instead
+  ([ADR 0010](0010-agent-profiles-and-grants.md#amendment-network-access-is-its-own-class-779-2026-12-24)).
 - An unset mode sends nothing. Codex 0.157.1 and 0.160.0 then offer cached search under restricted
   isolation, so pinning a value for every call would change what existing calls send. The released
   `std.codex` fragments stay as they are for the same reason

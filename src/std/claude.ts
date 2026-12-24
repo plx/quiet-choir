@@ -19,9 +19,10 @@
  * });
  * ```
  *
- * Access follows the tools: {@link Text} is `none`, {@link ReadOnly} and {@link Web} are `read`,
- * {@link Edit} is `write`, and both shells are `exec` (a narrowed `Bash` still counts as a shell),
- * so a workflow with `requireGrants` needs a grant for {@link Edit} and the shells. `tools` and
+ * Access follows the tools: {@link Text} is `none`, {@link ReadOnly} is `read`, {@link Web} is
+ * `read+network`, {@link Edit} is `write`, and both shells are `exec` (a narrowed `Bash` still
+ * counts as a shell), so a workflow with `requireGrants` needs a grant for {@link Web},
+ * {@link Edit} and the shells. `tools` and
  * `allowedTools` replace on spread: override them together, since an `allowedTools` rule must
  * narrow an exposed tool.
  *
@@ -103,8 +104,8 @@ export const Edit: {
 
 /**
  * A Claude agent that reads files and the web: the read tools plus WebSearch and WebFetch, with
- * {@link ReadOnly}'s limits. Its access is `read`, so it needs no grant; it does need network
- * access to the sites it fetches.
+ * {@link ReadOnly}'s limits. WebFetch can contact any host, so its access is `read+network`, which
+ * needs a grant under `requireGrants`. Replace `tools` to leave out the file tools.
  */
 export const Web: {
   /** Pinned to Claude Code. */

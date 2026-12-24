@@ -315,8 +315,9 @@ which cannot describe a bare transform, so it and `workflow execute` refuse the 
 
 A registered harness entry is `{ harness: '<name>', …options }` on a roster entry. Declare
 `capabilityKeys` and a pure `access` classifier accepting partial options; without a classifier
-access defaults to exec. For an entry the classifier gets the entry's options and an empty `prompt`,
-even when the schema refuses an empty one. `capabilityKeys` cannot name a role limit (`timeoutMs`,
+access defaults to exec; return `read+network` or `write+network` when the agent can contact any
+host. For an entry the classifier gets the entry's options and an empty `prompt`, even when the
+schema refuses an empty one. `capabilityKeys` cannot name a role limit (`timeoutMs`,
 `idleTimeoutMs`, `maxTurns`, `maxBudgetUsd`), and `access` must not decide on one: launch overrides
 can change limits and a roster entry's limits are not passed to it. Strict call sites own capability
 controls (entry values carry them): `defineHarness` keeps a literal `capabilityKeys` list as a tuple
