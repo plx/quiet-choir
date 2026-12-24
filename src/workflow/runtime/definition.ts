@@ -6,6 +6,7 @@ import type { JsonValue } from './model.js';
 import { capabilityManifest } from './profiles.js';
 import { removedProfileSurface, setsOwnKey } from './configuration-error.js';
 import { schemaJson } from './schema.js';
+import { checkHooks } from './hooks-model.js';
 import { checkWorktreePolicy } from './worktree-policy.js';
 import { checkDecisionProviders } from './decision-protocol.js';
 import { checkRosterDeciders, compileRoster } from './roster.js';
@@ -75,6 +76,8 @@ export function checkedDefinition(value: unknown): WorkflowDeclaration {
       definition['worktrees'],
       `Workflow ${String(definition['name'])} worktrees`,
     );
+  if (definition['hooks'] !== undefined)
+    checkHooks(definition['hooks'], `Workflow ${String(definition['name'])} hooks`);
   const providers = checkDecisionProviders(definition['decisions'], String(definition['name']));
   // ADR 0066 section 2: a decider entry names one of this definition's own providers.
   checkRosterDeciders(

@@ -360,18 +360,24 @@ export default defineConfig(
   },
   {
     // Worktree policy validation and capture planning: pure, so both table-test without Git, and
-    // the policy validator stays free of the run store that workflow type checks must not load.
-    files: ['src/workflow/runtime/worktree-policy.ts', 'src/workflow/runtime/worktree-capture.ts'],
+    // the policy validator stays free of the run store that workflow type checks must not load. So do
+    // the hooks and the order of the configuration layers, which the runtime and the CLI share.
+    files: [
+      'src/workflow/runtime/worktree-policy.ts',
+      'src/workflow/runtime/worktree-capture.ts',
+      'src/workflow/runtime/hooks-model.ts',
+      'src/workflow/runtime/configuration-layers.ts',
+    ],
     rules: {
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
           patterns: [
             {
-              group: ['node:*', ...builtinModules, './**', '../**'],
+              group: ['node:*', ...builtinModules, './**', '../**', '!./hooks-model.js'],
               allowTypeImports: true,
               message:
-                'Worktree policy and capture helpers must stay free of I/O and the run store: use import type only.',
+                'Worktree policy, capture, hook and configuration layer helpers must stay free of I/O and the run store: import values only from ./hooks-model.js; everything else must be import type.',
             },
           ],
         },

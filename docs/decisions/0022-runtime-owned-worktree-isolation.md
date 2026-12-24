@@ -2,7 +2,8 @@
 
 Status: accepted. Amended below, most recently by #759 (a merge into the checkout refuses only
 uncommitted changes to tracked files, so the Decision's "clean source checkout" describes the
-original rule) and #771 (one base pin per commit, and no shared checkouts).
+original rule), #771 (one base pin per commit, and no shared checkouts) and #773 (what prepares a
+new checkout, once).
 
 ## Context
 
@@ -433,3 +434,60 @@ ignored when setup returned, so they are taken out after `git add`.
   lost the new one without a word.
 - There is no warning. A prepared file in a commit is an accident, while the patterns are the
   author's own choice.
+
+## Amendment: preparing a new checkout once (#773, 2026-12-24)
+
+Only `worktrees.setup` could prepare a checkout. It is a callback, so someone who runs a finished
+package could not use it, and it runs before every effect on a handle, which is wrong for an
+install. Two steps now run before it, each once per checkout: the copying of ignored files
+(`worktrees.files`) and one command, the hook `worktree.created`. Both can come from a flag,
+`RunOptions` or the root definition.
+
+- **Two mechanisms, not one.** Which files a worktree may have is a property of the repository, and
+  other tools already read it from `.worktreeinclude`. What installs the dependencies is a command.
+  The files are copied without being asked, because committing that file already says that worktrees
+  may have them. The CLI names the copied files, since an agent can now read them, and the record
+  keeps the names for an embedded caller.
+- **waft copies.** The runtime has no copier of its own. Two would have to stay equal, and waft does
+  this carefully. The price is an installation, so a missing waft stops the run before the checkout
+  is made: an agent without `.env` could not run the tests, and would still be paid for. waft reads
+  every linked worktree, so it fails when Git adds or removes one at that moment. It therefore runs
+  under the administration lock of [ADR 0032](0032-interprocess-worktree-administration-lock.md). A
+  command that replaces waft does not, because it can do anything, also start another run.
+- **The order** is files, hook, `setup`. The issue proposed the operator's command last. If an
+  author's `setup` links `node_modules` to the source checkout and `npm ci` runs afterwards, npm
+  deletes the packages in the source checkout through the link.
+- **Once per checkout.** The cache entry of a handle says which of the two are done (`created`), and
+  only after both succeeded. While they run it says `preparing`. If that is still there at the next
+  effect, the runtime makes the checkout again: waft does not replace a file, so a corrected `.env`
+  would not arrive, and a hook could stumble over half of its own work. In a new checkout `setup`
+  must succeed too before the mark goes, because a copied file can also be why it failed. In one
+  that an effect has used, a failed `setup` does not cost what that effect left. A step that had
+  nothing to do is not marked. So a resume that brings the first hook runs it in a checkout that a
+  failed effect kept, which is the usual reason to add one. The reset of a handle keeps what the two
+  left, with `git clean -e` for the names that Git would delete. What `setup` left is removed as
+  before, because `setup` makes it again.
+- **Tracked files are put back**, with a warning. Otherwise a lockfile that `npm install` rewrites
+  would count as the agent's edit in a per-call checkout, and vanish before the first effect on a
+  handle. HEAD is detached before the reset, because a reset moves the branch that is checked out,
+  and that branch is the user's. A submodule at another commit is put back as well, because a reset
+  leaves it alone. What cannot be put back is a configuration failure, not a warning.
+- **A failure is a configuration failure**: never retried, never settled. A broken install must not
+  be saved as "the agent failed". `setup` keeps its softer rule, because it is code that can handle
+  its own failure.
+- **Capture** treats all three alike: what #913 and #924 decided for the paths of `worktrees.setup`
+  also holds for the copied files and for what the hook made.
+- **No removal hook, no hook per step and no hook for a run.** Nobody needs the first yet, and the
+  others are a step or a command before the run. A flag names its event, so another event needs no
+  new flag.
+- **The layers** are one pure function (`configuration-layers.ts`): the last layer that sets a
+  setting wins, and "nothing" is a value. With a fixture harness only what is given for the run
+  counts, so a test neither needs waft nor pays for an install. The run saves one entry per layer
+  with its source, for people and `workflow inspect`; no execution reads a command from there.
+- **The project layer is prepared but not used.** A committed file may name a hook later. Its
+  command must then be approved, so the one function that starts a hook already refuses a command
+  from that layer unless a check allows it.
+
+The two packages that make their own checkouts do not get either step. Their checkouts stay across
+runs and move from pull request to pull request, so "once" would leave old dependencies there, and
+their agents' commits are pushed without passing the capture that keeps a copied `.env` out.

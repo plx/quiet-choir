@@ -122,7 +122,7 @@ const link: WorktreePolicy['setup'] = async ({ path }) => {
   await symlink(join(repo, 'dist'), join(path, 'node_modules'));
 };
 const warning = (names: string, step = 'edit') =>
-  `Step ${step} added files that worktrees.setup had put in its checkout; its snapshot leaves them out: ${names}.`;
+  `Step ${step} added files that the preparation of its checkout had put there; its snapshot leaves them out: ${names}.`;
 /** The snapshot's files, once the change is checked to be one. */
 async function snapshot(change: unknown) {
   const parsed = z.looseObject({ base: z.string(), commit: z.string() }).parse(change);
@@ -334,7 +334,7 @@ describe.skipIf(process.platform !== 'linux')('a prepared file whose name is not
     ['Git does not ignore it', edit],
   ] as const)('fails the step when %s', async ([, work]) => {
     await expect(start(call, { edit: work }, { setup }).run()).rejects.toThrow(
-      'Cannot leave files that worktrees.setup created out of the snapshot, because their names are not valid UTF-8: caf\uFFFD.',
+      'Cannot leave files that prepared the checkout out of the snapshot, because their names are not valid UTF-8: caf\uFFFD.',
     );
   });
 

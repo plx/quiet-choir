@@ -266,6 +266,28 @@ describe('launchPolicyFlags', () => {
       ['--wait-mode', 'block', '--worktree-keep', 'none', '--worktree-root', '/p/caches'],
     ],
     [
+      'the commands of new checkouts, last',
+      {
+        harness: { kind: 'cli' },
+        waitMode: 'suspend',
+        worktrees: { keep: 'all', files: 'cp ../.env .' },
+        hooks: { 'worktree.created': 'npm ci' },
+      },
+      [
+        '--worktree-keep',
+        'all',
+        '--worktree-files',
+        'cp ../.env .',
+        '--hook',
+        'worktree.created=npm ci',
+      ],
+    ],
+    [
+      'a hook that was switched off',
+      { harness: { kind: 'cli' }, waitMode: 'suspend', hooks: { 'worktree.created': null } },
+      ['--hook', 'worktree.created='],
+    ],
+    [
       'everything, unnamed fixture first',
       {
         harness: {

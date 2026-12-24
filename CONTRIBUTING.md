@@ -162,7 +162,9 @@ Similar-looking code, the number of casts and a possible JSON round trip are que
 review, not reasons to block a pull request on their own. Do not add lint warnings for them.
 `npm run lint` runs ESLint with `--max-warnings 0`, in CI too, so a new warning fails the build just
 as an error does, and it would also fail on boundaries like the second example. Add a lint rule only
-when every match is a defect, as with the import boundaries in `eslint.config.mjs`.
+when every match is a defect, as with the import boundaries in `eslint.config.mjs`. The script gives
+ESLint 8 GB of memory, because the type-aware rules over the whole repository need more than the 4
+GB that Node allows by default. To check a few files, run `npx eslint FILE...`.
 
 To give agents the same checklist, pass a pointer to this section in `standingNotes`. The
 [execute-epic-ticket](packages/execute-epic-ticket.quiet-choir/README.md#input) package puts these

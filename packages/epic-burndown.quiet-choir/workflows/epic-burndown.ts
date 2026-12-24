@@ -17,6 +17,9 @@ export default defineWorkflow({
   input: BurndownInput,
   output: BurndownResult,
   children: [executeEpicTicket],
+  // The package makes and installs its own checkouts. One that the runtime makes for it is only read.
+  worktrees: { files: 'off' },
+  hooks: { 'worktree.created': null },
   async run(ctx, A) {
     const base = EpicTicketInput.parse(A.ticketInput);
     if (base.ticket !== undefined || base.decision !== undefined)

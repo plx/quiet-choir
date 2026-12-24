@@ -48,7 +48,16 @@ import type {
   AgentTranscriptWriter,
 } from './agent-stream-model.js';
 import { RunWorktrees, type WorktreeLease } from './worktrees.js';
+import type { PreparationSettings } from './worktree-preparation.js';
 import { effectiveWorktreePolicy } from './worktree-policy.js';
+import {
+  defaultFiles,
+  effectiveConfiguration,
+  effectiveEntry,
+  type ConfigurationEntry,
+  type ConfigurationLayer,
+} from './configuration-layers.js';
+import { checkHooks, type WorkflowHooks } from './hooks-model.js';
 import {
   WorktreeRehearsal,
   unansweredCommandMessage,
@@ -520,8 +529,36 @@ export interface RunOptions extends WorkflowCodeOptions {
    */
   readonly worktrees?: WorktreePolicy;
   /**
-   * Process integration for worktree Git (provisioning, snapshots, merges), always, and for
-   * commands when `execRunner` is unset; the core never spawns. Under `rehearsal` it serves only
+   * Commands that the runtime runs at fixed moments, such as `npm ci` in every new checkout. A hook
+   * that is set here, also to `null`, replaces the same hook of the root definition's `hooks`.
+   */
+  readonly hooks?: WorkflowHooks;
+  /**
+   * What the CLI read and was told about new checkouts. The runtime adds the layers of the
+   * definition and of these options; `runWorkflow` never looks for a file.
+   *
+   * @internal
+   */
+  readonly configuration?: {
+    /** The flags. */
+    readonly layers?: readonly ConfigurationLayer[];
+    /**
+     * Whether this run, or the run that a dry run stands for, uses a fixture harness for every
+     * agent call that no named harness takes. Without it, `RunOptions.harness` says so.
+     */
+    readonly fixture?: boolean;
+    /**
+     * Resolves to the time of the approval of a project command, or rejects with a
+     * {@link ConfigurationError} that has the whole message. Without it such a command is refused.
+     */
+    readonly checkApproval?: (entry: ConfigurationEntry, gitDirectory: string) => Promise<string>;
+    /** Shows the operator one line while the run works. */
+    readonly notice?: (message: string) => void;
+  };
+  /**
+   * Process integration for worktree Git (provisioning, snapshots, merges) and for what prepares new
+   * checkouts (the copying of ignored files and the hooks), always, and for commands when
+   * `execRunner` is unset; the core never spawns. Under `rehearsal` it serves only
    * read-only Git (the `git rev-parse` that resolves a synthesized base, `git --version`, a
    * `git status` of the source checkout, a merge target's `git check-ref-format`, `git worktree
    * list` and `git symbolic-ref -q`, and configuration reads), a merge preview's `git merge-tree`,
@@ -677,6 +714,16 @@ export interface RunOptions extends WorkflowCodeOptions {
              * placeholder, or the recorded path of a handle from the resumed run.
              */
             readonly cwd: string;
+            /**
+             * What a real run would do first in this checkout, because it would be a new one; it is
+             * absent for a checkout that an earlier effect prepared. Nothing of it runs here.
+             */
+            readonly preparation?: {
+              /** What copies ignored files: `waft`, or the text of a command; null for nothing. */
+              readonly files: string | null;
+              /** The text of the hook `worktree.created`; null without one. */
+              readonly hook: string | null;
+            };
           }
         | {
             /**
@@ -1013,6 +1060,7 @@ export async function runWorkflow<
   if (!definition.name.trim() || !definition.version.trim())
     throw new Error('Workflow name and version must be nonempty.');
   if (options.launch) workflowLaunchOptionsSchema.parse(options.launch);
+  if (options.hooks !== undefined) checkHooks(options.hooks);
   const registry = new HarnessRegistry(options);
   const decisionProviders = new DecisionProviders(
     checkedDecisionConfigurations(options.decisionConfigurations),
@@ -1583,6 +1631,20 @@ export async function runWorkflow<
     const budget = new RunBudget(record, runBudget, clock);
     const sessionSalt = (record.sessionSalt ??= randomUUID());
     if (options.launch) record.launch = mergeLaunch(record.launch, options.launch);
+    // Saved with the first record of this execution, and never read back: the next one decides anew.
+    // A named adapter beside a fixture harness changes `harnessKind`, but not this.
+    const fixtureRun =
+      options.configuration?.fixture ?? (options.harness?.kind ?? harnessKind) === 'fixture';
+    const configuration = effectiveConfiguration(
+      [
+        ...(options.configuration?.layers ?? []),
+        { source: 'workflow', worktrees: definition.worktrees, hooks: definition.hooks },
+        { source: 'options', worktrees: options.worktrees, hooks: options.hooks },
+      ],
+      { fixture: fixtureRun },
+    );
+    if (configuration.length) record.configuration = configuration;
+    else delete record.configuration;
     const priorHarness = record.harness ?? forkSource?.harness;
     record.harness = {
       kind: harnessKind,
@@ -2017,6 +2079,14 @@ export async function runWorkflow<
 
     // The root definition's policy, overlaid field by field by RunOptions (the CLI's flags).
     const worktreePolicy = effectiveWorktreePolicy(definition.worktrees, options.worktrees);
+    // What prepares new checkouts also has the flags' layer, and nothing of a workflow file under a
+    // fixture harness, so it comes from the resolved configuration.
+    const preparation: PreparationSettings = {
+      files: effectiveEntry(configuration, 'worktrees.files')?.value ?? defaultFiles(fixtureRun),
+      hook: effectiveEntry(configuration, 'hooks.worktree.created'),
+      checkApproval: options.configuration?.checkApproval,
+      notice: options.configuration?.notice,
+    };
     const worktrees = new RunWorktrees(
       record,
       options.processRunner,
@@ -2025,6 +2095,7 @@ export async function runWorkflow<
       processInvocation,
       signal,
       options.rehearsal !== undefined,
+      preparation,
     );
     // Dry-run synthesizes every worktree effect: it plans checkouts and handles with read-only Git
     // only, makes the real ledger and merge target checks (#312), and previews merges in a
@@ -2041,6 +2112,7 @@ export async function runWorkflow<
             processInvocation,
             signal,
             probe,
+            preparation,
           );
     const notifyWorktree = (event: RehearsalWorktreeEvent): void => {
       try {

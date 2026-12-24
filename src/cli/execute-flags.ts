@@ -1,6 +1,7 @@
 import { Flags, type Interfaces } from '@oclif/core';
 import { resolve } from 'node:path';
 import { runBudgetFlags } from './run-budget.js';
+import { checkFilesFlag, checkHookEvent } from '../workflow/runtime/hooks-model.js';
 import { checkWorktreeRoot } from '../workflow/runtime/worktree-policy.js';
 
 /** The `--events FILE|-` flag shared by execute, start, resume, tick and answer. @internal */
@@ -23,8 +24,16 @@ export const workflowFlag: Interfaces.OptionFlag<string | undefined> = Flags.str
   description: 'Workflow to run from a .quiet-choir package; defaults to its entry',
 });
 
+/** The parsed values of {@link worktreeFlags}. @internal */
+export interface WorktreeFlagValues {
+  readonly 'worktree-keep': 'all' | 'failed' | 'none' | undefined;
+  readonly 'worktree-root': string | undefined;
+  readonly 'worktree-files': string | undefined;
+  readonly hook: string[] | undefined;
+}
+
 /** The sticky worktree flags shared by execute (and so start) and resume. @internal */
-export const worktreeFlags = {
+export const worktreeFlags: Interfaces.FlagInput<WorktreeFlagValues> = {
   'worktree-keep': Flags.option({ options: ['all', 'failed', 'none'] as const })({
     description:
       'Worktree cache retention: all, failed (default) or none; overrides the definition, saved, and reused by a resume without it',
@@ -32,6 +41,19 @@ export const worktreeFlags = {
   'worktree-root': Flags.string({
     description:
       'Worktree cache container outside the checkout, resolved against cwd; overrides the definition, saved, and reused by a resume without it',
+  }),
+  'worktree-files': Flags.string({
+    helpValue: 'auto|off|CMD',
+    description:
+      'How ignored files get into new checkouts: auto (default: waft, if the repository has a .worktreeinclude), off, or a sh -c command run in each; saved, and reused by a resume without it',
+  }),
+  hook: Flags.string({
+    helpValue: 'EVENT=CMD',
+    description:
+      "sh -c command for an event; the only one is worktree.created, once in each new checkout, e.g. 'worktree.created=npm ci'. An empty command runs nothing. Saved, so no secrets, and reused by a resume without it",
+    multiple: true,
+    // Otherwise the workflow file after it would be read as a second value.
+    multipleNonGreedy: true,
   }),
 };
 
@@ -50,29 +72,59 @@ export function parseKillGraceMs(value: string | undefined): number {
   return milliseconds;
 }
 
+/** The commands of repeated `--hook EVENT=COMMAND` flags; an empty command is null. */
+function hookFlags(values: readonly string[]): { 'worktree.created'?: string | null } {
+  const hooks: { 'worktree.created'?: string | null } = {};
+  for (const value of values) {
+    const at = value.indexOf('=');
+    if (at === -1)
+      throw new Error('--hook must be EVENT=COMMAND, such as worktree.created=npm ci.');
+    const event = value.slice(0, at);
+    const command = value.slice(at + 1);
+    checkHookEvent(event, '--hook');
+    if (Object.hasOwn(hooks, event)) throw new Error(`--hook ${event} was given twice.`);
+    if (command !== '' && !command.trim())
+      throw new Error(`--hook ${event}= has a blank command; leave it empty to run nothing.`);
+    hooks[event] = command === '' ? null : command;
+  }
+  return hooks;
+}
+
 /**
  * The plan fragment for the worktree flags: the root validated like `RunOptions.worktrees.root` and
- * resolved against `cwd`. Throws a plain error for the caller to report as `usage.flag`. @internal
+ * resolved against `cwd`, and the commands as they were given. Throws a plain error for the caller
+ * to report as `usage.flag`. @internal
  */
 export function worktreePlan(
-  keep: 'all' | 'failed' | 'none' | undefined,
-  root: string | undefined,
+  flags: WorktreeFlagValues,
   cwd: string,
 ): {
-  readonly worktrees?: { readonly keep?: 'all' | 'failed' | 'none'; readonly root?: string };
+  readonly worktrees?: {
+    readonly keep?: 'all' | 'failed' | 'none';
+    readonly root?: string;
+    readonly files?: string;
+  };
+  readonly hooks?: { readonly 'worktree.created'?: string | null };
 } {
+  const { 'worktree-keep': keep, 'worktree-root': root, 'worktree-files': files, hook } = flags;
   if (root !== undefined) checkWorktreeRoot(root, '--worktree-root');
-  if (keep === undefined && root === undefined) return {};
+  if (files !== undefined) checkFilesFlag(files);
   return {
-    worktrees: {
-      ...(keep === undefined ? {} : { keep }),
-      ...(root === undefined ? {} : { root: resolve(cwd, root) }),
-    },
+    ...(keep === undefined && root === undefined && files === undefined
+      ? {}
+      : {
+          worktrees: {
+            ...(keep === undefined ? {} : { keep }),
+            ...(root === undefined ? {} : { root: resolve(cwd, root) }),
+            ...(files === undefined ? {} : { files }),
+          },
+        }),
+    ...(hook === undefined ? {} : { hooks: hookFlags(hook) }),
   };
 }
 
 /** Parsed flags of `workflow execute`, shared with `workflow start`. @internal */
-export interface WorkflowExecuteFlags {
+export interface WorkflowExecuteFlags extends WorktreeFlagValues {
   readonly workflow: string | undefined;
   readonly 'max-child-depth': number | undefined;
   readonly 'registry-dir': string[] | undefined;
@@ -88,8 +140,6 @@ export interface WorkflowExecuteFlags {
   readonly 'notify-command': string | undefined;
   readonly events: string | undefined;
   readonly 'wait-mode': 'suspend' | 'block' | undefined;
-  readonly 'worktree-keep': 'all' | 'failed' | 'none' | undefined;
-  readonly 'worktree-root': string | undefined;
   readonly harness: string[] | undefined;
   readonly 'harness-config': string | undefined;
   readonly 'dry-run': boolean | undefined;

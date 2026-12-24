@@ -26,6 +26,18 @@ export function untrackedPaths(output: string, ignored = false): string[] {
   return paths;
 }
 
+/** Whether `git status --porcelain -z` output reports a change of a tracked path. @internal */
+export function hasTrackedChange(output: string): boolean {
+  const fields = output.split('\0');
+  // A rename is a change too, so its second field, the source path, is never reached.
+  return fields.some((field) => field.length >= 4 && !/^(?:\?\?|!!)/u.test(field));
+}
+
+/** A path as a `.gitignore` pattern that matches only that path below the root. @internal */
+export function exactPattern(path: string): string {
+  return `/${path.replace(/[\\*?[ ]/gu, '\\$&')}`;
+}
+
 /** `path` and every directory above it, deepest first. */
 function withParents(path: string): string[] {
   const paths = [path];

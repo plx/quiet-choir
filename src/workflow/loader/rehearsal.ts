@@ -141,6 +141,16 @@ export interface RehearsalReport {
   readonly commands: readonly RehearsalCommand[];
   /** Decision attempts, in attempt order. */
   readonly decisions: readonly RehearsalDecision[];
+  /**
+   * What the real run would do in each new checkout before its agent or command starts: `files` is
+   * what copies ignored files (`waft` or a command), and `hook` is the command of
+   * `worktree.created`. Null when the rehearsal planned no new checkout. `summary.configuration`
+   * says which layer set each.
+   */
+  readonly checkoutPreparation: {
+    readonly files: string | null;
+    readonly hook: string | null;
+  } | null;
   /** Synthesized merges, in completion order. */
   readonly merges: readonly RehearsalMerge[];
   readonly replays: readonly { stepId: string; kind: string }[];
@@ -249,6 +259,7 @@ export class RehearsalHarness extends FixtureHarness {
   private readonly merges: RehearsalMerge[] = [];
   /** Synthesized isolation by `stepId` and attempt, recorded before the call is invoked. */
   private readonly isolations = new Map<string, NonNullable<RehearsalCall['worktree']>>();
+  private checkoutPreparation: RehearsalReport['checkoutPreparation'] = null;
   private readonly replays: string[] = [];
   /** Whether the workflow body ran: `run.started` is emitted only just before it does. */
   private bodyStarted = false;
@@ -394,19 +405,20 @@ export class RehearsalHarness extends FixtureHarness {
     },
     onWorktree: (event) => {
       this.warnings.add(
-        'Worktree effects are synthesized: checkouts, ctx.worktree handles included, are placeholder directories that are never created, their trees never change, worktrees.setup does not run, and merges of unchanged changes integrate nothing. Merges of captured commits are computed in a temporary object store that is discarded after the rehearsal, so their commit exists only during the preview. A merge that already recorded its preparation is previewed from that record. A branch on a captured change can differ from a real run.',
+        'Worktree effects are synthesized: checkouts, ctx.worktree handles included, are placeholder directories that are never created, their trees never change, no ignored files are copied, neither the hook worktree.created nor worktrees.setup runs, and merges of unchanged changes integrate nothing. Merges of captured commits are computed in a temporary object store that is discarded after the rehearsal, so their commit exists only during the preview. A merge that already recorded its preparation is previewed from that record. A branch on a captured change can differ from a real run.',
       );
       if (event.baseSource === 'placeholder')
         this.warnings.add(
           `Step ${event.stepId}: the workflow cwd is not in a Git working tree, so a placeholder commit stands in for the base; a real run fails with a configuration error.`,
         );
-      if (event.kind === 'isolation')
+      if (event.kind === 'isolation') {
+        this.checkoutPreparation ??= event.preparation ?? null;
         this.isolations.set(JSON.stringify([event.stepId, event.attempt]), {
           synthesized: true,
           base: event.base,
           baseSource: event.baseSource,
         });
-      else
+      } else
         this.merges.push({
           stepId: event.stepId,
           synthesized: true,
@@ -508,6 +520,7 @@ export class RehearsalHarness extends FixtureHarness {
       calls: this.calls,
       commands: this.commands,
       decisions: this.decisions,
+      checkoutPreparation: this.checkoutPreparation,
       merges: this.merges,
       replays: replayed,
       harnessCounts: Object.fromEntries(

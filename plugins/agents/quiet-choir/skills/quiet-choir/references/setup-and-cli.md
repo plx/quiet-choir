@@ -281,6 +281,16 @@ inherited separately by `resume`, `answer --resume` and `tick` without them, and
 resume commands. A run keeps the cache root it first used. `setup` and `captureExclude` are declared
 on `defineWorkflow`; see [worktrees](worktrees.md#cache-policy-and-cleanup).
 
+`--hook 'worktree.created=npm ci'` runs a shell command once in each new checkout, before the agent
+or command starts. `--worktree-files auto|off|COMMAND` says how ignored files such as `.env` get
+there: `auto`, the default, copies them with waft if the repository has a `.worktreeinclude`, and
+stops the run if waft is not on PATH. The same commands take both, and both are sticky in the same
+way. An empty hook, `--hook worktree.created=`, runs nothing, also when the workflow declares one.
+The text is saved with the run, so keep secrets out of it. A failed command is a configuration
+error: fix the cause and resume. If a package's test command fails in a checkout because
+dependencies are missing, resume with a hook that installs them. See
+[new checkouts](worktrees.md#prepare-new-checkouts).
+
 ## Code recovery flags
 
 `--fork-from OLD` creates a new run, defaulting to prefix reuse. `--reuse matching` opts into all

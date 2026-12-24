@@ -7,7 +7,8 @@ import {
   type LaunchLeftover,
   type LaunchSettleOptions,
 } from '../runtime/launch-leftovers.js';
-import type { WorktreeStep } from '../runtime/worktree-schema.js';
+import type { ConfigurationEntry } from '../runtime/configuration-layers.js';
+import type { WorktreeLedger, WorktreeStep } from '../runtime/worktree-schema.js';
 import type { ExecSummary, ExecDiagnostics } from '../runtime/exec-model.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { digest } from '../runtime/json.js';
@@ -173,8 +174,16 @@ export interface RunSummary {
     readonly request: RequestSummary | null;
     readonly exec: ExecSummary | null;
     readonly execError: ExecDiagnostics | null;
+    /**
+     * The step's checkout. `copied` names the ignored files that were copied into it, which its
+     * agents could read; it is absent when there were none.
+     */
     readonly worktree:
-      (WorktreeStep & { readonly directoryState: 'present' | 'missing' | 'removed' }) | null;
+      | (WorktreeStep & {
+          readonly directoryState: 'present' | 'missing' | 'removed';
+          readonly copied?: CopiedFiles;
+        })
+      | null;
     readonly merge: StepRecord['merge'] | null;
     /**
      * A completed `ctx.decide` step's provider, requested and served model, per-question kind and
@@ -217,6 +226,11 @@ export interface RunSummary {
    * key is absent when the run has none, so a run without one serializes as before.
    */
   readonly budgetStop?: RunBudgetStop;
+  /**
+   * The settings of new checkouts in the latest execution, one entry per layer that sets one, as
+   * saved: `effective` marks the value that counts. The key is absent when no layer sets anything.
+   */
+  readonly configuration?: readonly ConfigurationEntry[];
   /** The last 5 `log`, `phase` and `wait.tolerated` (tolerated poll error) entries, as stored. */
   readonly recent: readonly RunEvent[];
   /** The latest accepted code changes, at most 5, as stored; a map entry names its settled map. */
@@ -312,6 +326,14 @@ export function toRunListRow(summary: RunSummary): RunListRow {
       unknownCostAttempts: usage.unknownCostAttempts,
     },
   };
+}
+
+/** The ignored files copied into one checkout. */
+type CopiedFiles = NonNullable<WorktreeLedger['caches'][string]['copied']>;
+
+function copiedInto(run: RunRecord, path: string): { readonly copied?: CopiedFiles } {
+  const copied = run.worktrees?.caches[digest(path)]?.copied;
+  return copied === undefined ? {} : { copied };
 }
 
 function stepElapsed(step: StepRecord, now: number): number | null {
@@ -604,6 +626,7 @@ export function summarizeRun(
                 : run.worktrees?.caches[digest(step.worktree.path)]?.state === 'removed'
                   ? ('removed' as const)
                   : ('missing' as const),
+              ...copiedInto(run, step.worktree.path),
             }
           : null,
         merge: step.merge ?? null,
@@ -620,6 +643,7 @@ export function summarizeRun(
     usage: summarizeUsage(run),
     ...(Object.keys(rateLimits).length > 0 ? { rateLimits } : {}),
     ...(run.budgetStop ? { budgetStop: run.budgetStop } : {}),
+    ...(run.configuration ? { configuration: run.configuration } : {}),
     recent,
     codeChanges: (run.codeChanges ?? []).slice(-5),
     warnings: [

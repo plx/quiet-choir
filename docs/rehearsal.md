@@ -555,8 +555,11 @@ Dry-run synthesizes every worktree effect. A Claude or Codex call with `worktree
 `worktree: { base }` is planned and recorded in `calls` like any other, with `cwd` set to an
 absolute placeholder directory under the worktree cache root (on a resume, the root the copied
 ledger pinned) that is never created, and returns an unchanged change
-`{ base, commit: null, ref: null, files: [] }`; `worktrees.setup` does not run. `ctx.merge` over
-unchanged changes returns the no-op integration a real run would compute,
+`{ base, commit: null, ref: null, files: [] }`. Nothing prepares the directory: no ignored files are
+copied, and neither the hook `worktree.created` nor `worktrees.setup` runs. The report says what the
+real run would do ([new checkouts](worktrees.md#prepare-new-checkouts)). If waft would have to copy
+files and is not on PATH, the rehearsal fails at its first new checkout, as the real run does.
+`ctx.merge` over unchanged changes returns the no-op integration a real run would compute,
 `{ base, commit, merged: [], conflicts: [] }`, with `base` and `commit` the existing target branch
 or `HEAD`. Step IDs and fingerprints are those of the real run, except on a `ctx.worktree` handle,
 whose ID differs in every run.
@@ -691,6 +694,10 @@ report contains:
   plan, resolved limits, and planning/fixture error when present. `worktree` is
   `{ synthesized: true, base, baseSource }` for a call with a `worktree` (`baseSource` is
   `resolved`, `recorded` or `placeholder`) and null otherwise.
+- `checkoutPreparation`: `{ files, hook }`, what the real run would do first in each new checkout:
+  what copies ignored files (`waft` or a command), and the command of the hook `worktree.created`,
+  each null when there is none. The whole value is null when the rehearsal planned no new checkout.
+  `summary.configuration` says which setting comes from where.
 - `merges`: synthesized `ctx.merge` effects with step ID, `synthesized: true`, `commit` (a previewed
   commit exists only during the rehearsal, unless its result was recorded), the number of `inputs`,
   the `target` kind (`ref`, `checkout` or `branch`), `baseSource` (`resolved`, `recorded` when the

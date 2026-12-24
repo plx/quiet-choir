@@ -118,9 +118,12 @@ characters with a `+K more warnings` entry and always keeping `no-tool-use`, the
 `inspect --full`; the model is never assumed effective), and, only when an attempt reported
 subscription rate-limit windows, a `rateLimits` map by harness (see
 [usage budgets](usage-budgets.md#subscription-rate-limit-windows)), and, only when the latest
-execution was refused by a run cap, its `budgetStop`. Text prints a completed command on one line
-and the last 20 completed agent calls, with `template <Name>` for a templated call, `tools N` and
-any `no-tool-use` warning (a listed agent step's line shows `template <Name>` too), then a
+execution was refused by a run cap, its `budgetStop`, and, only when something sets how
+[new checkouts](worktrees.md#which-value-counts) are prepared, a `configuration` list with one entry
+per source (`effective: true` marks the value that counts). A step's `worktree.copied` names the
+ignored files that were copied into its checkout. Text prints a completed command on one line and
+the last 20 completed agent calls, with `template <Name>` for a templated call, `tools N` and any
+`no-tool-use` warning (a listed agent step's line shows `template <Name>` too), then a
 `Rate windows` line per harness after the usage lines when windows were reported and a
 `Budget stop:` line for a saved `budgetStop`. A completed `ctx.decide` step is listed with a
 `decision` object (`op`, `provider` and `requestedModel` from the latest attempt, `servedModel`,

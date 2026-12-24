@@ -176,7 +176,14 @@ Worktree isolation belongs above harness adapters and uses ProcessRunner for tra
 Pin the logical base before any invocation; retries never reuse failed per-call directories. Shared
 handle and integration locks span durable outcome saves, not only callbacks. A valid result after
 abort still gets captured. Only an agent call's fresh checkout is captured: what a command or a
-local step writes in one is thrown away. Forks may reuse immutable changes, never another run’s
+local step writes in one is thrown away. A new checkout is prepared before its first effect: ignored
+files, the hook `worktree.created`, then `worktrees.setup`. The first two run once per checkout, and
+their failure is a configuration failure; a handle's checkout where they did not finish is made
+again. What they change in tracked files, HEAD or submodules is put back, with HEAD detached first,
+because a reset moves the branch that is checked out. waft copies under the administration lock.
+`configuration-layers.ts` is the single place that knows which layer's setting counts,
+`CheckoutPreparation.runHook` is the only function that starts a hook, and no execution reads a
+command from the record's `configuration`. Forks may reuse immutable changes, never another run’s
 handle ownership. Git merge computations leave checkouts alone; only an explicit checkout target
 without uncommitted changes to tracked files may update its tree. Cleanup touches only ledger-owned
 caches/refs, and failed cleanup cannot repeat valid work. Rehearsal never mutates the repository:

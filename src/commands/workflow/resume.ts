@@ -2,7 +2,12 @@ import { parseRunBudget, runBudgetFlags } from '../../cli/run-budget.js';
 import type { RunBudgetPolicy } from '../../workflow/runtime/run-budget.js';
 import { Args, Flags, type Interfaces } from '@oclif/core';
 import { WorkflowCommand } from '../../cli/workflow-command.js';
-import { eventsFlag, executeFlags, worktreePlan } from '../../cli/execute-flags.js';
+import {
+  eventsFlag,
+  executeFlags,
+  worktreePlan,
+  type WorktreeFlagValues,
+} from '../../cli/execute-flags.js';
 import { requestedFull } from '../../cli/workflow-errors.js';
 import { WorkflowExecutor } from '../../workflow/loader/executor.js';
 import {
@@ -18,30 +23,30 @@ export default class WorkflowResume extends WorkflowCommand {
       required: true,
     }),
   };
-  public static override readonly flags: Interfaces.FlagInput<{
-    readonly 'max-child-depth': number | undefined;
-    readonly 'max-run-cost-usd': string | undefined;
-    readonly 'max-run-agent-attempts': string | undefined;
-    readonly 'max-window-utilization': string | undefined;
-    readonly 'max-step-agent-attempts': string | undefined;
-    readonly 'state-dir': string | undefined;
-    readonly json: boolean | undefined;
-    readonly full: boolean | undefined;
-    readonly 'accept-code-change': boolean | undefined;
-    readonly 'allow-harness-change': boolean | undefined;
-    readonly 'allow-harness-config-change': boolean | undefined;
-    readonly 'kill-orphans': boolean | undefined;
-    readonly harness: string[] | undefined;
-    readonly 'harness-config': string | undefined;
-    readonly 'notify-command': string | undefined;
-    readonly events: string | undefined;
-    readonly 'wait-mode': 'suspend' | 'block' | undefined;
-    readonly 'worktree-keep': 'all' | 'failed' | 'none' | undefined;
-    readonly 'worktree-root': string | undefined;
-    readonly 'strict-replay': boolean | undefined;
-    readonly 'require-grants': boolean | undefined;
-    readonly grant: string[] | undefined;
-  }> = {
+  public static override readonly flags: Interfaces.FlagInput<
+    WorktreeFlagValues & {
+      readonly 'max-child-depth': number | undefined;
+      readonly 'max-run-cost-usd': string | undefined;
+      readonly 'max-run-agent-attempts': string | undefined;
+      readonly 'max-window-utilization': string | undefined;
+      readonly 'max-step-agent-attempts': string | undefined;
+      readonly 'state-dir': string | undefined;
+      readonly json: boolean | undefined;
+      readonly full: boolean | undefined;
+      readonly 'accept-code-change': boolean | undefined;
+      readonly 'allow-harness-change': boolean | undefined;
+      readonly 'allow-harness-config-change': boolean | undefined;
+      readonly 'kill-orphans': boolean | undefined;
+      readonly harness: string[] | undefined;
+      readonly 'harness-config': string | undefined;
+      readonly 'notify-command': string | undefined;
+      readonly events: string | undefined;
+      readonly 'wait-mode': 'suspend' | 'block' | undefined;
+      readonly 'strict-replay': boolean | undefined;
+      readonly 'require-grants': boolean | undefined;
+      readonly grant: string[] | undefined;
+    }
+  > = {
     'max-child-depth': Flags.integer({
       min: 0,
       max: Number.MAX_SAFE_INTEGER,
@@ -65,6 +70,18 @@ export default class WorkflowResume extends WorkflowCommand {
     'worktree-root': Flags.string({
       description:
         'Worktree cache container, resolved against cwd; omitted uses the value the run last executed with. A run keeps the root it first used',
+    }),
+    'worktree-files': Flags.string({
+      helpValue: 'auto|off|CMD',
+      description:
+        'How ignored files get into new checkouts: auto, off, or a sh -c command; omitted uses the value the run last executed with, else the definition',
+    }),
+    hook: Flags.string({
+      helpValue: 'EVENT=CMD',
+      description:
+        "sh -c command for an event, e.g. 'worktree.created=npm ci'; an empty command runs nothing. Omitted uses the one the run last executed with, else the definition",
+      multiple: true,
+      multipleNonGreedy: true,
     }),
     'state-dir': Flags.directory({
       description:
@@ -118,7 +135,7 @@ export default class WorkflowResume extends WorkflowCommand {
     let harness: HarnessSelection;
     let worktrees: ReturnType<typeof worktreePlan>;
     try {
-      worktrees = worktreePlan(flags['worktree-keep'], flags['worktree-root'], process.cwd());
+      worktrees = worktreePlan(flags, process.cwd());
       runBudget = parseRunBudget(
         flags['max-run-cost-usd'],
         flags['max-run-agent-attempts'],

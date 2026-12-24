@@ -152,6 +152,23 @@ path is the validate result's `entrypoint` and the run's `launch.entrypoint`. Th
 also carries the [package section](#validate-output), and the human line reads
 `Validated merge-down/merge-down-stack@1 (package merge-down@1, <module>).`
 
+### Dependencies in new checkouts
+
+A package that isolates its work runs your test command in a new checkout, which has no
+`node_modules` and no `.env`. Pass `--hook 'worktree.created=npm ci'` for the dependencies; the
+files that your repository's `.worktreeinclude` lists are copied by themselves. If a run already
+failed for that reason, resume it with the hook. See
+[new checkouts](worktrees.md#prepare-new-checkouts).
+
+An author of a general package sets no hook, because it depends on the repository. A package whose
+checkouts only read, or that makes its own checkouts, says that it needs neither, as the three
+packages below do. `--hook` and `--worktree-files` still replace these values:
+
+```ts
+worktrees: { files: 'off' },
+hooks: { 'worktree.created': null },
+```
+
 ## Validate output
 
 `workflow validate <dir> --json` describes every declared workflow, not only the selected one, so a

@@ -6,6 +6,12 @@ import type {
 import { runFailureKind } from '../workflow/loader/inspection.js';
 import type { ExecSummary } from '../workflow/runtime/exec-model.js';
 import {
+  commandText,
+  printable,
+  sourceText,
+  type ConfigurationEntry,
+} from '../workflow/runtime/configuration-layers.js';
+import {
   formatArgv,
   workflowArgv,
   unlockNext,
@@ -239,6 +245,41 @@ function workflowLabel(run: Pick<RunSummary, 'workflow' | 'package'>): string {
 }
 
 /**
+ * One line per setting of new checkouts that a layer sets: the value that counts, where it comes
+ * from, and the value it replaced. With a fixture harness the workflow's values do not count.
+ * @internal
+ */
+export function configurationLines({
+  configuration = [],
+}: Pick<RunSummary, 'configuration'>): string[] {
+  const text = ({ value }: ConfigurationEntry): string =>
+    value === null
+      ? 'none'
+      : value === 'auto'
+        ? 'auto (waft, if the repository has a .worktreeinclude)'
+        : value === 'off'
+          ? 'off'
+          : commandText(value);
+  return (['worktrees.files', 'hooks.worktree.created'] as const).flatMap((setting) => {
+    const entries = configuration.filter((entry) => entry.setting === setting);
+    const label = setting === 'worktrees.files' ? 'Worktree files' : 'Hook worktree.created';
+    const at = entries.findIndex(({ effective }) => effective);
+    const used = entries[at];
+    if (used === undefined)
+      return entries
+        .slice(-1)
+        .map(
+          (entry) =>
+            `${label}: not used with a fixture harness (${text(entry)}, ${sourceText(entry)})`,
+        );
+    const replaced = entries[at - 1];
+    return [
+      `${label}: ${text(used)} (${sourceText(used)}${used.approvedAt === undefined ? '' : `, approved ${used.approvedAt.slice(0, 10)}`}${replaced === undefined ? '' : `; replaces ${text(replaced)} from ${sourceText(replaced)}`})`,
+    ];
+  });
+}
+
+/**
  * Render only known values: a running workflow never ends in a bare null. `worktreeAdminLock`, the
  * held administration lock of the run's repository, adds its line and any unlock hint. @internal
  */
@@ -267,6 +308,7 @@ export function formatRunSummary(
         .join(', ') || 'none'
     }`,
   ];
+  lines.push(...configurationLines(run));
   for (const [harness, value] of Object.entries(run.harnesses)) {
     lines.push(`Harness ${harness}: ${value.binary}@${value.version ?? 'unknown'}`);
     if (value.environment)
@@ -284,6 +326,10 @@ export function formatRunSummary(
       lines.push(
         `Worktree ${step.id}: base ${w.base}, ${uncaptured ? 'changes not captured' : `commit ${w.commit ?? 'unchanged'}`}; ${w.directoryState} ${w.path}`,
       );
+      if (w.copied)
+        lines.push(
+          `  ignored files copied into it: ${w.copied.names.map(printable).join(', ')}${w.copied.omitted === undefined ? '' : `, and ${String(w.copied.omitted)} more`}`,
+        );
       for (const file of w.files) lines.push(`  ${file.status} ${JSON.stringify(file.path)}`);
     }
     if (step.merge)

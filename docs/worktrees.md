@@ -11,8 +11,8 @@ The runtime creates detached Git worktrees above the harness interface. The harn
 absolute `cwd`; native Claude/Codex worktree flags are never used. Git 2.38+ is required. Embedded
 callers supply `RunOptions.processRunner`, usually `new NodeProcessRunner()`; the CLI supplies it.
 Dry-run synthesizes isolation instead of creating it. An agent call or command with a `worktree` is
-planned in an absolute placeholder directory under the cache root that is never created, runs no
-`worktrees.setup`, and an agent call returns an unchanged change
+planned in an absolute placeholder directory under the cache root that is never created and that
+nothing [prepares](#prepare-new-checkouts), and an agent call returns an unchanged change
 `{ base, commit: null, ref: null, files: [] }`. `ctx.worktree` returns a placeholder handle, whose
 tree never changes, so a `ctx.merge` of it integrates nothing and a branch that needs a captured
 change is not reached. A handle that a dry-run resume replays keeps its recorded snapshot. A local
@@ -103,8 +103,8 @@ run starts in a monorepo subdirectory.
 
 Every attempt receives a fresh directory. Failed, timed-out, and cancelled attempts are retained
 according to policy, never reused for a later per-call attempt. Only a validated successful result
-is captured. The runtime stages tracked and untracked files, honors Git ignores, leaves out the
-paths `worktrees.setup` created and the `worktrees.captureExclude` patterns (see
+is captured. The runtime stages tracked and untracked files, honors Git ignores, leaves out what
+[prepared the checkout](#what-capture-leaves-out) and the `worktrees.captureExclude` patterns (see
 [cache policy](#cache-policy-and-cleanup)), creates a snapshot commit with a fixed identity, and
 pins it under `refs/quiet-choir/<run>/<namespace>/…`. Hooks and commit signing are disabled for
 these internal Git operations. The agent need not run Git commits.
@@ -164,18 +164,18 @@ const verdicts = await ctx.map(
 );
 ```
 
-A commit that the agent makes counts as a change. Ignored files, what `worktrees.setup` created or
-modified, and `worktrees.captureExclude` matches do not. This is a check after the call, not a
-sandbox: give the role read-only tools as well. Every call has a checkout of its own, also when many
-read the same commit, so a stray write is blamed on exactly one call. That is not a promise: a later
-version may let such readers share one. `'write'` is the default, and only `'read'` enters the step
-identity. A `ctx.worktree` handle takes no `access`.
+A commit that the agent makes counts as a change. Ignored files, what prepared the checkout, and
+`worktrees.captureExclude` matches do not. This is a check after the call, not a sandbox: give the
+role read-only tools as well. Every call has a checkout of its own, also when many read the same
+commit, so a stray write is blamed on exactly one call. That is not a promise: a later version may
+let such readers share one. `'write'` is the default, and only `'read'` enters the step identity. A
+`ctx.worktree` handle takes no `access`.
 
 ### Commands and steps in a fresh checkout
 
 `ctx.exec`, `ctx.exec.json` and `ctx.step` take `worktree: true` and `worktree: { base }` too. Each
-attempt runs in a fresh checkout after `worktrees.setup`, from a base that is resolved once and
-saved, as for an agent call. This suits a test or a probe of one commit:
+attempt runs in a fresh checkout that is [prepared](#prepare-new-checkouts) first, from a base that
+is resolved once and saved, as for an agent call. This suits a test or a probe of one commit:
 
 ```ts
 const tests = await ctx.exec('test', ['npm', 'test'], {
@@ -263,10 +263,11 @@ effect, does not advance the handle's snapshot. See [command effects](command-ef
 
 Effects on one handle serialize through result validation, snapshot capture, and checkpoint save.
 Before each live attempt the cache resets to its latest completed snapshot and cleans untracked
-files; ignored caches such as `node_modules` remain. Missing directories rebuild from the saved
-commit. A failed write cannot become the next effect's baseline. Local `StepContext.cwd` is the
-mapped execution directory; the handle's `path` is the repository root. Write through managed
-effects, not body code using `handle.path`: body code reruns and bypasses serialization.
+files; ignored caches such as `node_modules` remain, and so does what the copied files and the hook
+left. Missing directories rebuild from the saved commit. A failed write cannot become the next
+effect's baseline. Local `StepContext.cwd` is the mapped execution directory; the handle's `path` is
+the repository root. Write through managed effects, not body code using `handle.path`: body code
+reruns and bypasses serialization.
 
 An agent call's receipt on a handle is cumulative: `files` lists everything that differs from
 `handle.base`, whichever effect changed it. To see whether one effect changed anything, compare
@@ -477,10 +478,179 @@ again with the empty lease, after it succeeded, exits 0 and prints `Everything u
 against a local bare repository). Open the PR itself (for example `gh pr create`) with another
 ordinary `ctx.exec`; quiet-choir has no PR helper.
 
+## Prepare new checkouts
+
+A new checkout has tracked files only: no `.env`, no `node_modules`, and empty submodules. Three
+things can prepare it, in this order, before the agent or command starts:
+
+1. **Ignored files** are copied from the repository's main worktree, if the repository has a
+   `.worktreeinclude`.
+2. **The hook `worktree.created`** runs one command, such as `npm ci`.
+3. **`worktrees.setup`**, a callback in code, runs before every effect; see
+   [cache policy](#cache-policy-and-cleanup).
+
+```sh
+quiet-choir workflow execute --hook 'worktree.created=npm ci' ticket.workflow.ts
+```
+
+This applies to every checkout that the runtime makes: for an agent call, a command or a local step
+with `worktree`, and for a `ctx.worktree` handle. It does not apply to a checkout that a workflow
+makes with its own Git commands, as the merge-down and execute-epic-ticket packages do.
+
+Files and hook run once in each checkout. A per-call checkout is new for every attempt. A handle's
+checkout is prepared once and then shared by its effects, also after a resume, unless it was removed
+or was never prepared. By default it is removed when the run ends or waits, so the next effect
+prepares it again, with the files as they are then. In a checkout that is already prepared, a
+changed hook does not run, and a hook that is new on a resume does.
+
+If the copying or the hook does not finish in a handle's checkout, the next effect or the resume
+makes the checkout again from the handle's latest snapshot. So a corrected `.env` arrives there, and
+the hook never finds half of its own work. The same happens when `worktrees.setup` fails after them
+in a new checkout. What earlier effects left there that Git ignores is lost, as after a removal.
+
+### Ignored files
+
+`.worktreeinclude` lists files with `.gitignore` patterns. Only files that match and that Git
+ignores are copied. Claude Code, Codex, Conductor and other tools read the same file.
+
+```gitignore
+.env
+config/*.local
+```
+
+`worktrees.files` says what happens, and `--worktree-files` replaces it for a run:
+
+| Value              | Effect                                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------------------------- |
+| `'auto'` (default) | Copy with [waft](https://github.com/plx/waft) if there is a `.worktreeinclude`, otherwise do nothing |
+| `'off'`            | Copy nothing. The default with a fixture harness                                                     |
+| a command          | Run this command in every new checkout instead of waft                                               |
+
+- **The source is the main worktree**, the checkout that `git clone` made. waft accepts no other
+  one. A run that you start in a linked worktree gets the main worktree's `.env`, not its own.
+- quiet-choir runs `waft copy --quiet --isolated --source <main worktree> --dest <new checkout>`,
+  for at most 5 minutes. `--isolated` leaves out your own waft settings. A `.waft.toml` in the
+  repository counts, also without a `.worktreeinclude`.
+- waft reads every worktree of the repository, and fails while Git adds or removes one. So
+  quiet-choir does neither during a copy, and a slow copy holds up the other checkouts. A command of
+  your own runs at any time.
+- **If waft is missing**, the run stops before the agent starts and before a checkout is made.
+  Install waft, or pass `--worktree-files off` or another command, and resume.
+- In a bare repository with linked worktrees, or if only the checkout where you started has a
+  `.worktreeinclude`, nothing is copied and the run warns once.
+- **waft does not copy a symbolic link and does not say so.** If `.env` is a link, the checkout has
+  none. `waft info .env` shows the reason. Copy it with a command instead.
+- Do not list `node_modules`. waft leaves out the links in `node_modules/.bin`, and copying takes
+  longer than `npm ci`. Install dependencies in the hook.
+
+A command on the command line is a shell command. In code it can also be an argument list:
+
+```sh
+--worktree-files 'wt step copy-ignored --require-include'
+--worktree-files 'cp "$QUIET_CHOIR_SOURCE_CHECKOUT/.env" .'
+```
+
+**Agents can read the copies.** Their contents can reach the model provider, the transcript and
+saved command output. The CLI prints the names at the first copy of a run, and `workflow inspect`
+shows them for each checkout. A program that calls `runWorkflow` gets no message. It finds the names
+in the run record, in `copied` of each entry of `worktrees.caches`. The run saves names only, never
+contents. A copy lives as long as its checkout. So list development credentials with a short life,
+and pass `--worktree-files off` when the agents read text from strangers and can use the network. A
+copied `AGENTS.override.md` or `.agents/skills` changes what a Codex call loads as instructions,
+also in restricted mode.
+
+### The hook `worktree.created`
+
+`--hook 'worktree.created=COMMAND'` runs a shell command (`cmd.exe` on Windows) at the root of the
+new checkout. In code:
+
+```ts
+export default defineWorkflow({
+  // ...
+  worktrees: { files: 'off' },
+  hooks: { 'worktree.created': 'npm ci' },
+});
+```
+
+The value is a shell command, `{ command, timeoutMs? }` with an argument list or `{ shell }`, or
+`null` for no command. Set a hook in a workflow of your own repository. A general package does not
+know how your repository installs its dependencies, so it should not set one.
+
+- **What it does outside the checkout must be safe to repeat**, such as starting a container. If it
+  does not finish, it runs again, in a new checkout.
+- **It may add only files that Git ignores or does not track.** If it changes tracked files, as
+  `npm install` can change the lockfile, the runtime restores them and warns. It also goes back to
+  the starting commit if the hook checked out a branch, which stays where it is, and puts back a
+  submodule that the hook moved to another commit. If it cannot restore something, the step does not
+  start. `git submodule update --init` is fine.
+- **If it fails** (an exit code other than 0, a signal or the time limit), the step does not start
+  and the run fails with a configuration error that has the exit code and the end of the output.
+  `retry` and `onError: 'return'` do not apply. Agents that already run finish and are saved. Fix
+  the cause and resume. For an unreliable registry, write `npm ci || npm ci`.
+- **The time limit** is 20 minutes, or `timeoutMs` in code. It is separate from the agent's.
+- **Every checkout pays for it**, also that of a reviewer that only reads. Twenty parallel calls run
+  twenty installs at once, and only the map's `concurrency` limits them. To skip readers, write
+  `[ "$QUIET_CHOIR_WORKTREE_ACCESS" = read ] || npm ci`.
+- The CLI prints a line when the hook starts and when it ends. Its output is not saved.
+
+The command gets no input. Its environment is yours, without the variables that describe a
+surrounding agent session and without `GIT_*`, plus:
+
+| Variable                                     | Value                                                      |
+| -------------------------------------------- | ---------------------------------------------------------- |
+| `QUIET_CHOIR_HOOK`                           | `worktree.created`                                         |
+| `QUIET_CHOIR_WORKTREE`                       | the new checkout                                           |
+| `QUIET_CHOIR_WORKTREE_BASE`                  | the commit it was made from                                |
+| `QUIET_CHOIR_WORKTREE_ACCESS`                | `read` for a call with `access: 'read'`, otherwise `write` |
+| `QUIET_CHOIR_SOURCE_CHECKOUT`                | the checkout in which the run was started                  |
+| `QUIET_CHOIR_MAIN_WORKTREE`                  | the main worktree; not set in a bare repository            |
+| `QUIET_CHOIR_RUN_ID`, `_STEP_ID`, `_ATTEMPT` | as every command gets them                                 |
+
+A command that copies files gets the same variables, except `QUIET_CHOIR_HOOK`.
+
+**The hook runs with your rights, outside any agent sandbox, and the files in the checkout can
+decide what it does.** `npm ci` runs the install scripts of the commit in the checkout. That commit
+can come from a stranger's pull request. It can also come from an agent: a sandboxed agent can add
+an install script to `package.json`, and a later step that starts from its snapshot then runs that
+script without the sandbox. The same is true of `worktrees.setup`. What helps:
+
+- `npm ci --ignore-scripts` stops install scripts. It is not a wall, because npm can run a program
+  that the checkout's `.npmrc` names.
+- Install only for commits of the main branch:
+  `if git merge-base --is-ancestor HEAD origin/main; then npm ci; fi`.
+- For a real limit, run quiet-choir in a container or as another user.
+
+### Which value counts
+
+A flag replaces `RunOptions`, and `RunOptions` replaces the root workflow's own value, for each
+setting on its own. "Nothing" is a value too: `null` in code, `--hook worktree.created=` on the
+command line, and `off` for the files. A child workflow's settings are ignored.
+
+With a fixture harness (`--harness fixture:FILE`, with or without named ones), only `RunOptions` and
+the flags count, and files are off by default. So a test needs no waft and pays for no install, and
+the CLI prints a line for each setting of the workflow that it left out. `worktrees.setup` still
+runs.
+
+`--worktree-files` and `--hook` are saved with the run, as their text, so keep secrets out of them.
+A resume, `answer --resume` and `workflow tick` use them again, and printed resume commands repeat
+them. `tick` runs the hook unattended. Neither setting is part of a step's identity or of the
+workflow fingerprint, so a changed one never repeats a finished step.
+
+`workflow inspect` shows each value with its source:
+
+```
+Worktree files: off (workflow file)
+Hook worktree.created: pnpm install (--hook; replaces npm ci from workflow file)
+```
+
+A dry run copies nothing and runs no hook. It says what the real run would do, and fails if waft is
+missing and needed.
+
 ## Cache policy and cleanup
 
-The policy fields are `root`, `keep`, `setup` and `captureExclude`. Declare them on the root
-workflow definition, so `workflow execute` uses them too:
+The policy fields are `root`, `keep`, `files`, `setup` and `captureExclude`. Declare them on the
+root workflow definition, so `workflow execute` uses them too.
+[Prepare new checkouts](#prepare-new-checkouts) describes `files`:
 
 ```ts
 import { symlink } from 'node:fs/promises';
@@ -513,17 +683,17 @@ export default defineWorkflow({
 the same name; the others keep the definition's values. Only the root definition passed to
 `runWorkflow` (or the CLI) is read: a child workflow's `worktrees` field is ignored. The definition
 field is validated when the workflow loads (`workflow validate` reports a bad `keep`, an empty
-`root`, a non-function `setup` or a non-string pattern). None of these fields enters step identity
-or the workflow fingerprint, so changing them never needs `--accept-code-change` beyond the usual
-source drift check.
+`root`, `files` that is no command, a non-function `setup` or a non-string pattern). None of these
+fields enters step identity or the workflow fingerprint, so changing them never needs
+`--accept-code-change` beyond the usual source drift check.
 
 From the CLI, `--worktree-keep all|failed|none` and `--worktree-root DIR` on `workflow execute`,
 `workflow start` and `workflow resume` replace the definition's `keep` and `root`. A relative root
 resolves against the invocation's directory. Like `--wait-mode`, both are recorded in the run's
 launch policy and inherited, field by field, by a later `workflow resume`, `execute --resume`,
 `answer --resume` or `workflow tick` that does not repeat them; emitted resume commands include
-them. Tick has no worktree flags of its own. `setup` and `captureExclude` have no flags: declare
-them in code.
+them. So are `--worktree-files` and `--hook`. Tick has no worktree flags of its own. `setup` and
+`captureExclude` have no flags: declare them in code.
 
 The default root is project-specific XDG state outside the checkout; an explicit root must also be
 outside it. The canonical root is pinned on first use, so a different root on a later execution does
@@ -553,12 +723,14 @@ you locked with `git worktree lock` stays, with a warning. Under `'none'`, a fai
 its checkout before any retry delay, but an attempt whose `worktrees.setup` fails keeps it until the
 execution ends.
 
-`setup(context)` provisions dependencies after creation/reset, for per-call attempts and for shared
-handles (at `ctx.worktree` and before each effect on the handle). Its context includes `path`,
-mapped `cwd`, pinned `base`, run/step IDs, attempt, and cancellation signal. Honor cancellation and
-keep provisioning repeatable. It is a live callback, not a durable step; do not nest context
-operations. Meaningful dependency changes still require explicit workflow version/dependency
-discipline. It never runs under `--dry-run`.
+`setup(context)` runs code after creation/reset, for per-call attempts and for shared handles (at
+`ctx.worktree` and before each effect on the handle). An install belongs in the
+[hook](#the-hook-worktreecreated), which runs once per checkout. Its context includes `path`, mapped
+`cwd`, pinned `base`, run/step IDs, attempt, and cancellation signal. Honor cancellation and keep
+provisioning repeatable. It is a live callback, not a durable step; do not nest context operations.
+Meaningful dependency changes still require explicit workflow version/dependency discipline. It
+never runs under `--dry-run`. Unlike the hook's, a failure of `setup` is an ordinary failure of the
+attempt, which `retry` repeats and `onError: 'return'` settles.
 
 `workflow inspect RUN` includes base, commit, changed files, and current directory state. A command
 or a local step in a fresh checkout has no commit or changed files there, whatever it wrote.
@@ -578,12 +750,14 @@ record cannot point it elsewhere; otherwise it refuses and deletes nothing. See
 
 ### What capture leaves out
 
-A snapshot never contains what setup put in the checkout. When setup returns, before any agent or
-command starts, the runtime lists everything there that Git ignores or does not track, with
+A snapshot never contains what prepared the checkout: copied files, and what the hook or setup made.
+When setup returns, before any agent or command starts, the runtime lists everything there that Git
+ignores or does not track, with
 `git status --porcelain --untracked-files=normal --ignored=matching`. A new or ignored directory is
 one name, so a `node_modules` tree is one entry, not thousands. The trade-off is that a file an
-agent creates inside a directory that setup created is not captured either. Tracked files that setup
-modifies are captured like agent edits; setup should only add untracked or ignored artifacts.
+agent creates inside a directory that a preparation created is not captured either. Tracked files
+that setup modifies are captured like agent edits; setup should only add untracked or ignored
+artifacts.
 
 This also holds when the agent commits everything, runs `git add --force .env`, or removes the rule
 that ignores `.env`. The snapshot then has the starting commit's state for these names, usually no
@@ -594,20 +768,22 @@ any other. The limits are:
 - **Only the snapshot is protected.** The agent can read the file. An agent that pushes a commit
   itself, or makes a branch, can still publish it.
 - Names count, not contents. A copy under another name is captured.
-- A step cannot start to track a file that setup makes, such as a generated `dist/`. Create it in a
-  step instead.
+- A step cannot start to track a file that a preparation makes, such as a generated `dist/`. Create
+  it in a step instead.
 - If a prepared file whose name is not valid UTF-8 is staged, the step fails, because the runtime
   cannot name it to Git. The runtime itself stages what Git does not ignore, so every isolated step
-  fails if setup creates such a file without an ignore rule.
+  fails if a preparation creates such a file without an ignore rule.
 - The step also fails if the names take more than 16 MiB. An ignored directory is one name, so
   ignore the directory instead of a very large number of files in it, such as `*.o`.
 
 On a handle, ignored files stay between steps. The names of the prepared ones are saved with the
-run, so they are still left out after a resume, even when the resumed run has no setup. An ignored
-file that an earlier step made is not prepared, and a later step can add it to Git. But if setup
-changes that file, or anything in an ignored directory that a step made, the file or the whole
-directory counts as prepared from then on. If setup fails or is interrupted on a handle, the runtime
-cannot tell the two apart, and every ignored file in the checkout then counts as prepared.
+run, so they are still left out after a resume, even when the resumed run prepares nothing. An
+ignored file that an earlier step made is not prepared, and a later step can add it to Git. But if a
+preparation changes that file, or anything in an ignored directory that a step made, the file or the
+whole directory counts as prepared from then on. If `worktrees.setup` fails or is interrupted on a
+handle, the runtime cannot tell the two apart, and every ignored file in the checkout then counts as
+prepared. Later effects on a handle see what earlier ones left: if an agent edits the copied `.env`,
+the next one gets the edited file.
 
 `captureExclude` lists Git glob pathspecs, relative to the repository root, for files that stay out
 of the snapshot. `*` stays within one directory and `**` spans directories: `tmp/**` is everything
@@ -633,15 +809,16 @@ is captured in Git's form, which can change every line. To convert all such file
 
 ### Node dependencies
 
-Git's `node_modules/` ignore rule matches directories only, so a `node_modules` symlink is untracked
-and not ignored, and plain `git add --all` would commit it. Two recipes:
+Install them once per checkout with the [hook](#the-hook-worktreecreated):
+`--hook 'worktree.created=npm ci --prefer-offline'`. The installed `node_modules/` directory is
+ignored and never captured, and `--prefer-offline` installs from npm's local cache when it can.
 
-- Link the source checkout's dependencies from setup, as in the example above. The link is excluded
-  from capture only because setup created it; an agent that creates the same link gets it captured,
-  with the symlink warning.
-- Install per checkout with `npm ci --prefer-offline` from setup (through your own process call;
-  setup has no `exec`). The installed `node_modules/` directory is ignored and never captured, and
-  `--prefer-offline` installs from npm's local cache when it can.
+Or link the source checkout's dependencies from setup, as in the example above. That is faster, but
+a tool that writes through the link changes your own checkout. Git's `node_modules/` ignore rule
+matches directories only, so the link is untracked and not ignored. It is left out of the snapshot
+because setup created it; an agent that creates the same link gets it captured, with the symlink
+warning. Do not combine the two: with both, setup fails with a "file exists" error. In the other
+order, npm would delete the packages in your own checkout through the link.
 
 ### Interrupted worktree registration
 

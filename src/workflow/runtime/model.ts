@@ -37,6 +37,7 @@ import type {
   WriteFileResult,
 } from './file-model.js';
 import type { ExecFunction, StepExecFunction } from './exec-model.js';
+import type { WorkflowHooks } from './hooks-model.js';
 import type { AskOptions, ApproveOptions, Approval } from './question-model.js';
 import type {
   WaitSources,
@@ -1394,10 +1395,18 @@ export interface WorkflowDefinition<
   /**
    * Worktree cache and dependency-provisioning policy for isolated effects. Only the root definition
    * passed to `runWorkflow` (or the CLI) is read; a child's field is ignored. Each field that
-   * `RunOptions.worktrees` (or `--worktree-keep`/`--worktree-root`) sets replaces this one. It is
-   * validated when the definition loads and stays outside step identity.
+   * `RunOptions.worktrees` (or `--worktree-keep`, `--worktree-root` or `--worktree-files`) sets
+   * replaces this one. It is validated when the definition loads and stays outside step identity.
    */
   readonly worktrees?: WorktreePolicy;
+  /**
+   * Commands that the runtime runs at fixed moments, such as `npm ci` in every new checkout. As with
+   * `worktrees`, only the root definition is read, and `RunOptions.hooks` or `--hook` replaces a
+   * hook. Set one in a workflow for your own repository. A general package does not know how a
+   * repository installs its dependencies, so it leaves the field out; one whose checkouts need no
+   * preparation sets the hook to `null`.
+   */
+  readonly hooks?: WorkflowHooks;
   /** Stable workflow name, checked on resume; a literal name types by-name dispatch from a parent. */
   readonly name: TName;
   /** Explicit compatibility version; bump whenever code or dependencies change semantics. */
