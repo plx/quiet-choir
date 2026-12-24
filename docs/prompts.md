@@ -462,11 +462,30 @@ workflow, so `workflow validate --json` (`workflow.identity.files`), `workflow c
 - **Resume.** A changed, added or removed file under a root is a code change: resume and
   `check-resume` refuse it with `Workflow code (prompts/Review.md) changed; ...` and list the path
   in the report's `files`. `--accept-code-change` waives the run-level check and records the files
-  in `codeChanges`. A completed step whose rendered prompt changed still fails its own fingerprint
-  check, because the prompt text is step identity: the accepted-change preflight refuses with
-  `Step <id>: prompt changed on a completed step` and the `--fork-from ... --invalidate <id>`
-  command to run instead, and the run is left unchanged. An edit that changes no completed step's
-  prompt, such as an unused fragment or a template only later steps render, resumes under the flag.
+  in `codeChanges`. A completed step that the body reaches again still fails its own fingerprint
+  check when its rendered prompt changed, because the prompt text is step identity: the
+  accepted-change preflight refuses with `Step <id>: prompt changed on a completed step` and the
+  `--fork-from ... --invalidate <id>` command to run instead, and the run is left unchanged. An edit
+  that changes no completed step's prompt, such as an unused fragment or a template only later steps
+  render, resumes under the flag.
+- **Settled work keeps its answers, with a warning.** A finished item of an `onError: 'return'` map
+  and a settled child frame return their saved outcome. Their mapper or body does not run again, so
+  no prompt is rendered and no step can refuse. The accepted resume keeps them and warns once per
+  map or frame, in the run's `warnings` and in `workflow inspect`:
+
+  ```text
+  Settled map m keeps its saved items, although prompt templates changed (prompts/_fragments/Tail.md). Its calls rendered Ask from the earlier files and are not run again. To run the calls whose prompt changed, use a new run with --fork-from r1 --reuse matching.
+  ```
+
+  `--dry-run --resume --accept-code-change` shows the warning before you accept. The record names
+  the prompt a call rendered, not the files it included, so every file under that prompt's root
+  counts when it was edited or removed. An edit to an unrelated template there therefore warns too,
+  but a new file alone does not. Only the resume that accepts the edit warns; `codeChanges` keeps
+  the file names. There is no warning for a call whose `prompt` was a string, such as
+  `prompts.Ask(params).text`, or for an embedded `runWorkflow` caller. To refuse such an edit
+  instead, put the rendered prompt in the map's items, as most `quiet-choir/std` patterns do, or
+  change the map's or the child's `version` in the same edit.
+
 - **Forks** follow the same rules as code: a forked step reuses its result only when its own
   identity, including the rendered prompt, still matches.
 - **Scope.** The roots are those of the static workflow tree: the root workflow's `prompts` and

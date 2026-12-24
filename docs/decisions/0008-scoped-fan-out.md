@@ -10,7 +10,8 @@ the default and `cancelSiblings: true`, and a `'return'` map can cancel its own 
 #599: a settled failure keeps the kind of the attempt behind a wrapped error. Amended by #663: a map
 quiet-choir itself owns identifies its mapper by a version constant. Amended by #878: a step
 callback's own `AbortError` never becomes `cancelled` item data. Amended by #799 on 2026-12-24: a
-`'return'` map does not save an item failure of a kind in `throwOn`.
+`'return'` map does not save an item failure of a kind in `throwOn`. Amended by #758: an accepted
+edit to a prompt template keeps committed items, and warns.
 
 ## Context
 
@@ -225,3 +226,30 @@ that is likely to fail for the same reason.
 
 This covers an outage. It does not cover many items that fail for lasting reasons: a map still has
 no floor for how many items must succeed (#791).
+
+## Amendment: an accepted template edit keeps committed items, and warns (#758, 2026-12-24)
+
+Prompts can live in template files ([ADR 0064](0064-prompt-templates-as-execution-dependencies.md)).
+Its section 4 said that a completed step whose rendered prompt changed is refused even under
+`--accept-code-change`. That holds for a step the body reaches again. The mapper of a committed item
+does not run again, and neither does the body of a settled child frame (ADR 0007), so the edit was
+accepted and nothing said that the saved outcomes came from the old prompt.
+
+The edit is still accepted. A prompt written in the mapper can change under the #146 amendment, and
+the same prompt in a template file follows the same rule: how an outcome was computed may change,
+what it was computed from may not. But the resume now warns. It adds one `replayWarnings` entry per
+settled map or settled child frame, with its ID, the changed template files, the prompts its calls
+rendered and the fork that runs the calls whose prompt changed. Work inside other settled work is
+covered by the outermost warning. The dry-run preview shows the same entries.
+
+The warning is per prompt root. The record has the name of the prompt a call rendered, not the files
+it included, so every file under the root that was edited or removed counts. An edit to an unrelated
+template there warns too. A file that is only new does not count, because an existing template must
+change to include it. No warning is possible for a call whose `prompt` was a string, which records
+no name, or for an embedded caller, whose `source` does not say where its prompts are.
+
+Refusing the edit, as for an ordinary step, was rejected. It needs a new saved record of the files
+behind each outcome, and it would be stricter than the same edit to a prompt in the mapper. An
+author who wants the refusal puts the rendered prompt in the items or changes `version`.
+
+The saved shape and the map fingerprint do not change.

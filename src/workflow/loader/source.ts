@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import type { WorkflowLaunch } from '../runtime/question-model.js';
 import { fileURLToPath } from 'node:url';
 
-import { promptRootFiles } from '../prompts/check.js';
+import { promptRootFiles, type PromptSetCheck } from '../prompts/check.js';
 import { digest } from '../runtime/json.js';
 import type { SourceFingerprint } from '../runtime/replay-model.js';
 import type { TypecheckPlan } from '../typecheck/model.js';
@@ -67,29 +67,30 @@ export async function fingerprintSources(
 }
 
 /**
- * Add every file under the declared prompt roots to a source fingerprint (ADR 0064 section 4), so a
- * template edit is a code change like a TypeScript edit. Each file that {@link promptRootFiles}
- * lists, whether or not a template references it, is keyed by the real path of its root joined
+ * Add every file under the roots of the declared prompt sets to a source fingerprint (ADR 0064
+ * section 4), so a template edit is a code change like a TypeScript edit. Each file that
+ * {@link promptRootFiles} lists, whether or not a template references it, is keyed by the real path of its root joined
  * with its logical path inside the root, relative to the same project root as the TypeScript
  * sources and with `/` separators, and hashed as the SHA-256 of the bytes a render reads (links
  * followed). Only the root is resolved: an in-root file or directory symlink keeps its own path, so
  * retargeting it changes the hash under the path a render reads, and the key still resolves back to
  * those bytes from the project root. No path is excluded, not even one under `node_modules`. The
  * entries are merged into `files`, keys sorted, and `hash` recomputed over the merged map; with no
- * roots the fingerprint is returned unchanged, so a workflow without prompts keeps its identity.
- * @internal
+ * sets the fingerprint is returned unchanged, so a workflow without prompts keeps its identity.
+ * `promptRoots` names each prompt's roots in the same key form, outside the hash. @internal
  */
 export async function withPromptSources(
   plan: TypecheckPlan,
   source: SourceFingerprint,
-  roots: readonly string[],
+  sets: readonly PromptSetCheck[],
 ): Promise<SourceFingerprint> {
-  if (roots.length === 0) return source;
+  if (sets.length === 0) return source;
   const entrypoint = await realpath(plan.entrypoint);
   const config = plan.configuration.kind === 'tsconfig' ? plan.configuration.path : undefined;
   const project = await projectRoot(entrypoint, config);
   const merged = new Map(Object.entries(source.files));
-  for (const root of roots) {
+  const promptRoots = new Map<string, Set<string>>();
+  for (const root of new Set(sets.map((set) => set.root))) {
     let realRoot: string;
     try {
       realRoot = await realpath(root);
@@ -97,6 +98,9 @@ export async function withPromptSources(
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue;
       throw error;
     }
+    const rootKey = relative(project, realRoot).split(sep).join('/');
+    for (const { name } of sets.flatMap((set) => (set.root === root ? set.entries : [])))
+      promptRoots.set(name, (promptRoots.get(name) ?? new Set()).add(rootKey));
     for (const file of promptRootFiles(root)) {
       const key = relative(project, join(realRoot, relative(root, file)))
         .split(sep)
@@ -112,7 +116,7 @@ export async function withPromptSources(
   const files: Record<string, string> = {};
   for (const key of [...merged.keys()].sort())
     Object.defineProperty(files, key, { value: merged.get(key), enumerable: true });
-  return { hash: digest(files), files };
+  return { hash: digest(files), files, promptRoots };
 }
 
 /**
@@ -141,7 +145,7 @@ export async function withPackageSources(
   const sorted: Record<string, string> = {};
   for (const key of [...merged.keys()].sort())
     Object.defineProperty(sorted, key, { value: merged.get(key), enumerable: true });
-  return { hash: digest(sorted), files: sorted };
+  return { ...source, hash: digest(sorted), files: sorted };
 }
 
 /**

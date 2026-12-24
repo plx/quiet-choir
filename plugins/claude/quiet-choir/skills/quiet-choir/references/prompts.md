@@ -145,10 +145,18 @@ every file a render reads is hashed.
   `check-resume` refuse with `Workflow code (prompts/Review.md) changed; ...`, the path also in
   `files`.
 - `--accept-code-change` waives that and records the files in `codeChanges`, but a completed step
-  whose rendered prompt changed still fails its own fingerprint check: the preflight refuses with
-  `Step <id>: prompt changed on a completed step` and a `--fork-from ... --invalidate <id>` command,
-  and changes nothing. An edit no completed step renders (an unused fragment) resumes under the
-  flag.
+  that the body reaches again still fails its own fingerprint check when its rendered prompt
+  changed: the preflight refuses with `Step <id>: prompt changed on a completed step` and a
+  `--fork-from ... --invalidate <id>` command, and changes nothing. An edit no completed step
+  renders (an unused fragment) resumes under the flag.
+- Finished items of an `onError: 'return'` map and settled child frames do not render again. The
+  accepted resume keeps their old answers and adds a warning to `warnings`:
+  `Settled map <id> keeps its saved items, although prompt templates changed (<files>). …`. Preview
+  it with `--dry-run --resume --accept-code-change`. If the old answers are not good enough, use the
+  fork that the warning names: it runs only the calls whose prompt changed. Any edited or removed
+  file under the prompt's root warns, also an unrelated one. A call whose `prompt` was a string
+  (`prompts.Ask(params).text`) gives no warning. To refuse such an edit instead, put the rendered
+  prompt in the map's items, or change the map's or the child's `version` in the same edit.
 - A child with prompt templates must be declared: `ctx.workflow` refuses an undeclared one before it
   starts, and asks for `children: [child]` on its parent.
 - Forks follow the code rules. A run launched by an earlier build from a prompt-declaring workflow

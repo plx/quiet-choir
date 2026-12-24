@@ -71,7 +71,8 @@ durable, pass `{ onError: 'return' }` as the options: the call returns `Settled<
 records a terminal `settled` outcome with the effect, settled-map and child-frame IDs it owned. A
 settled success stays `completed`; a settled failure stays `failed`, and `error.stepId` names the
 failing effect (null for a body error), whose attempt also gives `error.kind`. Resume returns the
-saved outcome without running the body or its effects, even if the failure would now succeed.
+saved outcome without running the body or its effects, even if the failure would now succeed; an
+accepted edit to a [prompt template](prompts.md#templates-are-execution-dependencies) only warns.
 Cancellation, latched budget stops, configuration and checkpoint failures, authoring guards, input
 validation, the depth guard and identity refusals still reject. So does a failure whose kind is in
 `throwOn`, such as `['rate-limit', 'overloaded']`: the frame stays unsettled, and a resume runs its

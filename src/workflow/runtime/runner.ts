@@ -211,6 +211,7 @@ import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
 import { CancelledError, FailureOrigins, rememberedError } from './fan-out.js';
 import { createMap, settledMapChange } from './map.js';
+import { settledTemplateWarnings } from './settled-templates.js';
 import { ExecutionScopes } from './scopes.js';
 import { NameScopes } from './names.js';
 import { bindContext, type DecideCall } from './context.js';
@@ -707,7 +708,8 @@ export interface RunOptions extends WorkflowCodeOptions {
    * {@link ReplayDivergenceError}. Either way the run is left unchanged. The refusal holds even when
    * the body catches the error, or a settled boundary (an `onError: 'return'` child or map item)
    * absorbs it, and falls back: the copy records each divergence where it is thrown. A mapper-only
-   * map change is accepted. Top-level code outside effects therefore runs one extra
+   * map change is accepted. Finished settled-map items and settled child frames keep their outcomes,
+   * and under the CLI an edited prompt template they rendered adds a warning. Top-level code outside effects therefore runs one extra
    * time.
    */
   readonly acceptCodeChange?: boolean;
@@ -1489,7 +1491,15 @@ export async function runWorkflow<
         ? {}
         : { configDigest: options.harnessConfigDigest }),
     };
+    let templateWarnings: string[] = [];
     if (options.acceptCodeChange && compatibility && compatibility.changed.length > 0) {
+      // A new file alone changes no earlier prompt: an existing template must first include it.
+      const earlier = record.workflow.identity?.files ?? {};
+      templateWarnings = settledTemplateWarnings(
+        record,
+        compatibility.files.filter((file) => Object.hasOwn(earlier, file)),
+        options.source?.promptRoots ?? new Map(),
+      );
       (record.codeChanges ??= []).push({
         at: now,
         from: record.workflow.fingerprint,
@@ -1515,9 +1525,10 @@ export async function runWorkflow<
         reuseClosed: false,
       };
     } else if (record.forkedFrom) forkSource = await pinnedFork(record.forkedFrom);
-    const replayWarnings = (record.replayWarnings = record.forkedFrom?.warning
-      ? [record.forkedFrom.warning]
-      : []);
+    const replayWarnings = (record.replayWarnings = [
+      ...(record.forkedFrom?.warning ? [record.forkedFrom.warning] : []),
+      ...templateWarnings,
+    ]);
     clearRecovery(record);
     const previousTerminal = Object.entries(record.steps)
       .filter(([, step]) => isTerminalStep(step) && step.legacyIdentity === undefined)

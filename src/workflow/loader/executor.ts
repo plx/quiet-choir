@@ -114,7 +114,7 @@ import {
 import type { SourceFingerprint } from '../runtime/replay-model.js';
 import { hashPackageFiles, packageFiles, packageSizeWarning } from '../package/files.js';
 import { packageListing, packageManifestSection } from '../package/manifest.js';
-import { checkPromptSets, promptRoots, type PromptChecks } from '../prompts/check.js';
+import { checkPromptSets, declaredPromptSets, type PromptChecks } from '../prompts/check.js';
 import { formatRateLimitWindows, readRateLimit } from '../runtime/rate-limit.js';
 import type { WorkflowEvent } from '../runtime/runner.js';
 import type { DecisionFixtureRequest } from '../runtime/decisions.js';
@@ -1054,7 +1054,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       // (ADR 0064 section 4), then a package's walked files do, and validate, check-resume and
       // execute all use this one fingerprint.
       const promptSource = await withPromptSources(plan.typecheck, typescriptSource, [
-        ...new Set([...promptRoots(description), ...packagePrompts.sets.map((set) => set.root)]),
+        ...declaredPromptSets(description),
+        ...packagePrompts.sets,
       ]);
       const source =
         walked === undefined
@@ -1495,7 +1496,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       const source = await withPackageSources(
         typecheck,
         await withPromptSources(typecheck, typescriptSource, [
-          ...new Set([...promptRoots(description), ...packagePrompts.sets.map((set) => set.root)]),
+          ...declaredPromptSets(description),
+          ...packagePrompts.sets,
         ]),
         walked,
       );

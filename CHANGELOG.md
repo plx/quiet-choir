@@ -104,6 +104,12 @@
     an option.
   - A run whose `assertClean` step an earlier build completed does not resume: fork it, or start a
     new run.
+- Warn when `--accept-code-change` accepts an edited prompt template that finished settled work
+  rendered (#758; amends ADR 0008 and ADR 0064). A finished item of an `onError: 'return'` map and a
+  settled child frame keep the answers to the old prompt, and nothing said so. The resume and its
+  `--dry-run` preview now add a warning for each such map or frame to the run's `warnings`, with the
+  changed files and the fork that runs the calls again. Any edited or removed file under the
+  prompt's root counts, also an unrelated one. A call whose `prompt` was a string is not covered.
 - Refuse a `ctx.workflow` call to an undeclared child that has prompt templates (#636; amends ADR
   0064 and ADR 0026). The run's source fingerprint covers the templates of declared workflows only,
   so a resume could miss an edit to the child's templates. Add the child to its parent's `children`.

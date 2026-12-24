@@ -673,13 +673,16 @@ has one entry per argv, whose `why` says what diverged: the changed step with it
 status (completed or settled-failed), the changed map with its components, the kind of skipped
 record with the first skipped ID and the count of the others, or the step at which strict replay
 stops. `execute --dry-run --resume --accept-code-change` returns the same code, message and details,
-with an empty `next`. A missing run includes `details.runId` (the run that was not found, which is a
-`--fork-from` source when that is what is missing), `details.stateDir`, sorted `details.available`
-(at most 20 IDs), `details.count`, and `details.candidates`: at most 10 other runs containers that
-hold the ID, as `{stateDir, cwd}` sorted by `stateDir`, or an empty array. The search covers every
-registered XDG project root and its legacy `.quiet-choir/runs`, plus the default and legacy roots of
-the current directory and its ancestors; it never lists the root already searched, and an unreadable
-candidate is skipped rather than changing the code. The message then ends with
+with an empty `next`. An edited prompt template that only settled work rendered is not refused: the
+resume and its dry run add one entry per settled map or child frame to the run's `warnings`
+([prompt templates](prompts.md#templates-as-execution-dependencies)). A missing run includes
+`details.runId` (the run that was not found, which is a `--fork-from` source when that is what is
+missing), `details.stateDir`, sorted `details.available` (at most 20 IDs), `details.count`, and
+`details.candidates`: at most 10 other runs containers that hold the ID, as `{stateDir, cwd}` sorted
+by `stateDir`, or an empty array. The search covers every registered XDG project root and its legacy
+`.quiet-choir/runs`, plus the default and legacy roots of the current directory and its ancestors;
+it never lists the root already searched, and an unreadable candidate is skipped rather than
+changing the code. The message then ends with
 `Found in DIR (project CWD); rerun with --state-dir DIR.` Resolution itself is unchanged: explicit
 `--state-dir` and `QUIET_CHOIR_STATE_DIR` win, and the default root still hashes the exact working
 directory. A resume whose stored entrypoint no longer exists (a moved checkout or deleted file) is

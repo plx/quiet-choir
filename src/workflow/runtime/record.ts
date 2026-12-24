@@ -573,7 +573,7 @@ export interface RunRecord {
   forkedFrom?: ForkProvenance;
   /** Explicit source/schema acceptance history. */
   codeChanges?: CodeChange[];
-  /** Replay-order warnings from the latest invocation. */
+  /** Replay-order, fork-source and accepted-template-edit warnings from the latest invocation. */
   replayWarnings?: string[];
   /**
    * Recovery advice for a failed or cancelled run, chosen by its typed failure cause: `--grant` for

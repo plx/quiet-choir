@@ -26,6 +26,10 @@
   could go unnoticed on resume. `ctx.workflow` now refuses such a child before it starts, and asks
   for `children: [child]` on its parent. Recording the child's roots when it first starts was
   rejected: it needs a new saved field and refuses later than the launch check does.
+- Amended by #758 (§4, 2026-12-24): under `--accept-code-change`, a changed rendered prompt is
+  refused only for a completed step that the body reaches again. A committed item of a settled map
+  and a settled child frame keep their saved outcomes, and the resume warns with the map or frame
+  and the changed files. [0008](0008-scoped-fan-out.md) has the rule and its reasons.
 
 ## Context
 
@@ -132,7 +136,8 @@ the TypeScript sources, whether or not a template currently references it. With 
 targets (§1) that set is a superset of every file a render can read, so a fragment cannot change
 unfingerprinted. The rules of ADR 0006 apply unchanged: a changed template on resume is refused
 unless `--accept-code-change` is given, and even then a completed step whose rendered prompt changed
-fails its own fingerprint check because the prompt is identity. Forks follow the same rules as code.
+fails its own fingerprint check because the prompt is identity. (Since #758: if the body reaches the
+step again; settled work is kept with a warning.) Forks follow the same rules as code.
 
 ### 5. Records
 
