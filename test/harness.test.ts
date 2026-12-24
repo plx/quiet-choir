@@ -16,6 +16,7 @@ import {
 } from '../src/harnesses/protocol.js';
 import type { HarnessRequestInput } from '../src/workflow/runtime/model.js';
 import { HarnessStream } from '../src/harnesses/stream.js';
+import { groupState } from '../src/processes/identity.js';
 import { cappedHang } from './setup/hang.js';
 
 // Existing success/malformed-shape checks exercise the classified parser result.
@@ -457,16 +458,8 @@ describe('headless CLI adapter', () => {
     const pid = Number(await readFile(join(directory, 'child-pid'), 'utf8'));
     controller.abort();
     await assertion;
-    await expect
-      .poll(() => {
-        try {
-          process.kill(pid, 0);
-          return true;
-        } catch {
-          return false;
-        }
-      })
-      .toBe(false);
+    // A zombie is dead: PID 1 may take longer than the poll to reap the re-parented descendant.
+    await expect.poll(() => groupState({ pid, pgid: null })).toBe('dead');
   });
 
   it('rejects pre-cancelled invocations before starting a binary', async () => {
