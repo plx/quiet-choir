@@ -298,8 +298,9 @@
   message that showed a private worktree path.
 - Add `std.text.findQuote(source, quote)` and `std.text.plain(text)` (#788), so code can decide
   whether an agent's quote occurs in its source. The match ignores case, quotation marks, Markdown
-  marks and line breaks, takes the parts around an ellipsis in order, needs at least three words by
-  default, and returns the passage as the source writes it.
+  marks and line breaks, takes the parts around an ellipsis in order, and needs at least three words
+  by default. It matches whole words and numbers only, so "limit is 10" is not in "limit is 100". It
+  returns the passage as the source writes it.
 - Add `std.data.ownedChange(change, owns)`, which checks that an isolated agent changed only the
   files it was given, before `ctx.merge` (#786). It returns the change, or the files that must not
   be merged. With `[]` it checks that a reading agent changed nothing. A renamed file is always

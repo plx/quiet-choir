@@ -215,8 +215,10 @@ and of an isolated call's change, for inputs and outputs that carry one.
 or none with `[]`, [before a merge](worktrees.md#check-the-change-before-merging-it).
 `std.text.findQuote(source, quote)` returns the passage an agent's quote copies, or null when the
 quote is not in the source. It ignores case, quotation marks, Markdown marks and line breaks, takes
-the parts around `...` in order, and needs at least three words (`minWords`). A match proves that
-the words are there, not that they support the claim: an excerpt that drops a "not" still matches.
+the parts around `...` in order, and needs at least three words (`minWords`). It matches whole words
+and numbers only, so "limit is 10" is not in "limit is 100", nor "we can" in "we can't". A match
+proves that the words are there, not that they support the claim: an excerpt that drops a "not" or a
+minus sign still matches.
 
 `std.exec.committedArtifact(ctx, path, content, { ifMatch, onError })` commits a file to the
 workflow checkout. Without `ifMatch` it only creates one; with the SHA-256 of the committed version

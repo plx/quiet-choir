@@ -416,6 +416,30 @@ export function plain(text: string): string {
   return normalize(text).text;
 }
 
+// Scripts written without spaces: no character shows where one of their words ends.
+const UNSPACED = String.raw`[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}]`;
+// The characters of any other word, and the underscore of a name such as `snake_case`.
+const WORD_PART = String.raw`(?!${UNSPACED})[\p{L}\p{M}\p{N}_]`;
+/** An offset inside a word, or inside a number such as `100`, `1.5` or `1,000`. */
+const INSIDE = new RegExp(
+  String.raw`(?<=${WORD_PART})(?=${WORD_PART})|(?<=\p{N})(?=[.,]\p{N})|(?<=\p{N}[.,])(?=\p{N})`,
+  'uy',
+);
+
+/** Whether a passage of `text` that starts or ends at `offset` cuts a word or a number there. */
+function cuts(text: string, offset: number): boolean {
+  INSIDE.lastIndex = offset;
+  return INSIDE.test(text);
+}
+
+/** Where `part` first occurs in `text` at or after `from` without cutting a word; -1 if nowhere. */
+function indexOfWords(text: string, part: string, from: number): number {
+  let at = text.indexOf(part, from);
+  while (at >= 0 && (cuts(text, at) || cuts(text, at + part.length)))
+    at = text.indexOf(part, at + 1);
+  return at;
+}
+
 /** How {@link findQuote} matches. */
 export interface FindQuoteOptions {
   /**
@@ -433,7 +457,10 @@ export interface FindQuoteOptions {
 /**
  * Find a quote in the text it claims to come from, so that code and not an agent decides whether a
  * "verbatim" quote is one. Both are compared as {@link plain} returns them, and an ellipsis in the
- * quote may stand for left-out text.
+ * quote may stand for left-out text. The quote, or each part around an ellipsis, must be made of
+ * whole words and numbers of the source: `safe to retry` is not in "unsafe to retry", nor `limit is
+ * 10` in "limit is 100". An apostrophe does not end a word, so `we can` is not in "we can't".
+ * Scripts written without spaces, such as Chinese, Japanese and Thai, match anywhere.
  *
  * ```ts
  * const span = std.text.findQuote(spec, claim.quote);
@@ -441,7 +468,7 @@ export interface FindQuoteOptions {
  * ```
  *
  * A match proves that the words are in the source, not that they mean what the claim says: an
- * excerpt that leaves out a "not" before it still matches.
+ * excerpt that leaves out a "not" or a minus sign before it still matches.
  *
  * @param source - The original text.
  * @param quote - The quote, such as `quote` of a `std.types.Citation`.
@@ -471,7 +498,7 @@ export function findQuote(
   let first: number | undefined;
   let next = 0;
   for (const part of parts) {
-    const at = text.indexOf(part, next);
+    const at = indexOfWords(text, part, next);
     if (at < 0) return null;
     first ??= at;
     next = at + part.length;

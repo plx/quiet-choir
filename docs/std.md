@@ -499,10 +499,16 @@ word proves nothing. Words are separated by whitespace, so lower `minWords` for 
 without spaces. The result is the passage as the source writes it, from the first to the last
 matched character, so you can store or show the original instead of the agent's copy.
 
+The quote, or each part around an ellipsis, must be made of whole words and numbers of the source.
+"safe to retry" is not in "unsafe to retry", and "limit is 10" is not in "limit is 100", "limit is
+10.5" or "limit is 10ms". An apostrophe does not end a word: "we can" is not in "we can't", and a
+quote from "l'utilisateur doit" must include the article. In a script written without spaces, such
+as Chinese, Japanese or Thai, a quote matches anywhere, but it still cuts no number.
+
 A match proves that the words are in the source, not that they mean what the claim says: the quote
-"sync lost my data" matches "I would not say sync lost my data". To refuse a reply with an invented
-quote, refine the field; the agent does not see a refinement, so ask for exact quotes in the prompt
-too:
+"sync lost my data" matches "I would not say sync lost my data", and "5 degrees or less" matches "-5
+degrees or less". To refuse a reply with an invented quote, refine the field; the agent does not see
+a refinement, so ask for exact quotes in the prompt too:
 
 ```ts
 const Claim = std.types.Citation.extend({
