@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { hostname, tmpdir } from 'node:os';
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { ThresholdLogger } from '../src/application/execution.js';
 import { workflowErrorDocument, workflowExitCodes } from '../src/cli/workflow-errors.js';
 import { processIdentity } from '../src/processes/identity.js';
@@ -15,7 +15,11 @@ import {
 } from '../src/workflow/runtime/cancel-request.js';
 import { cancelRun } from '../src/workflow/loader/cancel.js';
 import { cancellableRunSignal } from '../src/workflow/loader/cancel-signal.js';
-import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
+import {
+  WorkflowExecutor,
+  type WorkflowExecutorOptions,
+  type WorkflowExecutorPlan,
+} from '../src/workflow/loader/executor.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
 import type { WorkflowFailure } from '../src/workflow/loader/failure.js';
 import type { WorkflowCommandResult } from '../src/workflow/loader/model.js';
@@ -27,14 +31,8 @@ import { FileRunStore } from '../src/workflow/runtime/run-store.js';
 import { lockRun, writeRun } from '../src/workflow/runtime/store.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
 import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
-import {
-  defineWorkflow,
-  readRun,
-  runWorkflow,
-  RunInterruptedError,
-  RunRefusedError,
-  z,
-} from '../src/index.js';
+import { defineWorkflow, readRun, RunInterruptedError, RunRefusedError, z } from '../src/index.js';
+import { it, type RunScope } from './setup/state-dir.js';
 
 // Issue #288 / ADR 0039: workflow cancel ends a live local run as `cancelled`, signalling only a
 // live, identity-verified owner, through a request bound to that owner's lock token. Issue #292 /
@@ -56,18 +54,35 @@ const typecheckCache = new TypecheckProgramCache();
 const project = dirname(dirname(fileURLToPath(import.meta.url)));
 const logger = new ThresholdLogger('silent', () => undefined);
 const DEAD = 2_000_000_000;
-const roots: string[] = [];
-let stateDir: string;
 
-beforeEach(async () => {
-  stateDir = await mkdtemp(join(tmpdir(), 'choir-cancel-'));
-  roots.push(stateDir);
-});
-afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
-});
+/** Execute `plan` as one CLI process would, stopped and awaited with the test's other runs. */
+function execute(
+  runs: RunScope,
+  plan: WorkflowExecutorPlan,
+  options: Omit<WorkflowExecutorOptions, 'typecheckCache' | 'logger'> = {},
+): Promise<WorkflowCommandResult> {
+  const signal = AbortSignal.any([runs.signal, ...(options.signal ? [options.signal] : [])]);
+  return runs.track(
+    new WorkflowExecutor({ typecheckCache, logger, ...options, signal }).execute(plan),
+  );
+}
 
-const requestPath = (runId = 'run-1') => join(stateDir, runId, 'cancel.json');
+/** One tick of `run-1`, stopped and awaited like {@link execute}. */
+function tick(
+  stateDir: string,
+  runs: RunScope,
+  signal?: AbortSignal,
+): ReturnType<TickWorkflowExecutor['execute']> {
+  return runs.track(
+    new TickWorkflowExecutor({
+      typecheckCache,
+      logger,
+      signal: AbortSignal.any([runs.signal, ...(signal ? [signal] : [])]),
+    }).execute({ kind: 'workflow.tick', runId: 'run-1', stateDir }),
+  );
+}
+
+const requestPath = (stateDir: string, runId = 'run-1') => join(stateDir, runId, 'cancel.json');
 const ownStart = (): string => {
   const start = processIdentity(process.pid)?.start;
   if (!start) throw new Error('This platform reports no process birth identity.');
@@ -75,6 +90,8 @@ const ownStart = (): string => {
 };
 
 function cancel(
+  stateDir: string,
+  runs: RunScope,
   sendSignal: (pid: number, signal: NodeJS.Signals) => void,
   options: {
     readonly runId?: string;
@@ -83,18 +100,20 @@ function cancel(
     readonly launcher?: readonly string[];
   } = {},
 ): Promise<WorkflowCommandResult> {
-  return new WorkflowExecutor({
-    typecheckCache,
-    logger,
-    sendSignal,
-    ...(options.launcher === undefined ? {} : { commandLauncher: options.launcher }),
-  }).execute({
-    kind: 'workflow.cancel',
-    runId: options.runId ?? 'run-1',
-    stateDir,
-    force: options.force ?? false,
-    timeoutMs: options.timeoutMs ?? 10_000,
-  });
+  return execute(
+    runs,
+    {
+      kind: 'workflow.cancel',
+      runId: options.runId ?? 'run-1',
+      stateDir,
+      force: options.force ?? false,
+      timeoutMs: options.timeoutMs ?? 10_000,
+    },
+    {
+      sendSignal,
+      ...(options.launcher === undefined ? {} : { commandLauncher: options.launcher }),
+    },
+  );
 }
 
 function failed(result: { readonly ok: boolean; readonly kind: string }): WorkflowFailure {
@@ -111,7 +130,7 @@ async function waitFor(check: () => boolean | Promise<boolean>, what: string): P
 }
 
 /** A run left `suspended` and unlocked by a long sleep. */
-async function suspendedRun(runId = 'run-1'): Promise<void> {
+async function suspendedRun(stateDir: string, runs: RunScope, runId = 'run-1'): Promise<void> {
   const definition = defineWorkflow({
     name: 'nap',
     version: '1',
@@ -122,7 +141,7 @@ async function suspendedRun(runId = 'run-1'): Promise<void> {
       return null;
     },
   });
-  const result = await runWorkflow(definition, { stateDir, runId, input: null });
+  const result = await runs.run(definition, { stateDir, runId, input: null });
   expect(result.status).toBe('suspended');
 }
 
@@ -130,7 +149,7 @@ async function suspendedRun(runId = 'run-1'): Promise<void> {
  * Run a workflow in this process whose `slow` step blocks (honouring its signal) until released,
  * so this process is the run's live lock owner. `stop` aborts it with an unmarked reason.
  */
-async function liveRun(runId = 'run-1') {
+async function liveRun(stateDir: string, runs: RunScope, runId = 'run-1') {
   let entered!: () => void;
   const started = new Promise<void>((resolve) => {
     entered = resolve;
@@ -154,12 +173,14 @@ async function liveRun(runId = 'run-1') {
       return null;
     },
   });
-  const pending = runWorkflow(definition, {
-    stateDir,
-    runId,
-    input: null,
-    signal: controller.signal,
-  }).catch((error: unknown) => error);
+  const pending = runs
+    .run(definition, {
+      stateDir,
+      runId,
+      input: null,
+      signal: controller.signal,
+    })
+    .catch((error: unknown) => error);
   await started;
   return {
     controller,
@@ -171,7 +192,7 @@ async function liveRun(runId = 'run-1') {
 }
 
 /** Rewrite a saved run as `running` with no lock, as a crashed owner whose lock was cleared leaves it. */
-async function crashedWhileRunning(runId = 'run-1'): Promise<void> {
+async function crashedWhileRunning(stateDir: string, runId = 'run-1'): Promise<void> {
   const owned = await new FileRunStore(stateDir).open(runId);
   try {
     const run = await owned.read();
@@ -184,7 +205,7 @@ async function crashedWhileRunning(runId = 'run-1'): Promise<void> {
 }
 
 /** The saved bytes of a run directory's snapshot and journal, to show a refusal wrote nothing. */
-async function savedBytes(runId = 'run-1'): Promise<string[]> {
+async function savedBytes(stateDir: string, runId = 'run-1'): Promise<string[]> {
   return Promise.all(
     ['run.json', 'journal.jsonl'].map((name) =>
       readFile(join(stateDir, runId, name), 'utf8').catch(() => ''),
@@ -196,7 +217,7 @@ async function savedBytes(runId = 'run-1'): Promise<string[]> {
  * A workflow whose `slow` step blocks (honouring its signal) while `block` is set. `start` runs or
  * resumes it in this process and resolves once the step is entered (or the run has ended).
  */
-function blockingWorkflow(runId = 'run-1') {
+function blockingWorkflow(stateDir: string, runs: RunScope, runId = 'run-1') {
   const state = { block: true };
   let entered: () => void = () => undefined;
   const definition = defineWorkflow({
@@ -222,13 +243,15 @@ function blockingWorkflow(runId = 'run-1') {
       entered = resolve;
     });
     const controller = new AbortController();
-    const pending = runWorkflow(definition, {
-      stateDir,
-      runId,
-      input: null,
-      resume,
-      signal: controller.signal,
-    }).catch((error: unknown) => error);
+    const pending = runs
+      .run(definition, {
+        stateDir,
+        runId,
+        input: null,
+        resume,
+        signal: controller.signal,
+      })
+      .catch((error: unknown) => error);
     await Promise.race([started, pending]);
     return { controller, pending };
   };
@@ -236,13 +259,13 @@ function blockingWorkflow(runId = 'run-1') {
 }
 
 describe('workflow cancel refusals', () => {
-  async function plantOwner(owner: object): Promise<void> {
+  async function plantOwner(stateDir: string, owner: object): Promise<void> {
     const lock = join(stateDir, 'run-1', 'lock');
     await mkdir(lock, { recursive: true });
     await writeFile(join(lock, 'owner.json'), JSON.stringify(owner));
   }
 
-  it.each([
+  it.for([
     ['a foreign-host owner', () => ({ host: 'elsewhere' }), 'foreign-host'],
     ['a dead owner', () => ({ pid: DEAD }), 'dead'],
     [
@@ -255,44 +278,10 @@ describe('workflow cancel refusals', () => {
       () => ({ osStartTime: 'bogus' }),
       'os-start-time-mismatch',
     ],
-  ] as const)('refuses %s with run.locked and never signals', async (_name, change, reason) => {
-    await suspendedRun();
-    const owner = {
-      pid: process.pid,
-      host: hostname(),
-      token: 'held',
-      osStartTime: ownStart(),
-      ...change(),
-    };
-    await plantOwner(owner);
-    const before = await savedBytes();
-    const sendSignal = vi.fn();
-    const failure = failed(await cancel(sendSignal));
-    expect(failure.code).toBe('run.locked');
-    expect(workflowExitCodes[failure.code]).toBe(3);
-    expect(failure.details).toMatchObject({
-      pid: owner.pid,
-      host: owner.host,
-      osStartTime: owner.osStartTime ?? null,
-      reason,
-    });
-    expect(failure.run?.status).toBe('suspended');
-    expect(sendSignal).not.toHaveBeenCalled();
-    expect(existsSync(requestPath())).toBe(false);
-    // ADR 0057: a held lock is never taken over, so the record and the planted lock are untouched.
-    expect(await savedBytes()).toEqual(before);
-    expect(
-      JSON.parse(await readFile(join(stateDir, 'run-1', 'lock', 'owner.json'), 'utf8')),
-    ).toEqual(owner);
-  });
-
-  it.each([
-    ['a dead owner', () => ({ pid: DEAD }), 'dead'],
-    ['a released owner', () => ({ released: true }), 'released'],
   ] as const)(
-    'leaves %s and the suspended record untouched, and ends the run after workflow unlock',
-    async (_name, change, reason) => {
-      await suspendedRun();
+    'refuses %s with run.locked and never signals',
+    async ([, change, reason], { stateDir, runs }) => {
+      await suspendedRun(stateDir, runs);
       const owner = {
         pid: process.pid,
         host: hostname(),
@@ -300,28 +289,65 @@ describe('workflow cancel refusals', () => {
         osStartTime: ownStart(),
         ...change(),
       };
-      await plantOwner(owner);
-      const before = await savedBytes();
-      const failure = failed(await cancel(vi.fn()));
+      await plantOwner(stateDir, owner);
+      const before = await savedBytes(stateDir);
+      const sendSignal = vi.fn();
+      const failure = failed(await cancel(stateDir, runs, sendSignal));
+      expect(failure.code).toBe('run.locked');
+      expect(workflowExitCodes[failure.code]).toBe(3);
+      expect(failure.details).toMatchObject({
+        pid: owner.pid,
+        host: owner.host,
+        osStartTime: owner.osStartTime ?? null,
+        reason,
+      });
+      expect(failure.run?.status).toBe('suspended');
+      expect(sendSignal).not.toHaveBeenCalled();
+      expect(existsSync(requestPath(stateDir))).toBe(false);
+      // ADR 0057: a held lock is never taken over, so the record and the planted lock are untouched.
+      expect(await savedBytes(stateDir)).toEqual(before);
+      expect(
+        JSON.parse(await readFile(join(stateDir, 'run-1', 'lock', 'owner.json'), 'utf8')),
+      ).toEqual(owner);
+    },
+  );
+
+  it.for([
+    ['a dead owner', () => ({ pid: DEAD }), 'dead'],
+    ['a released owner', () => ({ released: true }), 'released'],
+  ] as const)(
+    'leaves %s and the suspended record untouched, and ends the run after workflow unlock',
+    async ([, change, reason], { stateDir, runs }) => {
+      await suspendedRun(stateDir, runs);
+      const owner = {
+        pid: process.pid,
+        host: hostname(),
+        token: 'held',
+        osStartTime: ownStart(),
+        ...change(),
+      };
+      await plantOwner(stateDir, owner);
+      const before = await savedBytes(stateDir);
+      const failure = failed(await cancel(stateDir, runs, vi.fn()));
       expect(failure.code).toBe('run.locked');
       expect(failure.details).toMatchObject({
         reason,
         next: [{ argv: expect.arrayContaining(['unlock']) as unknown }],
       });
-      expect(await savedBytes()).toEqual(before);
+      expect(await savedBytes(stateDir)).toEqual(before);
       expect(
         JSON.parse(await readFile(join(stateDir, 'run-1', 'lock', 'owner.json'), 'utf8')),
       ).toEqual(owner);
 
       expect(
-        await new WorkflowExecutor({ typecheckCache, logger }).execute({
+        await execute(runs, {
           kind: 'workflow.unlock',
           runId: 'run-1',
           stateDir,
           forceRemote: false,
         }),
       ).toMatchObject({ ok: true, kind: 'workflow.unlock.result' });
-      expect(await cancel(vi.fn())).toMatchObject({
+      expect(await cancel(stateDir, runs, vi.fn())).toMatchObject({
         status: 'cancelled',
         signalsSent: 0,
         owner: null,
@@ -331,7 +357,7 @@ describe('workflow cancel refusals', () => {
     },
   );
 
-  it.each([
+  it.for([
     ['a dead owner', () => ({ pid: DEAD }), true],
     ['a released owner', () => ({ released: true }), true],
     ['a mismatched osStartTime', () => ({ osStartTime: 'bogus' }), true],
@@ -339,9 +365,9 @@ describe('workflow cancel refusals', () => {
     ['a live owner without osStartTime', () => ({ osStartTime: undefined }), false],
   ] as const)(
     'lists the unlock command behind the launcher only where the message names it: %s',
-    async (_name, change, namesUnlock) => {
-      await suspendedRun();
-      await plantOwner({
+    async ([, change, namesUnlock], { stateDir, runs }) => {
+      await suspendedRun(stateDir, runs);
+      await plantOwner(stateDir, {
         pid: process.pid,
         host: hostname(),
         token: 'held',
@@ -349,7 +375,7 @@ describe('workflow cancel refusals', () => {
         ...change(),
       });
       for (const launcher of [undefined, ['quiet-choir'], [process.execPath, '/abs/bin/run.js']]) {
-        const failure = failed(await cancel(vi.fn(), launcher ? { launcher } : {}));
+        const failure = failed(await cancel(stateDir, runs, vi.fn(), launcher ? { launcher } : {}));
         expect(failure.code).toBe('run.locked');
         if (!namesUnlock) {
           expect(failure.details).not.toHaveProperty('next');
@@ -374,7 +400,7 @@ describe('workflow cancel refusals', () => {
   );
 
   /** The request an earlier cancel left, for the lock with `token`, or accepted by a tick. */
-  async function leaveRequest(token: string, execution?: number): Promise<void> {
+  async function leaveRequest(stateDir: string, token: string, execution?: number): Promise<void> {
     await writeCancelRequest(stateDir, 'run-1', {
       version: 1,
       requestId: 'request',
@@ -389,7 +415,7 @@ describe('workflow cancel refusals', () => {
 
   // Issue #491: whatever the refusal says about the owner, a request that the next tick honours must
   // not be undone by an unlock.
-  it.each([
+  it.for([
     ['a dead owner', () => ({ pid: DEAD }), 'held', undefined, true],
     ['a released owner', () => ({ released: true }), 'held', undefined, true],
     ['a mismatched osStartTime', () => ({ osStartTime: 'bogus' }), 'held', undefined, true],
@@ -398,18 +424,18 @@ describe('workflow cancel refusals', () => {
     ['a dead owner it does not name', () => ({ pid: DEAD }), 'other', undefined, false],
   ] as const)(
     'names the next tick or the unlock command for a request left behind: %s',
-    async (_name, change, token, execution, kept) => {
-      await suspendedRun();
-      await crashedWhileRunning();
-      await plantOwner({
+    async ([, change, token, execution, kept], { stateDir, runs }) => {
+      await suspendedRun(stateDir, runs);
+      await crashedWhileRunning(stateDir);
+      await plantOwner(stateDir, {
         pid: process.pid,
         host: hostname(),
         token: 'held',
         osStartTime: ownStart(),
         ...change(),
       });
-      await leaveRequest(token, execution);
-      const failure = failed(await cancel(vi.fn()));
+      await leaveRequest(stateDir, token, execution);
+      const failure = failed(await cancel(stateDir, runs, vi.fn()));
       expect(failure.code).toBe('run.locked');
       if (kept) {
         expect(failure.message).toContain(
@@ -429,31 +455,27 @@ describe('workflow cancel refusals', () => {
   );
 
   // Tick skips a suspended run until it is due, so the kept request alone may not end it for hours.
-  it.each([
+  it.for([
     ['a dead owner', () => ({ pid: DEAD })],
     ['a released owner', () => ({ released: true })],
   ] as const)(
     'names a way to end a suspended run that is not due despite its kept request: %s',
-    async (_name, change) => {
-      await suspendedRun();
-      await plantOwner({
+    async ([, change], { stateDir, runs }) => {
+      await suspendedRun(stateDir, runs);
+      await plantOwner(stateDir, {
         pid: process.pid,
         host: hostname(),
         token: 'held',
         osStartTime: ownStart(),
         ...change(),
       });
-      await leaveRequest('held');
-      const executor = new WorkflowExecutor({ typecheckCache, logger });
-      expect(
-        await new TickWorkflowExecutor({ typecheckCache, logger }).execute({
-          kind: 'workflow.tick',
-          stateDir,
-          runId: 'run-1',
-        }),
-      ).toMatchObject({ skipped: [{ runId: 'run-1', reason: 'not due' }], exitCode: 75 });
+      await leaveRequest(stateDir, 'held');
+      expect(await tick(stateDir, runs)).toMatchObject({
+        skipped: [{ runId: 'run-1', reason: 'not due' }],
+        exitCode: 75,
+      });
 
-      const failure = failed(await cancel(vi.fn()));
+      const failure = failed(await cancel(stateDir, runs, vi.fn()));
       const unlock = formatArgv([
         'quiet-choir',
         'workflow',
@@ -471,14 +493,14 @@ describe('workflow cancel refusals', () => {
       expect(failure.details).not.toHaveProperty('next');
 
       expect(
-        await executor.execute({
+        await execute(runs, {
           kind: 'workflow.unlock',
           runId: 'run-1',
           stateDir,
           forceRemote: false,
         }),
       ).toMatchObject({ ok: true, kind: 'workflow.unlock.result' });
-      expect(await cancel(vi.fn())).toMatchObject({
+      expect(await cancel(stateDir, runs, vi.fn())).toMatchObject({
         status: 'cancelled',
         signalsSent: 0,
         previousStatus: 'suspended',
@@ -486,18 +508,24 @@ describe('workflow cancel refusals', () => {
     },
   );
 
-  it('refuses a lock whose owner.json is unreadable with run.locked', async () => {
-    await suspendedRun();
-    await plantOwner({ pid: 'not a number' });
+  it('refuses a lock whose owner.json is unreadable with run.locked', async ({
+    stateDir,
+    runs,
+  }) => {
+    await suspendedRun(stateDir, runs);
+    await plantOwner(stateDir, { pid: 'not a number' });
     const sendSignal = vi.fn();
-    const failure = failed(await cancel(sendSignal));
+    const failure = failed(await cancel(stateDir, runs, sendSignal));
     expect(failure.code).toBe('run.locked');
     expect(failure.details).toMatchObject({ pid: null, reason: 'unreadable-owner' });
     expect(sendSignal).not.toHaveBeenCalled();
-    expect(existsSync(requestPath())).toBe(false);
+    expect(existsSync(requestPath(stateDir))).toBe(false);
   });
 
-  it('refuses a format-1 unowned run with run.incompatible and leaves it unchanged', async () => {
+  it('refuses a format-1 unowned run with run.incompatible and leaves it unchanged', async ({
+    stateDir,
+    runs,
+  }) => {
     await mkdir(stateDir, { recursive: true });
     const time = '2026-01-01T00:00:00.000Z';
     const legacy = join(stateDir, 'run-1.json');
@@ -518,7 +546,7 @@ describe('workflow cancel refusals', () => {
       }),
     );
     const before = await readFile(legacy, 'utf8');
-    const failure = failed(await cancel(vi.fn()));
+    const failure = failed(await cancel(stateDir, runs, vi.fn()));
     expect(failure.code).toBe('run.incompatible');
     expect(workflowExitCodes[failure.code]).toBe(3);
     expect(failure.message).toMatch(/checkpoint format 1/u);
@@ -527,12 +555,12 @@ describe('workflow cancel refusals', () => {
     expect(existsSync(`${legacy}.lock`)).toBe(false);
   });
 
-  it.each([5, 4])(
+  it.for([5, 4])(
     'refuses an unowned running format-%i checkpoint with run.incompatible and leaves it unchanged',
-    async (formatVersion) => {
+    async (formatVersion, { stateDir, runs }) => {
       // Formats 2 to 5 are read-only history (and only format 6 or newer can be suspended): build
       // a running one from a completed run's valid record.
-      const workflow = blockingWorkflow();
+      const workflow = blockingWorkflow(stateDir, runs);
       workflow.state.block = false;
       expect(await (await workflow.start(false)).pending).toMatchObject({ status: 'completed' });
       const { seq, engine, ...current } = await readRun({ stateDir, runId: 'run-1' });
@@ -541,7 +569,7 @@ describe('workflow cancel refusals', () => {
       const legacy = join(stateDir, 'run-1.json');
       await writeFile(legacy, JSON.stringify({ ...current, formatVersion, status: 'running' }));
       const before = await readFile(legacy, 'utf8');
-      const failure = failed(await cancel(vi.fn()));
+      const failure = failed(await cancel(stateDir, runs, vi.fn()));
       expect(failure.code).toBe('run.incompatible');
       expect(workflowExitCodes[failure.code]).toBe(3);
       expect(failure.message).toContain(`format version ${String(formatVersion)}`);
@@ -552,16 +580,16 @@ describe('workflow cancel refusals', () => {
     },
   );
 
-  it('refuses a missing run with run.not_found', async () => {
-    expect(failed(await cancel(vi.fn())).code).toBe('run.not_found');
+  it('refuses a missing run with run.not_found', async ({ stateDir, runs }) => {
+    expect(failed(await cancel(stateDir, runs, vi.fn())).code).toBe('run.not_found');
   });
 
-  it('refuses a timeout outside the timer range as a usage error', async () => {
+  it('refuses a timeout outside the timer range as a usage error', async ({ stateDir, runs }) => {
     for (const timeoutMs of [0, 1.5, 2_147_483_648])
-      expect(failed(await cancel(vi.fn(), { timeoutMs })).code).toBe('usage.flag');
+      expect(failed(await cancel(stateDir, runs, vi.fn(), { timeoutMs })).code).toBe('usage.flag');
   });
 
-  it('is a no-op for a completed or cancelled run', async () => {
+  it('is a no-op for a completed or cancelled run', async ({ stateDir, runs }) => {
     const done = defineWorkflow({
       name: 'done',
       version: '1',
@@ -569,8 +597,8 @@ describe('workflow cancel refusals', () => {
       output: z.null(),
       run: () => Promise.resolve(null),
     });
-    await runWorkflow(done, { stateDir, runId: 'run-1', input: null });
-    const live = await liveRun('run-2');
+    await runs.run(done, { stateDir, runId: 'run-1', input: null });
+    const live = await liveRun(stateDir, runs, 'run-2');
     await live.stop();
     expect((await readRun({ stateDir, runId: 'run-2' })).status).toBe('cancelled');
     const sendSignal = vi.fn();
@@ -578,7 +606,7 @@ describe('workflow cancel refusals', () => {
       ['run-1', 'completed'],
       ['run-2', 'cancelled'],
     ] as const)
-      expect(await cancel(sendSignal, { runId })).toEqual({
+      expect(await cancel(stateDir, runs, sendSignal, { runId })).toEqual({
         kind: 'workflow.cancel.result',
         ok: true,
         runId,
@@ -591,7 +619,7 @@ describe('workflow cancel refusals', () => {
     expect(sendSignal).not.toHaveBeenCalled();
   });
 
-  it('is a no-op for a failed run, which tick never resumes', async () => {
+  it('is a no-op for a failed run, which tick never resumes', async ({ stateDir, runs }) => {
     const failing = defineWorkflow({
       name: 'failing',
       version: '1',
@@ -608,26 +636,29 @@ describe('workflow cancel refusals', () => {
         return null;
       },
     });
-    await expect(runWorkflow(failing, { stateDir, runId: 'run-1', input: null })).rejects.toThrow(
+    await expect(runs.run(failing, { stateDir, runId: 'run-1', input: null })).rejects.toThrow(
       'boom',
     );
-    const before = await savedBytes();
-    expect(await cancel(vi.fn())).toMatchObject({
+    const before = await savedBytes(stateDir);
+    expect(await cancel(stateDir, runs, vi.fn())).toMatchObject({
       status: 'failed',
       signalsSent: 0,
       owner: null,
       previousStatus: null,
     });
-    expect(await savedBytes()).toEqual(before);
+    expect(await savedBytes(stateDir)).toEqual(before);
   });
 });
 
 describe('ending a run no process owns (ADR 0057)', () => {
-  it('ends an unowned suspended run as cancelled under the run lock', async () => {
-    await suspendedRun();
+  it('ends an unowned suspended run as cancelled under the run lock', async ({
+    stateDir,
+    runs,
+  }) => {
+    await suspendedRun(stateDir, runs);
     const before = await readRun({ stateDir, runId: 'run-1' });
     const sendSignal = vi.fn();
-    expect(await cancel(sendSignal)).toEqual({
+    expect(await cancel(stateDir, runs, sendSignal)).toEqual({
       kind: 'workflow.cancel.result',
       ok: true,
       runId: 'run-1',
@@ -661,21 +692,17 @@ describe('ending a run no process owns (ADR 0057)', () => {
     // Steps are left as they are: the parked sleep stays as it was saved.
     expect(saved.steps).toEqual(before.steps);
     expect(sendSignal).not.toHaveBeenCalled();
-    expect(existsSync(requestPath())).toBe(false);
+    expect(existsSync(requestPath(stateDir))).toBe(false);
     expect(existsSync(join(stateDir, 'run-1', 'lock'))).toBe(false);
     expect(existsSync(join(stateDir, 'run-1.json.lock'))).toBe(false);
 
     // Tick observes the cancelled run instead of resuming it.
-    const ticked = await new TickWorkflowExecutor({ typecheckCache, logger }).execute({
-      kind: 'workflow.tick',
-      runId: 'run-1',
-      stateDir,
-    });
+    const ticked = await tick(stateDir, runs);
     expect(ticked).toMatchObject({ ok: true, resumed: [], skipped: [], observed: 1 });
     expect(await readRun({ stateDir, runId: 'run-1' })).toEqual(saved);
 
     // Idempotent once ended.
-    expect(await cancel(sendSignal)).toMatchObject({
+    expect(await cancel(stateDir, runs, sendSignal)).toMatchObject({
       status: 'cancelled',
       signalsSent: 0,
       owner: null,
@@ -684,11 +711,11 @@ describe('ending a run no process owns (ADR 0057)', () => {
     expect(await readRun({ stateDir, runId: 'run-1' })).toEqual(saved);
   });
 
-  it('ends a lockless running (stale) run as cancelled', async () => {
-    await suspendedRun();
-    await crashedWhileRunning();
+  it('ends a lockless running (stale) run as cancelled', async ({ stateDir, runs }) => {
+    await suspendedRun(stateDir, runs);
+    await crashedWhileRunning(stateDir);
     expect((await readRun({ stateDir, runId: 'run-1' })).status).toBe('running');
-    expect(await cancel(vi.fn())).toMatchObject({
+    expect(await cancel(stateDir, runs, vi.fn())).toMatchObject({
       status: 'cancelled',
       signalsSent: 0,
       owner: null,
@@ -699,14 +726,17 @@ describe('ending a run no process owns (ADR 0057)', () => {
     expect(saved.error).toMatch(/while it was running with no owner\.$/u);
   });
 
-  it('clears interruptedBy when cancelling an interrupted suspended run', async () => {
-    const live = await liveRun();
+  it('clears interruptedBy when cancelling an interrupted suspended run', async ({
+    stateDir,
+    runs,
+  }) => {
+    const live = await liveRun(stateDir, runs);
     live.controller.abort(interrupt());
     await live.stop();
     const interrupted = await readRun({ stateDir, runId: 'run-1' });
     expect(interrupted.status).toBe('suspended');
     expect(interrupted.interruptedBy).toMatchObject({ reason: 'Workflow interrupted by SIGINT.' });
-    expect(await cancel(vi.fn())).toMatchObject({
+    expect(await cancel(stateDir, runs, vi.fn())).toMatchObject({
       status: 'cancelled',
       previousStatus: 'suspended',
     });
@@ -716,7 +746,7 @@ describe('ending a run no process owns (ADR 0057)', () => {
     expect((await inspectRun({ stateDir, runId: 'run-1' })).summary.interruptedBy).toBeNull();
   });
 
-  it('cancels suspended child frames', async () => {
+  it('cancels suspended child frames', async ({ stateDir, runs }) => {
     const child = defineWorkflow({
       name: 'napper',
       version: '1',
@@ -738,10 +768,10 @@ describe('ending a run no process owns (ADR 0057)', () => {
         return null;
       },
     });
-    const suspended = await runWorkflow(parent, { stateDir, runId: 'run-1', input: null });
+    const suspended = await runs.run(parent, { stateDir, runId: 'run-1', input: null });
     expect(suspended.status).toBe('suspended');
     expect(suspended.children?.['child']).toMatchObject({ status: 'suspended', finishedAt: null });
-    expect(await cancel(vi.fn())).toMatchObject({
+    expect(await cancel(stateDir, runs, vi.fn())).toMatchObject({
       status: 'cancelled',
       previousStatus: 'suspended',
     });
@@ -753,8 +783,11 @@ describe('ending a run no process owns (ADR 0057)', () => {
     });
   });
 
-  it('restores a record exactly when its cancellation could not be saved', async () => {
-    const live = await liveRun();
+  it('restores a record exactly when its cancellation could not be saved', async ({
+    stateDir,
+    runs,
+  }) => {
+    const live = await liveRun(stateDir, runs);
     live.controller.abort(interrupt());
     await live.stop();
     const record = await readRun({ stateDir, runId: 'run-1' });
@@ -770,16 +803,18 @@ describe('ending a run no process owns (ADR 0057)', () => {
     expect(record).toEqual(original);
   });
 
-  it('refuses a run that vanished before the lock with run.not_found and leaves no directory', async () => {
+  it('refuses a run that vanished before the lock with run.not_found and leaves no directory', async ({
+    stateDir,
+  }) => {
     await expect(cancelUnownedRun({ stateDir, runId: 'run-1' })).rejects.toMatchObject({
       code: 'run.not_found',
     });
     expect(await readdir(stateDir)).toEqual(['.gitignore']);
   });
 
-  it('migrates a flat format-6 record as it saves the cancellation', async () => {
+  it('migrates a flat format-6 record as it saves the cancellation', async ({ stateDir, runs }) => {
     // A format-6 run left `running` by a crashed owner of an older build.
-    const workflow = blockingWorkflow();
+    const workflow = blockingWorkflow(stateDir, runs);
     workflow.state.block = false;
     expect(await (await workflow.start(false)).pending).toMatchObject({ status: 'completed' });
     const current = await readRun({ stateDir, runId: 'run-1' });
@@ -789,7 +824,7 @@ describe('ending a run no process owns (ADR 0057)', () => {
     await rm(join(stateDir, 'run-1'), { recursive: true });
     await writeRun(stateDir, previous);
     expect((await readRun({ stateDir, runId: 'run-1' })).formatVersion).toBe(6);
-    expect(await cancel(vi.fn())).toMatchObject({
+    expect(await cancel(stateDir, runs, vi.fn())).toMatchObject({
       status: 'cancelled',
       previousStatus: 'running',
     });
@@ -800,7 +835,7 @@ describe('ending a run no process owns (ADR 0057)', () => {
 });
 
 describe('a writer that takes the lock while cancel ends an unowned run', () => {
-  const plan = () => ({
+  const plan = (stateDir: string) => ({
     kind: 'workflow.cancel' as const,
     runId: 'run-1',
     stateDir,
@@ -808,8 +843,8 @@ describe('a writer that takes the lock while cancel ends an unowned run', () => 
     timeoutMs: 10_000,
   });
 
-  it('signals an owner that won the lock', async () => {
-    const workflow = blockingWorkflow();
+  it('signals an owner that won the lock', async ({ stateDir, runs }) => {
+    const workflow = blockingWorkflow(stateDir, runs);
     const first = await workflow.start(false);
     first.controller.abort(interrupt());
     await first.pending;
@@ -826,7 +861,7 @@ describe('a writer that takes the lock while cancel ends an unowned run', () => 
       owner?.controller.abort(new Error('Stopped by workflow cancel.'));
     });
     try {
-      const result = await cancelRun(plan(), { sendSignal, cancelUnowned, intervalMs: 10 });
+      const result = await cancelRun(plan(stateDir), { sendSignal, cancelUnowned, intervalMs: 10 });
       expect(result).toMatchObject({
         status: 'cancelled',
         signalsSent: 1,
@@ -842,8 +877,8 @@ describe('a writer that takes the lock while cancel ends an unowned run', () => 
     expect((await readRun({ stateDir, runId: 'run-1' })).status).toBe('cancelled');
   });
 
-  it('reports a run that completed first without writing', async () => {
-    const workflow = blockingWorkflow();
+  it('reports a run that completed first without writing', async ({ stateDir, runs }) => {
+    const workflow = blockingWorkflow(stateDir, runs);
     const first = await workflow.start(false);
     first.controller.abort(interrupt());
     await first.pending;
@@ -852,26 +887,28 @@ describe('a writer that takes the lock while cancel ends an unowned run', () => 
       workflow.state.block = false;
       const resumed = await workflow.start(true);
       expect(await resumed.pending).toMatchObject({ status: 'completed' });
-      completed = await savedBytes();
+      completed = await savedBytes(stateDir);
       return cancelUnownedRun(options);
     });
     const sendSignal = vi.fn();
-    expect(await cancelRun(plan(), { sendSignal, cancelUnowned })).toMatchObject({
+    expect(await cancelRun(plan(stateDir), { sendSignal, cancelUnowned })).toMatchObject({
       status: 'completed',
       signalsSent: 0,
       owner: null,
       previousStatus: null,
     });
-    expect(await savedBytes()).toEqual(completed);
+    expect(await savedBytes(stateDir)).toEqual(completed);
     expect(sendSignal).not.toHaveBeenCalled();
   });
 
-  it('refuses with run.locked after three contended attempts', async () => {
-    await suspendedRun();
+  it('refuses with run.locked after three contended attempts', async ({ stateDir, runs }) => {
+    await suspendedRun(stateDir, runs);
     const cancelUnowned = vi.fn(() =>
       Promise.reject(new RunRefusedError('run.locked', 'run-1', 'Run run-1 is locked.', null)),
     );
-    await expect(cancelRun(plan(), { sendSignal: vi.fn(), cancelUnowned })).rejects.toMatchObject({
+    await expect(
+      cancelRun(plan(stateDir), { sendSignal: vi.fn(), cancelUnowned }),
+    ).rejects.toMatchObject({
       code: 'run.locked',
     });
     expect(cancelUnowned).toHaveBeenCalledTimes(3);
@@ -880,11 +917,14 @@ describe('a writer that takes the lock while cancel ends an unowned run', () => 
 });
 
 describe('workflow cancel waits', () => {
-  it('times out with the last saved status, escalating to a second signal only under --force', async () => {
-    const live = await liveRun();
+  it('times out with the last saved status, escalating to a second signal only under --force', async ({
+    stateDir,
+    runs,
+  }) => {
+    const live = await liveRun(stateDir, runs);
     try {
       const sendSignal = vi.fn();
-      const plain = failed(await cancel(sendSignal, { timeoutMs: 50 }));
+      const plain = failed(await cancel(stateDir, runs, sendSignal, { timeoutMs: 50 }));
       expect(plain.code).toBe('watch.timeout');
       expect(workflowExitCodes[plain.code]).toBe(79);
       expect(plain.details).toEqual({
@@ -896,10 +936,12 @@ describe('workflow cancel waits', () => {
       expect(workflowErrorDocument(plain)).toMatchObject({ ok: false, status: 'running' });
       expect(sendSignal).toHaveBeenCalledExactlyOnceWith(process.pid, 'SIGINT');
       // The request stays for the owner to honour late.
-      expect(existsSync(requestPath())).toBe(true);
+      expect(existsSync(requestPath(stateDir))).toBe(true);
 
       sendSignal.mockClear();
-      const forced = failed(await cancel(sendSignal, { timeoutMs: 50, force: true }));
+      const forced = failed(
+        await cancel(stateDir, runs, sendSignal, { timeoutMs: 50, force: true }),
+      );
       expect(forced.code).toBe('watch.timeout');
       expect(forced.details).toMatchObject({ signalsSent: 2, forced: true });
       expect(forced.run?.status).toBe('running');
@@ -912,7 +954,10 @@ describe('workflow cancel waits', () => {
     }
   });
 
-  it('reports no owner when the run completes before any signal lands', async () => {
+  it('reports no owner when the run completes before any signal lands', async ({
+    stateDir,
+    runs,
+  }) => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -939,14 +984,14 @@ describe('workflow cancel waits', () => {
         return null;
       },
     });
-    const pending = runWorkflow(definition, { stateDir, runId: 'run-1', input: null });
+    const pending = runs.run(definition, { stateDir, runId: 'run-1', input: null });
     await started;
     // The owner verifies, then the run finishes while the signal is being sent: the PID is gone.
     const sendSignal = vi.fn(() => {
       release();
       throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
     });
-    const result = await cancel(sendSignal);
+    const result = await cancel(stateDir, runs, sendSignal);
     expect((await pending).status).toBe('completed');
     expect(result).toEqual({
       kind: 'workflow.cancel.result',
@@ -959,18 +1004,21 @@ describe('workflow cancel waits', () => {
       previousStatus: null,
     });
     expect(sendSignal).toHaveBeenCalledOnce();
-    expect(existsSync(requestPath())).toBe(false);
+    expect(existsSync(requestPath(stateDir))).toBe(false);
   });
 
-  it('reports run.unowned when the owner exits without saving a terminal status', async () => {
-    await suspendedRun();
+  it('reports run.unowned when the owner exits without saving a terminal status', async ({
+    stateDir,
+    runs,
+  }) => {
+    await suspendedRun(stateDir, runs);
     // An embedder that honours its interruption by suspending: the lock goes, the record stays.
     const release = await lockRun(stateDir, 'run-1');
     let released: Promise<void> | undefined;
     const sendSignal = vi.fn(() => {
       released = release();
     });
-    const failure = failed(await cancel(sendSignal));
+    const failure = failed(await cancel(stateDir, runs, sendSignal));
     // Cancel sees the primary lock go; the guard release may still be finishing.
     await released;
     expect(failure.code).toBe('run.unowned');
@@ -987,14 +1035,17 @@ describe('workflow cancel waits', () => {
     expect(failure.run?.status).toBe('suspended');
     expect(sendSignal).toHaveBeenCalledOnce();
     // Kept but inert: no acquisition retires the released owner's lock, so no tick honours it.
-    expect(existsSync(requestPath())).toBe(true);
+    expect(existsSync(requestPath(stateDir))).toBe(true);
   });
 
   // Issue #293 / ADR 0058: the SIGINT was the owner's second signal, so it exited 130 at once and
   // left both locks behind with its token and the run still running.
-  it('keeps the request when the owner is force-killed, and the next tick saves the run cancelled', async () => {
-    await suspendedRun();
-    await crashedWhileRunning();
+  it('keeps the request when the owner is force-killed, and the next tick saves the run cancelled', async ({
+    stateDir,
+    runs,
+  }) => {
+    await suspendedRun(stateDir, runs);
+    await crashedWhileRunning(stateDir);
     await lockRun(stateDir, 'run-1');
     const locks = [join(stateDir, 'run-1', 'lock'), join(stateDir, 'run-1.json.lock')];
     const sendSignal = vi.fn(() => {
@@ -1004,7 +1055,7 @@ describe('workflow cancel waits', () => {
         writeFileSync(path, JSON.stringify({ ...owner, pid: DEAD }));
       }
     });
-    const failure = failed(await cancel(sendSignal));
+    const failure = failed(await cancel(stateDir, runs, sendSignal));
     expect(failure.code).toBe('run.unowned');
     expect(workflowExitCodes[failure.code]).toBe(3);
     expect(failure.details).toEqual({
@@ -1018,13 +1069,13 @@ describe('workflow cancel waits', () => {
       /exited without saving cancelled; the run is running\. The cancel request stays bound to the exited owner's lock, so the next workflow tick ends the run as cancelled instead of recovering it\.$/u,
     );
     expect(failure.run?.status).toBe('running');
-    expect(existsSync(requestPath())).toBe(true);
-    const request = await readFile(requestPath(), 'utf8');
+    expect(existsSync(requestPath(stateDir))).toBe(true);
+    const request = await readFile(requestPath(stateDir), 'utf8');
     const { requestedAt } = JSON.parse(request) as { readonly requestedAt: string };
 
     // Issue #491: cancelling again points at the tick. An unlock would make the request inert.
     const signalAgain = vi.fn();
-    const repeated = failed(await cancel(signalAgain));
+    const repeated = failed(await cancel(stateDir, runs, signalAgain));
     expect(repeated.code).toBe('run.locked');
     expect(repeated.message).toBe(
       `Run run-1's owner PID ${String(DEAD)} is gone; there is no live owner to cancel. A cancel request (requested ${requestedAt}) is still in place: the next workflow tick ends the run as cancelled, once none of that owner's child processes is left.`,
@@ -1033,13 +1084,9 @@ describe('workflow cancel waits', () => {
     expect(repeated.details).not.toHaveProperty('next');
     expect(repeated.next ?? []).toEqual([]);
     expect(signalAgain).not.toHaveBeenCalled();
-    expect(await readFile(requestPath(), 'utf8')).toBe(request);
+    expect(await readFile(requestPath(stateDir), 'utf8')).toBe(request);
 
-    const ticked = await new TickWorkflowExecutor({ typecheckCache, logger }).execute({
-      kind: 'workflow.tick',
-      runId: 'run-1',
-      stateDir,
-    });
+    const ticked = await tick(stateDir, runs);
     expect(ticked).toEqual({
       kind: 'workflow.tick.result',
       ok: true,
@@ -1057,15 +1104,18 @@ describe('workflow cancel waits', () => {
     const saved = await readRun({ stateDir, runId: 'run-1' });
     expect(saved.status).toBe('cancelled');
     expect(saved.recoveryCause).toEqual({ kind: 'cancelled' });
-    expect(existsSync(requestPath())).toBe(false);
+    expect(existsSync(requestPath(stateDir))).toBe(false);
     for (const lock of locks) expect(existsSync(lock)).toBe(false);
   });
 
   // A tick reclaims the force-killed owner's locks before cancel looks at them again: cancel sees
   // the tick's token, yet the tick still checks the request under its own lock, so it must stay.
-  it('keeps the request when a tick re-owns the lock first, and that tick saves the run cancelled', async () => {
-    await suspendedRun();
-    await crashedWhileRunning();
+  it('keeps the request when a tick re-owns the lock first, and that tick saves the run cancelled', async ({
+    stateDir,
+    runs,
+  }) => {
+    await suspendedRun(stateDir, runs);
+    await crashedWhileRunning(stateDir);
     await lockRun(stateDir, 'run-1');
     const locks = [join(stateDir, 'run-1', 'lock'), join(stateDir, 'run-1.json.lock')];
     let reclaimed!: () => void;
@@ -1099,15 +1149,11 @@ describe('workflow cancel waits', () => {
         await tickOwns;
         return actualLock.readContended(path);
       });
-      ticking = new TickWorkflowExecutor({ typecheckCache, logger }).execute({
-        kind: 'workflow.tick',
-        runId: 'run-1',
-        stateDir,
-      });
+      ticking = tick(stateDir, runs);
     });
     let failure: WorkflowFailure;
     try {
-      failure = failed(await cancel(sendSignal));
+      failure = failed(await cancel(stateDir, runs, sendSignal));
     } finally {
       readContendedSpy.mockImplementation(actualLock.readContended);
       proceed();
@@ -1134,7 +1180,7 @@ describe('workflow cancel waits', () => {
     const saved = await readRun({ stateDir, runId: 'run-1' });
     expect(saved.status).toBe('cancelled');
     expect(saved.recoveryCause).toEqual({ kind: 'cancelled' });
-    expect(existsSync(requestPath())).toBe(false);
+    expect(existsSync(requestPath(stateDir))).toBe(false);
     for (const lock of locks) expect(existsSync(lock)).toBe(false);
   });
 });
@@ -1161,7 +1207,7 @@ describe('cancelRequestApplies', () => {
   });
   const twice = [execution(1), execution(2)];
 
-  it.each([
+  it.for([
     ['the token of the retired owner', 'running', twice, 'dead', undefined, true],
     ['the token, for a suspended run', 'suspended', twice, 'dead', undefined, true],
     ['another token', 'running', twice, 'other', undefined, false],
@@ -1171,7 +1217,7 @@ describe('cancelRequestApplies', () => {
     ['an acceptance before any execution entry', 'running', undefined, undefined, 0, true],
     ['an acceptance for an earlier execution', 'running', twice, undefined, 1, false],
     ['a run that already ended', 'cancelled', twice, 'dead', 2, false],
-  ] as const)('judges %s', (_name, status, executions, token, accepted, applies) => {
+  ] as const)('judges %s', ([, status, executions, token, accepted, applies]) => {
     expect(
       cancelRequestApplies(
         accepted === undefined ? request : { ...request, accepted: { execution: accepted } },
@@ -1184,7 +1230,11 @@ describe('cancelRequestApplies', () => {
 
 describe('the owner-side run signal', () => {
   /** This process holding the run's primary lock with token `held`, and a request for `token`. */
-  async function plant(token: string, request: string | null = null): Promise<void> {
+  async function plant(
+    stateDir: string,
+    token: string,
+    request: string | null = null,
+  ): Promise<void> {
     const lock = join(stateDir, 'run-1', 'lock');
     await mkdir(lock, { recursive: true });
     await writeFile(
@@ -1197,7 +1247,7 @@ describe('the owner-side run signal', () => {
       }),
     );
     await writeFile(
-      requestPath(),
+      requestPath(stateDir),
       request ??
         JSON.stringify({
           version: 1,
@@ -1210,13 +1260,15 @@ describe('the owner-side run signal', () => {
         }),
     );
   }
-  const target = () => ({ stateDir, runId: 'run-1' });
+  const target = (stateDir: string) => ({ stateDir, runId: 'run-1' });
 
-  it('turns a marked interruption into a cancellation only for a matching request', async () => {
-    await plant('held');
+  it('turns a marked interruption into a cancellation only for a matching request', async ({
+    stateDir,
+  }) => {
+    await plant(stateDir, 'held');
     const outer = new AbortController();
     const onCancel = vi.fn();
-    const wrapped = cancellableRunSignal(outer.signal, target(), onCancel);
+    const wrapped = cancellableRunSignal(outer.signal, target(stateDir), onCancel);
     outer.abort(interrupt());
     expect(wrapped.cancelled).toBe(true);
     expect(wrapped.signal.reason).not.toBeInstanceOf(RunInterruptedError);
@@ -1229,28 +1281,30 @@ describe('the owner-side run signal', () => {
     wrapped.dispose();
   });
 
-  it('forwards other reasons, unmatched or unreadable requests, and an earlier abort', async () => {
-    await plant('held');
+  it('forwards other reasons, unmatched or unreadable requests, and an earlier abort', async ({
+    stateDir,
+  }) => {
+    await plant(stateDir, 'held');
     const other = new AbortController();
     const reason = new Error('embedder stop');
-    const forwarded = cancellableRunSignal(other.signal, target());
+    const forwarded = cancellableRunSignal(other.signal, target(stateDir));
     other.abort(reason);
     expect(forwarded.signal.reason).toBe(reason);
     expect(forwarded.cancelled).toBe(false);
 
     for (const request of [null, '{not json'] as const) {
-      await plant('another-execution', request);
+      await plant(stateDir, 'another-execution', request);
       const outer = new AbortController();
       const marked = interrupt();
-      const wrapped = cancellableRunSignal(outer.signal, target());
+      const wrapped = cancellableRunSignal(outer.signal, target(stateDir));
       outer.abort(marked);
       expect(wrapped.signal.reason).toBe(marked);
     }
 
-    await plant('held');
+    await plant(stateDir, 'held');
     const early = new AbortController();
     early.abort(interrupt());
-    const late = cancellableRunSignal(early.signal, target());
+    const late = cancellableRunSignal(early.signal, target(stateDir));
     expect(late.signal.aborted).toBe(true);
     expect(late.cancelled).toBe(true);
     late.dispose();
@@ -1258,9 +1312,9 @@ describe('the owner-side run signal', () => {
 });
 
 /** A trusted workflow file whose `slow` step counts its calls and blocks until a gate file exists. */
-async function workflowFixture(runId = 'run-1') {
-  const root = await mkdtemp(join(tmpdir(), 'choir-cancel-fixture-'));
-  roots.push(root);
+async function workflowFixture(stateDir: string, runId = 'run-1') {
+  const root = join(stateDir, '.project');
+  await mkdir(root);
   await symlink(join(project, 'node_modules'), join(root, 'node_modules'));
   await writeFile(join(root, 'package.json'), '{"type":"module"}');
   const file = join(root, 'workflow.ts');
@@ -1313,7 +1367,7 @@ export default defineWorkflow({ name: 'cancellable', version: '1', input: z.null
 }
 
 /** The current lock token of the run, read from its primary lock. */
-async function lockToken(runId = 'run-1'): Promise<string> {
+async function lockToken(stateDir: string, runId = 'run-1'): Promise<string> {
   const owner = JSON.parse(await readFile(join(stateDir, runId, 'lock', 'owner.json'), 'utf8')) as {
     token: string;
   };
@@ -1327,9 +1381,9 @@ const interrupt = () => new RunInterruptedError('Workflow interrupted by SIGINT.
  * changed source when `resume`), and a body counter. Bodies whose 1-based count is in `held` wait
  * until the run is aborted.
  */
-async function preflightFixture(held: readonly number[]) {
-  const root = await mkdtemp(join(tmpdir(), 'choir-cancel-preflight-'));
-  roots.push(root);
+async function preflightFixture(stateDir: string, held: readonly number[]) {
+  const root = join(stateDir, '.project');
+  await mkdir(root);
   await symlink(join(project, 'node_modules'), join(root, 'node_modules'));
   await writeFile(join(root, 'package.json'), '{"type":"module"}');
   const file = join(root, 'workflow.ts');
@@ -1376,18 +1430,19 @@ run: async (ctx) => {
 // machine, dominated by these cases' tsImport compiles (each type-checks and imports the workflow
 // once or twice).
 describe('cancelling a live execution', { timeout: 60_000 }, () => {
-  it('ends the run cancelled, and the next tick observes it instead of resuming it', async () => {
-    const f = await workflowFixture();
+  it('ends the run cancelled, and the next tick observes it instead of resuming it', async ({
+    stateDir,
+    runs,
+  }) => {
+    const f = await workflowFixture(stateDir);
     const outer = new AbortController();
-    const owner = new WorkflowExecutor({ typecheckCache, logger, signal: outer.signal }).execute(
-      f.plan,
-    );
+    const owner = execute(runs, f.plan, { signal: outer.signal });
     await waitFor(async () => (await f.calls()) === 1, 'the slow step');
     // Stands in for the owner's executionSignals: the first SIGINT is a marked interruption.
     const sendSignal = vi.fn(() => {
       outer.abort(interrupt());
     });
-    const result = await cancel(sendSignal);
+    const result = await cancel(stateDir, runs, sendSignal);
     expect(result).toEqual({
       kind: 'workflow.cancel.result',
       ok: true,
@@ -1405,33 +1460,31 @@ describe('cancelling a live execution', { timeout: 60_000 }, () => {
     expect(saved.error).toMatch(/^Run run-1 cancelled by workflow cancel \(requested .+\)\.$/u);
     expect(saved.interruptedBy).toBeUndefined();
     expect(saved.events?.at(-1)).toMatchObject({ type: 'run.cancelled' });
-    expect(existsSync(requestPath())).toBe(false);
+    expect(existsSync(requestPath(stateDir))).toBe(false);
 
-    const ticked = await new TickWorkflowExecutor({ typecheckCache, logger }).execute({
-      kind: 'workflow.tick',
-      runId: 'run-1',
-      stateDir,
-    });
+    const ticked = await tick(stateDir, runs);
     expect(ticked).toMatchObject({ ok: true, resumed: [], skipped: [], observed: 1 });
     expect(await f.calls()).toBe(1);
     expect((await readRun({ stateDir, runId: 'run-1' })).status).toBe('cancelled');
     // Idempotent once ended.
-    expect(await cancel(vi.fn())).toMatchObject({ status: 'cancelled', signalsSent: 0 });
+    expect(await cancel(stateDir, runs, vi.fn())).toMatchObject({
+      status: 'cancelled',
+      signalsSent: 0,
+    });
   });
 
-  it('ignores a request bound to another execution, so a plain interruption still suspends', async () => {
-    const f = await workflowFixture();
+  it('ignores a request bound to another execution, so a plain interruption still suspends', async ({
+    stateDir,
+    runs,
+  }) => {
+    const f = await workflowFixture(stateDir);
     const first = new AbortController();
-    const execution = new WorkflowExecutor({
-      typecheckCache,
-      logger,
-      signal: first.signal,
-    }).execute(f.plan);
+    const execution = execute(runs, f.plan, { signal: first.signal });
     await waitFor(async () => (await f.calls()) === 1, 'the first execution');
-    const firstToken = await lockToken();
+    const firstToken = await lockToken(stateDir);
     const request = (token: string) =>
       writeFile(
-        requestPath(),
+        requestPath(stateDir),
         JSON.stringify({
           version: 1,
           requestId: `request-${token}`,
@@ -1454,14 +1507,16 @@ describe('cancelling a live execution', { timeout: 60_000 }, () => {
     // A request left for the first execution never cancels the next one in the same process.
     await request(firstToken);
     const second = new AbortController();
-    const resumed = new WorkflowExecutor({ typecheckCache, logger, signal: second.signal }).execute(
+    const resumed = execute(
+      runs,
       {
         ...f.plan,
         resume: true,
       },
+      { signal: second.signal },
     );
     await waitFor(async () => (await f.calls()) === 2, 'the second execution');
-    expect(await lockToken()).not.toBe(firstToken);
+    expect(await lockToken(stateDir)).not.toBe(firstToken);
     second.abort(interrupt());
     expect(failed(await resumed).code).toBe('workflow.interrupted');
     expect(await readRun({ stateDir, runId: 'run-1' })).toMatchObject({
@@ -1470,15 +1525,14 @@ describe('cancelling a live execution', { timeout: 60_000 }, () => {
     });
   });
 
-  it("cancels a run inside tick's claim window before its body starts", async () => {
-    const f = await workflowFixture();
+  it("cancels a run inside tick's claim window before its body starts", async ({
+    stateDir,
+    runs,
+  }) => {
+    const f = await workflowFixture(stateDir);
     // A plain interruption leaves a suspension that is due now.
     const first = new AbortController();
-    const execution = new WorkflowExecutor({
-      typecheckCache,
-      logger,
-      signal: first.signal,
-    }).execute(f.plan);
+    const execution = execute(runs, f.plan, { signal: first.signal });
     await waitFor(async () => (await f.calls()) === 1, 'the first execution');
     first.abort(interrupt());
     await execution;
@@ -1487,22 +1541,17 @@ describe('cancelling a live execution', { timeout: 60_000 }, () => {
     await writeFile(f.holdImport, '');
     const imported = await f.imports();
     const tickSignal = new AbortController();
-    const ticking = new TickWorkflowExecutor({
-      typecheckCache,
-      logger,
-      signal: tickSignal.signal,
-    }).execute({
-      kind: 'workflow.tick',
-      runId: 'run-1',
-      stateDir,
-    });
+    const ticking = tick(stateDir, runs, tickSignal.signal);
     // Tick holds the lock while the module import is held.
     await waitFor(async () => (await f.imports()) > imported, 'the tick import');
     const sendSignal = vi.fn(() => {
       tickSignal.abort(interrupt());
       void writeFile(f.releaseImport, '');
     });
-    expect(await cancel(sendSignal)).toMatchObject({ status: 'cancelled', signalsSent: 1 });
+    expect(await cancel(stateDir, runs, sendSignal)).toMatchObject({
+      status: 'cancelled',
+      signalsSent: 1,
+    });
     expect(failed(await ticking).code).toBe('workflow.interrupted');
     const saved = await readRun({ stateDir, runId: 'run-1' });
     expect(saved.status).toBe('cancelled');
@@ -1511,26 +1560,28 @@ describe('cancelling a live execution', { timeout: 60_000 }, () => {
     expect(await f.calls()).toBe(1);
   });
 
-  it("cancels an accepted resume during runWorkflow's preflight without recording the acceptance", async () => {
-    const { plan, count } = await preflightFixture([2]);
+  it("cancels an accepted resume during runWorkflow's preflight without recording the acceptance", async ({
+    stateDir,
+    runs,
+  }) => {
+    const { plan, count } = await preflightFixture(stateDir, [2]);
     // A suspended run: workflow cancel leaves an ended one alone, even while it is being resumed.
-    expect(
-      await new WorkflowExecutor({ typecheckCache, logger }).execute(await plan('one', false)),
-    ).toMatchObject({
+    expect(await execute(runs, await plan('one', false))).toMatchObject({
       ok: true,
       run: { status: 'suspended' },
     });
     const before = await readRun({ stateDir, runId: 'run-1' });
 
     const outer = new AbortController();
-    const owner = new WorkflowExecutor({ typecheckCache, logger, signal: outer.signal }).execute(
-      await plan('two', true),
-    );
+    const owner = execute(runs, await plan('two', true), { signal: outer.signal });
     await waitFor(async () => (await count()) === 2, 'the preflight body');
     const sendSignal = vi.fn(() => {
       outer.abort(interrupt());
     });
-    expect(await cancel(sendSignal)).toMatchObject({ status: 'cancelled', signalsSent: 1 });
+    expect(await cancel(stateDir, runs, sendSignal)).toMatchObject({
+      status: 'cancelled',
+      signalsSent: 1,
+    });
     expect(failed(await owner).code).toBe('workflow.interrupted');
     const saved = await readRun({ stateDir, runId: 'run-1' });
     expect(saved.status).toBe('cancelled');
@@ -1547,26 +1598,23 @@ describe('cancelling a live execution', { timeout: 60_000 }, () => {
     expect(saved.steps).toEqual(before.steps);
     expect(saved.steps['q']?.status).toBe('waiting');
     expect(await count()).toBe(2);
-    expect(existsSync(requestPath())).toBe(false);
+    expect(existsSync(requestPath(stateDir))).toBe(false);
   });
 
-  it("clears an earlier interruption when a cancellation ends runWorkflow's preflight", async () => {
+  it("clears an earlier interruption when a cancellation ends runWorkflow's preflight", async ({
+    stateDir,
+    runs,
+  }) => {
     // Bodies 2 (the interrupted resume) and 3 (the accepted resume's preflight) wait for an abort.
-    const { plan, count } = await preflightFixture([2, 3]);
-    expect(
-      await new WorkflowExecutor({ typecheckCache, logger }).execute(await plan('one', false)),
-    ).toMatchObject({
+    const { plan, count } = await preflightFixture(stateDir, [2, 3]);
+    expect(await execute(runs, await plan('one', false))).toMatchObject({
       ok: true,
       run: { status: 'suspended' },
     });
 
     // A marked interruption saves the run suspended with interruptedBy.
     const interrupted = new AbortController();
-    const first = new WorkflowExecutor({
-      typecheckCache,
-      logger,
-      signal: interrupted.signal,
-    }).execute(await plan('one', true));
+    const first = execute(runs, await plan('one', true), { signal: interrupted.signal });
     await waitFor(async () => (await count()) === 2, 'the interrupted body');
     interrupted.abort(interrupt());
     expect(failed(await first).code).toBe('workflow.interrupted');
@@ -1576,11 +1624,7 @@ describe('cancelling a live execution', { timeout: 60_000 }, () => {
 
     // The source changes; an unmarked abort during the accepted resume's preflight cancels it.
     const cancelled = new AbortController();
-    const second = new WorkflowExecutor({
-      typecheckCache,
-      logger,
-      signal: cancelled.signal,
-    }).execute(await plan('two', true));
+    const second = execute(runs, await plan('two', true), { signal: cancelled.signal });
     await waitFor(async () => (await count()) === 3, 'the preflight body');
     cancelled.abort(new Error('Stopped by the operator.'));
     await second;
