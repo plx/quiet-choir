@@ -1,18 +1,21 @@
 // An import-free leaf, so the runtime's grant refusal and the loader's warning read one list.
 
 /**
- * Names Claude Code accepts in `--tools`: the tools reference of its documentation, plus the old
- * names it still maps (`Task`, `KillShell`) and the special value `default`. Checked on December 24,
- * 2026 against 2.1.283 and 2.1.357 by requesting names one at a time and reading the init event.
- * The list holds documented tools that depend on the platform or session too, so the tools of a
- * default init event are not a replacement for it. Names are case-sensitive. Refresh it when
- * `testedHarnessVersions.claude` widens. A missing name only causes a warning. @internal
+ * Names Claude Code accepts in `--tools`: the tools reference of its documentation, the tools its
+ * `--help` names, the old names it still maps to a tool (`Brief`, `KillBash`, `KillShell`,
+ * `ListMcpResources`, `ListPeers`, `ReadMcpResource`, `ReadMcpResourceDir` and `Task`), and the
+ * special value `default`. Checked on December 24, 2026 against 2.1.283 and 2.1.357 by requesting
+ * names one at a time and reading the init event. The list also holds tools that depend on the
+ * platform or session, so the tools of a default init event are not a replacement for it. Names are
+ * case-sensitive. Refresh it when `testedHarnessVersions.claude` widens. A missing name only causes
+ * a warning. @internal
  */
 export const claudeBuiltinTools: ReadonlySet<string> = new Set([
   'Agent',
   'Artifact',
   'AskUserQuestion',
   'Bash',
+  'Brief',
   'CodeHost',
   'CronCreate',
   'CronDelete',
@@ -26,10 +29,13 @@ export const claudeBuiltinTools: ReadonlySet<string> = new Set([
   'ExitWorktree',
   'Glob',
   'Grep',
+  'KillBash',
   'KillShell',
   'ListAgents',
   'ListConnectors',
+  'ListMcpResources',
   'ListMcpResourcesTool',
+  'ListPeers',
   'ListPlugins',
   'ListSkills',
   'LSP',
@@ -40,6 +46,9 @@ export const claudeBuiltinTools: ReadonlySet<string> = new Set([
   'propose_skills',
   'PushNotification',
   'Read',
+  'ReadMcpResource',
+  'ReadMcpResourceDir',
+  'ReadMcpResourceDirTool',
   'ReadMcpResourceTool',
   'ReadNotifications',
   'RemoteTrigger',
@@ -51,6 +60,7 @@ export const claudeBuiltinTools: ReadonlySet<string> = new Set([
   'SearchSkills',
   'SendMessage',
   'SendUserFile',
+  'SendUserMessage',
   'ShareOnboardingGuide',
   'Skill',
   'SubagentHandback',

@@ -28,6 +28,21 @@ describe('Claude tool names', () => {
     ).toEqual(['WebSerch', 'read', 'Bsh(git status)']);
   });
 
+  it('accepts the old names that Claude Code still maps to a tool', () => {
+    // The whole alias table of Claude Code 2.1.283. A warning on one would say it is dropped.
+    const aliases = {
+      Task: 'Agent',
+      KillShell: 'TaskStop',
+      KillBash: 'TaskStop',
+      ListPeers: 'ListAgents',
+      Brief: 'SendUserMessage',
+      ListMcpResources: 'ListMcpResourcesTool',
+      ReadMcpResource: 'ReadMcpResourceTool',
+      ReadMcpResourceDir: 'ReadMcpResourceDirTool',
+    };
+    expect(unrecognizedClaudeTools(Object.entries(aliases).flat())).toEqual([]);
+  });
+
   it('knows every tool the std fragments expose', () => {
     for (const entry of [
       claude.Text,

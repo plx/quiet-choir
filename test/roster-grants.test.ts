@@ -1029,51 +1029,67 @@ describe('requireGrants opt-in on entries (#577)', () => {
     expect(completed.capabilities?.requiredGrants).toEqual(['Fixer']);
   });
 
-  it('repeats --require-grants in the retry text when the refusal cannot save the flag', async ({
-    stateDir,
-    runs,
-  }) => {
-    const definition = fixerWorkflow();
-    const { invoke, harness } = fake();
-    invoke.mockRejectedValueOnce(new Error('offline'));
-    await expect(runs.run(definition, { stateDir, runId, input: null, harness })).rejects.toThrow(
-      'offline',
-    );
-    const file = new FileRunStore(stateDir);
-    const store: RunStore = {
-      stateDir: file.stateDir,
-      read: (id) => file.read(id),
-      list: () => file.list(),
-      open: async (id, openOptions): Promise<OwnedRunStore> => {
-        const owned = await file.open(id, openOptions);
-        return {
-          read: () => owned.read(),
-          append: () => Promise.reject(new Error('disk full')),
-          compact: () => owned.compact(),
-          artifacts: (stepId, attempt) => owned.artifacts(stepId, attempt),
-          trackProcess: (invocation, process) => owned.trackProcess(invocation, process),
-          release: () => owned.release(),
-        };
-      },
-    };
-    const refused: unknown = await runs
-      .run(definition, {
-        stateDir,
-        runId,
-        input: null,
-        harness,
-        store,
-        resume: true,
-        requireGrants: true,
-      })
-      .catch((cause: unknown) => cause);
-    expect(refused).toBeInstanceOf(AggregateError);
-    const grant = (refused as AggregateError).errors[0] as unknown;
-    expect(grant).toBeInstanceOf(GrantRequiredError);
-    expect((grant as Error).message).toBe(
-      'Role Fixer requires write access. Retry with --require-grants and --grant Fixer, --grant write, or --grant all.',
-    );
-    expect((refused as Error).message).toContain('disk full');
-    expect(await readRun({ stateDir, runId })).not.toHaveProperty('requireGrants');
-  });
+  it.for([
+    {
+      label: 'a write entry',
+      entry: fixer,
+      refusal:
+        'Role Fixer requires write access. Retry with --require-grants and --grant Fixer, --grant write, or --grant all.',
+    },
+    {
+      // The refusal is built again here, so it must keep the misspelled tool (#780).
+      label: 'an entry with a misspelled tool',
+      entry: { harness: 'claude', tools: ['Read', 'WebSerch'] },
+      refusal:
+        'Role Fixer requires exec access. Retry with --require-grants and --grant Fixer, --grant exec, or --grant all. Only the unrecognized tool WebSerch makes this exec access; check its spelling first.',
+    },
+  ] as const)(
+    'repeats --require-grants in the retry text when the refusal cannot save the flag: $label',
+    async ({ entry, refusal }, { stateDir, runs }) => {
+      const definition = defineWorkflow({
+        ...base,
+        roster: defineRoster({ Fixer: entry }),
+        run: async (ctx) => (await ctx.roster.Fixer.text('fix', { prompt })).output,
+      });
+      const { invoke, harness } = fake();
+      invoke.mockRejectedValueOnce(new Error('offline'));
+      await expect(runs.run(definition, { stateDir, runId, input: null, harness })).rejects.toThrow(
+        'offline',
+      );
+      const file = new FileRunStore(stateDir);
+      const store: RunStore = {
+        stateDir: file.stateDir,
+        read: (id) => file.read(id),
+        list: () => file.list(),
+        open: async (id, openOptions): Promise<OwnedRunStore> => {
+          const owned = await file.open(id, openOptions);
+          return {
+            read: () => owned.read(),
+            append: () => Promise.reject(new Error('disk full')),
+            compact: () => owned.compact(),
+            artifacts: (stepId, attempt) => owned.artifacts(stepId, attempt),
+            trackProcess: (invocation, process) => owned.trackProcess(invocation, process),
+            release: () => owned.release(),
+          };
+        },
+      };
+      const refused: unknown = await runs
+        .run(definition, {
+          stateDir,
+          runId,
+          input: null,
+          harness,
+          store,
+          resume: true,
+          requireGrants: true,
+        })
+        .catch((cause: unknown) => cause);
+      expect(refused).toBeInstanceOf(AggregateError);
+      const grant = (refused as AggregateError).errors[0] as unknown;
+      expect(grant).toBeInstanceOf(GrantRequiredError);
+      expect((grant as Error).message).toBe(refusal);
+      expect((refused as Error).message).toContain('disk full');
+      expect(await readRun({ stateDir, runId })).not.toHaveProperty('requireGrants');
+    },
+  );
 });
