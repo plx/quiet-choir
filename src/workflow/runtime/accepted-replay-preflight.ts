@@ -61,7 +61,9 @@ import { synthesizeOutput } from './synthesize.js';
  * Options the real run passes on to its preflight are everything except these. Each could reach the
  * real record or a live integration (a bound store, named or declared adapters and their
  * configuration, a decision fixture answerer, process supervision and orphan recovery, blocking waits, event observers, a shared
- * agent limiter, launch metadata, Git checkout policy and what prepares checkouts) or is replaced by the probe's own.
+ * agent limiter, launch metadata, Git checkout policy and what prepares checkouts) or is replaced
+ * by the probe's own. A drain is for the real run, which starts nothing after it: the probe is over
+ * within moments.
  */
 const liveOnly = [
   'stateDir',
@@ -87,6 +89,7 @@ const liveOnly = [
   'worktrees',
   'hooks',
   'configuration',
+  'drainSignal',
 ] as const satisfies readonly (keyof RunOptions)[];
 
 /** The real run's options that an accepted-replay preflight shares. @internal */

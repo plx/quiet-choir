@@ -103,9 +103,17 @@ single place the ownership recovery and crash-loop rules are encoded; tick write
 completion. An interrupt whose run-signal reason is a `RunInterruptedError` saves `suspended` with
 `nextWakeAt` now and `interruptedBy` after the ordinary drain, keeps `staleRecovery`, and still
 rejects; every other abort keeps `cancelled`, and a new execution clears `interruptedBy` (ADR 0029).
-The runtime never reads cancel requests: the loader turns a `RunInterruptedError` into an unmarked
-abort only for a `workflow cancel` request bound to its current lock token (ADR 0039). `lockRun`
-only reports the token of the dead or released owner it retired right before its own publish
+`RunOptions.drainSignal` (tick's deadline) stops only what has not started. Every scope has two
+signals in `scopes.ts`: `signal` stops new work and local callbacks, `running` stops agent calls and
+commands whose process runs. A cancellation aborts both, a drain only `signal`. An attempt follows
+`signal` until its action calls `keepRunning()`, right before the process starts. Decide with
+`running` whether work was cancelled, and with `isStopped` whether what a scope returned may be
+kept: `launch` marks a scope `unfinished` when an operation of it was refused or stopped, because
+the body may have caught that. A run, settled map item or settled frame that a drain left unfinished
+is never saved as finished, and one whose work all ended is saved as if there had been no drain. The
+runtime never reads cancel requests: the loader turns a `RunInterruptedError` into an unmarked abort
+only for a `workflow cancel` request bound to its current lock token (ADR 0039). `lockRun` only
+reports the token of the dead or released owner it retired right before its own publish
 (`reclaimedOwnerToken`, cleared by any contended publish); the loader's tick decides whether a
 request bound to that token, or accepted by an earlier tick for the run's latest execution, ends the
 run (`cancelRequestApplies` in `cancel-request.ts`, ADR 0058). `run-cancellation.ts` is the single

@@ -165,6 +165,7 @@ lists before any effect. See [prompt templates](docs/prompts.md).
 
 Long waits suspend at quiescence without cancelling siblings; waits due within 1000 ms stay live.
 Use `workflow tick --run RUN --watch --timeout 540s --json` or periodic cron to resume due work.
+After `--timeout` tick starts nothing new and lets running agent calls and commands finish.
 `--wait-mode block` keeps execute/resume in-process. Use one `ctx.wait` for competing sources; never
 `Promise.race` durable operations. See [durable waits and notifications](docs/waits.md).
 

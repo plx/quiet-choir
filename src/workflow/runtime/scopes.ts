@@ -1,23 +1,49 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+/**
+ * The two signals of a scope. A cancellation or an interruption aborts both. A drain
+ * (`RunOptions.drainSignal`) aborts only `signal`. @internal
+ */
+export interface ScopeSignals {
+  /** Aborted when nothing new may start, which also stops local callbacks. */
+  readonly signal: AbortSignal;
+  /** Aborted when running agent calls and commands must stop as well. */
+  readonly running: AbortSignal;
+}
+
+/**
+ * Whether what a scope returned must not be kept: the scope was cancelled, or a drain left some of
+ * its work out. When everything the scope started was let finish, a drain changes nothing. @internal
+ */
+export function isStopped(scope: ScopeSignals & { readonly unfinished: boolean }): boolean {
+  return scope.running.aborted || (scope.signal.aborted && scope.unfinished);
+}
+
 /** Ownership of effects launched by a mapper, including its nested scopes. @internal */
-export interface MapperScope {
+export interface MapperScope extends ScopeSignals {
   readonly settled: boolean;
   /** The ID prefix of the map item that this scope runs, such as `review/a/`; null for any other. */
   readonly item: string | null;
-  readonly signal: AbortSignal;
   readonly parents: readonly MapperScope[];
   readonly steps: Set<string>;
   readonly maps: Set<string>;
   readonly children: Set<string>;
+  /** Whether an operation of this scope was refused or stopped when the run was. */
+  unfinished: boolean;
 }
 
 /** Capture cancellation and mapper ownership at operation launch. @internal */
 export class ExecutionScopes {
   private readonly storage = new AsyncLocalStorage<MapperScope>();
-  public constructor(private readonly rootSignal: AbortSignal) {}
+  private readonly root: ScopeSignals & { unfinished: boolean };
+  public constructor(signals: ScopeSignals) {
+    this.root = { ...signals, unfinished: false };
+  }
   public get signal(): AbortSignal {
-    return this.storage.getStore()?.signal ?? this.rootSignal;
+    return this.storage.getStore()?.signal ?? this.root.signal;
+  }
+  public get running(): AbortSignal {
+    return this.storage.getStore()?.running ?? this.root.running;
   }
   public get owners(): readonly MapperScope[] {
     const current = this.storage.getStore();
@@ -31,7 +57,7 @@ export class ExecutionScopes {
     return this.owners.flatMap(({ item }) => (item === null ? [] : [item]));
   }
   public create(
-    signal: AbortSignal,
+    { signal, running }: ScopeSignals,
     {
       settled = false,
       item = null,
@@ -39,13 +65,27 @@ export class ExecutionScopes {
   ): MapperScope {
     return {
       signal,
+      running,
       settled,
       item,
       parents: this.owners,
       steps: new Set(),
       maps: new Set(),
       children: new Set(),
+      unfinished: false,
     };
+  }
+  /**
+   * Record that an operation of the current scope, and so of every scope around it, was refused or
+   * stopped. The body may have caught that, so its return value alone does not show it.
+   */
+  public markUnfinished(): void {
+    this.root.unfinished = true;
+    for (const owner of this.owners) owner.unfinished = true;
+  }
+  /** Throw the abort reason of the run when the run {@link isStopped}. */
+  public throwIfStopped(): void {
+    if (isStopped(this.root)) this.root.signal.throwIfAborted();
   }
   public get requiresDeclaredChildren(): boolean {
     return this.owners.some((owner) => owner.settled);
@@ -62,4 +102,45 @@ export class ExecutionScopes {
   public child(id: string): void {
     for (const owner of this.owners) owner.children.add(id);
   }
+}
+
+/** The signal of one attempt, which an agent call or a command keeps out of a drain. @internal */
+export interface AttemptSignal {
+  readonly signal: AbortSignal;
+  /**
+   * From here on only `running` stops the attempt. Call it right before the agent or the command
+   * starts; it throws when the attempt was already stopped.
+   */
+  readonly keepRunning: () => void;
+  /** Stop following the scope once the attempt has settled. */
+  readonly dispose: () => void;
+}
+
+/** Follow both signals of a scope until the attempt's own work starts. @internal */
+export function attemptSignal({ signal, running }: ScopeSignals): AttemptSignal {
+  if (signal === running)
+    return {
+      signal,
+      keepRunning: () => {
+        signal.throwIfAborted();
+      },
+      dispose: () => undefined,
+    };
+  const controller = new AbortController();
+  const stop = (): void => {
+    controller.abort(signal.reason);
+  };
+  const dispose = (): void => {
+    signal.removeEventListener('abort', stop);
+  };
+  if (signal.aborted) stop();
+  else signal.addEventListener('abort', stop, { once: true });
+  return {
+    signal: AbortSignal.any([running, controller.signal]),
+    keepRunning: () => {
+      signal.throwIfAborted();
+      dispose();
+    },
+    dispose,
+  };
 }

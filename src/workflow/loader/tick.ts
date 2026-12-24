@@ -57,6 +57,10 @@ export interface TickWorkflowsPlan extends ExecutionPlan {
   readonly stateDir: string;
   readonly runId?: string;
   readonly watch?: boolean;
+  /**
+   * When tick stops starting work, in milliseconds after it began; defaults to 540000. Agent calls and
+   * commands that run then finish within their own time limits, so the invocation can take longer.
+   */
   readonly timeoutMs?: number;
   /**
    * Stop claiming new runs once less than this much of the timeout remains; 0 disables the margin.
@@ -104,6 +108,16 @@ export interface TickResumedEntry {
    * as stale: the run is still saved as running with no owner, and the next tick recovers it.
    */
   readonly message?: string;
+  /** Present when tick ran past its deadline to let steps of this run finish. */
+  readonly pastDeadline?: TickPastDeadline;
+}
+
+/** Why, and for how long, a tick went on after its deadline. @internal */
+export interface TickPastDeadline {
+  /** From the deadline until the resume ended. */
+  readonly durationMs: number;
+  /** The steps that ran at the deadline and finished after it, in ID order. */
+  readonly steps: readonly string[];
 }
 
 /**
@@ -252,6 +266,30 @@ export function resumeOutcome(
   if (run.status === 'failed' || run.status === 'cancelled')
     return { runId, outcome: run.status, message: run.error ?? run.status };
   throw new Error('Tick resume returned an unexpected result.');
+}
+
+/**
+ * What kept a resume going after the deadline fired at `deadline`: attempts that had started by then
+ * and ended later on their own. An attempt that the deadline stopped is not among them. @internal
+ */
+export function pastDeadline(
+  run: Pick<RunRecord, 'steps'> | null | undefined,
+  deadline: number,
+  now: number,
+): TickPastDeadline | undefined {
+  const steps = Object.entries(run?.steps ?? {})
+    .filter(([, step]) =>
+      step.attemptHistory?.some(
+        ({ status, startedAt, finishedAt }) =>
+          (status === 'completed' || status === 'failed') &&
+          finishedAt !== null &&
+          Date.parse(startedAt) <= deadline &&
+          Date.parse(finishedAt) > deadline,
+      ),
+    )
+    .map(([id]) => id)
+    .sort();
+  return steps.length === 0 ? undefined : { durationMs: Math.max(0, now - deadline), steps };
 }
 
 /**
@@ -483,8 +521,19 @@ export class TickWorkflowExecutor implements Executor<
       );
     const timer = new AbortController();
     const deadline = Date.now() + timeoutMs;
+    /** The run this tick is resuming. */
+    let resuming: string | undefined;
+    /** When the deadline fired. */
+    let firedAt = Infinity;
     const timeout = setTimeout(() => {
-      // A marked interruption: the runtime saves the run as a resumable suspension, due now.
+      firedAt = Date.now();
+      if (resuming !== undefined)
+        this.options.logger.log(
+          'info',
+          `Tick timeout reached while run ${resuming} was active. Nothing new starts; its running agent calls and commands finish within their own time limits, then tick saves the run and ends.`,
+        );
+      // A marked interruption: a run that this keeps from its next step is saved as a resumable
+      // suspension, due now.
       timer.abort(new RunInterruptedError('Tick timeout reached.'));
     }, timeoutMs);
     /**
@@ -689,11 +738,13 @@ export class TickWorkflowExecutor implements Executor<
             executing = true;
             let result: Awaited<ReturnType<WorkflowExecutor['execute']>>;
             try {
+              resuming = id;
               result = await new WorkflowExecutor({
                 ...this.options,
                 typecheckCache,
                 store: claim.store,
-                signal,
+                // The deadline only stops new work; the caller's own signal stops running work too.
+                drainSignal: timer.signal,
               }).execute({
                 kind: 'workflow.resume',
                 runId: id,
@@ -709,8 +760,17 @@ export class TickWorkflowExecutor implements Executor<
               });
             } finally {
               attempts++;
+              resuming = undefined;
             }
-            record(id, { type: 'resumed', entry: resumeOutcome(id, result) });
+            const overrun =
+              'run' in result ? pastDeadline(result.run, firedAt, Date.now()) : undefined;
+            record(id, {
+              type: 'resumed',
+              entry: {
+                ...resumeOutcome(id, result),
+                ...(overrun === undefined ? {} : { pastDeadline: overrun }),
+              },
+            });
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             if (executing)

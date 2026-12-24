@@ -9,7 +9,7 @@ import { schemaJson } from './schema.js';
 import type { JsonValue, WorkflowContext, WorkflowDefinition } from './model.js';
 import type { CapabilityManifest, ProfileOverride } from './profiles-model.js';
 import type { RunRecord, StepRecord } from './record.js';
-import type { ExecutionScopes } from './scopes.js';
+import type { ExecutionScopes, ScopeSignals } from './scopes.js';
 import type { NameScopes } from './names.js';
 import type { OperationTracker } from './tracking.js';
 import { CancelledError, errorMessage, type FailureOrigins, type MapStepError } from './fan-out.js';
@@ -17,6 +17,7 @@ import { ReplaySkippedError, RunRefusedError } from './run-errors.js';
 import { duplicateStepId } from './identity.js';
 import {
   cancelledOrigin,
+  failedByDrain,
   ownedRecords,
   settledCopy,
   settledFailure,
@@ -339,7 +340,7 @@ export class RunChildren {
           return settledCopy(prior.settled.outcome);
         }
         // Captured at invocation, like a settled map's parent signal.
-        const parentSignal = d.scopes.signal;
+        const outer: ScopeSignals = { signal: d.scopes.signal, running: d.scopes.running };
         const startedAt = new Date().toISOString();
         // Carry the history across every re-invocation; a redefinition appends the replaced identity.
         const redefinitions = [
@@ -381,7 +382,7 @@ export class RunChildren {
         if (redefined) d.emit('child.redefined', id, frame);
         d.emit('child.started', id, frame);
         // A settled frame's owner requires declared descendants, as a settled map item does.
-        const owner = d.scopes.create(d.scopes.signal, { settled: mode === 'return' });
+        const owner = d.scopes.create(outer, { settled: mode === 'return' });
         try {
           const output = await this.#storage.run({ id, definition, chain, authority }, () =>
             d.names.run(`${id}/`, () =>
@@ -404,6 +405,8 @@ export class RunChildren {
                     throw cause;
                   }
                   if (failure) throw failure.cause;
+                  // The body may have caught the refusal of an operation and returned without it.
+                  if (owner.unfinished) owner.signal.throwIfAborted();
                   try {
                     return jsonValue(
                       definition.output.parse(returned),
@@ -435,7 +438,11 @@ export class RunChildren {
           }
           d.emit('child.completed', id, frame);
           return outcome ? structuredClone(outcome) : output;
-        } catch (cause) {
+        } catch (thrown) {
+          const cause: unknown =
+            mode === 'return' && failedByDrain(thrown, owner, d.origins)
+              ? owner.signal.reason
+              : thrown;
           // Match the root: a callback's own AbortError fails the frame; only scope cancellation cancels it.
           frame.status = cause instanceof CancelledError ? 'cancelled' : 'failed';
           frame.finishedAt = new Date().toISOString();
@@ -446,7 +453,7 @@ export class RunChildren {
           const outcome =
             mode === 'return' &&
             settlesFailure(cause, {
-              parentAborted: parentSignal.aborted,
+              parentAborted: outer.running.aborted,
               ownCancellation: false,
               checkpointFailure: d.isCheckpointFailure(cause),
               origins: d.origins,

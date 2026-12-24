@@ -55,7 +55,12 @@ node bin/run.js workflow execute packages/merge-down.quiet-choir \
   The first follow-up creates the follow-up epic; pass the result's `followupEpic` to later runs.
 - `--wait-mode block` keeps the CI and review waits in the process. Without it a long wait suspends
   the run, and `node bin/run.js workflow resume merge-down-pr-<PR>` (or `workflow tick`) continues
-  it.
+  it. Tick starts nothing new after its `--timeout` (default 9 minutes), but it lets a running
+  session finish, so one tick can take up to 2 hours. It stops the check suite, which runs in a step
+  callback, and starts it again: give tick a `--timeout` longer than the suite. An agent that would
+  run tick in its shell should use
+  `node bin/run.js workflow start --resume --run-id merge-down-pr-<PR>`, which returns at once and
+  has no such limit.
 - After an interruption, `node bin/run.js workflow resume merge-down-pr-<PR>` restarts the body and
   reuses every completed effect: reads, agent calls, the check suite, pushes and writes.
 - When an agent call fails because the usage window is used up (`rate-limit`), the provider is

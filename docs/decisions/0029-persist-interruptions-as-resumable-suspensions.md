@@ -1,7 +1,8 @@
 # 0029: Persist external interruptions as resumable suspensions
 
 - Status: accepted
-- Issue: #199; amended by #288 (`workflow cancel`, ADR 0039)
+- Issue: #199; amended by #288 (`workflow cancel`, ADR 0039) and by #23 on 2026-12-24 (tick's
+  deadline lets running agent calls and commands finish)
 
 ## Context
 
@@ -63,11 +64,70 @@ a message instead of dropping it.
 A long step under a periodic tick makes progress across ticks only through its completed steps: an
 interrupted effect is re-run by the next tick under the usual at-least-once contract, and its
 partial external effects remain. Operators size `--timeout` for the longest step one tick should
-finish. `inspect --watch` on an interrupted run ends as suspended with exit 75, not 130. A deadline
-that fires between tick's stale-recovery save and the runtime opening the run can leave a `running`
-record, which the next tick counts as another stale recovery; the claim margin makes that rare.
-There is still no operator `workflow cancel` (#142), so a run someone interrupted on purpose is
-resumed by the next tick. (Amended by
-[ADR 0039](0039-cancel-a-live-run-through-a-token-bound-request.md): `workflow cancel` now ends a
-live local run as `cancelled` through a request bound to its owner's lock token; a plain signal
-still suspends.) See [waits](../waits.md) and the [CLI contract](../cli-contract.md).
+finish. (Superseded for agent calls and commands by the
+[#23 amendment](#amendment-ticks-deadline-lets-running-work-finish-23).) `inspect --watch` on an
+interrupted run ends as suspended with exit 75, not 130. A deadline that fires between tick's
+stale-recovery save and the runtime opening the run can leave a `running` record, which the next
+tick counts as another stale recovery; the claim margin makes that rare. There is still no operator
+`workflow cancel` (#142), so a run someone interrupted on purpose is resumed by the next tick.
+(Amended by [ADR 0039](0039-cancel-a-live-run-through-a-token-bound-request.md): `workflow cancel`
+now ends a live local run as `cancelled` through a request bound to its owner's lock token; a plain
+signal still suspends.) See [waits](../waits.md) and the [CLI contract](../cli-contract.md).
+
+## Amendment: tick's deadline lets running work finish (#23)
+
+Accepted 2026-12-24.
+
+**Problem.** Tick's deadline stopped the running agent session, and the next tick started the same
+session again from the beginning. A session longer than `--timeout` was so paid for without end:
+four ticks made four sessions, all killed, and the run was still due. Nothing counted or reported
+it. The advice to set `--timeout` for the longest step put the burden on whoever wrote the cron
+line. A command longer than the deadline had the same fate.
+
+**Decision.** The deadline no longer interrupts. It drains: nothing new starts, and agent calls and
+commands whose process has started finish within their own time limits and are saved as usual.
+
+- `RunOptions.drainSignal` is a second signal beside `signal`. Two signals are needed because an
+  `AbortSignal` fires once, and a SIGTERM or a `workflow cancel` must still stop a session that the
+  deadline let run. Tick aborts it with the same `RunInterruptedError('Tick timeout reached.')`.
+- An agent call and a `ctx.exec` follow the drain until right before their process starts. So a call
+  that waits for an agent slot, or whose worktree is still being prepared, is refused, and a failed
+  attempt is not retried.
+- A `ctx.step` callback has no time limit, so it is interrupted as before. The same holds for
+  `ctx.decide`, file effects and merges, which are short and are repeated without a session.
+- Questions and waits are parked and not rejected: no check starts any more, and a check in flight
+  is dropped. If waits are all that is left, the run suspends until the earliest is due, also when
+  that is within the second in which a wait otherwise stays in the process. If a call beside a wait
+  fails, the run fails, instead of being saved as due with that session to be paid again.
+- The run ends as it would have without the deadline when nothing was left out of it: it completes
+  after its last step, and it fails on a call that failed. Otherwise it is saved as an interruption
+  of this ADR, due now. The body may catch a refusal, so the runtime records for the run, each map
+  item and each child frame whether an operation of theirs was refused or stopped. Such a scope is
+  never saved as completed or settled. A body that read `ctx.signal` counts as one, because nothing
+  shows whether it acted on the abort. For a child frame with `onError: 'return'` this now also
+  holds after a signal: the value that a body returned after it had caught the interruption was
+  saved as the frame's result.
+- An item or a child with `onError: 'return'` whose session ended after the deadline is settled as
+  usual, whether it succeeded or failed. A refused item of a `cancelSiblings` map does not stop its
+  siblings' sessions.
+- A tick entry gets `pastDeadline: { durationMs, steps }`, taken from the attempts that ran at the
+  deadline and ended after it. No record shape changes.
+
+**Consequences.** `--timeout` says when tick stops starting work, and the command can take longer:
+up to the longest time limit of a call or a command, which is 2 hours in the packages here. Other
+due runs of that tick wait, and are reported as skipped `deadline`; an overlapping tick skips the
+busy run as `locked` and handles them. An agent that calls tick in its shell may see the shell give
+up and stop the command, which interrupts the session after all. It should use
+`workflow start --resume`.
+
+Two repetitions remain. A worktree `setup` or a `ctx.step` callback that takes longer than the whole
+`--timeout` is still started again by every tick; that costs time, not a session. And when a body
+branch was refused its next step while a session in another branch still ran, a failure of that
+session is saved on its step, but the run is suspended and the next tick starts the step again,
+because the body had already ended. A limit on the sessions of one step, a separate part of #23,
+bounds that.
+
+**Alternatives.** Counting the deadline's kills in the crash counter would stop the loop only after
+several full sessions. Letting tick start each due run in the background, as `start --resume` does,
+would remove the problem, but tick could then not report how a run ended, and several runs would
+spend at once, each with its own agent limit.

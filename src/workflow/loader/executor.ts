@@ -201,6 +201,8 @@ export interface WorkflowExecutorOptions {
   readonly harness?: Harness;
   readonly processRunner?: ProcessRunner;
   readonly signal?: AbortSignal;
+  /** `RunOptions.drainSignal` of a live execution, which tick aborts at its deadline. */
+  readonly drainSignal?: AbortSignal;
   readonly processSupervisor?: ProcessSupervisor;
   readonly onInspection?: (value: RunInspection) => void;
   /** Live storage ownership injection, used by tick to claim before importing source. */
@@ -391,6 +393,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
     // turns its interruption into a cancellation (ADR 0039).
     let cancellable: CancellableRunSignal | undefined;
     let runSignal = this.#options.signal;
+    const { drainSignal } = this.#options;
     // The first divergence a previewed accepted resume threw, even one its body caught (#604).
     let recordedDivergence: ReturnType<typeof observeAcceptedReplay> | undefined;
     // Whether the commands of a refused accepted resume must carry --input (ADR 0017).
@@ -402,7 +405,9 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
      * then saves `cancelled` before the workflow body starts, which covers tick's claim window.
      */
     const stopIfAborted = (): void => {
-      if (!cancellable?.cancelled) runSignal?.throwIfAborted();
+      if (cancellable?.cancelled) return;
+      runSignal?.throwIfAborted();
+      drainSignal?.throwIfAborted();
     };
     const context =
       'runId' in plan
@@ -1263,6 +1268,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           : { allowModelOverride: plan.allowModelOverride }),
         ...(plan.input === undefined ? {} : { input: plan.input }),
         ...(runSignal === undefined ? {} : { signal: runSignal }),
+        ...(drainSignal === undefined ? {} : { drainSignal }),
         source,
         ...(plan.acceptCodeChange === undefined ? {} : { acceptCodeChange: plan.acceptCodeChange }),
         ...(plan.strictReplay === undefined ? {} : { strictReplay: plan.strictReplay }),
@@ -1447,7 +1453,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
               (error.run.status === 'suspended' && error.run.interruptedBy !== undefined)
               ? 'workflow.interrupted'
               : 'workflow.failed'
-            : runSignal?.aborted
+            : (runSignal?.aborted ?? false) || (drainSignal?.aborted ?? false)
               ? 'workflow.interrupted'
               : error instanceof RunRefusedError ||
                   error instanceof WorkflowInputError ||

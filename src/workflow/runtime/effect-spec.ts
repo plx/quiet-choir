@@ -40,7 +40,12 @@ interface EffectBase<T> {
     attempt: AttemptRecord,
     releaseAfterSave: (release: () => void) => void,
     transcript: AgentTranscriptWriter | undefined,
-    reservedPermit?: AgentPermit,
+    reservedPermit: AgentPermit | undefined,
+    /**
+     * Keep the attempt out of a drain (`RunOptions.drainSignal`) from here on: an agent call or a
+     * command calls it right before its process starts, because its own time limit bounds it.
+     */
+    keepRunning: () => void,
   ) => Promise<T> | T;
   /**
    * Phase to record. Omitted means `observations.phase` at effect() entry; an explicit null

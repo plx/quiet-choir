@@ -4,13 +4,13 @@
  */
 import { FanOutError, rememberedError, type FailureOrigins, type MapStepError } from './fan-out.js';
 import type { JsonValue, Settled } from './model.js';
-import type { MapperScope } from './scopes.js';
+import { isStopped, type MapperScope } from './scopes.js';
 import { isTerminalStep, type RunRecord } from './record.js';
 import { errorKind, stepError } from './step-error.js';
 
 /** Facts the caller gathers about a failure it may settle. @internal */
 export interface SettleFacts {
-  /** Whether the scope that owns the settled map or frame was cancelled. */
+  /** Whether the scope that owns the settled map or frame was cancelled. A drain is no cancellation. */
   readonly parentAborted: boolean;
   /**
    * Whether a cancellation is the settled scope's own (a return map's `cancelSiblings`); only that
@@ -50,6 +50,22 @@ export function cancelledOrigin(origin: {
   return (
     errorKind(origin.error) === 'cancelled' || errorKind(rememberedError(origin)) === 'cancelled'
   );
+}
+
+/**
+ * Whether a drain (`RunOptions.drainSignal`), and not the item or frame itself, may have caused this
+ * failure: the drain left work of `scope` out, and the failure is a cancellation or names no step.
+ * The body can have caught a refusal and thrown an error of its own. Such a failure is never saved
+ * as the outcome; the next execution runs the item or the frame again. @internal
+ */
+export function failedByDrain(
+  error: unknown,
+  scope: MapperScope,
+  origins: FailureOrigins,
+): boolean {
+  if (scope.running.aborted || !isStopped(scope)) return false;
+  const origin = origins.find(error);
+  return origin.stepId === null || cancelledOrigin(origin);
 }
 
 /** The origin a settled failure is saved with. @internal */

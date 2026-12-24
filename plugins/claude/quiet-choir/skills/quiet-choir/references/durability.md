@@ -609,15 +609,16 @@ failures leave the parent scope usable. Local callbacks must eventually settle o
 Run interruption cancels every scope. One Ctrl-C, SIGTERM or SIGHUP terminates owned harness groups,
 drains active work, saves a resumable run status `suspended` with `nextWakeAt` = now and
 `interruptedBy: {reason, at}` (no `rootCause`), and exits 130; the next tick or `resume` continues
-from completed steps. Tick's own --timeout interrupts the same way. An embedder opts in by aborting
-`RunOptions.signal` with `RunInterruptedError`; any other abort reason, or a workflow-scoped
-`CancelledError`, saves `cancelled`. To end a live run on purpose use `workflow cancel RUN`, which
-signals only its identity-verified local owner and makes it save `cancelled` (see
-[operating runs](operating-runs.md)). stderr prints “Send again to force.” Cancelled steps record
-`cancelledBy`; inspect `rootCause` to identify an initiating failure instead of reading cancellation
-messages as independent root failures. A second signal synchronously SIGKILLs every tracked group,
-then exits 130 without awaiting writes; the lock and an older `running` record can remain. EIO/EPIPE
-from a closed terminal do not interrupt cleanup.
+from completed steps. Tick's own --timeout saves the same suspension, but it lets running agent
+calls and commands finish first. An embedder opts in by aborting `RunOptions.signal` (or, to let
+them finish, `RunOptions.drainSignal`) with `RunInterruptedError`; any other abort reason, or a
+workflow-scoped `CancelledError`, saves `cancelled`. To end a live run on purpose use
+`workflow cancel RUN`, which signals only its identity-verified local owner and makes it save
+`cancelled` (see [operating runs](operating-runs.md)). stderr prints “Send again to force.”
+Cancelled steps record `cancelledBy`; inspect `rootCause` to identify an initiating failure instead
+of reading cancellation messages as independent root failures. A second signal synchronously
+SIGKILLs every tracked group, then exits 130 without awaiting writes; the lock and an older
+`running` record can remain. EIO/EPIPE from a closed terminal do not interrupt cleanup.
 
 SIGKILL or a crash cannot run handlers. Use `workflow inspect ID --state-dir PATH --json` to see
 `ownership.owner` liveness and `ownership.processes` with binary, PID/group, step, attempt and

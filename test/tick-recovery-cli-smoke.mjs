@@ -261,13 +261,14 @@ export default defineWorkflow({ name: 'held', version: '1',
     '--full',
   );
   await delay(Math.max(0, parked.run.nextWakeAt - Date.now() + 100));
+  // Here and in part 5 the timeout must leave room to import the workflow and start the step.
   const timedOut = document(
     75,
     'tick',
     '--run',
     'T',
     '--timeout',
-    '5s',
+    '10s',
     '--claim-margin',
     '0ms',
     '--json',
@@ -285,8 +286,57 @@ export default defineWorkflow({ name: 'held', version: '1',
   const afterTimeout = document(0, 'tick', '--run', 'T', '--json');
   assert.deepEqual(afterTimeout.resumed, [{ runId: 'T', outcome: 'completed' }]);
   assert.equal(readFileSync(marker('T', 'before'), 'utf8'), 'before\n');
+
+  // Part 5: a command that runs at tick's --timeout finishes, and the next tick goes on after it.
+  const suiteFile = join(root, 'suite.mts');
+  const hold = `const fs = require('node:fs');
+${lifetimeCap}
+fs.appendFileSync(${JSON.stringify(marker('U', 'started'))}, 'started;');
+setInterval(() => { if (fs.existsSync(${JSON.stringify(marker('U', 'gate'))})) process.exit(0); }, 25);`;
+  writeFileSync(
+    suiteFile,
+    `import { defineWorkflow, z } from ${dist};
+export default defineWorkflow({ name: 'suite', version: '1', input: z.object({}), output: z.string(),
+  async run(ctx) {
+    await ctx.sleep('nap', 1500);
+    await ctx.exec('suite', [process.execPath, '-e', ${JSON.stringify(hold)}]);
+    return ctx.step('report', { input: null, schema: z.string(), run: () => 'reported' });
+  } });`,
+  );
+  const napping = document(75, 'execute', suiteFile, '--run-id', 'U', '--json', '--full');
+  await delay(Math.max(0, napping.run.nextWakeAt - Date.now() + 100));
+  const long = spawn(
+    process.execPath,
+    cliArgs(['tick', '--run', 'U', '--timeout', '10s', '--claim-margin', '0ms']),
+    { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  let longOut = '';
+  let longErr = '';
+  long.stdout.setEncoding('utf8').on('data', (chunk) => {
+    longOut += chunk;
+  });
+  long.stderr.setEncoding('utf8').on('data', (chunk) => {
+    longErr += chunk;
+  });
+  const longExit = once(long, 'close');
+  await until(
+    () =>
+      longErr.includes('Tick timeout reached while run U was active.') || long.exitCode !== null,
+    'the tick deadline',
+  );
+  assert.equal(long.exitCode, null, longErr || longOut);
+  writeFileSync(marker('U', 'gate'), 'go');
+  const [longCode] = await longExit;
+  assert.equal(longCode, 75, longErr);
+  assert.match(
+    longOut,
+    /^U: suspended: Tick timeout reached\. \(next wake [^)]+\); ran [0-9]+m?s past --timeout to let suite finish$/mu,
+  );
+  const afterSuite = document(0, 'tick', '--run', 'U', '--json');
+  assert.deepEqual(afterSuite.resumed, [{ runId: 'U', outcome: 'completed' }]);
+  assert.equal(readFileSync(marker('U', 'started'), 'utf8'), 'started;');
   console.log(
-    'Tick recovery CLI: a SIGKILLed tick is recovered by the next tick, a crash loop stops at the persisted cap until an explicit resume, and signal or tick-timeout interruptions resume on the next tick.',
+    'Tick recovery CLI: a SIGKILLed tick is recovered by the next tick, a crash loop stops at the persisted cap until an explicit resume, signal or tick-timeout interruptions resume on the next tick, and a command that runs at the timeout finishes.',
   );
 } finally {
   rmSync(root, { recursive: true, force: true });

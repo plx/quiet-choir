@@ -23,22 +23,12 @@ import { unlockAdvice } from '../workflow/runtime/recovery-decision.js';
 import { eventMessage } from '../workflow/loader/event-line.js';
 import { reachedDescription } from '../workflow/runtime/run-budget.js';
 import { formatNextCommands } from './presentation.js';
-import { parseDuration } from './duration.js';
+import { formatElapsed as duration, parseDuration } from './duration.js';
 import {
   formatRateLimitDetail,
   formatRateLimitWindows,
   windowStopDescription,
 } from '../workflow/runtime/rate-limit.js';
-
-/** Human units for elapsed time and call limits. @internal */
-function duration(ms: number): string {
-  if (ms < 1000) return `${String(Math.round(ms))}ms`;
-  const seconds = Math.floor(ms / 1000);
-  if (seconds < 60) return `${String(seconds)}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${String(minutes)}m${String(seconds % 60).padStart(2, '0')}s`;
-  return `${String(Math.floor(minutes / 60))}h${String(minutes % 60).padStart(2, '0')}m`;
-}
 
 /** A snapshot's terminal state, distinct from non-watching inspect's successful read. @internal */
 export const watchExitCodes = {

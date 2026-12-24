@@ -20,7 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ThresholdLogger } from '../src/application/execution.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
-import { resumeOutcome, TickWorkflowExecutor } from '../src/workflow/loader/tick.js';
+import { pastDeadline, resumeOutcome, TickWorkflowExecutor } from '../src/workflow/loader/tick.js';
 import { workflowFailure } from '../src/workflow/loader/failure.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
 import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
@@ -31,6 +31,7 @@ import {
   FileRunStore,
   OrphanProcessesError,
   readRun,
+  RunInterruptedError,
   writeAnswer,
   type LaunchPolicy,
   type WorkflowClock,
@@ -48,6 +49,7 @@ import type { Harness } from '../src/workflow/runtime/model.js';
 import * as store from '../src/workflow/runtime/store.js';
 import * as inbox from '../src/workflow/runtime/inbox.js';
 import * as requiredRun from '../src/workflow/runtime/read-required-run.js';
+import { lifetimeCap } from './setup/hang.js';
 import { strandLock } from './strand-lock.js';
 
 // Pass through to the real rename, so a test can strand a lock between a retire's two renames.
@@ -131,6 +133,7 @@ async function fixture(
     | 'versioned'
     | 'increment'
     | 'gated'
+    | 'command'
     | 'twice' = 'due',
   notify: boolean | 'fail' = false,
   shared: {
@@ -187,6 +190,17 @@ export default defineWorkflow({ name: 'tick',
       while (!existsSync(${JSON.stringify(gate)})) await delay(20, undefined, { signal });
       return null;
     } });`
+        : ''
+    }
+    ${
+      kind === 'command'
+        ? // A command that ends once the gate file exists, however long a tick has been past its deadline.
+          `await ctx.exec('suite', [process.execPath, '-e', ${JSON.stringify(
+            `const fs = require('node:fs');
+${lifetimeCap}
+fs.appendFileSync(${JSON.stringify(before)}, 'started');
+setInterval(() => { if (fs.existsSync(${JSON.stringify(gate)})) process.exit(0); }, 20);`,
+          )}]);`
         : ''
     }
     ${
@@ -384,6 +398,33 @@ describe('resumeOutcome', () => {
     const entry = resumeOutcome('run', result);
     expect(entry).toMatchObject({ runId: 'run', ...expected });
     if (entry.outcome !== 'suspended') expect(entry).not.toHaveProperty('nextWakeAt');
+  });
+
+  // Issue #23: only work that the deadline let finish explains why tick went on.
+  it('names the steps that ran at the deadline and ended after it', () => {
+    const attempt = (status: string, startedAt: number, finishedAt: number | null) => ({
+      attemptHistory: [
+        {
+          status,
+          startedAt: new Date(startedAt).toISOString(),
+          finishedAt: finishedAt === null ? null : new Date(finishedAt).toISOString(),
+        },
+      ],
+    });
+    const steps = {
+      passed: attempt('completed', 1_000, 9_000),
+      failed: attempt('failed', 1_000, 8_000),
+      stopped: attempt('cancelled', 1_000, 5_010),
+      earlier: attempt('completed', 1_000, 4_000),
+      open: attempt('running', 1_000, null),
+      wait: {},
+    } as unknown as RunRecord['steps'];
+    expect(pastDeadline({ steps }, 5_000, 9_500)).toEqual({
+      durationMs: 4_500,
+      steps: ['failed', 'passed'],
+    });
+    expect(pastDeadline({ steps }, Infinity, 9_500)).toBeUndefined();
+    expect(pastDeadline(null, 5_000, 9_500)).toBeUndefined();
   });
 
   it('keeps the original message in an interrupted outcome', () => {
@@ -2024,6 +2065,96 @@ describe('tick deadline interruption and claim margin', { timeout: 80_000 }, () 
     expect(completed.interruptedBy).toBeUndefined();
     expect(await readFile(f.before, 'utf8')).toBe('before\n');
     expect(await readFile(f.effects, 'utf8')).toBe('effect\n');
+  });
+
+  // Issue #23: a command (or an agent session) that runs at the deadline is not started all over.
+  it('lets a running command finish past the deadline while another tick handles the other runs', async () => {
+    const f = await fixture('command');
+    const { stateDir } = f;
+    const other = await fixture('due', false, { stateDir, runId: 'z-other' });
+    const lines: string[] = [];
+    const slow = new TickWorkflowExecutor({
+      logger: new ThresholdLogger('info', (line) => lines.push(line)),
+      typecheckCache,
+    });
+    const batch = { kind: 'workflow.tick' as const, stateDir };
+    // The timeout must leave room to import the workflow and start the command on a loaded runner.
+    const ticking = slow.execute({ ...batch, timeoutMs: 6_000, claimMarginMs: 0 });
+    await vi.waitFor(
+      () => {
+        expect(lines.join('\n')).toContain('Tick timeout reached while run run was active.');
+      },
+      { timeout: 60_000 },
+    );
+    expect(await readFile(f.before, 'utf8')).toBe('started');
+    // The busy run stays locked, so an overlapping tick leaves it alone and goes on with the rest.
+    expect(oneEntryPerRun(await tick.execute(batch))).toMatchObject({
+      resumed: [{ runId: 'z-other', outcome: 'completed' }],
+      skipped: [{ runId: 'run', reason: 'locked' }],
+    });
+    expect(await readRun(f.plan)).toMatchObject({
+      status: 'running',
+      steps: { suite: { status: 'running' } },
+    });
+    await writeFile(f.gate, '');
+    const first = oneEntryPerRun(await ticking);
+    expect(first).toEqual({
+      kind: 'workflow.tick.result',
+      ok: true,
+      resumed: [
+        {
+          runId: 'run',
+          outcome: 'suspended',
+          nextWakeAt: expect.any(Number) as unknown,
+          message: 'Tick timeout reached.',
+          pastDeadline: { durationMs: expect.any(Number) as unknown, steps: ['suite'] },
+        },
+      ],
+      skipped: [{ runId: 'z-other', reason: 'deadline', message: unreadDeadline }],
+      observed: 0,
+      exitCode: 0,
+    });
+    expect(first.resumed[0]?.pastDeadline?.durationMs).toBeGreaterThan(0);
+    expect((await readRun(f.plan)).steps).toMatchObject({ suite: { status: 'completed' } });
+    await expect(readFile(f.effects, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+
+    // The next tick replays the command and goes on with the step after it.
+    expect(oneEntryPerRun(await tick.execute(f.tickPlan))).toEqual({
+      kind: 'workflow.tick.result',
+      ok: true,
+      resumed: [{ runId: 'run', outcome: 'completed' }],
+      skipped: [],
+      observed: 0,
+      exitCode: 0,
+    });
+    expect(await readFile(f.before, 'utf8')).toBe('started');
+    expect(await readFile(f.effects, 'utf8')).toBe('effect\n');
+    expect(await readFile(other.effects, 'utf8')).toBe('effect\n');
+  });
+
+  it('stops the running command when a signal follows the deadline', async () => {
+    const f = await fixture('command');
+    const lines: string[] = [];
+    const signal = new AbortController();
+    const interrupted = new TickWorkflowExecutor({
+      logger: new ThresholdLogger('info', (line) => lines.push(line)),
+      typecheckCache,
+      signal: signal.signal,
+    });
+    const ticking = interrupted.execute({ ...f.tickPlan, timeoutMs: 6_000, claimMarginMs: 0 });
+    await vi.waitFor(
+      () => {
+        expect(lines.join('\n')).toContain('Tick timeout reached while run run was active.');
+      },
+      { timeout: 60_000 },
+    );
+    signal.abort(new RunInterruptedError('Tick interrupted by SIGTERM.'));
+    expect(await ticking).toMatchObject({ ok: false, code: 'workflow.interrupted' });
+    expect(await readRun(f.plan)).toMatchObject({
+      status: 'suspended',
+      interruptedBy: { reason: 'Tick interrupted by SIGTERM.' },
+      steps: { suite: { status: 'cancelled' } },
+    });
   });
 
   // Issue #206: the deadline fires after tick saved the stale-recovery count, before the runtime open.

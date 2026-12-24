@@ -221,23 +221,34 @@ Without it, run failures are data and the batch exits 0 unless the command fails
 executed resumes across one invocation. Without --run, each scan visits runs in ascending run-ID
 order (by character code, so uppercase sorts before lowercase), so --max-runs resumes the first due
 runs in that order. --watch uses inbox events, next due time, and a one-second fallback scan;
---timeout (default 540s) bounds the invocation. Active callbacks must cooperate with cancellation to
-exit promptly.
+--timeout (default 540s) says when tick stops starting work, not when the command ends.
 
-When --timeout fires, tick interrupts in-flight resumes: each run drains and is saved `suspended`
-with `nextWakeAt` = now and `interruptedBy: {reason, at}`, reported as `suspended` with
-`message: "Tick timeout reached."`, and resumed by the next tick without repeating completed steps.
-A first SIGINT/SIGTERM/SIGHUP to execute, resume or tick saves the same resumable suspension (and
-execute/resume still exit 130). Explicit or workflow-scoped cancellation still saves `cancelled`,
-which tick never retries. `--claim-margin` (same syntax; default 10% of --timeout; `0ms` disables;
-must be smaller than --timeout) stops new claims once less than the margin remains: ready runs are
-left untouched and reported as skipped `deadline`, and --watch ends there. Inside the margin tick
-still reads records (terminal runs observed, not-due runs not due) but checks no locks, orphans or
-sources, so a due run is `deadline` with its nextWakeAt; after the timeout it reads no more, and
-each unreported run is `deadline` with a message and no nextWakeAt. Size --timeout for the longest
-step one tick should finish; a longer agent call is interrupted and restarted by the next tick, and
-after three such sessions the run fails. No process runs after tick exits. For periodic operation,
-install a user-authorized cron or launchd task using absolute paths and a working PATH, for example:
+When --timeout fires during a resume, tick starts nothing new. Agent calls and `ctx.exec` commands
+that run finish within their own time limits and are saved, so a session longer than --timeout is
+not paid again by every tick. Calls that wait for a slot or a worktree, and retries, do not start. A
+`ctx.step` callback has no time limit: its signal aborts, and the next tick runs it again. A run
+with a next step is saved `suspended` with `nextWakeAt` = now and `interruptedBy: {reason, at}`,
+reported with `message: "Tick timeout reached."`, and the next tick goes on with that step. A run
+whose last step finished is `completed`; one whose call failed is `failed`. The entry's
+`pastDeadline: {durationMs, steps}` says how long tick went on, and for which steps.
+
+So tick can take longer than --timeout, by up to the longest call or command limit. Do not wait for
+it in an agent's shell, which gives up on long commands and may stop them, and the session with
+them: use `workflow start --resume --run-id RUN`, which returns at once, and follow the run with
+`inspect`. Under cron this needs nothing: overlapping ticks skip the busy run as `locked` and resume
+the others.
+
+A first SIGINT/SIGTERM/SIGHUP to execute, resume or tick stops running calls and commands too and
+saves the same resumable suspension (and execute/resume still exit 130). Explicit or workflow-scoped
+cancellation still saves `cancelled`, which tick never retries. `--claim-margin` (same syntax;
+default 10% of --timeout; `0ms` disables; must be smaller than --timeout) stops new claims once less
+than the margin remains: ready runs are left untouched and reported as skipped `deadline`, and
+--watch ends there. Inside the margin tick still reads records (terminal runs observed, not-due runs
+not due) but checks no locks, orphans or sources, so a due run is `deadline` with its nextWakeAt;
+after the timeout it reads no more, and each unreported run is `deadline` with a message and no
+nextWakeAt. Size --timeout for the longest `ctx.step` callback and worktree setup: a longer one is
+started again by each tick. No process runs after tick exits. For periodic operation, install a
+user-authorized cron or launchd task using absolute paths and a working PATH, for example:
 
 ```cron
 * * * * * cd /absolute/project && /absolute/node /absolute/quiet-choir/bin/run.js workflow tick --state-dir /absolute/state --json >> /absolute/tick.log 2>&1
