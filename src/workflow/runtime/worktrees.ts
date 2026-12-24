@@ -705,10 +705,9 @@ export class RunWorktrees {
     const unlinked = stat !== undefined && prior !== undefined && (await isUnlinked(path));
     let killed = false;
     if (unlinked || prior?.state === 'planned') {
-      const listed = await administer(
-        await this.adminKey(ledger, invocation),
-        invocation.signal,
-        () => git.run(ledger.repo, ['worktree', 'list', '--porcelain', '-z'], invocation),
+      const common = await this.adminKey(ledger, invocation);
+      const listed = await administer(common, invocation.signal, () =>
+        git.run(ledger.repo, ['worktree', 'list', '--porcelain', '-z'], invocation),
       );
       const registration = worktreeRegistration(listed.stdout, path);
       killed = creationWasKilled(cache, registration);
@@ -717,7 +716,13 @@ export class RunWorktrees {
         throw new Error(
           `Worktree cache ${path} has no .git file and is locked. Unlock it with git worktree unlock to create it again.`,
         );
-      if (unlinked || killed) {
+      // Git was killed while it undid a creation: it deletes the registration before the files.
+      // Nothing has used a planned checkout yet.
+      const lost =
+        cache.state === 'planned' &&
+        registration === undefined &&
+        (await lostRegistration(path, common, invocation.signal));
+      if (unlinked || killed || lost) {
         await deleteOwnedCache(ledger, this.record.id, cache);
         stat = undefined;
       }

@@ -147,9 +147,10 @@ export async function lostRegistration(
 // surface it the same way as every other pre-launch registration check.
 const missingMetadataCodes = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
 
-async function metadataLstat(path: string): ReturnType<typeof lstat> {
+/** `lstat`, or undefined when nothing is there. A path below a file or a symlink loop is refused. */
+async function metadataLstat(path: string): Promise<Stats | undefined> {
   try {
-    return await lstat(path);
+    return await lstatIfPresent(path);
   } catch (error) {
     if (error instanceof Error && 'code' in error && missingMetadataCodes.has(error.code as string))
       throw new ConfigurationError('Interrupted worktree metadata is missing.', { cause: error });
@@ -188,6 +189,12 @@ export async function repairWorktreeRegistrations(
       throw new ConfigurationError('Interrupted worktree has an invalid Git pointer.');
     const metadata = resolve(cache.path, match[1]);
     const info = await metadataLstat(metadata);
+    if (info === undefined) {
+      // Git was killed while it undid this creation, after it had deleted the registration. The next
+      // use or removal of the checkout deletes the rest.
+      if (await lostRegistration(cache.path, common, signal)) continue;
+      throw new ConfigurationError('Interrupted worktree metadata is missing.');
+    }
     if (
       !info.isDirectory() ||
       info.isSymbolicLink() ||

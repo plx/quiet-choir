@@ -184,15 +184,20 @@ const moments: readonly { at: string; rewind: (path: string) => Promise<void> }[
       expect(await registered()).toEqual([]);
     },
   },
-  {
-    at: 'while it removed its unfinished checkout',
-    async rewind(path) {
-      await rm(metadata(path), { recursive: true });
-      await rm(join(path, '.git'));
-      expect(await readdir(path)).not.toEqual([]);
-    },
-  },
+  // On a cancellation or at its time limit, Git deletes the registration before the files, in
+  // directory order, and is killed one second later.
+  { at: 'while it removed its unfinished checkout', rewind: loseBoth },
+  { at: 'before it removed the .git file', rewind: loseMetadata },
 ];
+async function loseMetadata(path: string): Promise<void> {
+  await rm(metadata(path), { recursive: true });
+  expect(await readdir(path)).toContain('.git');
+}
+async function loseBoth(path: string): Promise<void> {
+  await loseMetadata(path);
+  await rm(join(path, '.git'));
+  expect(await readdir(path)).not.toEqual([]);
+}
 async function rewindToHead(path: string): Promise<void> {
   for (const name of await readdir(path))
     if (name !== '.git') await rm(join(path, name), { recursive: true });
@@ -286,15 +291,9 @@ it('does not repair an empty commondir whose registration names another checkout
   expect(await exists(join(path, '.git'))).toBe(true);
 });
 
-// On a cancellation or at its time limit, Git deletes the registration before the files, in
-// directory order, and is killed one second later.
 it('creates a handle again after a clean of the checkout that Git was removing', async () => {
   const path = await killedCheckout(handle);
-  await rm(metadata(path), { recursive: true });
-  expect(await readdir(path)).toContain('.git');
-  await expect(runs.run(handle, { ...options(), resume: true })).rejects.toThrow(
-    'metadata is missing',
-  );
+  await loseMetadata(path);
   expect(await clean()).toMatchObject({ directories: [path], warnings: [] });
   expect(await exists(path)).toBe(false);
   expect((await runs.run(handle, { ...options(), resume: true })).output).toBe('base\n');
@@ -348,8 +347,12 @@ it('keeps a complete checkout that lost its registration and its .git file', asy
   expect(await readFile(join(path, 'file.txt'), 'utf8')).toBe('edit');
 });
 
-it('removes a killed checkout when the resumed run completes', async () => {
+it.for([
+  { what: 'checkout', rewind: () => Promise.resolve() },
+  { what: 'checkout without its registration', rewind: loseMetadata },
+])('removes a killed $what when the resumed run completes', async ({ rewind }) => {
   const path = await killedCheckout(isolated);
+  await rewind(path);
   const { worktreeWarnings } = await runs.run(isolated, { ...options(), resume: true });
   expect(worktreeWarnings).toBeUndefined();
   const saved = await caches();

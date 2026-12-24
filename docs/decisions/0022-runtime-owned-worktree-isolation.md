@@ -260,4 +260,24 @@ again. Every cleanup only warned, `workflow rm` stopped, and a handle could not 
   A cleanup deletes such a directory only for a `planned` cache, and only if it has no `.git` file
   or one that names a missing registration of the recorded repository. A `ready` cache can hold
   work, so an unregistered one is still refused. A resume still refuses a `.git` file that names a
-  missing registration, as before; `workflow clean` removes the checkout first.
+  missing registration, as before; `workflow clean` removes the checkout first. (Amended by #899
+  below.)
+
+## Amendment: resuming after a creation that Git was undoing (#899)
+
+On a cancellation or at its time limit, `git worktree add` deletes the registration and then the
+checkout. If it is killed in between, the `.git` file can still name the registration that is gone.
+A cleanup already deleted such a checkout, but a resume refused it, and every step that needed a
+worktree failed until someone ran `workflow clean`.
+
+- A resume now passes over this checkout, and the next use of a handle deletes it and creates it
+  again. The conditions are those of a cleanup: the cache is `planned`, Git does not list the path,
+  and the `.git` file names a missing registration directly inside the recorded repository's
+  `worktrees` directory.
+- This is safe because a `planned` checkout holds only what the unfinished `git worktree add` wrote.
+  The cache becomes `ready` before setup or any effect can use the checkout, so a `ready` one is
+  never deleted this way. The files come again from the handle's pinned commit.
+- The gap above for a Git process that nobody recorded is the same here.
+- A resume still refuses a `.git` file that names a missing registration anywhere else, because that
+  checkout is linked to something that this run did not create. All other checks of the registration
+  are unchanged.

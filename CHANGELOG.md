@@ -2,6 +2,11 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
+  registration (#899; amends ADR 0022). The resume stopped with
+  `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished
+  checkout is now deleted, and a handle's checkout is created again. A `.git` file that names a
+  missing registration outside the recorded repository is still refused.
 - Clean up a worktree checkout whose `git worktree add` was killed (#893; amends ADR 0022). Git
   leaves such a checkout locked with the reason `initializing`, so each cleanup only warned,
   `workflow rm` stopped, and a `ctx.worktree` handle could not be used again. The next cleanup or

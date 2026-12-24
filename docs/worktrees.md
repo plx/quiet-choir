@@ -561,9 +561,11 @@ Git can also be killed before it has registered the checkout, or while it delete
 because the run was cancelled or the command reached its time limit. The directory is then there,
 but `git worktree list` does not name it. A cleanup or `workflow clean` deletes it if the saved
 cache is `planned` and the directory has no `.git` file, or one that names a registration of the
-recorded repository that is gone. Any other directory that Git does not list stays, with a warning.
-If the `.git` file is still there, a resume stops with `Interrupted worktree metadata is missing.`;
-run `workflow clean` first. A kill before Git has registered the checkout can also leave a small
+recorded repository that is gone. In the same case, the next use of a handle deletes the directory
+and creates its checkout again, so the run can be resumed at once. In a cleanup, any other directory
+that Git does not list stays, with a warning. A resume stops with
+`Interrupted worktree metadata is missing.` if the `.git` file of a `planned` cache names a missing
+registration anywhere else. A kill before Git has registered the checkout can also leave a small
 directory in `<common Git dir>/worktrees` that Git ignores. quiet-choir does not delete it.
 
 This is not arbitrary repository repair: changed owners, redirected metadata, nonempty corruption
