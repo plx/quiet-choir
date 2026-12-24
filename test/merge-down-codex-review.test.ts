@@ -21,9 +21,10 @@ import { WorktreeGit } from '../src/worktrees/git.js';
 import { testInvocation } from './harness-invocation.js';
 import { it } from './setup/state-dir.js';
 
-// The package imports `quiet-choir`, which resolves to dist/; test/merge-down-package-steps.test.ts
-// says why it maps to src/ here.
+// The package imports `quiet-choir` and its std, which resolve to dist/; test/merge-down-package-steps.test.ts
+// says why they map to src/ here.
 vi.mock('quiet-choir', () => import('../src/index.js'));
+vi.mock('quiet-choir/std', () => import('../src/std/index.js'));
 const url = new URL('../packages/merge-down.quiet-choir/lib/codex.ts', import.meta.url);
 const { localCodexReview } = (await import(url.href)) as {
   localCodexReview: (
