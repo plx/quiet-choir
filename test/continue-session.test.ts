@@ -79,7 +79,7 @@ describe('the session to go on with', () => {
     expect(next([one, attempt(2, { endedBy: 'no-session' })])?.last).toBe(one);
   });
 
-  it('is the one before when a stop from outside left nothing of the last', () => {
+  it('is the one before when the last left nothing, and the conversation was not the cause', () => {
     const one = attempt(1);
     const continues = { attempt: 1, message: 'm' };
     for (const stopped of [
@@ -92,6 +92,30 @@ describe('the session to go on with', () => {
     // This one had its chance: what it met there, it would meet again.
     const failed = attempt(2, { continues });
     expect(next([one, failed])?.candidates).toEqual([failed]);
+    // Nobody asked the conversation of the first yet: the login had expired, the provider was not
+    // ready, or the program ended before a session began, such as over its own configuration.
+    for (const early of [
+      { sessionId: null, errorKind: 'authentication' },
+      { sessionId: null, errorKind: 'protocol' },
+      { errorKind: 'authentication' },
+      { errorKind: 'rate-limit' },
+      { errorKind: 'overloaded' },
+      { errorKind: 'network' },
+    ] as const) {
+      const two = attempt(2, { ...early, continues });
+      const found = next([one, two, attempt(3, { ...early, continues })]);
+      // One without a session ID has no conversation to look for.
+      expect(found?.candidates.map((each) => each.attempt)).toEqual(
+        'sessionId' in early ? [1] : [3, 1],
+      );
+      expect(found).not.toHaveProperty('obstacle');
+    }
+    // The ID that Claude Code was told to use may have a file, although it never said it.
+    const asked = attempt(2, { sessionId: null, requestedSessionId: 'asked-for', continues });
+    expect(next([one, asked])?.candidates).toEqual([asked, one]);
+    // A program that could not open the conversation cannot do it the next time.
+    const unread = attempt(2, { sessionId: null, errorKind: 'invalid-request', continues });
+    expect(next([one, unread])?.obstacle).toBe('the conversation of attempt 2 was refused');
     // A new session is no part of the one before it.
     const fresh = attempt(2, { status: 'interrupted' });
     expect(next([one, fresh])?.candidates).toEqual([fresh]);
@@ -106,7 +130,19 @@ describe('the session to go on with', () => {
       'the provider refused it',
       {},
       { errorKind: 'invalid-request' },
-      'the provider refused the conversation of attempt 1',
+      'the conversation of attempt 1 was refused',
+    ],
+    [
+      'the program was given another home',
+      {},
+      { conversation: { ...conversation, directory: '/home/u/other' } },
+      'the program keeps its conversations in another folder now',
+    ],
+    [
+      'it ended before it began a session',
+      {},
+      { sessionId: null, errorKind: 'authentication' },
+      'attempt 1 left no conversation',
     ],
     [
       'the program was updated',
@@ -161,6 +197,13 @@ describe('a call that keeps its conversation', () => {
       expect(keptSessions(run(status))).toEqual([]);
     expect(keptSessions(run('failed', { conversation: undefined } as never))).toEqual([]);
     expect(keptSessions(run('failed', { endedBy: 'no-session' }))).toEqual(['plan']);
+    // As for the next attempt: a refused conversation is not sent again, and a program that ended
+    // before its session has none, unless it was to go on with another.
+    expect(keptSessions(run('failed', { errorKind: 'invalid-request' }))).toEqual([]);
+    const early = { sessionId: null, errorKind: 'authentication' } as const;
+    expect(keptSessions(run('failed', early))).toEqual([]);
+    const continues = { attempt: 1, message: 'm' };
+    expect(keptSessions(run('failed', { ...early, continues }))).toEqual(['plan']);
     // The report finishes the step without its session.
     const report = { rejected: 0, accepted: { at: '2026-12-24T00:00:00.000Z', value: 1 } };
     expect(keptSessions(run('failed', { report }))).toEqual([]);
@@ -207,10 +250,10 @@ describe('what the agent is told', () => {
     `Files may have changed since then. Check what is already done, do only what is missing, then ${then}.`;
 
   it('names why quiet-choir stopped it, and what to do', () => {
-    expect(continueMessage({ last: attempt(1), answer: 'report' })).toBe(
+    expect(continueMessage({ session: attempt(1), answer: 'report' })).toBe(
       `quiet-choir stopped this session before a report was accepted (reason: time limit).\n${todo('call report')}`,
     );
-    expect(continueMessage({ last: attempt(1), answer: 'text' })).toBe(
+    expect(continueMessage({ session: attempt(1), answer: 'text' })).toBe(
       `quiet-choir stopped this session before its final answer (reason: time limit).\n${todo('give your final answer')}`,
     );
   });
@@ -218,7 +261,7 @@ describe('what the agent is told', () => {
   it('has the broken rules, and the schema when it is another one', () => {
     expect(
       continueMessage({
-        last: attempt(1, { errorKind: 'schema' }),
+        session: attempt(1, { errorKind: 'schema' }),
         answer: 'native',
         rules: '- id: not T1',
         schema: { type: 'object' },
@@ -237,6 +280,7 @@ describe('what the agent is told', () => {
     [{ errorKind: 'turn-limit' }, 'This session ended before a report was accepted (reason: turn'],
     [{ errorKind: 'no-report' }, '(reason: no report)'],
     [{ errorKind: 'rate-limit' }, '(reason: usage limit of the model provider)'],
+    [{ errorKind: 'network' }, '(reason: the connection to the model provider was lost)'],
     [{ errorKind: 'process' }, '(reason: the program failed)'],
     [{ endedBy: 'interruption' }, 'quiet-choir stopped this session before a report was accepted'],
     [{ endedBy: 'interruption', errorKind: 'cancelled' }, '(reason: it was interrupted)'],
@@ -254,7 +298,15 @@ describe('what the agent is told', () => {
       { errorKind: 'declined' },
       '(reason: you declined the task).\nYou are asked to try once more.\n',
     ],
-  ])('says for %o: %s', (last, text) => {
-    expect(continueMessage({ last: attempt(1, last), answer: 'report' })).toContain(text);
+  ])('says for %o: %s', (ended, text) => {
+    expect(continueMessage({ session: attempt(1, ended), answer: 'report' })).toContain(text);
+  });
+
+  it('says that an accepted report breaks the rules of now, and not why the session ended', () => {
+    const report = { rejected: 0, accepted: { at: '2026-12-24T00:00:00.000Z', value: 'T9' } };
+    const session = attempt(1, { status: 'interrupted', report });
+    expect(continueMessage({ session, answer: 'report', rules: '- id: not T1' })).toBe(
+      `Your last report cannot be used (reason: the rules have changed).\n${todo('call report')}\nYour last report breaks these rules:\n- id: not T1`,
+    );
   });
 });

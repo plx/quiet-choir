@@ -475,6 +475,65 @@ const cases = {
     if (program === 'claude') assert.notEqual(third.sessionId, first.sessionId);
     else assert.equal(third.sessionId, first.sessionId);
   },
+  /**
+   * A session that does not start leaves the conversation as good as it was. Codex says
+   * `thread/resume failed` here too, so the adapter has to tell this from an unreadable conversation.
+   */
+  async 'continues-after-no-start'(program, { report, shell }) {
+    // Claude Code writes its copy of the conversation before anything of this kind can happen.
+    if (program === 'claude') return 'skip';
+    const options = { sandbox: 'workspace-write', isolation: 'inherit', onError: 'throw' };
+    const { home } = await run(program, 'continues-after-no-start', {
+      script: [shell('echo x >> work.txt'), { hang: true }],
+      options,
+      interrupt: true,
+    });
+    const configuration = join(home, 'codex', 'config.toml');
+    const down = '[mcp_servers.down]\ncommand = "/nonexistent/x"\nrequired = true\n';
+    await writeFile(configuration, down);
+    const stopped = await run(program, 'continues-after-no-start', {
+      script: [{ hang: true }],
+      options,
+      resume: true,
+    });
+    assert.equal(stopped.requests.length, 0);
+    assert.match(attempt(stopped.run).error, /required MCP servers failed to initialize/u);
+    assert.equal(attempt(stopped.run).errorKind, 'protocol');
+    assert.equal(attempt(stopped.run).continues.attempt, 1);
+    await rm(configuration);
+    const { run: result, requests } = await run(program, 'continues-after-no-start', {
+      script: [report(good), { text: 'Bye.' }],
+      options,
+      resume: true,
+    });
+    assert.deepEqual(result.output, good);
+    assert.equal(attempt(result).continues.attempt, 1);
+    assert.match(said(requests[0]), /echo x >> work\.txt/u);
+  },
+  /** A conversation that the program cannot read is not tried twice. */
+  async 'unreadable-conversation'(program, { report }) {
+    const { home } = await run(program, 'unreadable-conversation', {
+      script: [{ hang: true }],
+      options: { onError: 'throw' },
+      interrupt: true,
+    });
+    for (const path of await mentions(home, 'Do the task.')) await writeFile(path, '');
+    const refused = await run(program, 'unreadable-conversation', {
+      script: [{ hang: true }],
+      options: { onError: 'throw' },
+      resume: true,
+    });
+    assert.equal(refused.requests.length, 0);
+    assert.equal(attempt(refused.run).continues.attempt, 1);
+    if (program === 'codex') assert.equal(attempt(refused.run).errorKind, 'invalid-request');
+    const { run: result } = await run(program, 'unreadable-conversation', {
+      script: [report(good), { text: 'Bye.' }],
+      options: { onError: 'throw' },
+      resume: true,
+    });
+    assert.deepEqual(result.output, good);
+    assert.match(attempt(result).newSession, /^the conversation of attempt 2 /u);
+  },
   /** The same after a session that ended by itself, whose total the program saves and adds to. */
   async 'continues-after-refusals'(program, { report }) {
     const refused = await run(program, 'continues-after-refusals', {

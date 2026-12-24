@@ -374,8 +374,13 @@ Your last report breaks these rules:
 ```
 
 The reason is the real one. The rules are those that the last answer breaks under the schema as it
-is now, and the lines are left out when there are none. When the schema changed, the message also
-has the new JSON Schema. A call without a schema is asked for its final answer instead of a report.
+is now, also when an earlier schema had accepted it, and the lines are left out when there are none.
+When the schema changed, the message also has the new JSON Schema. A call without a schema is asked
+for its final answer instead of a report.
+
+An attempt can end before it has added anything to the conversation: the Codex login had expired,
+the program did not accept its own configuration, or you interrupted it at once. The attempt after
+it then goes on with the same session, so correct the cause and resume.
 
 `retry` still decides how many attempts an execution makes, a resume adds one, and the
 [limit on sessions](usage-and-budgets.md#limit-the-sessions-of-one-step) counts each of them. Turn,
@@ -393,8 +398,10 @@ session started although there was an earlier one, `attemptHistory[].newSession`
 - the call asks for it: `retry.session: 'fresh'`, or `transcripts: 'off'`;
 - more than the schema of the step changed: the prompt, tools, model, effort or any other option;
 - the program changed: another executable or version;
+- the program keeps its conversations in another folder now, because `CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME` or `HOME` changed. It would not find the old one there;
 - the last session failed with kind `invalid-request`, such as a conversation that is too long for
-  the model;
+  the model, or that Codex cannot read;
 - the conversation is no longer on disk. Claude Code deletes its own after 30 days unless you set
   another time;
 - the program of the last attempt may still be running. Two programs never write to one
@@ -421,9 +428,10 @@ already hold most of that; the prompts are new.
   within five seconds.
 - They are deleted when the step completes, when its failure is saved with `onError: 'return'`, when
   an attempt starts a new session, when the run completes without the step, and when the run is
-  removed with `workflow rm` or `workflow prune`. Until then `workflow inspect` names the steps as
-  `keptSessions`. A run that failed or was cancelled, and is never resumed or removed, keeps its
-  files. When a file cannot be deleted, a warning says so, and `workflow rm` tries again.
+  removed with `workflow rm` or `workflow prune`. Until then the files stay, and `workflow inspect`
+  lists as `keptSessions` the steps whose session a resume can go on with. A run that failed or was
+  cancelled, and is never resumed or removed, keeps its files. When a file cannot be deleted, a
+  warning says so, and `workflow rm` tries again.
 - Codex also copies conversations into databases. Such a call gets databases of its own in a
   temporary folder, which goes with the process. They start as a copy of your index of conversations
   (`state_*.sqlite`), because Codex would otherwise read every conversation in its home first. When
@@ -452,7 +460,9 @@ An adapter whose definition declares `sessionResume: true` takes part. It says i
 where the conversation will be, keeps one when `invocation.keepSession` is set and leaves none
 otherwise, and goes on with `invocation.continueFrom`. `sessionUsage` may read a count from a
 conversation. Its usage must be the attempt's own. The `continue` scenario of
-`assertHarnessConformance` checks all this when a test passes `sessions`.
+`assertHarnessConformance` checks all this when a test passes `sessions`. When the program cannot
+open the conversation, `invoke` rejects with kind `invalid-request`, and the next attempt starts
+again. After another failure without a session ID the next attempt tries the same conversation.
 
 ## Failure kinds of Codex calls
 
@@ -471,6 +481,7 @@ adapter reads the status from the start of that message and maps it as for Claud
 | `Selected model is at capacity. Please try a different model.` (`server_is_overloaded`)  | `overloaded`                                                                                                                                              |
 | One of the sentences for [a lost connection](#a-lost-connection)                         | `network`                                                                                                                                                 |
 | `Codex ran out of room in the model's context window...`                                 | `invalid-request`: to send the conversation again does not help                                                                                           |
+| `... thread/resume failed: failed to read thread ...` or `... no rollout found ...`      | `invalid-request`: Codex cannot open the conversation that it was to go on with. The line is on stderr, before any event                                  |
 | The JSON body of an HTTP 400                                                             | `invalid-request`, when the body has `"status": 400` or the type `invalid_request_error`                                                                  |
 
 Any other message is `unknown`, so `retry.on: ['transient']` does not retry it. An example is an

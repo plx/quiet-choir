@@ -181,7 +181,7 @@ describe('a retry', () => {
     const run = await runs.run(continuedWorkflow(scenario), continuedOptions(scenario));
     expect(attempts(run)[1]).toMatchObject({
       status: 'completed',
-      newSession: 'the provider refused the conversation of attempt 1',
+      newSession: 'the conversation of attempt 1 was refused',
     });
     expect(attempts(run)[1]).not.toHaveProperty('continues');
     expect((await starts(root)).map(({ told }) => told)).toEqual(['Do the task.', 'Do the task.']);
@@ -326,6 +326,129 @@ describe('a resume', () => {
       expect(await onDisk(root)).toEqual([]);
     },
   );
+
+  it.for([
+    ['codex', 'Error: Not logged in. Run `codex login`.', 'authentication'],
+    ['claude', 'Error: The settings are broken.', 'protocol'],
+  ] as const)(
+    'keeps the session for the next attempt when %s ends before it goes on with it',
+    async ([program, early, kind], { cwd: root, runs }) => {
+      const scenario: Scenario = {
+        program,
+        root,
+        sessions: [[report('T9'), hang], [{ early }], [{ early }], [report('T1')]],
+      };
+      await interrupted(scenario, runs);
+      const kept = await onDisk(root);
+      // Two equal failures would stop the step, and this is about what the next attempt does.
+      const resume = { ...continuedOptions(scenario), resume: true, maxStepAgentAttempts: null };
+      for (const number of [2, 3]) {
+        await expect(runs.run(continuedWorkflow(scenario), resume)).rejects.toThrow(early);
+        const failed = await readRun({ stateDir: join(root, 'state'), runId });
+        expect(attempts(failed)).toHaveLength(number);
+        expect(attempts(failed).at(-1)).toMatchObject({
+          errorKind: kind,
+          sessionId: null,
+          continues: { attempt: 1 },
+        });
+        expect(await onDisk(root)).toEqual(kept);
+        const { summary } = await inspectRun({ stateDir: join(root, 'state'), runId });
+        expect(summary.keptSessions).toEqual(['call']);
+      }
+
+      const done = await runs.run(continuedWorkflow(scenario), resume);
+      expect(done.output).toEqual({ id: 'T1' });
+      expect(attempts(done)[3]).not.toHaveProperty('newSession');
+      expect(attempts(done)[3]?.continues?.attempt).toBe(1);
+      // The agent knows only of its own session, so it hears why that ended and what it broke.
+      expect((await starts(root)).at(-1)?.told).toBe(
+        `quiet-choir stopped this session before a report was accepted (reason: it was interrupted).\n${todo}\nYour last report breaks these rules:\n- id: not T1`,
+      );
+      expect(await onDisk(root)).toEqual([]);
+    },
+  );
+
+  it.for([
+    ['codex', 'invalid-request', 'the conversation of attempt 2 was refused'],
+    ['claude', 'unknown', 'the conversation of attempt 2 is no longer on disk'],
+  ] as const)(
+    'starts again after %s could not read the conversation',
+    async ([program, kind, reason], { cwd: root, runs }) => {
+      const scenario: Scenario = {
+        program,
+        root,
+        sessions: [[{ text: 'Working.' }, hang], [], [report('T1')]],
+      };
+      await interrupted(scenario, runs);
+      for (const path of await onDisk(root)) await writeFile(path, '');
+      const resume = { ...continuedOptions(scenario), resume: true };
+      await expect(runs.run(continuedWorkflow(scenario), resume)).rejects.toThrow();
+      const failed = await readRun({ stateDir: join(root, 'state'), runId });
+      expect(attempts(failed)[1]).toMatchObject({ errorKind: kind, continues: { attempt: 1 } });
+
+      const done = await runs.run(continuedWorkflow(scenario), resume);
+      expect(attempts(done)[2]?.newSession).toBe(reason);
+      expect((await starts(root)).at(-1)?.told).toBe('Do the task.');
+    },
+  );
+
+  it.for(['claude', 'codex'] as const)(
+    'starts again when %s has another home now, and does not look for the session there',
+    async (program, { cwd: root, runs, onTestFinished }) => {
+      onTestFinished(() => void vi.unstubAllEnvs());
+      const live = (directory: string): void => {
+        for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME'])
+          vi.stubEnv(name, join(home(root), directory));
+      };
+      const scenario: Scenario = {
+        program,
+        root,
+        inheritHome: true,
+        sessions: [[{ text: 'Working.' }, hang], [report('T1')]],
+      };
+      live('old');
+      await interrupted(scenario, runs);
+      live('new');
+      const run = await runs.run(continuedWorkflow(scenario), {
+        ...continuedOptions(scenario),
+        resume: true,
+      });
+      expect(attempts(run)).toHaveLength(2);
+      expect(attempts(run)[1]?.newSession).toBe(
+        'the program keeps its conversations in another folder now',
+      );
+      expect((await starts(root))[1]?.told).toBe('Do the task.');
+      expect(await onDisk(root)).toEqual([]);
+    },
+  );
+
+  it('says which rules an accepted report breaks when the schema became stricter', async ({
+    cwd: root,
+    runs,
+  }) => {
+    const scenario: Scenario = {
+      program: 'codex',
+      root,
+      sessions: [[report('T9'), hang], [report('T1')]],
+    };
+    await interrupted(scenario, runs);
+    // As if quiet-choir had died just after an earlier, less strict schema accepted the report.
+    const record = join(root, 'state', runId, 'run.json');
+    const saved = JSON.parse(await readFile(record, 'utf8')) as RunRecord;
+    const [attempt] = attempts(saved);
+    if (attempt)
+      attempt.report = { rejected: 0, accepted: { at: attempt.startedAt, value: { id: 'T9' } } };
+    await writeFile(record, JSON.stringify(saved));
+
+    const run = await runs.run(continuedWorkflow(scenario), {
+      ...continuedOptions(scenario),
+      resume: true,
+    });
+    expect(run.output).toEqual({ id: 'T1' });
+    expect((await starts(root))[1]?.told).toBe(
+      `Your last report cannot be used (reason: the rules have changed).\n${todo}\nYour last report breaks these rules:\n- id: not T1`,
+    );
+  });
 
   it('shows the new schema when only that changed, and starts again when the prompt did', async ({
     cwd: root,

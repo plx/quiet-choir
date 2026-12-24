@@ -400,7 +400,7 @@ describe('the advice', () => {
     );
   });
 
-  it('needs no change for a limit when the next session goes on with the last', () => {
+  it('needs no change when the next session goes on with the last, or no longer does', () => {
     const conversation = { directory: '/h', patterns: ['{session}'] };
     const advice = (last: Partial<AttemptRecord>, before: AttemptRecord[] = []) =>
       failedStepAdvice(
@@ -422,6 +422,10 @@ describe('the advice', () => {
       expect(advice({ errorKind, conversation }, [attempt(), attempt()])?.nextLimit).toBe(4);
     }
     expect(advice({ errorKind: 'schema', conversation })?.change).toContain('prompt or schema');
+    // The next session starts from the prompt, and does not have the conversation that was refused.
+    const refused = { errorKind: 'invalid-request', conversation } as const;
+    expect(advice(refused)?.change).toContain('Change the model');
+    expect(advice({ ...refused, continues: { attempt: 1, message: 'm' } })).toBeUndefined();
   });
 
   it('warns before a resume of a run in which an unfinished step has no session left', () => {

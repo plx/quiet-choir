@@ -121,6 +121,10 @@ const codexSignIn =
 const codexNoRoom = /^Codex ran out of room in the model['’]s context window\./u;
 // Codex 0.180.0 without a login prints only this stderr line; older versions send the call.
 const codexNotLoggedIn = /^Error: (Not logged in\. .*)$/mu;
+// Codex cannot open the conversation that it is to continue, and prints only this stderr line. When it
+// can, but its session does not start, the text goes on with `error resuming thread` instead.
+const codexNoConversation =
+  /^Error: thread\/resume: (thread\/resume failed: (?:failed to read thread|no rollout found)\b.*)$/mu;
 const codexRateLimitReconnect = /^Reconnecting\.\.\. \d+\/\d+ \(rate limit exceeded/iu;
 const codexStatus = /^(?:unexpected status|exceeded retry limit, last status:) (\d{3}) /u;
 // These two carry no status. In the source of those versions, only HTTP 500 gives the first one, and
@@ -462,25 +466,32 @@ export class CodexProtocol {
   }
 
   /**
-   * The terminal outcome. Codex reports its failures on stdout, except a missing login: that is a
-   * line of `stderr`, and it counts only when Codex sent no event.
+   * The terminal outcome. Codex reports its failures on stdout, except a missing login and a
+   * conversation that it cannot open: those are a line of `stderr`, and count only when Codex sent no
+   * event.
    */
   public finish(stderr = ''): ProtocolOutcome {
     return classify(() => {
-      const notLoggedIn = this.#sawEvent ? undefined : codexNotLoggedIn.exec(stderr)?.[1];
-      if (notLoggedIn !== undefined)
-        return {
-          kind: 'failure',
-          failure: {
-            reason: notLoggedIn,
-            subtype: null,
-            terminalReason: null,
-            apiStatus: null,
-            sessionId: null,
-            usage: null,
-            kind: 'authentication',
-          },
-        };
+      const early = [
+        [codexNotLoggedIn, 'authentication'],
+        [codexNoConversation, 'invalid-request'],
+      ] as const;
+      for (const [line, kind] of this.#sawEvent ? [] : early) {
+        const reason = line.exec(stderr)?.[1];
+        if (reason !== undefined)
+          return {
+            kind: 'failure',
+            failure: {
+              reason,
+              subtype: null,
+              terminalReason: null,
+              apiStatus: null,
+              sessionId: null,
+              usage: null,
+              kind,
+            },
+          };
+      }
       if (this.#failed !== undefined || (!this.#completed && this.#notices.length > 0)) {
         const error = this.#failed ?? this.#lastError;
         const kind =

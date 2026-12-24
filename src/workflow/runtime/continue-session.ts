@@ -5,10 +5,12 @@
  * A retry, a resume and `workflow tick` all ask here:
  *
  * - An attempt after the first continues the step's last session. An attempt that started none says
- *   nothing. One that was stopped before its program had added anything stands for the one it
- *   continued.
- * - Only the schema may have changed since: the same prompt, tools, model, effort and program.
- * - A conversation that the provider refused is not sent again.
+ *   nothing. One that left nothing of its own stands for the session it was to continue, when the
+ *   conversation was not the cause: something stopped it, the model provider was not ready or could
+ *   not be reached, the login had expired, or its program ended before a session began.
+ * - Only the schema may have changed since: the same prompt, tools, model, effort and program, and
+ *   the same folder with the program's conversations.
+ * - A conversation that was refused, by the provider or by its program, is not sent again.
  * - A call keeps its conversation, and so can continue it, unless it has transcripts off, asks for
  *   fresh sessions, has a checkout of its own, or runs where its harness cannot continue it.
  *
@@ -16,7 +18,7 @@
  * find out. ESLint keeps this module free of runtime imports other than the rules for saved reports.
  */
 import { sameButForSchema, usableReport } from './saved-report.js';
-import type { AttemptPolicy, JsonValue } from './model.js';
+import type { AttemptPolicy, ErrorKind, JsonValue } from './model.js';
 import type { AttemptRecord, RunRecord, StepRecord } from './record.js';
 import type { StepIdentity } from './identity.js';
 
@@ -46,17 +48,65 @@ export interface ContinuingCall
 
 /** The last session of a step, and the attempts whose conversation can be continued. @internal */
 export interface LastSession {
-  /** The attempt that ended last; it says why the step is not finished. */
+  /** The attempt that ended last. */
   readonly last: AttemptRecord;
-  /** Newest first: the first one whose conversation is on disk is the one to continue. */
+  /**
+   * Newest first: the first one whose conversation is on disk is the one to continue. It also says
+   * why its session ended and what its answer broke, because the later ones left nothing.
+   */
   readonly candidates: readonly AttemptRecord[];
   /** Set when none may be continued. */
   readonly obstacle?: string;
 }
 
+/** The IDs under which an attempt's program may have written its conversation. @internal */
+export function sessionIds({ sessionId, requestedSessionId }: AttemptRecord): string[] {
+  return [...new Set([sessionId, requestedSessionId])].filter((id) => typeof id === 'string');
+}
+
+/** Failures that say "not now" about the provider, the network or the login, and nothing about the step. */
+const notNowKinds: readonly ErrorKind[] = ['rate-limit', 'overloaded', 'network', 'authentication'];
+
+/** Whether a failure of this kind says nothing about the step or its conversation. @internal */
+export function isNotNowKind(kind: ErrorKind | undefined): boolean {
+  return kind !== undefined && notNowKinds.includes(kind);
+}
+
 /** Whether something outside the session ended it: a crash, a cancellation or another failure. */
 const stopped = ({ status, endedBy }: AttemptRecord): boolean =>
   endedBy !== undefined || status === 'interrupted' || status === 'running';
+
+/**
+ * Whether an attempt ended for a reason that the conversation has no part in, so that the one it was
+ * to continue is still good. A program that names no session ended before it began one, such as over
+ * its own configuration.
+ */
+const blameless = (attempt: AttemptRecord): boolean =>
+  stopped(attempt) || attempt.sessionId == null || isNotNowKind(attempt.errorKind);
+
+/** The attempts that may have the conversation to go on with after `last`, newest first. */
+function candidatesAfter(history: readonly AttemptRecord[], last: AttemptRecord): AttemptRecord[] {
+  const found: AttemptRecord[] = [];
+  let next: AttemptRecord | undefined = last;
+  while (next && !found.includes(next)) {
+    found.push(next);
+    const before: number | undefined = blameless(next) ? next.continues?.attempt : undefined;
+    next = history.find(({ attempt }) => attempt === before);
+  }
+  return found.filter(
+    (attempt) => attempt.conversation !== undefined && sessionIds(attempt).length,
+  );
+}
+
+/** Why the record alone says that nothing goes on after `last`, or undefined. */
+function recordObstacle(
+  last: AttemptRecord,
+  candidates: readonly AttemptRecord[],
+): string | undefined {
+  const conversation = `the conversation of attempt ${String(last.attempt)}`;
+  if (last.errorKind === 'invalid-request') return `${conversation} was refused`;
+  return candidates.length ? undefined : `attempt ${String(last.attempt)} left no conversation`;
+}
 
 /** A value that the two attempts report differently. One that is not known is no difference. */
 const differs = (before: JsonValue | undefined, now: JsonValue | undefined): boolean =>
@@ -64,7 +114,8 @@ const differs = (before: JsonValue | undefined, now: JsonValue | undefined): boo
 
 /**
  * What attempt `current` of `step` can go on with, or undefined when no session came before it.
- * `current` has to know its program, if anything does. @internal
+ * `current` has to know its program, if anything does, and where its own conversation will be.
+ * @internal
  */
 export function lastSession(
   step: StepRecord,
@@ -76,7 +127,7 @@ export function lastSession(
   );
   const last = earlier.at(-1);
   if (last === undefined) return undefined;
-  const number = `attempt ${String(last.attempt)}`;
+  const candidates = candidatesAfter(earlier, last);
   const program = (attempt: AttemptRecord): string =>
     ['binary', 'cliVersion']
       .map((key) => attempt.diagnostics?.[key])
@@ -84,24 +135,16 @@ export function lastSession(
       .join(' ');
   const obstacle =
     whyNotKept(call) ??
-    (!sameButForSchema(step, last, call)
-      ? 'its definition has changed'
-      : last.errorKind === 'invalid-request'
-        ? `the provider refused the conversation of ${number}`
-        : ['binary', 'cliVersion'].some((key) =>
-              differs(last.diagnostics?.[key], current.diagnostics?.[key]),
-            )
-          ? `the program has changed from ${program(last)} to ${program(current)}`
-          : last.conversation === undefined
-            ? `${number} left no conversation`
-            : undefined);
-  const candidates: AttemptRecord[] = [];
-  let next: AttemptRecord | undefined = last;
-  while (next && !candidates.includes(next)) {
-    candidates.push(next);
-    const before: number | undefined = stopped(next) ? next.continues?.attempt : undefined;
-    next = earlier.find(({ attempt }) => attempt === before);
-  }
+    (sameButForSchema(step, last, call) ? undefined : 'its definition has changed') ??
+    recordObstacle(last, candidates) ??
+    (['binary', 'cliVersion'].some((key) =>
+      differs(last.diagnostics?.[key], current.diagnostics?.[key]),
+    )
+      ? `the program has changed from ${program(last)} to ${program(current)}`
+      : // A program finds only what is in its own folder, wherever the old conversation still is.
+        last.conversation?.directory !== current.conversation?.directory
+        ? 'the program keeps its conversations in another folder now'
+        : undefined);
   return { last, candidates, ...(obstacle === undefined ? {} : { obstacle }) };
 }
 
@@ -111,14 +154,16 @@ export function lastSession(
  */
 export function keptSessions(run: Pick<RunRecord, 'steps' | 'worktrees'>): string[] {
   return Object.entries(run.steps)
-    .filter(
-      ([id, { status, attemptHistory }]) =>
-        ['running', 'failed', 'cancelled'].includes(status) &&
-        attemptHistory?.findLast(({ endedBy }) => endedBy !== 'no-session')?.conversation !==
-          undefined &&
+    .filter(([id, { status, attemptHistory = [] }]) => {
+      if (!['running', 'failed', 'cancelled'].includes(status)) return false;
+      const last = attemptHistory.findLast(({ endedBy }) => endedBy !== 'no-session');
+      return (
+        last !== undefined &&
+        recordObstacle(last, candidatesAfter(attemptHistory, last)) === undefined &&
         // An accepted report finishes the step without its session.
-        !usableReport(run, id)?.accepted,
-    )
+        !usableReport(run, id)?.accepted
+      );
+    })
     .map(([id]) => id);
 }
 
@@ -132,9 +177,9 @@ export function describeKeptSessions(ids: readonly string[]): string {
   return ` A resume goes on with the last session of step${ids.length > 1 ? 's' : ''} ${ids.slice(0, named).join(', ')}${more > 0 ? ` and ${String(more)} more` : ''}, unless more than the schema changed.`;
 }
 
-/** Why the last session is over, in the agent's words. */
-function whyEnded(last: AttemptRecord): string {
-  switch (last.endedBy) {
+/** Why a session is over, in the agent's words. */
+function whyEnded(session: AttemptRecord): string {
+  switch (session.endedBy) {
     case 'interruption':
       return 'it was interrupted';
     case 'cancellation':
@@ -144,8 +189,8 @@ function whyEnded(last: AttemptRecord): string {
     case 'no-session':
     case undefined:
   }
-  if (stopped(last)) return 'quiet-choir itself was stopped';
-  switch (last.errorKind) {
+  if (stopped(session)) return 'quiet-choir itself was stopped';
+  switch (session.errorKind) {
     case 'timeout':
       return 'time limit';
     case 'idle-timeout':
@@ -179,8 +224,8 @@ function whyEnded(last: AttemptRecord): string {
 
 /** What {@link continueMessage} tells. @internal */
 export interface ContinueMessageInput {
-  /** The attempt that ended last. */
-  readonly last: AttemptRecord;
+  /** The attempt whose session goes on. An attempt after it left nothing that the agent knows of. */
+  readonly session: AttemptRecord;
   /** How the call takes its answer now. `text` is a call without a schema. */
   readonly answer: 'report' | 'native' | 'text';
   /** The rules that the last answer breaks, one per line; absent when there is none to correct. */
@@ -194,7 +239,7 @@ export interface ContinueMessageInput {
  * answer. The text is fixed. It must name the real reason, because Codex writes into a conversation
  * that was cut off that the user interrupted it on purpose. @internal
  */
-export function continueMessage({ last, answer, rules, schema }: ContinueMessageInput): string {
+export function continueMessage({ session, answer, rules, schema }: ContinueMessageInput): string {
   const awaited =
     answer === 'report'
       ? 'a report was accepted'
@@ -202,14 +247,17 @@ export function continueMessage({ last, answer, rules, schema }: ContinueMessage
         ? 'its answer was accepted'
         : 'its final answer';
   const byUs =
-    stopped(last) || ['timeout', 'idle-timeout', 'output-limit'].includes(last.errorKind ?? '');
-  const why = whyEnded(last);
+    stopped(session) ||
+    ['timeout', 'idle-timeout', 'output-limit'].includes(session.errorKind ?? '');
+  const accepted = session.report?.accepted !== undefined;
+  // An accepted report that counts breaks no rule of its own time.
+  const why = accepted && rules !== undefined ? 'the rules have changed' : whyEnded(session);
   const then = answer === 'report' ? 'call report' : 'give your final answer';
   return [
-    last.report?.accepted
+    accepted
       ? `Your last report cannot be used (reason: ${why}).`
       : `${byUs ? 'quiet-choir stopped this session' : 'This session ended'} before ${awaited} (reason: ${why}).`,
-    ...(last.errorKind === 'declined' ? ['You are asked to try once more.'] : []),
+    ...(session.errorKind === 'declined' ? ['You are asked to try once more.'] : []),
     `Files may have changed since then. Check what is already done, do only what is missing, then ${then}.`,
     ...(rules === undefined
       ? []

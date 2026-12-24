@@ -26,6 +26,8 @@ export interface Scenario {
   readonly prompt?: string;
   readonly retry?: AgentRetryPolicy;
   readonly onError?: 'return';
+  /** The program finds its home in the environment of the run, and not in that of the call. */
+  readonly inheritHome?: true;
 }
 
 export const runId = 'continued';
@@ -43,7 +45,7 @@ export function continuedWorkflow(
   schema: z.ZodType = Answer,
 ): WorkflowDefinition<null, JsonValue> {
   const { program, sessions, root, version, answer = 'report' } = scenario;
-  const { retry, onError, prompt = 'Do the task.' } = scenario;
+  const { retry, onError, inheritHome, prompt = 'Do the task.' } = scenario;
   return defineWorkflow({
     name: runId,
     version: '1',
@@ -53,8 +55,7 @@ export function continuedWorkflow(
       const options = {
         prompt,
         env: {
-          CLAUDE_CONFIG_DIR: home(root),
-          CODEX_HOME: home(root),
+          ...(inheritHome ? {} : { CLAUDE_CONFIG_DIR: home(root), CODEX_HOME: home(root) }),
           QUIET_CHOIR_FAKE_SESSIONS: JSON.stringify({ program, sessions, log: log(root), version }),
         },
         ...(answer === 'text' ? {} : { schema, answerBy: answer }),

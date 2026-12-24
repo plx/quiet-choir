@@ -97,10 +97,11 @@ export type JsonInput =
 
 /**
  * Stable categories used by settled outcomes and selective retry. `invalid-request` is a request
- * the provider rejected as malformed (HTTP 400/404/422, an unknown model or an invalid option);
- * `overloaded` is a provider-side failure (HTTP 500/502/503/529). `network` is a connection that could not be
- * made or was lost before the answer, when the called program or the transport says so. `idle-timeout`
- * is an agent attempt that produced no output for its `idleTimeoutMs`, distinct from the wall-clock
+ * the provider rejected as malformed (HTTP 400/404/422, an unknown model or an invalid option), or
+ * a conversation that is too long for the model or that its program cannot open; `overloaded` is a
+ * provider-side failure (HTTP 500/502/503/529). `network` is a connection that could not be made or
+ * was lost before the answer, when the called program or the transport says so. `idle-timeout` is
+ * an agent attempt that produced no output for its `idleTimeoutMs`, distinct from the wall-clock
  * `timeout`.
  * `configuration` is a `ConfigurationError`, raised before an effect's attempt, such as a missing
  * access grant, or inside it, such as a missing harness adapter. It is never retried or settled, so
@@ -570,7 +571,9 @@ export interface HarnessInvocation {
    * conversation already has. The rest of the request applies as for a new session. The response has
    * only what this attempt used, although many programs report a total of the whole conversation. A
    * program that lets two processes write to one conversation has to continue a copy, under
-   * `sessionId` if it takes one.
+   * `sessionId` if it takes one. Reject with kind `invalid-request` when the program cannot open the
+   * conversation: the next attempt then starts again. After any other failure in which no session was
+   * reported, it goes on with this one.
    */
   readonly continueFrom?: ContinuedSession;
   /**

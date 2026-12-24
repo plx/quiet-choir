@@ -39,9 +39,10 @@
   for Claude Code and Codex, for a `retry`, a resume and `workflow tick`. The agent keeps what it
   read and did, and is told in a fixed message why its session ended, which rules its last answer
   broke, and to do only what is missing. How many attempts there are does not change. When a new
-  session starts after all, `attemptHistory[].newSession` says why, such as a changed prompt or
-  another version of the program. Calls with a `worktree`, reviews and Codex calls with
-  `instructions: 'none'` still start again.
+  session starts after all, `attemptHistory[].newSession` says why, such as a changed prompt,
+  another version of the program or another `CODEX_HOME`. An attempt that ended before it began,
+  such as over an expired Codex login, does not lose the session. Calls with a `worktree`, reviews
+  and Codex calls with `instructions: 'none'` still start again.
   - **The programs now keep the conversation of an unfinished step on disk**, in their own folders
     and readable by you only. It is deleted when the step is over and by `workflow rm` and
     `workflow prune`. `transcripts: 'off'` or the new `retry: { maxAttempts, session: 'fresh' }`
@@ -52,7 +53,7 @@
     that was stopped now has its token count too.
   - A time or turn limit in a session that went on with another is no equal failure, so all three
     sessions of a step can run. A Codex conversation that is too long for the model now fails with
-    kind `invalid-request` instead of `unknown`.
+    kind `invalid-request` instead of `unknown`, and so does one that Codex cannot open.
   - `inspect` and `next` name the steps whose session a resume goes on with (`keptSessions`), and
     `rm` and `prune` report the deleted `conversations`.
   - For adapters: `sessionFiles`, `sessionUsage`, `invocation.keepSession`,

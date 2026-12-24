@@ -11,6 +11,7 @@
 //   { limit: true }     Claude Code's own turn limit
 //   { hang: true }      keep running until stopped
 //   { die: true }       end at once, as after SIGKILL
+//   { early: line }     end with this line on stderr before the session begins; the first turn only
 // `log` gets a line for each start: what the program was told, and its arguments. `told` in place of it
 // names the marker file of the conformance suite.
 import {
@@ -56,11 +57,32 @@ if (marker) writeFileSync(marker, JSON.stringify({ session: from ?? null, messag
 const earlier = continues
   ? readdirSync(home, { recursive: true }).find((name) => name.endsWith(`${from}.jsonl`))
   : undefined;
-if (continues && earlier === undefined) {
-  console.error(`No conversation found with session ID: ${from}`);
+const [first] = sessions[attempt - 1] ?? [];
+if (first?.early) {
+  console.error(first.early);
   process.exit(1);
 }
-const lines = earlier ? readFileSync(join(home, earlier), 'utf8').trim().split('\n') : [];
+const text = earlier ? readFileSync(join(home, earlier), 'utf8').trim() : '';
+if (continues && text === '') {
+  // The real texts for a conversation that is not there, or that cannot be read.
+  const missing = `No conversation found with session ID: ${from}`;
+  if (claude)
+    print({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      num_turns: 0,
+      session_id: after('--session-id'),
+      errors: [missing],
+    });
+  console.error(
+    claude
+      ? missing
+      : `Error: thread/resume: thread/resume failed: ${earlier ? `failed to read thread: rollout at ${earlier} is empty (code -32603)` : `no rollout found for thread id ${from} (code -32600)`}`,
+  );
+  process.exit(1);
+}
+const lines = text ? text.split('\n') : [];
 const session = claude ? after('--session-id') : (from ?? `thread-of-attempt-${attempt}`);
 /** The file of this conversation; undefined when the arguments forbid one. */
 const file = argv.includes(claude ? '--no-session-persistence' : '--ephemeral')

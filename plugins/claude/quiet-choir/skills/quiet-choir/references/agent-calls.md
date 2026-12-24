@@ -122,10 +122,12 @@ Do not write a prompt for this case, and do not split a step only to save work. 
 `retry: { maxAttempts: 2, session: 'fresh' }` when an attempt must not know the one before it.
 
 - An attempt starts from the prompt again, and its `newSession` in the record says why, when the
-  prompt or an option changed, the program or its version changed, the provider refused the request
-  (`invalid-request`, such as a conversation that is too long), the conversation is gone, or the
-  program of the last attempt may still run. So do calls with a `worktree`, reviews and Codex calls
-  with `instructions: 'none'`, forks and dry runs.
+  prompt or an option changed, the program or its version changed, the program has another home now
+  (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), the conversation was refused (`invalid-request`, such as one
+  that is too long), it is gone, or the program of the last attempt may still run. So do calls with
+  a `worktree`, reviews and Codex calls with `instructions: 'none'`, forks and dry runs.
+- An attempt that ended before it began, such as over an expired Codex login or a broken
+  `config.toml`, loses nothing. Have the user correct the cause, then resume.
 - The program keeps the conversation of an unfinished step in its own folder (`~/.claude/projects`,
   `~/.codex/sessions`), readable by the user only. It holds the prompts, the replies and the output
   of the tools. It is deleted when the step completes or its failure is saved, when a new session

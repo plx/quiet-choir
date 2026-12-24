@@ -9,6 +9,7 @@
 import { chmod, lstat, open, readdir, rm, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { sessionIds } from './continue-session.js';
 import type { SessionFiles } from './model.js';
 import type { AttemptRecord } from './record.js';
 
@@ -126,11 +127,6 @@ async function sessionPaths(
   for (const pattern of patterns)
     found.push(...(await matches(directory, pattern, sessionId, Date.parse(since))));
   return [...new Set(found)];
-}
-
-/** The IDs under which an attempt's program may have written its conversation. */
-export function sessionIds({ sessionId, requestedSessionId }: AttemptRecord): string[] {
-  return [...new Set([sessionId, requestedSessionId])].filter((id) => typeof id === 'string');
 }
 
 /** What is on disk of an attempt's conversation. @internal */

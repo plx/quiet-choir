@@ -17,10 +17,11 @@ the latest execution was refused by a run cap, its saved `budgetStop`. While the
 [report that a resume may use](harness-controls.md#what-a-resume-does-with-a-saved-report), as
 `{stepId, accepted}`; the key is absent when there is none. `keptSessions` lists the IDs of the
 unfinished agent steps whose
-[last session a resume goes on with](harness-controls.md#go-on-with-the-last-session), and whose
-conversation is therefore on disk; it is absent in the same cases. When a flag, `RunOptions` or the
-workflow sets how [new checkouts](worktrees.md#which-value-counts) are prepared, it also has
-`configuration`, a list with one entry per source that sets something:
+[last session a resume goes on with](harness-controls.md#go-on-with-the-last-session), as far as the
+record tells, and whose conversation is therefore on disk; it is absent in the same cases. A step
+whose last session was refused is not in the list, although its files stay until the next attempt.
+When a flag, `RunOptions` or the workflow sets how [new checkouts](worktrees.md#which-value-counts)
+are prepared, it also has `configuration`, a list with one entry per source that sets something:
 `{setting, source, path?, value, timeoutMs?, effective, approvedAt?}`, where `effective: true` marks
 the value that counts. A step's `worktree` has `copied: {names, omitted?}` when ignored files were
 copied into its checkout. `workflow list --json` returns `{kind, ok, stateDir, runs, warnings}` with

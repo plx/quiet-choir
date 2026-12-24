@@ -358,7 +358,9 @@ An adapter whose definition declares `sessionResume: true` lets a later attempt 
 - `invocation.continueFrom` is `{ sessionId, message, path }`: go on with that conversation, and
   send `message` in place of the prompt. Options, schema and tools are those of the new request. The
   returned `sessionId` may be a new one. Return the usage of this call alone, also when the program
-  prints a total of the whole conversation.
+  prints a total of the whole conversation. Reject with kind `invalid-request` when the program
+  cannot open the conversation, so that the next attempt starts again; after another failure without
+  a `sessionId` the next attempt tries the same one.
 - `sessionUsage(request, path, since)`, optional, reads the usage since the time `since` from a
   conversation whose program was stopped before it reported any.
 

@@ -7,16 +7,17 @@ import type { z } from 'zod';
 import {
   continueMessage,
   lastSession,
+  sessionIds,
   whyNotKept,
   type ContinuingCall,
 } from './continue-session.js';
-import { conversationPath, deleteConversation, sessionIds } from './conversation-files.js';
+import { conversationPath, deleteConversation } from './conversation-files.js';
 import { errorMessage } from './fan-out.js';
 import { answersWithoutProgram } from './harness-registry.js';
 import type { ContinuedSession, Harness, HarnessRequest, JsonValue } from './model.js';
 import type { AttemptRecord, StepRecord } from './record.js';
 import { brokenRules } from './report-gate.js';
-import { identityOf, savedReport } from './saved-report.js';
+import { identityOf, lastReport } from './saved-report.js';
 import { normalizeUsage } from './usage.js';
 
 /** The call that starts `attempt`. @internal */
@@ -32,13 +33,14 @@ export interface ConversationCall extends Omit<ContinuingCall, 'able'> {
   readonly stillRunning: () => boolean;
 }
 
-/** The answer that the last session gave and its call did not take, or undefined. */
-function refusedAnswer(step: StepRecord, last: AttemptRecord): JsonValue | undefined {
-  const report = savedReport(step);
-  if (report) return report.accepted ? undefined : report.value;
-  if (last.errorKind !== 'schema' || last.responseTruncated || !last.response) return undefined;
+/** The last answer of a session, or undefined when it gave none that its call could have taken. */
+function lastAnswer(session: AttemptRecord): JsonValue | undefined {
+  const report = lastReport(session);
+  if (report) return report.value;
+  const { errorKind, response, responseTruncated } = session;
+  if (errorKind !== 'schema' || responseTruncated || !response) return undefined;
   try {
-    return JSON.parse(last.response) as JsonValue;
+    return JSON.parse(response) as JsonValue;
   } catch {
     return undefined;
   }
@@ -46,11 +48,10 @@ function refusedAnswer(step: StepRecord, last: AttemptRecord): JsonValue | undef
 
 /** The rules of the current schema that the last answer breaks, as the agent reads them. */
 function rulesBroken(
-  step: StepRecord,
-  last: AttemptRecord,
+  session: AttemptRecord,
   { answer, schema }: ConversationCall,
 ): string | undefined {
-  const value = answer === 'text' ? undefined : refusedAnswer(step, last);
+  const value = answer === 'text' ? undefined : lastAnswer(session);
   if (value === undefined) return undefined;
   try {
     const parsed = schema.safeParse(value);
@@ -117,9 +118,9 @@ export async function startConversation(
           const path = from.conversation && (await conversationPath(from.conversation, sessionId));
           if (path === undefined) continue;
           const message = continueMessage({
-            last,
+            session: from,
             answer: call.answer,
-            rules: rulesBroken(step, last, call),
+            rules: rulesBroken(from, call),
             schema:
               identityOf(step, from)?.['schema'] === call.identity['schema']
                 ? undefined
@@ -128,7 +129,7 @@ export async function startConversation(
           attempt.continues = { attempt: from.attempt, message };
           return { sessionId, message, path };
         }
-      reason = `the conversation of attempt ${String(last.attempt)} is no longer on disk`;
+      reason = `the conversation of attempt ${String(candidates.at(-1)?.attempt)} is no longer on disk`;
     } catch (error) {
       reason = `the conversation of attempt ${String(last.attempt)} cannot be read: ${errorMessage(error)}`;
     }

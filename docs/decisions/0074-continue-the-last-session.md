@@ -37,9 +37,10 @@ then was measured with the real programs and a scripted model on this machine, o
 ## Decision
 
 **An attempt after the first goes on with the last session of its step.** That is the default, for a
-retry, a resume and `workflow tick`. `retry: { session: 'fresh' }` starts from the prompt each time.
-How many attempts there are does not change: `retry` decides, an explicit resume adds one, and a
-spent turn or dollar limit is not retried. So a spent limit never leads to more spending by itself.
+retry, a resume and `workflow tick`. `retry: { maxAttempts: 1, session: 'fresh' }` starts from the
+prompt each time. How many attempts there are does not change: `retry` decides, an explicit resume
+adds one, and a spent turn or dollar limit is not retried. So a spent limit never leads to more
+spending by itself.
 
 **The agent gets a fixed message instead of the prompt.** It says why the session ended, that files
 may have changed, and to do only what is missing. It names the real reason, because Codex writes
@@ -58,16 +59,22 @@ message is saved with the attempt (`continues`). An author's prompt is never edi
 | declined                                                   | the reason                                | goes on after a resume; never after a retry                         |
 | was stopped by a signal, a cancellation or another step    | `endedBy`                                 | goes on                                                             |
 | was cut off when quiet-choir died                          | the attempt is `interrupted`              | goes on, once the program is dead (`run.orphans`)                   |
-| was refused by the provider (`invalid-request`)            | the kind                                  | starts again: the same conversation would be refused                |
+| was refused (`invalid-request`), or could not be opened    | the kind                                  | starts again: the same conversation would be refused                |
 | left an accepted report, or one that the schema now takes  | the report                                | none is needed ([0071](0071-answer-through-a-report-tool.md))       |
 | belongs to a step that changed in more than its schema     | the identity components, model and effort | starts again                                                        |
 | ran in another version of the program                      | `diagnostics.binary` and `cliVersion`     | starts again                                                        |
+| left its conversation in another folder of the program     | the folders of both attempts              | starts again: the program looks only in the folder that it has now  |
 | left no conversation, or it is gone                        | `conversation`, and the disk              | starts again                                                        |
 | may still have a running program                           | the process record is not released        | starts again                                                        |
 
-A session that was stopped before its program had written anything stands for the one it continued,
-so that a second interruption loses nothing. One that failed there by itself does not: it would fail
-there again.
+An attempt that left nothing of its own stands for the session that it was to continue, when that
+conversation was not the cause. Something stopped it, the model provider was not ready, the login
+had expired, or its program ended before it named a session, such as over its own configuration. So
+a second interruption or a missing login loses nothing. The agent is told why its own session ended,
+because it does not know of the attempts between. When the program says that it cannot open the
+conversation, the attempt has kind `invalid-request`, and the next one starts again. If a program
+fails there in words that quiet-choir does not know, every attempt fails in the same way, the limit
+on sessions stops the step, and `session: 'fresh'` gets it going.
 
 **A changed schema is no obstacle.** The message then has the new JSON Schema, because Claude Code
 goes on showing the agent the old definition of the tool.

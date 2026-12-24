@@ -221,8 +221,8 @@ codes when the run ends (see [event follower](docs/cli-contract.md#event-followe
 `object()` and `text()` results contain `output`, native `sessionId`, and reported token/cost
 `usage`. Each effect has a session of its own. When an attempt fails or is interrupted, the next one
 goes on with that session instead of paying for the work again. For this the program keeps the
-conversation on disk, readable only by you, until the step is over; `retry: { session: 'fresh' }` or
-`transcripts: 'off'` prevents it (see
+conversation on disk, readable only by you, until the step is over;
+`retry: { maxAttempts: 1, session: 'fresh' }` or `transcripts: 'off'` prevents it (see
 [go on with the last session](docs/harness-controls.md#go-on-with-the-last-session)). `object` and
 schema-bearing `value` send JSON Schema to the harness and validate the returned JSON locally. Codex
 defaults to `structuredOutput: 'compat'`: optional properties become nullable on the wire,
