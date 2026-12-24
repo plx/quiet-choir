@@ -5,7 +5,7 @@
 Accepted. Amended by [ADR 0040](0040-grade-harness-versions-against-a-tested-range.md) (#143):
 exact-argv probes now run on any version the binary reports, and versions are graded against a
 range. Amended below (#341): Codex has one `effort` option. Amended below (#781): Codex web search
-is a typed control.
+is a typed control. Amended below (#888): a Claude `tools` list takes whole tool names.
 
 ## Context
 
