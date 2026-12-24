@@ -56,6 +56,37 @@
   longer fails when the agent only commits such a file. This does not stop an agent that pushes a
   commit itself. If setup generates a file that a step should start to track, generate it in a step
   instead. The saved names of a handle are record schema revision 29.
+- Add shell rules to a named role for one run (#745; amends ADR 0063).
+  `ctx.roster.Name.bind({ allowedTools: [...] })` appends rules to a Claude entry's. The agent keeps
+  the entry's name, limits, `--profile` overrides and deny rules, and a rule cannot give it a new
+  tool. The step's request summary lists all its rules as `allowedTools`; `workflow validate` lists
+  the entry as declared. Under `requireGrants` such a call needs a run-wide grant, and
+  `strictProfiles` refuses it. `ctx.roster.Name` is now a `RosterClaudeAgent` for a Claude entry,
+  which is still an `Agent`. The merge-down and execute-epic-ticket packages use it: a run with a
+  `toolchain` shows its roles by name and takes `--profile Surgeon.maxTurns=…`. Their entries no
+  longer list the npm rules, which a run without a `toolchain` adds. This reorders the rules of
+  `Mechanic` and `Surgeon`, so an unfinished run of either package with a completed call of theirs
+  must finish on the older build, or be forked.
+- Give network access its own access class (#779; amends ADRs 0010, 0011 and 0068). A role that can
+  contact any host now has `read+network` or `write+network` access: Claude's WebFetch, which was
+  `read` and needed no grant, and Codex `networkAccess: true` and `webSearch: 'live'`, which were
+  `exec`. Web search otherwise stays `read`, and `exec` includes the network. `--grant network` is a
+  new run-wide grant, so `network` is no longer a valid roster entry name. Under `requireGrants`, a
+  role with WebFetch now needs `--grant Name`, `network`, `exec` or `all`, also when an older run
+  resumes. A Codex role with network access needs its named grant, `write` together with `network`,
+  or `exec`. `std.roles.Researcher` left `std.rosters.readers`, so take it from `std.roles`.
+  `workflow validate` prints the roles that can contact any host, the `exec` ones included. A
+  registered harness's `access` may return the new classes, and code that compares access classes
+  has to handle them. Record schema revision 30.
+- Pass run-wide grants on to child workflows (#873; amends ADRs 0010, 0026 and 0063). Under
+  `requireGrants`, `--grant write`, `--grant exec` and `--grant all` now hold in every child. A
+  child role or call that such a grant covers needs no parent roster entry and may exceed one of the
+  same name. It was refused before, with advice to give the grant that the run already had. So
+  `execute-epic-ticket` lands a ticket, and `epic-burndown` runs one, under
+  `--require-grants --grant exec`. A named grant stays limited to its roster entry. To hold a child
+  role to a limit whatever the run grants, map it in `options.profiles`. The refusal of an elevated
+  child role now names the grant that would admit it. The run's `--profile` rules reach every depth,
+  also past a child without the role.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

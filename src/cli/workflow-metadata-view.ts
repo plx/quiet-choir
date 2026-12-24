@@ -1,4 +1,5 @@
 import type { WorkflowDescription } from '../workflow/runtime/child-model.js';
+import { accessIncludes } from '../workflow/runtime/access-class.js';
 import { digest } from '../workflow/runtime/json.js';
 import type { CapabilityManifest, ResolvedRole } from '../workflow/runtime/profiles-model.js';
 
@@ -118,4 +119,22 @@ function compactNode(value: WorkflowDescription): CompactWorkflowMetadataView {
     capabilities: compactCapabilityManifest(value.capabilities),
     children: value.children.map((child) => compactNode(child)),
   };
+}
+
+/**
+ * One line per workflow of the tree that has roles that can contact any host, for the human output
+ * of `workflow validate`: roles with `+network` access and, since a shell can open a connection,
+ * roles with `exec` access. @internal
+ */
+export function networkAccessLines(value: WorkflowDescription): string[] {
+  const lines = new Set<string>();
+  const visit = (node: WorkflowDescription): void => {
+    const roles = Object.entries(node.capabilities.profiles)
+      .filter(([, role]) => accessIncludes(role.access, 'read+network'))
+      .map(([name, role]) => `${name} (${role.access})`);
+    if (roles.length > 0) lines.add(`Can contact any host in ${node.name}: ${roles.join(', ')}.`);
+    node.children.forEach(visit);
+  };
+  visit(value);
+  return [...lines];
 }

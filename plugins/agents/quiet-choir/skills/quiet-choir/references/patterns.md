@@ -55,12 +55,13 @@ misspelled name fails typecheck. The recipes below import this module, one small
 It takes its entries from [`quiet-choir/std`](std.md) instead of retyping their options. Copy it
 next to your workflow, pick other entries from `std.roles`, or spread a fragment and set the fields
 that differ, as `reviewRoster` does. Give each workflow only the entries it calls: under
-`--require-grants`, every write-capable entry in a workflow's roster needs a grant by its name
-(`--grant Editor`), used or not, and a child delegates only entries its parent also declares. When
-one call site needs a configuration no entry names, `ctx.claude.bind(options)` returns an `Agent`
-with the model, effort and tools fixed once; pass it to a helper typed `Agent` and give each call
-only its placement (`cwd`, `addDirs`, `worktree`). Calls through an entry or a bound agent
-fingerprint like a raw call that spells the same options. See [agent calls](agent-calls.md#roster).
+`--require-grants`, every entry above `read` access in a workflow's roster needs a grant, used or
+not: its own (`--grant Editor`) or a run-wide one such as `--grant exec`. A child's entry needs a
+parent entry of its name only when no run-wide grant covers it. When one call site needs a
+configuration no entry names, `ctx.claude.bind(options)` returns an `Agent` with the model, effort
+and tools fixed once; pass it to a helper typed `Agent` and give each call only its placement
+(`cwd`, `addDirs`, `worktree`). Calls through an entry or a bound agent fingerprint like a raw call
+that spells the same options. See [agent calls](agent-calls.md#roster).
 
 <!-- skills-check: example pattern-roster -->
 

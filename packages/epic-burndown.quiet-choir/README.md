@@ -56,13 +56,12 @@ the PR, the merge commit, the headline and the blocked stage and reason), `stopp
 [`packages/rehearsals/epic-burndown/`](../rehearsals/epic-burndown) from fixtures:
 `closed-then-done` (the first run closes an obsolete ticket and the second finds the epic done) and
 `stalled` (the first run finds nothing ready, so the loop stops). The tickets' own paths are
-rehearsed by execute-epic-ticket's cases.
+rehearsed by execute-epic-ticket's cases. The `package-grants` CLI smoke also lands a ticket through
+this package, under `--require-grants --grant exec`.
 
 ## Known limitations
 
 - Tickets run one at a time; there is no parallelism across tickets (execute-epic-ticket's worktree
   serves one unfinished run at a time).
-- It cannot run under `--require-grants`: the first child is refused when it starts, before any
-  agent call. What is missing is in
-  [execute-epic-ticket's limitations](../execute-epic-ticket.quiet-choir/README.md#known-limitations).
-  Run that package once per ticket instead.
+- Under `--require-grants`, pass `--grant exec`. It covers every ticket and its landing. This
+  package has no roster, so there is no entry to grant by name.

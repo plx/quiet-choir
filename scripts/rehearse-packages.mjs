@@ -8,9 +8,9 @@
 // `failures` (each of which must happen), and start the steps a case lists in `order` in that
 // order (by their first command). A case with `child: { label, workflow }` must also end with that
 // inline child frame completed in the report's run summary, which has the shape of
-// `workflow inspect --json --summary`. A case with `agents: [{ step, includes, excludes }]` must
-// send those agent calls a prompt and launch arguments that hold every `includes` text and no
-// `excludes` text, and a case with `logs` must log each of those lines. A case that differs from
+// `workflow inspect --json --summary`. A case with `agents: [{ step, role, includes, excludes }]`
+// must run those agent calls as that roster entry and send them a prompt and launch arguments that
+// hold every `includes` text and no `excludes` text, and a case with `logs` must log each of those lines. A case that differs from
 // another one only in its input names that case in `fixtures` instead of copying its fixture file.
 // A case with `fails: { step, kind }` first fails that agent call with an error of this kind, in a
 // durable run: the run must fail there, without a result. Then a rehearsed resume with the unchanged
@@ -178,11 +178,8 @@ async function checkSources(pkg) {
   // function; codex review is a command effect, not ctx.codex.
   for (const file of await sources(pkg.root)) {
     const text = await readFile(file, 'utf8');
-    // roster.ts may bind the roster's own roles for a run's toolchain (#735); calls still go
-    // through those roles.
-    const binder = (line) => file.endsWith('/roster.ts') && /\bctx\.claude\.bind\(/.test(line);
     for (const [index, line] of text.split('\n').entries())
-      if (/\bctx\.(claude|codex)\b|\bctx\.agent\(/.test(line) && !binder(line))
+      if (/\bctx\.(claude|codex)\b|\bctx\.agent\(/.test(line))
         fail(
           `${relative(repository, file)}:${String(index + 1)}: raw harness call; use ctx.roster`,
         );
@@ -284,12 +281,15 @@ async function rehearse(pkg, name) {
     for (const call of report.calls ?? [])
       if (call.outputSource !== 'fixture')
         fail(`${where}: agent call ${call.stepId} was ${call.outputSource}`);
-    for (const { step, includes = [], excludes = [] } of agents) {
+    for (const { step, role, includes = [], excludes = [] } of agents) {
       const plan = report.calls?.find((call) => call.stepId === step)?.plan;
       if (!plan) {
         fail(`${where}: no agent call ${step}`);
         continue;
       }
+      const recorded = report.run.steps?.[step]?.request?.profile;
+      if (role !== undefined && recorded !== role)
+        fail(`${where}: agent call ${step} ran as ${JSON.stringify(recorded)}, not ${role}`);
       const sent = [plan.stdin, ...plan.argv].join('\n');
       for (const text of includes)
         if (!sent.includes(text))

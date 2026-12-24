@@ -239,16 +239,21 @@ describe('unit delegation ceilings', () => {
 
   it('lets a child narrow Codex web search, never widen it, and inherit a narrower mode (#781)', () => {
     type Codex = Readonly<Record<string, JsonValue>>;
-    const delegate = (parent: Codex, child: Codex) =>
-      delegateCapabilities(
+    // A named grant leaves the parent role as the child's ceiling; a run-wide one would lift it.
+    const delegate = (parent: Codex, child: Codex, runWide: string[] = []) => {
+      const root = resolveCapabilities({ roster: { Asker: { harness: 'codex', ...parent } } });
+      const asker = root.profiles['Asker'];
+      if (!asker) throw new Error('root role missing');
+      return delegateCapabilities(
         declaration('child', { Asker: { harness: 'codex', ...child } }),
-        resolveCapabilities({ roster: { Asker: { harness: 'codex', ...parent } } }),
-        ['all'],
-        {},
+        root,
+        ['Asker', ...runWide],
+        { Asker: profileGrantDigest(asker) },
         [],
         {},
         true,
       );
+    };
     const mode = (parent: Codex, child: Codex) =>
       delegate(parent, child).manifest.profiles['Asker']?.codex.webSearch;
     const inherit = { isolation: 'inherit' } as const;
@@ -267,6 +272,11 @@ describe('unit delegation ceilings', () => {
       [{ ...inherit, webSearch: 'cached' }, { webSearch: 'live' }],
     ] satisfies [Codex, Codex][])
       expect(() => delegate(parent, child)).toThrow(refusal);
+    // A run-wide grant lifts the refusal and leaves what an unset child inherits as it was (#873).
+    const lifted = delegate({ webSearch: 'disabled' }, { webSearch: 'live' }, ['all']);
+    expect(lifted.manifest.profiles['Asker']?.codex.webSearch).toBe('live');
+    const kept = delegate({ webSearch: 'disabled' }, {}, ['all']);
+    expect(kept.manifest.profiles['Asker']?.codex.webSearch).toBe('disabled');
     const asker = delegate({ webSearch: 'disabled' }, {});
     expect(() => {
       asker.check('Asker', 'codex', { prompt: 'x', webSearch: 'cached' } as CodexOptions);
@@ -407,6 +417,40 @@ describe('unit delegation ceilings', () => {
       'Child child role Orphan has no parent roster entry Orphan; declare one or map the role with options.profiles.',
     );
     expect(() => delegateCapabilities(orphan, root, [], {}, [], {}, false)).not.toThrow();
+  });
+
+  it('renames an override rule along a role map and keeps the order of the rules (#873)', () => {
+    const reader = { harness: 'claude', tools: ['Read'], maxTurns: 40 } as const;
+    const root = resolveCapabilities({ roster: defineRoster({ Judge: reader, Reader: reader }) });
+    const child = delegateCapabilities(
+      declaration('child', defineRoster({ Judge: reader, Critic: reader })),
+      root,
+      [],
+      {},
+      [
+        { profile: 'Reader', maxTurns: 9 },
+        { profile: '*', timeoutMs: 5_000 },
+        { profile: 'Judge', maxTurns: 7 },
+        { profile: 'Reader', maxTurns: 8 },
+      ],
+      { profiles: { Judge: 'Reader', Critic: 'Reader' } },
+      true,
+    );
+    // The child's Judge stands for the parent's Reader, so the parent's Judge rule ends here. The
+    // child has no Reader, so that rule also goes on by its own name, for the child's children.
+    expect(child.overrides).toEqual([
+      { profile: 'Critic', maxTurns: 9 },
+      { profile: 'Judge', maxTurns: 9 },
+      { profile: 'Reader', maxTurns: 9 },
+      { profile: '*', timeoutMs: 5_000 },
+      { profile: 'Critic', maxTurns: 8 },
+      { profile: 'Judge', maxTurns: 8 },
+      { profile: 'Reader', maxTurns: 8 },
+    ]);
+    expect(child.limits('Judge', { maxTurns: 40, timeoutMs: 60_000 })).toMatchObject({
+      maxTurns: 8,
+      timeoutMs: 5_000,
+    });
   });
 });
 
@@ -717,6 +761,323 @@ describe('inline child delegation', () => {
     ]);
   });
 
+  it('passes run-wide grants on to children and leaves named grants with their role (#873)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const shell = { harness: 'claude', tools: ['Read', 'Bash'], allowedTools: ['Read'] } as const;
+    const lander = defineWorkflow({
+      name: 'lander',
+      ...base,
+      // Mechanic has the name of a parent entry and wider rules; Reviewer has no parent entry.
+      roster: defineRoster({
+        Reviewer: shell,
+        Mechanic: { ...shell, allowedTools: ['Read', 'Bash(git rebase:*)'] },
+      }),
+      async run(ctx) {
+        await ctx.roster.Reviewer.text('review', { prompt: 'x', addDirs: ['state'] });
+        await ctx.roster.Mechanic.text('fix', { prompt: 'x', addDirs: ['state'] });
+        // A raw call with elevated controls is covered as it is in the root.
+        await ctx.claude.text('raw', { prompt: 'x', tools: ['Bash'] });
+        return null;
+      },
+    });
+    const ticket = defineWorkflow({
+      name: 'ticket',
+      ...base,
+      children: [lander],
+      roster: defineRoster({ Mechanic: shell }),
+      async run(ctx) {
+        await ctx.roster.Mechanic.text('implement', { prompt: 'x', addDirs: ['state'] });
+        return ctx.workflow('land', lander, null);
+      },
+    });
+    const root = defineWorkflow({
+      name: 'burndown',
+      ...base,
+      requireGrants: true,
+      children: [ticket],
+      run: (ctx) => ctx.workflow('ticket', ticket, null),
+    });
+    const launch = (definition: typeof root, runId: string, grants: string[]) =>
+      runs.run(definition, { stateDir, runId, input: null, harness, grants });
+
+    // No grant, or one that does not cover the entries, refuses the first child before any call.
+    for (const [index, grants] of [[], ['write']].entries())
+      await expect(launch(root, `refused-${String(index)}`, grants)).rejects.toThrow(
+        'Child ticket role Mechanic has no parent roster entry Mechanic; declare one or map the role with options.profiles. A grant of exec access for the whole run (--grant exec) also admits it.',
+      );
+    expect(invoke).not.toHaveBeenCalled();
+
+    for (const [index, grants] of [['exec'], ['all']].entries()) {
+      invoke.mockClear();
+      const run = await launch(root, `covered-${String(index)}`, grants);
+      expect(run.status).toBe('completed');
+      expect(invoke.mock.calls.map(([request]) => request.stepId)).toEqual([
+        'ticket/implement',
+        'ticket/land/review',
+        'ticket/land/fix',
+        'ticket/land/raw',
+      ]);
+      expect(invoke.mock.calls[2]?.[0].options).toMatchObject({
+        addDirs: ['state'],
+        allowedTools: ['Read', 'Bash(git rebase:*)'],
+      });
+    }
+
+    // The parent's own named grant covers its Mechanic there, not the child's entries.
+    invoke.mockClear();
+    const named = defineWorkflow({
+      name: 'named',
+      ...base,
+      requireGrants: true,
+      children: [lander],
+      roster: defineRoster({ Mechanic: shell }),
+      async run(ctx) {
+        await ctx.roster.Mechanic.text('implement', { prompt: 'x' });
+        return ctx.workflow('land', lander, null);
+      },
+    });
+    await expect(
+      runs.run(named, { stateDir, runId: 'named', input: null, harness, grants: ['Mechanic'] }),
+    ).rejects.toThrow('Child lander role Reviewer has no parent roster entry Reviewer');
+    expect(invoke).toHaveBeenCalledTimes(1);
+    // The refusal names the way on: the same run resumes with the grant and reuses its work.
+    const resumed = await runs.run(named, {
+      stateDir,
+      runId: 'named',
+      input: null,
+      harness,
+      grants: ['exec'],
+      resume: true,
+    });
+    expect(resumed.status).toBe('completed');
+    expect(invoke.mock.calls.map(([request]) => request.stepId)).toEqual([
+      'implement',
+      'land/review',
+      'land/fix',
+      'land/raw',
+    ]);
+  });
+
+  it('bounds network access in a child like the other classes (#779)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const web = { harness: 'claude', tools: ['Read', 'WebFetch'] } as const;
+    const kid = (tools: readonly string[]) =>
+      defineWorkflow({
+        name: 'kid',
+        ...base,
+        roster: defineRoster({ Scout: { harness: 'claude', tools: [...tools] } }),
+        async run(ctx) {
+          await ctx.roster.Scout.text('look', { prompt: 'x' });
+          return null;
+        },
+      });
+    const launch = (
+      runId: string,
+      grants: string[],
+      tools: readonly string[] = web.tools,
+      scout: { harness: 'claude'; tools: readonly string[] } = {
+        harness: 'claude',
+        tools: ['Read'],
+      },
+    ) => {
+      const child = kid(tools);
+      const parent = defineWorkflow({
+        name: 'parent',
+        ...base,
+        requireGrants: true,
+        roster: defineRoster({ Scout: scout }),
+        run: (ctx) => ctx.workflow('kid', child, null),
+      });
+      return runs.run(parent, { stateDir, runId, input: null, harness, grants });
+    };
+    // Read access in the parent does not delegate the network, and write is not above it.
+    await expect(launch('read', [])).rejects.toThrow(
+      'Child role kid.Scout exceeds parent role Scout: access. Delegate a sufficient parent roster entry explicitly. A grant of read+network access for the whole run (--grant network) also admits it.',
+    );
+    await expect(launch('write', ['write'])).rejects.toThrow('exceeds parent role Scout: access.');
+    await expect(launch('edits', ['network'], ['Read', 'Edit'])).rejects.toThrow(
+      'exceeds parent role Scout: access.',
+    );
+    expect(invoke).not.toHaveBeenCalled();
+    expect((await launch('run-wide', ['network'])).status).toBe('completed');
+    // A named grant of a parent role with the network delegates it.
+    expect((await launch('named', ['Scout'], web.tools, web)).status).toBe('completed');
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds a mapped role to its parent role under a run-wide grant too (#873)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const kid = (tools: string[]) =>
+      defineWorkflow({
+        name: 'kid',
+        ...base,
+        roster: defineRoster({ Judge: { harness: 'claude', tools } }),
+        async run(ctx) {
+          await ctx.roster.Judge.text('judge', { prompt: 'x', addDirs: ['state'] });
+          return null;
+        },
+      });
+    const parent = (child: ReturnType<typeof kid>) =>
+      defineWorkflow({
+        name: 'parent',
+        ...base,
+        requireGrants: true,
+        roster: defineRoster({ Reader: { harness: 'claude', tools: ['Read'] } }),
+        run: (ctx) => ctx.workflow('kid', child, null, { profiles: { Judge: 'Reader' } }),
+      });
+    const launch = (runId: string, tools: string[]) =>
+      runs.run(parent(kid(tools)), { stateDir, runId, input: null, harness, grants: ['all'] });
+    // The advice leaves the grant out: one would not lift a map.
+    await expect(launch('wider', ['Read', 'Edit'])).rejects.toThrow(
+      /^Child role kid\.Judge exceeds parent role Reader: access\. Delegate a sufficient parent roster entry explicitly\.$/u,
+    );
+    await expect(launch('call', ['Read'])).rejects.toThrow(
+      'Child role kid.Judge exceeds parent role Reader: claude.addDirs.',
+    );
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('keeps the model and limits a child role takes from its parent role when a grant is added (#873)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const edits = { harness: 'claude', tools: ['Read', 'Edit'] } as const;
+    const first = defineWorkflow({
+      name: 'first',
+      ...base,
+      roster: defineRoster({ Worker: { ...edits, maxTurns: 99 } }),
+      async run(ctx) {
+        await ctx.roster.Worker.text('work', { prompt: 'x' });
+        return null;
+      },
+    });
+    const second = defineWorkflow({
+      name: 'second',
+      ...base,
+      roster: defineRoster({
+        // The parent's Worker is a Claude role, so it supplies nothing to a Codex one.
+        Worker: { harness: 'codex', sandbox: 'workspace-write' },
+        Fixer: { ...edits, maxTurns: 99 },
+      }),
+      async run(ctx) {
+        await ctx.roster.Worker.text('work', { prompt: 'x' });
+        await ctx.roster.Fixer.text('fix', { prompt: 'x' });
+        return null;
+      },
+    });
+    const root = defineWorkflow({
+      name: 'parent',
+      ...base,
+      requireGrants: true,
+      roster: defineRoster({
+        Worker: { ...edits, model: 'parent-model', maxTurns: 3, timeoutMs: 3_000 },
+      }),
+      async run(ctx) {
+        await ctx.workflow('first', first, null);
+        return ctx.workflow('second', second, null);
+      },
+    });
+    const options = { stateDir, runId: 'added', input: null, harness };
+    await expect(runs.run(root, { ...options, grants: ['Worker'] })).rejects.toThrow(
+      'Child role second.Worker exceeds parent role Worker: harness (codex; the parent role is pinned to claude).',
+    );
+    // The completed step keeps its identity: a grant decides what is refused, not what is sent.
+    const run = await runs.run(root, {
+      ...options,
+      grants: ['write'],
+      profileOverrides: [{ profile: '*', maxTurns: 7 }],
+      resume: true,
+    });
+    expect(run.status).toBe('completed');
+    expect(invoke.mock.calls.map(([request]) => request.stepId)).toEqual([
+      'first/work',
+      'second/work',
+      'second/fix',
+    ]);
+    expect(invoke.mock.calls[0]?.[0].options).toMatchObject({ model: 'parent-model', maxTurns: 3 });
+    expect(invoke.mock.calls[1]?.[0].options.model).toBeUndefined();
+    expect(invoke.mock.calls[1]?.[1].policy?.timeoutMs).toBe(300_000);
+    // Fixer has no parent role, so its own limits hold, and the operator's '*' rule still applies.
+    expect(invoke.mock.calls[2]?.[0].options).toMatchObject({ maxTurns: 7 });
+  });
+
+  it('hands override rules down past a child that lacks the role (#873)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const shell = {
+      harness: 'claude',
+      tools: ['Read', 'Bash'],
+      maxTurns: 200,
+      maxBudgetUsd: 25,
+    } as const;
+    const land = defineWorkflow({
+      name: 'land',
+      ...base,
+      roster: defineRoster({ Reviewer: shell, Judge: shell }),
+      async run(ctx) {
+        await ctx.roster.Reviewer.text('review', { prompt: 'x' });
+        await ctx.roster.Judge.text('judge', { prompt: 'x' });
+        return null;
+      },
+    });
+    // Neither role of the landing child has an entry here.
+    const ticket = defineWorkflow({
+      name: 'ticket',
+      ...base,
+      children: [land],
+      roster: defineRoster({ Mechanic: shell }),
+      async run(ctx) {
+        await ctx.roster.Mechanic.text('implement', { prompt: 'x' });
+        return ctx.workflow('land', land, null);
+      },
+    });
+    for (const requireGrants of [false, true]) {
+      invoke.mockClear();
+      const root = defineWorkflow({
+        name: 'burndown',
+        ...base,
+        requireGrants,
+        children: [ticket],
+        roster: defineRoster({ Judge: shell }),
+        run: (ctx) => ctx.workflow('ticket', ticket, null),
+      });
+      const run = await runs.run(root, {
+        stateDir,
+        runId: `rules-${String(requireGrants)}`,
+        input: null,
+        harness,
+        grants: ['exec'],
+        profileOverrides: [
+          { profile: '*', maxTurns: 60, maxBudgetUsd: 1 },
+          { profile: 'Judge', maxTurns: 7 },
+        ],
+      });
+      expect(run.status).toBe('completed');
+      expect(
+        invoke.mock.calls.map(([request]) => {
+          const { maxTurns, maxBudgetUsd } = request.options as ClaudeOptions;
+          return [request.stepId, maxTurns, maxBudgetUsd];
+        }),
+      ).toEqual([
+        ['ticket/implement', 60, 1],
+        ['ticket/land/review', 60, 1],
+        ['ticket/land/judge', 7, 1],
+      ]);
+    }
+  });
+
   it('ignores a child definition requireGrants: the root decides for every child', async ({
     stateDir,
     runs,
@@ -802,9 +1163,12 @@ describe('registered harness delegation', () => {
       },
     });
     await expect(
-      runs.run(bare, { stateDir, runId: 'ungranted', input: null, adapters, grants: ['exec'] }),
+      runs.run(bare, { stateDir, runId: 'ungranted', input: null, adapters, grants: ['write'] }),
     ).rejects.toThrow('no parent roster entry Worker');
     expect(invoke).not.toHaveBeenCalled();
+    // The worker is exec access, so only an exec grant for the whole run covers it (#873).
+    const covered = { stateDir, runId: 'covered', input: null, adapters, grants: ['exec'] };
+    expect((await runs.run(bare, covered)).output).toBe('done');
     const granted = defineWorkflow({
       ...shared,
       roster: defineRoster(

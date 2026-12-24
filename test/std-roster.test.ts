@@ -50,11 +50,19 @@ function entryRow(roster: AnyRoster): CapabilityManifest['defaults'] {
   return resolved;
 }
 
-/** A package roster module, loaded through the mocks above. */
-async function packageRoster(name: string): Promise<Readonly<Record<string, unknown>>> {
+/** A package roster module, loaded through the mocks above, and the rules a run binds onto it. */
+async function packageRoster(name: string): Promise<{
+  readonly roster: Readonly<Record<string, unknown>>;
+  /** What a run without a toolchain binds onto each entry. */
+  readonly bound: Readonly<Record<string, unknown>>;
+}> {
   const url = new URL(`../packages/${name}.quiet-choir/roster.ts`, import.meta.url);
-  const module = (await import(url.href)) as { roster: Readonly<Record<string, unknown>> };
-  return module.roster;
+  const { roster, staff } = (await import(url.href)) as {
+    roster: Readonly<Record<string, unknown>>;
+    staff: (ctx: object, toolchain: undefined) => Readonly<Record<string, unknown>>;
+  };
+  const agents = Object.keys(roster).map((entry) => [entry, { bind: (added: unknown) => added }]);
+  return { roster, bound: staff({ roster: Object.fromEntries(agents) as object }, undefined) };
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -201,12 +209,12 @@ describe('std.bash', () => {
 });
 
 describe('std.claude shells and Web', () => {
-  it('Web reads files and the web with the read-only limits, at read access', () => {
+  it('Web reads files and the web with the read-only limits, at read+network access', () => {
     const entry = entryRow(defineRoster({ Entry: claude.Web }));
     expect(entry.harness).toBe('claude');
     expect(entry.claude.tools).toEqual(['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch']);
     expect([entry.maxTurns, entry.maxBudgetUsd, entry.timeoutMs]).toEqual([25, 2, 900_000]);
-    expect(entry.access).toBe('read');
+    expect(entry.access).toBe('read+network');
   });
 
   it('Web can drop its file tools and narrow WebFetch to a site (#782)', () => {
@@ -222,7 +230,7 @@ describe('std.claude shells and Web', () => {
     expect(entry.claude.tools).toEqual(['WebSearch', 'WebFetch']);
     expect(entry.claude.allowedTools).toEqual(['WebSearch', 'WebFetch(domain:github.com)']);
     expect([entry.maxTurns, entry.maxBudgetUsd, entry.timeoutMs]).toEqual([25, 2, 900_000]);
-    expect(entry.access).toBe('read');
+    expect(entry.access).toBe('read+network');
   });
 
   it('shell narrows Bash to its rules, denies git push by default and is exec access', () => {
@@ -331,9 +339,11 @@ describe('std.claude shells and Web', () => {
   });
 });
 
-// An entry's tools and rules are step identity (ADR 0005): a change of a value below re-runs, or
-// refuses on resume, every agent call the package's unfinished runs have completed. So these are
-// literals, not std fragments, and changing one is a decision to state.
+// An entry's tools and rules, with the ones a run binds onto it, are step identity (ADR 0005): a
+// change of a value below re-runs, or refuses on resume, every agent call the package's unfinished
+// runs have completed. So these are literals, not std fragments, and changing one is a decision to
+// state. #745 moved the npm rules from the entries to the bind, after the commit rules, which
+// changed the identity of the editing roles' calls once.
 describe('the rosters of the bundled packages', () => {
   const gitRead = [
     'Bash(git log:*)',
@@ -402,7 +412,6 @@ describe('the rosters of the bundled packages', () => {
       'Bash(gh run view:*)',
       'Bash(ls:*)',
       'Bash(wc:*)',
-      ...checks,
     ];
     const editing = [
       ...reading,
@@ -414,10 +423,17 @@ describe('the rosters of the bundled packages', () => {
       'Bash(git checkout --ours:*)',
       'Bash(git checkout --theirs:*)',
       'Bash(git -c core.editor=true rebase --continue:*)',
-      'Bash(npm install:*)',
-      'Bash(npm ci:*)',
     ];
-    expect(await packageRoster('merge-down')).toEqual({
+    const { roster, bound } = await packageRoster('merge-down');
+    const edits = { allowedTools: [...checks, 'Bash(npm install:*)', 'Bash(npm ci:*)'] };
+    expect(bound).toEqual({
+      Reviewer: { allowedTools: checks },
+      Judge: { allowedTools: checks },
+      Mechanic: edits,
+      Surgeon: edits,
+      Scribe: { allowedTools: checks },
+    });
+    expect(roster).toEqual({
       Reviewer: {
         ...reader(reading),
         model: 'opus',
@@ -452,7 +468,6 @@ describe('the rosters of the bundled packages', () => {
       'Bash(gh run view:*)',
       'Bash(ls:*)',
       'Bash(wc:*)',
-      ...checks,
     ];
     const editing = [
       ...reading,
@@ -461,14 +476,27 @@ describe('the rosters of the bundled packages', () => {
       'Bash(git commit:*)',
       'Bash(git rm:*)',
       'Bash(git mv:*)',
-      'Bash(npm ci:*)',
-      'Bash(npm install:*)',
-      'Bash(npm run build:*)',
-      'Bash(npm run typecheck:*)',
-      'Bash(npm run lint:*)',
-      'Bash(npm run packages:rehearse:*)',
     ];
-    expect(await packageRoster('execute-epic-ticket')).toEqual({
+    const { roster, bound } = await packageRoster('execute-epic-ticket');
+    const edits = {
+      allowedTools: [
+        ...checks,
+        'Bash(npm ci:*)',
+        'Bash(npm install:*)',
+        'Bash(npm run build:*)',
+        'Bash(npm run typecheck:*)',
+        'Bash(npm run lint:*)',
+        'Bash(npm run packages:rehearse:*)',
+      ],
+    };
+    expect(bound).toEqual({
+      Planner: { allowedTools: checks },
+      Skeptic: { allowedTools: checks },
+      Mechanic: edits,
+      Surgeon: edits,
+      Scribe: { allowedTools: checks },
+    });
+    expect(roster).toEqual({
       Planner: {
         ...reader(reading),
         model: 'opus',
@@ -646,7 +674,7 @@ const roleTable = {
   Writer: ['none', 'claude', 'sonnet', 'medium'],
   Scout: ['read', 'claude', 'sonnet', 'low'],
   Reader: ['read', 'claude', undefined, undefined],
-  Researcher: ['read', 'claude', 'sonnet', 'medium'],
+  Researcher: ['read+network', 'claude', 'sonnet', 'medium'],
   Reviewer: ['read', 'claude', 'opus', 'high'],
   Skeptic: ['read', 'claude', 'opus', 'medium'],
   Critic: ['read', 'claude', 'opus', 'medium'],
@@ -976,7 +1004,7 @@ describe('std.rosters', () => {
       );
   });
 
-  it('standard holds every role, and needs grants for the editing ones', () => {
+  it('standard holds every role, and needs grants for the editing ones and the web reader', () => {
     expect(Object.keys(rosters.standard).sort()).toEqual([...roleNames].sort());
     const resolved = manifest(rosters.standard, true);
     for (const [name, [access]] of Object.entries(roleTable))
@@ -986,6 +1014,7 @@ describe('std.rosters', () => {
       'CodexMechanic',
       'Editor',
       'Mechanic',
+      'Researcher',
       'Surgeon',
     ]);
   });
@@ -1000,6 +1029,8 @@ describe('std.rosters', () => {
         expectTypeOf(ctx.roster.CodexReviewer).toExtend<Agent>();
         // @ts-expect-error -- readers holds no editing role.
         expect(ctx.roster.Mechanic).toBeUndefined();
+        // @ts-expect-error -- nor the role that can contact any host.
+        expect(ctx.roster.Researcher).toBeUndefined();
         await Promise.resolve();
         return null;
       },
@@ -1010,6 +1041,7 @@ describe('std.rosters', () => {
       roster: rosters.standard,
       async run(ctx) {
         expectTypeOf(ctx.roster.Mechanic).toExtend<Agent>();
+        expectTypeOf(ctx.roster.Researcher).toExtend<Agent>();
         expectTypeOf(ctx.roster.CodexMechanic).toExtend<Agent>();
         await Promise.resolve();
         return null;

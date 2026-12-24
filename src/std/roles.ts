@@ -19,26 +19,26 @@
  * });
  * ```
  *
- * | Role            | Composition                                                 | Access  |
- * | --------------- | ----------------------------------------------------------- | ------- |
- * | `Clerk`         | `claude.Text`, `tiers.Clerk`, `personas.Clerk`              | `none`  |
- * | `Writer`        | `claude.Text`, `tiers.Scribe`, `personas.Scribe`            | `none`  |
- * | `Scout`         | `claude.ReadOnly`, `tiers.Copyist`, `personas.Scout`        | `read`  |
- * | `Reader`        | `claude.ReadOnly`                                           | `read`  |
- * | `Researcher`    | `claude.Web`, `tiers.Scribe`, `personas.Researcher`         | `read`  |
- * | `Reviewer`      | `claude.ReadOnly`, opus at high effort, `personas.Reviewer` | `read`  |
- * | `Skeptic`       | `claude.ReadOnly`, `tiers.Skeptic`, `personas.Skeptic`      | `read`  |
- * | `Critic`        | `claude.ReadOnly`, `tiers.Skeptic`, `personas.Critic`       | `read`  |
- * | `Judge`         | `claude.ReadOnly`, `tiers.Judge`, `personas.Judge`          | `read`  |
- * | `Planner`       | `claude.ReadOnly`, `tiers.Planner`, `personas.Planner`      | `read`  |
- * | `Scribe`        | `claude.ReadOnly`, `tiers.Scribe`, `personas.Scribe`        | `read`  |
- * | `Editor`        | `claude.Edit`                                               | `write` |
- * | `Mechanic`      | `claude.Edit`, `tiers.Mechanic`, `personas.Implementer`     | `write` |
- * | `Surgeon`       | `claude.Edit`, `tiers.Surgeon`, `personas.Surgeon`          | `write` |
- * | `CodexReader`   | `codex.ReadOnly`                                            | `read`  |
- * | `CodexReviewer` | `codex.ReadOnly`, high effort                               | `read`  |
- * | `CodexEditor`   | `codex.Edit`                                                | `write` |
- * | `CodexMechanic` | `codex.Edit`, high effort                                   | `write` |
+ * | Role            | Composition                                                 | Access         |
+ * | --------------- | ----------------------------------------------------------- | -------------- |
+ * | `Clerk`         | `claude.Text`, `tiers.Clerk`, `personas.Clerk`              | `none`         |
+ * | `Writer`        | `claude.Text`, `tiers.Scribe`, `personas.Scribe`            | `none`         |
+ * | `Scout`         | `claude.ReadOnly`, `tiers.Copyist`, `personas.Scout`        | `read`         |
+ * | `Reader`        | `claude.ReadOnly`                                           | `read`         |
+ * | `Researcher`    | `claude.Web`, `tiers.Scribe`, `personas.Researcher`         | `read+network` |
+ * | `Reviewer`      | `claude.ReadOnly`, opus at high effort, `personas.Reviewer` | `read`         |
+ * | `Skeptic`       | `claude.ReadOnly`, `tiers.Skeptic`, `personas.Skeptic`      | `read`         |
+ * | `Critic`        | `claude.ReadOnly`, `tiers.Skeptic`, `personas.Critic`       | `read`         |
+ * | `Judge`         | `claude.ReadOnly`, `tiers.Judge`, `personas.Judge`          | `read`         |
+ * | `Planner`       | `claude.ReadOnly`, `tiers.Planner`, `personas.Planner`      | `read`         |
+ * | `Scribe`        | `claude.ReadOnly`, `tiers.Scribe`, `personas.Scribe`        | `read`         |
+ * | `Editor`        | `claude.Edit`                                               | `write`        |
+ * | `Mechanic`      | `claude.Edit`, `tiers.Mechanic`, `personas.Implementer`     | `write`        |
+ * | `Surgeon`       | `claude.Edit`, `tiers.Surgeon`, `personas.Surgeon`          | `write`        |
+ * | `CodexReader`   | `codex.ReadOnly`                                            | `read`         |
+ * | `CodexReviewer` | `codex.ReadOnly`, high effort                               | `read`         |
+ * | `CodexEditor`   | `codex.Edit`                                                | `write`        |
+ * | `CodexMechanic` | `codex.Edit`, high effort                                   | `write`        |
  *
  * The limits are the capability's (`std.limits.Standard` for read-only roles, `Extended` for
  * editing ones); spread a larger `std.limits` fragment for long tasks. No role has a shell, since
@@ -66,8 +66,8 @@
  * `withShell` picks `editShell` for a role that edits. Each factory joins
  * `std.personas.ShellEtiquette` to the persona's `appendSystemPrompt`.
  *
- * Under `requireGrants`, a workflow needs a grant for every `write` or `exec` role in its roster,
- * even one it never calls, so list only the roles a workflow uses (`std.rosters.readers` holds only
+ * Under `requireGrants`, a workflow needs a grant for every role above `read` in its roster, even
+ * one it never calls, so list only the roles a workflow uses (`std.rosters.readers` holds only
  * `none` and `read` roles).
  *
  * @module

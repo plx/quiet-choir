@@ -1,3 +1,4 @@
+import { runWideGrantsFor } from './access-class.js';
 import { brandError, isBranded } from './error-brand.js';
 import { spellingAdvice } from './recovery-hint.js';
 
@@ -93,11 +94,11 @@ export class GrantRequiredError extends ConfigurationError {
   public constructor(
     /** Role (`text` or a roster entry) whose access is not granted. */
     public readonly profile: string,
-    /** Access level the call requires, such as `write` or `exec`. */
+    /** Access class the call requires, such as `write` or `read+network`. */
     public readonly access: string,
     /**
      * Whether the call has call-site capability overrides, so a grant of its roster entry does not
-     * admit it and only an access-class grant (`access` or `all`) does.
+     * admit it and only run-wide grants (those for `access`, or `all`) do.
      */
     public readonly classOnly = false,
     /**
@@ -109,9 +110,12 @@ export class GrantRequiredError extends ConfigurationError {
     public readonly unrecognizedTools: readonly string[] = [],
   ) {
     const retry = repeatRequireGrants ? 'Retry with --require-grants and' : 'Retry with';
+    const runWide = runWideGrantsFor(access)
+      .map((grant) => `--grant ${grant}`)
+      .join(' ');
     const refusal = classOnly
-      ? `Role ${profile} requires ${access} access for call-site capability overrides, which roster entry grants do not cover. ${retry} --grant ${access} or --grant all.`
-      : `Role ${profile} requires ${access} access. ${retry} --grant ${profile}, --grant ${access}, or --grant all.`;
+      ? `Role ${profile} requires ${access} access for call-site capability overrides, which roster entry grants do not cover. ${retry} ${runWide} or --grant all.`
+      : `Role ${profile} requires ${access} access. ${retry} --grant ${profile}, ${runWide}, or --grant all.`;
     super(`${refusal}${spellingAdvice(unrecognizedTools)}`);
     this.name = 'GrantRequiredError';
   }

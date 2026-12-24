@@ -89,7 +89,7 @@ registered harness that this call does not pass in `{ harnesses: [...] }`.
 Names are identifiers (`/^[A-Za-z][A-Za-z0-9_]*$/`, at most 64 characters), PascalCase by
 convention, so `ctx.roster.Name` dot access always works. The reserved names `text` (the default
 role) and `readonly` and `edit` (removed presets that old records still name), and the reserved
-words `all`, `none`, `read`, `write`, `exec`, `constructor` and `prototype` are refused.
+words `all`, `none`, `read`, `write`, `network`, `exec`, `constructor` and `prototype` are refused.
 `defineRoster` checks the names, harnesses and forbidden keys when the module loads and returns a
 deep-frozen copy. The option values themselves are checked against the harness when a workflow that
 uses the roster is validated or run.
@@ -106,8 +106,8 @@ before a raw call, a `ctx.agent(name)` call, a `bind`, or a bound or roster call
 
 ### Subsets and supersets
 
-A workflow should list only the entries it calls: under `requireGrants`, every `write` or `exec`
-entry in its roster needs a grant, used or not. To use part of a shared roster, name the entries to
+A workflow should list only the entries it calls: under `requireGrants`, every entry above `read`
+access in its roster needs a grant, used or not. To use part of a shared roster, name the entries to
 keep in another `defineRoster` call. Each one keeps its type, and `ctx.roster` has only those names:
 
 ```ts
@@ -162,7 +162,8 @@ order:
 1. the text baseline,
 2. workflow `defaults`,
 3. the entry,
-4. the call's own options (its deadlines win and its `addDirs` append),
+4. the call's own options (its deadlines win and its `addDirs` append, as do the `allowedTools`
+   rules that [`bind` added](#rules-for-one-run)),
 5. ordered `--profile Name.limit=` overrides,
 6. step-targeted `--policy` rules.
 
@@ -208,17 +209,17 @@ export const roster = defineRoster({
 The capability fragments carry the runtime's text, read-only and edit configurations per harness
 (ADR 0063 §3), plus a web reader and allowlisted shells:
 
-| Entry                       | Tools or sandbox                                    | Access  | `maxTurns` | `maxBudgetUsd` | `timeoutMs` |
-| --------------------------- | --------------------------------------------------- | ------- | ---------- | -------------- | ----------- |
-| `std.claude.Text`           | none                                                | `none`  | 10         | 0.5            | 300,000     |
-| `std.claude.ReadOnly`       | Read, Grep, Glob                                    | `read`  | 25         | 2              | 900,000     |
-| `std.claude.Web`            | Read, Grep, Glob, WebSearch, WebFetch               | `read`  | 25         | 2              | 900,000     |
-| `std.claude.Edit`           | Read, Grep, Glob, Edit, Write                       | `write` | 40         | 5              | 1,800,000   |
-| `std.claude.shell(rules)`   | Read, Grep, Glob, Bash narrowed to `rules`          | `exec`  | 25         | 2              | 900,000     |
-| `std.claude.editShell(...)` | Read, Grep, Glob, Edit, Write, Bash narrowed to ... | `exec`  | 40         | 5              | 1,800,000   |
-| `std.codex.Text`            | `sandbox: 'read-only'`                              | `read`  | -          | -              | 300,000     |
-| `std.codex.ReadOnly`        | `sandbox: 'read-only'`                              | `read`  | -          | -              | 900,000     |
-| `std.codex.Edit`            | `sandbox: 'workspace-write'`                        | `write` | -          | -              | 1,800,000   |
+| Entry                       | Tools or sandbox                                    | Access         | `maxTurns` | `maxBudgetUsd` | `timeoutMs` |
+| --------------------------- | --------------------------------------------------- | -------------- | ---------- | -------------- | ----------- |
+| `std.claude.Text`           | none                                                | `none`         | 10         | 0.5            | 300,000     |
+| `std.claude.ReadOnly`       | Read, Grep, Glob                                    | `read`         | 25         | 2              | 900,000     |
+| `std.claude.Web`            | Read, Grep, Glob, WebSearch, WebFetch               | `read+network` | 25         | 2              | 900,000     |
+| `std.claude.Edit`           | Read, Grep, Glob, Edit, Write                       | `write`        | 40         | 5              | 1,800,000   |
+| `std.claude.shell(rules)`   | Read, Grep, Glob, Bash narrowed to `rules`          | `exec`         | 25         | 2              | 900,000     |
+| `std.claude.editShell(...)` | Read, Grep, Glob, Edit, Write, Bash narrowed to ... | `exec`         | 40         | 5              | 1,800,000   |
+| `std.codex.Text`            | `sandbox: 'read-only'`                              | `read`         | -          | -              | 300,000     |
+| `std.codex.ReadOnly`        | `sandbox: 'read-only'`                              | `read`         | -          | -              | 900,000     |
+| `std.codex.Edit`            | `sandbox: 'workspace-write'`                        | `write`        | -          | -              | 1,800,000   |
 
 A shell's `allowedTools` are its file tools followed by the rules, and its `disallowedTools` default
 to `std.bash.noPush` (`Bash(git push:*)`); the second argument replaces the deny list. A rule list
@@ -293,26 +294,26 @@ changing it changes the identity of the calls that use it.
 
 `std.roles` composes the axes into complete entries:
 
-| Role            | Composition                                               | Access  |
-| --------------- | --------------------------------------------------------- | ------- |
-| `Clerk`         | `claude.Text` + `tiers.Clerk` + `personas.Clerk`          | `none`  |
-| `Writer`        | `claude.Text` + `tiers.Scribe` + `personas.Scribe`        | `none`  |
-| `Scout`         | `claude.ReadOnly` + `tiers.Copyist` + `personas.Scout`    | `read`  |
-| `Reader`        | `claude.ReadOnly`                                         | `read`  |
-| `Researcher`    | `claude.Web` + `tiers.Scribe` + `personas.Researcher`     | `read`  |
-| `Reviewer`      | `claude.ReadOnly` + opus, high + `personas.Reviewer`      | `read`  |
-| `Skeptic`       | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Skeptic`  | `read`  |
-| `Critic`        | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Critic`   | `read`  |
-| `Judge`         | `claude.ReadOnly` + `tiers.Judge` + `personas.Judge`      | `read`  |
-| `Planner`       | `claude.ReadOnly` + `tiers.Planner` + `personas.Planner`  | `read`  |
-| `Scribe`        | `claude.ReadOnly` + `tiers.Scribe` + `personas.Scribe`    | `read`  |
-| `Editor`        | `claude.Edit`                                             | `write` |
-| `Mechanic`      | `claude.Edit` + `tiers.Mechanic` + `personas.Implementer` | `write` |
-| `Surgeon`       | `claude.Edit` + `tiers.Surgeon` + `personas.Surgeon`      | `write` |
-| `CodexReader`   | `codex.ReadOnly`                                          | `read`  |
-| `CodexReviewer` | `codex.ReadOnly` + `effort: 'high'`                       | `read`  |
-| `CodexEditor`   | `codex.Edit`                                              | `write` |
-| `CodexMechanic` | `codex.Edit` + `effort: 'high'`                           | `write` |
+| Role            | Composition                                               | Access         |
+| --------------- | --------------------------------------------------------- | -------------- |
+| `Clerk`         | `claude.Text` + `tiers.Clerk` + `personas.Clerk`          | `none`         |
+| `Writer`        | `claude.Text` + `tiers.Scribe` + `personas.Scribe`        | `none`         |
+| `Scout`         | `claude.ReadOnly` + `tiers.Copyist` + `personas.Scout`    | `read`         |
+| `Reader`        | `claude.ReadOnly`                                         | `read`         |
+| `Researcher`    | `claude.Web` + `tiers.Scribe` + `personas.Researcher`     | `read+network` |
+| `Reviewer`      | `claude.ReadOnly` + opus, high + `personas.Reviewer`      | `read`         |
+| `Skeptic`       | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Skeptic`  | `read`         |
+| `Critic`        | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Critic`   | `read`         |
+| `Judge`         | `claude.ReadOnly` + `tiers.Judge` + `personas.Judge`      | `read`         |
+| `Planner`       | `claude.ReadOnly` + `tiers.Planner` + `personas.Planner`  | `read`         |
+| `Scribe`        | `claude.ReadOnly` + `tiers.Scribe` + `personas.Scribe`    | `read`         |
+| `Editor`        | `claude.Edit`                                             | `write`        |
+| `Mechanic`      | `claude.Edit` + `tiers.Mechanic` + `personas.Implementer` | `write`        |
+| `Surgeon`       | `claude.Edit` + `tiers.Surgeon` + `personas.Surgeon`      | `write`        |
+| `CodexReader`   | `codex.ReadOnly`                                          | `read`         |
+| `CodexReviewer` | `codex.ReadOnly` + `effort: 'high'`                       | `read`         |
+| `CodexEditor`   | `codex.Edit`                                              | `write`        |
+| `CodexMechanic` | `codex.Edit` + `effort: 'high'`                           | `write`        |
 
 No role in the table has a shell, since an allowlist is project-specific. Three factories add one,
 each joining `std.personas.ShellEtiquette` to the persona and returning a frozen `exec` entry equal
@@ -333,10 +334,10 @@ tools), with a `TypeError`.
 Spread a role to adjust it, `{ ...std.roles.Mechanic, ...std.limits.Long }`, or pick roles into your
 own roster. `std.rosters.readers` declares every `none` and `read` role, so it needs no grant under
 `requireGrants`; `std.rosters.standard` declares every role of the table (not the factories) and
-needs grants for `Editor`, `Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`, used or not.
-Neither can be extended with a spread ([above](#subsets-and-supersets)), so build your own from
-`std.roles` to add an entry. Changing a role's tools, model, effort or persona changes the identity
-of the calls that use it; its limits do not.
+needs grants for `Researcher`, `Editor`, `Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`,
+used or not. Neither can be extended with a spread ([above](#subsets-and-supersets)), so build your
+own from `std.roles` to add an entry. Changing a role's tools, model, effort or persona changes the
+identity of the calls that use it; its limits do not.
 
 The rest of the library (schemas, lenses, helpers, control flow and the team-typed
 [patterns](#teams)) is described in [the standard library](std.md). Every module imports only the
@@ -354,11 +355,14 @@ keys its option schema declares, so a text-only registration (`structuredOutput:
 text-only agent without `object` or a schema-bearing `value`, and a both-sides key that schema
 requires (such as `addDirs`) stays required on each call unless the entry sets it. A call takes only
 the prompt, the schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`onError`, `throwOn`,
-`retry`, `timeoutMs`, `idleTimeoutMs`); everything else is fixed by the entry. See
-[bound agents](#bound-agents) for the merge rules and errors.
+`retry`, `timeoutMs`, `idleTimeoutMs`); everything else is fixed by the entry, except that a Claude
+entry's `bind` can [add shell rules](#rules-for-one-run). See [bound agents](#bound-agents) for the
+merge rules and errors.
 
 - **Placement.** A call's `addDirs` are appended to the entry's, so a call cannot drop a declared
   directory; its `timeoutMs` and `idleTimeoutMs` replace the entry's.
+- **More shell rules for one run.** `ctx.roster.Mechanic.bind({ allowedTools: […] })` adds rules to
+  a Claude entry's; see [rules for one run](#rules-for-one-run).
 - **The pin.** An entry runs only on its harness. An untyped call that selects it on another one
   fails with `Roster entry Reviewer is pinned to harness claude; it cannot run on codex.`
 - **Prefixes.** Each read of `ctx.roster` gives agents bound over that context, so
@@ -373,6 +377,50 @@ the prompt, the schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`on
 - **Helpers.** A helper typed with a bare `WorkflowContext` sees every name as a possibly text-only
   `Agent<HarnessCapabilities>`. Pass the agent instead (`reviewWith(ctx.roster.Reviewer)` with a
   parameter typed `Agent`), which is also how a [team](#teams) slot (ADR 0067) is filled.
+
+### Rules for one run
+
+An entry's `allowedTools` are the same in every run. A workflow that works in repositories with
+different toolchains can add the shell rules of the one at hand to a Claude entry with `bind`:
+
+```ts
+import { defineRoster, defineWorkflow, z } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
+
+export default defineWorkflow({
+  name: 'fix-tests',
+  version: '1',
+  input: z.object({ failure: z.string(), rules: z.array(z.string()) }),
+  output: z.string(),
+  roster: defineRoster({
+    Mechanic: std.claude.editShell([...std.bash.gitRead, ...std.bash.gitCommit]),
+  }),
+  async run(ctx, { failure, rules }) {
+    // For a Swift repository: ['Bash(swift build:*)', 'Bash(swift test:*)'].
+    const mechanic = ctx.roster.Mechanic.bind({ allowedTools: rules });
+    return mechanic.value('fix', { prompt: `Fix this failure:\n${failure}` });
+  },
+});
+```
+
+The result is a `RosterClaudeAgent`, an `Agent` like the entry's own, so it can fill a
+[team](#teams) slot:
+
+- **It is still the entry.** Its calls record the entry's name, take its limits and `--profile`
+  overrides, and keep its `disallowedTools`, which win over an added rule.
+- **Rules only append.** They follow the entry's, and a further `bind` adds more. Each must name or
+  narrow a tool that the entry exposes, so an entry without Bash cannot get a `Bash(...)` rule: the
+  call fails with `allowedTools rule … does not narrow an exposed tool`. Nothing can be taken away,
+  so declare on the entry only what every run needs.
+- **Only `bind` adds them**, and only for a Claude entry. A call cannot set `allowedTools`.
+- **Where they show.** The manifest and `workflow validate` list the entry as declared. The request
+  summary of the step and its attempts (`request.allowedTools` in the run record and in
+  `inspect --json`) lists the entry's rules and the added ones.
+- **Identity.** The call fingerprints as a raw call that spells the whole list. Another list is
+  other work, so take the rules from the workflow's input.
+- **Authorization.** An added rule is a [call-site capability](#raw-call-site-capabilities). Under
+  `requireGrants` the call needs a run-wide grant, such as `--grant exec`, because a named grant
+  covers the entry as declared. `strictProfiles` refuses the call.
 
 ## Decider entries
 
@@ -541,7 +589,8 @@ each call, and once `bind` sets it to a value whose type is always defined (not 
 property), the agent's calls and re-binds may omit it. An agent binds again over the both-sides keys
 only: `reviewer.bind({ addDirs: ['docs'] })` appends to its directories, while
 `reviewer.bind({ model: 'haiku' })` fails typecheck and, untyped, throws a `TypeError` naming the
-key, which the first bind fixed.
+key, which the first bind fixed. The agent of a Claude roster entry also takes `allowedTools` rules
+there ([rules for one run](#rules-for-one-run)).
 
 Under `strictProfiles: true`, `bind` takes the same keys as a raw call site, so it cannot set
 strict-owned controls such as `tools`: put those on a roster entry (see
@@ -698,14 +747,28 @@ rule such as `Bash(npm test:*)`. `tools` itself takes whole tool names, in an en
 and on a raw call: Claude Code drops a rule there without an error, so `tools: ['Read(src/**)']` is
 refused. Write `tools: ['Read'], allowedTools: ['Read(src/**)']`. Replacing the tool list without a
 new allowed list re-infers permissions from that replacement, rather than retaining the parent's
-permissions. The exposure list determines the access class conservatively, even when the allowed
-list narrows it. Read/Grep/Glob/WebSearch/WebFetch imply `read`; Edit/Write/NotebookEdit imply
-`write`; Bash and unknown/MCP tools imply `exec`. Codex read-only implies `read`, workspace-write
-implies `write`. An entry's access is its pinned harness's alone, so a tool-less Claude entry is
-`none` and a read-only Codex entry is `read`; the unused harness blocks stay at the text baseline.
-Native configuration/agent/escape/env controls, explicit inherited mode, plugins, enabled network
-access and Codex `webSearch: 'live'` are classified as exec access, and Codex additional directories
-as write access. Codex `webSearch: 'cached'`, which is also Codex's default, stays `read`.
+permissions.
+
+The access class says what the agent can do to files, and whether it can contact any host:
+
+| The agent has                                                                                                             | Access                             | Run-wide grant        |
+| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | --------------------- |
+| Claude without tools                                                                                                      | `none`                             | none needed           |
+| Read, Grep, Glob, WebSearch; a Codex `read-only` sandbox, with cached search or none                                      | `read`                             | none needed           |
+| WebFetch; Codex `webSearch: 'live'`                                                                                       | adds `+network`                    | `network`             |
+| Edit, Write, NotebookEdit; a Codex `workspace-write` sandbox or `addDirs`                                                 | `write`                            | `write`               |
+| Codex `networkAccess: true`, which requires `workspace-write`                                                             | `write+network`                    | `write` and `network` |
+| Bash, an MCP server or tool, an unknown tool; `inherit`, plugins, settings, `env`, `config` and the other native controls | `exec`, which includes the network | `exec`                |
+
+`--grant all` covers every class, and `exec` covers all that the others do. The class follows what
+the agent is given, not how you narrow it: `WebFetch(domain:github.com)` in `allowedTools` still
+counts as `+network`, as `Bash(git status)` still counts as `exec`. A `read` agent sends its prompts
+to the provider and its queries to the provider's search, but it cannot choose a host. A
+`read+network` agent can: a page it reads can talk it into sending what it knows to any URL. If it
+does not need your files, leave out Read, Grep and Glob. An entry's access is its pinned harness's
+alone, so a tool-less Claude entry is `none` and a read-only Codex entry is `read`; the unused
+harness blocks stay at the text baseline. `workflow validate` prints the roles that can contact any
+host, the `exec` ones included, after its first line, and `--json` shows the class of every role.
 
 Claude Code drops a tool name it does not know without an error, so a misspelled built-in such as
 `WebSerch` leaves the role without the tool, and with `exec` access. `workflow validate` and
@@ -738,12 +801,12 @@ isolation is a separate [provider-specific boundary](harness-isolation.md).
 
 ### Launch grants and pins
 
-Launch grants are opt-in. By default no role needs a grant: a write or exec entry runs as declared,
-and the workflow's TypeScript is trusted code either way. Turn the layer on with
-`requireGrants: true` on the root definition, or for one run with `--require-grants` on
-`workflow execute`, `execute --resume`, `execute --fork-from`, `workflow start` and
-`workflow resume` (`RunOptions.requireGrants` for embedders). A child's own `requireGrants` is
-ignored; children inherit the root's setting. The run-level flag is sticky: it is saved with the run
+Launch grants are opt-in. By default no role needs a grant: every entry runs as declared, and the
+workflow's TypeScript is trusted code either way. Turn the layer on with `requireGrants: true` on
+the root definition, or for one run with `--require-grants` on `workflow execute`,
+`execute --resume`, `execute --fork-from`, `workflow start` and `workflow resume`
+(`RunOptions.requireGrants` for embedders). A child's own `requireGrants` is ignored; children
+inherit the root's setting. The run-level flag is sticky: it is saved with the run
 (`requireGrants: true` in the record), so every later resume, `workflow tick` and the emitted grant
 command keep it without repeating it, and it cannot be turned off. A resume that first gives it and
 is refused for a missing grant before the body still saves it (and nothing else), so a retry with
@@ -755,12 +818,15 @@ turns the layer off unless the run-level flag was given.
 quiet-choir workflow execute review.workflow.ts --run-id review-1 --require-grants --grant Mechanic
 ```
 
-Under `requireGrants`, every roster entry with write/exec access requires authorization before the
-body starts, even if a branch never uses it. A write- or exec-capable entry, such as a
+Under `requireGrants`, every roster entry above `read` [access](#access-classes) requires
+authorization before the body starts, even if a branch never uses it. Such an entry, for example a
 `workspace-write` Codex mechanic, is listed in `requiredGrants` and needs `--grant Mechanic` (or a
-class grant), and its named grant pins its capabilities. `--grant write` authorizes write roles;
-`--grant exec` authorizes both write and exec; `--grant all` authorizes every role. Multiple
-`--grant` flags accumulate. Elevated raw call-site controls need a class or `all` grant (see
+class grant), and its named grant pins its capabilities. `--grant write` authorizes `write` roles
+and `--grant network` authorizes `read+network` roles; a `write+network` role needs both.
+`--grant exec` authorizes all of these and `exec`; `--grant all` authorizes every role. These
+run-wide grants also hold in every child workflow, while a named grant stays with its entry
+([delegation](child-workflows.md#requiregrants-delegation-ceilings)). Multiple `--grant` flags
+accumulate. Elevated raw call-site controls need a class or `all` grant (see
 [raw call-site capabilities](#raw-call-site-capabilities)). Declaring an elevated entry makes this
 check happen before **any** workflow effects, and `--grant` hints and `next` commands name the
 missing grant.
@@ -768,9 +834,9 @@ missing grant.
 The check covers every entry the workflow lists because it runs before the body, which alone knows
 what this input reaches. An input that skips a stage therefore does not shorten the grant list.
 Every entry of the [execute-epic-ticket](../packages/execute-epic-ticket.quiet-choir/README.md)
-package has a shell, so a run with `until: 'plan'` needs a grant for all five, including `Mechanic`,
-`Surgeon` and `Scribe`, which only later stages call. When part of the work should run on fewer
-grants, split it by authority. Ship one workflow per authority level in the same
+package has a shell, so a run with `until: 'plan'` needs a grant that covers all five, including
+`Mechanic`, `Surgeon` and `Scribe`, which only later stages call. When part of the work should run
+on fewer grants, split it by authority. Ship one workflow per authority level in the same
 [package](packages.md), and let each list only the entries it calls:
 
 ```ts

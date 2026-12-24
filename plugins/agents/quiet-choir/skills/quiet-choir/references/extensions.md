@@ -315,25 +315,27 @@ which cannot describe a bare transform, so it and `workflow execute` refuse the 
 
 A registered harness entry is `{ harness: '<name>', …options }` on a roster entry. Declare
 `capabilityKeys` and a pure `access` classifier accepting partial options; without a classifier
-access defaults to exec. For an entry the classifier gets the entry's options and an empty `prompt`,
-even when the schema refuses an empty one. `capabilityKeys` cannot name a role limit (`timeoutMs`,
+access defaults to exec; return `read+network` or `write+network` when the agent can contact any
+host. For an entry the classifier gets the entry's options and an empty `prompt`, even when the
+schema refuses an empty one. `capabilityKeys` cannot name a role limit (`timeoutMs`,
 `idleTimeoutMs`, `maxTurns`, `maxBudgetUsd`), and `access` must not decide on one: launch overrides
 can change limits and a roster entry's limits are not passed to it. Strict call sites own capability
 controls (entry values carry them): `defineHarness` keeps a literal `capabilityKeys` list as a tuple
 type, so a strict workflow's `ctx.agent(name)` options omit those keys and a raw call fails
 typecheck (a widened `string[]` list, an omitted list or explicit `<N, O, C>` type arguments stay
 permissive at type level; the runtime still rejects the keys). Child calls cannot exceed delegated
-roles. `policy` lists option keys excluded from semantic identity; adapter defaults and operator
-configuration are also outside identity. `sensitiveOptions` lists option keys (tokens, headers,
-connection strings) that checkpoints, `workflow validate --json` and `check-resume --json` show only
-as `redacted.harnesses.<name>.<key>` (`{ sha256, keys? }`, `keys` for objects); live calls, grant
-pins and step identity keep the raw values. `defineHarness` rejects unknown and duplicate keys and
-those that never reach a manifest: `prompt`, `model`, `env` and call options entries cannot set.
-Step records, prompts and argv are not redacted. Custom adapters must enforce the resolved policy
-supplied in the invocation context. `maxTurns` and `maxBudgetUsd` reach a registered harness, in its
-attempt policy record, `invocation.policy` and request options, only when its options schema
-declares them; otherwise entry, override and delegated values for them are not applied or recorded
-(and `--dry-run` does not warn about them). `timeoutMs` and the other limits are unaffected.
+roles, unless a run-wide grant covers them. `policy` lists option keys excluded from semantic
+identity; adapter defaults and operator configuration are also outside identity. `sensitiveOptions`
+lists option keys (tokens, headers, connection strings) that checkpoints, `workflow validate --json`
+and `check-resume --json` show only as `redacted.harnesses.<name>.<key>` (`{ sha256, keys? }`,
+`keys` for objects); live calls, grant pins and step identity keep the raw values. `defineHarness`
+rejects unknown and duplicate keys and those that never reach a manifest: `prompt`, `model`, `env`
+and call options entries cannot set. Step records, prompts and argv are not redacted. Custom
+adapters must enforce the resolved policy supplied in the invocation context. `maxTurns` and
+`maxBudgetUsd` reach a registered harness, in its attempt policy record, `invocation.policy` and
+request options, only when its options schema declares them; otherwise entry, override and delegated
+values for them are not applied or recorded (and `--dry-run` does not warn about them). `timeoutMs`
+and the other limits are unaffected.
 
 Import `runProcess`, `createFakeBinary`, and `assertHarnessConformance` from
 `quiet-choir/harness-kit`. Pass `invocation.trackProcess` to the process runner so registration

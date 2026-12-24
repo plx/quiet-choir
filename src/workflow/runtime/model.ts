@@ -730,7 +730,8 @@ export interface AgentClient<TOptions extends AgentOptions> {
    * defaults, and a call value that is `undefined` counts as absent and keeps the default. The
    * merged options fingerprint, resolve policy and roles, and record exactly as if they had been
    * spelled at the call site. A bound agent binds again the same way over the both-sides keys only,
-   * layering its defaults; the first bind fixed every other key.
+   * layering its defaults; the first bind fixed every other key. Only the agent of a Claude roster
+   * entry also takes `allowedTools` rules there (`RosterClaudeAgent`).
    *
    * `bind` throws a `TypeError` for a {@link PerCallOnlyKey}, and a `ConfigurationError` for the
    * removed `profile` option (#726; declare a roster entry instead), and a bound call rejects
@@ -1294,10 +1295,10 @@ export interface WorkflowDefinition<
    */
   readonly strictProfiles?: TStrict;
   /**
-   * Turn on the launch-grant and delegation layer (ADR 0063 §5): write- and exec-capable roles need
-   * `--grant` (`RunOptions.grants`) before the body runs, named grants pin their capabilities, and
+   * Turn on the launch-grant and delegation layer (ADR 0063 §5): roles that can write, contact any host or
+   * run commands need `--grant` (`RunOptions.grants`) before the body runs, named grants pin their capabilities, and
    * an inline child's roles are checked against its parent's and ancestors' roles at delegation and
-   * at every call. Off by default: no grant is required, grants are still accepted and recorded,
+   * at every call, unless a run-wide grant (`write`, `network`, `exec`, `all`) covers them. Off by default: no grant is required, grants are still accepted and recorded,
    * and a child's roles are its own. A run can also opt in with `RunOptions.requireGrants` or
    * `--require-grants`. Only the root definition passed to `runWorkflow` (or the CLI) is read;
    * children inherit the root's setting and a child's field is ignored.

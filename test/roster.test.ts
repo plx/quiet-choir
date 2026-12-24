@@ -119,7 +119,17 @@ describe('defineRoster', () => {
   });
 
   it('rejects built-in preset names and reserved words', () => {
-    for (const name of ['text', 'readonly', 'edit', 'all', 'none', 'read', 'write', 'exec'])
+    for (const name of [
+      'text',
+      'readonly',
+      'edit',
+      'all',
+      'none',
+      'read',
+      'write',
+      'network',
+      'exec',
+    ])
       expect(() => defineRoster({ [name]: { harness: 'claude' } } as never)).toThrow(
         `Roster entry name ${name} is reserved`,
       );
@@ -619,7 +629,10 @@ describe('ctx.roster calls', () => {
       roster: defineRoster({ Reviewer: { harness: 'claude', tools: ['Read'] } }),
       async run(ctx) {
         // The role channel reaches the pin guard as ctx.roster would, but through the codex client.
-        const wrong = bindRole(ctx.codex, 'Reviewer') as typeof ctx.codex;
+        const wrong = bindRole(ctx.codex, {
+          name: 'Reviewer',
+          harness: 'claude',
+        }) as typeof ctx.codex;
         return (await wrong.text('wrong', { prompt })).output;
       },
     });
@@ -704,6 +717,158 @@ describe('ctx.roster calls', () => {
       harness: fake.harness,
     });
     expect(fake.requests[1]?.options).toMatchObject({ addDirs: ['docs'] });
+  });
+
+  it('appends the rules that bind adds to a Claude entry, and keeps its name, limits and denials (#745)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const fake = capture('ok');
+    const entry = {
+      harness: 'claude',
+      model: 'opus',
+      tools: ['Read', 'Bash'],
+      allowedTools: ['Read', 'Bash(git log:*)'],
+      disallowedTools: ['Bash(git push:*)'],
+      maxTurns: 40,
+    } as const;
+    const rules = ['Bash(swift build:*)', 'Bash(swift test:*)'];
+    const definition = defineWorkflow({
+      ...base,
+      name: 'roster-rules',
+      roster: defineRoster({ Tester: entry }),
+      async run(ctx) {
+        const tester = ctx.roster.Tester.bind({ allowedTools: [rules[0] ?? ''], addDirs: ['a'] });
+        await tester
+          .bind({ allowedTools: [rules[1] ?? ''], timeoutMs: 2_000 })
+          .text('added', { prompt, addDirs: ['b'] });
+        await ctx
+          .within('w')
+          .roster.Tester.bind({ allowedTools: rules })
+          .text('within', { prompt });
+        // The entry's own agent is as declared.
+        await ctx.roster.Tester.text('plain', { prompt });
+        await ctx.claude.text('raw', {
+          prompt,
+          model: entry.model,
+          tools: entry.tools,
+          allowedTools: [...entry.allowedTools, ...rules],
+          disallowedTools: entry.disallowedTools,
+          addDirs: ['a', 'b'],
+        });
+        return null;
+      },
+    });
+    await runs.run(definition, {
+      stateDir,
+      runId: 'rules',
+      input: null,
+      harness: fake.harness,
+      profileOverrides: [{ profile: 'Tester', maxTurns: 60 }],
+    });
+    const sent = Object.fromEntries(fake.requests.map((request) => [request.stepId, request]));
+    const allowed = [...entry.allowedTools, ...rules];
+    expect(sent['added']?.options).toMatchObject({
+      tools: entry.tools,
+      allowedTools: allowed,
+      disallowedTools: entry.disallowedTools,
+      addDirs: ['a', 'b'],
+      maxTurns: 60,
+      timeoutMs: 2_000,
+    });
+    expect(sent['w/within']?.options).toMatchObject({ allowedTools: allowed });
+    expect(sent['plain']?.options).toMatchObject({ allowedTools: entry.allowedTools });
+    const { steps, capabilities } = await readRun({ stateDir, runId: 'rules' });
+    // The step names the entry and shows every rule; the manifest keeps the entry as declared.
+    expect(attempt(steps['added'])).toMatchObject({
+      profile: 'Tester',
+      sources: { maxTurns: 'profile-override:0', timeoutMs: 'call-site' },
+      request: { profile: 'Tester', allowedTools: allowed },
+    });
+    expect(capabilities?.profiles['Tester']?.claude.allowedTools).toEqual(entry.allowedTools);
+    expect(attempt(steps['w/within'])?.profile).toBe('Tester');
+    // A widened call fingerprints as a raw call that spells the whole list.
+    expect(steps['added']?.fingerprint).toBe(steps['raw']?.fingerprint);
+  });
+
+  it('adds no tool, and refuses rules on a call or an entry of another harness (#745)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const fake = capture('ok');
+    const untyped = (agent: unknown) =>
+      agent as {
+        bind: (options: unknown) => { text: (id: string, options: unknown) => Promise<unknown> };
+        text: (id: string, options: unknown) => Promise<unknown>;
+      };
+    const allowedTools = ['Bash(ls:*)'];
+    const launch = (
+      runId: string,
+      body: (roster: Record<'Reader' | 'Shell' | 'Fixer' | 'Probe', unknown>) => Promise<unknown>,
+      strict = false,
+    ) =>
+      runs.run(
+        defineWorkflow({
+          ...base,
+          name: 'roster-rule-guards',
+          harnesses: [third],
+          ...(strict ? { strictProfiles: true } : {}),
+          roster: defineRoster(
+            {
+              Reader: { harness: 'claude', tools: ['Read'] },
+              Shell: { harness: 'claude', tools: ['Bash'], allowedTools: ['Bash(wc:*)'] },
+              Fixer: { harness: 'codex' },
+              Probe: { harness: 'third' },
+            },
+            { harnesses: [third] },
+          ),
+          async run(ctx) {
+            await body(ctx.roster);
+            return null;
+          },
+        }),
+        { stateDir, runId, input: null, harness: fake.harness, adapters: { third: fake.adapter } },
+      );
+    // The entry has no Bash, so a Bash rule cannot give it one.
+    await expect(
+      launch('tool', ({ Reader }) => untyped(Reader).bind({ allowedTools }).text('t', { prompt })),
+    ).rejects.toThrow('allowedTools rule "Bash(ls:*)" does not narrow an exposed tool.');
+    for (const added of [undefined, { allowedTools }, { addDirs: ['a'] }])
+      await expect(
+        launch(`call-${String(Object.keys(added ?? {})[0])}`, ({ Shell }) => {
+          const agent = added === undefined ? untyped(Shell) : untyped(Shell).bind(added);
+          return agent.text('t', { prompt, allowedTools });
+        }),
+      ).rejects.toThrow('A bound agent call cannot set allowedTools; bind it instead');
+    for (const name of ['Fixer', 'Probe'] as const)
+      await expect(
+        launch(name, (agents) =>
+          untyped(agents[name]).bind({ allowedTools }).text('t', { prompt }),
+        ),
+      ).rejects.toThrow(
+        `A roster agent cannot bind allowedTools; roster entry ${name} fixed it (ADR 0063).`,
+      );
+    await expect(
+      launch('tools', ({ Shell }) =>
+        untyped(Shell)
+          .bind({ tools: ['Read'], allowedTools })
+          .text('t', { prompt }),
+      ),
+    ).rejects.toThrow('A roster agent cannot bind tools; roster entry Shell fixed it (ADR 0063).');
+    // A list that JSON could not hold is refused at the bind, as for addDirs.
+    await expect(
+      launch('list', ({ Shell }) =>
+        untyped(Shell).bind({ allowedTools: 'Bash' }).text('t', { prompt }),
+      ),
+    ).rejects.toThrow('bind allowedTools must be an array.');
+    await expect(
+      launch(
+        'strict',
+        ({ Shell }) => untyped(Shell).bind({ allowedTools }).text('t', { prompt }),
+        true,
+      ),
+    ).rejects.toThrow('strictProfiles forbids call-site allowedTools; declare a roster entry.');
+    expect(fake.requests).toEqual([]);
   });
 
   it('resolves an inline child against its own roster', async ({ stateDir, runs }) => {

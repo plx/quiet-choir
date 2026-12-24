@@ -24,8 +24,9 @@
  *   suggests `--accept-code-change` or the re-finalize text.
  * - An effect failure or a cancellation gets a plain resume.
  *
- * ESLint keeps this module free of runtime imports.
+ * ESLint keeps this module free of runtime imports other than the pure access classes.
  */
+import { runWideGrantsFor } from './access-class.js';
 
 /**
  * Why a run failed, as far as recovery advice is concerned. The runner classifies each failed or
@@ -35,7 +36,7 @@
  * - `grant`: a missing access grant, which arises only under `requireGrants`; `profile` is the
  *   role that needs it and `access` the access level it requires. `classOnly` when the call has
  *   call-site capability overrides, which a grant of the roster entry does not cover, so only
- *   `--grant <access>` or `--grant all` admits it.
+ *   the run-wide grants for that access or `--grant all` admit it.
  * - `divergence`: a replay that left the recorded path.
  * - `map-changed`: a settled map that changed after an item completed; `mapperOnly` when only its
  *   mapper did, so `--accept-code-change` can keep the completed items.
@@ -54,11 +55,11 @@ export type RecoveryCause =
       readonly kind: 'grant';
       /** The role that needs the grant, as `--grant` names it. */
       readonly profile: string;
-      /** The access level the role requires, such as `write`. */
+      /** The access class the role requires, such as `write` or `read+network`. */
       readonly access: string;
       /**
        * Present when the call has call-site capability overrides: a grant of the roster entry
-       * does not admit it, only an access-class grant does.
+       * does not admit it, only a run-wide grant does.
        */
       readonly classOnly?: true;
       /**
@@ -147,11 +148,14 @@ export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined
   if (input.rehearsal || !(input.recordedWork || resumableWhenEmpty(cause))) return undefined;
   switch (cause.kind) {
     case 'grant': {
-      const spell = (name: string) =>
-        input.launchable ? `--grant ${name}` : `grants: ['${name}']`;
+      const spell = (...names: readonly string[]) =>
+        input.launchable
+          ? names.map((name) => `--grant ${name}`).join(' ')
+          : `grants: [${names.map((name) => `'${name}'`).join(', ')}]`;
+      const runWide = spell(...runWideGrantsFor(cause.access));
       const names = cause.classOnly
-        ? `${spell(cause.access)} (or ${spell('all')})`
-        : `${spell(cause.profile)} (or ${spell(cause.access)}, or ${spell('all')})`;
+        ? `${runWide} (or ${spell('all')})`
+        : `${spell(cause.profile)} (or ${runWide}, or ${spell('all')})`;
       const how = input.launchable
         ? `workflow resume ${input.runId} ${names}`
         : `set ${names} in the embedding application`;

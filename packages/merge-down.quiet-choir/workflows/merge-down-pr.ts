@@ -80,7 +80,7 @@ import {
 } from '../lib/prepare.js';
 import { FixTeam, ResolveTeam } from '../lib/teams.js';
 import { prompts, type Situation } from '../prompts.js';
-import { roster, toolchainAgents, type Staff } from '../roster.js';
+import { roster, staff } from '../roster.js';
 
 type Ledger = MergeDownResult;
 type Status = Ledger['status'];
@@ -290,8 +290,8 @@ export default defineWorkflow({
       toolchain: toolchainNote(A.toolchain),
       alsoCloses: ALSO.map((i) => ({ number: i.number, title: i.title })),
     };
-    // The roster's roles; with a toolchain, bound with its shell rules instead of npm's (#735).
-    const R: Staff = A.toolchain === undefined ? ctx.roster : toolchainAgents(ctx, A.toolchain);
+    // The roster's roles, with the shell rules of the run's toolchain, or npm's (#735).
+    const R = staff(ctx, A.toolchain);
     // A failed agent is an answer the run acts on, but a used-up usage window or an overloaded
     // provider is not one: it fails the run, and a resume asks the agent again.
     const place = {

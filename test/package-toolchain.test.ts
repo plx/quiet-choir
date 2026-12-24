@@ -1,5 +1,6 @@
-// A run's toolchain in the merge-down and execute-epic-ticket packages (#735): the shell rules the
-// bound roles get in place of npm's, and the prompt text that replaces the npm instructions.
+// A run's toolchain in the merge-down and execute-epic-ticket packages (#735): the shell rules bound
+// onto the roster's roles in place of npm's (#745), and the prompt text that replaces the npm
+// instructions.
 import { describe, expect, it, vi } from 'vitest';
 
 // The packages import `quiet-choir`, which resolves to dist/, and npm run check lints, typechecks
@@ -19,20 +20,16 @@ interface Toolchain {
   guidance: string;
 }
 type Note = { read: string; edit: string; guidance: string } | null;
-interface Bound {
-  model: string;
-  effort: string;
-  maxTurns: number;
-  maxBudgetUsd: number;
-  timeoutMs: number;
-  tools: string[];
+interface Entry {
   allowedTools: string[];
   disallowedTools: string[];
 }
+/** What a role agent's calls get: the entry with the rules bound onto it. */
+type Bound = Entry & Readonly<Record<string, unknown>>;
 type Render = (params: Record<string, unknown>) => { text: string };
 interface RosterModule {
-  roster: Record<string, Bound>;
-  toolchainAgents: (ctx: unknown, toolchain: Toolchain) => Record<string, Bound>;
+  roster: Record<string, Entry>;
+  staff: (ctx: unknown, toolchain: Toolchain | undefined) => Record<string, Bound>;
 }
 
 const { Toolchain } = await load<{ Toolchain: { parse: (value: unknown) => Toolchain } }>(
@@ -57,8 +54,20 @@ const swift = Toolchain.parse({
   guidance: 'Format with `just reformat`; run focused tests with `swift test --filter <Suite>`.',
 });
 
-/** A context whose claude.bind returns the options it was given. */
-const binder = { claude: { bind: (options: unknown) => options } };
+/** The package's staff over a roster whose bind returns the entry that the calls would run as. */
+function staffOf(module: RosterModule, toolchain: Toolchain | undefined): Record<string, Bound> {
+  const agents = Object.entries(module.roster).map(([name, entry]) => [
+    name,
+    {
+      bind: ({ allowedTools, ...rest }: { allowedTools: string[] }) => {
+        // A role takes rules only; anything else it has is the entry's.
+        expect(rest).toEqual({});
+        return { ...entry, allowedTools: [...entry.allowedTools, ...allowedTools] };
+      },
+    },
+  ]);
+  return module.staff({ roster: Object.fromEntries(agents) as object }, toolchain);
+}
 const npm = (rules: readonly string[]) => rules.filter((r) => /\b(npm|npx|node)\b/.test(r));
 
 describe('shellProse and toolchainNote', () => {
@@ -81,31 +90,22 @@ describe('shellProse and toolchainNote', () => {
 describe.each([
   ['merge-down', mdRoster, ['Reviewer', 'Judge', 'Scribe'], ['Mechanic', 'Surgeon']],
   ['execute-epic-ticket', epicRoster, ['Planner', 'Skeptic', 'Scribe'], ['Mechanic', 'Surgeon']],
-] as const)('%s toolchainAgents', (_name, module, readers, editors) => {
-  const staff = module.toolchainAgents(binder, swift);
+] as const)('%s staff', (_name, module, readers, editors) => {
+  const staff = staffOf(module, swift);
+  const native = staffOf(module, undefined);
   const entries = module.roster;
 
-  it('keeps every role with its entry model, effort and limits', () => {
-    expect(Object.keys(staff).sort()).toEqual(Object.keys(entries).sort());
-    for (const [name, bound] of Object.entries(staff)) {
-      const entry = entries[name];
-      expect(entry).toBeDefined();
-      expect(bound).toMatchObject({
-        model: entry?.model,
-        effort: entry?.effort,
-        maxTurns: entry?.maxTurns,
-        maxBudgetUsd: entry?.maxBudgetUsd,
-        timeoutMs: entry?.timeoutMs,
-        disallowedTools: entry?.disallowedTools,
-      });
-    }
+  it('binds every role of the roster, and only rules onto it', () => {
+    for (const bound of [staff, native])
+      expect(Object.keys(bound).sort()).toEqual(Object.keys(entries).sort());
   });
 
-  it("replaces the npm rules with the toolchain's and keeps the git and gh rules", () => {
+  it("adds the toolchain's rules, or npm's without one, to the entry's git and gh rules", () => {
     for (const name of [...readers, ...editors]) {
       const bound = staff[name];
-      const entry = entries[name];
-      expect(npm(entry?.allowedTools ?? []).length).toBeGreaterThan(0);
+      // The entry commits to no toolchain, so a run gets the rules of one only.
+      expect(npm(entries[name]?.allowedTools ?? [])).toEqual([]);
+      expect(npm(native[name]?.allowedTools ?? []).length).toBeGreaterThan(0);
       expect(npm(bound?.allowedTools ?? [])).toEqual([]);
       expect(bound?.allowedTools).toEqual(
         expect.arrayContaining([...swift.read, 'Bash(git log:*)']),
@@ -124,7 +124,7 @@ describe.each([
 
   it('accepts a bare Bash rule, which allows every command', () => {
     const open = Toolchain.parse({ read: ['Bash'], guidance: 'Run what you need.' });
-    const any = module.toolchainAgents(binder, open);
+    const any = staffOf(module, open);
     for (const name of [...readers, ...editors]) {
       expect(any[name]?.allowedTools).toContain('Bash');
       expect(any[name]?.disallowedTools).toEqual(['Bash(git push:*)']);
@@ -137,8 +137,8 @@ describe.each([
   ['execute-epic-ticket', epicRoster, ['Planner', 'Skeptic', 'Scribe'], ['Mechanic', 'Surgeon']],
 ] as const)('%s deletes of untracked files (#690)', (_name, module, readers, editors) => {
   it.each([
-    ['the npm roster', module.roster],
-    ['a toolchain', module.toolchainAgents(binder, swift)],
+    ['npm', staffOf(module, undefined)],
+    ['a toolchain', staffOf(module, swift)],
   ])('are allowed to the editing roles only, as `git clean -f -- <path>`, with %s', (_, staff) => {
     const deletes = (name: string) =>
       staff[name]?.allowedTools.filter((r) => /\bgit clean\b|\brm -/.test(r));

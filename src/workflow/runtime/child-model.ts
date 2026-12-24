@@ -81,6 +81,7 @@ export interface ChildOptions<
    * Child role to parent role: a roster entry name or `text`. Omitted roles use the same name. The
    * names are checked before the child starts, in every run. The delegation itself applies only
    * under `requireGrants` and never expands capabilities; otherwise a child's roles are its own.
+   * A role named here is held to its parent role even when a run-wide grant covers it.
    */
   readonly profiles?: Readonly<Partial<Record<TChildRole, TParentRole>>>;
   /**

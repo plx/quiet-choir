@@ -125,6 +125,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '28': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 29 (#913) changed only the nested worktree cache shape (preparedPaths), so it repeats 28.
   '29': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 30 (#779, #745) changed only the nested role and request summary shapes, so it repeats 29.
+  '30': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -203,6 +205,8 @@ const agentDefinitionsReadDigest =
 // digest(readRun(...)) of the installed prepared-worktree fixture, computed on unmodified main 5645dc3.
 const preparedWorktreeReadDigest =
   'b7b793daf2c4c078a15d741f0cf56a30fa4816b82070ab7b8d0f443b9e7b3743';
+// digest(readRun(...)) of the installed network-roles fixture, computed on unmodified main 5645dc3.
+const networkRolesReadDigest = '4913a4d0f9d32c661d1791901ef66d2f32d3b41eb8d57f9c1495f3f5649a1902';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -273,6 +277,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.6.7',
     run: '33e8cacbae9a464a77b3b3f2d5242dccb02ad4f29a4f46bdac0e348e7de257bb',
     steps: '4835f00d26b405594a308bbb3b6c6486f60e27886b301a48dbedcefe73660a66',
+  },
+  '30': {
+    zod: '4.6.7',
+    run: 'fda3fa872a55c488937bfc4adacc1aa322595d5240746cd89c505b30a5553ecc',
+    steps: '325af08736b4ead0d76e816e7c7eba4f5a012fd663001027245a20be6e1078af',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -1941,7 +1950,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(29);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(30);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -4176,10 +4185,88 @@ describe('records before webSearch and unrecognizedTools (#781, #780)', () => {
   it('refuse a mode added to a completed role: it changes the grant pin and the step', async () => {
     await install();
     await expect(runWorkflow(searching('disabled'), resume([]))).rejects.toThrow(
-      'Role Mechanic requires exec access.',
+      'Role Mechanic requires write+network access.',
     );
     await expect(
       runWorkflow(searching('disabled'), { ...resume([]), grants: ['Mechanic'] }),
     ).rejects.toThrow('Step fix: option.webSearch changed on a completed step');
+  });
+});
+
+describe('records before the network classes (#779)', () => {
+  const runId = 'revision-twenty-eight';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/network-roles-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  // The definition that wrote the fixture, whose body then threw `fixture tail` at the end.
+  const browsing = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.null(),
+    requireGrants: true,
+    roster: defineRoster({
+      Researcher: { harness: 'claude', tools: ['Read', 'WebSearch', 'WebFetch'] },
+      Mechanic: { harness: 'codex', sandbox: 'workspace-write', networkAccess: true },
+    }),
+    async run(ctx) {
+      await ctx.now('prepare');
+      await ctx.roster.Researcher.text('look', { prompt: 'x' });
+      await ctx.roster.Mechanic.text('fix', { prompt: 'x' });
+      return null;
+    },
+  });
+  const resume = (grants: string[]) =>
+    runWorkflow(browsing, {
+      ...options,
+      stateDir,
+      runId,
+      input: null,
+      resume: true,
+      grants,
+      harness: { invoke: () => Promise.reject(new Error('every step is recorded')) },
+    });
+  const accesses = (record: RunRecord) =>
+    Object.fromEntries(
+      Object.entries(record.capabilities?.profiles ?? {}).map(([name, role]) => [
+        name,
+        role.access,
+      ]),
+    );
+
+  it('read exactly as on main, with the old classes', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(28);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(networkRolesReadDigest);
+    expect(accesses(record)).toEqual({ text: 'read', Researcher: 'read', Mechanic: 'exec' });
+    expect(record.capabilities?.requiredGrants).toEqual(['Mechanic']);
+  });
+
+  it('need a network grant for WebFetch, keep the named Codex grant, and save the new classes', async () => {
+    await install();
+    const original = await readRun({ stateDir, runId });
+    await expect(resume([])).rejects.toThrow(
+      'Role Researcher requires read+network access. Retry with --grant Researcher, --grant network, or --grant all.',
+    );
+    const result = await resume(['network']);
+    expect(result.status).toBe('completed');
+    const saved = await readRun({ stateDir, runId });
+    for (const id of ['look', 'fix']) expect(saved.steps[id]).toEqual(original.steps[id]);
+    expect(accesses(saved)).toEqual({
+      text: 'read',
+      Researcher: 'read+network',
+      Mechanic: 'write+network',
+    });
+    expect(saved.capabilities?.requiredGrants).toEqual(['Researcher', 'Mechanic']);
+    expect(saved.grants).toEqual(['Mechanic', 'network']);
+    expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
   });
 });

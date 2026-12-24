@@ -172,7 +172,7 @@ describe('workflow runtime import boundary', () => {
 
   it('keeps the value-import guard of a pure module', async () => {
     const guard: unknown = expect.stringMatching(
-      /^@typescript-eslint\/no-restricted-imports: .*must stay free of I\/O: import values only from \.\/step-error\.js and \.\/configuration-error\.js/u,
+      /^@typescript-eslint\/no-restricted-imports: .*must stay free of I\/O: import values only from \.\/step-error\.js, \.\/configuration-error\.js and \.\/access-class\.js/u,
     );
     for (const specifier of ['node:fs/promises', './store.js', '../../harnesses/definition.js']) {
       expect(await lint(pureRuntimeModule, importForms['a value import'](specifier))).toEqual([

@@ -182,7 +182,7 @@ export const roster = defineRoster({
 | `Clerk`                         | mechanical extraction, formatting, labeling                           | no            |
 | `Writer`, `Scribe`              | prose from given facts (`Writer` has no tools)                        | no            |
 | `Scout`, `Reader`               | surveys, inventories and plain reading                                | no            |
-| `Researcher`                    | cited web research                                                    | no            |
+| `Researcher`                    | cited web research                                                    | network       |
 | `Reviewer`                      | evidenced code review                                                 | no            |
 | `Skeptic`, `Critic`, `Judge`    | refuting claims, critiquing drafts, judging candidates                | no            |
 | `Planner`                       | grounded implementation plans                                         | no            |
@@ -195,9 +195,10 @@ export const roster = defineRoster({
 The three factories join `std.personas.ShellEtiquette` to the persona, and `withShell` gives an
 `editShell` to a role that edits and a `shell` to one that reads. `std.rosters.readers` declares
 every role that needs no grant, and `std.rosters.standard` declares every role but the factories.
-Under `--require-grants`, a workflow on `readers` needs no `--grant` at all, but every write or exec
-entry in a roster needs one even when the body never calls it, and a `shell` or `editShell` entry is
-exec: declare only the roles a workflow calls.
+Under `--require-grants`, a workflow on `readers` needs no `--grant` at all, but every other entry
+in a roster needs one even when the body never calls it. `Researcher` can contact any host, so it is
+not in `readers`: list it from `std.roles`. A `shell` or `editShell` entry is exec: declare only the
+roles a workflow calls.
 
 ## Data, helpers and flow
 
@@ -887,13 +888,13 @@ answer from the numbered claims only (`<id>/synthesize`). Leads past `reads` are
 <!-- skills-check: example pattern-std-research -->
 
 ```ts
-import { defineWorkflow, z } from '../../src/index.js';
+import { defineRoster, defineWorkflow, z } from '../../src/index.js';
 import * as std from '../../src/std/index.js';
 
 export default defineWorkflow({
   name: 'std-research',
   version: '1',
-  roster: std.rosters.readers,
+  roster: defineRoster({ Researcher: std.roles.Researcher, Writer: std.roles.Writer }),
   input: z.object({ question: z.string().min(1), reads: std.types.limit(6, 20) }),
   output: std.patterns.ResearchResult,
   // Researchers search the web from each default angle and read; the tool-free Writer cites.
@@ -911,7 +912,8 @@ export default defineWorkflow({
 });
 ```
 
-**Cost:** one call per angle, at most `reads` reads and one synthesis.
+**Cost:** one call per angle, at most `reads` reads and one synthesis. Under `--require-grants`, the
+researcher needs a network grant.
 
 ## Parallel edits
 

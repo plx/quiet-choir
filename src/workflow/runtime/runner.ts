@@ -168,6 +168,7 @@ import {
   resolveProfileCall,
   validateProfileOverrides,
 } from './profiles.js';
+import { isRunWideGrant } from './access-class.js';
 import type { ProfileOverride, ResolvedRole, RoleRequest } from './profiles-model.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve } from 'node:path';
@@ -531,8 +532,8 @@ export interface RunOptions extends WorkflowCodeOptions {
   /** Sticky named limit rules, appended on resume; policyReset clears them as well. */
   readonly profileOverrides?: readonly ProfileOverride[];
   /**
-   * Authorize elevated roster entries by name, by access class (write/exec) or with all; saved
-   * across resumes. Names are validated and saved, and named grants pin their capabilities, whether
+   * Authorize elevated roster entries by name, or the whole run and its children by access class
+   * (write, network, exec) or with all; saved across resumes. Names are validated and saved, and named grants pin their capabilities, whether
    * or not the layer is on; they are checked only under `requireGrants`.
    */
   readonly grants?: readonly string[];
@@ -955,7 +956,7 @@ export async function runWorkflow<
   const incomingProfiles = validateProfileOverrides(options.profileOverrides ?? [], capabilities);
   const incomingGrants = grantsSchema.parse(jsonValue(options.grants ?? []));
   for (const grant of incomingGrants)
-    if (!['write', 'exec', 'all'].includes(grant) && !Object.hasOwn(capabilities.profiles, grant))
+    if (!isRunWideGrant(grant) && !Object.hasOwn(capabilities.profiles, grant))
       throw new Error(`Unknown grant: ${grant}.`);
   const incomingPolicy = validatePolicy(options.policy ?? [], options.allowModelOverride ?? false);
   if (options.forkFrom !== undefined && options.resume)
@@ -3848,7 +3849,7 @@ export async function runWorkflow<
             : harness === 'codex'
               ? context.codex
               : (context.agent as (name: string) => AgentClient<AgentOptions>)(harness),
-          entry,
+          { name: entry, harness },
           bindHooks(harness),
         ),
       (binding) => (leaf, settings) => decideCall(leaf, settings, binding),

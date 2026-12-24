@@ -19,6 +19,10 @@ Amended by #783: the names in `options.profiles` are checked in every run, befor
 instead of being ignored without `requireGrants`. `ctx.workflow` also types them from both rosters.
 See the #783 amendment of [ADR 0063](0063-bound-agents-and-typed-rosters.md).
 
+Amended by #873 (2026-12-24): under `requireGrants`, a child role that a run-wide grant covers needs
+no parent role and is not refused for exceeding one, unless `options.profiles` maps it. See the #873
+amendment of [ADR 0063](0063-bound-agents-and-typed-rosters.md).
+
 ## Context
 
 Handwritten scoped contexts cannot record child identity, describe required input or reliably

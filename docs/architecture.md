@@ -119,10 +119,11 @@ and `readRun` share working-directory and storage resolution.
 
 The plain-data roster publishes a capability manifest without running the body. Strict call sites,
 an opt-in (`strictProfiles: true`), prohibit raw capability replacements. Under the opt-in
-`requireGrants` layer the core preflights write/exec grants for roster entries, checks elevated raw
-calls before invocation and bounds child roles by their parent's; named grants are pinned to
-tools/permissions/sandbox and saved for resume. Entry names and limits are policy; resolved semantic
-controls remain identity. See [ADR 0010](decisions/0010-agent-profiles-and-grants.md), as amended by
+`requireGrants` layer the core preflights write, network and exec grants for roster entries, checks
+elevated raw calls before invocation and bounds child roles that no run-wide grant covers by their
+parent's; named grants are pinned to tools/permissions/sandbox and saved for resume. Entry names and
+limits are policy; resolved semantic controls remain identity. See
+[ADR 0010](decisions/0010-agent-profiles-and-grants.md), as amended by
 [ADR 0063](decisions/0063-bound-agents-and-typed-rosters.md) §5.
 
 The core resolves configuration isolation before agent identity, defaulting to `restricted`.

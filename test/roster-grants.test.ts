@@ -416,7 +416,9 @@ describe('launch grants on named entries', () => {
       throw new Error('Expected a refusal.');
     };
     expect(refusal({})).toEqual(['WebSerch']);
-    expect(refusal({ webSearch: 'live' })).toEqual([]);
+    // Live search is not exec, so the misspelled name is still the only cause.
+    expect(refusal({ webSearch: 'live' })).toEqual(['WebSerch']);
+    expect(refusal({ isolation: 'inherit' })).toEqual([]);
   });
 
   // Refused at launch: --grant write does not cover an exec entry.
@@ -512,11 +514,11 @@ describe('launch grants on named entries', () => {
       'read',
       'read',
       'read',
-      'exec',
+      'read+network',
     ]);
     const options = { stateDir, input: null, harness };
     await expect(runs.run(definition('live'), { ...options, runId: 'bare' })).rejects.toThrow(
-      'Role Searcher requires exec access.',
+      'Role Searcher requires read+network access.',
     );
     // A named grant pins the mode, so a later change to live needs a new grant.
     await expect(
@@ -524,11 +526,140 @@ describe('launch grants on named entries', () => {
     ).rejects.toThrow('pause');
     stop = false;
     await expect(runs.run(definition('live'), { ...options, runId, resume: true })).rejects.toThrow(
-      'Role Searcher requires exec access.',
+      'Role Searcher requires read+network access.',
     );
     expect(invoke).not.toHaveBeenCalled();
     await runs.run(definition('live'), { ...options, runId, resume: true, grants: ['Searcher'] });
     expect(invoke.mock.calls[0]?.[0].options).toMatchObject({ webSearch: 'live' });
+  });
+
+  it('needs a network grant for WebFetch, by name or for the run (#779)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const definition = (tools: string[]) =>
+      defineWorkflow({
+        ...base,
+        requireGrants: true,
+        roster: defineRoster({ Researcher: { harness: 'claude', tools } }),
+        async run(ctx) {
+          return (await ctx.roster.Researcher.text('look', { prompt })).output;
+        },
+      });
+    const web = definition(['Read', 'WebSearch', 'WebFetch']);
+    expect(capabilityManifest(web)).toMatchObject({
+      profiles: { Researcher: { access: 'read+network', claudeAccess: 'read+network' } },
+      requiredGrants: ['Researcher'],
+    });
+    const launch = (workflow: typeof web, id: string, grants: string[] = []) =>
+      runs.run(workflow, { stateDir, runId: id, input: null, harness, grants });
+    const refusal =
+      'Role Researcher requires read+network access. Retry with --grant Researcher, --grant network, or --grant all.';
+    await expect(launch(web, 'bare')).rejects.toThrow(refusal);
+    // A write grant is about files, so it does not open the network.
+    await expect(launch(web, 'files', ['write'])).rejects.toThrow(refusal);
+    expect(invoke).not.toHaveBeenCalled();
+    for (const grant of ['Researcher', 'network', 'exec', 'all'])
+      expect((await launch(web, `with-${grant}`, [grant])).status).toBe('completed');
+    // Web search runs at the provider, so a role that only searches needs none.
+    const search = definition(['Read', 'WebSearch']);
+    expect(capabilityManifest(search).requiredGrants).toEqual([]);
+    expect((await launch(search, 'search')).status).toBe('completed');
+  });
+
+  it('needs write and network for Codex network access, together or by name (#779)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const definition = defineWorkflow({
+      ...base,
+      requireGrants: true,
+      roster: defineRoster({
+        Installer: { harness: 'codex', sandbox: 'workspace-write', networkAccess: true },
+      }),
+      async run(ctx) {
+        return (await ctx.roster.Installer.text('install', { prompt })).output;
+      },
+    });
+    const launch = (id: string, grants: string[]) =>
+      runs.run(definition, { stateDir, runId: id, input: null, harness, grants });
+    for (const grant of ['write', 'network'])
+      await expect(launch(`only-${grant}`, [grant])).rejects.toThrow(
+        'Role Installer requires write+network access. Retry with --grant Installer, --grant write --grant network, or --grant all.',
+      );
+    expect(invoke).not.toHaveBeenCalled();
+    for (const grants of [['write', 'network'], ['Installer'], ['exec']])
+      expect((await launch(`with-${grants.join('-')}`, grants)).status).toBe('completed');
+  });
+
+  it('asks a raw WebFetch call for the run-wide network grant, and records the cause (#779)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { harness } = fake();
+    const definition = defineWorkflow({
+      ...base,
+      requireGrants: true,
+      async run(ctx) {
+        return (await ctx.claude.text('fetch', { prompt, tools: ['WebFetch'] })).output;
+      },
+    });
+    const options = { stateDir, runId, input: null, harness };
+    await expect(runs.run(definition, options)).rejects.toThrow(
+      'Role text requires read+network access for call-site capability overrides, which roster entry grants do not cover. Retry with --grant network or --grant all.',
+    );
+    const record = await readRun({ stateDir, runId });
+    expect(record.recoveryCause).toMatchObject({ kind: 'grant', access: 'read+network' });
+    expect(record.recoveryHint).toContain("set grants: ['network'] (or grants: ['all'])");
+    const resumed = await runs.run(definition, { ...options, resume: true, grants: ['network'] });
+    expect(resumed.status).toBe('completed');
+  });
+
+  it('needs a run-wide grant for a call with rules that bind added, also in a child (#745)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const roster = defineRoster({
+      Tester: { harness: 'claude', tools: ['Bash'], allowedTools: ['Bash(git log:*)'] },
+    });
+    const child = defineWorkflow({
+      ...base,
+      name: 'child',
+      roster,
+      async run(ctx) {
+        const tester = ctx.roster.Tester.bind({ allowedTools: ['Bash(swift test:*)'] });
+        return (await tester.text('check', { prompt })).output;
+      },
+    });
+    const parent = defineWorkflow({
+      ...base,
+      requireGrants: true,
+      roster,
+      async run(ctx) {
+        await ctx.roster.Tester.text('declared', { prompt });
+        const tester = ctx.roster.Tester.bind({ allowedTools: ['Bash(swift test:*)'] });
+        await tester.text('check', { prompt });
+        return ctx.workflow('child', child, null);
+      },
+    });
+    const options = { stateDir, runId, input: null, harness };
+    // The named grant covers the entry as declared, not the rules added to it.
+    await expect(runs.run(parent, { ...options, grants: ['Tester'] })).rejects.toThrow(
+      'Role Tester requires exec access for call-site capability overrides, which roster entry grants do not cover. Retry with --grant exec or --grant all.',
+    );
+    expect(invoke.mock.calls.map(([request]) => request.stepId)).toEqual(['declared']);
+    await runs.run(parent, { ...options, resume: true, grants: ['exec'] });
+    expect(invoke.mock.calls.map(([request]) => request.stepId)).toEqual([
+      'declared',
+      'check',
+      'child/check',
+    ]);
+    expect(invoke.mock.calls[2]?.[0].options).toMatchObject({
+      allowedTools: ['Bash(git log:*)', 'Bash(swift test:*)'],
+    });
   });
 
   // Refused at launch: the registered harness reports exec for the entry's tools.

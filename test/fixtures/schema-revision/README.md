@@ -738,6 +738,17 @@ empty, so only `run.json` is checked in. The temporary paths are scrubbed to `/f
 key of the cache entry is not the digest of its path. The file was formatted with Prettier; nothing
 else was edited. Its read-view digest was computed on the same unmodified main from this file.
 
+`network-roles-checkpoint.json` was generated the same way at origin/main `5645dc3`, before the
+access classes `read+network` and `write+network` (#779) entered `capabilities` in revision 30. Its
+run ID is `revision-twenty-eight`, and it carries `schemaRevision: 28`. It ran the definition of the
+network class tests in `test/record-schema-revision.test.ts`, whose body then threw `fixture tail`,
+with `grants: ['Mechanic']`, transcripts off and a harness that answers `ok`. It holds the completed
+steps `prepare`, `look` (a Claude entry with WebFetch, saved as `read` and not in `requiredGrants`)
+and `fix` (a `workspace-write` Codex entry with network access, saved as `exec` and admitted by a
+named grant). The journal was empty, so only `run.json` is checked in. Stack paths are scrubbed to
+`/fixture/...` and the file was formatted with Prettier; its read-view digest was computed on the
+same unmodified main from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

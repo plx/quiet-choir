@@ -1,6 +1,6 @@
 import { Args, Flags, type Interfaces } from '@oclif/core';
 
-import { compactWorkflowMetadata } from '../../cli/workflow-metadata-view.js';
+import { compactWorkflowMetadata, networkAccessLines } from '../../cli/workflow-metadata-view.js';
 import { WorkflowCommand } from '../../cli/workflow-command.js';
 import { workflowFlag } from '../../cli/execute-flags.js';
 import { formatWorkflowDiagnostic } from '../../cli/presentation.js';
@@ -65,9 +65,12 @@ export default class WorkflowValidate extends WorkflowCommand {
               ...result,
               workflow: compactWorkflowMetadata(result.workflow, result.entrypoint),
             },
-        result.package === undefined
-          ? `Validated ${result.workflow.name}@${result.workflow.version} (${result.entrypoint}).`
-          : `Validated ${result.package.name}/${result.workflow.name}@${result.workflow.version} (package ${result.package.name}@${result.package.version}, ${result.entrypoint}).`,
+        [
+          result.package === undefined
+            ? `Validated ${result.workflow.name}@${result.workflow.version} (${result.entrypoint}).`
+            : `Validated ${result.package.name}/${result.workflow.name}@${result.workflow.version} (package ${result.package.name}@${result.package.version}, ${result.entrypoint}).`,
+          ...networkAccessLines(result.workflow),
+        ].join('\n'),
       );
     }
   }

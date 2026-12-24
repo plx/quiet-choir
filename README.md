@@ -613,8 +613,9 @@ The core resolves [roster entries](docs/roster.md) before invoking a harness. Th
 tool-less for Claude, read-only for Codex, and limited to five minutes, 10 Claude turns and $0.50
 per Claude call; `std.claude.ReadOnly` grants file-reading tools and `std.claude.Edit` adds writing.
 Raw call sites may also pass tools or a sandbox unless the workflow sets `strictProfiles: true`.
-Operator grants are opt-in: with `requireGrants: true` or `--require-grants`, write and exec entries
-need `--grant Entry` at launch and child roles are bounded by their parent's. `tools` implies
+Operator grants are opt-in: with `requireGrants: true` or `--require-grants`, entries that can
+write, run commands or contact any host need `--grant Entry` at launch and child roles are bounded
+by their parent's, unless a run-wide grant such as `--grant exec` covers them. `tools` implies
 `allowedTools` unless explicitly narrowed. Claude defaults to `dontAsk`; allowed rules add to
 applicable native permissions. Codex uses approval policy `never`. Restricted Claude calls suppress
 inherited hooks/MCP; explicit opt-ins and managed policy still apply. Retained protocol data is

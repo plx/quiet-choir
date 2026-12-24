@@ -617,7 +617,15 @@ records read and resume unchanged. A revision-27 build cannot read a record that
 nested-only: the checkout of a `ctx.worktree` handle in `worktrees.caches` gains the optional
 `preparedPaths`, the names of what `worktrees.setup` put there. Revision-28 records read and resume
 unchanged. If such a run still has the checkout, its next step counts every ignored file in it as
-prepared. A revision-28 build refuses to rewrite a revision-29 record.
+prepared. A revision-28 build refuses to rewrite a revision-29 record. Revision 30 (#779) is
+nested-only: the access classes of a role in `capabilities` gain `read+network` and `write+network`
+([access classes](roster.md#access-classes)). Older records read unchanged, with the old classes. A
+resume classes the roles again, so under `requireGrants` a role with WebFetch needs a grant that it
+did not need before, while a named grant of a Codex role with network access keeps its pin.
+Completed steps are reused. The request summary of a step and its attempts also gains the optional
+`allowedTools` (#745): the allowed rules of a Claude call, present when they do more than repeat
+`tools`. A revision-29 build cannot read a record with a role of a new class (`run.incompatible`),
+and refuses to rewrite any other revision-30 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

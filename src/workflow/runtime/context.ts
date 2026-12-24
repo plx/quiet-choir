@@ -63,7 +63,7 @@ export function bindContext(
           : harness === 'codex'
             ? codex
             : client(context.agent(harness as Parameters<WorkflowContext['agent']>[0]), harness),
-        entry,
+        { name: entry, harness },
         scopedHooks(harness),
       ),
     // Bound like ctx.decide, so `ctx.within(p).roster.Name.decide('t', …)` records `p/t`.

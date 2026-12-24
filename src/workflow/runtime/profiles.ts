@@ -27,6 +27,13 @@ import { unrecognizedClaudeTools } from '../../harnesses/builtins/claude-tools.j
 import { codexBlock, legacyEffort, rejectRenamedEffort } from './effort-compat.js';
 import { profileForbiddenHarnessOptions, roleLimitKeys } from './registered-option-keys.js';
 import { compileRoster } from './roster.js';
+import {
+  accessClasses,
+  accessWords,
+  isElevated,
+  joinAccess,
+  runWideGrantsCover,
+} from './access-class.js';
 
 const nameSchema = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/u);
 const limits = {
@@ -48,7 +55,7 @@ const fields = {
   isolation: harnessIsolationSchema.optional(),
   ...limits,
   description: z.string().optional(),
-  access: z.enum(['none', 'read', 'write', 'exec']).optional(),
+  access: z.enum(accessClasses).optional(),
   expectsToolUse: z.boolean().optional(),
   onPermissionDenied: z.enum(['warn', 'fail']).optional(),
   claude: z
@@ -103,29 +110,29 @@ const reservedRoleNames: readonly string[] = [
   'text',
   'readonly',
   'edit',
-  'all',
-  'none',
-  'read',
-  'write',
-  'exec',
+  ...accessWords,
   'constructor',
   'prototype',
   '__proto__',
 ];
-const rank: Record<AccessClass, number> = { none: 0, read: 1, write: 2, exec: 3 };
+const toolClasses: ReadonlyMap<string, AccessClass> = new Map<string, AccessClass>([
+  ['Read', 'read'],
+  ['Grep', 'read'],
+  ['Glob', 'read'],
+  // The provider runs the search, so the agent does not choose the host.
+  ['WebSearch', 'read'],
+  // The agent chooses the URL, so a page it read can make it send text to any host (#779).
+  ['WebFetch', 'read+network'],
+  ['Edit', 'write'],
+  ['Write', 'write'],
+  ['NotebookEdit', 'write'],
+]);
 
 /** Infer exposed tool access conservatively; unknown/MCP tools require exec. @internal */
 export function toolAccess(tools: readonly string[]): AccessClass {
-  let access: AccessClass = 'none';
-  for (const tool of tools) {
-    const next = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch'].includes(tool)
-      ? 'read'
-      : ['Edit', 'Write', 'NotebookEdit'].includes(tool)
-        ? 'write'
-        : 'exec';
-    if (rank[next] > rank[access]) access = next;
-  }
-  return access;
+  return tools
+    .map((tool) => toolClasses.get(tool) ?? 'exec')
+    .reduce<AccessClass>(joinAccess, 'none');
 }
 
 /**
@@ -207,7 +214,7 @@ export function elevatedRoleNames(
   return [...new Set([manifest.defaultProfile, ...declaredRoleNames(definition)])].filter(
     (name) => {
       const role = Object.hasOwn(manifest.profiles, name) ? manifest.profiles[name] : undefined;
-      return role !== undefined && rank[role.access] >= rank.write;
+      return role !== undefined && isElevated(role.access);
     },
   );
 }
@@ -290,7 +297,7 @@ export function resolveCapabilities(
     const codexAccess = controlAccess('codex', { ...data.codex, sandbox });
     validateAgentOptions('claude', { ...data.claude, tools, allowedTools, prompt: '' });
     validateAgentOptions('codex', { ...data.codex, sandbox, prompt: '' });
-    let access = rank[claudeAccess] > rank[codexAccess] ? claudeAccess : codexAccess;
+    let access = joinAccess(claudeAccess, codexAccess);
     for (const registered of Object.keys(data.harnesses ?? {}))
       if (!registrations.has(registered))
         throw new Error(`Role ${name} configures undeclared harness ${registered}.`);
@@ -319,7 +326,7 @@ export function resolveCapabilities(
       });
       harnessAccess[registered] = contract.access;
       harnessCapabilities[registered] = contract.controls;
-      if (rank[contract.access] > rank[access]) access = contract.access;
+      access = joinAccess(access, contract.access);
     }
     // A roster entry's access is its pinned harness's alone, not the cross-harness maximum.
     if (pin !== undefined)
@@ -475,10 +482,8 @@ export function requireGrant(
   unrecognized?: readonly string[],
 ): void {
   if (
-    rank[access] < rank.write ||
-    grants.includes('all') ||
-    grants.includes('exec') ||
-    (access === 'write' && grants.includes('write')) ||
+    !isElevated(access) ||
+    runWideGrantsCover(access, grants) ||
     (grants.includes(profile.name) && pins[profile.name] === profileGrantDigest(profile))
   )
     return;
@@ -494,9 +499,10 @@ export function requireGrant(
 /**
  * Resolve a call's role and semantics. Under `requireGrants` an elevated call needs a grant, and
  * raw capability calls need class grants; otherwise no grant is checked. A roster entry (a role
- * with a `harness` pin) runs only on that harness, and a call's `addDirs` are appended to the
- * entry's own (ADR 0063 §1). A registered harness's schema parses the merged call once; `authored`
- * is that input, for a later check that adds policy values. @internal
+ * with a `harness` pin) runs only on that harness, and a call's `addDirs`, as well as the
+ * `allowedTools` rules that `bind` added, are appended to the entry's own (ADR 0063 §1). A
+ * registered harness's schema parses the merged call once; `authored` is that input, for a later
+ * check that adds policy values. @internal
  */
 export function resolveProfileCall(
   manifest: CapabilityManifest,
@@ -582,6 +588,10 @@ export function resolveProfileCall(
   Reflect.deleteProperty(overrides, 'profile');
   const resolved = { ...profile[harness], ...overrides, ...appended(profile[harness].addDirs) };
   if (harness === 'claude') {
+    // Rules that `bind` added to a roster agent are appended too, so they cannot drop one (#745).
+    const rules = (call as RoleRequest<ClaudeOptions>).allowedTools;
+    if (profile.harness !== undefined && rules !== undefined)
+      Object.assign(resolved, { allowedTools: [...profile.claude.allowedTools, ...rules] });
     const claude = resolved as ClaudeOptions;
     const tools = claude.tools ?? [];
     const allowedTools =
@@ -625,7 +635,7 @@ const resolvedProfileSchema = z.strictObject({
     .string()
     .regex(/^[a-z][a-z0-9-]{0,31}$/u)
     .optional(),
-  harnessAccess: z.record(z.string(), z.enum(['none', 'read', 'write', 'exec'])).optional(),
+  harnessAccess: z.record(z.string(), z.enum(accessClasses)).optional(),
   harnessCapabilities: z.record(z.string(), z.record(z.string(), z.json())).optional(),
   name: nameSchema,
   environment: z
@@ -646,9 +656,9 @@ const resolvedProfileSchema = z.strictObject({
       harnesses: z.record(z.string(), z.record(z.string(), redactedControlSchema)).optional(),
     })
     .optional(),
-  access: z.enum(['none', 'read', 'write', 'exec']),
-  claudeAccess: z.enum(['none', 'read', 'write', 'exec']),
-  codexAccess: z.enum(['read', 'write', 'exec']),
+  access: z.enum(accessClasses),
+  claudeAccess: z.enum(accessClasses),
+  codexAccess: z.enum(accessClasses).exclude(['none']),
   claude: fields.claude.unwrap().extend({
     tools: z.array(z.string()),
     allowedTools: z.array(z.string()),
@@ -845,15 +855,16 @@ export function controlAccess(
     value.harnessProfile !== undefined ||
     value.config !== undefined ||
     (value.extraArgs?.length ?? 0) > 0 ||
-    value.env !== undefined ||
-    value.networkAccess === true ||
-    value.webSearch === 'live'
+    value.env !== undefined
   )
     return 'exec';
-  if (harness === 'codex')
-    return value.sandbox === 'workspace-write' || (value.addDirs?.length ?? 0) > 0
-      ? 'write'
-      : 'read';
+  if (harness === 'codex') {
+    const files =
+      value.sandbox === 'workspace-write' || (value.addDirs?.length ?? 0) > 0 ? 'write' : 'read';
+    // networkAccess opens the network inside the sandbox, which still confines the writes. It
+    // requires workspace-write, so it is always write as well.
+    return value.networkAccess === true || value.webSearch === 'live' ? `${files}+network` : files;
+  }
   const tools = toolAccess(value.tools ?? []);
   if (tools === 'none' && (value.addDirs?.length ?? 0) > 0) return 'read';
   return tools;
@@ -874,7 +885,7 @@ export function registeredCapabilities(
   options: Readonly<Record<string, unknown>>,
 ): { access: AccessClass; controls: Record<string, JsonValue> } {
   const access = definition.access ? definition.access(options as never) : 'exec';
-  if (!Object.hasOwn(rank, access))
+  if (!accessClasses.includes(access))
     throw new Error(`Harness ${definition.name} returned an invalid access class.`);
   const controls = Object.fromEntries(
     (definition.capabilityKeys ?? [])

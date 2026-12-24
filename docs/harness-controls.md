@@ -27,12 +27,12 @@ nothing, so it is not a capability control. See [harness isolation](harness-isol
 Codex `webSearch` sets the hosted search tool that a request offers, sent as
 `--config web_search="..."`:
 
-| `webSearch` | Tool offered                                      | Access |
-| ----------- | ------------------------------------------------- | ------ |
-| `disabled`  | none                                              | `read` |
-| `cached`    | search with `external_web_access: false`          | `read` |
-| `live`      | search with `external_web_access: true`           | `exec` |
-| unset       | Codex's own default; quiet-choir sends no setting | `read` |
+| `webSearch` | Tool offered                                      | Access          |
+| ----------- | ------------------------------------------------- | --------------- |
+| `disabled`  | none                                              | `read`          |
+| `cached`    | search with `external_web_access: false`          | `read`          |
+| `live`      | search with `external_web_access: true`           | adds `+network` |
+| unset       | Codex's own default; quiet-choir sends no setting | `read`          |
 
 Under restricted isolation the tested Codex versions default to `cached`, so a Codex call that sets
 nothing, one from `std.codex.Text` included, is offered cached search. Add `webSearch: 'disabled'`
@@ -45,9 +45,10 @@ and escape args. `strictProfiles: true` (opt-in; the default is `false`) rejects
 call sites and in `bind`, so they belong on a roster entry; see
 [strict call sites](roster.md#strict-call-sites). Raw calls can supply role prompts, models, effort,
 fallbacks and image attachments per call; a roster call fixes all of them on its entry except Codex
-`images`. Native configuration/agent/escape/env controls, enabled network access and live Codex web
-search are conservatively classified as **exec** access, and Codex additional writable directories
-as write access; Claude directories alone grant no tools. Under
+`images`. Native configuration/agent/escape/env controls are conservatively classified as **exec**
+access, and Codex additional writable directories as write access. Enabled network access and live
+Codex web search add **network** access, as Claude's WebFetch does
+([access classes](roster.md#access-classes)); Claude directories alone grant no tools. Under
 [`requireGrants`](roster.md#requiregrants-launch-grants-and-pins) those classes need launch grants,
 and named grants pin these declared controls and require renewal when they change.
 
