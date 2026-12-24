@@ -14,6 +14,13 @@
   (`savedReports`). An attempt whose last report was refused now keeps that report as its `response`
   however the session ended; before, a session that ended at a limit kept its last message. A fork
   never uses such a report. Run records use schema revision 37.
+- Name what really repeats an agent call after a saved limit failure (#944). The message of a
+  `turn-limit`, `budget-limit` or `idle-timeout` failure always advised
+  `--resume --profile <Role>.<limit>=<value>`. When `onError: 'return'` saves the failure, on the
+  call itself or on a settled map or child around it, a resume replays it and never repeats the
+  call. The message now says so and names a new run, or a fork with `--invalidate <step>`, with the
+  higher limit. A call that fails the run keeps the old advice. Messages that are already saved stay
+  as they are.
 - Give a call that lost its connection the kind `network` (#950; amends ADR 0007, 0008, 0021, 0025
   and 0068). It was `unknown`, so `retry: { on: ['transient'] }` did not repeat it, and a settled
   map saved it as a final failure. `network` is one of the transient kinds and is in

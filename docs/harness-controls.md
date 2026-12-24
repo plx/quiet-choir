@@ -158,10 +158,11 @@ parser still holds a chunk, that backpressure is not counted. On expiry the grou
 then SIGKILL after the cleanup grace, as for `timeoutMs`
 ([process lifecycle](process-lifecycle.md#deadlines-and-cleanup)). The failure has kind
 `idle-timeout`, distinct from `timeout`, and its message suggests
-`--resume --profile <role>.idleTimeoutMs=<double>`. `retry.on: ['idle-timeout']` retries only
-stalls, and `'transient'` includes them. Size the deadline above the longest silent stretch: a long
-command under Codex, a quiet tool, or long silent reasoning ends the same way on every retry, so a
-too-small deadline turns `'transient'` retries into repeated failures.
+`--resume --profile <role>.idleTimeoutMs=<double>`, or a new run or a fork with that limit when the
+failure is saved. `retry.on: ['idle-timeout']` retries only stalls, and `'transient'` includes them.
+Size the deadline above the longest silent stretch: a long command under Codex, a quiet tool, or
+long silent reasoning ends the same way on every retry, so a too-small deadline turns `'transient'`
+retries into repeated failures.
 
 Each attempt's `diagnostics.toolUses` counts tool calls from the parsed stream (not from the lossy
 progress events): Claude assistant `tool_use` blocks by ID, without the `StructuredOutput` tool that

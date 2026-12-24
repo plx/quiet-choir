@@ -66,6 +66,8 @@ class as `timeout`. The trade-off is documented: a tool or reasoning stretch tha
 longer than the deadline fails the same way on every retry, so the deadline must exceed the longest
 silent stretch. The runner adds a resume hint like the turn and budget hints:
 `Retry: --resume --profile <p>.idleTimeoutMs=<2n>`, plus a `--policy` note when a step rule set it.
+(Since #944 the three hints name a new run or a fork instead when the failure is saved, because a
+resume replays it.)
 
 **Counting tool use in the stream parser.** Progress events are throttled to one per 100 ms and
 lossy, so a count built from them would be wrong. `HarnessStream` counts while parsing every line

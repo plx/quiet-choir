@@ -311,8 +311,9 @@ invalid input fails before the run starts.
   land guards; see the [`checks` rules](../../docs/github.md#reads).
 - Claude Code runs headless with the roster's `allowedTools` shell patterns (or a `toolchain`'s); a
   command a prompt does not anticipate is denied rather than prompted. The roster limits (for
-  example `Surgeon` at 200 turns, USD 25 and two hours) can be raised on resume with
-  `--profile Surgeon.maxTurns=…`.
+  example `Surgeon` at 200 turns, USD 25 and two hours) can be raised with
+  `--profile Surgeon.maxTurns=…`. An agent that hits its limit does not fail the run, so a resume
+  does not call it again: start a new run with the higher limit.
 - `HOST/OWNER/REPO` (GitHub Enterprise) is not supported by the remaining raw `gh` calls: the head
   repository check before the sync, and the polls that wait for a pushed head, a closing link and a
   closed issue.

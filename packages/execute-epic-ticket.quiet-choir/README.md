@@ -273,7 +273,9 @@ without a `ticket` or an unknown `until` fails before the run starts.
   is pruned from the scoped fetch, so it is pushed afresh with no lease.
 - Claude Code runs headless with the roster's `allowedTools` shell patterns (or a `toolchain`'s); a
   command a prompt does not anticipate is denied. The Situation fragment lists exactly what the run
-  allows. The roster limits can be raised on resume with `--profile Surgeon.maxTurns=…`.
+  allows. The roster limits can be raised with `--profile Surgeon.maxTurns=…`. An agent that hits
+  its limit does not fail the run, so a resume does not call it again: start a new run with the
+  higher limit.
 - The landing child keeps merge-down's own limitations; its README lists them.
 - Under `--require-grants`, pass `--grant exec`. It also covers the landing child. A grant of a
   roster entry, such as `--grant Planner`, is not enough: every agent has a shell and gets its state

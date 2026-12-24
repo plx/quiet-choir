@@ -3977,6 +3977,9 @@ export async function runWorkflow<
                   attempt.sessionId = preserveFirstSessionId(attempt, evidence.sessionId);
                   keepResponse(attempt, evidence);
                 }
+                const { onError, throwOn } = agentOptions;
+                const saves = (kind: ErrorKind): boolean =>
+                  scopes.saves(kind, { settled: onError === 'return', throwOn });
                 if (error instanceof HarnessError) {
                   const denials = error.permissionDenials ?? 0;
                   if (denials > 0)
@@ -3984,13 +3987,14 @@ export async function runWorkflow<
                       `Role ${profile.name}: ${String(denials)} permission denials reported.`,
                     ];
                   throw idleTimeoutError(
-                    profileLimitError(error, id, profile.name, execution),
+                    profileLimitError(error, id, profile.name, execution, saves),
                     id,
                     profile.name,
                     execution,
+                    saves,
                   );
                 }
-                throw idleTimeoutError(error, id, profile.name, execution);
+                throw idleTimeoutError(error, id, profile.name, execution, saves);
               }
               attempt.usage = normalizeUsage(response.usage, request.options.model ?? null);
               if (reviewing) attempt.usage = reviewUsage(attempt.usage);

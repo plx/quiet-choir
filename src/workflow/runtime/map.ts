@@ -235,7 +235,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         };
         mapSignal.throwIfAborted();
         // The settled scope flag follows the journal, not cancelSiblings.
-        const mapScope = scopes.create(mapSignals, { settled: mode === 'return' });
+        const mapScope = scopes.create(mapSignals, { settled: mode === 'return', throwOn });
         let journal: MapRecord | undefined;
         if (mode === 'return') {
           if (

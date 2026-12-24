@@ -704,12 +704,15 @@ effective limits, model/effort and value sources. Entry names and limits are out
 resolved models, tools, sandbox, effort and permission-failure behavior are identity. Changing
 workflow source still requires the usual explicit code acceptance or fork.
 
-Turn/budget errors report the configured cap, role, reported turns and cost (or `unknown`), and a
-suggested resume override. If a matching step `--policy` rule also sets the cap, update or reset
-that rule: it takes precedence over `--profile`. Inspect `steps[id].warnings` for permission-denial
-counts. A role can set `onPermissionDenied: 'fail'` to reject an otherwise successful response with
-kind `permission`; usage/session metadata remains available. Only reported denials are diagnosed,
-and the runtime does not save their tool-input payloads.
+Turn/budget errors report the configured cap, role, reported turns and cost (or `unknown`), and the
+flags that repeat the call with a higher cap. That is a resume for a call that failed the run. A
+failure that `onError: 'return'` saved, on the call or on a settled map or child around it, replays
+on every resume. For it the error names a new run, or a fork with `--invalidate <step>`. If a
+matching step `--policy` rule also sets the cap, update or reset that rule: it takes precedence over
+`--profile`. Inspect `steps[id].warnings` for permission-denial counts. A role can set
+`onPermissionDenied: 'fail'` to reject an otherwise successful response with kind `permission`;
+usage/session metadata remains available. Only reported denials are diagnosed, and the runtime does
+not save their tool-input payloads.
 
 `expectsToolUse` defaults to true when a role grants more than the text baseline: any Claude tool,
 or a Codex sandbox beyond `read-only`. A roster entry looks at its pinned harness only, and an entry
