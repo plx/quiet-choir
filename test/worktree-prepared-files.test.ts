@@ -1,5 +1,6 @@
 // What `worktrees.setup` puts in a checkout stays out of the captured snapshot, also when an agent
-// commits it, forces it in or changes the ignore rules (#913, #924).
+// commits it, forces it in or changes the ignore rules (#913, #924). So does a file that matches
+// `worktrees.captureExclude` (#925).
 import {
   access,
   appendFile,
@@ -561,4 +562,73 @@ it('forgets the names with the checkout, and saves none for a per-call one', asy
     expect(cache.state).toBe('removed');
     expect(cache).not.toHaveProperty('preparedPaths');
   }
+});
+
+describe('a file that matches captureExclude', () => {
+  const captureExclude = ['**/*.log', 'dist/**', 'tmp'];
+  const makeAll: Work = async (cwd) => {
+    await mkdir(join(cwd, 'tmp'));
+    for (const file of ['debug.log', 'dist/x.log', 'dist/built.js', 'dist/kept.js', 'tmp/x'])
+      await writeFile(join(cwd, file), 'mine\n');
+  };
+  const forced = inGit(['add', '-f', '--all', '.', 'dist']);
+
+  it.for([
+    ['a per-call checkout, staged', call, forced],
+    [
+      'a per-call checkout, committed',
+      call,
+      (cwd: string) => forced(cwd).then(() => commitAll(cwd)),
+    ],
+    [
+      'a handle, committed',
+      onHandle('edit'),
+      (cwd: string) => forced(cwd).then(() => commitAll(cwd)),
+    ],
+  ] as const)('stays out of the snapshot of %s', async ([, body, act]) => {
+    const { output, warnings } = await start(
+      body,
+      {
+        async edit(cwd) {
+          await edit(cwd);
+          await makeAll(cwd);
+          await act(cwd);
+        },
+      },
+      { captureExclude },
+    ).run();
+    // Among them, the tracked dist/kept.js keeps its content.
+    expect(output).toMatchObject({ files: [{ path: 'a.txt', status: 'modified' }] });
+    expect(warnings).toBeUndefined();
+  });
+
+  it('keeps a tracked file whose deletion or rename the agent commits', async () => {
+    const { output } = await start(
+      call,
+      {
+        edit: inGit(
+          ['mv', 'a.txt', 'b.txt'],
+          ['rm', '-q', 'dist/kept.js'],
+          ['commit', '-qm', 'mine'],
+        ),
+      },
+      { captureExclude: ['a.txt', 'dist/**'] },
+    ).run();
+    expect(output).toMatchObject({ files: [{ path: 'b.txt', status: 'added' }] });
+  });
+
+  it('is not a change of a read-only call that commits it', async () => {
+    const { output } = await start(
+      async (ctx) =>
+        (await ctx.claude.text('edit', { prompt: 'x', worktree: { access: 'read' } })).worktree,
+      {
+        edit: (cwd) =>
+          makeAll(cwd)
+            .then(() => forced(cwd))
+            .then(() => commitAll(cwd)),
+      },
+      { captureExclude },
+    ).run();
+    expect(output).toEqual({ base, commit: null, ref: null, files: [] });
+  });
 });

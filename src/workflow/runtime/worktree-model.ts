@@ -112,10 +112,11 @@ export interface WorktreePolicy {
    */
   readonly setup?: (context: WorktreeSetupContext) => void | Promise<void>;
   /**
-   * Git glob pathspecs, relative to the repository root, that capture never stages: `tmp/**`
-   * matches everything under `tmp`, and `*.log` matches top-level logs only, because `*` stays
-   * within one directory (prefix `**` and a slash to match at any depth). A matching tracked file
-   * keeps the content it had before the call in the captured snapshot.
+   * Git glob pathspecs, relative to the repository root, for files that stay out of the captured
+   * snapshot, also when the agent stages or commits them: `tmp/**` matches everything under `tmp`,
+   * and `*.log` matches top-level logs only, because `*` stays within one directory (prefix `**` and
+   * a slash to match at any depth). A matching tracked file keeps the content it had before the call
+   * in the captured snapshot.
    */
   readonly captureExclude?: readonly string[];
 }

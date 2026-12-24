@@ -160,7 +160,7 @@ function creationWasKilled(
 
 /** Whether `file` is a regular file with exactly the bytes of the Git blob `oid`, unconverted. */
 async function holdsBlob(file: string, oid: string): Promise<boolean> {
-  // It may be gone: `captureExclude` keeps a file staged that the agent deleted.
+  // It may be gone: `git add` does not look at a file that the agent marked with --skip-worktree.
   const info = await lstat(file).catch(() => undefined);
   if (!info?.isFile()) return false;
   const hash = createHash(oid.length === 40 ? 'sha1' : 'sha256');
@@ -598,23 +598,26 @@ export class RunWorktrees {
   }
 
   /**
-   * Put the `prepared` files that are in the index back to their state in `start`, and return their
-   * names. They get there when an agent commits everything, forces them in, or changes the ignore
-   * rules. An exclusion in `git add` cannot do this: Git refuses one that names an ignored file.
+   * Put the files in the index that a snapshot leaves out back to their state in `start`: the
+   * `prepared` ones, and those that match `captureExclude`. They get there when an agent commits
+   * everything, forces them in, or changes the ignore rules, and an exclusion in `git add` does not
+   * take them out. Returns the prepared names that were there, for a warning. The patterns are the
+   * author's own choice, so nothing reports their matches.
    */
-  private async leaveOutPrepared(
+  private async leaveOut(
     path: string,
     start: string,
     prepared: ReadonlySet<string>,
     invocation: HarnessInvocation,
   ): Promise<string[]> {
-    if (!prepared.size) return [];
     const git = this.driver();
-    const changed = await git.run(
-      path,
-      ['diff-index', '--cached', '-z', '--no-renames', '--name-only', start, '--'],
-      invocation,
-    );
+    const changed = prepared.size
+      ? await git.run(
+          path,
+          ['diff-index', '--cached', '-z', '--no-renames', '--name-only', start, '--'],
+          invocation,
+        )
+      : { stdout: '' };
     const names = [
       ...new Set(changed.stdout.split('\0').flatMap((file) => coveringName(file, prepared) ?? [])),
     ];
@@ -624,12 +627,16 @@ export class RunWorktrees {
       throw new Error(
         `Cannot leave files that worktrees.setup created out of the snapshot, because their names are not valid UTF-8: ${fileList(undecodable)}.`,
       );
-    if (names.length)
+    const specs = [
+      ...names.map((name) => `:(top,literal)${name}\0`),
+      ...(this.policy.captureExclude ?? []).map((pattern) => `:(top,glob)${pattern}\0`),
+    ];
+    if (specs.length)
       await git.run(
         path,
         ['reset', '--quiet', start, '--pathspec-from-file=-', '--pathspec-file-nul'],
         invocation,
-        { input: names.map((name) => `:(top,literal)${name}\0`).join('') },
+        { input: specs.join('') },
       );
     return names;
   }
@@ -660,7 +667,7 @@ export class RunWorktrees {
         ),
       },
     );
-    const left = await this.leaveOutPrepared(path, start, prepared, invocation);
+    const left = await this.leaveOut(path, start, prepared, invocation);
     const modified = await git.run(
       path,
       ['diff-index', '--cached', '-z', '--no-renames', '--diff-filter=M', start, '--'],

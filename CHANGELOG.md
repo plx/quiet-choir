@@ -23,6 +23,11 @@
   now claims the steps, settled maps and child frames that the item had completed, and has
   `attempts: 1`. The mapper does not run again. A run that already failed this way must be forked.
   ADR 0008 names two rare kinds of work that are still not claimed.
+- Keep a file that matches `worktrees.captureExclude` out of the snapshot also when the agent staged
+  or committed it (#925; amends ADR 0022). The patterns applied only to what the runtime staged, so
+  an agent that ran `git add -A && git commit` put its `debug.log` into the change. Such a file now
+  goes back to its state before the call, without a warning, and an `access: 'read'` call no longer
+  fails over it.
 - Keep an isolated step's work when the agent ignores what `worktrees.setup` created (#924; amends
   ADR 0022). If setup linked `node_modules` and the agent added that name to `.gitignore`, the
   capture failed with Git's `The following paths are ignored`, and the step failed after the agent

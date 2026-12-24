@@ -298,8 +298,7 @@ const change = {
 const merged = await ctx.merge('integrate', [change]);
 ```
 
-`worktrees.captureExclude` keeps known by-products out of the snapshots instead, unless the agent
-stages or commits them itself.
+`worktrees.captureExclude` keeps known by-products out of the snapshots instead.
 
 Handles belong to one run. Forks create new handles; immutable `WorktreeChange` results can be
 reused from the source run. Cleaning a fork never removes source-owned caches or pins.
@@ -610,12 +609,12 @@ changes that file, or anything in an ignored directory that a step made, the fil
 directory counts as prepared from then on. If setup fails or is interrupted on a handle, the runtime
 cannot tell the two apart, and every ignored file in the checkout then counts as prepared.
 
-`captureExclude` lists Git glob pathspecs, relative to the repository root, that capture never
-stages. `*` stays within one directory and `**` spans directories: `tmp/**` is everything under
-`tmp`, `*.log` is top-level logs, and `**/*.log` is logs at any depth. A matching tracked file keeps
-its previous content in the snapshot. Files that match neither list are still captured. The patterns
-apply only to what the runtime stages: a matching file that the agent itself staged or committed is
-captured.
+`captureExclude` lists Git glob pathspecs, relative to the repository root, for files that stay out
+of the snapshot. `*` stays within one directory and `**` spans directories: `tmp/**` is everything
+under `tmp`, `*.log` is top-level logs, and `**/*.log` is logs at any depth. This also holds for a
+file that the agent stages or commits itself. A matching tracked file keeps its previous content in
+the snapshot. The patterns are your own choice, so the run does not warn about what they leave out.
+Files that match neither list are still captured.
 
 A captured symlink whose target is absolute, or climbs out of the repository from the link's
 directory (judged lexically, without following other links), adds a worktree warning naming the

@@ -136,19 +136,26 @@ it('captures a new mode with the stored content', async () => {
   expect(await command('ls-tree', '--format=%(objectmode)', commit, 'win.txt')).toBe('100755');
 });
 
-it('captures a call that staged an excluded file and then deleted it', async () => {
-  const receipt = await run(
-    edit(),
-    async (cwd) => {
-      await writeFile(join(cwd, 'a.md'), 'staged\n');
-      await git.run(cwd, ['add', 'a.md'], testInvocation());
-      await rm(join(cwd, 'a.md'));
-      await writeFile(join(cwd, 'b.md'), 'mine\n');
-    },
-    ['a.md'],
-  );
-  expect(receipt).toMatchObject({ files: [{ path: 'a.md' }, { path: 'b.md' }] });
-});
+it.for([
+  ['an excluded file', ['a.md'], [], ['b.md']],
+  ['a file that Git is told to skip', [], ['--skip-worktree'], ['a.md', 'b.md']],
+] as const)(
+  'captures a call that staged %s and then deleted it',
+  async ([, captureExclude, flags, captured]) => {
+    const receipt = await run(
+      edit(),
+      async (cwd) => {
+        await writeFile(join(cwd, 'a.md'), 'staged\n');
+        await git.run(cwd, ['add', 'a.md'], testInvocation());
+        await git.run(cwd, ['update-index', ...flags, 'a.md'], testInvocation());
+        await rm(join(cwd, 'a.md'));
+        await writeFile(join(cwd, 'b.md'), 'mine\n');
+      },
+      [...captureExclude],
+    );
+    expect(receipt).toMatchObject({ files: captured.map((path) => ({ path })) });
+  },
+);
 
 it('merges other edits without changing the stored form', async () => {
   const merged = await run(

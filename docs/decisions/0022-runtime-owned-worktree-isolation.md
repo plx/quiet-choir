@@ -399,7 +399,7 @@ overlapping readers wrote a file. So one stray write would fail all of them, or 
 a tree that was not the pinned commit. A pool behind `access: 'read'` can still follow without an
 API change, which is why the guide does not promise readers a checkout of their own.
 
-## Amendment: exclusions that Git accepts (#924, 2026-12-24)
+## Amendment: exclusions that hold, and that Git accepts (#924, #925, 2026-12-24)
 
 Capture passed each setup path and each `captureExclude` pattern to `git add` as an exclusion. Git
 exits with 1 when the text of a pathspec before its first wildcard names an ignored path, or
@@ -415,3 +415,13 @@ exclusion that names something behind a symbolic link.
 - The wildcard needs an ASCII letter or digit, `_` or `-` in the first segment. A backslash would
   work for every name, but Git on Windows reads it as a separator. A name without such a character
   is passed as before.
+
+An exclusion says only what `git add` passes over. A file that the agent had staged or committed
+stayed in the snapshot, although it matched a `captureExclude` pattern. The reset after `git add`
+that #913 introduced for prepared files now takes the patterns as well, as `:(top,glob)`. It is what
+decides; the exclusion only saves storing files that the reset would take out again.
+
+- A matching tracked file goes back to its content at the start of the effect. An `access: 'read'`
+  call does not fail over a match.
+- There is no warning. A prepared file in a commit is an accident, while the patterns are the
+  author's own choice.
