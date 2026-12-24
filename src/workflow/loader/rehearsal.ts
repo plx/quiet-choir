@@ -85,8 +85,8 @@ export interface RehearsalMerge {
   readonly conflicts: readonly { readonly commit: string; readonly files: readonly string[] }[];
 }
 /**
- * One command reaching the rehearsal process runner, answered by a rule or synthesized, or an
- * observer's `live: true` command run for real. @internal
+ * One command reaching the rehearsal process runner, answered by a rule or synthesized, or a
+ * command declared `live: true` that ran for real. @internal
  */
 export interface RehearsalCommand {
   /** The owning effect: the `ctx.exec` step, or the step or wait whose callback issued it. */
@@ -224,14 +224,14 @@ export class RehearsalHarness extends FixtureHarness {
     },
   };
   /**
-   * Wrap the real runner the CLI gives a dry run: an observer's `live: true` command, the only
-   * nested request that reaches it, is listed in `commands` and then run. Everything else, such as
-   * read-only worktree Git, passes through unrecorded.
+   * Wrap the real runner the CLI gives a dry run: a command declared `live: true` is listed in
+   * `commands` and then run. Everything else that reaches it, such as read-only worktree Git, passes
+   * through unrecorded.
    */
   public recordLive(real: ProcessRunner): ProcessRunner {
     return {
       run: (request, invocation) => {
-        if (request.nested === true)
+        if (request.live === true)
           this.commands.push({
             ...commandEntry(request, invocation),
             outputSource: 'live',
@@ -253,7 +253,7 @@ export class RehearsalHarness extends FixtureHarness {
   /** Steps whose schema carries an authored refinement, in first-seen order. */
   private readonly refinedSteps = new Set<string>();
   private readonly warnings = new Set<string>([
-    'Local callbacks, file effects, poll observers, and workflow top-level code run for real. Temporary checkpoints do not roll back filesystem or external effects; use --stub-steps for selected local effects and poll observers (a stubbed poll completes with a synthesized value). Commands they issue through context.exec are synthesized like ctx.exec, except a poll observer call with live: true.',
+    'Local callbacks, file effects, poll observers, and workflow top-level code run for real. Temporary checkpoints do not roll back filesystem or external effects; use --stub-steps for selected local effects and poll observers (a stubbed poll completes with a synthesized value). Commands are synthesized, also those that callbacks and observers issue through context.exec, except a command declared live: true, which runs for real.',
     'The nominal Claude ceiling covers only attempted calls on the rehearsed path. One-item synthesized arrays can understate fan-out; Codex calls are counted, not priced. CLI budget limits can overshoot on a final turn.',
   ]);
   public constructor(

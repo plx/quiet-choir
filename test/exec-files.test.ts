@@ -29,7 +29,9 @@ import {
   type WorkflowContext,
   type ProcessRunner,
   type ExecOptions,
+  type ExecStepError,
   type ExecResult,
+  type CapturedOutput,
   type Command,
 } from '../src/index.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
@@ -258,28 +260,128 @@ it('replays a completed command under larger policy and retries unfinished schem
   expect(invoke).toHaveBeenCalledTimes(2);
 });
 
-it('retains each stream head and tail without killing the command on overflow', async ({
+it('keeps the ends of a cut stream apart, without killing the command (#764)', async ({
+  cwd,
+  runs,
+}) => {
+  // Three bytes for each euro sign, so a cap can split one.
+  const command = node(
+    `process.stdout.write('HEAD'+'€'.repeat(5000)+'TAIL');process.stderr.write('warning');`,
+  );
+  const run = await runs.run(
+    definition(async (ctx) => ({
+      both: await ctx.exec('both', command, { maxOutputBytes: 8 }),
+      head: await ctx.exec('head', command, { maxOutputBytes: 8, overflow: 'head' }),
+      tail: await ctx.exec('tail', command, { maxOutputBytes: 8, overflow: 'tail' }),
+      whole: await ctx.exec('whole', node("process.stdout.write('€')")),
+      inner: await ctx.step('inner', {
+        input: null,
+        schema: z.json(),
+        run: async ({ exec }) =>
+          (await exec(command, { maxOutputBytes: 9, overflow: 'head' })) as never,
+      }),
+    })),
+    { ...setup(cwd), processRunner: native },
+  );
+  // A split character is in neither end, and its bytes are counted with the omitted ones.
+  const cut = { code: 0, truncated: true, stderr: 'warning' };
+  expect(run.output).toMatchObject({
+    both: { ...cut, stdout: { head: 'HEAD', tail: 'TAIL', omittedBytes: 15_000 } },
+    head: { ...cut, stdout: { head: 'HEAD€', tail: '', omittedBytes: 15_001 } },
+    tail: { ...cut, stdout: { head: '', tail: '€TAIL', omittedBytes: 15_001 } },
+    whole: { stdout: '€', stderr: '', truncated: false },
+    inner: { ...cut, stdout: { head: 'HEAD€', tail: '', omittedBytes: 15_001 } },
+  });
+  const saved = await readRun(setup(cwd));
+  expect(saved.steps['both']?.output).toEqual((run.output as { both: unknown }).both);
+  expect(saved.steps['inner']?.innerCommands?.commands[0]?.result?.stdout).toEqual({
+    head: 'HEAD€',
+    tail: '',
+    omittedBytes: 15_001,
+  });
+  // What is kept is policy: neither the mode nor the cap is identity.
+  expect(saved.steps['both']?.identity).not.toHaveProperty('overflow');
+});
+
+it('keeps the ends of a failed command apart, and says how much is missing (#764)', async ({
   cwd,
   runs,
 }) => {
   const run = await runs.run(
-    definition((ctx) =>
-      ctx.exec(
-        'large',
-        node(
-          `process.stdout.write('HEAD'+'.'.repeat(20000)+'TAIL');process.stderr.write('head'+'.'.repeat(20000)+'tail');`,
-        ),
-        { maxOutputBytes: 8 },
+    definition(async (ctx) => ({
+      // The capture is cut, so nothing is known about the text between its ends.
+      cut: await ctx.exec(
+        'cut',
+        node(`process.stderr.write('HEAD'+'.'.repeat(5000)+'TAIL');process.exitCode=3`),
+        { maxOutputBytes: 8, onError: 'return' },
       ),
-    ),
+      // The capture is complete, but the saved failure keeps only its ends.
+      long: await ctx.exec(
+        'long',
+        node(`process.stdout.write('a'.repeat(5000));process.exitCode=3`),
+        { onError: 'return' },
+      ),
+      json: await ctx.exec.json('json', node(`process.stdout.write('"'+'j'.repeat(5000)+'"')`), {
+        maxOutputBytes: 3000,
+        schema: z.string(),
+        onError: 'return',
+      }),
+    })),
     { ...setup(cwd), processRunner: native },
   );
-  expect(run.output).toMatchObject({
-    code: 0,
-    stdout: 'HEADTAIL',
-    stderr: 'headtail',
+  const output = run.output as unknown as Record<'cut' | 'long' | 'json', { error: ExecStepError }>;
+  expect(output.cut.error).toMatchObject({
+    message: 'Command exited with 3. stderr: HEAD … TAIL',
+    stderrHead: 'HEAD',
+    stderrTail: 'TAIL',
+    stderrOmittedBytes: 5000,
     truncated: true,
   });
+  expect(output.cut.error).not.toHaveProperty('stdoutOmittedBytes');
+  expect(output.long.error).toMatchObject({ stdoutOmittedBytes: 2952, truncated: false });
+  // The command was stopped at the cap, so this counts what it had printed by then.
+  const { kind, stdoutHead, stdoutTail, stdoutOmittedBytes = 0 } = output.json.error;
+  expect({ kind, head: stdoutHead?.length, tail: stdoutTail?.length }).toEqual({
+    kind: 'output-limit',
+    head: 1024,
+    tail: 1024,
+  });
+  expect(stdoutOmittedBytes).toBeGreaterThan(3000 - 2048);
+});
+
+it('never splits a character at the ends that a failure keeps (#764)', () => {
+  const kept = (stdout: CapturedOutput) =>
+    new ExecError('m', 'process', {
+      code: 1,
+      signal: null,
+      stdout,
+      stderr: '',
+      truncated: typeof stdout !== 'string',
+      durationMs: 1,
+    }).diagnostics;
+  // Every emoji is two code units and four bytes, and the letter puts each pair at an odd index.
+  const [before, after] = [`a${'😀'.repeat(3000)}`, `${'😀'.repeat(3000)}a`];
+  const [head, tail] = [`a${'😀'.repeat(511)}`, `${'😀'.repeat(511)}a`];
+  // Cut in the head, cut in the tail, and both, from one text and from two captured ends.
+  expect(kept(before)).toMatchObject({
+    stdoutHead: head,
+    stdoutTail: '😀'.repeat(512),
+    stdoutOmittedBytes: 4 * (3000 - 511 - 512),
+  });
+  expect(kept(after)).toMatchObject({
+    stdoutHead: '😀'.repeat(512),
+    stdoutTail: tail,
+    stdoutOmittedBytes: 4 * (3000 - 512 - 511),
+  });
+  expect(kept({ head: before, tail: after, omittedBytes: 10 })).toMatchObject({
+    stdoutHead: head,
+    stdoutTail: tail,
+    stdoutOmittedBytes: 10 + 2 * 4 * (3000 - 511),
+  });
+  // A character that the tail gives up is still in the head when there is room for it.
+  const short = kept(`${'😀'.repeat(600)}a`);
+  expect(`${short.stdoutHead ?? ''}${short.stdoutTail}`).toBe(`${'😀'.repeat(600)}a`);
+  expect(short).not.toHaveProperty('stdoutOmittedBytes');
 });
 
 it("fails a plain command past its cap under overflow: 'fail', and a larger cap reruns it (#790)", async ({
@@ -288,7 +390,7 @@ it("fails a plain command past its cap under overflow: 'fail', and a larger cap 
 }) => {
   const listing = node("process.stdout.write('S'+'x'.repeat(5000))");
   const chunk = { overflow: 'fail', maxOutputBytes: 400 } as const;
-  let settings: Omit<ExecOptions, 'onError'> = chunk;
+  let settings: { readonly overflow: 'fail'; readonly maxOutputBytes: number } = chunk;
   const workflow = definition(async (ctx) => {
     const settled = await ctx.exec('settled', listing, { ...chunk, onError: 'return' });
     const inner = await ctx.step('inner', {
@@ -321,7 +423,7 @@ it("fails a plain command past its cap under overflow: 'fail', and a larger cap 
   expect(resumed.steps['listed']?.identity).not.toHaveProperty('overflow');
 });
 
-it('keeps truncating by default, retries an overflow, and replays a truncated result under fail (#790)', async ({
+it('keeps truncating by default, retries an overflow, and refuses a truncated result under fail (#790, #764)', async ({
   cwd,
   runs,
 }) => {
@@ -344,6 +446,12 @@ it('keeps truncating by default, retries an overflow, and replays a truncated re
   await expect(runs.run(workflow, { ...setup(cwd), processRunner })).rejects.toThrow('tail');
   tail = false;
   mode = { overflow: 'fail' };
+  // `fail` returns plain strings, so it never returns what a truncating call saved.
+  await expect(runs.run(workflow, { ...setup(cwd), processRunner, resume: true })).rejects.toThrow(
+    /Step plain is saved with incomplete output, .* new step ID, or fork the run and invalidate/u,
+  );
+  expect((await readRun(setup(cwd))).steps['plain']?.status).toBe('completed');
+  mode = { overflow: 'head' };
   const resumed = await runs.run(workflow, { ...setup(cwd), processRunner, resume: true });
   expect(resumed.output).toBe(true);
   expect(captures).toEqual(['truncate']);
@@ -365,12 +473,14 @@ it('keeps truncating by default, retries an overflow, and replays a truncated re
   complete = true;
   expect((await runs.run(failing, { ...run, resume: true })).status).toBe('completed');
 
-  const json = definition((ctx) =>
-    ctx.exec.json('json', ['fake'], { schema: z.string(), overflow: 'truncate' }),
-  );
-  await expect(runs.run(json, { ...run, runId: 'json' })).rejects.toThrow(
-    'exec.json never truncates',
-  );
+  for (const overflow of ['truncate', 'head', 'tail'] as const) {
+    const json = definition((ctx) =>
+      ctx.exec.json('json', ['fake'], { schema: z.string(), overflow }),
+    );
+    await expect(runs.run(json, { ...run, runId: `json-${overflow}` })).rejects.toThrow(
+      `Exec overflow: '${overflow}' is for plain commands; exec.json never truncates.`,
+    );
+  }
   expect(captures).toHaveLength(4);
 });
 
@@ -855,7 +965,7 @@ it('dry-run synthesizes a guardFile baseline without spawning a child process', 
   await expect(readFile(join(cwd, 'guarded.txt'))).rejects.toThrow();
 });
 
-it('atomically writes private files and replays read snapshots and hash-only receipts', async ({
+it('atomically writes files and replays read snapshots and hash-only receipts', async ({
   cwd,
   runs,
 }) => {
@@ -877,13 +987,92 @@ it('atomically writes private files and replays read snapshots and hash-only rec
     bytes: 15,
     previousSha256: null,
   });
-  expect((await stat(join(cwd, 'nested/out.txt'))).mode & 0o777).toBe(0o600);
   await writeFile(join(cwd, 'nested/out.txt'), 'external change');
   fail = false;
   const after = await runs.run(workflow, { ...setup(cwd), resume: true });
   expect(after.output).toMatchObject({ snapshot: { content: 'private content' } });
   expect(await readFile(join(cwd, 'nested/out.txt'), 'utf8')).toBe('external change');
   expect(await readdir(join(cwd, 'nested'))).toEqual(['out.txt']);
+});
+
+describe('permissions of what writeFile creates (#798)', () => {
+  const mode = async (path: string) => ((await stat(path)).mode & 0o777).toString(8);
+  /** Run `body` under `mask`, like a process started with that umask. */
+  async function masked<T>(mask: number, body: () => Promise<T>): Promise<T> {
+    const previous = process.umask(mask);
+    try {
+      return await body();
+    } finally {
+      process.umask(previous);
+    }
+  }
+
+  it.for([
+    ['022', '644', '755'],
+    ['002', '664', '775'],
+    ['077', '600', '700'],
+  ] as const)(
+    'follow a umask of %s inside cwd and stay private outside it',
+    async ([mask, file, directory], { cwd, runs }) => {
+      const outside = `${cwd}-outside`;
+      const state = join(cwd, 'state');
+      await mkdir(join(cwd, 'open'), { mode: 0o755 });
+      await symlink(cwd, join(cwd, 'open', 'here'));
+      try {
+        await mkdir(outside);
+        await symlink(outside, join(cwd, 'out'));
+        await masked(Number.parseInt(mask, 8), () =>
+          runs.run(
+            definition(async (ctx) => {
+              const allowed = { allowOutsideCwd: true };
+              await ctx.writeFile('new', 'docs/a/file.md', 'text');
+              // The option alone does not make a file private: where it lies does.
+              await ctx.writeFile('allowed', 'docs/b/file.md', 'text', allowed);
+              await ctx.writeFile('linked-in', 'open/here/c/file.md', 'text', allowed);
+              await ctx.writeFile('outside', join(outside, 'a/file.md'), 'text', allowed);
+              await ctx.writeFile('linked-out', 'out/b/file.md', 'text', allowed);
+              return null;
+            }),
+            { ...setup(cwd), stateDir: state },
+          ),
+        );
+        for (const path of ['docs', 'docs/a', 'docs/b', 'c'])
+          expect(await mode(join(cwd, path)), path).toBe(directory);
+        for (const path of ['docs/a/file.md', 'docs/b/file.md', 'c/file.md'])
+          expect(await mode(join(cwd, path)), path).toBe(file);
+        for (const path of ['a', 'b']) {
+          expect(await mode(join(outside, path)), path).toBe('700');
+          expect(await mode(join(outside, path, 'file.md')), path).toBe('600');
+        }
+        expect(await mode(join(cwd, 'open'))).toBe('755');
+        // A run's own state stays private whatever the umask is.
+        expect(await mode(join(state, 'test'))).toBe('700');
+        expect(await mode(join(state, 'test', 'run.json'))).toBe('600');
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('keep an existing file as it is, and are not part of the identity', async ({ cwd, runs }) => {
+    await writeFile(join(cwd, 'existing'), 'old');
+    await chmod(join(cwd, 'existing'), 0o664);
+    let fail = true;
+    const workflow = definition(async (ctx) => {
+      await ctx.writeFile('replace', 'existing', 'new');
+      await ctx.writeFile('create', 'created', 'text');
+      if (fail) throw new Error('tail');
+      return null;
+    });
+    await masked(0o022, () => expect(runs.run(workflow, setup(cwd))).rejects.toThrow('tail'));
+    expect(await mode(join(cwd, 'existing'))).toBe('664');
+    expect(await mode(join(cwd, 'created'))).toBe('644');
+    fail = false;
+    const saved = (await readRun(setup(cwd))).steps['create'];
+    const resumed = await masked(0o077, () => runs.run(workflow, { ...setup(cwd), resume: true }));
+    expect(resumed.steps['create']).toEqual(saved);
+    expect(await mode(join(cwd, 'created'))).toBe('644');
+  });
 });
 
 it('supports expected hashes, create-only conflicts, and desired-content idempotency', async ({
@@ -1186,15 +1375,23 @@ it('guardFile restores after an ordinary body failure and replays that terminal 
 
 describe('head/tail byte capture', () => {
   it.for([1, 2, 7, 16])('bounds arbitrary chunk boundaries at %i bytes', (limit) => {
-    const capture = new OutputCapture(limit);
     const content = 'abcdefghijklmnopqrstuvwxyz';
-    for (const chunk of ['abc', 'defgh', 'ijklmnop', 'qrstuvwxyz'])
-      capture.append(Buffer.from(chunk));
-    expect(capture.text()).toBe(
-      content.slice(0, Math.ceil(limit / 2)) +
-        (Math.floor(limit / 2) ? content.slice(-Math.floor(limit / 2)) : ''),
-    );
-    expect(capture.truncated).toBe(true);
+    const half = Math.ceil(limit / 2);
+    for (const [keep, head, tail] of [
+      ['both', half, limit - half],
+      ['head', limit, 0],
+      ['tail', 0, limit],
+    ] as const) {
+      const capture = new OutputCapture(limit, keep);
+      for (const chunk of ['abc', 'defgh', 'ijklmnop', 'qrstuvwxyz'])
+        capture.append(Buffer.from(chunk));
+      expect(capture.output(), keep).toEqual({
+        head: content.slice(0, head),
+        tail: content.slice(content.length - tail),
+        omittedBytes: content.length - limit,
+      });
+      expect(capture.truncated).toBe(true);
+    }
   });
   it.for([
     [64, [1]],
@@ -1211,18 +1408,39 @@ describe('head/tail byte capture', () => {
       reference += chunk;
       capture.append(Buffer.from(chunk));
       const head = reference.slice(0, Math.ceil(limit / 2));
-      const tail = reference.length > limit ? reference.slice(-Math.floor(limit / 2)) : '';
-      expect(capture.text()).toBe(reference.length > limit ? head + tail : reference);
+      const tail = reference.slice(-Math.floor(limit / 2));
+      expect(capture.output()).toEqual(
+        reference.length > limit
+          ? { head, tail, omittedBytes: reference.length - limit }
+          : reference,
+      );
     }
     expect(capture.truncated).toBe(true);
   });
-  it('preserves intact utf8 and omits partial codepoints at truncation boundaries', () => {
+  it('preserves intact utf8 and counts partial characters at the cut as omitted', () => {
     const intact = new OutputCapture(9);
     intact.append(Buffer.from('a😀b'));
-    expect(intact.text()).toBe('a😀b');
+    expect(intact.output()).toBe('a😀b');
     const truncated = new OutputCapture(7);
     truncated.append(Buffer.from('a😀middle😀z'));
-    expect(truncated.text()).toBe('az');
+    // Of 16 bytes only `a` and `z` are whole characters within the cap.
+    expect(truncated.output()).toEqual({ head: 'a', tail: 'z', omittedBytes: 14 });
+    for (const [limit, head] of [
+      [1, 'é'.slice(1)],
+      [2, 'é'],
+      [4, 'é'],
+      [5, 'é€'],
+      [8, 'é€'],
+      [9, 'é€😀'],
+    ] as const) {
+      const start = new OutputCapture(limit, 'head');
+      start.append(Buffer.from('é€😀!'));
+      expect(start.output(), String(limit)).toEqual({
+        head,
+        tail: '',
+        omittedBytes: 10 - Buffer.byteLength(head),
+      });
+    }
   });
 });
 

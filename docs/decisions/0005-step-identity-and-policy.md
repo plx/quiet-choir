@@ -18,6 +18,9 @@ revision does not change, because the author's option semantics did not. A compl
 call no longer matches on resume, so finish the run on the older build or fork it. Every other
 fingerprint, grant digest and public manifest stays the same.
 
+Amended by #672: `identity: 'version'` on `ctx.step` is public (see the
+[amendment](#amendment-steps-identified-by-version-are-public-672)).
+
 ## Context
 
 Timeout, turn, and budget failures saved no reusable result, yet increasing their limits made the
@@ -77,3 +80,28 @@ edits, workflow identity, input, and cwd remain governed by existing run-level c
 compatibility is separate work. Repeated effects remain at least once, with no rollback. Policy and
 requested models now appear in plaintext checkpoints, while prompts and dependency values remain
 represented by hashes (unless the workflow separately stores them in results).
+
+## Amendment: steps identified by version are public (#672)
+
+Date: 2026-12-24.
+
+A local step hashes its callback's source text and its optional `version`. The built-in helpers use
+`identity: 'version'` instead, which hashes only the version, so that a release that reformats one
+strands no run. The field was marked `@internal` and stripped from the published types, yet the two
+bundled packages set it in 23 steps. That typechecked only because they compile against the source.
+A package outside this repository that copied them did not compile.
+
+The field is now public, as it is. No behaviour changes. A completed step with it replays after its
+callback was edited, and refuses after its `version` changed. Alternatives:
+
+- **Keep it internal and recommend a thin callback**, `run: (context) => sync(context, input)`. An
+  edit of `sync` is just as invisible then, without saying so, and a rename still strands runs. The
+  bundled packages would stay a privileged exception.
+- **Offer it only through a std helper.** That is a second spelling of `ctx.step`.
+
+The risk is an author who edits the callback and forgets the version. A strict resume still refuses
+changed source files. `--accept-code-change` accepts them, and a fork does not ask at all: both
+reuse the old result without a warning. The API comment and the guides say so, and the default stays
+the source text, which notices the edit. Polls keep the rule of
+[ADR 0059](0059-keep-poll-callback-identity-as-loaded-source.md), and a map's `mapperVersion` stays
+internal.

@@ -201,7 +201,7 @@ async function execute(
       maxOutputBytes: prepared.settings.maxOutputBytes ?? defaultMaxOutputBytes,
     },
     schema === null ? null : schemaJson(outputSchema),
-    true,
+    { nested: true, live },
   );
   // The parent may have settled while the command was prepared: never start it then.
   signal.throwIfAborted();

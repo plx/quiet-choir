@@ -7,6 +7,7 @@ import { commandSchema, execOptionsSchema, execResultSchema } from './exec-schem
 import { ConfigurationError } from './configuration-error.js';
 import { ExecError, commandFailure, type CommandFailureOrigin } from './exec-error.js';
 import type {
+  CapturedOutput,
   Command,
   ExecOptions,
   ExecResult,
@@ -14,6 +15,7 @@ import type {
   ProcessRunRequest,
   ProcessRunner,
 } from './exec-model.js';
+import { isCompleteResult } from './exec-output.js';
 import type { HarnessInvocation, JsonValue } from './model.js';
 
 /** Snapshot and normalize live inputs before deriving identity or recording anything. @internal */
@@ -40,8 +42,10 @@ export async function prepareExec(
     throw new Error(
       'Exec scrubEnv requires the inherited environment; it cannot be combined with inheritEnv: false.',
     );
-  if (structured && settings.overflow === 'truncate')
-    throw new Error("Exec overflow: 'truncate' is for plain commands; exec.json never truncates.");
+  if (structured && settings.overflow !== undefined && settings.overflow !== 'fail')
+    throw new Error(
+      `Exec overflow: '${settings.overflow}' is for plain commands; exec.json never truncates.`,
+    );
   const pass = settings.passEnv ?? [];
   if (pass.length > 0 && inheritEnv)
     throw new Error(
@@ -69,14 +73,16 @@ export type PreparedExec = Awaited<ReturnType<typeof prepareExec>>;
 /**
  * The live request for a prepared command, shared by the `ctx.exec` effect and a callback's
  * `context.exec`. `schema` is the output's JSON Schema for `exec.json`, or null for plain exec.
+ * `nested` says that the command came from `context.exec`, and `live` that it was declared so.
  * @internal
  */
 export function processRequest(
   prepared: PreparedExec,
   limits: { readonly cwd: string; readonly timeoutMs: number; readonly maxOutputBytes: number },
   schema: JsonValue | null,
-  nested = false,
+  { nested = false, live = false }: { readonly nested?: boolean; readonly live?: boolean } = {},
 ): ProcessRunRequest {
+  const { overflow = 'truncate' } = prepared.settings;
   return {
     command: prepared.summary.command,
     cwd: limits.cwd,
@@ -87,9 +93,10 @@ export function processRequest(
     input: prepared.input,
     timeoutMs: limits.timeoutMs,
     maxOutputBytes: limits.maxOutputBytes,
-    capture: schema !== null || prepared.settings.overflow === 'fail' ? 'error' : 'truncate',
+    capture: schema !== null || overflow === 'fail' ? 'error' : overflow,
     schema,
     ...(nested ? { nested: true } : {}),
+    ...(live ? { live: true } : {}),
     ...(prepared.settings.meta === undefined ? {} : { meta: prepared.settings.meta }),
   };
 }
@@ -100,15 +107,19 @@ const STDERR_REASON_LIMIT = 1024;
 /**
  * What a rejected command printed on stderr, to end its message with after `separator`, or nothing
  * when it printed nothing. White space is collapsed, and long output keeps its start and its end,
- * because some tools print the error first and others last. It reads only characters that the
- * error's diagnostics keep, so replaying an exported fixture rule gives the same message.
+ * with an ellipsis between them, because some tools print the error first and others last. It reads
+ * only characters that the error's diagnostics keep, so replaying an exported fixture rule gives the
+ * same message.
  */
-function stderrReason(separator: string, stderr: string): string {
+function stderrReason(separator: string, stderr: CapturedOutput): string {
   const half = STDERR_REASON_LIMIT / 2;
+  const cut = (head: string, tail: string) => `${head.slice(0, half)} … ${tail.slice(-half)}`;
   const kept =
-    stderr.length <= STDERR_REASON_LIMIT
-      ? stderr
-      : `${stderr.slice(0, half)} … ${stderr.slice(-half)}`;
+    typeof stderr !== 'string'
+      ? cut(stderr.head, stderr.tail)
+      : stderr.length <= STDERR_REASON_LIMIT
+        ? stderr
+        : cut(stderr, stderr);
   const reason = kept.replace(/\s+/gu, ' ').trim();
   return reason === '' ? '' : `${separator}stderr: ${reason}`;
 }
@@ -145,7 +156,7 @@ function execNoJsonFailureMessage({ code, stderr }: ExecResult, detail: string):
 
 /**
  * Execute and validate inside the runtime's single tracked effect. A rejected exit or signal is kind
- * `process`. A truncated capture is `output-limit` for `exec.json` and under `overflow: 'fail'`; the
+ * `process`. An incomplete capture is `output-limit` for `exec.json` and under `overflow: 'fail'`; the
  * process runner normally stops the command first, but a capture is also incomplete when inherited
  * pipes outlive it. For `exec.json`, stdout that is not JSON after an accepted nonzero exit is
  * `process` ({@link execNoJsonFailureMessage}), and any other stdout that does not parse or match the
@@ -165,9 +176,13 @@ export async function executeCommand<T>(
       'No process adapter configured. Supply RunOptions.processRunner (for example, NodeProcessRunner).',
     );
   const result = execResultSchema.parse(await runner.run(request, invocation));
+  // The JSON of exec.json, or undefined when part of it is missing.
+  const complete =
+    schema === null || result.truncated || typeof result.stdout !== 'string'
+      ? undefined
+      : result.stdout;
   // A failed exec.json keeps the complete JSON it printed, so a settled failure can branch on it.
-  const failure = () =>
-    schema === null || result.truncated ? {} : { parsed: boundedJson(result.stdout) };
+  const failure = () => (complete === undefined ? {} : { parsed: boundedJson(complete) });
   if (
     result.code === null ||
     result.signal !== null ||
@@ -177,13 +192,13 @@ export async function executeCommand<T>(
       'command-exit',
       new ExecError(execExitFailureMessage(result), 'process', result, failure()),
     );
-  if (result.truncated && (schema !== null || request.capture === 'error'))
-    throw new ExecError(
-      schema ? 'Structured command output was truncated.' : 'Command output is incomplete.',
-      'output-limit',
-      result,
-    );
-  if (!schema) return result;
+  if (schema === null) {
+    if (request.capture === 'error' && !isCompleteResult(result))
+      throw new ExecError('Command output is incomplete.', 'output-limit', result);
+    return result;
+  }
+  if (complete === undefined)
+    throw new ExecError('Structured command output was truncated.', 'output-limit', result);
   const reject = (cause: unknown, origin: CommandFailureOrigin, message: string): never => {
     const kind = origin === 'command-schema' ? 'schema' : 'process';
     throw commandFailure(origin, new ExecError(message, kind, result, { cause, ...failure() }));
@@ -191,7 +206,7 @@ export async function executeCommand<T>(
   const detail = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
   let json: JsonValue;
   try {
-    json = JSON.parse(result.stdout) as JsonValue;
+    json = JSON.parse(complete) as JsonValue;
   } catch (cause) {
     // An accepted nonzero exit with no JSON body is a failed command, not a contract violation:
     // the caller accepted that code only to read a body. Exit 0 with no JSON stays `schema`.

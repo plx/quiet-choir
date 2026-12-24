@@ -112,15 +112,16 @@ same run after delivery.
   `execute --resume`. Source/schema edits need explicit acceptance or a fork; native session IDs
   cannot resume the workflow.
 - Rehearse agent work with `--dry-run --json`. Commands are synthesized unless the fixture file has
-  exec rules (`workflow fixtures RUN` exports them from a real run); files/local callbacks/imports
-  still run unless a step is explicitly stubbed, and a local step with a `worktree` must be. Agent
-  calls and commands with a `worktree` are synthesized (calls marked `worktree.synthesized`) with
-  only read-only Git, and a `ctx.worktree` handle is a placeholder whose tree never changes; merges
-  are listed under `merges` and fail the real target checks (invalid, checked-out or symbolic
-  branch, dirty checkout), and a resume or fork's merge of captured commits is previewed in a
-  discarded temporary object store, with real `merged`/`conflicts`. Native calls retain native
-  authentication and default to restricted configuration; see
-  [harness isolation](references/harness-isolation.md).
+  exec rules (`workflow fixtures RUN` exports them from a real run) or the command is declared
+  `live: true`, which runs it for real: only for read-only commands, such as pinning HEAD.
+  Files/local callbacks/imports still run unless a step is explicitly stubbed, and a local step with
+  a `worktree` must be. Agent calls and commands with a `worktree` are synthesized (calls marked
+  `worktree.synthesized`) with only read-only Git, and a `ctx.worktree` handle is a placeholder
+  whose tree never changes; merges are listed under `merges` and fail the real target checks
+  (invalid, checked-out or symbolic branch, dirty checkout), and a resume or fork's merge of
+  captured commits is previewed in a discarded temporary object store, with real
+  `merged`/`conflicts`. Native calls retain native authentication and default to restricted
+  configuration; see [harness isolation](references/harness-isolation.md).
 - Effects are at least once. Pass `idempotencyKey` to systems that support deduplication; native
   CLIs do not deduplicate edits with it. Checkpoints cannot undo mutations.
 - This private 0.0.0 engine executes trusted TypeScript locally. Harness permission flags do not

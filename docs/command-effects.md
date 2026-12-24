@@ -39,10 +39,11 @@ replays on resume without running the command. `ExecStepError` adds these proces
 - `code` and `signal`, how the process ended.
 - `stdoutTail` and `stderrTail`, the last 1024 characters of each stream.
 - `stdoutHead` and `stderrHead`, the start of a stream that its tail misses, at most 1024
-  characters. A stream that fits in its tail has no head, and the two never overlap. Text between
-  them is lost when the stream was longer than 2048 characters. A tool that prints its error first
-  and a stack trace after it keeps both.
-- `truncated`, whether the capture was incomplete, so that the heads and tails may miss output.
+  characters. A stream that fits in its tail has no head, and the two never overlap. A tool that
+  prints its error first and a stack trace after it keeps both.
+- `stdoutOmittedBytes` and `stderrOmittedBytes`, how many bytes are missing between the head and the
+  tail. Absent when the two hold the whole stream, so that you can join them.
+- `truncated`, whether the capture itself was incomplete.
 - `durationMs`, how long the final attempt's process ran, not how long the step took. It differs
   between executions, so give a prompt or a later step's `input` only the fields it needs.
 - `started`, false when the command never ran: a missing executable or working directory, a
@@ -71,28 +72,56 @@ missing process adapter still reject and leave the step unfinished. `okExitCodes
 older alternative: it records ordinary nonzero exits as completed results, but signals and timeouts
 still fail and `ctx.exec.json` keeps only the parsed value, not the exit code.
 
-Commands default to a five-minute deadline and 1 MiB **per stream**. Plain commands continue after
-output overflow, retaining the first and last half of each stream's byte cap. No separator is
-inserted; inspect `truncated`. The step completes with that result, so a resume replays it even
-under a larger `maxOutputBytes`. When partial output would mislead, as in a listing, pass
-`overflow: 'fail'`: the command is stopped and the attempt fails with kind `output-limit`, so the
-step stays unfinished and a resume with a larger `maxOutputBytes` runs it again. The `std.exec` Git
-helpers do this. With `onError: 'return'` that failure settles and replays like any other, so a
-larger cap then needs a new step ID, or a fork that invalidates the step. JSON commands always fail
-on overflow and refuse `overflow: 'truncate'`. A capture is also incomplete when a process that left
-the command's group kept its pipes open; a larger cap does not help there. POSIX adapters own the
-process group, reap same-group descendants after exit, and bound inherited-pipe draining. A child
-that escapes into a separate session/group is outside that ownership, as with native agents. Windows
-process-tree semantics are weaker; filesystem durability uses the existing local POSIX contract.
+Commands default to a five-minute deadline and 1 MiB **per stream** (`maxOutputBytes`). A plain
+command that prints more still finishes. In its result, a stream within the cap is a string, and a
+longer one is an `OutputExcerpt`: `{ head, tail, omittedBytes }`, the two ends as separate values
+and how many bytes neither has. They are never joined. A character that the cut splits is left out
+and counted as omitted. `overflow` chooses what to keep:
+
+| `overflow` | A stream longer than `maxOutputBytes`                                         |
+| ---------- | ----------------------------------------------------------------------------- |
+| `truncate` | Keeps its first and its last half. The default of plain commands.             |
+| `head`     | Keeps only its start; `tail` is empty. Use it for a diff or a listing.        |
+| `tail`     | Keeps only its end; `head` is empty. Use it for a log that ends in a verdict. |
+| `fail`     | Stops the command, and the attempt fails with kind `output-limit`.            |
+
+TypeScript therefore asks you to say what a long stream means before you read one. When you need the
+whole text, pass `overflow: 'fail'`: both streams of the result are then plain strings. Otherwise
+check `typeof result.stdout === 'string'`, or render the stream with `std.text.excerpt`, which marks
+the gap. Do not put a stream straight into a template literal: TypeScript accepts it there, and an
+excerpt prints as `[object Object]`.
+
+```ts
+const sha = (
+  await ctx.exec('sha', ['git', 'rev-parse', 'HEAD'], { overflow: 'fail' })
+).stdout.trim();
+// At most 60 kB of the diff enters the checkpoint, and the prompt says how much is missing.
+const { stdout } = await ctx.exec('diff', ['git', 'diff', 'main...HEAD'], {
+  maxOutputBytes: 60_000,
+  overflow: 'head',
+});
+const evidence = std.text.fence(std.text.excerpt(stdout), 'diff');
+```
+
+A cut result completes the step, so a resume replays it even under a larger `maxOutputBytes`. A step
+that fails under `fail` stays unfinished, and a resume with a larger cap runs it again. The
+`std.exec` Git helpers use `fail`. With `onError: 'return'` that failure settles and replays like
+any other, so a larger cap then needs a new step ID, or a fork that invalidates the step. `fail`
+also refuses a step that completed earlier with incomplete output. JSON commands always fail on
+overflow and refuse the other modes. `truncated` says that a stream was cut. It is also true when a
+process that left the command's group kept its pipes open: that stream is a string without its end,
+and a larger cap does not help. POSIX adapters own the process group, reap same-group descendants
+after exit, and bound inherited-pipe draining. A child that escapes into a separate session/group is
+outside that ownership, as with native agents. Windows process-tree semantics are weaker; filesystem
+durability uses the existing local POSIX contract.
 
 Identity covers the command, canonical cwd, hash of the explicit environment overlay, stdin digest,
 `inheritEnv`, `scrubEnv` when it is enabled, the names in `passEnv`, accepted exit codes, output
 schema/mode, and `onError` when it is `'return'` (omitting it and passing `'throw'` are the same
 identity). `timeoutMs`, `maxOutputBytes`, `overflow`, and `retry` are policy, so changing them does
-not invalidate completed work; a result that completed truncated still replays truncated under
-`overflow: 'fail'`. Sticky run policy accepts `kind: 'exec'`, timeout/output caps, and retry.
-Unfinished effects retain the existing explicit redefinition/history behavior; completed identity
-changes require a new run or an appropriate fork. Repeated observations need fresh IDs or a
+not invalidate completed work. Sticky run policy accepts `kind: 'exec'`, timeout/output caps, and
+retry. Unfinished effects retain the existing explicit redefinition/history behavior; completed
+identity changes require a new run or an appropriate fork. Repeated observations need fresh IDs or a
 read-only `ctx.poll`: a command poll runs one command per check, and an observer can run its
 commands through `context.exec`.
 
@@ -187,7 +216,8 @@ to `{ ok: false, error }` with the same `ExecStepError` fields as a settled `ctx
 failure is not a reusable result: a rerun of the parent runs the command again. Cancellation and a
 missing process adapter still reject. Sticky run policy rules (`RunOptions.policy`) do not apply to
 these commands; set `timeoutMs` and `maxOutputBytes` in the call. Nothing about them enters
-identity: a step is still identified by its callback source, and a wait by its observer.
+identity: a step is still identified by its callback source, or only by its `version` with
+[`identity: 'version'`](packages.md#steps-in-lib), and a wait by its observer.
 
 When a poll's check is one command, use the [command form of `ctx.poll`](waits.md#command-polls)
 (`{ command, output, done }`) instead of an observer. Each check runs the command through this same
@@ -205,10 +235,14 @@ lossy snapshot; use binary-specific local callbacks for binary content.
 
 `ctx.writeFile(id, path, content, options)` writes exact UTF-8 bytes and records only
 `{ path, sha256, bytes, previousSha256 }`. Content hashes participate in identity; content is not
-stored by the write effect. Workflow inputs or an earlier read may separately contain the content.
-Missing parent directories are created privately; new files use mode 0600 and existing file modes
-are preserved. Publication uses a same-directory temporary file, file fsync, rename, and directory
-fsync. File effects accept regular files only, not devices, FIFOs, or directories.
+stored by the write effect. Workflow inputs or an earlier read may separately contain the content. A
+new file inside the workflow's directory, and each parent directory it needs, get the permissions
+that the umask gives, usually 0644 and 0755, as from Git and `std.exec.committedArtifact`. Outside
+that directory (`allowOutsideCwd`) they are private: 0600 and 0700. What counts is where the file
+really is, after symlinks. An existing file keeps its mode, and existing directories do not change.
+Write a secret outside the directory, or set the umask to 077. Publication uses a same-directory
+temporary file, file fsync, rename, and directory fsync. File effects accept regular files only, not
+devices, FIFOs, or directories.
 
 `ifMatch: null` creates exclusively. A SHA-256 requires that baseline, checked again immediately
 before publication. If the desired bytes are already present, either form succeeds without writing.
@@ -288,21 +322,24 @@ automatic restore-before-retry or concurrent-writer protection.
 
 ## Rehearsal
 
-CLI `--dry-run` never spawns commands, records them in `commands`, and uses temporary state. A
-command is answered by the first matching `exec` rule of the fixture file, if any, and otherwise
-synthesized: plain stdout is empty and JSON follows the schema, so the exercised branch may differ
-from reality. `--harness fixture` answers agents from `calls` and commands from `exec` rules without
-spawning; unmatched commands run for real there, and worktree Git always does. A file with
-`"commands": "fixture"` fails an unmatched command at its step in both modes. `workflow fixtures`
-exports completed command results as exec rules keyed by argv and environment/stdin digests, and
-settled or absorbed command failures as rules with their exit `code` and recorded output when a
-command result reproduces them (an exit code outside `okExitCodes`, an `exec.json` accepted nonzero
-exit without JSON, or an `exec.json` schema failure). Any other failure, such as a command that
-could not start, a timeout, a signal or an output-limit failure, becomes an `exec` rule with
-`error`: the command rejects with an `ExecError` of that message, of `kind` (default `process`),
-with the exit code, signal, output and `started` in `diagnostics`. Such a rule can be written by
-hand too. File effects, local callbacks, and top-level workflow code still run for real unless
-selected by `--stub-steps`.
+CLI `--dry-run` spawns no command, except one that you declare `live: true`, records them in
+`commands`, and uses temporary state. A command is answered by the first matching `exec` rule of the
+fixture file, if any, and otherwise synthesized: plain stdout is empty and JSON follows the schema,
+so the exercised branch may differ from reality. For a read-only command whose real output the plan
+needs, such as `git rev-parse HEAD` or a listing, pass `live: true`: it then runs for real, also
+when a rule matches it, and is listed with `outputSource: 'live'`. See
+[live commands](rehearsal.md#live-commands) before you do. `--harness fixture` answers agents from
+`calls` and commands from `exec` rules without spawning; unmatched commands run for real there, and
+worktree Git always does. A file with `"commands": "fixture"` fails an unmatched command at its step
+in both modes. `workflow fixtures` exports completed command results as exec rules keyed by argv and
+environment/stdin digests, and settled or absorbed command failures as rules with their exit `code`
+and recorded output when a command result reproduces them (an exit code outside `okExitCodes`, an
+`exec.json` accepted nonzero exit without JSON, or an `exec.json` schema failure). Any other
+failure, such as a command that could not start, a timeout, a signal or an output-limit failure,
+becomes an `exec` rule with `error`: the command rejects with an `ExecError` of that message, of
+`kind` (default `process`), with the exit code, signal, output and `started` in `diagnostics`. Such
+a rule can be written by hand too. File effects, local callbacks, and top-level workflow code still
+run for real unless selected by `--stub-steps`.
 
 Commands a callback or observer runs through `context.exec` are rehearsed the same way: synthesized
 or answered by an `exec` rule, and listed in `commands` with `parentStepId` set to the step or wait
@@ -310,13 +347,12 @@ or answered by an `exec` rule, and listed in `commands` with `parentStepId` set 
 IDs, so all of one parent's commands share an occurrence. `call` tells them apart: it selects the
 nth command of that parent, counted per attempt, so two identical `gh pr checks` commands in one
 callback can get different answers (`argvPrefix` also works when their argv differs). Each check of
-a command poll counts as a call. A poll observer may pass `live: true` to run a read-only command
-for real under `--dry-run`; it is listed with `outputSource: 'live'`. Each check of a command poll
-is rehearsed the same way, with `stepId` and `parentStepId` set to the wait ID, and a command poll's
-own `live: true` keeps it real. A dry run makes up to five checks of a poll in one process, each
-rehearsed this way; see [repeated poll checks](rehearsal.md#repeated-poll-checks). `live` is refused
-in a step callback, and outside `--dry-run` it changes nothing. `workflow fixtures` exports these
-commands as `exec` rules keyed by the parent's ID, argv and digests: a step's latest attempt, or a
-poll's terminal check, with `call` only where the parent ran more than one matching command. See
-[command fixtures](rehearsal.md#command-fixtures) and the
+a command poll counts as a call. A poll observer may pass `live: true` too. Each check of a command
+poll is rehearsed the same way, with `stepId` and `parentStepId` set to the wait ID, and a command
+poll's own `live: true` keeps it real. A dry run makes up to five checks of a poll in one process,
+each rehearsed this way; see [repeated poll checks](rehearsal.md#repeated-poll-checks). `live` is
+refused in a step callback, and outside `--dry-run` it changes nothing. `workflow fixtures` exports
+these commands as `exec` rules keyed by the parent's ID, argv and digests: a step's latest attempt,
+or a poll's terminal check, with `call` only where the parent ran more than one matching command.
+See [command fixtures](rehearsal.md#command-fixtures) and the
 [verified cookbook](../plugins/agents/quiet-choir/skills/quiet-choir/references/patterns.md#commands-and-test-verdicts).

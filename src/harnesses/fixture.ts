@@ -12,6 +12,8 @@ import { ConfigurationError, HarnessError } from '../harness-kit.js';
 import { jsonValue } from '../harness-kit.js';
 import { matchesStepGlob } from '../harness-kit.js';
 import { synthesizeOutput } from './synthesize.js';
+import type { CapturedOutput } from '../workflow/runtime/exec-model.js';
+import { capturedOutputSchema } from '../workflow/runtime/exec-schema.js';
 import { errorKindSchema } from '../workflow/runtime/step-error.js';
 import type {
   DecisionFixtureRequest,
@@ -52,11 +54,17 @@ export interface FixtureExecDiagnostics {
   readonly code?: number | null;
   /** Termination signal, such as `SIGTERM` for a timeout; default null. */
   readonly signal?: string | null;
-  /** Captured stdout, default empty. The `ExecError` keeps its start and end, as of real output. */
-  readonly stdout?: string;
-  /** Captured stderr, default empty, kept like `stdout`. */
-  readonly stderr?: string;
-  /** Whether the capture was incomplete, default false. */
+  /**
+   * Captured stdout, default empty: text, or the `{ head, tail, omittedBytes }` of a cut stream.
+   * The `ExecError` keeps its start and end, as of real output.
+   */
+  readonly stdout?: CapturedOutput;
+  /** Captured stderr, default empty, like `stdout`. */
+  readonly stderr?: CapturedOutput;
+  /**
+   * Whether the capture was incomplete. The default is whether `stdout` or `stderr` is an excerpt.
+   * `workflow fixtures` writes false beside an excerpt when only the record left the middle out.
+   */
   readonly truncated?: boolean;
   /** Whether the process started: false for a missing binary. Unknown, so absent, by default. */
   readonly started?: boolean;
@@ -109,16 +117,18 @@ export interface FixtureExecCall {
   readonly call?: number;
   /** Structured stdout, serialized as JSON and parsed by the step's own schema. */
   readonly json?: JsonValue;
-  /** Raw stdout text. */
-  readonly stdout?: string;
-  /** Raw stderr text, default empty. */
-  readonly stderr?: string;
+  /** Raw stdout: text, or the `{ head, tail, omittedBytes }` of a stream longer than its cap. */
+  readonly stdout?: CapturedOutput;
+  /** Raw stderr, default empty, like `stdout`. */
+  readonly stderr?: CapturedOutput;
   /** Exit code, default 0; checked against the step's `okExitCodes` like a real exit. */
   readonly code?: number;
   /**
-   * Whether the captured output was cut, default false, as `ExecResult.truncated` reports it. A
-   * truncated result fails `exec.json` and `overflow: 'fail'` with kind `output-limit`, as a real one
-   * does. `workflow fixtures` writes it for a command whose output was cut.
+   * Whether the captured output was cut, as `ExecResult.truncated` reports it. The default is
+   * whether `stdout` or `stderr` is an excerpt. A truncated result fails `exec.json` and
+   * `overflow: 'fail'` with kind `output-limit`, as a real one does. `workflow fixtures` writes it
+   * for a command whose output was cut, and writes false beside the excerpt of a failed command
+   * whose output was complete, because its record keeps only the ends.
    */
   readonly truncated?: boolean;
   /**
@@ -283,8 +293,8 @@ const rule = z
 const execDiagnostics = z.strictObject({
   code: z.number().int().nullable().optional(),
   signal: z.string().nullable().optional(),
-  stdout: z.string().optional(),
-  stderr: z.string().optional(),
+  stdout: capturedOutputSchema.optional(),
+  stderr: capturedOutputSchema.optional(),
   truncated: z.boolean().optional(),
   started: z.boolean().optional(),
   parsed: z.json().optional(),
@@ -301,8 +311,8 @@ const execRule = z
     occurrence: z.number().int().positive().optional(),
     call: z.number().int().positive().optional(),
     json: z.json().optional(),
-    stdout: z.string().optional(),
-    stderr: z.string().optional(),
+    stdout: capturedOutputSchema.optional(),
+    stderr: capturedOutputSchema.optional(),
     code: z.number().int().min(0).max(255).optional(),
     truncated: z.boolean().optional(),
     error: z.string().min(1).optional(),

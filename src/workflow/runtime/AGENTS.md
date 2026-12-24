@@ -7,16 +7,16 @@ not semantic identity; unfinished identities may be redefined with history. See
 [ADR 0005](../../../docs/decisions/0005-step-identity-and-policy.md). The CLI supplies the source
 fingerprint; an embedded caller must supply its own. Local effects also hash callback source and
 version, without claiming to capture closed-over values; built-in helpers (`ctx.now`, `ctx.decide`,
-`decision.choose`) use the internal `identity: 'version'` instead, so their identity is a versioned
-constant (`now/1`, `decision/2`, `decision/1`) with no callback text; `decision/2` adds the provider
-name and revision, the requested model, the state and the questions as input. Explicit code
-acceptance retains completed step checks. Fork sources are read-only. Prefix reuse is causal: it
-reads the reused copies and live settlements already in the target, so a reused copy must be
-inserted synchronously after the decision, before awaits allow concurrent launches; named-map items
-are independent of their siblings. `replay-decision.ts` is the single place the replay and
-redefinition rules are encoded. `effect-spec.ts` is the single place that says which metadata a call
-to the runner's `effect()` must, may and must not supply for its kind; it describes fresh effects
-only, never a saved record. See [ADR 0006](../../../docs/decisions/0006-code-change-recovery.md).
+`decision.choose`) use `identity: 'version'` instead, so their identity is a versioned constant
+(`now/1`, `decision/2`, `decision/1`) with no callback text; `decision/2` adds the provider name and
+revision, the requested model, the state and the questions as input. Explicit code acceptance
+retains completed step checks. Fork sources are read-only. Prefix reuse is causal: it reads the
+reused copies and live settlements already in the target, so a reused copy must be inserted
+synchronously after the decision, before awaits allow concurrent launches; named-map items are
+independent of their siblings. `replay-decision.ts` is the single place the replay and redefinition
+rules are encoded. `effect-spec.ts` is the single place that says which metadata a call to the
+runner's `effect()` must, may and must not supply for its kind; it describes fresh effects only,
+never a saved record. See [ADR 0006](../../../docs/decisions/0006-code-change-recovery.md).
 
 An effect can succeed externally before its checkpoint commits. Preserve the at-least-once contract
 and stable run/step idempotency keys; atomic checkpoint writes cannot make external actions atomic.
@@ -152,17 +152,19 @@ transfer that ownership to the runtime. See
 Exec depends on ProcessRunner, never a native spawn import. It shares durable registration with
 agents but never their admission slots, grants, or usage. Keep command/cwd/env/input/exit contract
 in identity and limits/retry in policy. A step's or wait's `innerCommands` (what `context.exec` ran)
-is export-only: it rides on existing saves and is never an identity, replay or reuse input. Plain
-capture is bounded head/tail unless the caller refuses it (`overflow: 'fail'`, policy); structured
-output must reject truncation. What a failed command keeps is built once, in the `ExecError`
-constructor, and turned into a settled failure only by `execStepError` in `step-error.ts`. It
-describes the command, never the runtime's Git around it (`failureAroundCommand`). A file failure
-gets its reason where `files.ts` refuses the file, and `fileStepError` settles it; its message has
-the path as the workflow passed it, not the resolved one. A path that does not resolve is the
-effect's failure: the lexical path is its identity, and it is never opened, because it may lead
-outside cwd. File receipts contain hashes, not write content; reads remain memoized snapshots.
-Conditional rename is optimistic, not protection from unrelated writers. Guard bodies have terminal
-journaled outcomes so an already replayed restore cannot be followed by a rerun mutation. See
+is export-only: it rides on existing saves and is never an identity, replay or reuse input. A plain
+stream past its cap keeps its ends as separate values and never as one text, unless the caller
+refuses it (`overflow: 'fail'`, policy); structured output must reject truncation. Identity hashes
+the frozen `execResultIdentitySchema`, not `execResultSchema`. What a failed command keeps is built
+once, in the `ExecError` constructor, and turned into a settled failure only by `execStepError` in
+`step-error.ts`. It describes the command, never the runtime's Git around it
+(`failureAroundCommand`). A file failure gets its reason where `files.ts` refuses the file, and
+`fileStepError` settles it; its message has the path as the workflow passed it, not the resolved
+one. A path that does not resolve is the effect's failure: the lexical path is its identity, and it
+is never opened, because it may lead outside cwd. File receipts contain hashes, not write content;
+reads remain memoized snapshots. Conditional rename is optimistic, not protection from unrelated
+writers. Guard bodies have terminal journaled outcomes so an already replayed restore cannot be
+followed by a rerun mutation. See
 [ADR 0021](../../../docs/decisions/0021-durable-commands-and-files.md).
 
 Worktree isolation belongs above harness adapters and uses ProcessRunner for tracked Git commands.

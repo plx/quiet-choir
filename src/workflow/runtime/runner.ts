@@ -80,6 +80,7 @@ import {
   fileTarget,
   fileDigest,
   snapshotFile,
+  contained,
   replaceFile,
   readFileOptionsSchema,
   writeFileOptionsSchema,
@@ -88,7 +89,13 @@ import {
 } from './files.js';
 import { executeCommand, prepareExec, processRequest } from './exec.js';
 import { execIdentityKey, type InternalExecIdentity } from './exec-identity.js';
-import { execResultSchema, pollExecOptionsSchema, stepExecOptionsSchema } from './exec-schema.js';
+import { isCompleteResult } from './exec-output.js';
+import {
+  execResultIdentitySchema,
+  execResultSchema,
+  pollExecOptionsSchema,
+  stepExecOptionsSchema,
+} from './exec-schema.js';
 import { recordInnerCommands } from './inner-commands.js';
 import { createStepExec, type StepExecDependencies, type StepExecHandle } from './step-exec.js';
 import { ExecError, failureAroundCommand } from './exec-error.js';
@@ -490,8 +497,8 @@ export interface RunOptions extends WorkflowCodeOptions {
    * read-only Git (the `git rev-parse` that resolves a synthesized base, `git --version`, a
    * `git status` of the source checkout, a merge target's `git check-ref-format`, `git worktree
    * list` and `git symbolic-ref -q`, and configuration reads), a merge preview's `git merge-tree`,
-   * `git commit-tree` and `git var` against a temporary object directory, plus an observer's or
-   * command poll's `live: true` command; every other Git command is refused before it reaches the
+   * `git commit-tree` and `git var` against a temporary object directory, plus a command declared
+   * `live: true`; every other Git command of a worktree effect is refused before it reaches the
    * runner.
    */
   readonly processRunner?: ProcessRunner;
@@ -499,9 +506,9 @@ export interface RunOptions extends WorkflowCodeOptions {
    * Process integration for every command: durable `ctx.exec` and `ctx.exec.json` (including
    * `guardFile`'s helper commands), a `ctx.step` callback's or poll observer's `context.exec`, and
    * each check of a command poll. Defaults to `processRunner`. Worktree Git never uses it. Under
-   * `rehearsal`, a `live: true` observer or command-poll command uses `processRunner` instead, and
-   * a command with a `worktree` fails when this is unset. The CLI sets it to answer commands from
-   * fixture exec rules, and under `--dry-run` to the rehearsal's synthesizing runner.
+   * `rehearsal`, a command declared `live: true` uses `processRunner` instead, and a command with a
+   * `worktree` fails when this is unset. The CLI sets it to answer commands from fixture exec
+   * rules, and under `--dry-run` to the rehearsal's synthesizing runner.
    */
   readonly execRunner?: ProcessRunner;
   /** Wall clock and cancellable timer used by now, waits, and legacy sleeps. */
@@ -2736,11 +2743,16 @@ export async function runWorkflow<
     }
 
     /**
-     * Bind a callback's or observer's non-durable `context.exec` to this run's runners. Like every
-     * command it uses `execRunner ?? processRunner`, so fixture rules still apply; the one exception
-     * is a `live: true` call under a rehearsal, which goes to `processRunner`, where the CLI
-     * supplies the real runner.
+     * The runner of a command: `execRunner ?? processRunner`, so fixture rules apply. The one
+     * exception is a `live: true` command under a rehearsal, which goes to `processRunner`, where
+     * the CLI supplies the real runner.
      */
+    const commandRunner = (live: boolean): ProcessRunner | undefined =>
+      live && options.rehearsal !== undefined
+        ? options.processRunner
+        : (options.execRunner ?? options.processRunner);
+
+    /** Bind a callback's or observer's non-durable `context.exec` to this run's runners. */
     function stepExec(
       binding: Omit<StepExecDependencies, 'invocation' | 'runner' | 'onSchema'>,
     ): StepExecHandle {
@@ -2748,10 +2760,7 @@ export async function runWorkflow<
         ...binding,
         invocation: (signal) =>
           processInvocation(binding.owner.id, { signal, attempt: binding.attempt }),
-        runner: (live) =>
-          live && options.rehearsal !== undefined
-            ? options.processRunner
-            : (options.execRunner ?? options.processRunner),
+        runner: commandRunner,
         onSchema: (schema) => options.rehearsal?.onSchema?.(binding.owner.id, schema),
       });
     }
@@ -2808,8 +2817,13 @@ export async function runWorkflow<
         const prepared = await prepareExec(command, publicSettings, cwd, schema !== null);
         // The error mode is neither policy nor part of the summary; it enters identity only as 'return'.
         // Labels are neither: they are recorded on the step for inspection, and the process request
-        // carries them for exec fixture rules.
-        const { onError: checkedOnError, meta, ...policySettings } = prepared.settings;
+        // carries them for exec fixture rules. `live` only chooses the runner of a rehearsal.
+        const {
+          onError: checkedOnError,
+          meta,
+          live = false,
+          ...policySettings
+        } = prepared.settings;
         const onError = checkedOnError as TMode | undefined;
         const execution = resolvePolicy(
           id,
@@ -2828,6 +2842,10 @@ export async function runWorkflow<
           prepared.settings.worktree === undefined
             ? undefined
             : resolveWorktree(prepared.settings.worktree);
+        if (live && isolation !== undefined)
+          throw new Error(
+            'live: true cannot be combined with worktree: a dry run makes no checkout to run the command in.',
+          );
         const identity = stepIdentity({
           kind: 'exec',
           ...(isolation === undefined ? {} : { worktree: isolationIdentity(isolation) }),
@@ -2838,11 +2856,11 @@ export async function runWorkflow<
                 ...Object.fromEntries(Object.entries(summary).filter(([key]) => key !== 'command')),
                 helper,
               }),
-          schema: jsonSchema,
+          schema: schema === null ? schemaJson(execResultIdentitySchema) : jsonSchema,
           ...(onError === 'return' ? { onError } : {}),
         });
         // The settled error of a command carries ExecStepError's process fields.
-        return effect<T, TMode>({
+        const outcome = await effect<T, TMode>({
           id,
           kind: 'exec',
           schema: outputSchema,
@@ -2851,7 +2869,7 @@ export async function runWorkflow<
             if (isolation !== undefined && options.rehearsal !== undefined && !options.execRunner)
               throw new ConfigurationError(unansweredCommandMessage(id));
             return executeCommand<T>(
-              options.execRunner ?? options.processRunner,
+              commandRunner(live),
               processRequest(
                 prepared,
                 {
@@ -2860,6 +2878,7 @@ export async function runWorkflow<
                   maxOutputBytes: execution.policy.maxOutputBytes ?? 1_048_576,
                 },
                 schema ? jsonSchema : null,
+                { live },
               ),
               processInvocation(id, context),
               prepared.summary.okExitCodes,
@@ -2875,6 +2894,17 @@ export async function runWorkflow<
             ? {}
             : { isolation: { value: isolation, cwd: prepared.summary.cwd } }),
         });
+        // `fail` promises complete text, which a step that completed under another mode may lack.
+        if (schema === null && prepared.settings.overflow === 'fail') {
+          const settled = (
+            onError === 'return' ? outcome : { ok: true, value: outcome }
+          ) as Settled<ExecResult>;
+          if (settled.ok && !isCompleteResult(settled.value))
+            throw new Error(
+              `Step ${id} is saved with incomplete output, which overflow: 'fail' never returns. Use a new step ID, or fork the run and invalidate the step.`,
+            );
+        }
+        return outcome;
       });
     }
 
@@ -3937,6 +3967,8 @@ export async function runWorkflow<
                       checked as WriteFileOptions,
                       context.signal,
                       path,
+                      // By where the file really is, not by `allowOutsideCwd`.
+                      contained(cwd, resolved) ? 'umask' : 'private',
                     ),
                   );
             },

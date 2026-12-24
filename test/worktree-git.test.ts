@@ -139,7 +139,7 @@ it('clears inherited Git repository/index redirects and keeps fixed operation po
 });
 
 it('rejects truncated or unsuccessful Git results and malformed merge protocol', async () => {
-  const result: ExecResult = {
+  const result: ExecResult<string> = {
     code: 0,
     signal: null,
     stdout: '',

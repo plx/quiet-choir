@@ -197,13 +197,17 @@ describe('check', () => {
     expect(outcome.output).not.toMatch(/\p{Cs}/u);
   });
 
-  it('marks an overflowing capture as truncated', async () => {
+  it('keeps the end of an overflowing capture and marks it as truncated', async () => {
     const outcome = await run(CheckOutcome, (ctx) =>
-      exec.check(ctx, 'capped', node("process.stdout.write('z'.repeat(100))"), {
-        maxOutputBytes: 10,
-      }),
+      exec.check(
+        ctx,
+        'capped',
+        node("process.stdout.write('START'+'z'.repeat(100)+'END');process.stderr.write('done')"),
+        { maxOutputBytes: 6 },
+      ),
     );
-    expect(outcome).toMatchObject({ passed: true, truncated: true });
+    // Not the start: `output` is the end of what the command printed (#764).
+    expect(outcome).toEqual({ passed: true, code: 0, output: 'zzzEND\ndone', truncated: true });
   });
 
   it('decides passed by okExitCodes and forwards the other options', async () => {

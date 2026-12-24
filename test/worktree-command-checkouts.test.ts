@@ -93,7 +93,7 @@ it('gives a command, a JSON command and a step a fresh checkout and throws their
   const { output } = await runs.run(
     workflow(async (ctx) => {
       const from = { base: { commit: base } };
-      const plain = await ctx.exec('plain', probe, { worktree: from });
+      const plain = await ctx.exec('plain', probe, { worktree: from, overflow: 'fail' });
       const left = [await leftovers()];
       const parsed = await ctx.exec.json('parsed', probe, { worktree: from, schema: Names });
       left.push(await leftovers());
@@ -186,7 +186,7 @@ it('retries in a new checkout, runs setup in each, and keeps the pinned base on 
         if (await exists(join(cwd, 'marker'))) throw new Error('saw an earlier attempt');
         await writeFile(join(cwd, 'marker'), '');
         if (attempt === 1 || fail) throw new Error('step failed');
-        return (await exec(['git', 'rev-parse', 'HEAD'])).stdout.trim();
+        return (await exec(['git', 'rev-parse', 'HEAD'], { overflow: 'fail' })).stdout.trim();
       },
     });
     return { test: test.stdout, step };
@@ -243,7 +243,7 @@ it('runs each probe of a fan-out in one prepared checkout, with no handle and no
               await exec({ shell: `echo ${name} >> prepared` });
               const result = await exec(
                 { shell: `cat prepared; test ${name} = pass` },
-                { okExitCodes: 'any' },
+                { okExitCodes: 'any', overflow: 'fail' },
               );
               return { code: result.code, saw: result.stdout };
             },
@@ -373,3 +373,20 @@ it('refuses a dry-run of an isolated step that no stub replaces, without running
   expect(await exists(join(directory, 'caches'))).toBe(false);
   expect(await command('for-each-ref', 'refs/quiet-choir')).toBe('');
 });
+
+it.for(['exec', 'exec.json'] as const)(
+  'refuses live: true on a fresh checkout, which a dry run would not have: %s',
+  async (form, { runs }) => {
+    const settings = { worktree: true, live: true } as const;
+    await expect(
+      runs.run(
+        workflow((ctx) =>
+          form === 'exec'
+            ? ctx.exec('probe', ['git', 'rev-parse', 'HEAD'], settings)
+            : ctx.exec.json('probe', ['echo', '1'], { ...settings, schema: z.number() }),
+        ),
+        { ...options(), input: null },
+      ),
+    ).rejects.toThrow('live: true cannot be combined with worktree');
+  },
+);

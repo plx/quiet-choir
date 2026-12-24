@@ -23,7 +23,7 @@ export default defineWorkflow({
       input: { file: input.file },
       schema: z.string(),
       async run(context) {
-        const status = await context.exec(['git', 'status', '--short']);
+        const status = await context.exec(['git', 'status', '--short'], { overflow: 'fail' });
         const parsed = await context.exec.json(['node', '-e', 'console.log("{}")'], {
           schema: z.object({}),
         });
@@ -32,7 +32,10 @@ export default defineWorkflow({
         return `${status.stdout}${JSON.stringify(parsed)}${home}${contents}${String(Date.now())}`;
       },
     });
-    const probe = await ctx.exec('probe', ['git', 'rev-parse', 'HEAD'], { onError: 'return' });
+    const probe = await ctx.exec('probe', ['git', 'rev-parse', 'HEAD'], {
+      onError: 'return',
+      overflow: 'fail',
+    });
     const command = await ctx.poll('command', {
       input: {},
       schema: z.number(),
@@ -49,7 +52,7 @@ export default defineWorkflow({
       every: 100,
       onError: { tolerate: 2, classify: () => 'transient', retryAfterMs: () => Date.now() % 10 },
       async observe(context) {
-        const result = await context.exec(['git', 'status']);
+        const result = await context.exec(['git', 'status'], { overflow: 'fail' });
         const env = process.env['CI'] ?? '';
         return { done: true, value: result.stdout.length + env.length + Date.now() };
       },

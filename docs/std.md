@@ -455,6 +455,7 @@ them replays.
 | `promptText(prompt)`                            | The text an agent receives for a string or a rendered `Prompt`, to put a prompt into plain JSON      |
 | `clip(text, maxBytes, marker?)`                 | The head of `text` within `maxBytes` UTF-8 bytes, `marker` included, when it does not fit            |
 | `tail(text, maxChars)`                          | The last `maxChars` UTF-16 code units, one fewer rather than split a surrogate pair                  |
+| `excerpt(output, render?)`                      | A captured stream such as `ExecResult.stdout` as text, with the gap of a cut one marked (see below)  |
 | `stripAnsi(text)`                               | `text` without ANSI escape sequences                                                                 |
 | `slug(text, max = 50)`                          | A lowercase, hyphen-separated ASCII slug for branch, file or label names (use `ctx.id` for step IDs) |
 | `firstSentence(text)`                           | The first sentence of the first paragraph, whitespace collapsed                                      |
@@ -489,6 +490,22 @@ assessor call failed for a failed call. `checklist` and `gate` take the structur
 `marker` alone exceeds `maxBytes`. The other helpers throw a `TypeError` for a count that is not a
 nonnegative integer (`max` of `slug` must be positive), a multi-line section title, or a fence
 language with a backtick or line break.
+
+`excerpt` takes a stream of `ctx.exec`, which is a string, or `{ head, tail, omittedBytes }` when it
+was longer than `maxOutputBytes`. A string is returned as it is. A cut stream becomes its head, a
+line `[… 5120 bytes omitted …]` and its tail, so an agent sees where text is missing. Pass `render`
+to place the two ends yourself; it receives them as separate values and runs only for a cut stream:
+
+```ts
+const log = std.text.excerpt(
+  tests.stdout,
+  ({ head, tail }) => `The log starts:\n${head}\n\nIt ends:\n${tail}`,
+);
+```
+
+The error of a failed command keeps the ends of each stream in fields of their own:
+`excerpt({ head: error.stderrHead ?? '', tail: error.stderrTail ?? '', omittedBytes: error.stderrOmittedBytes ?? 0 })`.
+With no bytes omitted, the ends are the whole text and are joined.
 
 `findQuote` lets code decide whether an agent's "verbatim" quote, such as `quote` of a `Citation`,
 is one. It compares both texts in the form `plain` gives them: lower case, no quotation marks, no
@@ -547,9 +564,8 @@ Git would read it as an option, so text from data cannot change the command. `gi
   Output past `maxOutputBytes` (default 1 MiB) fails the step with an `ExecError` of kind
   `output-limit`, since a partial listing cannot prove coverage; the step stays unfinished, so a
   resume with a larger `maxOutputBytes` reads again. Any other failed command throws its `ExecError`
-  too, whose message ends with what Git printed on stderr. A step that an earlier version completed
-  with truncated output throws `Incomplete Git output: <id>` on every resume: use a new step ID, or
-  fork the run and invalidate the step.
+  too, whose message ends with what Git printed on stderr. For a diff that may be too long, use
+  `ctx.exec` with `overflow: 'head'` and `std.text.excerpt` instead.
 - `check(ctx, id, command, options?)` records `command` as `id`, accepting every exit code, and
   returns a `CheckOutcome`, so a failing exit is data and a resume returns the same outcome. A
   command that cannot start, times out or is ended by a signal throws its `ExecError` and fails the
@@ -600,25 +616,27 @@ Git would read it as an option, so text from data cannot change the command. `gi
   when it created the file. Options `CommittedArtifactOptions`: `ifMatch` and `onError`.
 
 `check` passes when the exit code is in `okExitCodes` (default `[0]`; `'any'` passes every exit).
-Its `output` is the end of stdout followed by stderr from the whole capture, at most 4000
-characters. `truncated` reports that `output` may leave something out. A missing tool or a hung
-suite is not a verdict, so no fixer is asked to fix it: install the tool or raise `timeoutMs`
-(default 300000), then resume.
+Its `output` is the end of stdout followed by stderr, at most 4000 characters. The step saves the
+end of a stream longer than `maxOutputBytes`, not its start. `truncated` reports that `output` may
+leave something out. A missing tool or a hung suite is not a verdict, so no fixer is asked to fix
+it: install the tool or raise `timeoutMs` (default 300000), then resume.
 
 `diff`, `diffStat` and `changedFiles` without a range cover the unstaged changes; pass `HEAD` for
 every uncommitted change to tracked files, or a range such as `main...HEAD`. Untracked files are
 never included. `status` shows a path with unusual characters quoted as Git quotes it; use
-`changedFiles` for exact paths. Under `--dry-run`, a command's stdout is empty, so `head` throws
-unless an exec fixture answers its `id`, and `repositoryPrefix` describes the repository root.
+`changedFiles` for exact paths. Under `--dry-run`, a command's stdout is empty, so `head` throws,
+and `repositoryPrefix` describes the repository root. Pass `live: true` to read the real repository
+there too ([live commands](rehearsal.md#live-commands)), or answer the `id` with an exec fixture.
 
 `assertClean` is a precondition, so it does not save a refusal: clean the tree, resume the same run,
 and it checks again. A check that passed is saved and still passes after later steps change the
 tree. Before a run that ends in a merge into the checkout, use `allowUntracked: true`, which is the
 rule of `ctx.merge` ([publish to the checkout](worktrees.md#publish-to-the-checkout)). Its step is
 identified by the constant `assert-clean/1`, the Git arguments, `cwd` and the environment options
-that are set (`env`, `inheritEnv`, `passEnv` and `scrubEnv`). A dry run gives the command empty
-output, so the check passes there unless an exec fixture answers its `id`. With a `worktree`, it is
-a local step in a checkout that a dry run does not make, so `--stub-steps` has to match it.
+that are set (`env`, `inheritEnv`, `passEnv` and `scrubEnv`). It takes no `live`: a dry run gives
+the command empty output, so the check passes there unless an exec fixture answers its `id`. With a
+`worktree`, it is a local step in a checkout that a dry run does not make, so `--stub-steps` has to
+match it.
 
 `toRoot` turns a path relative to the directory into a repository-relative one, resolving `.` and
 `..`. `toCwd` does the reverse, and returns null for a path outside the directory. Both compare
@@ -626,8 +644,9 @@ whole path segments, return `.` for the directory itself, and throw a `TypeError
 absolute path or one that leaves the repository. The result holds functions, so it is not JSON: pass
 `prefix` or `root`, not the object, to a step's `input` or a workflow's output.
 
-`committedArtifact` publishes a file through a managed checkout: it creates the worktree `document`,
-writes `content` to `path` in the local step `write` (identified by the constant
+`committedArtifact` publishes a file through a managed checkout, with the permissions that Git and
+the umask give, as `ctx.writeFile` does inside the workflow's directory: it creates the worktree
+`document`, writes `content` to `path` in the local step `write` (identified by the constant
 `committed-artifact/1`, the path, the content and a given `ifMatch`, not the callback text), and
 merges it into the workflow checkout as `publish` (`target: 'checkout'`, `onConflict: 'fail'`). It
 throws before any effect for a path that is not repository-relative; the step refuses a parent that

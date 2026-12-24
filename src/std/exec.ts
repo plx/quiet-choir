@@ -15,9 +15,9 @@
  *
  * Each command helper except {@link assertClean} records one `ctx.exec` step under the `id` it is
  * given, so a resume replays the saved result instead of running the command again. The Git helpers
- * take the same options as `ctx.exec` (without `onError` and `overflow`), such as `worktree` or
- * `cwd`, and never return partial output: a read past `maxOutputBytes` fails its step, and a resume
- * with a larger cap reads again.
+ * take the same options as `ctx.exec` (without `onError` and `overflow`), such as `worktree`, `cwd`
+ * or `live`, and never return partial output: a read past `maxOutputBytes` fails its step, and a
+ * resume with a larger cap reads again.
  *
  * Every helper that takes a revision range ({@link diff}, {@link diffStat}, {@link changedFiles},
  * {@link commits} and {@link log}) follows one rule: a range that is empty, starts with `-` or
@@ -44,6 +44,7 @@ import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep, win32 } from 'node:path';
 import {
   z,
+  type CapturedOutput,
   type Command,
   type EffectResult,
   type ErrorMode,
@@ -89,7 +90,7 @@ export function json(value: unknown): string {
 /**
  * Run `git` with `args` as the durable command `id` and return its complete stdout. A silently
  * truncated listing cannot prove coverage, so output past `maxOutputBytes` (default 1 MiB) stops
- * Git and fails the step with kind `output-limit` instead of returning the retained head and tail.
+ * Git and fails the step with kind `output-limit` instead of returning what is left of it.
  * The step stays unfinished: resume with a larger `maxOutputBytes`, in the call or as run policy
  * for `exec` steps, to read again.
  *
@@ -101,9 +102,8 @@ export function json(value: unknown): string {
  * @returns The command's stdout.
  * @throws ExecError - When the command fails, with a message that ends with what Git printed on
  * stderr, or when its output passes the cap.
- * @throws Error - `Incomplete Git output: <id>` for a step that an earlier version, or a plain
- * `ctx.exec` under the same ID, completed with truncated output. A resume replays that output, so
- * use a new step ID, or fork the run and invalidate the step.
+ * @throws Error - For a step that a plain `ctx.exec` under the same ID completed with incomplete
+ * output, as `overflow: 'fail'` says. Use a new step ID, or fork the run and invalidate the step.
  */
 export async function git(
   ctx: WorkflowContext,
@@ -113,13 +113,7 @@ export async function git(
 ): Promise<string> {
   // A caller can still widen `options` to `ExecOptions`, so force both fields at runtime.
   const forced = { ...options, onError: 'throw', overflow: 'fail' } as const;
-  const result = await ctx.exec(id, ['git', ...args], forced);
-  // A command that overflows now fails, so only a step saved truncated before gets here.
-  if (result.truncated)
-    throw new Error(
-      `Incomplete Git output: ${id}. The step is saved with truncated output, which a resume replays. Use a new step ID, or fork the run and invalidate the step.`,
-    );
-  return result.stdout;
+  return (await ctx.exec(id, ['git', ...args], forced)).stdout;
 }
 
 /** The most characters of output a {@link CheckOutcome} keeps: the end of the combined streams. */
@@ -137,6 +131,11 @@ function tailChars(text: string, max: number): string {
   return text.slice(code >= 0xdc00 && code <= 0xdfff ? start + 1 : start);
 }
 
+/** The end of a captured stream, which is all of a complete one. */
+function endOf(output: CapturedOutput): string {
+  return typeof output === 'string' ? output : output.tail;
+}
+
 /** Stdout then stderr, separated by a newline when stdout does not end with one. */
 function joinStreams(stdout: string, stderr: string): string {
   if (stdout === '' || stderr === '') return stdout + stderr;
@@ -150,8 +149,9 @@ function joinStreams(stdout: string, stderr: string): string {
  *
  * `passed` is whether the exit code is in `okExitCodes` (default `[0]`; `'any'` passes every exit).
  * `output` is the end of stdout followed by stderr, at most 4000 characters and never starting
- * inside a surrogate pair. `truncated` reports that `output` may leave something out: the capture
- * overflowed `maxOutputBytes` or the text was cut to its end.
+ * inside a surrogate pair. The step saves the end of a stream longer than `maxOutputBytes`, not its
+ * start. `truncated` reports that `output` may leave something out: a stream was longer than that,
+ * or the text was cut to its end.
  *
  * A command that never exits normally is not a verdict, so it fails the run like any `ctx.exec`
  * failure and a resume runs it again: one that cannot start (a typo or a missing tool), times out
@@ -179,11 +179,11 @@ export async function check(
   const { okExitCodes = [0], ...rest }: ExecOptions = options ?? {};
   // Every exit is data; `'any'` still rejects a signal, a timeout or a command that cannot start.
   // A caller can still widen `options` to `ExecOptions`, so force both fields at runtime.
-  const forced = { okExitCodes: 'any', onError: 'throw', overflow: 'truncate' } as const;
+  const forced = { okExitCodes: 'any', onError: 'throw', overflow: 'tail' } as const;
   const result = await ctx.exec(id, command, { ...rest, ...forced });
   const { code, stdout, stderr, truncated } = result;
   if (code === null) throw new Error(`Command ${id} reported no exit code.`);
-  const combined = joinStreams(stdout, stderr);
+  const combined = joinStreams(endOf(stdout), endOf(stderr));
   const output = tailChars(combined, CHECK_OUTPUT_CHARS);
   const passed = okExitCodes === 'any' || okExitCodes.includes(code);
   return { passed, code, output, truncated: truncated || output !== combined };
@@ -214,7 +214,8 @@ function checkSha(id: string, value: string): string {
 /**
  * The commit `HEAD` names, from `git rev-parse HEAD` as the durable command `id`. Record it before
  * work that commits, to diff or list the work's commits afterwards. A `--dry-run` rehearsal
- * synthesizes empty stdout for a command, so there it throws unless an exec fixture answers `id`.
+ * synthesizes empty stdout for a command, so there it throws unless you pass `live: true`, which
+ * reads the real repository, or an exec fixture answers `id`.
  *
  * @param ctx - The workflow context.
  * @param id - The command's step ID.
@@ -291,7 +292,8 @@ function segments(path: string, from: readonly string[] = []): string[] {
  * The saved output rebuilds the same result on a resume, without Git. `options.cwd` names another
  * directory, which the result then describes instead of `ctx.cwd`. A `--dry-run` rehearsal
  * synthesizes empty stdout for a command, which reads as a run at the root: to rehearse one from a
- * subdirectory, answer `id` with an exec fixture such as `pkg/app/` and a line feed.
+ * subdirectory, pass `live: true`, or answer `id` with an exec fixture such as `pkg/app/` and a line
+ * feed.
  *
  * @param ctx - The workflow context.
  * @param id - The command's step ID.
@@ -354,7 +356,7 @@ export async function status(
 /** Options of {@link assertClean}: `ctx.exec` options, and what counts as a change. */
 export interface AssertCleanOptions extends Omit<
   ExecOptions,
-  'onError' | 'overflow' | 'okExitCodes'
+  'onError' | 'overflow' | 'okExitCodes' | 'live'
 > {
   /**
    * Accept untracked files; false by default. A `ctx.merge` into the checkout accepts them too, so

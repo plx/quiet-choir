@@ -20,25 +20,46 @@ node "$QC_CHECKOUT/bin/run.js" workflow execute examples/duet.workflow.ts \
 `--dry-run` invokes no Claude/Codex executable, version discovery, or OS owner-identity probe. The
 only processes it may start are read-only Git commands for worktrees and merges (`git rev-parse`
 resolving a base, `git --version`, `git status`, a merge target's checks and configuration reads;
-see [worktree isolation](#worktree-isolation)), a merge preview's quarantined commands, and a
-`live: true` command of a poll observer or command poll. Checkpoint files live in a private
-temporary directory removed when the executor finishes. The normal/default state directory is not
-created. Typechecking/importing still run normally. **Local callbacks and top-level workflow code
-execute for real.** Temporary checkpoints do not undo their filesystem, subprocess, network, or
-external effects. Stub named local effects when needed:
-`--stub-steps 'publish/**' --stub-steps 'notify/*'`. These patterns match fully qualified IDs; `*`
-stays within a segment and `**` crosses segments. Matched callbacks, file reads/writes and poll
-observers receive synthesized results through their original Zod validation (a matched poll
-completes without calling its observer); unmatched callbacks run normally. Commands (`ctx.exec`)
-never spawn: they are synthesized from their schema unless the fixture file has a matching exec rule
-(see [command fixtures](#command-fixtures)). The same holds for commands a local callback or poll
-observer runs through `context.exec`, and for each check of a
-[command poll](waits.md#command-polls), whose output is synthesized from its `output` schema, except
-that an observer or a command poll may pass `live: true` to keep a read-only check real, such as the
-CI status read in each check of a wait. `live` is refused in a step callback. Decisions
-(`ctx.decide`) never call their provider (see [decision fixtures](#decision-fixtures)). Durable
-sleeps complete immediately. Rehearsal preserves capability/roster validation and, under
+see [worktree isolation](#worktree-isolation)), a merge preview's quarantined commands, and commands
+that the workflow declares `live: true`. Checkpoint files live in a private temporary directory
+removed when the executor finishes. The normal/default state directory is not created.
+Typechecking/importing still run normally. **Local callbacks and top-level workflow code execute for
+real.** Temporary checkpoints do not undo their filesystem, subprocess, network, or external
+effects. Stub named local effects when needed: `--stub-steps 'publish/**' --stub-steps 'notify/*'`.
+These patterns match fully qualified IDs; `*` stays within a segment and `**` crosses segments.
+Matched callbacks, file reads/writes and poll observers receive synthesized results through their
+original Zod validation (a matched poll completes without calling its observer); unmatched callbacks
+run normally. Commands (`ctx.exec`) never spawn unless they are declared
+[`live: true`](#live-commands): they are synthesized from their schema unless the fixture file has a
+matching exec rule (see [command fixtures](#command-fixtures)). The same holds for commands a local
+callback or poll observer runs through `context.exec`, and for each check of a
+[command poll](waits.md#command-polls), whose output is synthesized from its `output` schema.
+Decisions (`ctx.decide`) never call their provider (see [decision fixtures](#decision-fixtures)).
+Durable sleeps complete immediately. Rehearsal preserves capability/roster validation and, under
 `requireGrants`, still requires declared grants.
+
+## Live commands
+
+`live: true` keeps one command real under a dry run. Use it when the synthesized empty stdout would
+stop the rehearsal or hide the plan, as with `git rev-parse HEAD` before a SHA schema, or a listing
+that the workflow fans out over:
+
+<!-- skills-check: fragment; reason: reads of a workflow body; ctx and std come from the surrounding workflow. -->
+
+```ts
+const base = await std.exec.head(ctx, 'base', { live: true });
+const files = await std.exec.changedFiles(ctx, 'files', `main...${base}`, { live: true });
+```
+
+`ctx.exec`, `ctx.exec.json`, the `std.exec` helpers, a poll observer's `context.exec` and a command
+poll accept it. A step callback refuses it, and so does a command with a `worktree`, because a dry
+run makes no checkout to run it in. You declare that the command only reads: nothing checks it. A
+Git subcommand is not read-only by its name. `git diff` and `git log` write a file with `--output`,
+`git grep -O` starts a program, and `git diff` and `git show` run the text converters that the
+repository's configuration names. Never build a live command's argv from data you have not checked.
+A live command always runs for real in a dry run: a matching exec rule does not answer it, is not
+counted for it, and is reported as stale. Without `--dry-run`, `live` changes nothing, so an exec
+rule answers the command as usual. It is not part of the step's identity and is not recorded.
 
 ## Fixtures
 
@@ -102,20 +123,22 @@ error class. Workflow code that must replay faithfully should branch on `kind` r
 full argv as `argvPrefix` (omitted for a shell command), and the recorded `envSha256` and
 `inputSha256`; environment overlay values and stdin are never read or written, only those digests. A
 structured command exports its parsed value as `json`; a plain one exports `stdout`, plus `stderr`
-and `code` when they are not empty or zero and `truncated: true` when its output was cut. A command
-failure the run settled (`onError: 'return'`) or absorbed (a step left `failed` in a completed run)
-becomes the same kind of rule when a command result can reproduce it: an exit code outside
-`okExitCodes`, an `exec.json` accepted nonzero exit whose stdout is not JSON (kind `process`), or an
-`exec.json` stdout that did not parse or match its schema (kind `schema`). The rule carries the exit
-`code`, the recorded stderr as `stderr`, `truncated: true` when a plain command's output was cut,
-and either the failure's `parsed` value as `json` or the recorded stdout as `stdout` (complete
-pretty-printed JSON under 2048 characters keeps its bytes). The recorded output of a stream is its
-head followed by its tail, at most 1024 characters each. The replay sends that result through the
-same exit-code and schema checks, so the settled error or thrown `ExecError` has the same message,
-kind, code, signal, `truncated`, heads, tails and `parsed`. Long pretty-printed JSON replays compact
-(its `stdoutHead` and `stdoutTail` differ in whitespace), output rebuilt from `parsed` uses the
-checkpoint's sorted key order (a schema failure's message can list its issues in a different order),
-and a replayed `ExecError` reports `durationMs: 0`.
+and `code` when they are not empty or zero and `truncated: true` when its output was cut (a cut
+stream is `{ head, tail, omittedBytes }`, as in the result). A command failure the run settled
+(`onError: 'return'`) or absorbed (a step left `failed` in a completed run) becomes the same kind of
+rule when a command result can reproduce it: an exit code outside `okExitCodes`, an `exec.json`
+accepted nonzero exit whose stdout is not JSON (kind `process`), or an `exec.json` stdout that did
+not parse or match its schema (kind `schema`). The rule carries the exit `code`, the recorded stderr
+as `stderr`, `truncated: true` when a plain command's output was cut, and either the failure's
+`parsed` value as `json` or the recorded stdout as `stdout` (complete pretty-printed JSON under 2048
+characters keeps its bytes). The recorded output of a stream is its text, or, past 2048 characters,
+its head, its tail and the number of bytes between them, with `truncated: false` when the capture
+itself was complete. The replay sends that result through the same exit-code and schema checks, so
+the settled error or thrown `ExecError` has the same message, kind, code, signal, `truncated`,
+heads, tails and `parsed`. Long pretty-printed JSON replays compact (its `stdoutHead` and
+`stdoutTail` differ in whitespace), output rebuilt from `parsed` uses the checkpoint's sorted key
+order (a schema failure's message can list its issues in a different order), and a replayed
+`ExecError` reports `durationMs: 0`.
 
 Every other command failure becomes an [exec error rule](#command-fixtures): a command that could
 not start, a timeout, a signal kill, an `output-limit` failure or a custom runner's own error. It
@@ -274,11 +297,12 @@ plain `--dry-run`:
 Here the poll `ci` sees `pending` on its first check and `success` on its second.
 
 Exactly one of `json` (serialized as stdout), `stdout` and `error` is required. A result rule takes
-`stderr`, default empty, `code` (0-255), default 0, and `truncated`, default false, for output that
-was cut; the result then goes through the step's usual checks: a code outside `okExitCodes` fails
-like a real exit (kind `process`), and `ctx.exec.json` parses and validates the stdout with its
-schema. A truncated result completes a plain command with `truncated: true`, and fails
-`ctx.exec.json` and `overflow: 'fail'` with kind `output-limit`.
+`stderr`, default empty, `code` (0-255), default 0, and `truncated`, for output that was cut.
+`stdout` and `stderr` are text, or the `{ "head": "…", "tail": "…", "omittedBytes": 5120 }` of a
+stream longer than its cap, which makes `truncated` true by default. The result then goes through
+the step's usual checks: a code outside `okExitCodes` fails like a real exit (kind `process`), and
+`ctx.exec.json` parses and validates the stdout with its schema. A truncated result completes a
+plain command as it is, and fails `ctx.exec.json` and `overflow: 'fail'` with kind `output-limit`.
 
 An error rule (`error`: the message, plus an optional `kind` and `diagnostics` that require `error`;
 the rule's own `stderr`, `code` and `truncated` are refused beside it) simulates a command with no
@@ -304,13 +328,13 @@ honored under `--dry-run`, because its purpose is to forbid synthesis.
 Under `--harness fixture` without `--dry-run`, matched commands are answered without spawning
 through `RunOptions.execRunner`; worktree Git operations always use the real process runner, so
 isolated worktrees are still provisioned. `--dry-run` routes the same way: its synthesizing runner
-is the `execRunner`, and the real runner serves only the read-only Git described below. A callback's
-`context.exec` and each command-poll check follow the same `execRunner` route. Under
-`commands: "fixture"` worktree Git is unaffected, because it never goes through exec rules.
-`guardFile`'s baseline and restore helpers are ordinary exec effects too, so under
-`commands: "fixture"` they need rules (for example a `**/baseline` step glob). Commands are not
-per-harness: a named `--harness name=fixture:FILE` file with `exec` or `commands` is refused; put
-them in the global `--harness fixture:FILE`.
+is the `execRunner`, and the real runner serves only commands declared `live: true` and the
+read-only Git described below. A callback's `context.exec` and each command-poll check follow the
+same `execRunner` route. Under `commands: "fixture"` worktree Git is unaffected, because it never
+goes through exec rules. `guardFile`'s baseline and restore helpers are ordinary exec effects too,
+so under `commands: "fixture"` they need rules (for example a `**/baseline` step glob). Commands are
+not per-harness: a named `--harness name=fixture:FILE` file with `exec` or `commands` is refused;
+put them in the global `--harness fixture:FILE`.
 
 ## Decision fixtures
 
@@ -564,10 +588,10 @@ report contains:
 - `commands`: commands that reached the rehearsal runner, with step ID, `parentStepId` (the step or
   wait whose callback or observer ran it through `context.exec`, the wait of a command poll's check,
   or null for `ctx.exec`), command, cwd, whether it is structured, output source (`fixture`,
-  `synthesized`, or `live` for an observer's or command poll's `live: true` command that ran for
-  real), the matched index in the file's `exec` array (or null), and `error`: the refusal of an
-  unmatched command under `commands: "fixture"` (such an entry has output source `fixture` and index
-  null), or the message of a matched exec error rule (output source `fixture` and the rule's index).
+  `synthesized`, or `live` for a command declared `live: true`, which ran for real), the matched
+  index in the file's `exec` array (or null), and `error`: the refusal of an unmatched command under
+  `commands: "fixture"` (such an entry has output source `fixture` and index null), or the message
+  of a matched exec error rule (output source `fixture` and the rule's index).
 - `staleExecFixtures`: indices of exec rules that matched no command, with a warning when any exist.
   A resume preview reports rules for replayed steps as stale.
 - `staleCallFixtures`: agent `calls` rules that matched no call, as `{ harness, index }` with a
@@ -662,20 +686,20 @@ an embedder tests decisions with a provider whose transport returns canned respo
 answer commands, pass your own `ProcessRunner` as `RunOptions.execRunner`, which `ctx.exec` and
 `context.exec` use instead of `processRunner` while worktree Git keeps `processRunner`. A
 `context.exec` request, including a command poll's check, has `nested: true`; under
-`RunOptions.rehearsal` an observer's or command poll's `live: true` command goes to `processRunner`.
-Pass an `execRunner` with `RunOptions.rehearsal` too: without one, commands go to `processRunner`
-and run for real, and a command with a `worktree` fails with a configuration error. With both, the
-runtime otherwise uses `processRunner` only for read-only Git (the `git rev-parse` of synthesized
-isolation, the ledger and merge target checks) and merge previews, and `rehearsal.onWorktree`
-observes each synthesized checkout, handle and merge. `rehearsal.onPollLimit` reports, once per
-wait, a poll still nonterminal after its five rehearsed checks. A `processRunner` that spawns
-nothing yields placeholder bases. `HarnessRequest.call` carries `runId`, `stepId`, cumulative
-`attempt`, and stable `idempotencyKey: runId/stepId`; it is attached inside the effect after
-fingerprinting. `HarnessRequestInput` is the identity-free input accepted by `CliHarness.plan()` and
-direct adapter calls. Planning image calls requires `imageAttachments` containing the already
-captured bytes; normal runtime/direct execution captures them before planning. A plan is JSON data
-and creates no files or processes. Actual invocation materializes only its indexed artifact
-references, then cleans them up.
+`RunOptions.rehearsal` a command declared `live: true` goes to `processRunner`, with `live: true` in
+its request. Pass an `execRunner` with `RunOptions.rehearsal` too: without one, commands go to
+`processRunner` and run for real, and a command with a `worktree` fails with a configuration error.
+With both, the runtime otherwise uses `processRunner` only for read-only Git (the `git rev-parse` of
+synthesized isolation, the ledger and merge target checks) and merge previews, and
+`rehearsal.onWorktree` observes each synthesized checkout, handle and merge. `rehearsal.onPollLimit`
+reports, once per wait, a poll still nonterminal after its five rehearsed checks. A `processRunner`
+that spawns nothing yields placeholder bases. `HarnessRequest.call` carries `runId`, `stepId`,
+cumulative `attempt`, and stable `idempotencyKey: runId/stepId`; it is attached inside the effect
+after fingerprinting. `HarnessRequestInput` is the identity-free input accepted by
+`CliHarness.plan()` and direct adapter calls. Planning image calls requires `imageAttachments`
+containing the already captured bytes; normal runtime/direct execution captures them before
+planning. A plan is JSON data and creates no files or processes. Actual invocation materializes only
+its indexed artifact references, then cleans them up.
 
 Native CLI attempts receive `QUIET_CHOIR_RUN_ID`, `QUIET_CHOIR_STEP_ID`, `QUIET_CHOIR_ATTEMPT`, and
 `QUIET_CHOIR_IDEMPOTENCY_KEY` environment variables. These are routing/diagnostic metadata, not

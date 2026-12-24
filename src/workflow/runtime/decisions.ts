@@ -294,8 +294,7 @@ export function prepareDecision(
   return {
     settled: onError === 'return',
     step: {
-      // Identified by DECIDE_STEP_VERSION, not callback text; `identity` is an internal, stripped
-      // field of the public step definition.
+      // Identified by DECIDE_STEP_VERSION, not callback text.
       version: DECIDE_STEP_VERSION,
       identity: 'version',
       input: { provider, revision: declaration.revision, model, state, questions: snapshot },

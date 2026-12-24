@@ -281,6 +281,20 @@ helpers, environment, and bound/native function implementations are **not** visi
 Put values in `input`, bump the step `version`, or invalidate the step in a fork when they change.
 The run's source guard remains useful; callback hashing alone does not make arbitrary edits safe.
 
+### Steps identified by version
+
+`identity: 'version'` on `ctx.step` leaves the callback text out: the step is identified by its
+`version` (then required), `input`, `schema`, `onError` and cwd. Use it for a step whose callback is
+a helper of a package or library, so that a refactored or reformatted helper still replays in saved
+runs. In return, no edit of the callback is noticed. Change `version`, as from `release.sync/1` to
+`release.sync/2`, whenever the callback would do or return something else. If you forget, a
+completed step keeps its old result: a strict resume still refuses changed source files, but
+`--accept-code-change` and `--fork-from` reuse the old result without a warning. Put captured values
+in `input`. Keep the default for a step written once in a workflow, because it notices the edit.
+`ctx.map`, `ctx.poll` and `ctx.wait` have no such option.
+
+### Built-in steps
+
 Built-in steps such as `ctx.now` and `ctx.decide` are identified by an explicit version (`now/1`,
 `decision/2`) instead of callback text, so refactoring quiet-choir or changing the loader does not
 strand them; their versions change only for a deliberate behavior change. A `ctx.decide` step's

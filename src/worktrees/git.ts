@@ -2,6 +2,7 @@ import { delimiter } from 'node:path';
 import type { HarnessInvocation } from '../workflow/runtime/model.js';
 import type { ExecResult, ProcessRunner } from '../workflow/runtime/exec-model.js';
 import { ExecError } from '../workflow/runtime/exec-error.js';
+import { isCompleteResult } from '../workflow/runtime/exec-output.js';
 import { execResultSchema } from '../workflow/runtime/exec-schema.js';
 
 /**
@@ -188,7 +189,7 @@ export class WorktreeGit {
       readonly env?: Readonly<Record<string, string>>;
       readonly timeoutMs?: number;
     } = {},
-  ): Promise<ExecResult> {
+  ): Promise<ExecResult<string>> {
     if (this.mode === true && !readOnlyCommand(args))
       throw new Error(
         `Read-only Git refuses ${args[0] ?? 'an empty command'}; only ${readOnlyForms} run.`,
@@ -235,7 +236,7 @@ export class WorktreeGit {
       ),
     );
     // `capture: 'error'` rejects output over the limit, so this output is only missing its end.
-    if (result.truncated)
+    if (!isCompleteResult(result))
       throw new ExecError(
         `Git ${args[0] ?? 'command'} output is incomplete: its pipes were closed before they ended.`,
         'output-limit',
@@ -272,7 +273,7 @@ export function commitId(value: string): string {
 }
 
 /** Parse merge-tree -z --name-only output without interpreting marker text or localized messages. @internal */
-export function mergeTreeOutput(result: ExecResult): { tree: string; conflicts: string[] } {
+export function mergeTreeOutput(result: ExecResult<string>): { tree: string; conflicts: string[] } {
   const parts = result.stdout.split('\0');
   const tree = commitId(parts.shift() ?? '');
   if (result.code === 0) return { tree, conflicts: [] };

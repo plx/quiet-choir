@@ -345,9 +345,11 @@ export type {
 export { NodeProcessRunner } from './processes/runner.js';
 export { ExecError } from './workflow/runtime/exec-error.js';
 export type {
+  CapturedOutput,
   Command,
   ExecOptions,
   ExecResult,
+  OutputExcerpt,
   ExecFunction,
   StepExecFunction,
   StepExecOptions,

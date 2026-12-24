@@ -6,7 +6,7 @@ import {
   legacyAgentResultSchema,
 } from '../src/workflow/runtime/agent-result-schema.js';
 import { agentDiagnosticsSchema } from '../src/workflow/runtime/agent-stream-schema.js';
-import { execResultSchema } from '../src/workflow/runtime/exec-schema.js';
+import { execResultIdentitySchema } from '../src/workflow/runtime/exec-schema.js';
 import { readFileResultSchema, writeFileResultSchema } from '../src/workflow/runtime/files.js';
 import { agentIdentity } from '../src/workflow/runtime/identity.js';
 import { digest } from '../src/workflow/runtime/json.js';
@@ -239,8 +239,8 @@ describe('schemaJson corpus', () => {
 describe('built-in schemas that runner.ts feeds to an effect', () => {
   const builtins: [string, z.ZodType, unknown][] = [
     [
-      'execResultSchema',
-      execResultSchema,
+      'execResultIdentitySchema',
+      execResultIdentitySchema,
       {
         $schema: 'http://json-schema.org/draft-07/schema#',
         additionalProperties: false,

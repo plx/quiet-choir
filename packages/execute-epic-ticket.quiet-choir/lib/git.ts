@@ -58,12 +58,11 @@ export async function resolvePaths(
 ): Promise<Paths> {
   let base = root === undefined ? null : resolve(ctx.cwd, root);
   if (base === null) {
-    const common = await ctx.exec('git-common-dir', [
-      'git',
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-common-dir',
-    ]);
+    const common = await ctx.exec(
+      'git-common-dir',
+      ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+      { overflow: 'fail' },
+    );
     base = `${dirname(common.stdout.trim())}-epic-burndown-package`;
   }
   return {
@@ -154,7 +153,7 @@ async function heldBefore(
   sha: string,
 ): Promise<boolean> {
   const ref = `refs/heads/${branch}`;
-  const logged = await run(context, ['git', 'rev-list', '-g', ref], { cwd: W });
+  const logged = await run(context, ['git', 'rev-list', '-g', ref], { cwd: W, overflow: 'fail' });
   const entries = logged.code === 0 ? [...new Set(logged.stdout.split('\n').filter(Boolean))] : [];
   for (const entry of entries)
     if (await gitOk(context, W, ['merge-base', '--is-ancestor', sha, entry])) return true;

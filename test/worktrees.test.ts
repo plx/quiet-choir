@@ -371,7 +371,7 @@ it('serializes shared effects, resets failed attempts, retains ignored dependenc
         await ctx.exec(
           'test',
           [process.execPath, '-e', "process.stdout.write(require('fs').readFileSync('file.txt'))"],
-          { worktree: handle },
+          { worktree: handle, overflow: 'fail' },
         )
       ).stdout;
     },

@@ -13,6 +13,7 @@ import {
   type ProcessRunner,
   type WorkflowContext,
 } from '../src/index.js';
+import { excerpt } from '../src/std/text.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
 import { parseIdent } from '../src/workflow/runtime/worktree-merge.js';
 import { testInvocation } from './harness-invocation.js';
@@ -224,7 +225,7 @@ describe('MergeOptions.commit', () => {
       run: async (request, owner) => {
         const result = await processRunner.run(request, owner);
         if (commandOf(request).includes('commit-tree') && request.input === 'Fix #42\n') {
-          recorded = result.stdout.trim();
+          recorded = excerpt(result.stdout).trim();
           if (interrupt) throw new Error('interrupted after the final commit');
         }
         return result;

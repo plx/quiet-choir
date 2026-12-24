@@ -842,11 +842,15 @@ export interface StepDefinition<T> {
   /** Explicit revision for captured values, helpers, or environment not visible in callback source. */
   readonly version?: string;
   /**
-   * Identify this step by its explicit `version` instead of callback source, so the callback text
-   * is excluded from identity and `version` becomes required. Built-in helpers only; this field is
-   * not public API.
+   * Identify this step by its `version` instead of its callback's source text; `version` is then
+   * required. Use it when the callback is a helper of a package or a library, so that you can
+   * refactor or reformat the helper and completed steps of saved runs still replay.
    *
-   * @internal
+   * The risk is yours: quiet-choir no longer notices an edit of the callback. Change `version`
+   * whenever the callback does or returns something else. If you forget, a completed step keeps its
+   * old result. A strict resume still refuses changed source files, but `--accept-code-change` and
+   * `--fork-from` (`acceptCodeChange` and `forkFrom`) reuse the old result without a warning. Values
+   * that the callback captures belong in `input`, as in any step.
    */
   readonly identity?: 'version';
   /** Explicit JSON dependencies, checked for drift on replay after omitting undefined object members. */

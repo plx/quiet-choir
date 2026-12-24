@@ -11,7 +11,7 @@ export default defineWorkflow({
       input: {},
       schema: z.string(),
       async run() {
-        const result = await ctx.exec('status', ['git', 'status', '--short']);
+        const result = await ctx.exec('status', ['git', 'status', '--short'], { overflow: 'fail' });
         return result.stdout;
       },
     });

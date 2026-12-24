@@ -182,6 +182,26 @@ describe.skipIf(process.platform === 'win32')('bounded POSIX process ownership',
     });
   });
 
+  it('keeps the end of a stream past the default cap, and both ends under a cap of its own (#764)', async () => {
+    const exceed = (overrides: Partial<ProcessRequest>) =>
+      runProcess(
+        request(`process.stdout.write('HEAD' + '.'.repeat(500) + 'TAIL'); ${cappedHang}`, {
+          maxOutputBytes: 8,
+          ...overrides,
+        }),
+      );
+    const code = 'QUIET_CHOIR_OUTPUT_LIMIT';
+    // A default capture is text, which cannot mark a gap.
+    await expect(exceed({})).rejects.toMatchObject({
+      code,
+      processResult: { stdout: '....TAIL', truncated: true },
+    });
+    await expect(exceed({ capture: 'error' })).rejects.toMatchObject({
+      code,
+      processResult: { stdout: { head: 'HEAD', tail: 'TAIL', omittedBytes: 500 } },
+    });
+  });
+
   it('keeps draining a reaped successful leader past a short grace and backstop', async () => {
     const path = join(directory, 'escaped');
     const started = performance.now();

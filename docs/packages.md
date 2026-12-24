@@ -309,12 +309,39 @@ the same way after import. A refused package request also carries `requestedPack
 `entrypoint_missing` refusal, whose fork hint is `<PACKAGE_DIR> --workflow NAME` for you to fill in
 with the package's new directory.
 
+## Steps in `lib/`
+
+A package usually keeps its mechanics as steps whose callbacks are helpers in `lib/`. By default a
+step's identity includes its callback's source text, so a refactored helper refuses to replay in
+every saved run that completed the step. Give such a step `identity: 'version'` and a `version` of
+its own:
+
+```ts
+export const syncBranch = (ctx: WorkflowContext, id: string, input: SyncInput) =>
+  ctx.step(id, {
+    identity: 'version',
+    version: 'release.sync/2',
+    input: { ...input },
+    schema: Sync,
+    run: (context) => sync(context, input),
+  });
+```
+
+The step is then identified by its `version`, `input`, `schema` and directory, never by the
+callback, so you can rename, split or reformat `sync` freely. In return, you say when its behaviour
+changes. Change `version` whenever the helper would do or return something else. If you forget, a
+completed step keeps its old result. A strict resume still refuses the edited package, but
+`--accept-code-change` and `--fork-from` accept the edit and reuse the old result without a warning.
+`version` is required, and values that the callback captures belong in `input`. For a step you write
+once in a workflow, keep the default: it notices the edit for you. `ctx.map`, `ctx.poll` and
+`ctx.wait` have no such option.
+
 ## Worked packages
 
 [`packages/merge-down.quiet-choir`](../packages/merge-down.quiet-choir/README.md) ports the native
 `merge-down-pr` workflow script (#589): control flow in `workflows/`, prompts in `prompts/`, the
-tier map as a roster, teams for its swappable slots, and the git and check mechanics as versioned
-steps in `lib/`.
+tier map as a roster, teams for its swappable slots, and the git and check mechanics as
+[versioned steps](#steps-in-lib) in `lib/`.
 [`packages/execute-epic-ticket.quiet-choir`](../packages/execute-epic-ticket.quiet-choir/README.md)
 ports the native `execute-epic-ticket` script (#590) the same way, and lands each ticket's pull
 request by running merge-down's workflow as a typed inline child (`ctx.workflow`, declared in

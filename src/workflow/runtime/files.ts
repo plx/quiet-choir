@@ -36,7 +36,8 @@ export function fileDigest(content: string | Buffer): string {
 function missing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
-function contained(cwd: string, path: string): boolean {
+/** Whether a path is `cwd` or lies in it, by name. @internal */
+export function contained(cwd: string, path: string): boolean {
   const rel = relative(cwd, path);
   return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
@@ -229,16 +230,25 @@ async function currentFile(
     await opened.handle.close();
   }
 }
-async function parents(path: string): Promise<void> {
+/**
+ * The permissions of what a write creates: `private` lets only the owner in (0600 for a file, 0700
+ * for a directory), and `umask` leaves them to the process's umask, as Git and Node do. @internal
+ */
+export type CreationModes = 'private' | 'umask';
+const creationModes = {
+  private: { file: 0o600, directory: 0o700 },
+  umask: { file: 0o666, directory: 0o777 },
+} as const;
+async function parents(path: string, modes: CreationModes): Promise<void> {
   const parent = dirname(path);
   if (parent === path) return;
   try {
-    await mkdir(path, { mode: 0o700 });
+    await mkdir(path, { mode: creationModes[modes].directory });
     await syncDirectory(parent);
   } catch (error) {
     if (missing(error)) {
-      await parents(parent);
-      await parents(path);
+      await parents(parent, modes);
+      await parents(path, modes);
     } else if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
   }
 }
@@ -267,7 +277,8 @@ function ifMatchFailure(
 }
 /**
  * Atomic publication with an optimistic baseline check; not a lock against external writers.
- * `label` names the file in failures: the path as the workflow passed it. @internal
+ * `label` names the file in failures: the path as the workflow passed it. `modes` applies to a new
+ * file and the parents it needs; an existing file keeps its mode. @internal
  */
 export async function replaceFile(
   path: string,
@@ -275,6 +286,7 @@ export async function replaceFile(
   options: WriteFileOptions,
   signal: AbortSignal,
   label: string = path,
+  modes: CreationModes = 'private',
 ): Promise<WriteFileResult> {
   const bytes = Buffer.from(content);
   const sha256 = fileDigest(bytes);
@@ -284,10 +296,10 @@ export async function replaceFile(
   if (options.ifMatch !== undefined && options.ifMatch !== (before?.sha256 ?? null))
     throw ifMatchFailure('File ifMatch failed:', label, options.ifMatch, before?.sha256 ?? null);
   const raced = 'File ifMatch failed before publication: baseline changed;';
-  await parents(dirname(path));
+  await parents(dirname(path), modes);
   const temporary = resolve(dirname(path), `.quiet-choir-${randomUUID()}.tmp`);
   try {
-    const handle = await open(temporary, 'wx', before?.mode ?? 0o600);
+    const handle = await open(temporary, 'wx', before?.mode ?? creationModes[modes].file);
     try {
       if (before) await handle.chmod(before.mode);
       await handle.writeFile(bytes);

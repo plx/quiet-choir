@@ -1,4 +1,5 @@
-import type { Command, ExecResult, ExecSummary } from './exec-model.js';
+import type { CapturedOutput, Command, ExecResult, ExecSummary } from './exec-model.js';
+import { retainedBytes } from './exec-output.js';
 import type { ErrorKind } from './model.js';
 
 /** Most inner commands one parent attempt records; later ones are counted in `omitted`. @internal */
@@ -22,11 +23,11 @@ export interface InnerCommandResult {
   readonly code: number | null;
   /** Termination signal, or null on ordinary exit. */
   readonly signal: string | null;
-  /** Captured UTF-8 stdout, with head/tail retained on overflow. */
-  readonly stdout: string;
-  /** Captured UTF-8 stderr, with head/tail retained on overflow. */
-  readonly stderr: string;
-  /** Whether the runner cut the captured output. */
+  /** Captured UTF-8 stdout, or its separate ends when it was longer than the cap. */
+  readonly stdout: CapturedOutput;
+  /** Captured UTF-8 stderr, like `stdout`. */
+  readonly stderr: CapturedOutput;
+  /** Whether output is missing, as {@link ExecResult.truncated} says. */
   readonly truncated: boolean;
 }
 
@@ -139,8 +140,7 @@ export class InnerCommandRecorder {
             truncated: result.truncated,
           },
         };
-        slot.bytes =
-          Buffer.byteLength(result.stdout, 'utf8') + Buffer.byteLength(result.stderr, 'utf8');
+        slot.bytes = retainedBytes(result.stdout) + retainedBytes(result.stderr);
         this.#trim();
       },
       rejected: (kind, message, started) => {
@@ -189,9 +189,7 @@ export class InnerCommandRecorder {
 const recordedBytes = new WeakMap<InnerCommands, number>();
 
 function outputBytes({ result }: InnerCommand): number {
-  return result === undefined
-    ? 0
-    : Buffer.byteLength(result.stdout, 'utf8') + Buffer.byteLength(result.stderr, 'utf8');
+  return result === undefined ? 0 : retainedBytes(result.stdout) + retainedBytes(result.stderr);
 }
 
 function innerCommandBytes(inner: InnerCommands): number {

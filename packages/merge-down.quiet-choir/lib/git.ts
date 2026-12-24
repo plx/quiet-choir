@@ -18,6 +18,7 @@ import {
   type StepContext,
   type WorkflowContext,
 } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
 import { Sync, type Sync as SyncResult } from '../contracts.js';
 import {
   foreignWorktree,
@@ -40,7 +41,11 @@ export interface Paths {
 
 const LARGE = 64 * 1024 * 1024;
 
-/** Run a command and return its result whatever its exit code; a signal or timeout still throws. */
+/**
+ * Run a command and return its result whatever its exit code; a signal or timeout still throws. A
+ * stream past its cap is an excerpt that marks its gap, which is enough for a log or a message.
+ * Output that is parsed must be complete: pass `overflow: 'fail'`, and longer output throws.
+ */
 export async function run(
   context: StepContext,
   argv: readonly [string, ...string[]],
@@ -49,8 +54,9 @@ export async function run(
     readonly env?: Readonly<Record<string, string>>;
     readonly timeoutMs?: number;
     readonly maxOutputBytes?: number;
+    readonly overflow?: 'fail';
   } = {},
-): Promise<ExecResult> {
+): Promise<ExecResult<string>> {
   const result = await context.exec([...argv], {
     ...options,
     ...(options.env === undefined ? {} : { env: { ...options.env } }),
@@ -58,11 +64,12 @@ export async function run(
   });
   if (result.code === null)
     throw new Error(`${argv.join(' ')} ended by ${result.signal ?? 'a signal'}`);
-  return result;
+  const { stdout, stderr } = result;
+  return { ...result, stdout: std.text.excerpt(stdout), stderr: std.text.excerpt(stderr) };
 }
 
 /** The error of a git command that exited nonzero, with the output's tail. */
-function gitFailure(args: readonly string[], result: ExecResult): Error {
+function gitFailure(args: readonly string[], result: ExecResult<string>): Error {
   const detail = (result.stderr || result.stdout).trim().slice(-2000);
   return new Error(`git ${args.join(' ')} exited ${String(result.code)}: ${detail}`);
 }
@@ -76,11 +83,11 @@ export async function git(
 ): Promise<string> {
   const result = await run(context, ['git', ...args], {
     cwd,
+    overflow: 'fail',
     ...(options.env === undefined ? {} : { env: options.env }),
     ...(options.large ? { maxOutputBytes: LARGE } : {}),
   });
   if (result.code !== 0) throw gitFailure(args, result);
-  if (result.truncated) throw new Error(`git ${args.join(' ')}: output was truncated`);
   return result.stdout.trim();
 }
 

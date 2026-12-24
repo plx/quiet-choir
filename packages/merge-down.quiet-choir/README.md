@@ -388,7 +388,6 @@ TypeScript. The prose moved out of the control flow nearly unchanged in size.
 Awkwardness met in the port, filed against the ADRs rather than worked around here, under the
 follow-up epic #594:
 
-| Gap                                                                                       | ADR       | Issue |
-| ----------------------------------------------------------------------------------------- | --------- | ----- |
-| The Codex harness has no review mode, so `codex review` is a command effect               | 0063      | #670  |
-| `identity: 'version'` is internal, but package mechanics need source-independent identity | 0063/0065 | #672  |
+| Gap                                                                         | ADR  | Issue |
+| --------------------------------------------------------------------------- | ---- | ----- |
+| The Codex harness has no review mode, so `codex review` is a command effect | 0063 | #670  |

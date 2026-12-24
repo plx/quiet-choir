@@ -20,6 +20,7 @@ import {
   type FailureOrigin,
   type HarnessFixtures,
   type JsonValue,
+  type OutputExcerpt,
   type ProcessRunner,
   type ProcessRunRequest,
   type WorkflowContext,
@@ -60,6 +61,12 @@ const unmeasured = <T>(value: T): T =>
   JSON.parse(JSON.stringify(value), (name, entry: unknown) =>
     name === 'durationMs' ? 0 : entry,
   ) as T;
+/** The excerpt that a rule holds for output longer than the 2048 characters a failure keeps. */
+const ends = (text: string): OutputExcerpt => ({
+  head: text.slice(0, 1024),
+  tail: text.slice(-1024),
+  omittedBytes: Buffer.byteLength(text) - 2048,
+});
 const definition = <T>(output: z.ZodType<T>, run: (ctx: WorkflowContext) => Promise<T>) =>
   defineWorkflow({ name: 'exec-fixtures', version: '1', input: z.null(), output, run });
 const options = (runId = 'run') => ({ cwd: root, stateDir, runId, input: null });
@@ -453,10 +460,16 @@ describe('exec error rules', () => {
       signal: 'SIGTERM',
       stdoutHead: `S${'x'.repeat(1023)}`,
       stdoutTail: 'x'.repeat(1024),
+      stdoutOmittedBytes: 953,
       truncated: true,
       durationMs: 0,
       started: true,
     });
+    // An excerpt gives the same ends, and is a cut capture unless the rule says otherwise.
+    const stdout = ends(`S${'x'.repeat(3000)}`);
+    const cut = await answered({ signal: 'SIGTERM', stdout, started: true });
+    expect(cut.diagnostics).toEqual(full.diagnostics);
+    expect((await answered({ stdout, truncated: false })).diagnostics.truncated).toBe(false);
   });
 
   it('keeps first-match order and occurrence counting for error rules', () => {
@@ -475,8 +488,9 @@ describe('dry-run command fixtures', () => {
     const { harness, run } = rehearsal({ exec: [{ step: 'known', stdout: 'from fixture' }] });
     const result = await runWorkflow(
       definition(z.string(), async (ctx) => {
-        const known = await ctx.exec('known', ['qc-test-missing-binary', 'known']);
-        const other = await ctx.exec('other', ['qc-test-missing-binary', 'other']);
+        const complete = { overflow: 'fail' } as const;
+        const known = await ctx.exec('known', ['qc-test-missing-binary', 'known'], complete);
+        const other = await ctx.exec('other', ['qc-test-missing-binary', 'other'], complete);
         return `${known.stdout}|${other.stdout}`;
       }),
       { ...options(), ...run },
@@ -579,8 +593,8 @@ describe('dry-run command fixtures', () => {
           input: null,
           schema: z.array(z.string()),
           run: async (context) => [
-            (await context.exec(['gh', 'pr', 'checks'])).stdout,
-            (await context.exec(['gh', 'pr', 'checks'])).stdout,
+            (await context.exec(['gh', 'pr', 'checks'], { overflow: 'fail' })).stdout,
+            (await context.exec(['gh', 'pr', 'checks'], { overflow: 'fail' })).stdout,
           ],
         }),
       ),
@@ -758,7 +772,11 @@ describe('fixture export of exec results', () => {
         node(
           "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(d.length>0&&process.env.QC_SECRET?'branch-a':'branch-b'))",
         ),
-        { env: { QC_SECRET: 'env-secret-value' }, input: 'stdin-secret-text' },
+        {
+          env: { QC_SECRET: 'env-secret-value' },
+          input: 'stdin-secret-text',
+          overflow: 'fail',
+        },
       );
       const branch = marker.stdout.trim() === 'branch-a' ? 'A' : 'B';
       const data = await ctx.exec.json('data', node('console.log(JSON.stringify({n:3}))'), {
@@ -767,9 +785,7 @@ describe('fixture export of exec results', () => {
       const status = await ctx.exec(
         'status',
         node("process.stderr.write('warn');process.exit(3)"),
-        {
-          okExitCodes: 'any',
-        },
+        { okExitCodes: 'any', overflow: 'fail' },
       );
       return `${branch}:${String(data.n)}:${String(status.code)}:${status.stderr}`;
     });
@@ -1000,9 +1016,11 @@ describe('fixture export of settled and absorbed exec failures', () => {
     expect(fixtures.exec).toEqual([
       {
         ...key(source, 'plain'),
-        stdout: stdoutHead + plainTail,
-        stderr: stderr.slice(0, 1024) + stderr.slice(-1024),
+        stdout: { head: stdoutHead, tail: plainTail, omittedBytes: 960 },
+        stderr: ends(stderr),
         code: 1,
+        // The capture was complete: only the record leaves the middle out.
+        truncated: false,
       },
       { ...key(source, 'long'), json: big },
     ]);
@@ -1013,13 +1031,20 @@ describe('fixture export of settled and absorbed exec failures', () => {
     for (const replay of [dry, fixture]) {
       const { long, plain } = replay.output as Failures;
       expect(plain).toEqual(sourcePlain);
-      const { stdoutHead, stdoutTail, ...rest } = long;
-      const { stdoutHead: sourceHead, stdoutTail: sourceTail, ...sourceRest } = sourceLong;
+      const { stdoutHead, stdoutTail, stdoutOmittedBytes, ...rest } = long;
+      const {
+        stdoutHead: sourceHead,
+        stdoutTail: sourceTail,
+        stdoutOmittedBytes: sourceOmitted,
+        ...sourceRest
+      } = sourceLong;
       expect(rest).toEqual(sourceRest);
       expect(stdoutHead).toBe(JSON.stringify(big).slice(0, 1024));
       expect(sourceHead).toBe(JSON.stringify(big, null, 2).slice(0, 1024));
       expect(stdoutTail).toBe(JSON.stringify(big).slice(-1024));
       expect(sourceTail).toBe(JSON.stringify(big, null, 2).concat('\n').slice(-1024));
+      expect(stdoutOmittedBytes).toBe(JSON.stringify(big).length - 2048);
+      expect(sourceOmitted).toBe(JSON.stringify(big, null, 2).length + 1 - 2048);
       expect(JSON.stringify(fixturesFromRun(replay))).toBe(JSON.stringify(fixtures));
     }
   });
@@ -1083,7 +1108,7 @@ describe('fixture export of settled and absorbed exec failures', () => {
     await expectErrorRule(workflow, source, fixtures, 'long', {
       error: source.steps['long']?.settledError?.message ?? '',
       kind: 'schema',
-      diagnostics: { code: 0, stdout: recorded, started: true },
+      diagnostics: { code: 0, stdout: ends(hidden), truncated: false, started: true },
     });
   });
 
@@ -1139,7 +1164,7 @@ describe('fixture export of settled and absorbed exec failures', () => {
     expect(JSON.parse(recorded)).toEqual({ n: 1 });
     await expectErrorRule(workflow, source, fixtures, 'probe', {
       error: 'Command exited with 1.',
-      diagnostics: { code: 1, stdout: recorded, started: true },
+      diagnostics: { code: 1, stdout: ends(padded), truncated: false, started: true },
     });
   });
 
@@ -1161,7 +1186,8 @@ describe('fixture export of settled and absorbed exec failures', () => {
       error: 'Command exited with 1.',
       diagnostics: {
         code: 1,
-        stdout: hidden.slice(0, 1024) + hidden.slice(-1024),
+        stdout: ends(hidden),
+        truncated: false,
         started: true,
       },
     });
@@ -1223,7 +1249,8 @@ describe('fixture export of settled and absorbed exec failures', () => {
       error: 'Command exited with 1.',
       diagnostics: {
         code: 1,
-        stdout: printed.slice(0, 1024) + printed.slice(-1024),
+        stdout: ends(printed),
+        truncated: false,
         started: true,
         parsed: JSON.parse(printed) as JsonValue,
       },
@@ -1563,8 +1590,9 @@ describe('fixture export of settled and absorbed exec failures', () => {
         kind: 'timeout',
         diagnostics: {
           signal: 'SIGTERM',
-          stdout: `S${'x'.repeat(2047)}`,
+          stdout: ends(`S${'x'.repeat(3000)}`),
           stderr: 'stuck',
+          truncated: false,
           started: true,
         },
       };
@@ -1599,7 +1627,11 @@ describe('fixture export of settled and absorbed exec failures', () => {
           kind: 'output-limit',
           diagnostics: {
             signal: 'SIGTERM',
-            stdout: expect.stringMatching(/^Sx{2047}$/u) as unknown,
+            // The command was stopped at the cap, so the count is what it had printed by then.
+            stdout: {
+              ...ends(`S${'x'.repeat(3000)}`),
+              omittedBytes: expect.any(Number) as unknown,
+            },
             truncated: true,
             started: true,
           },
@@ -1663,17 +1695,76 @@ describe('fixture export of settled and absorbed exec failures', () => {
     }
   });
 
+  it('exports the ends of a cut stream apart, and replays them (#764)', async () => {
+    const cut = { head: 'HEAD', tail: 'TAIL', omittedBytes: 92 };
+    const workflow = definition(z.json(), async (ctx) => {
+      const list = await ctx.exec('list', ['tool']);
+      const settled = await ctx.exec('settled', ['tool', 'fail'], { onError: 'return' });
+      const inner = await ctx.step('inner', {
+        identity: 'version',
+        version: '1',
+        input: null,
+        schema: z.json(),
+        run: async ({ exec }) => jsonValue(await exec(['tool', 'inner'])),
+      });
+      return jsonValue({ list, settled, inner });
+    });
+    const source = await runWorkflow(workflow, {
+      ...options('source'),
+      processRunner: {
+        run: ({ command }) =>
+          Promise.resolve({
+            code: Array.isArray(command) && command[1] === 'fail' ? 2 : 0,
+            signal: null,
+            stdout: cut,
+            stderr: '',
+            truncated: true,
+            durationMs: 1,
+          }),
+      },
+    });
+    expect(source.output).toMatchObject({
+      list: { stdout: cut },
+      settled: { error: { stdoutHead: 'HEAD', stdoutTail: 'TAIL', stdoutOmittedBytes: 92 } },
+      inner: { stdout: cut },
+    });
+    const fixtures = fixturesFromRun(source);
+    const inner = source.steps['inner']?.innerCommands?.commands[0];
+    expect(fixtures.exec).toEqual([
+      { ...key(source, 'list'), stdout: cut, truncated: true },
+      { ...key(source, 'settled'), stdout: cut, code: 2, truncated: true },
+      {
+        step: 'inner',
+        argvPrefix: ['tool', 'inner'],
+        envSha256: inner?.envSha256,
+        inputSha256: inner?.inputSha256,
+        stdout: cut,
+        truncated: true,
+      },
+    ]);
+    const { dry, fixture } = await replays(workflow, fixtures);
+    for (const replay of [dry, fixture]) {
+      expect(replay.output).toEqual(unmeasured(source.output));
+      expect(JSON.stringify(fixturesFromRun(replay))).toBe(JSON.stringify(fixtures));
+    }
+  });
+
   it('fails a structured command and overflow: fail on a truncated rule (#865)', async () => {
-    const { run } = rehearsal({ exec: [{ step: '*', json: { n: 1 }, truncated: true }] });
-    const result = await runWorkflow(
-      definition(z.json(), async (ctx) => {
-        const json = await ctx.exec.json('json', ['tool'], { schema: Shape, onError: 'return' });
-        const plain = await ctx.exec('plain', ['tool'], { overflow: 'fail', onError: 'return' });
-        return [json, plain].map((entry) => (entry.ok ? 'ok' : entry.error.kind));
-      }),
-      { ...options(), ...run },
-    );
-    expect(result.output).toEqual(['output-limit', 'output-limit']);
+    const excerpt = { head: '{"n":', tail: '1}', omittedBytes: 1 };
+    // An excerpt is a cut capture without saying so.
+    for (const outcome of [{ json: { n: 1 }, truncated: true }, { stdout: excerpt }]) {
+      const { run } = rehearsal({ exec: [{ step: '*', ...outcome }] });
+      const result = await runWorkflow(
+        definition(z.json(), async (ctx) => {
+          const json = await ctx.exec.json('json', ['tool'], { schema: Shape, onError: 'return' });
+          const plain = await ctx.exec('plain', ['tool'], { overflow: 'fail', onError: 'return' });
+          return [json, plain].map((entry) => (entry.ok ? 'ok' : entry.error.kind));
+        }),
+        { ...options(), ...run },
+      );
+      expect(result.output).toEqual(['output-limit', 'output-limit']);
+      await rm(join(stateDir, 'run'), { recursive: true });
+    }
   });
 
   it('exports no rule for a missing process adapter, whose replay stays fatal (#507)', async () => {
@@ -1801,7 +1892,12 @@ describe('fixture export by the recorded failure origin (#831)', () => {
       origin: 'command-exit',
       rule: {
         error: 'Command exited with 2.',
-        diagnostics: { code: 2, stdout: `${' '.repeat(2041)}{"n":1}`, started: true },
+        diagnostics: {
+          code: 2,
+          stdout: ends(`${' '.repeat(1100)}x${' '.repeat(1100)}{"n":1}`),
+          truncated: false,
+          started: true,
+        },
       },
     },
     'large-parsed': {
@@ -1811,7 +1907,8 @@ describe('fixture export by the recorded failure origin (#831)', () => {
         error: 'Command exited with 2.',
         diagnostics: {
           code: 2,
-          stdout: large.slice(0, 1024) + large.slice(-1024),
+          stdout: ends(large),
+          truncated: false,
           started: true,
           parsed: JSON.parse(large) as JsonValue,
         },
@@ -1820,7 +1917,8 @@ describe('fixture export by the recorded failure origin (#831)', () => {
         error: 'Command exited with 2.',
         diagnostics: {
           code: 2,
-          stdout: large.slice(0, 1024) + large.slice(-1024),
+          stdout: ends(large),
+          truncated: false,
           started: true,
         },
       },
@@ -2168,7 +2266,10 @@ describe('fixture export of inner context.exec commands (#317)', () => {
         run: async (context) => {
           const first = (await context.exec(['gh', 'pr', 'checks'])).stdout;
           const second = (await context.exec(['gh', 'pr', 'checks'])).stdout;
-          const user = await context.exec(['gh', 'api', 'user'], { okExitCodes: 'any' });
+          const user = await context.exec(['gh', 'api', 'user'], {
+            okExitCodes: 'any',
+            overflow: 'fail',
+          });
           const view = await context.exec.json(['gh', 'pr', 'view'], { schema: State });
           return { first, second, user: `${String(user.code)}:${user.stderr}`, view };
         },
@@ -2305,7 +2406,7 @@ describe('fixture export of inner context.exec commands (#317)', () => {
         retry: { maxAttempts: 2, delayMs: 1 },
         run: async (context) => {
           attempts++;
-          return (await context.exec(['gh', 'pr', 'merge'])).stdout;
+          return (await context.exec(['gh', 'pr', 'merge'], { overflow: 'fail' })).stdout;
         },
       });
       const absorbed = await ctx
@@ -2569,8 +2670,8 @@ describe('fixture export of inner context.exec commands (#317)', () => {
         input: null,
         schema: z.json(),
         run: async (context) => [
-          (await context.exec(['gh', 'pr', 'diff'])).stdout.length,
-          (await context.exec(['gh', 'pr', 'diff'])).stdout.length,
+          (await context.exec(['gh', 'pr', 'diff'], { overflow: 'fail' })).stdout.length,
+          (await context.exec(['gh', 'pr', 'diff'], { overflow: 'fail' })).stdout.length,
         ],
       }),
     );
@@ -2675,8 +2776,9 @@ describe('command fixtures under --harness fixture', () => {
       exec: [{ step: 'fixtured', argvPrefix: ['qc-test-missing-binary'], stdout: 'from fixture' }],
     });
     const workflow = definition(z.string(), async (ctx) => {
-      const fixtured = await ctx.exec('fixtured', ['qc-test-missing-binary', 'arg']);
-      const real = await ctx.exec('real', node("console.log('real')"));
+      const complete = { overflow: 'fail' } as const;
+      const fixtured = await ctx.exec('fixtured', ['qc-test-missing-binary', 'arg'], complete);
+      const real = await ctx.exec('real', node("console.log('real')"), complete);
       return `${fixtured.stdout}|${real.stdout.trim()}`;
     });
     const result = await runWorkflow(workflow, {

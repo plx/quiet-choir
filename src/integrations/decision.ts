@@ -479,8 +479,7 @@ export function decision(
       return ctx.step(id, {
         // Identified by DECISION_STEP_VERSION, not callback text. Bump it only if decision.choose's
         // recorded behavior or result contract changes, never for refactors: a bump strands
-        // completed decision steps. `identity` is an internal, stripped field of the public step
-        // definition; test/builtin-identity.test.ts pins the result.
+        // completed decision steps. test/builtin-identity.test.ts pins the result.
         version: DECISION_STEP_VERSION,
         identity: 'version',
         input: { ...snapshot, answers: [...snapshot.answers] },

@@ -121,6 +121,44 @@
   A run that already called such a child is refused at that call on its next resume. Declaring the
   child is a source edit, so that resume also needs `--accept-code-change`. An undeclared child
   without templates still runs.
+- Make `identity: 'version'` on `ctx.step` public (#672; amends ADR 0005). It identifies a step by
+  its `version` instead of its callback's source text, so a package can refactor a helper in `lib/`
+  without stranding saved runs. The bundled packages already used it, but the published types left
+  it out, so a package outside this repository that copied them did not compile. The risk is yours:
+  change `version` whenever the callback does something else. If you forget, `--accept-code-change`
+  and `--fork-from` reuse the old result without a warning. Nothing changes for other steps.
+- Give a file that `ctx.writeFile` creates in the workspace the usual permissions (#798; amends ADR
+  0021). A new file had mode 0600 and each new parent directory 0700, whatever your umask. Inside
+  the workflow's directory they now follow the umask, usually 0644 and 0755, as from Git and
+  `std.exec.committedArtifact`. Outside it, with `allowOutsideCwd`, they stay private. An existing
+  file keeps its mode. If a workflow writes something sensitive into the checkout, write it outside,
+  or set the umask to 077. No step identity changes.
+- Let a dry run read the real repository (#793; amends ADR 0016). `ctx.exec` and `ctx.exec.json`
+  take `live: true`, as poll observers and command polls already did, and so do the `std.exec`
+  helpers, as in `std.exec.head(ctx, 'base', { live: true })`. Such a command runs for real under
+  `--dry-run`, so a workflow that pins `HEAD` or fans out over a Git listing can be rehearsed.
+  Declare it only for commands that change nothing: quiet-choir does not check. The report lists it
+  with `outputSource: 'live'`, and the summary line now says `live commands` instead of
+  `live observer commands`. Outside a dry run it has no effect, and no step identity changes. A step
+  callback still refuses it.
+- Keep the two ends of a cut command stream apart (#764; amends ADR 0021). A stream longer than
+  `maxOutputBytes` was one string, its start joined to its end without a mark. `stdout` and `stderr`
+  of an `ExecResult` are now a string when complete, and `{ head, tail, omittedBytes }` when cut.
+  The new `ctx.exec` options `overflow: 'head'` and `overflow: 'tail'` keep only one end. The new
+  `std.text.excerpt(result.stdout)` renders a stream with the gap marked, or hands the two ends to
+  your own template. Failures and `ExecStepError` gain `stdoutOmittedBytes` and
+  `stderrOmittedBytes`, and exec fixture rules take the same shape. What to change: code that reads
+  `result.stdout` as text no longer compiles. Pass `overflow: 'fail'` when you need all of it, which
+  makes both streams plain strings, or use `std.text.excerpt`. Look for streams in template literals
+  too: they still compile, and a cut one prints `[object Object]`. `overflow: 'fail'` now also
+  refuses a step that completed earlier with incomplete output, as `std.exec.git` did.
+  `std.exec.check` saves the end of a long stream, not both ends. A custom `ProcessRunner` gets the
+  new `capture` values `head` and `tail`. For adapters, `runProcess` in `quiet-choir/harness-kit`
+  still returns text for a `ProcessRequest`. The capture `truncate`, with the new `head` and `tail`,
+  moved to the new type `CommandProcessRequest`, whose result has excerpts. When a call passes its
+  cap under the default capture, the error's `processResult` now keeps only the end of a stream, and
+  under `capture: 'error'` it has an excerpt. Completed steps replay unchanged. The record schema
+  revision is 29.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

@@ -445,8 +445,7 @@ export function githubWrites(
     run: (gh: Gh) => Promise<T>,
   ): Promise<T> {
     return ctx.step(id, {
-      // Identified by the op's version, not callback text (see VERSIONS); `identity` is an
-      // internal field of the step definition, as decision.choose uses it.
+      // Identified by the op's version, not callback text (see VERSIONS).
       version: VERSIONS[op],
       identity: 'version',
       input: { repo: key, ...input },
