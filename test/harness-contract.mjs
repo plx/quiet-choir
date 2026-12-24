@@ -59,6 +59,11 @@ const codexHttpFailures = {
     'authentication',
   ],
 };
+/** What each program must print when its connection is cut in every answer: kind `network`. */
+const lostConnections = {
+  'claude-connection-lost': 'API Error: Connection',
+  'codex-connection-lost': 'stream disconnected before completion: ',
+};
 const scenarios = review
   ? [...claudeReviewScenarios, ...codexReviewScenarios]
   : tools
@@ -81,7 +86,7 @@ const scenarios = review
           'codex-invalid-schema',
           'codex-reconnect-success',
           // A stream capture of them would hold the same bytes.
-          ...(stream ? [] : Object.keys(codexHttpFailures)),
+          ...(stream ? [] : [...Object.keys(codexHttpFailures), ...Object.keys(lostConnections)]),
         ];
 assert(
   process.argv
@@ -367,6 +372,8 @@ try {
             DISABLE_TELEMETRY: '1',
             DISABLE_ERROR_REPORTING: '1',
             DISABLE_AUTOUPDATER: '1',
+            // By default it tries for about three minutes.
+            ...(name === 'claude-connection-lost' ? { CLAUDE_CODE_MAX_RETRIES: '1' } : {}),
           }
         : {
             CODEX_HOME: config,
@@ -492,6 +499,14 @@ try {
           `${name}: Codex prints another message: ${parsed.failure.reason}`,
         );
         assert.equal(kind, expectedKind, `${name}: ${parsed.failure.reason}`);
+      }
+      if (Object.hasOwn(lostConnections, name)) {
+        failureText = lostConnections[name];
+        assert(
+          parsed.failure.reason.startsWith(failureText),
+          `${name}: ${provider} prints another message: ${parsed.failure.reason}`,
+        );
+        assert.equal(kind, 'network', `${name}: ${parsed.failure.reason}`);
       }
       if (name === 'codex-reconnect-success')
         assert(parsed.response.warnings.some((warning) => /Reconnecting/u.test(warning)));

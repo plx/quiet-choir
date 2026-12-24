@@ -6,8 +6,8 @@ just the answer: text without `schema`, or a locally validated value with `schem
 `object` return `{ output, sessionId, usage, diagnostics }`. All three checkpoint the same full
 result and effect identity. Use `onError: 'return'` for a durable `Settled` outcome; cancellation,
 checkpoint, and pre-launch configuration failures still reject. Add
-`throwOn: ['rate-limit', 'overloaded', 'authentication']` so that a used-up usage window or an
-expired login is not saved as that outcome. `review` runs the harness's own
+`throwOn: ['rate-limit', 'overloaded', 'network', 'authentication']` so that a used-up usage window,
+a lost connection or an expired login is not saved as that outcome. `review` runs the harness's own
 [code review](code-review.md) on commits. See
 [failure handling](workflow-authoring.md#failure-handling).
 
@@ -360,15 +360,17 @@ permission-kind failures while retaining usage.
 `idleTimeoutMs` (off by default; set on `defaults`, a roster entry, a call, `--profile` or an agent
 `--policy` rule) ends an attempt whose CLI writes no stdout/stderr for that long, with kind
 `idle-timeout`; streaming output never trips it. It is policy outside identity, so raise it on
-resume as the error suggests (`--profile Name.idleTimeoutMs=N`). Size it above the longest silent
-tool run or reasoning stretch: a too-small deadline fails the same way on every retry, including
-`'transient'` ones. Each attempt counts its tool calls in `diagnostics.toolUses` (Claude `tool_use`
-blocks without the `StructuredOutput` carrier, Codex command/file/MCP/web-search items, and other
-tools that Codex 0.180.0 names). When the entry's `expectsToolUse` is true (default: any Claude tool
-or a Codex sandbox beyond read-only) and a completed attempt used none, the step gets a warning
-`no-tool-use: Role <name> expects tool use, ...`, shown on `agent.finished` and in `inspect`; it
-never fails the call. Custom adapters opt in by passing `idleTimeoutMs` to `runProcess` and
-reporting `toolUses`.
+resume as the error suggests (`--profile Name.idleTimeoutMs=N`). When the failure is saved
+(`onError: 'return'` on the call, or on a settled map or child around it), a resume does not repeat
+the call; the error then names a new run or a fork with `--invalidate`. Size it above the longest
+silent tool run or reasoning stretch: a too-small deadline fails the same way on every retry,
+including `'transient'` ones. Each attempt counts its tool calls in `diagnostics.toolUses` (Claude
+`tool_use` blocks without the `StructuredOutput` carrier, Codex command/file/MCP/web-search items,
+and other tools that Codex 0.180.0 names). When the entry's `expectsToolUse` is true (default: any
+Claude tool or a Codex sandbox beyond read-only) and a completed attempt used none, the step gets a
+warning `no-tool-use: Role <name> expects tool use, ...`, shown on `agent.finished` and in
+`inspect`; it never fails the call. Custom adapters opt in by passing `idleTimeoutMs` to
+`runProcess` and reporting `toolUses`.
 
 ## Replay, retry, and usage
 

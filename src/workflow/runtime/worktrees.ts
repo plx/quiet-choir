@@ -2,7 +2,7 @@ import { commitTree, integrate, type CommitIdentity } from './worktree-merge.js'
 import type { MergeOptions, MergeResult, WorktreeChange } from './worktree-model.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, readdir, readlink, realpath } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readlink, realpath, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { WorktreeGit, changedFiles, commitId } from '../../worktrees/git.js';
 import type { ProcessRunner } from './exec-model.js';
@@ -802,8 +802,8 @@ export class RunWorktrees {
     );
   }
 
-  /** The tracked paths of the checkout at `path` that differ from `commit`. */
-  private async trackedChanges(
+  /** What Git lists as different between `commit` and the checkout at `path`. */
+  private async listedChanges(
     path: string,
     commit: string,
     invocation: HarnessInvocation,
@@ -814,8 +814,17 @@ export class RunWorktrees {
       ['diff-index', '-z', '--no-renames', '--ignore-submodules=dirty', commit, '--'],
       invocation,
     );
+    return rawTreeChanges(stdout);
+  }
+
+  /** The tracked paths of the checkout at `path` that differ from `commit`. */
+  private async trackedChanges(
+    path: string,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<RawTreeChange[]> {
     const changes: RawTreeChange[] = [];
-    for (const change of rawTreeChanges(stdout))
+    for (const change of await this.listedChanges(path, commit, invocation))
       // Git also names a file that it would only store in another form; see `stage`.
       if (
         change.oldMode !== change.newMode ||
@@ -834,9 +843,105 @@ export class RunWorktrees {
     commit: string,
     invocation: HarnessInvocation,
   ): Promise<void> {
-    const git = this.driver();
-    await git.run(path, ['update-ref', '--no-deref', 'HEAD', commit], invocation);
-    await git.run(path, ['reset', '--hard', commit], invocation);
+    await this.driver().run(path, ['update-ref', '--no-deref', 'HEAD', commit], invocation);
+    await this.resetFiles(path, commit, invocation);
+  }
+
+  /**
+   * A hard reset that leaves the checkouts of submodules alone. With the user's setting
+   * `submodule.recurse`, Git would go into them, also through a link to the user's own. Newer versions
+   * of Git refuse to reset while a link stands in the place of a directory above a submodule; then the
+   * link goes first.
+   */
+  private async resetFiles(
+    path: string,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    const reset = () =>
+      this.driver().run(path, ['reset', '--hard', '--no-recurse-submodules', commit], invocation);
+    try {
+      await reset();
+    } catch (error) {
+      if (
+        !gitRefused(error) ||
+        !(await this.removeLinks(path, await this.changedSubmodules(path, commit, invocation)))
+      )
+        throw error;
+      await reset();
+    }
+  }
+
+  /** The submodules that `commit` records and the checkout at `path` has not at that commit. */
+  private async changedSubmodules(
+    path: string,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<RawTreeChange[]> {
+    return (await this.listedChanges(path, commit, invocation)).filter(
+      ({ oldMode }) => oldMode === '160000',
+    );
+  }
+
+  /**
+   * Remove the links that stand in the place of these paths, or of directories above them, in the
+   * checkout at `path`. Only the link goes; what it leads to stays. Returns whether there was one.
+   */
+  private async removeLinks(path: string, changes: readonly RawTreeChange[]): Promise<boolean> {
+    let removed = false;
+    for (const { path: name } of changes) {
+      let current = path;
+      for (const part of name.split('/')) {
+        current = join(current, part);
+        const entry = await lstat(current).catch(() => undefined);
+        if (entry?.isDirectory()) continue;
+        if (entry?.isSymbolicLink()) {
+          await unlink(current);
+          removed = true;
+        }
+        break;
+      }
+    }
+    return removed;
+  }
+
+  /** The root of the checkout that Git uses in `directory`, without links. */
+  private async topLevel(directory: string, invocation: HarnessInvocation): Promise<string> {
+    return realpath(
+      await this.driver().text(directory, ['rev-parse', '--show-toplevel'], invocation),
+    );
+  }
+
+  /**
+   * Put the submodules of the checkout at `path` to the commits that `commit` records, after
+   * {@link resetTo}. A submodule counts only when its own checkout is inside this one: a `.git` file
+   * can lead to a submodule of the user's main checkout, and nothing is written there. A link in the
+   * place of a submodule is removed, and its empty directory is made again.
+   */
+  private async resetSubmodules(
+    path: string,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    const submodules = await this.changedSubmodules(path, commit, invocation);
+    if (!submodules.length) return;
+    const populated = ({ newMode }: RawTreeChange): boolean => newMode === '160000';
+    const absent = submodules.filter((change) => !populated(change));
+    if (absent.length) {
+      // Git 2.43 leaves a link that leads to the recorded commit, and a clean can have removed it.
+      await this.removeLinks(path, absent);
+      await this.resetFiles(path, commit, invocation);
+    }
+    for (const { path: name, oldOid } of submodules.filter(populated)) {
+      const directory = join(path, name);
+      if ((await this.topLevel(directory, invocation)) === directory)
+        await this.resetTo(directory, oldOid, invocation);
+    }
+    const left = await this.changedSubmodules(path, commit, invocation);
+    if (left.length)
+      throw new Error(
+        `submodules at another commit: ${fileList(left.map((change) => change.path))}`,
+      );
   }
 
   /**
@@ -876,19 +981,7 @@ export class RunWorktrees {
     ].join(' and ');
     try {
       await this.resetTo(path, base, invocation);
-      const isSubmodule = ({ oldMode }: RawTreeChange): boolean => oldMode === '160000';
-      if (changed.some(isSubmodule)) {
-        const submodules = async (): Promise<RawTreeChange[]> =>
-          (await this.trackedChanges(path, base, invocation)).filter(isSubmodule);
-        // The reset leaves the checkout of a submodule alone.
-        for (const { path: name, oldOid } of await submodules())
-          await this.resetTo(join(path, name), oldOid, invocation);
-        const left = await submodules();
-        if (left.length)
-          throw new Error(
-            `submodules at another commit: ${fileList(left.map((change) => change.path))}`,
-          );
-      }
+      await this.resetSubmodules(path, base, invocation);
     } catch (cause) {
       if (cause instanceof CheckpointError || invocation.signal.aborted) throw cause;
       throw new ConfigurationError(
@@ -988,7 +1081,14 @@ export class RunWorktrees {
       // failure comes again.
       const { stdout } = await git.run(
         path,
-        ['status', '--porcelain', '-z', '--untracked-files=normal', '--no-renames'],
+        [
+          'status',
+          '--porcelain',
+          '-z',
+          '--untracked-files=normal',
+          '--no-renames',
+          '--ignore-submodules=dirty',
+        ],
         invocation,
       );
       const names = new Set(setupPaths);
@@ -1236,14 +1336,7 @@ export class RunWorktrees {
     } else {
       if (!(await this.belongs(ledger, path, invocation)))
         throw new Error('Worktree cache no longer belongs to the recorded repository.');
-      await git.run(path, ['reset', '--hard', base], invocation);
-      const spared = await this.sparedPaths(cache, invocation);
-      await git.run(
-        path,
-        ['clean', '-ffd', ...spared.flatMap((name) => ['-e', exactPattern(name)])],
-        invocation,
-      );
-      if (spared.length) cache.setupPaths = spared;
+      await this.resetCache(cache, base, invocation);
     }
     cache.state = 'ready';
     await this.save();
@@ -1256,12 +1349,48 @@ export class RunWorktrees {
     path: string,
     invocation: HarnessInvocation,
   ): Promise<boolean> {
-    const git = this.driver();
-    const top = await realpath(await git.text(path, ['rev-parse', '--show-toplevel'], invocation));
+    const top = await this.topLevel(path, invocation);
     const common = await realpath(
-      await git.text(path, ['rev-parse', '--path-format=absolute', '--git-common-dir'], invocation),
+      await this.driver().text(
+        path,
+        ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+        invocation,
+      ),
     );
     return top === path && common === (await this.adminKey(ledger, invocation));
+  }
+
+  /**
+   * Put a checkout that an earlier effect used back to `base`, its latest snapshot, and remove what
+   * that effect left untracked. No branch moves, also when the effect checked one out, and no
+   * submodule keeps a commit that a failed effect chose.
+   */
+  private async resetCache(
+    cache: WorktreeLedger['caches'][string],
+    base: string,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    const { path } = cache;
+    await this.resetTo(path, base, invocation);
+    const spared = await this.sparedPaths(cache, invocation);
+    await this.driver().run(
+      path,
+      ['clean', '-ffd', ...spared.flatMap((name) => ['-e', exactPattern(name)])],
+      invocation,
+    );
+    if (spared.length) cache.setupPaths = spared;
+    try {
+      await this.resetSubmodules(path, base, invocation);
+    } catch (cause) {
+      // Git itself failed: a time limit, a signal, or this process could not start it.
+      if (cause instanceof ExecError && !gitRefused(cause)) throw cause;
+      if (cause instanceof CheckpointError || invocation.signal.aborted) throw cause;
+      // Another repository can be in the submodule's place, or one without the recorded commit.
+      throw new ConfigurationError(
+        `The runtime could not put a submodule in the worktree checkout ${path} back to the commit of the latest snapshot, so the step did not start: ${causeText(cause).replace(/\.$/u, '')}. Delete that directory and resume; the runtime then creates the checkout again from the snapshot.`,
+        { cause },
+      );
+    }
   }
 
   /**
@@ -1277,7 +1406,7 @@ export class RunWorktrees {
     if (!kept.size) return [];
     const { stdout } = await this.driver().run(
       cache.path,
-      ['status', '--porcelain', '-z', '--untracked-files=all'],
+      ['status', '--porcelain', '-z', '--untracked-files=all', '--ignore-submodules=dirty'],
       invocation,
     );
     return [...new Set(untrackedPaths(stdout).flatMap((path) => coveringName(path, kept) ?? []))];

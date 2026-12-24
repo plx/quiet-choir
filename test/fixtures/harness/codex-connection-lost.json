@@ -1,0 +1,15 @@
+{
+  "provider": "codex",
+  "version": "0.180.0",
+  "code": 1,
+  "signal": null,
+  "structured": false,
+  "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"error\",\"message\":\"Reconnecting... 1/2 (stream disconnected before completion: Transport error: network error: error decoding response body)\"}\n{\"type\":\"error\",\"message\":\"Reconnecting... 2/2 (stream disconnected before completion: Transport error: network error: error decoding response body)\"}\n{\"type\":\"error\",\"message\":\"stream disconnected before completion: Transport error: network error: error decoding response body\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"stream disconnected before completion: Transport error: network error: error decoding response body\"}}\n",
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"/fixture/codex-connection-lost/configuration\" under the system temporary directory \"/fixture/codex-connection-lost\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\n",
+  "expected": {
+    "reason": "stream disconnected before completion: ",
+    "terminalReason": null,
+    "apiStatus": null,
+    "kind": "network"
+  }
+}

@@ -40,6 +40,12 @@ function json(response, status, value, headers = {}) {
 function event(response, value) {
   response.write(`event: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`);
 }
+/** Start an answer, and cut the connection before the first event. */
+function loseConnection(response) {
+  response.writeHead(200, { 'content-type': 'text/event-stream', 'request-id': 'req_fixture' });
+  response.write(': \n\n');
+  setTimeout(() => response.destroy(), 50);
+}
 function anthropic(response, body, scenario, requestedTool, requestedText, headers) {
   const usage = {
     input_tokens: 7,
@@ -266,6 +272,7 @@ export async function fakeApi(scenario, options = {}) {
         });
       if (request.url.includes('count_tokens')) return json(response, 200, { input_tokens: 7 });
       if (request.url.startsWith('/v1/messages')) {
+        if (scenario === 'claude-connection-lost') return loseConnection(response);
         if (scenario === 'claude-api-error')
           return json(response, 400, {
             type: 'error',
@@ -300,6 +307,7 @@ export async function fakeApi(scenario, options = {}) {
           turn?.headers,
         );
       } else if (request.url.includes('/responses')) {
+        if (scenario === 'codex-connection-lost') return loseConnection(response);
         if (scenario === 'codex-invalid-schema')
           return json(response, 400, {
             error: {

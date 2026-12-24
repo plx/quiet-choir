@@ -47,7 +47,8 @@ export type CallDefaults = Omit<BoundCallOptions, 'prompt' | 'onError' | 'throwO
 
 /**
  * The failures that say nothing about the work: a used-up usage window (`rate-limit`), an
- * `overloaded` provider and an expired or missing login (`authentication`). No pattern tolerates
+ * `overloaded` provider, a connection that could not be made or was lost (`network`) and an expired
+ * or missing login (`authentication`). No pattern tolerates
  * them. Every settled call and map of a pattern sets this list beside `onError: 'return'`, so such a
  * failure fails the run, and a resume makes the call again instead of replaying a result that lacks
  * it. Set it in the same way on a call or map of your own:
@@ -60,6 +61,7 @@ export type CallDefaults = Omit<BoundCallOptions, 'prompt' | 'onError' | 'throwO
 export const throwOn: readonly ErrorKindFilter[] = Object.freeze([
   'rate-limit',
   'overloaded',
+  'network',
   'authentication',
 ] as const);
 

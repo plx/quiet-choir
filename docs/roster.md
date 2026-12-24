@@ -660,10 +660,10 @@ prompts. `std.patterns.tolerantPanel` (team `std.patterns.PanelTeam`, one `panel
 panelist about each item under `ctx.map(id, items, { concurrency, onError: 'return' })` as
 `<id>/<index>/answer`, optionally with a `schema`, and returns `{ quorum, answers, failed }`: a
 failed vote is journaled, so a resume does not retry it into a different quorum. A failure of a kind
-in `std.patterns.throwOn` (`rate-limit`, `overloaded` and `authentication`) is not a vote; it fails
-the run, and a resume asks again. Its optional `version` is the map's `version`, a revision for the
-`prompt` function, the `schema` and the panelist's configuration, which the settled map's
-fingerprint does not show. Both check their team before any effect, so an unfilled slot throws
+in `std.patterns.throwOn` (`rate-limit`, `overloaded`, `network` and `authentication`) is not a
+vote; it fails the run, and a resume asks again. Its optional `version` is the map's `version`, a
+revision for the `prompt` function, the `schema` and the panelist's configuration, which the settled
+map's fingerprint does not show. Both check their team before any effect, so an unfilled slot throws
 `Team slot <name> is not filled.` instead of being journaled as a failed call.
 
 `ReviewTeam.from(record)` is the one convenience. It picks the slot keys from any record that has
@@ -704,12 +704,15 @@ effective limits, model/effort and value sources. Entry names and limits are out
 resolved models, tools, sandbox, effort and permission-failure behavior are identity. Changing
 workflow source still requires the usual explicit code acceptance or fork.
 
-Turn/budget errors report the configured cap, role, reported turns and cost (or `unknown`), and a
-suggested resume override. If a matching step `--policy` rule also sets the cap, update or reset
-that rule: it takes precedence over `--profile`. Inspect `steps[id].warnings` for permission-denial
-counts. A role can set `onPermissionDenied: 'fail'` to reject an otherwise successful response with
-kind `permission`; usage/session metadata remains available. Only reported denials are diagnosed,
-and the runtime does not save their tool-input payloads.
+Turn/budget errors report the configured cap, role, reported turns and cost (or `unknown`), and the
+flags that repeat the call with a higher cap. That is a resume for a call that failed the run. A
+failure that `onError: 'return'` saved, on the call or on a settled map or child around it, replays
+on every resume. For it the error names a new run, or a fork with `--invalidate <step>`. If a
+matching step `--policy` rule also sets the cap, update or reset that rule: it takes precedence over
+`--profile`. Inspect `steps[id].warnings` for permission-denial counts. A role can set
+`onPermissionDenied: 'fail'` to reject an otherwise successful response with kind `permission`;
+usage/session metadata remains available. Only reported denials are diagnosed, and the runtime does
+not save their tool-input payloads.
 
 `expectsToolUse` defaults to true when a role grants more than the text baseline: any Claude tool,
 or a Codex sandbox beyond `read-only`. A roster entry looks at its pinned harness only, and an entry
@@ -724,8 +727,9 @@ the attempt.
 
 `idleTimeoutMs` (an entry, `defaults` or call limit, off by default) ends an agent attempt whose CLI
 writes nothing to stdout or stderr for that long, with error kind `idle-timeout`. Like `timeoutMs`
-it is policy outside identity, so raise it on resume with `--profile name.idleTimeoutMs=N`. Size it
-above the longest silent tool run or reasoning stretch; see
+it is policy outside identity, so raise it on resume with `--profile name.idleTimeoutMs=N`. When the
+failure is saved, use that flag on a new run or a fork, as for the turn limit above. Size it above
+the longest silent tool run or reasoning stretch; see
 [idle deadline and tool-use diagnostics](harness-controls.md#idle-deadline-and-tool-use-diagnostics).
 Roster entries are not the hermetic harness isolation proposed in #60, and there is no total run
 spending cap.

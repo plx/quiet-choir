@@ -46,9 +46,9 @@ export default defineWorkflow({
 - **The call.**
   `ctx.decide(id, { provider?, model?, state, questions, onError?, throwOn?, retry?, timeoutMs? })`.
   `provider` may be omitted only when the workflow declares one provider. `retry`, `throwOn` and
-  `timeoutMs` are policy; `retry: { maxAttempts: 3, on: ['transient'] }` retries 429, 5xx and
-  timeouts, and `throwOn: ['rate-limit', 'overloaded', 'authentication']` keeps `onError: 'return'`
-  from saving a 429, 5xx or 401.
+  `timeoutMs` are policy; `retry: { maxAttempts: 3, on: ['transient'] }` retries 429, 5xx, lost
+  connections and timeouts, and `throwOn: ['rate-limit', 'overloaded', 'network', 'authentication']`
+  keeps `onError: 'return'` from saving a 429, a 5xx, a lost connection or a 401.
 - **Configuration.** The operator passes `--harness-config` (JSON, `@file` or
   `QUIET_CHOIR_HARNESS_CONFIG`) with
   `{"decisions":{"jev":{"baseUrl":"https://...","apiKeyEnv":"...","defaultModel":"..."}}}`. An
@@ -70,8 +70,8 @@ settles as a whole, so split questions that should settle independently.
 Before the request, questions are checked against the provider's capabilities; a violation is a
 `ConfigurationError`. A response that fails validation (an unknown option, probabilities that do not
 sum to one, a missing answer) fails its attempt with a `DecisionError` of kind `schema`, with the
-body kept as evidence. HTTP 429 is `rate-limit`, 5xx is `overloaded`, 401 `authentication`, 403
-`permission` and other 4xx `invalid-request`.
+body kept as evidence. HTTP 429 is `rate-limit`, 5xx is `overloaded`, a connection that failed or
+was lost `network`, 401 `authentication`, 403 `permission` and other 4xx `invalid-request`.
 
 ## Roster deciders
 

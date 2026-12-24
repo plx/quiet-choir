@@ -169,7 +169,7 @@ cancellation rather than catching every mapper.
 `onError: 'return'` saves each whole mapper outcome, including failures. This recipe returns
 `quorum:false` as data when too few reviewers succeed. Cancellation, configuration errors,
 checkpoint failures, and authoring guards still reject instead of becoming votes, and so does a
-reviewer that fails with a kind in `std.patterns.throwOn` (`rate-limit`, `overloaded` or
+reviewer that fails with a kind in `std.patterns.throwOn` (`rate-limit`, `overloaded`, `network` or
 `authentication`): the run fails, and a resume asks it again. In a map of your own, set
 [`throwOn`](workflow-authoring.md#failures-that-say-not-now) for that. Use the preceding drain
 recipe when failed reviewers should be retried on resume. `std.patterns.tolerantPanel` from
@@ -624,12 +624,12 @@ without fork reuse repeats all calls. **Supersession:** forks replace manual out
 
 **Rule:** persist the failure that selects the fallback. `onError: 'return'` freezes the final
 outcome after allowed retries. A healed primary cannot erase a completed fallback on resume. The
-retry policy uses the same ID and retries only transient failures (rate limit, overload, timeout,
-idle timeout); cancellations, configuration errors, and checkpoint failures never latch; keep
-process/authentication/permission kinds out of `retry.on`. This fallback asks another provider, so a
-used-up usage window is a good reason to take it. When your fallback gives up or does less work
-instead, add
-[`throwOn: ['rate-limit', 'overloaded', 'authentication']`](workflow-authoring.md#failures-that-say-not-now),
+retry policy uses the same ID and retries only transient failures (rate limit, overload, lost
+connection, timeout, idle timeout); cancellations, configuration errors, and checkpoint failures
+never latch; keep process/authentication/permission kinds out of `retry.on`. This fallback asks
+another provider, so a used-up usage window is a good reason to take it. When your fallback gives up
+or does less work instead, add
+[`throwOn: ['rate-limit', 'overloaded', 'network', 'authentication']`](workflow-authoring.md#failures-that-say-not-now),
 or the run completes without the work and no resume can repair it.
 
 <!-- skills-check: example pattern-latch -->

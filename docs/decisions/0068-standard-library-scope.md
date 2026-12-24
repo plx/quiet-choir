@@ -12,7 +12,9 @@
 - Amended by #766 on 2026-12-24: `std.flow.untilApproved` is the review and revise loop for typed
   drafts and the caller's own calls; see the amendment below.
 - Amended by #791 on 2026-12-24: nor an `authentication` failure, the list is public, and `gate`
-  answers `no-go` when a check did not run; see the last section.
+  answers `no-go` when a check did not run; see the section on it.
+- Amended by #950 on 2026-12-24 ([ADR 0007](0007-durable-failure-outcomes.md)): nor a `network`
+  failure, a connection that failed or was lost. The list has four kinds.
 - Issue: #588 (the first modules; #802 built the rest)
 - Builds on: [0063](0063-bound-agents-and-typed-rosters.md) §3 (entries to spread),
   [0065](0065-workflow-packages.md) (packages) and [0067](0067-teams-as-typed-slots.md) §3 (patterns

@@ -198,19 +198,19 @@ never retried and never settled; `ConfigurationError` is also marked fatal so it
 settled map data. `retry.on` omitted retries every kind except `invalid-request` and, for an agent
 call, the other kinds that a new session would most likely repeat (`repeatingAgentKinds`).
 `declined` is never retried. The `'transient'` filter expands to `rate-limit`, `overloaded`,
-`timeout` and `idle-timeout`, and `[]` disables retry. All are bounded by `maxAttempts` and, for an
-agent call, by the sessions its step has left. A rate limit that closed the run's window gate until
-a known reset suspends the run instead. A failure settles only when it is not fatal, is exhausted or
-filtered out of retry, and the effect uses `onError: 'return'` without naming the kind in `throwOn`.
-One that `throwOn` names is an ordinary failed step, which a resume runs again; `namesErrorKind` in
-`step-error.ts` matches kinds for `retry.on` and for the `throwOn` of calls, maps and child frames.
-The result also names the `failureOrigin` the runner saves on the attempt, which no rule here reads:
-`failureOrigin` in `step-error.ts` takes it from the error's class, or from the mark
-`executeCommand` left on a rejection, never from text, and `workflow fixtures` is its only reader.
-The runner gathers the facts, calls the function once and keeps saves, events, cancellation errors
-and backoff. An ESLint import guard keeps the module free of I/O by allowing value imports only from
-`step-error.ts` and `configuration-error.ts`, and `test/attempt-failure.test.ts` is the executable
-table of the rules.
+`network`, `timeout` and `idle-timeout`, and `[]` disables retry. All are bounded by `maxAttempts`
+and, for an agent call, by the sessions its step has left. A rate limit that closed the run's window
+gate until a known reset suspends the run instead. A failure settles only when it is not fatal, is
+exhausted or filtered out of retry, and the effect uses `onError: 'return'` without naming the kind
+in `throwOn`. One that `throwOn` names is an ordinary failed step, which a resume runs again;
+`namesErrorKind` in `step-error.ts` matches kinds for `retry.on` and for the `throwOn` of calls,
+maps and child frames. The result also names the `failureOrigin` the runner saves on the attempt,
+which no rule here reads: `failureOrigin` in `step-error.ts` takes it from the error's class, or
+from the mark `executeCommand` left on a rejection, never from text, and `workflow fixtures` is its
+only reader. The runner gathers the facts, calls the function once and keeps saves, events,
+cancellation errors and backoff. An ESLint import guard keeps the module free of I/O by allowing
+value imports only from `step-error.ts` and `configuration-error.ts`, and
+`test/attempt-failure.test.ts` is the executable table of the rules.
 
 How many sessions an agent step may start is decided by `stepSessionRefusal` in
 `src/workflow/runtime/step-sessions.ts`, from the step's saved attempts alone. The runner asks it

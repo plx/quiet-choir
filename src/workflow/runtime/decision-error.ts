@@ -21,8 +21,9 @@ export interface DecisionErrorDetails {
 }
 
 /**
- * A decision provider failure: an HTTP error, a timeout or a response that failed validation.
- * `kind` drives retry filtering (`rate-limit` and `overloaded` are transient). Recognized across
+ * A decision provider failure: an HTTP error, a lost connection, a timeout or a response that failed
+ * validation. `kind` drives retry filtering (`rate-limit`, `overloaded` and `network` are
+ * transient). Recognized across
  * quiet-choir module instances, like `HarnessError`.
  */
 export class DecisionError extends Error {

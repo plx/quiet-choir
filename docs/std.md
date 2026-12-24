@@ -878,7 +878,7 @@ Every pattern in `std.patterns` is a function `pattern(ctx, options)` and keeps 
   `failures` and reports a [health `status`](#status-and-failures) instead of a silently shorter
   list. A call the pattern cannot do without (an author, a planner, a reducer, a synthesizer)
   throws, and a resume retries it. So does a tolerated call that fails with a kind in
-  `std.patterns.throwOn`: `rate-limit`, `overloaded` or `authentication`.
+  `std.patterns.throwOn`: `rate-limit`, `overloaded`, `network` or `authentication`.
 - **Fingerprints and `version`.** A settled map's items carry the rendered prompt
   (`std.text.promptText`) and the calls' placement (`cwd`, `addDirs` and `worktree`), and where a
   pattern builds the reply schema from data, the data it is built from. Changing a prompt, an input
@@ -935,15 +935,15 @@ pattern decided is in named fields, such as `outcome` (`vote`, `fixUntilGreen`, 
 lists (`verify`, `hunt`). A degraded result can still hold a decision, and a complete one can say
 no.
 
-A used-up usage window (`rate-limit`), an `overloaded` provider and an expired or missing login
-(`authentication`) are never tolerated: they are no vote and no answer about the work. Every settled
-call and map of a pattern sets `throwOn: ['rate-limit', 'overloaded', 'authentication']` beside
-`onError: 'return'`, so such a failure is not saved. The calls that already run finish, the run
-fails, and `workflow resume` continues at the failed call. After an expired login, sign in first:
-the run waits for that also when the calls to another provider still work. This also holds for
-`route` with a `fallback`, for `std.flow.waves` and `std.flow.each`, and for the older
-`tolerantPanel`. No option turns it off; a workflow that would rather go on without the answer
-writes its own `ctx.map`.
+A used-up usage window (`rate-limit`), an `overloaded` provider, a lost connection (`network`) and
+an expired or missing login (`authentication`) are never tolerated: they are no vote and no answer
+about the work. Every settled call and map of a pattern sets
+`throwOn: ['rate-limit', 'overloaded', 'network', 'authentication']` beside `onError: 'return'`, so
+such a failure is not saved. The calls that already run finish, the run fails, and `workflow resume`
+continues at the failed call. After an expired login, sign in first: the run waits for that also
+when the calls to another provider still work. This also holds for `route` with a `fallback`, for
+`std.flow.waves` and `std.flow.each`, and for the older `tolerantPanel`. No option turns it off; a
+workflow that would rather go on without the answer writes its own `ctx.map`.
 
 The list is public as `std.patterns.throwOn`. Set it on a settled call or map of your own to get the
 same behaviour: `{ onError: 'return', throwOn: std.patterns.throwOn }`.

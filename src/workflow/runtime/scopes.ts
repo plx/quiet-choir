@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ErrorKind, ErrorKindFilter } from './model.js';
+import { namesErrorKind } from './step-error.js';
 
 /**
  * The two signals of a scope. A cancellation or an interruption aborts both. A drain
@@ -28,6 +30,8 @@ export function isStopped(scope: ScopeState): boolean {
 /** Ownership of effects launched by a mapper, including its nested scopes. @internal */
 export interface MapperScope extends ScopeSignals {
   readonly settled: boolean;
+  /** The kinds that a settled scope throws instead of saving. */
+  readonly throwOn: readonly ErrorKindFilter[] | undefined;
   /** The ID prefix of the map item that this scope runs, such as `review/a/`; null for any other. */
   readonly item: string | null;
   readonly parents: readonly MapperScope[];
@@ -67,13 +71,15 @@ export class ExecutionScopes {
     { signal, running }: ScopeSignals,
     {
       settled = false,
+      throwOn,
       item = null,
-    }: { readonly settled?: boolean; readonly item?: string | null } = {},
+    }: Partial<Pick<MapperScope, 'settled' | 'throwOn' | 'item'>> = {},
   ): MapperScope {
     return {
       signal,
       running,
       settled,
+      throwOn,
       item,
       parents: this.owners,
       steps: new Set(),
@@ -96,6 +102,18 @@ export class ExecutionScopes {
   }
   public get requiresDeclaredChildren(): boolean {
     return this.owners.some((owner) => owner.settled);
+  }
+  /**
+   * Whether a failure of this kind that nothing catches is saved for good, so that a resume does not
+   * repeat the call: by the call itself, or by a settled map or child around it.
+   */
+  public saves(
+    kind: ErrorKind,
+    call: Pick<MapperScope, 'settled'> & Partial<Pick<MapperScope, 'throwOn'>>,
+  ): boolean {
+    return [...this.owners, call].some(
+      ({ settled, throwOn }) => settled && !namesErrorKind(throwOn, kind),
+    );
   }
   public run<T>(scope: MapperScope, action: () => T): T {
     return this.storage.run(scope, action);

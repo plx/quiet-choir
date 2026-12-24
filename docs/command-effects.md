@@ -315,14 +315,17 @@ guard program's behavior changes.
 
 The body must return JSON. Its success or ordinary failure is terminal for that guard ID, preventing
 a failed body from rerunning after an already completed restore replays. Retrying that whole body
-requires a new guard ID/run.
+requires a new guard ID, a new run, or a fork that invalidates every step of the guard:
+`--invalidate '<id>/**'`. The error of an agent call that hit its turn, budget or idle limit names a
+fork that invalidates that call only. Do not use that one for a call in a guard body: the fork
+reuses the body's completed steps, although the restore undid what they did to the file.
 
-A used-up usage window (`rate-limit`), an overloaded provider (`overloaded`) or an expired login
-(`authentication`) is different. The file is restored and the run fails, and
-`workflow resume <run-id>` runs the guard again: it saves the file as it is then, runs the whole
-body and restores the file. The steps of the second round are under `<id>/round-2/`, the next ones
-under `<id>/round-3/`. A step that the body had completed runs again too, because the restore undid
-what it did to the file. Keep work that must not repeat outside the body.
+A used-up usage window (`rate-limit`), an overloaded provider (`overloaded`), a lost connection
+(`network`) or an expired login (`authentication`) is different. The file is restored and the run
+fails, and `workflow resume <run-id>` runs the guard again: it saves the file as it is then, runs
+the whole body and restores the file. The steps of the second round are under `<id>/round-2/`, the
+next ones under `<id>/round-3/`. A step that the body had completed runs again too, because the
+restore undid what it did to the file. Keep work that must not repeat outside the body.
 
 - **A caught failure is not a durable decision.** If the workflow catches such a failure and goes
   on, every later resume runs the body again and pays for its agent calls again. When the body then

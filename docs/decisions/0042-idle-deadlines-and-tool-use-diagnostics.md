@@ -16,6 +16,8 @@
 - Amended by #882: codex-cli 0.180.0 shows a tool without an item type of its own as a `tool_call`
   item that names the tool. Such an item counts, unless the tool is `tool_search`. The fixtures are
   now from 0.180.0 and include such an item.
+- Amended by #944 on 2026-12-24: when the failure is saved, the hint names a new run or a fork and
+  not a resume, which would only replay it. The turn and budget hints do the same.
 
 ## Context
 

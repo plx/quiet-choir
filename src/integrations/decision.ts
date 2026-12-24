@@ -88,6 +88,31 @@ function statusKind(status: number): DecisionError['kind'] {
   return 'protocol';
 }
 
+/** The error codes of a connection that could not be made, or that was lost. */
+const networkCodes: ReadonlySet<unknown> = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'EPIPE',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'EHOSTUNREACH',
+  'EHOSTDOWN',
+  'ETIMEDOUT',
+  'UND_ERR_SOCKET',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+/** The `ErrorKind` of a request that `fetch` gave up: its `cause` has the code of the connection. */
+function requestKind(error: unknown): DecisionError['kind'] {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return cause instanceof Error && 'code' in cause && networkCodes.has(cause.code)
+    ? 'network'
+    : 'unknown';
+}
+
 /** Whether a bearer token can be sent unchanged as an HTTP header value. */
 function headerValue(token: string): boolean {
   // Printable ASCII and Latin-1: no C0 or C1 control characters, DEL or wider code points.
@@ -232,7 +257,8 @@ function httpUrl(value: string, label: string): string {
  * JSON `{ model, state, questions }` body and an `Authorization: Bearer` token read from
  * `apiKeyEnv` at request time. The step's idempotency key is sent as an `Idempotency-Key` header
  * only when `capabilities.idempotencyKey` is true. HTTP 429 fails with kind `rate-limit`, 5xx with
- * `overloaded` (both transient), 401 with `authentication`, 403 with `permission` and other 4xx
+ * `overloaded`, a connection that could not be made or was lost with `network` (all three transient),
+ * 401 with `authentication`, 403 with `permission` and other 4xx
  * with `invalid-request`. A response body over 1 MiB is cancelled unread past that point and fails
  * with its status's kind (`schema` for a 2xx), keeping the prefix as evidence (withheld when it
  * echoes the token `\u`-escaped). A missing base URL
@@ -296,7 +322,7 @@ export function jevCompatible(options: JevCompatibleOptions): DecisionProviderDe
           if (context.signal.aborted) throw cause;
           throw new DecisionError({
             provider: name,
-            kind: 'unknown',
+            kind: requestKind(cause),
             // Defense in depth: never let a client error that echoes the token reach the record.
             message: `request failed: ${redactText(cause instanceof Error ? cause.message : String(cause), token)}`,
           });

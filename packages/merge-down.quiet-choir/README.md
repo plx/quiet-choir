@@ -64,11 +64,12 @@ node bin/run.js workflow execute packages/merge-down.quiet-choir \
 - After an interruption, `node bin/run.js workflow resume merge-down-pr-<PR>` restarts the body and
   reuses every completed effect: reads, agent calls, the check suite, pushes and writes.
 - When an agent call fails because the usage window is used up (`rate-limit`), the provider is
-  `overloaded` or the login has expired (`authentication`), the run fails there instead of ending
-  `blocked` or going on without the agent. Wait for the window or sign in again, then resume it with
-  the same command. Any other failure of an agent still selects the documented fallback: after a
-  failed local Codex review the run goes on without it, and notes that. The local Codex review is an
-  agent call too, so a used-up Codex window stops the run, and the resume reviews the head again.
+  `overloaded`, the connection is lost (`network`) or the login has expired (`authentication`), the
+  run fails there instead of ending `blocked` or going on without the agent. Wait for the window or
+  the network, or sign in again, then resume it with the same command. Any other failure of an agent
+  still selects the documented fallback: after a failed local Codex review the run goes on without
+  it, and notes that. The local Codex review is an agent call too, so a used-up Codex window stops
+  the run, and the resume reviews the head again.
 - Read the ledger record with `node bin/run.js workflow inspect merge-down-pr-<PR> --json` (the
   run's `output`).
 - A zero-publish rehearsal of a real PR: the same command with `"until":"review"` in the input and a
@@ -301,7 +302,7 @@ invalid input fails before the run starts.
   reconciled) instead of becoming a ledger note.
 - **Mechanics that fail** (`sync` aside) settle into `blocked`; `sync` and the GitHub reads throw,
   so a transient failure leaves a resumable run, as does an agent call that fails with `rate-limit`,
-  `overloaded` or `authentication`.
+  `overloaded`, `network` or `authentication`.
 
 ## Known limitations
 
@@ -310,8 +311,9 @@ invalid input fails before the run starts.
   land guards; see the [`checks` rules](../../docs/github.md#reads).
 - Claude Code runs headless with the roster's `allowedTools` shell patterns (or a `toolchain`'s); a
   command a prompt does not anticipate is denied rather than prompted. The roster limits (for
-  example `Surgeon` at 200 turns, USD 25 and two hours) can be raised on resume with
-  `--profile Surgeon.maxTurns=…`.
+  example `Surgeon` at 200 turns, USD 25 and two hours) can be raised with
+  `--profile Surgeon.maxTurns=…`. An agent that hits its limit does not fail the run, so a resume
+  does not call it again: start a new run with the higher limit.
 - `HOST/OWNER/REPO` (GitHub Enterprise) is not supported by the remaining raw `gh` calls: the head
   repository check before the sync, and the polls that wait for a pushed head, a closing link and a
   closed issue.

@@ -77,8 +77,8 @@ takes:
 - `questions`: at least one named question.
 
 `onError: 'return'` gives a `Settled` result instead of a rejection, as for any step, and
-`throwOn: ['rate-limit', 'overloaded', 'authentication']` keeps it from saving a 429, 5xx or 401 as
-the final outcome.
+`throwOn: ['rate-limit', 'overloaded', 'network', 'authentication']` keeps it from saving a 429, a
+5xx, a lost connection or a 401 as the final outcome.
 
 ## Providers
 
@@ -111,7 +111,8 @@ HTTP failures map to `DecisionError` kinds:
 | 401                          | `authentication`  | no                             |
 | 403                          | `permission`      | no                             |
 | other 4xx                    | `invalid-request` | no                             |
-| network or client error      | `unknown`         | no                             |
+| no connection, or a lost one | `network`         | yes                            |
+| another error of the client  | `unknown`         | no                             |
 | `timeoutMs` elapsed          | `timeout`         | yes                            |
 | 2xx body that fails to parse | `schema`          | no                             |
 
@@ -208,8 +209,9 @@ model aliases. The step's `meta` is `{ integration: 'decision', op: 'decide', pr
 roster call adds `roster`.
 
 `retry`, `throwOn` and `timeoutMs` are policy, never identity.
-`retry: { maxAttempts: 3, on: ['transient'] }` retries 429 and 5xx responses and timeouts.
-`timeoutMs` bounds each attempt, and cancellation aborts the request through the step's signal.
+`retry: { maxAttempts: 3, on: ['transient'] }` retries 429 and 5xx responses, lost connections and
+timeouts. `timeoutMs` bounds each attempt, and cancellation aborts the request through the step's
+signal.
 
 One call is one step. A call with several questions settles as a whole and replays as a whole, so
 split the questions that should settle independently into separate calls.

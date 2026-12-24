@@ -94,10 +94,10 @@ validation, and checkpointing; stale fixtures fail at their named step. Missing 
 step, harness, and attempt unless `unmatched` is `synthesize`. Unmatched calls and synthesis gaps
 reject as configuration errors and are never settled or retried, while a rule's `error` simulates a
 settleable invocation failure. An optional `kind` (an `ErrorKind`, such as `timeout`, `rate-limit`,
-`overloaded` or `invalid-request`; it requires `error`) gives that failure a category: the call
-rejects with a `HarnessError` of that kind and the same `Step <id>: <error>` message, so `retry.on`
-filters, `StepError.kind` and branches on it can be rehearsed. Without `kind` the failure is
-`unknown`, as before.
+`overloaded`, `network` or `invalid-request`; it requires `error`) gives that failure a category:
+the call rejects with a `HarnessError` of that kind and the same `Step <id>: <error>` message, so
+`retry.on` filters, `StepError.kind` and branches on it can be rehearsed. Without `kind` the failure
+is `unknown`, as before.
 
 For a call with `answerBy: 'report'` a rule plays the agent, and its answer goes through the same
 checks as a real one. `output` is its one report. `reports` lists several, so
@@ -176,9 +176,10 @@ shorten `argvPrefix` or drop a digest by hand when a value legitimately changes 
 without commands exports exactly as before. It does not modify the source checkpoint.
 
 A [`guardFile`](commands-files.md#guarding-a-mutation) that ran its body again after a used-up usage
-window or an overloaded provider exports the rules of every round. The failed call of an ended round
-is an error rule, so a fresh rehearsal stops there. Before you rehearse, delete the rules of the
-ended rounds and remove `round-<n>/` from the step IDs of the last one.
+window, an overloaded provider, a lost connection or an expired login exports the rules of every
+round. The failed call of an ended round is an error rule, so a fresh rehearsal stops there. Before
+you rehearse, delete the rules of the ended rounds and remove `round-<n>/` from the step IDs of the
+last one.
 
 Steps inside an `onError: 'return'` child frame export like any absorbed failure: the frame settles
 its error but leaves each failed step `failed`, so its rules appear under frame-prefixed step IDs

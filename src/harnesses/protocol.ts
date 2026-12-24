@@ -126,6 +126,23 @@ const codexOverloaded: ReadonlySet<string> = new Set([
   'We’re currently experiencing high demand, which may cause temporary errors.',
   'Selected model is at capacity. Please try a different model.',
 ]);
+// A connection that Codex could not make, or lost before the answer was complete: whole messages, the
+// same on 0.157.1, 0.160.0 and 0.180.0. Codex starts the server's own sentence for a failure inside
+// the stream with the same words, so any other ending stays `unknown`.
+const codexNetwork: ReadonlySet<string> = new Set(
+  [
+    'error sending request',
+    'Transport error: network error: error decoding response body',
+    'stream closed before response.completed',
+  ].map((cause) => `stream disconnected before completion: ${cause}`),
+);
+// While it cannot reach the server Codex prints this again and again, and never gives up by itself.
+const codexWaiting = 'Reconnecting... waiting for network (';
+// What Claude Code says about a connection in the field `api_error`, from 2.1.314 or earlier on.
+const claudeNetworkErrors: ReadonlySet<unknown> = new Set(['connection_failed', 'computer_slept']);
+// The sentences of older versions, which have no such field, up to the error code of the connection.
+const claudeNetwork =
+  /^API Error: (?:Connection dropped|Connection refused — a firewall or proxy may be blocking it|Can't reach the API server — check your internet or DNS|No internet route — check your connection or VPN|Couldn't connect through your proxy|Connection to the API was lost) \(\w+\)/u;
 // Claude Code tags an unknown model on its own stderr line.
 const claudeUnknownModel = /^\[claude-code:unrecognized_model\]/mu;
 
@@ -144,10 +161,19 @@ function codexKind(error: ApiError | undefined, notices: readonly string[]): Err
     return codexRateLimitReconnect.test(notices.at(-1) ?? '') ? 'rate-limit' : undefined;
   if (error.type === 'invalid_request_error') return 'invalid-request';
   if (codexOverloaded.has(error.reason)) return 'overloaded';
+  if (codexNetwork.has(error.reason)) return 'network';
   if (codexSignIn.test(error.reason)) return 'authentication';
   return codexRateLimit.test(error.reason) || codexUsageLimit.test(error.reason)
     ? 'rate-limit'
     : undefined;
+}
+
+/** Whether a failed Claude `result` envelope says that the connection failed or was lost. */
+function claudeLostNetwork(data: Readonly<Record<string, unknown>>): boolean {
+  if (data['terminal_reason'] !== 'api_error') return false;
+  return data['api_error'] === undefined
+    ? data['api_error_status'] == null && claudeNetwork.test(string(data['result']) ?? '')
+    : claudeNetworkErrors.has(data['api_error']);
 }
 
 /**
@@ -179,6 +205,7 @@ function classifyClaudeResult(
           subtype: string(data['subtype']),
           terminalReason: string(data['terminal_reason']),
           apiStatus: number(data['api_error_status']),
+          ...(claudeLostNetwork(data) ? { kind: 'network' } : {}),
         },
       };
     }
@@ -334,6 +361,7 @@ export class CodexProtocol {
   #failed: ApiError | undefined;
   #lastError: ApiError | undefined;
   readonly #notices: string[] = [];
+  #waitingForNetwork = false;
 
   public get sessionId(): string | null {
     return this.#sessionId;
@@ -343,6 +371,10 @@ export class CodexProtocol {
   }
   public get text(): string | null {
     return this.#text ?? null;
+  }
+  /** Whether the last thing that Codex printed says that it cannot reach the server. */
+  public get waitingForNetwork(): boolean {
+    return this.#waitingForNetwork;
   }
   public get retainedBytes(): number {
     return Buffer.byteLength(
@@ -360,6 +392,7 @@ export class CodexProtocol {
   public feed(data: Record<string, unknown>): void {
     if (typeof data['type'] !== 'string') throw new Error('Codex event is missing its type.');
     this.#sawEvent = true;
+    this.#waitingForNetwork = false;
     switch (data['type']) {
       case 'thread.started':
         if (typeof data['thread_id'] === 'string') this.#sessionId ??= data['thread_id'];
@@ -384,6 +417,7 @@ export class CodexProtocol {
       case 'error': {
         const error = codexError(data['message'] ?? data['error'] ?? 'agent failure');
         this.#notices.push(error.reason);
+        this.#waitingForNetwork = error.reason.startsWith(codexWaiting);
         if (this.#notices.length > 32) this.#notices.shift();
         if (!error.reason.startsWith('Reconnecting...')) this.#lastError = error;
         break;
@@ -413,7 +447,10 @@ export class CodexProtocol {
         };
       if (this.#failed !== undefined || (!this.#completed && this.#notices.length > 0)) {
         const error = this.#failed ?? this.#lastError;
-        const kind = codexKind(error, this.#notices);
+        const kind =
+          error === undefined && this.#waitingForNetwork
+            ? 'network'
+            : codexKind(error, this.#notices);
         const history = this.#notices
           .filter((notice) => notice !== error?.reason)
           .join('; ')

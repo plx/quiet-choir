@@ -971,6 +971,38 @@ describe('ctx.decide', () => {
     expect(errorKind(cause)).toBe('overloaded');
   });
 
+  tracked(
+    'names a connection that failed or was cut, and no other failure of the client (#950)',
+    async ({ stateDir, runs }) => {
+      const closed = await startFakeDecisionServer(TOKEN);
+      await closed.close();
+      const kinds: unknown[] = [];
+      for (const [runId, provider, reply] of [
+        ['refused', jev({ baseUrl: closed.url }), {}],
+        ['cut', jev(), { cut: 'request' }],
+        ['cut-body', jev(), { cut: 'body' }],
+        // `fetch` refuses this port itself, without a code.
+        ['client', jev({ baseUrl: 'http://127.0.0.1:9' }), {}],
+      ] as const) {
+        server.script(reply);
+        const error: unknown = await runs
+          .run(
+            workflow([provider], (ctx) =>
+              ctx.decide('ask', { state: null, questions: { refund } }),
+            ),
+            options({ runId, stateDir }),
+          )
+          .catch((caught: unknown) => caught);
+        const { cause } = error as Error;
+        expect(cause).toBeInstanceOf(DecisionError);
+        expect((cause as Error).message).toContain('jev: request failed: ');
+        expect((await readRun({ stateDir, runId })).rootCause?.errorKind).toBe(errorKind(cause));
+        kinds.push(errorKind(cause));
+      }
+      expect(kinds).toEqual(['network', 'network', 'network', 'unknown']);
+    },
+  );
+
   it('redacts a token the host echoes from errors, evidence and validation', async () => {
     for (const [index, reply] of [
       { status: 401, text: `bad credentials: Bearer ${TOKEN}` },

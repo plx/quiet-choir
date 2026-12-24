@@ -178,9 +178,9 @@ one. A path that does not resolve is the effect's failure: the lexical path is i
 is never opened, because it may lead outside cwd. File receipts contain hashes, not write content;
 reads remain memoized snapshots. Conditional rename is optimistic, not protection from unrelated
 writers. Guard bodies have terminal journaled outcomes so an already replayed restore cannot be
-followed by a rerun mutation. After a body that failed with `rate-limit` or `overloaded`, a resume
-starts a whole new guard under `round-N/`; it never reruns the body under the old IDs. See
-[ADR 0021](../../../docs/decisions/0021-durable-commands-and-files.md).
+followed by a rerun mutation. After a body that failed with `rate-limit`, `overloaded`, `network` or
+`authentication`, a resume starts a whole new guard under `round-N/`; it never reruns the body under
+the old IDs. See [ADR 0021](../../../docs/decisions/0021-durable-commands-and-files.md).
 
 Worktree isolation belongs above harness adapters and uses ProcessRunner for tracked Git commands.
 Pin the logical base before any invocation; retries never reuse failed per-call directories. Shared
@@ -189,8 +189,10 @@ abort still gets captured. Only an agent call's fresh checkout is captured: what
 local step writes in one is thrown away. A new checkout is prepared before its first effect: ignored
 files, the hook `worktree.created`, then `worktrees.setup`. The first two run once per checkout, and
 their failure is a configuration failure; a handle's checkout where they did not finish is made
-again. What they change in tracked files, HEAD or submodules is put back, with HEAD detached first,
-because a reset moves the branch that is checked out. waft copies under the administration lock.
+again. What they change in tracked files, HEAD or submodules is put back. Every reset of a checkout
+goes through `resetTo`, which detaches HEAD first, because a reset moves the branch that is checked
+out, and that branch is the user's. A submodule is reset only when its own checkout is inside this
+one, because a link can lead to the user's. waft copies under the administration lock.
 `configuration-layers.ts` is the single place that knows which layer's setting counts,
 `CheckoutPreparation.runHook` is the only function that starts a hook. It checks the approval of a
 project command every time, through a callback of the loader; the same check before

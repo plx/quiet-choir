@@ -382,7 +382,10 @@ export class RunChildren {
         if (redefined) d.emit('child.redefined', id, frame);
         d.emit('child.started', id, frame);
         // A settled frame's owner requires declared descendants, as a settled map item does.
-        const owner = d.scopes.create(outer, { settled: mode === 'return' });
+        const owner = d.scopes.create(outer, {
+          settled: mode === 'return',
+          throwOn: options.throwOn,
+        });
         try {
           const output = await this.#storage.run({ id, definition, chain, authority }, () =>
             d.names.run(`${id}/`, () =>

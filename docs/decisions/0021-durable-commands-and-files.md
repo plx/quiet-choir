@@ -7,8 +7,8 @@ not JSON is kind `process`), by #792 (`passEnv` passes host variables by name), 
 path that does not resolve is the effect's failure; see
 [ADR 0007](0007-durable-failure-outcomes.md#amendment-a-file-path-that-does-not-resolve-756)), by
 #764 (a cut stream keeps its ends as separate values), by #798 (a file written into the workspace
-gets the umask's permissions) and by #921 on 2026-12-24 (a guard body that fails for now runs again
-on a resume).
+gets the umask's permissions), by #921 on 2026-12-24 (a guard body that fails for now runs again on
+a resume) and by #950 on 2026-12-24 (also after a lost connection).
 
 ## Context
 
@@ -189,6 +189,6 @@ error as the cause. The resume replays the ended rounds and starts the next one.
 - **Two limits.** The steps of a context view bound outside the guard keep their IDs, so they cannot
   run in a second round. An edited body is refused as before, because its source is part of the
   identity of the ended round's map.
-- **The kinds are fixed**: these two and, since #791, `authentication`, as in every pattern of
-  `quiet-choir/std` ([ADR 0068](0068-standard-library-scope.md)). Other failures stay final for the
-  guard ID.
+- **The kinds are fixed**: these two and, since #791 and #950, `authentication` and `network`, as in
+  every pattern of `quiet-choir/std` ([ADR 0068](0068-standard-library-scope.md)). Other failures
+  stay final for the guard ID.

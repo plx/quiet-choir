@@ -401,7 +401,8 @@ export default defineWorkflow({
         );
       const W = paths.workdir;
       // A failed agent is an answer the run acts on, but a used-up usage window, an overloaded
-      // provider or an expired login is not one: it fails the run, and a resume asks the agent again.
+      // provider, a lost connection or an expired login is not one: it fails the run, and a resume asks
+      // the agent again.
       const place = {
         cwd: W,
         addDirs: [dir],

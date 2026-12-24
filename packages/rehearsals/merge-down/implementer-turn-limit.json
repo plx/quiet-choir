@@ -11,7 +11,7 @@
     "rounds": 0,
     "blocked": {
       "stage": "fix",
-      "reason": "implementer returned nothing (turn-limit: Step fix/1/implement: Reached maximum number of turns (150); Step fix/1/implement hit maxTurns=200 (role Mechanic; turns=unknown; costUsd=unknown). Retry: --resume --profile Mechanic.maxTurns=400)"
+      "reason": "implementer returned nothing (turn-limit: Step fix/1/implement: Reached maximum number of turns (150); Step fix/1/implement hit maxTurns=200 (role Mechanic; turns=unknown; costUsd=unknown). The failure is saved, so a resume does not repeat the call. Retry: a new run with --profile Mechanic.maxTurns=400, or a fork with --fork-from <run-id> --invalidate 'fix/1/implement' --profile Mechanic.maxTurns=400)"
     },
     "mergeCommit": null
   }

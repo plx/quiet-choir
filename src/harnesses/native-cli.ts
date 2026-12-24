@@ -165,6 +165,9 @@ export async function madeByMainAgent(
   }
 }
 
+/** The codes of a process that its deadline, or its deadline for output, stopped. */
+const timeLimits: ReadonlySet<unknown> = new Set(['ETIMEDOUT', 'QUIET_CHOIR_IDLE_TIMEOUT']);
+
 function positive(value: number, name: string): number {
   if (!Number.isSafeInteger(value) || value < 1)
     throw new Error(`${name} must be a positive safe integer.`);
@@ -579,7 +582,12 @@ export class NativeCliHarness implements Harness {
           stream.diagnostics(captured?.stderr ?? '', captured?.warnings),
           captured?.warnings ?? [],
         );
-      if (error instanceof Error && (code === 'QUIET_CHOIR_PROTOCOL' || code === reviewStopped)) {
+      // Codex waits for the network until a time limit stops it, and that says nothing about the work.
+      const unreachable = stream.waitingForNetwork && timeLimits.has(code);
+      if (
+        error instanceof Error &&
+        (unreachable || code === 'QUIET_CHOIR_PROTOCOL' || code === reviewStopped)
+      ) {
         const cleanup = await invocation.settle();
         const failure = new HarnessError({
           harness: request.harness,
@@ -587,7 +595,10 @@ export class NativeCliHarness implements Harness {
           // A review that had failed says why, and what the agent did after it does not.
           failure: ended?.kind === 'failure' ? ended.failure : null,
           ...(code === reviewStopped && !ended ? { kind: 'schema' } : {}),
-          reason: error.message,
+          ...(unreachable ? { kind: 'network' } : {}),
+          reason: unreachable
+            ? `${error.message} ${request.harness} was waiting for the network.`
+            : error.message,
           stderr: captured?.stderr ?? '',
           // What an agent wrote before it was stopped is in the reason.
           stdout: code === reviewStopped ? '' : stream.stdoutTail,

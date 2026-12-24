@@ -34,7 +34,7 @@ export interface GuardFileOptions {
 }
 
 /** The kinds that say "not now", as every pattern of `quiet-choir/std` lists them in `throwOn`. */
-const notNow: readonly ErrorKind[] = ['rate-limit', 'overloaded', 'authentication'];
+const notNow: readonly ErrorKind[] = ['rate-limit', 'overloaded', 'network', 'authentication'];
 
 /** Save the file, run the body once and restore the file, under the current scope. */
 async function guardOnce<T>(
@@ -82,7 +82,7 @@ async function guardOnce<T>(
 /**
  * Preserve an uncommitted UTF-8 Git blob and restore in code after one journaled body outcome.
  * The body must return JSON. Its success or ordinary failure is terminal for this guard ID. After a
- * `rate-limit` or `overloaded` failure the file is restored and the run fails, and a resume runs the
+ * `rate-limit`, `overloaded`, `network` or `authentication` failure the file is restored and the run fails, and a resume runs the
  * whole body again, under new step IDs (`round-2/…`), because the file is back at its baseline. That
  * also happens when the workflow caught the failure. For a durable fallback, call the guard in a
  * one-item `ctx.map` with `onError: 'return'` and branch on its result.

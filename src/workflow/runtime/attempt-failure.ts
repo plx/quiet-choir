@@ -25,7 +25,7 @@ export interface AttemptFailureInput {
   /**
    * The retry filter: `undefined` retries every kind except `invalid-request` and, for an agent
    * call, the other {@link repeatingAgentKinds}; `[]` retries none, and `'transient'` stands for
-   * `rate-limit`, `overloaded`, `timeout` and `idle-timeout`.
+   * `rate-limit`, `overloaded`, `network`, `timeout` and `idle-timeout`.
    */
   readonly retryOn: readonly ErrorKindFilter[] | undefined;
   /** The one-based number of the attempt that just failed. */
@@ -80,7 +80,8 @@ export interface AttemptFailure {
 /**
  * The kinds that an agent call does not retry unless `retry.on` names them: a new session with the
  * same prompt and limits would most likely end the same way, and it pays for all the work again.
- * `unknown` is not one of them, because a lost connection is saved as that. @internal
+ * `unknown` is not one of them, because a lost connection is saved as that when no program names it.
+ * @internal
  */
 export const repeatingAgentKinds: readonly ErrorKind[] = [
   'invalid-request',
@@ -105,8 +106,8 @@ export const repeatingAgentKinds: readonly ErrorKind[] = [
  *   but not infrastructure: a step callback that renders a bad prompt is never retried or settled.
  * - `retry.on` omitted retries every kind except `invalid-request` and, for an agent call, the other
  *   {@link repeatingAgentKinds}; `[]` retries none. Both are bounded by `maxAttempts` and by the
- *   step's sessions. The `'transient'` filter expands to `rate-limit`, `overloaded`, `timeout` and
- *   `idle-timeout`; an explicit entry still retries its kind. `declined` is never retried, whatever
+ *   step's sessions. The `'transient'` filter expands to `rate-limit`, `overloaded`, `network`,
+ *   `timeout` and `idle-timeout`; an explicit entry still retries its kind. `declined` is never retried, whatever
  *   `retry.on` says.
  * - A rate limit that closed the run's window gate until a known reset suspends the run instead of
  *   failing it, unless the step may start no further session.
