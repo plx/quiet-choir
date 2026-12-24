@@ -53,6 +53,7 @@ export const codexControlFields = {
   // Spread after commonControlFields, so Codex's wider effort replaces the shared enum.
   effort: z.enum(codexEffortValues).optional(),
   networkAccess: z.boolean().optional(),
+  webSearch: z.enum(['disabled', 'cached', 'live']).optional(),
   harnessProfile: z
     .string()
     .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u)
@@ -123,6 +124,7 @@ const owners: Record<'claude' | 'codex', Record<string, string>> = {
     config: 'config',
     image: 'images',
     sandbox: 'sandbox',
+    search: 'webSearch',
     'skip-git-repo-check': 'skipGitRepoCheck',
     json: 'adapter output',
     'output-schema': 'schema',
@@ -195,6 +197,7 @@ const reservedConfig: Record<string, string> = {
   model_reasoning_effort: 'effort',
   'sandbox_workspace_write.network_access': 'networkAccess',
   'sandbox_workspace_write.writable_roots': 'addDirs',
+  web_search: 'webSearch',
   profile: 'harnessProfile',
   profiles: 'harnessProfile',
 };

@@ -434,6 +434,49 @@ describe('launch grants on named entries', () => {
     expect(result.output).toBe('ok');
   });
 
+  it('needs a grant for live Codex web search only, and pins the mode (#781)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    let stop = true;
+    const definition = (webSearch?: 'disabled' | 'cached' | 'live') =>
+      defineWorkflow({
+        ...base,
+        requireGrants: true,
+        roster: defineRoster({
+          Searcher: { harness: 'codex', ...(webSearch === undefined ? {} : { webSearch }) },
+        }),
+        async run(ctx) {
+          if (stop) throw new Error('pause');
+          return (await ctx.roster.Searcher.text('ask', { prompt })).output;
+        },
+      });
+    const access = (webSearch?: 'disabled' | 'cached' | 'live') =>
+      capabilityManifest(definition(webSearch)).profiles['Searcher']?.access;
+    expect([access(), access('disabled'), access('cached'), access('live')]).toEqual([
+      'read',
+      'read',
+      'read',
+      'exec',
+    ]);
+    const options = { stateDir, input: null, harness };
+    await expect(runs.run(definition('live'), { ...options, runId: 'bare' })).rejects.toThrow(
+      'Role Searcher requires exec access.',
+    );
+    // A named grant pins the mode, so a later change to live needs a new grant.
+    await expect(
+      runs.run(definition('cached'), { ...options, runId, grants: ['Searcher'] }),
+    ).rejects.toThrow('pause');
+    stop = false;
+    await expect(runs.run(definition('live'), { ...options, runId, resume: true })).rejects.toThrow(
+      'Role Searcher requires exec access.',
+    );
+    expect(invoke).not.toHaveBeenCalled();
+    await runs.run(definition('live'), { ...options, runId, resume: true, grants: ['Searcher'] });
+    expect(invoke.mock.calls[0]?.[0].options).toMatchObject({ webSearch: 'live' });
+  });
+
   // Refused at launch: the registered harness reports exec for the entry's tools.
   it('uses registered harness access for an entry grant (harness-registry.test.ts:232)', async ({
     stateDir,

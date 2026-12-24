@@ -119,6 +119,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '25': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 26 (#436) changed only the nested instruction source kinds, so it repeats 25.
   '26': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 27 (#781) changed only the nested role shape in capabilities, so it repeats 26.
+  '27': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -189,6 +191,8 @@ const settledMergesReadDigest = 'a4016d24a548f250e70954fdba1994d481933dcb7a10382
 // digest(readRun(...)) of the installed instruction-sources fixture, computed on unmodified main 2ffd18f.
 const instructionSourcesReadDigest =
   'ada8883149f88b9b19ba6a5c8f863e7db3ac73d0dbb684fbef204c80ae848061';
+// digest(readRun(...)) of the installed codex-roles fixture, computed on unmodified main dacd93b.
+const codexRolesReadDigest = '7a12621aee59823b91b352568dd416dc091026a136072d966be1105f092d68d4';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -243,6 +247,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   '26': {
     zod: '4.6.7',
     run: '3505935c6fe199172d6a3bbd48e1ccaf5694602090051f5b885a603258e76c7f',
+    steps: '4835f00d26b405594a308bbb3b6c6486f60e27886b301a48dbedcefe73660a66',
+  },
+  '27': {
+    zod: '4.6.7',
+    run: 'd70d6b2e72256d4e4e8c247773cb25013d794966fa14eae024127f236c05217a',
     steps: '4835f00d26b405594a308bbb3b6c6486f60e27886b301a48dbedcefe73660a66',
   },
 };
@@ -1912,7 +1921,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(26);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(27);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -3995,5 +4004,93 @@ describe('run generation (#371)', () => {
       raw['generation'] = 'not-a-uuid';
     });
     await expect(readRun({ stateDir, runId: 'run' })).rejects.toThrow();
+  });
+});
+
+describe('records with Codex roles before webSearch (#781)', () => {
+  const runId = 'revision-twenty-three';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/codex-roles-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  const searching = (webSearch?: 'disabled') =>
+    defineWorkflow({
+      name: 'schema-revision',
+      version: '1',
+      input: z.null(),
+      output: z.null(),
+      requireGrants: true,
+      roster: defineRoster({
+        Mechanic: {
+          harness: 'codex',
+          sandbox: 'workspace-write',
+          networkAccess: true,
+          ...(webSearch === undefined ? {} : { webSearch }),
+        },
+        Reader: { harness: 'codex' },
+      }),
+      async run(ctx) {
+        await ctx.now('prepare');
+        await ctx.roster.Mechanic.text('fix', { prompt: 'x' });
+        await ctx.roster.Reader.text('read', { prompt: 'x' });
+        await ctx.claude.text('look', { prompt: 'x', tools: ['Read', 'WebSerch'] });
+        return null;
+      },
+    });
+  const resume = (invoked: string[]) =>
+    ({
+      ...options,
+      stateDir,
+      runId,
+      input: null,
+      resume: true,
+      harness: {
+        invoke: (request) => {
+          invoked.push(request.stepId);
+          return Promise.resolve({ text: 'ok', sessionId: null });
+        },
+      },
+    }) satisfies Parameters<typeof runWorkflow>[1];
+
+  it('read exactly as on main, with no webSearch', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(23);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(codexRolesReadDigest);
+    expect(JSON.stringify(record.capabilities)).not.toContain('webSearch');
+  });
+
+  it('keep the named grant and the completed Codex steps, and save the current revision', async () => {
+    await install();
+    const original = await readRun({ stateDir, runId });
+    const invoked: string[] = [];
+    // The saved Mechanic grant still matches its pin, so only the raw call is refused.
+    await expect(runWorkflow(searching(), resume(invoked))).rejects.toThrow(
+      'Step look: Role text requires exec access',
+    );
+    expect(invoked).toEqual([]);
+    const result = await runWorkflow(searching(), { ...resume(invoked), grants: ['exec'] });
+    expect(result.status).toBe('completed');
+    expect(invoked).toEqual(['look']);
+    const saved = await readRun({ stateDir, runId });
+    for (const id of ['fix', 'read']) expect(saved.steps[id]).toEqual(original.steps[id]);
+    expect(recordSchemaDrift(saved)).toBeUndefined();
+    expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
+  });
+
+  it('refuse a mode added to a completed role: it changes the grant pin and the step', async () => {
+    await install();
+    await expect(runWorkflow(searching('disabled'), resume([]))).rejects.toThrow(
+      'Role Mechanic requires exec access.',
+    );
+    await expect(
+      runWorkflow(searching('disabled'), { ...resume([]), grants: ['Mechanic'] }),
+    ).rejects.toThrow('Step fix: option.webSearch changed on a completed step');
   });
 });

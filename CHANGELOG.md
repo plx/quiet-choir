@@ -341,6 +341,16 @@
   constant, which changes only with its behaviour. A run started before this release that completed
   items in such a pattern needs `--accept-code-change` once. Your own `ctx.map` calls, and those of
   `std.flow`, are identified as before.
+- Add `webSearch: 'disabled' | 'cached' | 'live'` to the Codex options (#781; amends ADR 0011). It
+  sets the hosted search tool that Codex offers the model. `live` is `exec` access, like
+  `networkAccess`; the other modes are `read`. A call that sets nothing keeps its fingerprint and
+  Codex's own default, which is cached search in the tested versions, also for the `std.codex`
+  fragments: add `webSearch: 'disabled'` to an entry that must not search.
+  `config: { web_search: … }` and `extraArgs: ['--search']` are refused and name the option. A run
+  whose completed Codex step used that `config` key must finish on the older build or be forked.
+  Strict call sites refuse the option, named grants pin it, and under `requireGrants` a child role
+  may narrow its parent's mode, takes a narrower one when it sets none, and cannot widen it. Run
+  records use schema revision 24.
 - Apply a registered harness's option transforms once (#620; amends ADR 0005). Options from a roster
   entry or `defaults.harnesses` went through the schema twice, so with `s => s + '!'` a roster call
   sent `a!!` where `bind` sent `a!`, and a transform to another type failed every call. A roster

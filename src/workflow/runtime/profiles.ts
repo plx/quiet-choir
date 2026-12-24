@@ -814,7 +814,8 @@ export function controlAccess(
     value.config !== undefined ||
     (value.extraArgs?.length ?? 0) > 0 ||
     value.env !== undefined ||
-    value.networkAccess === true
+    value.networkAccess === true ||
+    value.webSearch === 'live'
   )
     return 'exec';
   if (harness === 'codex')

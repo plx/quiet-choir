@@ -13,7 +13,7 @@ attempt records `requested.model` and `requested.effort`, using `"inherited"` fo
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Both     | `isolation`, `worktree`, `effort`, `addDirs`, `extraArgs`, `env`, alongside existing prompt/model/cwd/deadline                                                                                                                 |
 | Claude   | `disallowedTools`, `permissionMode` (`dontAsk`, `acceptEdits`, `plan`), `systemPrompt`, `appendSystemPrompt`, `agent`, `agents`, `mcpServers`, `strictMcpConfig`, `settings`, `plugins`, `fallbackModel`, `onPermissionDenied` |
-| Codex    | `networkAccess`, `harnessProfile`, `config`, `images`, `instructions`                                                                                                                                                          |
+| Codex    | `networkAccess`, `webSearch`, `harnessProfile`, `config`, `images`, `instructions`                                                                                                                                             |
 
 `harnessProfile` selects Codex's native configuration profile (`--profile`). Native profile names
 contain letters, numbers, underscores or hyphens and start with a letter or number. `networkAccess`
@@ -24,15 +24,30 @@ and `--config skills.include_instructions=false`, and writes a refreshed `auth.j
 lock; it requires restricted isolation and owns those two config keys. It removes context and grants
 nothing, so it is not a capability control. See [harness isolation](harness-isolation.md).
 
+Codex `webSearch` sets the hosted search tool that a request offers, sent as
+`--config web_search="..."`:
+
+| `webSearch` | Tool offered                                      | Access |
+| ----------- | ------------------------------------------------- | ------ |
+| `disabled`  | none                                              | `read` |
+| `cached`    | search with `external_web_access: false`          | `read` |
+| `live`      | search with `external_web_access: true`           | `exec` |
+| unset       | Codex's own default; quiet-choir sends no setting | `read` |
+
+Under restricted isolation the tested Codex versions default to `cached`, so a Codex call that sets
+nothing, one from `std.codex.Text` included, is offered cached search. Add `webSearch: 'disabled'`
+to an entry that must not search. With `isolation: 'inherit'` the user's `config.toml` decides an
+unset mode. `npm run test:contract -- --tools` checks this table against the installed Codex.
+
 Declare capability controls on [roster entries](roster.md), including tools, permissions,
 MCP/settings, native agents, Codex `harnessProfile` and config, additional directories, environment
 and escape args. `strictProfiles: true` (opt-in; the default is `false`) rejects those fields at raw
 call sites and in `bind`, so they belong on a roster entry; see
 [strict call sites](roster.md#strict-call-sites). Raw calls can supply role prompts, models, effort,
 fallbacks and image attachments per call; a roster call fixes all of them on its entry except Codex
-`images`. Native configuration/agent/escape/env controls and enabled network access are
-conservatively classified as **exec** access, and Codex additional writable directories as write
-access; Claude directories alone grant no tools. Under
+`images`. Native configuration/agent/escape/env controls, enabled network access and live Codex web
+search are conservatively classified as **exec** access, and Codex additional writable directories
+as write access; Claude directories alone grant no tools. Under
 [`requireGrants`](roster.md#requiregrants-launch-grants-and-pins) those classes need launch grants,
 and named grants pin these declared controls and require renewal when they change.
 
@@ -72,8 +87,8 @@ arguments. There is no harness-wide default-args escape hatch.
 
 Codex `config` maps unquoted dotted keys to JSON values rendered as TOML literals. Nested objects,
 arrays, booleans, numbers and strings work; `null` does not. Owned config keys (and their parent or
-child tables) are rejected: approval policy, sandbox, model, effort, writable roots, network access
-and native profile selection belong to typed controls.
+child tables) are rejected: approval policy, sandbox, model, effort, writable roots, network access,
+web search and native profile selection belong to typed controls.
 
 `env` accepts `{ set, unset }` edits after host-session scrubbing; the original flat set-only
 overlay also works. Explicit edits are fingerprinted, while saved diagnostics retain only names and

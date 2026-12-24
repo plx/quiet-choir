@@ -422,7 +422,9 @@ routing and argv logging.
 API, a dummy key, a fresh `HOME` and `CODEX_HOME`, and the dependency-free stdio MCP server in
 `test/contracts/mcp-server.mjs`. Without `--refresh` it fails when Codex's item types, the
 `item.started`/`item.completed` pairing, the query or server/tool fields, or the built stream's tool
-count change; with `--refresh` it rewrites the two fixtures that `test/harness.test.ts` replays.
+count change; with `--refresh` it rewrites the two fixtures that `test/harness.test.ts` replays. Its
+`codex-web-search-modes` case has no fixture: it asserts which search tool each `webSearch` mode,
+and no mode, offers under restricted isolation.
 
 `npm run test:contract:isolation` additionally verifies restricted configuration, untrusted project
 hooks, explicit opt-ins, and file-tool boundaries against local fake APIs. It also uses fresh homes

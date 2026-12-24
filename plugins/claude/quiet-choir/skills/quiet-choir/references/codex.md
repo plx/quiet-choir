@@ -18,6 +18,7 @@ roster/grant rules.
 | Additional option | Meaning                                                                                                                                                                                           |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `networkAccess`   | Explicit boolean under workspace-write; requires that sandbox even when false                                                                                                                     |
+| `webSearch`       | Hosted web search: `'disabled'`, `'cached'` or `'live'`; unset keeps Codex's default, which is cached search under restricted isolation                                                           |
 | `harnessProfile`  | Native Codex profile (`--profile`), unrelated to roster entries; requires an inherited role, since restricted isolation skips the `config.toml` that defines profiles                             |
 | `config`          | JSON values rendered as TOML per dotted key; rejects null and aliases of owned controls                                                                                                           |
 | `images`          | Regular files resolved against effect cwd; contents fingerprinted, snapshotted before launch and re-hashed on resume (keep readable)                                                              |
@@ -26,12 +27,15 @@ roster/grant rules.
 Effort omission uses native defaults under the selected configuration mode. Set it explicitly for
 repeatable cost expectations. Model-specific support remains native CLI behavior. Capability
 controls belong on roster entries under `strictProfiles: true` (opt-in). Native
-profiles/config/escape/env and enabled network access are conservatively classified as exec access,
-and additional writable directories as write access; under `requireGrants` those classes need
-grants. Explicit config values enter identity; external native config files do not. `images`
-snapshots use 0600 files cleaned on every outcome; renaming unchanged bytes can replay, changing
-bytes cannot. Escape args fingerprint strings only, not files at paths embedded in them. Record
-model/effort selections under each attempt's `requested`, with `"inherited"` for omissions.
+profiles/config/escape/env, enabled network access and `webSearch: 'live'` are conservatively
+classified as exec access, and additional writable directories as write access; under
+`requireGrants` those classes need grants. `config: { web_search: … }` is refused in favor of
+`webSearch`. The `std.codex` fragments set no mode; use
+`{ ...std.codex.Text, webSearch: 'disabled' }` for an entry that must not search. Explicit config
+values enter identity; external native config files do not. `images` snapshots use 0600 files
+cleaned on every outcome; renaming unchanged bytes can replay, changing bytes cannot. Escape args
+fingerprint strings only, not files at paths embedded in them. Record model/effort selections under
+each attempt's `requested`, with `"inherited"` for omissions.
 
 Declare shared defaults on `defineWorkflow`, for example
 `defaults: { codex: { effort: 'medium' } }`, and a Codex entry in the roster, such as

@@ -54,6 +54,16 @@ function narrows(rule: string, parent: string): boolean {
   );
 }
 
+const webSearchRank = { disabled: 0, cached: 1, live: 2 } as const;
+
+/**
+ * How far a Codex role's web search reaches. An unset mode is Codex's own default: cached under
+ * restricted isolation, and whatever the user's configuration says, so at most live, under inherit.
+ */
+function webSearchReach(codex: ResolvedRole['codex']): number {
+  return webSearchRank[codex.webSearch ?? (codex.isolation === 'inherit' ? 'live' : 'cached')];
+}
+
 /** The effective denial policy a provider call gets from a role, before call options. */
 function denialPolicy(profile: ResolvedRole, provider: 'claude' | 'codex'): 'warn' | 'fail' {
   return (
@@ -129,6 +139,8 @@ function subset(child: ResolvedRole, parent: ResolvedRole, label: string): void 
         reject(`${harness}.${field}`);
     }
   }
+  if (runs('codex') && webSearchReach(child.codex) > webSearchReach(parent.codex))
+    reject('codex.webSearch');
   if (
     runs('claude') &&
     !(parent.claude.disallowedTools ?? []).every((rule) =>
@@ -271,9 +283,18 @@ export function delegateCapabilities(
         : {}),
     };
   };
+  // An unset web-search mode takes a ceiling's narrower one, so a restriction on the parent role
+  // need not be repeated on each child role that can run on Codex.
+  const inheritWebSearch = (role: ResolvedRole, ceiling: ResolvedRole): ResolvedRole =>
+    (role.harness ?? 'codex') === 'codex' &&
+    role.codex.webSearch === undefined &&
+    ceiling.codex.webSearch !== undefined &&
+    webSearchReach(ceiling.codex) < webSearchReach(role.codex)
+      ? { ...role, codex: { ...role.codex, webSearch: ceiling.codex.webSearch } }
+      : role;
   const checkProfile = (name: string, role: ResolvedRole): ResolvedRole => {
     const ceiling = bound(name);
-    const inherited = inheritDenials(name, role, ceiling);
+    const inherited = inheritWebSearch(inheritDenials(name, role, ceiling), ceiling);
     const label = `${definition.name}.${name}`;
     pinned(inherited, ceiling, label);
     subset(inherited, ceiling, label);

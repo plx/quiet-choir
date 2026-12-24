@@ -180,6 +180,8 @@ export function planInvocation(
         '--config',
         `sandbox_workspace_write.network_access=${String(options.networkAccess)}`,
       );
+    if (options.webSearch !== undefined)
+      args.push('--config', `web_search=${JSON.stringify(options.webSearch)}`);
     for (const [key, value] of Object.entries(options.config ?? {}))
       args.push('--config', `${key}=${tomlLiteral(value)}`);
     if (options.skipGitRepoCheck) args.push('--skip-git-repo-check');

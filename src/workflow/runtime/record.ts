@@ -1417,9 +1417,11 @@ export function withProjectInstructions(
  * in `steps` (#768).
  * Revision 26 (#436, #568, #569) changed only a nested shape: the instruction source kinds `rule`,
  * `command` and `memory`, in `harnesses` and `projectInstructions`.
+ * Revision 27 changed only a nested shape: the Codex role option `webSearch` in `capabilities`
+ * (#781).
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 26;
+export const SUPPORTED_SCHEMA_REVISION = 27;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

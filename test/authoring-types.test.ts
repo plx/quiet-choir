@@ -108,6 +108,8 @@ export const strict = defineWorkflow({
     await ctx.codex.text('t', { prompt, sandbox: 'workspace-write' });
     // @ts-expect-error -- strict: networkAccess belongs to a roster entry.
     await ctx.codex.text('t', { prompt, networkAccess: true });
+    // @ts-expect-error -- strict: webSearch belongs to a roster entry.
+    await ctx.codex.text('t', { prompt, webSearch: 'disabled' });
     // @ts-expect-error -- strict: config belongs to a roster entry.
     await ctx.codex.text('t', { prompt, config: {} });
     // @ts-expect-error -- strict: harnessProfile belongs to a roster entry.

@@ -382,6 +382,7 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
                   harnessProfile: 'quiet-choir-probe',
                   skipGitRepoCheck: true,
                   networkAccess: false,
+                  webSearch: 'disabled',
                   addDirs: [directory],
                   images: [image],
                   // codex exec also starts a curated-plugin git sync (ls-remote and fetch of
