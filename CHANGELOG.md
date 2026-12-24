@@ -2,6 +2,11 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Clean up a worktree checkout whose `git worktree add` was killed (#893; amends ADR 0022). Git
+  leaves such a checkout locked with the reason `initializing`, so each cleanup only warned,
+  `workflow rm` stopped, and a `ctx.worktree` handle could not be used again. The next cleanup or
+  `workflow clean` now removes it, and a handle's checkout is created again. A checkout locked for
+  any other reason is still left alone, and so is a `git worktree add` that still runs.
 - Refuse a rule such as `Read(src/**)` in the `tools` of a raw Claude call or `bind` (#888; amends
   ADR 0011). Claude Code drops a rule from `--tools` without an error, so the call ran without the
   tool. Roster entries and `defaults` refused it before. The error on all of them now shows what to

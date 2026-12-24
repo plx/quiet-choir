@@ -451,9 +451,11 @@ until the run completes. Pins remain in all three cases. The effect returns once
 takes the repository's administration lock, is done; its agent slot is free before that. A removal
 that fails is a warning, is tried again when the execution ends, and never repeats validated agent
 work. If `git worktree remove` takes longer than 10 seconds, or an earlier one was stopped halfway,
-quiet-choir deletes the rest of the directory itself and Git drops only that registration. Under
-`'none'`, a failed attempt loses its checkout before any retry delay, but an attempt whose
-`worktrees.setup` fails keeps it until the execution ends.
+quiet-choir deletes the rest of the directory itself and Git drops only that registration. It does
+the same with a checkout whose `git worktree add` was killed. A checkout that you locked with
+`git worktree lock` stays, with a warning. Under `'none'`, a failed attempt loses its checkout
+before any retry delay, but an attempt whose `worktrees.setup` fails keeps it until the execution
+ends.
 
 `setup(context)` provisions dependencies after creation/reset, for per-call attempts and for shared
 handles (at `ctx.worktree` and before each effect on the handle). Its context includes `path`,
@@ -545,6 +547,15 @@ ownership/orphan recovery, quiet-choir repairs this specific empty-file state on
 `planned` cache. It requires both the checkout's `.git` pointer and the registration's `gitdir`
 backlink to match the run-owned path and recorded repository, then conditionally replaces the empty
 file and records an inspection warning. The failed per-call checkout is still not reused.
+`workflow clean` does not make this repair, so resume the run first.
+
+A kill also leaves a lock. Git locks a new registration with the reason `initializing` until the
+checkout is complete, and then refuses to remove it or to create it again. If the saved cache is
+still `planned` and the reason is exactly `initializing`, the next cleanup or `workflow clean`
+deletes the directory and drops the registration, and the next use of a handle creates its checkout
+again. A checkout locked for any other reason is left alone. So is the live `git worktree add` of
+another run: a cleanup touches only the caches of its own run, and it starts only when no recorded
+process of that run is alive.
 
 This is not arbitrary repository repair: changed owners, redirected metadata, nonempty corruption
 and unrelated worktrees are not rewritten. Other interrupted Git states may still require manual

@@ -17,6 +17,12 @@ export async function lstatIfPresent(path: string): Promise<Stats | undefined> {
   });
 }
 
+/**
+ * The reason of the lock that `git worktree add` holds on a registration until its checkout is
+ * complete. `WorktreeGit` fixes the locale, so Git never translates it. @internal
+ */
+export const creationLockReason = 'initializing';
+
 /** A cache directory name: `RunWorktrees` names each cache by a SHA-256 digest. */
 const cacheName = /^[0-9a-f]{64}$/u;
 
@@ -155,7 +161,7 @@ export async function repairWorktreeRegistrations(
     if (!part || isAbsolute(part) || part === '..' || part.startsWith(`..${sep}`))
       throw new ConfigurationError('Interrupted worktree cache escaped its run directory.');
     const pointer = await regularText(join(cache.path, '.git'), signal);
-    if (pointer === undefined) continue; // Git had not linked this checkout yet.
+    if (!pointer) continue; // Git had not linked this checkout yet.
     const match = /^gitdir: (.+)\n?$/u.exec(pointer);
     if (!match?.[1])
       throw new ConfigurationError('Interrupted worktree has an invalid Git pointer.');
@@ -183,6 +189,13 @@ export async function repairWorktreeRegistrations(
     // own repair cannot read either) — that empty case alone is repaired. Anything else, missing
     // or corrupt, is registration data this recovery cannot trust.
     if (content?.trimEnd() === '../..') continue;
+    // Git was killed before it wrote commondir. It can still list this registration, so the next
+    // use or removal of the checkout discards both.
+    if (
+      content === undefined &&
+      (await regularText(join(metadata, 'locked'), signal))?.trimEnd() === creationLockReason
+    )
+      continue;
     if (content !== '')
       throw new ConfigurationError('Interrupted worktree registration has an invalid commondir.');
     const expected = await registrationFile(path, signal);

@@ -19,6 +19,7 @@ import { ConfigurationError } from './configuration-error.js';
 import { ExecError } from './exec-error.js';
 import { filePath } from './files.js';
 import {
+  creationLockReason,
   deleteOwnedCache,
   isUnlinked,
   lstatIfPresent,
@@ -114,13 +115,33 @@ export function defaultWorktreeRoot(repo: string): string {
   return join(dirname(defaultStateDir(repo)), 'worktrees');
 }
 
+/** One entry of `git worktree list`. */
+interface WorktreeRegistration {
+  /** Why it is locked, empty when no reason was given; undefined when it is not locked. */
+  readonly lock: string | undefined;
+}
+
 /** What `git worktree list --porcelain -z` says about `path`, or undefined when it is not listed. */
-function worktreeRegistration(output: string, path: string): { locked: boolean } | undefined {
+function worktreeRegistration(output: string, path: string): WorktreeRegistration | undefined {
   const lines = output
     .split('\0\0')
     .map((entry) => entry.split('\0'))
     .find(([first]) => first === `worktree ${path}`);
-  return lines && { locked: lines.some((line) => /^locked(?: |$)/u.test(line)) };
+  const lock = lines?.find((line) => /^locked(?: |$)/u.test(line));
+  return lines && { lock: lock?.slice('locked '.length) };
+}
+
+/**
+ * Whether Git was killed while it created this checkout. Git holds its own lock until the checkout
+ * is complete, and the cache stays `planned` until then. Only this run creates the path: its earlier
+ * processes are gone once it owns the run, and a live `git worktree add` of this process holds the
+ * administration lock that listed the registration. Any other lock is someone else's.
+ */
+function creationWasKilled(
+  cache: WorktreeLedger['caches'][string],
+  registration: WorktreeRegistration | undefined,
+): boolean {
+  return cache.state === 'planned' && registration?.lock === creationLockReason;
 }
 
 /** Whether `file` is a regular file with exactly the bytes of the Git blob `oid`, unconverted. */
@@ -673,30 +694,44 @@ export class RunWorktrees {
     let stat = await lstatIfPresent(path);
     if (stat && (!stat.isDirectory() || stat.isSymbolicLink()))
       throw new Error('Worktree cache path must be a real directory.');
-    // A handle's checkout whose removal was stopped halfway: Git can only create it again.
-    if (stat && prior && (await isUnlinked(path))) {
+    // A handle's checkout whose removal or creation was stopped halfway: Git can only create it
+    // again.
+    const unlinked = stat !== undefined && prior !== undefined && (await isUnlinked(path));
+    let killed = false;
+    if (unlinked || prior?.state === 'planned') {
       const listed = await administer(
         await this.adminKey(ledger, invocation),
         invocation.signal,
         () => git.run(ledger.repo, ['worktree', 'list', '--porcelain', '-z'], invocation),
       );
+      const registration = worktreeRegistration(listed.stdout, path);
+      killed = creationWasKilled(cache, registration);
       // Git does not create a locked worktree again, so its files would only be lost.
-      if (worktreeRegistration(listed.stdout, path)?.locked)
+      if (unlinked && registration?.lock !== undefined && !killed)
         throw new Error(
           `Worktree cache ${path} has no .git file and is locked. Unlock it with git worktree unlock to create it again.`,
         );
-      await deleteOwnedCache(ledger, this.record.id, cache);
-      stat = undefined;
+      if (unlinked || killed) {
+        await deleteOwnedCache(ledger, this.record.id, cache);
+        stat = undefined;
+      }
     }
     if (!stat) {
+      if (cache.state !== 'planned') {
+        // Saved before Git starts, so that a later cleanup finds this checkout if Git is killed.
+        cache.state = 'planned';
+        await this.save();
+      }
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       const key = await this.adminKey(ledger, invocation);
       // --force allows re-creating exactly this missing, registered worktree; never global prune.
+      // The second one is for the lock of a killed creation.
       // Git enumerates other registrations while adding one. The per-repository administration lock
       // (in-process queue plus interprocess lock) keeps sibling creation, in any quiet-choir process,
       // from observing an empty commondir; agent work stays concurrent.
+      const force = killed ? ['--force', '--force'] : ['--force'];
       await administer(key, invocation.signal, () =>
-        git.run(ledger.repo, ['worktree', 'add', '--force', '--detach', path, base], invocation),
+        git.run(ledger.repo, ['worktree', 'add', ...force, '--detach', path, base], invocation),
       );
     } else {
       const top = await realpath(
@@ -1047,11 +1082,16 @@ export class RunWorktrees {
             'Unregistered directory exists at the cache path; refusing to remove it.',
           );
       } else {
+        // Git refuses to remove a checkout that it had not linked yet, but it drops the registration
+        // of a missing one. The second --force is for the lock.
+        const killed = creationWasKilled(cache, registration);
+        if (killed) await deleteOwnedCache(ledger, this.record.id, cache);
+        const force = killed ? ['--force', '--force'] : ['--force'];
         const remove = (): Promise<unknown> =>
           administerBounded(key, () =>
             this.driver().run(
               ledger.repo,
-              ['worktree', 'remove', '--force', cache.path],
+              ['worktree', 'remove', ...force, cache.path],
               invocation,
               { timeoutMs: 10_000 },
             ),
@@ -1065,7 +1105,7 @@ export class RunWorktrees {
           if (
             error instanceof CheckpointError ||
             invocation.signal.aborted ||
-            registration.locked ||
+            registration.lock !== undefined ||
             !(errorKind(error) === 'timeout' || (await isUnlinked(cache.path)))
           )
             throw error;

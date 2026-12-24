@@ -227,3 +227,24 @@ and a read-only call could still be blamed when the agent only touched the file.
 
 A warning that names the files was the alternative. It would leave `owns` unusable in such a
 repository until someone converts the files.
+
+## Amendment: a creation that was killed (#893)
+
+`git worktree add` locks its registration with the reason `initializing` until the checkout is
+complete. A killed one leaves that lock, so Git refused to remove the checkout or to create it
+again. Every cleanup only warned, `workflow rm` stopped, and a handle could not be used again.
+
+- The runtime discards such a checkout when its cache is still `planned` and the reason is exactly
+  `initializing`. The ledger saves `planned` before Git starts, now also when a handle's removed
+  checkout is created again, and `ready` after Git has finished. So a lock with this reason on a
+  `ready` cache is not Git's, and is kept like every other lock.
+- It deletes the directory first, with the checks of #889, and then runs `git worktree remove` or
+  `add` with a second `--force`. Git refuses to remove a checkout that it had not linked yet, even
+  with both, but it accepts a registered path that is missing.
+- Nothing is discarded while Git may still run. Only the run itself creates the path, and it opens
+  only when no recorded process of an earlier owner is alive. In the same process, a running
+  `git worktree add` holds the administration lock of ADR 0032, which listing the registration
+  needs. A process that its killed owner had not recorded yet is not seen, as
+  [process ownership](../process-lifecycle.md) says.
+- The repair of an empty `commondir` on resume now passes over a registration that has this lock and
+  no `commondir` yet, and an empty `.git` file. Both stopped the resume. Git can still list these.
