@@ -12,9 +12,11 @@ import { promisify } from 'node:util';
 import { probeHarnessContracts } from '../dist/index.js';
 import { fakeApi } from './contracts/local-api.mjs';
 
+// Scenario, expected enums status, and the rejection the argv check must name.
 const scenarios = [
-  ['codex-doctor-effort-first', 'pass'],
-  ['codex-doctor-model-first', 'warn'],
+  ['codex-doctor-effort-first', 'pass', 'invalid effort'],
+  ['codex-doctor-model-first', 'warn', 'sentinel model'],
+  ['codex-doctor-chatgpt-model', 'warn', 'sentinel model; ChatGPT-account sign-in'],
 ];
 const directory = await mkdtemp(join(tmpdir(), 'quiet-choir-doctor-contract-'));
 // Keep host credentials and configuration away from the probe; Codex inherits process.env.
@@ -29,7 +31,7 @@ process.env['NO_COLOR'] = '1';
 try {
   const { stdout } = await promisify(execFile)('codex', ['--version'], { cwd: directory });
   console.log(`codex version: ${stdout.trim()}`);
-  for (const [name, enums] of scenarios) {
+  for (const [name, enums, rejection] of scenarios) {
     const cwd = join(directory, name);
     const codexHome = join(cwd, 'configuration');
     await mkdir(codexHome, { recursive: true });
@@ -62,7 +64,7 @@ try {
       assert.equal(report.zeroInference, true, `${name}: ${argv?.message}`);
       assert(
         argv?.message.startsWith(
-          `Verified pre-inference rejection (${enums === 'pass' ? 'invalid effort' : 'sentinel model'}) with zero reported spend`,
+          `Verified pre-inference rejection (${rejection}) with zero reported spend`,
         ),
         `${name}: ${argv?.message}`,
       );

@@ -1723,8 +1723,8 @@ it('shows a Codex private CODEX_HOME and its flag in the dry-run plan', async ()
   await harness.invoke({ ...base, options }, { ...testInvocation(), stepId: 'private-home' });
   const plan = harness.report(null).calls[0]?.plan;
   expect(plan?.codexHome).toBe('private');
-  const flag = plan?.argv.indexOf('project_doc_max_bytes=0') ?? -1;
-  expect(plan?.argv[flag - 1]).toBe('--config');
+  for (const key of ['project_doc_max_bytes=0', 'skills.include_instructions=false'])
+    expect(plan?.argv[plan.argv.indexOf(key) - 1]).toBe('--config');
 });
 
 it('reports failed planning without claiming a payable call', async () => {

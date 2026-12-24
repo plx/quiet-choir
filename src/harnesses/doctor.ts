@@ -15,7 +15,7 @@ import { prepareInvocation } from './invocation.js';
 import { runProcess, type ProcessResult } from './process.js';
 import { parseClaude, parseCodex } from './protocol.js';
 import { detectCodexInstructionSources } from './codex-instructions.js';
-import { claudeConfigDirOf, detectClaudeUserInstructionSources } from './claude-instructions.js';
+import { claudeConfigDirOf, detectClaudeInstructionSources } from './claude-instructions.js';
 import { userHomeOf } from './instruction-files.js';
 import { readInheritedCodexConfig, type InheritedCodexConfig } from './doctor-config.js';
 import { gradeHarnessVersion, testedHarnessVersions } from './tested-versions.js';
@@ -102,6 +102,9 @@ export interface DoctorReport {
 export const strictVersionFailure = '; --strict treats an untested patch version as a failure';
 /** Message suffix that marks the Codex unverified-effort warning promoted to a failure by `strict`. */
 export const strictEnumFailure = '; --strict treats unverified effort values as a failure';
+
+/** Instruction files the inherited-defaults check names before it only counts the rest. */
+const maxNamedSources = 5;
 /** Derive the report-level result from per-check statuses; shared by the registry path. */
 export function summarizeDoctorChecks(
   checks: readonly Pick<DoctorCheck, 'harness' | 'check' | 'status' | 'message'>[],
@@ -279,6 +282,8 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
     let rejection = '';
     // Which pre-inference rejection the Codex probe observed; null when it saw neither.
     let codexRejection: 'effort' | 'model' | null = null;
+    // A Codex signed in with a ChatGPT account refuses the sentinel model in its own words.
+    let chatgptAccount = false;
     await check('argv', async () => {
       const previousZeroInference = zeroInference;
       zeroInference = false;
@@ -413,22 +418,33 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
           const status = parsed.kind === 'failure' ? parsed.failure.apiStatus : null;
           const apiCode = parsed.kind === 'failure' ? (parsed.failure.apiCode ?? null) : null;
           // The server's validation order is unknown: accept whichever sentinel it rejects first.
-          if (harness === 'codex' && parsed.kind === 'failure')
-            codexRejection =
+          if (harness === 'codex' && parsed.kind === 'failure') {
+            const invalidEffort =
               status === 400 &&
               rejection.includes("Invalid value: 'bogus'") &&
-              rejection.includes('Supported values are:')
-                ? 'effort'
-                : (status === 400 ||
-                      status === 404 ||
-                      // Codex prints non-400 HTTP rejections as prose with no parsed status.
-                      /^unexpected status (?:400|404) /u.test(rejection)) &&
-                    rejection.includes(codexSentinel) &&
-                    // Echoing the sentinel is not enough: an unrelated 400 can name the model too.
-                    // Accept the structured not-found code or the prose Codex prints without one.
-                    (apiCode === 'model_not_found' || rejection.includes('does not exist'))
-                  ? 'model'
-                  : null;
+              rejection.includes('Supported values are:');
+            const unknownModel =
+              (status === 400 ||
+                status === 404 ||
+                // Codex prints non-400 HTTP rejections as prose with no parsed status.
+                /^unexpected status (?:400|404) /u.test(rejection)) &&
+              rejection.includes(codexSentinel) &&
+              // Echoing the sentinel is not enough: an unrelated 400 can name the model too.
+              // Accept the structured not-found code or the prose Codex prints without one.
+              (apiCode === 'model_not_found' || rejection.includes('does not exist'));
+            // Codex prints this refusal as the bare server body, without a status. Only the whole
+            // sentence around the fresh sentinel counts, so no other refusal can stand in for it.
+            chatgptAccount =
+              (status === null || status === 400) &&
+              rejection.includes(
+                `The '${codexSentinel}' model is not supported when using Codex with a ChatGPT account`,
+              );
+            codexRejection = invalidEffort
+              ? 'effort'
+              : unknownModel || chatgptAccount
+                ? 'model'
+                : null;
+          }
           const zero =
             parsed.kind === 'failure' &&
             noMeasuredSpend(exact.stdout) &&
@@ -442,7 +458,7 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
           return {
             ok: zero && exact.code === 1 && exact.signal === null && !warning(exact),
             message: zero
-              ? `Verified pre-inference rejection${codexRejection === null ? '' : codexRejection === 'model' ? ' (sentinel model)' : ' (invalid effort)'} with zero reported spend${warning(exact) ? `; process/stderr warning: ${[...exact.warnings, exact.stderr.slice(-1024)].filter(Boolean).join('; ')}` : ''}.`
+              ? `Verified pre-inference rejection${codexRejection === null ? '' : codexRejection === 'model' ? ` (sentinel model${chatgptAccount ? '; ChatGPT-account sign-in' : ''})` : ' (invalid effort)'} with zero reported spend${warning(exact) ? `; process/stderr warning: ${[...exact.warnings, exact.stderr.slice(-1024)].filter(Boolean).join('; ')}` : ''}.`
               : `Expected zero-cost ${harness === 'claude' ? '404 invalid model' : '400 invalid effort or 400/404 unknown sentinel model'}; received ${parsed.kind === 'failure' ? rejection : parsed.kind}${exact.stderr ? `; stderr: ${exact.stderr.slice(-1024)}` : ''}`,
           };
         } finally {
@@ -536,19 +552,22 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
     });
     await check('inherited-defaults', async () => {
       if (harness === 'claude') {
-        // Inherit mode also loads the user CLAUDE.md; name it by path and digest, never contents.
-        const claudeMd = await detectClaudeUserInstructionSources({
+        // Inherit mode also loads CLAUDE.md files; name them by path and digest, never contents.
+        const detection = await detectClaudeInstructionSources({
+          inherit: true,
           configDir: claudeConfigDirOf(process.env),
           cwd: options.cwd ?? process.cwd(),
           home: userHomeOf(process.env),
           ...(options.signal ? { signal: options.signal } : {}),
         });
-        const named = claudeMd.sources.map(
-          (source) => `${source.path} (sha256 ${source.sha256.slice(0, 12)})`,
-        );
+        const total = detection.sources.length;
+        const named = detection.sources
+          .slice(0, maxNamedSources)
+          .map((source) => `${source.path} (sha256 ${source.sha256.slice(0, 12)})`);
+        if (total > named.length) named.push(`${String(total - named.length)} more`);
         return {
           ok: true,
-          message: `Restricted mode skips user/project settings; omitted model/effort use remaining native defaults. Doctor does not read Claude authentication/settings secrets.${named.length ? ` Inherit-mode calls also load the user instruction file${named.length === 1 ? '' : 's'} ${named.join(', ')}; restricted calls skip ${named.length === 1 ? 'it' : 'them'}.` : ''}${claudeMd.warnings.length ? ` ${claudeMd.warnings.join(' ')}` : ''}`,
+          message: `Restricted mode skips user/project settings; omitted model/effort use remaining native defaults. Doctor does not read Claude authentication/settings secrets. ${total ? `Inherit-mode calls also load the instruction file${total === 1 ? '' : 's'} ${named.join(', ')}; restricted calls skip ${total === 1 ? 'it' : 'them'}. ` : ''}Inherit-mode calls also load skills and commands from their addDirs directories, which each run records.${detection.warnings.length ? ` ${detection.warnings.join(' ')}` : ''}`,
         };
       }
       const home = codexHome(options);

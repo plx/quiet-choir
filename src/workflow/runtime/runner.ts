@@ -2834,8 +2834,8 @@ export async function runWorkflow<
 
     // Keyed by registration; a Map (not WeakMap) so draining can release abandoned discovery.
     const metadataRequests = new Map<object, Promise<HarnessMetadata | undefined>>();
-    // Project instruction detection, keyed by registration and then by isolation mode, env edits
-    // and cwd.
+    // Project instruction detection, keyed by registration and then by isolation mode, env edits,
+    // addDirs and cwd.
     const projectRequests = new Map<object, Map<string, Promise<void>>>();
     // Harness and cwd pairs this invocation already recorded: the first detection replaces a
     // (possibly stale, resumed) entry, and later ones merge into it.
@@ -3100,14 +3100,16 @@ export async function runWorkflow<
               const processContext = processInvocation(id, context);
               let cliVersion: string | null = null;
               // Project files follow the cwd, some files load only in one isolation mode (Claude's
-              // user CLAUDE.md in inherit), and env edits can move them (CLAUDE_CONFIG_DIR, HOME,
-              // CODEX_HOME), so detection runs once per distinct cwd, mode and env edits. It starts
-              // before metadata is awaited, so a first call waits for the slower of the two.
+              // CLAUDE.md files in inherit), env edits can move them (CLAUDE_CONFIG_DIR, HOME,
+              // CODEX_HOME), and added directories can hold more, so detection runs once per distinct
+              // cwd, mode, env edits and addDirs. It starts before metadata is awaited, so a first
+              // call waits for the slower of the two.
               let projectDetection: Promise<void> | undefined;
               if (liveAdapter.projectInstructions) {
                 const cwd = resolve(liveRequest.cwd);
                 const env = digest(environmentEdits(liveRequest.options.env));
-                const key = `${resolveIsolation(liveRequest.options).isolation}\0${env}\0${cwd}`;
+                const added = digest(liveRequest.options.addDirs ?? []);
+                const key = `${resolveIsolation(liveRequest.options).isolation}\0${env}\0${added}\0${cwd}`;
                 let byCwd = projectRequests.get(registration);
                 if (!byCwd)
                   projectRequests.set(registration, (byCwd = new Map<string, Promise<void>>()));

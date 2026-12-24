@@ -1,7 +1,8 @@
 /**
- * Contract-tested version bounds. They describe the range that `npm run test:contract` verified;
- * widen them only with that evidence. Versions inside the range pass the doctor's version check, an
- * untested patch of a tested major.minor warns, and anything else fails.
+ * Contract-tested version bounds. They describe the range that `npm run test:contract` and
+ * `npm run test:contract:isolation` verified; widen them only with that evidence. Versions inside
+ * the range pass the doctor's version check, an untested patch of a tested major.minor warns, and
+ * anything else fails.
  */
 export const testedHarnessVersions = {
   /** Captured Claude Code installation. */
@@ -9,7 +10,7 @@ export const testedHarnessVersions = {
     /** Oldest verified version. */
     minimum: '2.1.283',
     /** Newest verified version. */
-    maximum: '2.1.283',
+    maximum: '2.1.357',
   },
   /** Captured Codex CLI installation. */
   codex: {
@@ -69,12 +70,16 @@ export function gradeHarnessVersion(
   return sameMinor(observed, minimum) || sameMinor(observed, maximum) ? 'warn' : 'fail';
 }
 
-/** Deterministic run-time warning for a discovered version outside the tested range. */
+/**
+ * Deterministic run-time warning for a discovered version outside the tested range. Runs save this
+ * text and drop exact duplicates, so it names the doctor command without a program word: a launcher
+ * would add a second warning after a resume through another one, and save a machine path.
+ */
 export function untestedVersionWarning(
   harness: keyof typeof testedHarnessVersions,
   binary: string,
   version: string,
 ): string {
   const { minimum, maximum } = testedHarnessVersions[harness];
-  return `${binary}@${version} is outside quiet-choir's contract-tested ${harness} range ${minimum}..${maximum}; run \`quiet-choir configuration doctor --harness ${harness}\` to verify its argv before relying on it.`;
+  return `${binary}@${version} is outside quiet-choir's contract-tested ${harness} range ${minimum}..${maximum}; run \`configuration doctor --harness ${harness}\` to verify its argv before relying on it.`;
 }

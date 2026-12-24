@@ -437,7 +437,7 @@ describe('skill roots', () => {
     ]);
     const warning = codexInstructionWarning(found);
     expect(warning).toContain('1 skill description file');
-    expect(warning).toContain('skills under $HOME/.agents/skills still load');
+    expect(warning).toContain("Set codex instructions: 'none' to run a call without them.");
   });
 
   it('records HOME .agents skills once, as user skills, when HOME is on the project walk', async () => {

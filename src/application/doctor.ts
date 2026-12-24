@@ -4,6 +4,7 @@ import { TypeScriptExecutor } from '../workflow/typecheck/typescript-executor.js
 import type { TypecheckProgramCache } from '../workflow/typecheck/program-cache.js';
 import { importWorkflow } from '../workflow/loader/import.js';
 import { describeWorkflow } from '../workflow/runtime/definition.js';
+import { formatArgv, programArgv, type CommandLauncher } from '../workflow/runtime/commands.js';
 import { harnessDefinitions } from '../workflow/runtime/harness-registry.js';
 import type { HarnessSelection } from '../workflow/loader/harness-selection.js';
 import type { ExecutionLogger, ExecutionPlan, Executor } from './execution.js';
@@ -31,9 +32,11 @@ const widenStep =
  * Final line of the text report: the verdict and, unless everything passed, the next command. An
  * untested patch version names the contract run that justifies widening the tested range; Codex
  * effort values left unverified (the server rejected the sentinel model first) are named as such.
+ * The command to rerun starts with `launcher`, or with `quiet-choir` when none is known.
  */
 export function doctorVerdictLine(
   report: Pick<DoctorReport, 'verdict' | 'checks' | 'harnesses'>,
+  launcher?: CommandLauncher,
 ): string {
   if (report.verdict === 'ok') return 'ok';
   const untested = (check: DoctorReport['checks'][number]): boolean =>
@@ -71,7 +74,7 @@ export function doctorVerdictLine(
     report.checks.every((check) => check.status !== 'fail' || untested(check) || unverified(check));
   return onlyStrict
     ? `blocked: ${reasons(true).join('; ')} (or rerun without --strict)`
-    : 'blocked: fix the FAIL checks above, then rerun `quiet-choir configuration doctor`';
+    : `blocked: fix the FAIL checks above, then rerun \`${formatArgv(programArgv(launcher, 'configuration', 'doctor'))}\``;
 }
 
 /** Framework-independent execution of harness contract probes. */

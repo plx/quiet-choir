@@ -12,6 +12,8 @@ import {
   CliHarness,
   type DoctorReport,
 } from '../src/index.js';
+import { doctorVerdictLine } from '../src/application/doctor.js';
+import { setCommandLauncher } from '../src/cli/launcher.js';
 import ConfigurationDoctor from '../src/commands/configuration/doctor.js';
 import * as invocations from '../src/harnesses/invocation.js';
 import { cappedHang } from './setup/hang.js';
@@ -87,7 +89,11 @@ if(provider==='codex'&&model){
   // prose without a parsed status; model-envelope is a synthetic JSON envelope carrying status 404.
   const q=String.fromCharCode(96), sent=a[a.indexOf('--model')+1], named=model==='model-other'?'quiet-choir-nonexistent-other':sent;
   const text=model==='model-echo'||model==='model-echo-code'?'Invalid image for model '+q+named+q:model==='model-code'?'Unknown model: '+named:'The model '+q+named+q+' does not exist or you do not have access to it.';
-  const error=model==='model-envelope'||model==='model-code'||model==='model-echo-code'?JSON.stringify({type:'error',error:{type:'invalid_request_error',code:model==='model-echo-code'?'invalid_image':'model_not_found',message:text,param:null},status:404}):'unexpected status 404 Not Found: '+text+', url: http://127.0.0.1:12345/v1/responses';
+  // model-chatgpt modes mirror how codex-cli 0.160.0 prints the ChatGPT-account refusal: the bare
+  // server body has no status, an error envelope keeps its own.
+  const account="The '"+(model==='model-chatgpt-other'?'quiet-choir-nonexistent-other':sent)+"' model is not supported when using Codex with a ChatGPT account.";
+  const refusal=model==='model-chatgpt-envelope'||model==='model-chatgpt-401'?{type:'error',status:model==='model-chatgpt-401'?401:400,error:{type:'invalid_request_error',message:account}}:{detail:account};
+  const error=model.startsWith('model-chatgpt')?JSON.stringify(refusal):model==='model-envelope'||model==='model-code'||model==='model-echo-code'?JSON.stringify({type:'error',error:{type:'invalid_request_error',code:model==='model-echo-code'?'invalid_image':'model_not_found',message:text,param:null},status:404}):'unexpected status 404 Not Found: '+text+', url: http://127.0.0.1:12345/v1/responses';
   out=[{type:'thread.started',thread_id:'00000000-0000-4000-8000-000000000000'},{type:'item.completed',item:{id:'item_0',type:'error',message:'Model metadata for '+q+sent+q+' not found. Defaulting to fallback metadata; this can degrade performance and cause issues.'}},{type:'turn.started'},{type:'error',message:error},{type:'turn.failed',error:{message:error}}].map((line)=>JSON.stringify(line)).join('\\n')+'\\n';
 }
 if(provider==='codex'&&(has('tokens')||has('output'))) out=out.replace('{"type":"turn.failed",','{"type":"turn.failed","usage":{"input_tokens":'+(has('tokens')?1:0)+',"cached_input_tokens":0,"output_tokens":'+(has('output')?1:0)+'},');
@@ -281,6 +287,29 @@ it.each(['model-first', 'model-envelope', 'model-code'])(
     expect(report.warnings).toEqual([
       expect.stringContaining('codex enums: Effort values unavailable'),
     ]);
+  },
+);
+it.each(['model-chatgpt', 'model-chatgpt-envelope'])(
+  'accepts a %s refusal of the sentinel model and names the ChatGPT-account sign-in',
+  async (mode) => {
+    const report = await probeHarnessContracts(await probeOptions('codex', mode));
+    expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
+    expect(argv(report)?.message).toContain('(sentinel model; ChatGPT-account sign-in)');
+    expect(enums(report)).toMatchObject({ status: 'warn', ok: true });
+    expect(enums(report)?.message).toContain('enum drift unverified');
+    expect(report).toMatchObject({
+      ok: true,
+      zeroInference: true,
+      verdict: 'usable-with-warnings',
+    });
+  },
+);
+it.each(['model-chatgpt-other', 'model-chatgpt-401', 'model-chatgpt+tokens'])(
+  'fails a ChatGPT-account refusal that does not prove a free rejection (%s)',
+  async (mode) => {
+    const report = await probeHarnessContracts(await probeOptions('codex', mode));
+    expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
+    expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
   },
 );
 it('fails unverified Codex effort values under strict', async () => {
@@ -545,6 +574,23 @@ it.each([
     else expect(error).toMatchObject({ oclif: { exit: 1 } });
   },
 );
+it('names the launcher of this invocation in the blocked verdict line', async () => {
+  const report = { verdict: 'blocked', checks: [], harnesses: {} } as const;
+  expect(doctorVerdictLine(report, ['/opt/node', '/checkout with space/bin/run.js'])).toBe(
+    "blocked: fix the FAIL checks above, then rerun `/opt/node '/checkout with space/bin/run.js' configuration doctor`",
+  );
+  expect(doctorVerdictLine(report)).toContain('rerun `quiet-choir configuration doctor`');
+  // The command passes on the launcher that `launchCli` recorded.
+  setCommandLauncher(['/opt/node', '/checkout/bin/run.js']);
+  try {
+    const { lines } = await runDoctor('claude', 'auth');
+    expect(lines.join('\n').split('\n').at(-1)).toBe(
+      'blocked: fix the FAIL checks above, then rerun `/opt/node /checkout/bin/run.js configuration doctor`',
+    );
+  } finally {
+    setCommandLauncher(undefined);
+  }
+});
 it.each([
   ['ok', [], /^ok$/u, undefined],
   [
@@ -644,26 +690,37 @@ it('names user-level Codex instruction files in the inherited-defaults check wit
   expect(JSON.stringify(present)).not.toContain(canary);
 });
 
-it('names the inherit-only Claude user CLAUDE.md in the inherited-defaults check without leaking contents', async () => {
+it('names inherit-only Claude instruction files in the inherited-defaults check without leaking contents', async () => {
   const config = join(directory, 'claude-config');
   await mkdir(config);
   vi.stubEnv('CLAUDE_CONFIG_DIR', config);
   // A HOME that is not an ancestor of the cwd keeps the host's ~/.claude/CLAUDE.md out.
   vi.stubEnv('HOME', join(directory, 'user-home'));
-  const options = { harness: 'claude', claudeBinary: await binary('claude') } as const;
+  const cwd = join(directory, 'claude-project');
+  await mkdir(join(cwd, '.claude', 'rules'), { recursive: true });
+  const options = { harness: 'claude', claudeBinary: await binary('claude'), cwd } as const;
   const check = (report: DoctorReport) =>
     report.checks.find((entry) => entry.check === 'inherited-defaults')?.message ?? '';
 
   const absent = check(await probeHarnessContracts(options));
   expect(absent).toContain('Restricted mode skips user/project settings');
   expect(absent).not.toContain('CLAUDE.md');
+  expect(absent).toContain('load skills and commands from their addDirs directories');
 
   const canary = 'DOCTOR_CLAUDE_MD_CANARY_5521';
   await writeFile(join(config, 'CLAUDE.md'), canary);
   const report = await probeHarnessContracts(options);
   const message = check(report);
   expect(message).toContain(
-    `Inherit-mode calls also load the user instruction file ${join(config, 'CLAUDE.md')} (sha256 ${createHash('sha256').update(canary).digest('hex').slice(0, 12)}); restricted calls skip it.`,
+    `Inherit-mode calls also load the instruction file ${join(config, 'CLAUDE.md')} (sha256 ${createHash('sha256').update(canary).digest('hex').slice(0, 12)}); restricted calls skip it.`,
   );
   expect(JSON.stringify(report)).not.toContain(canary);
+
+  // Project files are named too; beyond five, the rest is only counted.
+  for (const name of ['a', 'b', 'c', 'd', 'e'])
+    await writeFile(join(cwd, '.claude', 'rules', `${name}.md`), name);
+  const many = check(await probeHarnessContracts(options));
+  expect(many).toContain(`${join('.claude', 'rules', 'd.md')} (sha256 `);
+  expect(many).not.toContain(join('.claude', 'rules', 'e.md'));
+  expect(many).toContain('), 1 more; restricted calls skip them.');
 });

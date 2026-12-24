@@ -11,6 +11,7 @@ import {
   runWorkflow,
   testedHarnessVersions,
   z,
+  type CodexOptions,
   type Harness,
   type HarnessIsolation,
 } from '../src/index.js';
@@ -101,7 +102,7 @@ it.each(['claude', 'codex'] as const)(
       expect.arrayContaining(
         provider === 'claude'
           ? ['--restricted', '--strict-mcp-config']
-          : ['--ignore-user-config', '--ignore-rules'],
+          : ['--ignore-user-config', '--ignore-rules', 'features.plugins=false'],
       ),
     );
     expect(capture.env).toMatchObject({
@@ -619,6 +620,47 @@ it('reports the user CLAUDE.md for inherit-mode Claude only, honoring CLAUDE_CON
   ).toEqual(claudeMd(join(configured, 'CLAUDE.md'), `${text} configured`));
 });
 
+it('reports added-directory files for Claude by isolation mode and by the effective opt-in', async () => {
+  const optIn = 'CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD';
+  const added = join(directory, 'added');
+  const cwd = join(directory, 'work');
+  await mkdir(join(added, '.claude', 'skills', 'one'), { recursive: true });
+  await mkdir(join(added, '.claude', 'rules'));
+  await mkdir(cwd);
+  await writeFile(join(added, 'CLAUDE.md'), 'added');
+  await writeFile(join(added, '.claude', 'rules', 'r.md'), 'rule');
+  await writeFile(join(added, '.claude', 'skills', 'one', 'SKILL.md'), 'skill');
+  vi.stubEnv('CLAUDE_CONFIG_DIR', undefined);
+  const report = async (options: Record<string, unknown>, harness = new CliHarness()) => {
+    const detected = await harness.projectInstructions(
+      { harness: 'claude', cwd, outputSchema: null, options: { prompt: 'x', ...options } },
+      testInvocation(),
+    );
+    return detected?.sources.map((source) => source.kind);
+  };
+  const addDirs = ['../added'];
+  const env = { set: { [optIn]: '1' } };
+  // Restricted calls report nothing, unless their own environment opts in and they add a directory.
+  expect(await report({ addDirs })).toBeUndefined();
+  expect(await report({ env })).toBeUndefined();
+  expect(await report({ addDirs, env: { set: { [optIn]: '0' } } })).toBeUndefined();
+  expect(await report({ addDirs, env })).toEqual(['claude-md', 'rule']);
+  // An exported value is scrubbed from the child, so it changes nothing unless scrubbing is off.
+  vi.stubEnv(optIn, '1');
+  expect(await report({ addDirs })).toBeUndefined();
+  expect(await report({ addDirs }, new CliHarness({ scrubEnv: false }))).toEqual([
+    'claude-md',
+    'rule',
+  ]);
+  vi.stubEnv(optIn, undefined);
+  expect(await report({ addDirs, isolation: 'inherit' })).toEqual(['skill']);
+  expect(await report({ addDirs, isolation: 'inherit', env })).toEqual([
+    'skill',
+    'claude-md',
+    'rule',
+  ]);
+});
+
 it('records the Claude user CLAUDE.md for an inherit call after a restricted call at the same cwd', async () => {
   const binary = join(directory, await fakeBinary());
   const config = join(directory, 'claude-config');
@@ -879,11 +921,29 @@ it('accepts Codex instructions only where they can mean none', () => {
   expect(codex({ instructions: 'none', isolation: 'inherit' }, false)).toThrow(
     'requires restricted',
   );
-  // project_doc_max_bytes belongs to the mode only under none.
-  for (const config of [{ project_doc_max_bytes: 1 }, { 'project_doc_max_bytes.x': 1 }])
+  // project_doc_max_bytes and the skill listing belong to the mode only under none.
+  for (const config of [
+    { project_doc_max_bytes: 1 },
+    { 'project_doc_max_bytes.x': 1 },
+    { 'skills.include_instructions': true },
+    { skills: { include_instructions: true } },
+  ])
     expect(codex({ instructions: 'none', config })).toThrow("owned by instructions 'none'");
-  expect(codex({ config: { project_doc_max_bytes: 1 } })).not.toThrow();
-  expect(codex({ instructions: 'native', config: { project_doc_max_bytes: 1 } })).not.toThrow();
+  for (const config of [
+    { project_doc_max_bytes: 1 },
+    { 'skills.include_instructions': false },
+    { skills: { include_instructions: false } },
+  ]) {
+    expect(codex({ config })).not.toThrow();
+    expect(codex({ instructions: 'native', config })).not.toThrow();
+  }
+  // Other skill settings stay available, so one skill can be disabled by path.
+  expect(
+    codex({
+      instructions: 'none',
+      config: { 'skills.config': [{ path: '/skills/x/SKILL.md', enabled: false }] },
+    }),
+  ).not.toThrow();
   expect(codex({ instructions: 'none', config: { developer_instructions: 'x' } })).not.toThrow();
 
   expect(() => {
@@ -912,7 +972,7 @@ it('accepts Codex instructions only where they can mean none', () => {
   ).toBe('read');
 });
 
-it('plans none as a private CODEX_HOME plus project_doc_max_bytes=0', () => {
+it('plans none as a private CODEX_HOME without project documents or a skill listing', () => {
   const harness = new CliHarness();
   const plan = (instructions?: 'native' | 'none') =>
     harness.plan({
@@ -923,7 +983,7 @@ it('plans none as a private CODEX_HOME plus project_doc_max_bytes=0', () => {
     });
   const none = plan('none');
   expect(none.codexHome).toBe('private');
-  expect(none.argv.slice(0, 12)).toEqual([
+  expect(none.argv.slice(0, 17)).toEqual([
     'exec',
     '--json',
     '--sandbox',
@@ -936,13 +996,44 @@ it('plans none as a private CODEX_HOME plus project_doc_max_bytes=0', () => {
     '--ignore-user-config',
     '--ignore-rules',
     '--config',
+    'features.plugins=false',
+    '--config',
+    'project_doc_max_bytes=0',
+    '--config',
+    'skills.include_instructions=false',
   ]);
-  expect(none.argv[12]).toBe('project_doc_max_bytes=0');
   for (const other of [plan(), plan('native')]) {
     expect(other).not.toHaveProperty('codexHome');
     expect(other.argv).toEqual(plan().argv);
-    expect(other.argv.join(' ')).not.toContain('project_doc_max_bytes');
+    expect(other.argv.join(' ')).not.toMatch(/project_doc_max_bytes|skills\./u);
   }
+});
+
+it("turns the Codex plugin sync off for restricted calls, before the call's own config", () => {
+  const harness = new CliHarness();
+  const configs = (options: Omit<CodexOptions, 'prompt'>) => {
+    const { argv } = harness.plan({
+      harness: 'codex',
+      cwd: directory,
+      outputSchema: null,
+      options: { prompt: '', ...options },
+    });
+    return argv.filter((_, index) => argv[index - 1] === '--config');
+  };
+  const off = 'features.plugins=false';
+  expect(configs({})).toEqual(['approval_policy="never"', off]);
+  // Codex applies the overrides in order, so a call that sets the key itself wins.
+  expect(configs({ config: { 'features.plugins': true } })).toEqual([
+    'approval_policy="never"',
+    off,
+    'features.plugins=true',
+  ]);
+  expect(configs({ config: { features: { plugins: true } } }).slice(-2)).toEqual([
+    off,
+    'features={ "plugins" = true }',
+  ]);
+  // inherit keeps the user's own setting.
+  expect(configs({ isolation: 'inherit' })).toEqual(['approval_policy="never"']);
 });
 
 it('records resolved Codex instructions, shows none in inspect, and pins none in identity', async () => {
@@ -999,9 +1090,7 @@ it('points the user-level instruction warning at the opt-out', () => {
     warnings: [],
   });
   expect(warning).toContain('every isolation mode, including restricted');
-  expect(warning).toContain(
-    "Set codex instructions: 'none' to run a call without the CODEX_HOME files; skills under $HOME/.agents/skills still load.",
-  );
+  expect(warning).toContain("Set codex instructions: 'none' to run a call without them.");
 });
 
 const untestedClaude = (() => {

@@ -151,10 +151,13 @@ export interface InstructionSource {
   /** User-level files depend on who runs the workflow; project files belong to the checkout. */
   readonly scope: 'user' | 'project';
   /**
-   * Plain AGENTS.md, an AGENTS.override.md that replaces it in its directory, a skill description
-   * file (SKILL.md), or the user-level CLAUDE.md that Claude loads in inherit mode.
+   * What the file is to the harness that loads it: `agents` for a plain AGENTS.md,
+   * `agents-override` for an AGENTS.override.md that replaces it in its directory, `skill` for a
+   * SKILL.md, `claude-md` for a CLAUDE.md or CLAUDE.local.md or a file imported from an instruction
+   * file, `rule` for a rule file, `command` for a command file and `memory` for a memory index.
    */
-  readonly kind: 'agents' | 'agents-override' | 'skill' | 'claude-md';
+  readonly kind:
+    'agents' | 'agents-override' | 'skill' | 'claude-md' | 'rule' | 'command' | 'memory';
   /** Absolute path of the file. */
   readonly path: string;
   /** SHA-256 hex digest of the file bytes. */
@@ -472,10 +475,10 @@ export interface Harness {
   /**
    * Detect the instruction files the harness loads for one call that depend on the call, such as
    * project files under `request.cwd` or files only an inherit-mode call reads. Called once per
-   * distinct resolved cwd, isolation mode and env edits per run invocation, before the first live
-   * call there, with the run's shared discovery signal; never on replay, and never part of step
-   * identity. Resolve `undefined` to record nothing; a rejection becomes a run warning and never
-   * fails the call.
+   * distinct resolved cwd, isolation mode, env edits and `addDirs` per run invocation, before the
+   * first live call there, with the run's shared discovery signal; never on replay, and never part
+   * of step identity. Resolve `undefined` to record nothing; a rejection becomes a run warning and
+   * never fails the call.
    */
   projectInstructions?(
     request: HarnessRequest,

@@ -34,6 +34,12 @@ it.each([
   ['2.1.0', wide, 'warn'],
   ['2.3.9', wide, 'warn'],
   ['2.4.0', wide, 'fail'],
+  ['2.1.283', testedHarnessVersions.claude, 'pass'],
+  ['2.1.290', testedHarnessVersions.claude, 'pass'],
+  ['2.1.357', testedHarnessVersions.claude, 'pass'],
+  ['2.1.282', testedHarnessVersions.claude, 'warn'],
+  ['2.1.358', testedHarnessVersions.claude, 'warn'],
+  ['2.2.0', testedHarnessVersions.claude, 'fail'],
   ['0.157.1', testedHarnessVersions.codex, 'pass'],
   ['0.158.0', testedHarnessVersions.codex, 'pass'],
   ['0.160.0', testedHarnessVersions.codex, 'pass'],
@@ -56,5 +62,6 @@ it('builds a deterministic untested-version warning that names the doctor', () =
   expect(text).toContain(
     `${testedHarnessVersions.claude.minimum}..${testedHarnessVersions.claude.maximum}`,
   );
-  expect(text).toContain('quiet-choir configuration doctor --harness claude');
+  // The text is saved in the run record, so it names no launcher.
+  expect(text).toContain('run `configuration doctor --harness claude`');
 });

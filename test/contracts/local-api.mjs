@@ -275,6 +275,11 @@ export async function fakeApi(scenario, options = {}) {
             },
             status: 404,
           });
+        // The refusal a ChatGPT-account sign-in gets for a model it does not offer.
+        if (scenario === 'codex-doctor-chatgpt-model')
+          return json(response, 400, {
+            detail: `The '${body.model}' model is not supported when using Codex with a ChatGPT account.`,
+          });
         let step;
         if (scenario === 'codex-mcp-tool-success') {
           step = mcpStep(body);

@@ -924,6 +924,35 @@ it('detects again for the same cwd when the isolation mode differs, once per mod
   ]);
 });
 
+it('detects again for the same cwd when addDirs differ, and merges the files into one entry', async () => {
+  const source = (path: string) =>
+    ({ scope: 'project', kind: 'skill', path, sha256: 'a'.repeat(64) }) as const;
+  const harness = {
+    ...projectSpy(),
+    projectInstructions: vi
+      .fn<NonNullable<Harness['projectInstructions']>>()
+      .mockImplementation((request) =>
+        Promise.resolve({ sources: (request.options.addDirs ?? []).map(source) }),
+      ),
+  };
+  const definition = defineWorkflow({
+    ...base,
+    async run(ctx) {
+      await ctx.claude.text('one', { prompt: 'one', addDirs: ['/a'] });
+      await ctx.claude.text('two', { prompt: 'two', addDirs: ['/a'] });
+      await ctx.claude.text('three', { prompt: 'three', addDirs: ['/a', '/b'] });
+      await ctx.claude.text('four', { prompt: 'four' });
+      return 'done';
+    },
+  });
+  expect((await runWorkflow(definition, { ...setup(), harness })).status).toBe('completed');
+  expect(harness.projectInstructions).toHaveBeenCalledTimes(3);
+  const record = await readRun(setup());
+  expect(record.projectInstructions).toEqual([
+    { harness: 'claude', cwd: record.cwd, sources: [source('/a'), source('/b')] },
+  ]);
+});
+
 it('records only the inherit entry when restricted detection reports nothing', async () => {
   const claudeMd = {
     scope: 'user',

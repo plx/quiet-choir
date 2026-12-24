@@ -73,8 +73,9 @@ export class CliHarness implements Harness {
   }
   /**
    * Detect the instruction files one call loads that depend on the call: Codex project AGENTS and
-   * skill files for `request.cwd`, and the user CLAUDE.md for an inherit-mode Claude call (none for
-   * a restricted one).
+   * skill files for `request.cwd`, and the user, project and added-directory files of an
+   * inherit-mode Claude call (none for a restricted one, unless its environment loads CLAUDE.md
+   * files from `addDirs`).
    */
   public projectInstructions(
     request: HarnessRequestInput<ClaudeOptions | CodexOptions>,

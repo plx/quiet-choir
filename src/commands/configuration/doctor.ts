@@ -2,6 +2,7 @@ import { readHarnessSelection } from '../../workflow/loader/harness-selection.js
 import { Flags, type Interfaces } from '@oclif/core';
 import { DoctorExecutor, doctorVerdictLine } from '../../application/doctor.js';
 import { BaseCommand } from '../../cli/base-command.js';
+import { commandLauncher } from '../../cli/launcher.js';
 import { executionSignals, tolerateClosedTerminal } from '../../cli/signals.js';
 import { ProcessSupervisor } from '../../processes/supervisor.js';
 
@@ -87,7 +88,7 @@ export default class ConfigurationDoctor extends BaseCommand {
                 (check) =>
                   `${check.status.toUpperCase()} ${check.harness} ${check.check}: ${check.message}`,
               )
-              .concat(doctorVerdictLine(result))
+              .concat(doctorVerdictLine(result, commandLauncher()))
               .join('\n'),
       );
       if (result.verdict === 'blocked') this.exit(1);

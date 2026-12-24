@@ -31,7 +31,11 @@ import {
   detectCodexProjectInstructionSources,
   detectCodexUserInstructionSources,
 } from './codex-instructions.js';
-import { claudeConfigDirOf, detectClaudeUserInstructionSources } from './claude-instructions.js';
+import {
+  claudeConfigDirOf,
+  detectClaudeInstructionSources,
+  loadsAddedClaudeMd,
+} from './claude-instructions.js';
 import { userHomeOf } from './instruction-files.js';
 import {
   childEnvironment,
@@ -277,9 +281,9 @@ export class NativeCliHarness implements Harness {
   /**
    * Detect the instruction files one call loads that depend on the call, without spawning a
    * process: for Codex, the project AGENTS and skill files for `request.cwd`; for an inherit-mode
-   * Claude call, the user CLAUDE.md in its configuration directory (and $HOME/.claude/CLAUDE.md
-   * when HOME is an ancestor of the cwd). A restricted Claude call
-   * reports nothing. Read problems become warnings; only an abort rejects.
+   * Claude call, the user, project and added-directory files it reads. A restricted Claude call
+   * reports nothing, unless the child environment makes it read CLAUDE.md files from its `addDirs`.
+   * Read problems become warnings; only an abort rejects.
    */
   public async projectInstructions(
     request: NativeRequest,
@@ -297,14 +301,21 @@ export class NativeCliHarness implements Harness {
         home: userHomeOf(environment),
         signal: context.signal,
       });
-    else if (resolveIsolation(request.options).isolation === 'inherit')
-      detected = await detectClaudeUserInstructionSources({
+    else {
+      const inherit = resolveIsolation(request.options).isolation === 'inherit';
+      const { addDirs = [] } = request.options;
+      const addedClaudeMd = loadsAddedClaudeMd(environment);
+      if (!inherit && !(addedClaudeMd && addDirs.length)) return undefined;
+      detected = await detectClaudeInstructionSources({
+        inherit,
         configDir: claudeConfigDirOf(environment),
         cwd: request.cwd,
         home: userHomeOf(environment),
+        addDirs,
+        addedClaudeMd,
         signal: context.signal,
       });
-    else return undefined;
+    }
     const { sources, warnings } = detected;
     return { sources, ...(warnings.length ? { warnings: [...warnings] } : {}) };
   }

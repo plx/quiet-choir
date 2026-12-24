@@ -244,6 +244,51 @@
   before, the merge stopped at the first one and kept its paths only in the message. Messages and
   kinds are unchanged, except that a refused fast-forward reads `Git merge failed`, not
   `Git -c failed`. Run records are now schema revision 25; older records replay without the fields.
+- Widen the tested Claude Code range to 2.1.283..2.1.357 (#437). `configuration doctor` and runs no
+  longer warn inside it. The zero-cost contracts passed on Linux with 2.1.283, 2.1.290, 2.1.293,
+  2.1.314, 2.1.335 and 2.1.357: `test:contract`, `test:contract -- --stream` and
+  `test:contract:isolation`. The Codex range stays 0.157.1..0.160.0. The recipe for widening a range
+  in `docs/harness-controls.md` now includes the isolation contract. That script refuses to test
+  Claude below `/tmp/claude-<uid>`, where 2.1.335 and later load no `CLAUDE.md`.
+- Record more of the files that Claude loads on its own (#436, #568, #569). For an `inherit` call,
+  `projectInstructions` listed only the user `CLAUDE.md`. It now also lists, by path and digest, the
+  `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules` files from the filesystem
+  root down to `cwd`, the user's `rules/`, `@` imports, the auto-memory index, and the skills and
+  commands of `addDirs` directories. A call that restores
+  `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` through `env.set` also gets the `CLAUDE.md` and
+  rule files of its `addDirs`, in restricted mode too. Detection does not parse Markdown, so it also
+  lists a file that an `@path` in code names. `docs/harness-isolation.md` has the rules and what is
+  still not detected, such as the project's own skills, agent definitions and output styles.
+  Detection now also runs once per distinct `addDirs`, for custom adapters too. The public
+  `InstructionSource.kind` gains `rule`, `command` and `memory`. That is record schema revision 26:
+  older records read and resume unchanged, and an older build refuses a record that holds a new
+  kind. `configuration doctor` names the first five files an inherit call would load. Step identity
+  does not change.
+- Stop naming a wrong command for the harness doctor (#456; amends ADR 0040). The `harnessWarnings`
+  entry for an untested CLI version now says ``run `configuration doctor --harness NAME` `` without
+  the program word `quiet-choir`, like other saved hints. The blocked verdict line of
+  `configuration doctor` names the launcher in use, such as `node /checkout/bin/run.js`. A run that
+  already saved the old text gains one more warning if it resumes on an untested version.
+- Pass `configuration doctor` for a Codex that is signed in with a ChatGPT account (#677; amends ADR
+  0040). The server refuses the probe's fake model with other words there, so the doctor reported
+  `FAIL codex argv`, `FAIL codex enums` and `blocked` on a working machine. It now accepts that
+  refusal, names the sign-in in the argv check, and reports the effort values as unverified (`WARN`;
+  `--strict` still fails them).
+- Stop restricted Codex calls from syncing OpenAI's curated plugins (#601; amends ADR 0023). Every
+  `codex exec` started a background Git sync that contacted github.com, cloned into
+  `CODEX_HOME/.tmp` and usually added the warning
+  `Reaping leftover process group after leader exit.` Restricted calls now pass
+  `--config features.plugins=false`. Set `config: { 'features.plugins': true }` to turn plugins back
+  on. A whole `features` table in `config` replaces the default as well. `inherit` calls keep the
+  user's setting, and the warning is documented as harmless there. The step identity is unchanged.
+- Keep skills out of a Codex call with `instructions: 'none'` (#435; amends ADR 0031). The
+  descriptions of skills under `$HOME/.agents/skills`, the project's `.agents/skills` and
+  `<cwd>/.codex/skills` still reached such a call. It now also passes
+  `--config skills.include_instructions=false`, which removes the skill listing of every root. A
+  prompt that contains `$skill-name` still loads that skill's body; disable a known file with
+  `config: { 'skills.config': [{ path, enabled: false }] }`. Under `'none'`, `config` no longer
+  accepts `skills.include_instructions` or a whole `skills` table. The step identity is unchanged:
+  completed `'none'` steps keep replaying, and only new live calls differ.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

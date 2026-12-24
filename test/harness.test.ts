@@ -300,6 +300,8 @@ describe('headless CLI adapter', () => {
       'never',
       '--ignore-user-config',
       '--ignore-rules',
+      '--config',
+      'features.plugins=false',
       '--',
       '-',
     ]);

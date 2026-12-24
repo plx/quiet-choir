@@ -229,21 +229,24 @@ warning exits 0. `--strict` turns an untested patch version, or unverified Codex
 a failure. Auth/transport failures, stderr warnings and any measured spend fail. The Claude probe
 caps spend (`maxBudgetUsd 0.01`, nonexistent model). Codex has no cost cap, so its probe sends a
 fresh nonexistent model (`quiet-choir-nonexistent-<uuid>`) and an invalid effort, and passes on a
-400 listing the efforts or a 400/404 naming the sentinel with not-found wording; after a model
-rejection the Codex enums check warns (drift unverified, nothing spent). `zeroInference` is still
-judged after the call; the remaining exposure is a CLI that substitutes a known model, which
+400 listing the efforts, a 400/404 naming the sentinel with not-found wording, or the refusal a
+ChatGPT-account sign-in gets for the sentinel (the check names the sign-in); after a model rejection
+the Codex enums check warns (drift unverified, nothing spent). `zeroInference` is still judged after
+the call; the remaining exposure is a CLI that substitutes a known model, which
 `npm run build && npm run test:contract:doctor` detects against a loopback fake API. Current tested
-bounds are Claude 2.1.283 and Codex 0.157.1..0.160.0; to widen them, run
-`npm run build && npm run test:contract` (and, for Codex, `npm run test:contract -- --tools`) from a
-checkout, review the captures, then raise `testedHarnessVersions`. Codex's argv probe uses private
-temporary copies of config/auth and an empty native profile, and sets `features.plugins=false` so
-Codex's background plugin sync leaves no process behind; selected user/profile defaults are
-inspected separately, without printing secrets. Project/managed layers can override those defaults.
-Exported `probeHarnessContracts` supports CI. `harnesses` in run metadata and inspect records first
-live-use binary/version; version drift warns on resume without invalidating completed results, and a
-run on an untested version records one `harnessWarnings` entry naming `configuration doctor`. The
-configuration topic has one command, `configuration doctor`. See [durability](durability.md) before
-recovery and [inspection](inspection.md) for saved status.
+bounds are Claude 2.1.283..2.1.357 and Codex 0.157.1..0.160.0; to widen them, run
+`npm run build && npm run test:contract`, the same with `-- --stream`, and
+`npm run test:contract:isolation` (and, for Codex, `npm run test:contract` with `-- --tools` and
+`-- --usage`, and `npm run test:contract:doctor`) from a checkout with `TMPDIR` outside
+`/tmp/claude-<uid>`, review the captures, then raise `testedHarnessVersions`. Codex's argv probe
+uses private temporary copies of config/auth and an empty native profile, and sets
+`features.plugins=false` so Codex's background plugin sync leaves no process behind; selected
+user/profile defaults are inspected separately, without printing secrets. Project/managed layers can
+override those defaults. Exported `probeHarnessContracts` supports CI. `harnesses` in run metadata
+and inspect records first live-use binary/version; version drift warns on resume without
+invalidating completed results, and a run on an untested version records one `harnessWarnings` entry
+naming `configuration doctor`. The configuration topic has one command, `configuration doctor`. See
+[durability](durability.md) before recovery and [inspection](inspection.md) for saved status.
 
 ## Execution policy flags
 

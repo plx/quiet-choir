@@ -690,6 +690,20 @@ The journal was empty, so only `run.json` is checked in. The temporary paths are
 digest, pinned in `test/record-schema-revision.test.ts`, was computed on the same unmodified main
 from this file.
 
+`instruction-sources-checkpoint.json` was generated the same way at origin/main `2ffd18f`, before
+the instruction source kinds `rule`, `command` and `memory` (#436) extended the nested `harnesses`
+and `projectInstructions` shapes in revision 26. It is named for its content, because several
+changes were in flight when it was made. Its run ID is `revision-twenty-two`, it carries
+`schemaRevision: 22`, and it ran a workflow `schema-revision` with two text calls,
+`ctx.claude.text('read', { prompt: 'x' })` and `ctx.claude.text('write', { prompt: 'y' })`, with the
+launch policy `[{ transcripts: 'off' }]` and a custom harness whose `projectInstructions` returns
+the user source `/home/fixture/.claude/CLAUDE.md` (kind `claude-md`, digest `e` repeated 64 times),
+and whose `invoke` returns `{ text: 'ok', sessionId: null }` for step `read` and rejects with
+`fixture call failed` for step `write`. The journal was empty, so only `run.json` is checked in.
+Stack paths are scrubbed to `/fixture/...` and the file was formatted with Prettier; its read-view
+digest in `test/record-schema-revision.test.ts` was computed on the same unmodified main from this
+file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

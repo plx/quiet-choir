@@ -616,8 +616,8 @@ describe('NativeCliHarness with a private CODEX_HOME', () => {
     expect(capture.list).toEqual({ 'auth.json': '600' });
     expect(capture.homeMode).toBe('700');
     expect(capture.env['QUIET_CHOIR_RUN_ID']).toBe(context.runId);
-    const flag = capture.args.indexOf('project_doc_max_bytes=0');
-    expect(capture.args[flag - 1]).toBe('--config');
+    for (const key of ['project_doc_max_bytes=0', 'skills.include_instructions=false'])
+      expect(capture.args[capture.args.indexOf(key) - 1]).toBe('--config');
     await expect(stat(capture.home)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await readFile(join(realHome, 'auth.json'), 'utf8')).toBe(refreshed);
     expect(withoutAuth(await listing(realHome))).toEqual(withoutAuth(before));
@@ -695,7 +695,7 @@ describe('NativeCliHarness with a private CODEX_HOME', () => {
       await harness.invoke(call(instructions), testInvocation());
       const capture = await readCapture();
       expect(capture.home).toBe(realHome);
-      expect(capture.args.join(' ')).not.toContain('project_doc_max_bytes');
+      expect(capture.args.join(' ')).not.toMatch(/project_doc_max_bytes|skills\./u);
     },
   );
 });

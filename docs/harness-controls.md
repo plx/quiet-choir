@@ -19,10 +19,10 @@ attempt records `requested.model` and `requested.effort`, using `"inherited"` fo
 contain letters, numbers, underscores or hyphens and start with a letter or number. `networkAccess`
 requires `workspace-write`, even when false. `addDirs` resolves against the effect's cwd; Codex
 makes those directories **writable**. Codex `instructions: 'none'` runs the child against a private
-temporary `CODEX_HOME` holding only a copy of `auth.json`, adds `--config project_doc_max_bytes=0`,
-and writes a refreshed `auth.json` back under a lock; it requires restricted isolation and owns the
-`project_doc_max_bytes` config key. It removes context and grants nothing, so it is not a capability
-control. See [harness isolation](harness-isolation.md).
+temporary `CODEX_HOME` holding only a copy of `auth.json`, adds `--config project_doc_max_bytes=0`
+and `--config skills.include_instructions=false`, and writes a refreshed `auth.json` back under a
+lock; it requires restricted isolation and owns those two config keys. It removes context and grants
+nothing, so it is not a capability control. See [harness isolation](harness-isolation.md).
 
 Declare capability controls on [roster entries](roster.md), including tools, permissions,
 MCP/settings, native agents, Codex `harnessProfile` and config, additional directories, environment
@@ -170,23 +170,26 @@ quiet-choir configuration doctor --harness codex --codex-home /path/to/.codex --
 
 The exported `probeHarnessContracts(options)` runs the same checks for CI. It returns five checks
 per requested provider: tested version, exact adapter argv, hidden/plumbing flags, enum drift and
-inherited defaults. `testedHarnessVersions` is the contract-tested range, currently Claude 2.1.283
-and Codex 0.157.1..0.160.0 (minimum and maximum are inclusive and may differ).
+inherited defaults. `testedHarnessVersions` is the contract-tested range, currently Claude
+2.1.283..2.1.357 and Codex 0.157.1..0.160.0 (minimum and maximum are inclusive and may differ).
 
 The version check grades what `--version` reports. Inside the range is `PASS`. Outside it but on the
-same major.minor as a bound (an untested patch such as 2.1.285) is `WARN`. Another major.minor, an
-unparseable or prerelease/build-suffixed version, a nonzero exit and process or stderr warnings are
-`FAIL`. Each check has `status` `pass`, `warn` or `fail` (`ok` is `status !== 'fail'`); only the
-version check and the Codex enums check (below) can warn. See
+same major.minor as a bound (an untested patch, such as one above the maximum) is `WARN`. Another
+major.minor, an unparseable or prerelease/build-suffixed version, a nonzero exit and process or
+stderr warnings are `FAIL`. Each check has `status` `pass`, `warn` or `fail` (`ok` is
+`status !== 'fail'`); only the version check and the Codex enums check (below) can warn. See
 [ADR 0040](decisions/0040-grade-harness-versions-against-a-tested-range.md).
 
 Exact-argv probes use a nonexistent Claude model (404, zero cost), or for Codex both a fresh
 nonexistent model (`quiet-choir-nonexistent-<uuid>`) and an invalid effort. Codex passes when the
 server rejects either one first: a 400 with the supported effort list, or a 400 or 404 naming the
 exact sentinel model with not-found wording (the API error code `model_not_found`, or
-`does not exist` in the message). After a model rejection the effort list is unavailable, so the
-Codex enums check reports `WARN` (enum drift unverified; nothing was spent) and `--strict` fails it.
-The Codex probe passes `features.plugins=false`: otherwise `codex exec` starts a background
+`does not exist` in the message). A Codex signed in with a ChatGPT account is refused in other
+words, `The '<sentinel>' model is not supported when using Codex with a ChatGPT account.`, which
+Codex prints without a status; that sentence passes too, and the check names the sign-in. After a
+model rejection the effort list is unavailable, so the Codex enums check reports `WARN` (enum drift
+unverified; nothing was spent) and `--strict` fails it. The Codex probe passes
+`features.plugins=false`, as restricted calls do: otherwise `codex exec` starts a background
 curated-plugin git sync (contacting github.com) that outlives the leader in its process group and
 would be reaped with a process warning, which fails the check. Other process warnings still fail it.
 The probes exercise all applicable typed flags through the production argument builder, with
@@ -221,34 +224,39 @@ remaining exposure is a CLI that silently substitutes a known model for the unkn
 and fails unless every request carries the sentinel model and the bogus effort. See
 [ADR 0040](decisions/0040-grade-harness-versions-against-a-tested-range.md).
 
-To widen the range after a CLI update, run `npm run build && npm run test:contract` (and, for Codex,
-`npm run test:contract -- --tools` and `npm run test:contract:doctor`) from a quiet-choir checkout,
-review the captures, then raise `testedHarnessVersions` `maximum` (or lower `minimum`) in
-`src/harnesses/tested-versions.ts`.
+To widen the range after a CLI update, run `npm run build && npm run test:contract`, the same with
+`-- --stream`, and `npm run test:contract:isolation` (and, for Codex, `npm run test:contract` with
+`-- --tools` and `-- --usage`, and `npm run test:contract:doctor`) from a quiet-choir checkout.
+These use local fake APIs and dummy keys. Keep `TMPDIR` outside `/tmp/claude-<uid>`
+([why](harness-isolation.md#verified-native-behavior)). Review the captures, then raise
+`testedHarnessVersions` `maximum` (or lower `minimum`) in `src/harnesses/tested-versions.ts`.
 
 `CliHarness` also reads `--version` on each provider's first live use in a run invocation. Saved
 `harnesses` record binary/version, and inspect shows them. Discovery failures and version changes on
 resume are warnings, not identity changes. So is a discovered version outside the tested range: the
-run records one `harnessWarnings` entry naming `quiet-choir configuration doctor --harness <name>`,
-once per run. Completed-only replay does not launch version probes. Custom harnesses can implement
-optional `metadata(request, invocation)`; the invocation supplies the run's discovery signal and
+run records one `harnessWarnings` entry naming `configuration doctor --harness <name>`, once per
+run. Run it with the launcher you use for quiet-choir; the saved text names none. Completed-only
+replay does not launch version probes. Custom harnesses can implement optional
+`metadata(request, invocation)`; the invocation supplies the run's discovery signal and
 process-registration port. Older records remain readable. Discovery is shared by the run: an aborted
 map scope stops waiting for it, and the run aborts `invocation.signal` and awaits it before
 releasing ownership when no effect still needs the result. They can also implement optional
 `projectInstructions(request, invocation)` (registered adapters:
 `projectInstructions(request, signal, invocation)`), which the runtime calls once per distinct
-resolved `request.cwd`, resolved isolation mode and explicit env edits per run invocation,
-concurrently with `metadata` and before the first live call there, with the same shared discovery
-signal. An adapter can therefore be called several times for one `cwd`, such as once for
+resolved `request.cwd`, resolved isolation mode, explicit env edits and `addDirs` per run
+invocation, concurrently with `metadata` and before the first live call there, with the same shared
+discovery signal. An adapter can therefore be called several times for one `cwd`, such as once for
 `restricted` and once for `inherit` calls, or once per `env.set` value. It returns
 `{ sources, warnings? }` as paths and digests, or `undefined` to record nothing. The run stores each
 result in `projectInstructions`, one entry per harness and `cwd`: the first result there in a run
 invocation replaces the entry, and later ones add their files to it, deduplicated by kind and path
 (at most 128 entries, oldest dropped), and adds its warnings to `harnessWarnings`; a rejection
 becomes one warning and never fails the call. `CliHarness` reports Codex project `AGENTS.md` and
-skill files here without spawning a process, and for an `inherit` Claude call the user `CLAUDE.md`
-from Claude's configuration directory (`scope: 'user'`, `kind: 'claude-md'`); restricted Claude
-reports nothing. Its `metadata` reports only user-level Codex files. See
+skill files here without spawning a process, and for an `inherit` Claude call the `CLAUDE.md`, rule,
+import and auto-memory files it loads and the skills and commands of its `addDirs`. A restricted
+Claude call reports nothing, unless its own environment makes Claude load `CLAUDE.md` files from
+`addDirs`. A source's `kind` is `agents`, `agents-override`, `skill`, `claude-md`, `rule`, `command`
+or `memory`. The adapter's `metadata` reports only user-level Codex files. See
 [harness isolation](harness-isolation.md) for the discovery rules and
 [process lifecycle](process-lifecycle.md) for adapter migration and orphan recovery.
 

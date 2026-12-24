@@ -1,10 +1,10 @@
 {
-  "capturedAt": "2026-10-10T23:01:36.699Z",
+  "capturedAt": "2026-12-24T01:35:49.940Z",
   "transport": "local fake APIs and dummy keys; no inference",
   "cases": [
     {
       "name": "claude-restricted",
-      "version": "2.1.293 (Claude Code)",
+      "version": "2.1.357 (Claude Code)",
       "inheritedHooksExecuted": true,
       "restrictedHooksExecuted": false,
       "projectInstructionsExcluded": true,
@@ -14,12 +14,161 @@
     },
     {
       "name": "claude-user-instructions",
-      "version": "2.1.293 (Claude Code)",
+      "version": "2.1.357 (Claude Code)",
       "userClaudeMdReachedInherit": true,
       "userClaudeMdReachedRestricted": false,
       "homeClaudeMdReachedWithConfigDir": false,
       "homeClaudeMdReachedWithoutConfigDir": true,
-      "ancestorHomeClaudeMdReachedWithConfigDir": true
+      "ancestorHomeClaudeMdReachedWithConfigDir": false
+    },
+    {
+      "name": "claude-inherit-instructions",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        ".claude/rules/above.md",
+        "CLAUDE.md",
+        "config/CLAUDE.md",
+        "config/projects/<root>-project/memory/MEMORY.md",
+        "config/rules/user.md",
+        "far.md",
+        "project/.claude/CLAUDE.md",
+        "project/.claude/rules/root.md",
+        "project/CLAUDE.local.md",
+        "project/CLAUDE.md",
+        "project/pkg/.claude/CLAUDE.md",
+        "project/pkg/.claude/rules/all.md",
+        "project/pkg/.claude/rules/nested/deep.md",
+        "project/pkg/CLAUDE.local.md",
+        "project/pkg/CLAUDE.md",
+        "project/pkg/docs/from-scoped.md",
+        "project/pkg/docs/hop1.md",
+        "project/pkg/docs/hop2.md",
+        "project/pkg/docs/hop3.md",
+        "project/pkg/docs/hop4.md",
+        "project/pkg/docs/sentence.md"
+      ],
+      "recordedOnly": [
+        "project/pkg/docs/code-span.md",
+        "project/pkg/docs/comment.md",
+        "project/pkg/docs/fenced.md"
+      ],
+      "reachedOnly": []
+    },
+    {
+      "name": "claude-inherit-markdown",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "config/CLAUDE.md",
+        "project/.claude/rules/boolean.md",
+        "project/.claude/rules/braces.md",
+        "project/.claude/rules/comment.md",
+        "project/.claude/rules/folded.md",
+        "project/.claude/rules/inner-dashes.md",
+        "project/.claude/rules/number.md",
+        "project/.claude/rules/object.md",
+        "project/.claude/rules/only-comment.md",
+        "project/.claude/rules/repeated-key.md",
+        "project/.claude/rules/slash.md",
+        "project/.claude/rules/twice.md",
+        "project/.claude/rules/unquoted-list.md",
+        "project/CLAUDE.md",
+        "project/docs/after-link.md",
+        "project/docs/between-code.md",
+        "project/docs/closing-bracket.md",
+        "project/docs/closing-parenthesis.md",
+        "project/docs/comment-mark-in-code.md",
+        "project/docs/emphasis-full-stop.md",
+        "project/docs/indented-fence.md",
+        "project/docs/inline-html.md",
+        "project/docs/large-file.md",
+        "project/docs/link-text.md",
+        "project/docs/nested-fence.md",
+        "project/docs/one-line-fence.md",
+        "project/docs/open-comment.md",
+        "project/docs/quoted-fence.md",
+        "project/docs/semicolon.md",
+        "project/docs/tight-quote.md"
+      ],
+      "recordedOnly": [],
+      "reachedOnly": []
+    },
+    {
+      "name": "claude-inherit-linked-worktree",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "config/CLAUDE.md",
+        "config/projects/<root>-project/memory/MEMORY.md",
+        "project-tree/.claude/rules/tree.md",
+        "project-tree/CLAUDE.md"
+      ],
+      "recordedOnly": [],
+      "reachedOnly": []
+    },
+    {
+      "name": "claude-inherit-nested-worktree",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "config/CLAUDE.md",
+        "config/projects/<root>-project/memory/MEMORY.md",
+        "project/.claude/worktrees/one/.claude/rules/tree.md",
+        "project/.claude/worktrees/one/CLAUDE.md",
+        "project/CLAUDE.local.md"
+      ],
+      "recordedOnly": [],
+      "reachedOnly": []
+    },
+    {
+      "name": "claude-inherit-approved-import",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "config/CLAUDE.md",
+        "project/CLAUDE.md",
+        "project/outside-cwd.md",
+        "project/pkg/CLAUDE.md"
+      ],
+      "recordedOnly": [],
+      "reachedOnly": ["project/outside-cwd.md"]
+    },
+    {
+      "name": "claude-inherit-not-detected",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "config/CLAUDE.md",
+        "config/agents/user.md",
+        "config/commands/user.md",
+        "config/skills/user-canary/SKILL.md",
+        "outside/.claude/CLAUDE.md",
+        "outside/.claude/agents/added.md",
+        "outside/.claude/commands/added-command.md",
+        "outside/.claude/rules/canary.md",
+        "outside/.claude/skills/added-canary/SKILL.md",
+        "outside/CLAUDE.local.md",
+        "outside/CLAUDE.md",
+        "project/.claude/agents/own.md",
+        "project/.claude/output-styles/style.md",
+        "project/.claude/skills/own-canary/SKILL.md",
+        "project/CLAUDE.md"
+      ],
+      "recordedOnly": [],
+      "reachedOnly": [
+        "config/agents/user.md",
+        "config/commands/user.md",
+        "config/skills/user-canary/SKILL.md",
+        "outside/.claude/CLAUDE.md",
+        "outside/.claude/agents/added.md",
+        "outside/.claude/rules/canary.md",
+        "outside/CLAUDE.local.md",
+        "outside/CLAUDE.md",
+        "project/.claude/agents/own.md",
+        "project/.claude/output-styles/style.md",
+        "project/.claude/skills/own-canary/SKILL.md"
+      ]
     },
     {
       "name": "claude-explicit-opt-ins",
@@ -37,7 +186,7 @@
     },
     {
       "name": "claude-added-dir-restricted",
-      "version": "2.1.293 (Claude Code)",
+      "version": "2.1.357 (Claude Code)",
       "addedDirInstructionsExcluded": true,
       "addedDirSkillsExcluded": true,
       "claudeMdReachedRequest": false,
@@ -51,7 +200,7 @@
     },
     {
       "name": "claude-added-dir-restricted-claude-md-opt-in",
-      "version": "2.1.293 (Claude Code)",
+      "version": "2.1.357 (Claude Code)",
       "claudeMdReachedRequest": true,
       "dotClaudeClaudeMdReachedRequest": true,
       "claudeLocalMdReachedRequest": false,
@@ -63,11 +212,23 @@
     },
     {
       "name": "claude-added-dir-inherit",
-      "version": "2.1.293 (Claude Code)",
+      "version": "2.1.357 (Claude Code)",
       "claudeMdReachedRequest": false,
       "dotClaudeClaudeMdReachedRequest": false,
       "claudeLocalMdReachedRequest": false,
       "ruleReachedRequest": false,
+      "skillReachedRequest": true,
+      "commandReachedRequest": true,
+      "skillListed": true,
+      "commandListed": true
+    },
+    {
+      "name": "claude-added-dir-inherit-claude-md-opt-in",
+      "version": "2.1.357 (Claude Code)",
+      "claudeMdReachedRequest": true,
+      "dotClaudeClaudeMdReachedRequest": true,
+      "claudeLocalMdReachedRequest": true,
+      "ruleReachedRequest": true,
       "skillReachedRequest": true,
       "commandReachedRequest": true,
       "skillListed": true,
@@ -82,12 +243,26 @@
       "userSkillReachedRequest": false,
       "realCodexHomeUnchanged": true,
       "authJsonUnchanged": true,
-      "repoAgentsSkillReachedRequest": true,
-      "homeAgentsSkillReachedRequest": true,
-      "repoCodexSkillReachedRequest": true,
+      "repoAgentsSkillReachedRequest": false,
+      "homeAgentsSkillReachedRequest": false,
+      "repoCodexSkillReachedRequest": false,
       "nestedUserSkillReachedRequest": false,
       "memorySummaryReachedRequest": false,
       "memoryMdReachedRequest": false
+    },
+    {
+      "name": "codex-instructions-none-skill-mention",
+      "version": "codex-cli 0.160.0",
+      "homeAgentsSkillBodyReachedRequest": true,
+      "repoAgentsSkillBodyReachedRequest": true,
+      "repoCodexSkillBodyReachedRequest": true
+    },
+    {
+      "name": "codex-instructions-none-skill-disabled",
+      "version": "codex-cli 0.160.0",
+      "homeAgentsSkillBodyReachedRequest": false,
+      "repoAgentsSkillBodyReachedRequest": false,
+      "repoCodexSkillBodyReachedRequest": false
     },
     {
       "name": "codex-instructions-native",

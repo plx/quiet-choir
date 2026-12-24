@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { InstructionSource } from '../harness-kit.js';
-import { Collector, kindOf, maxSkills, SkillBudget, userHomeOf } from './instruction-files.js';
+import { Collector, kindOf, maxListed, SkillBudget, userHomeOf } from './instruction-files.js';
 
 /*
  * Discovery rules measured against codex-cli 0.157.1 (2026-10-05) and re-measured on 0.160.0
@@ -46,9 +46,10 @@ import { Collector, kindOf, maxSkills, SkillBudget, userHomeOf } from './instruc
  * project_doc_max_bytes, features.memories) can change what Codex loads and are not modelled; this
  * is a diagnostic, never part of step identity.
  *
- * instructions: 'none' (a private CODEX_HOME plus project_doc_max_bytes=0) removes the CODEX_HOME
- * files and project AGENTS files only: the .agents and .codex skill roots still load
- * (codex-instructions-none).
+ * instructions: 'none' removes all of these: a private CODEX_HOME drops the CODEX_HOME files,
+ * project_doc_max_bytes=0 the project AGENTS files, and skills.include_instructions=false the skill
+ * listing of every root (codex-instructions-none). A prompt that contains $skill-name still loads
+ * that skill's body from the .agents and .codex roots (codex-instructions-none-skill-mention).
  *
  * The two levels are detected separately: the runtime records user-level sources once per harness
  * registration per run invocation (through adapter metadata) and project-level sources once per
@@ -170,14 +171,14 @@ export async function detectCodexProjectInstructionSources(
   await found.skills('project', join(cwd, '.codex', 'skills'), budget);
   if (budget.omitted)
     found.warnings.push(
-      `Codex loads ${String(budget.omitted)} more project skill file${budget.omitted === 1 ? '' : 's'} for ${cwd} than the ${String(maxSkills)} recorded.`,
+      `Codex loads ${String(budget.omitted)} more project skill file${budget.omitted === 1 ? '' : 's'} for ${cwd} than the ${String(maxListed)} recorded.`,
     );
   return { sources: found.sources, warnings: found.warnings };
 }
 
 /**
  * Detect every instruction file Codex loads for one call whatever the isolation mode: the user
- * files, then the project files for `cwd`. `workflow doctor` reports this combined view; the
+ * files, then the project files for `cwd`. `configuration doctor` reports this combined view; the
  * runtime records the two levels separately. @internal
  */
 export async function detectCodexInstructionSources(
@@ -200,5 +201,5 @@ export function codexInstructionWarning(detection: CodexInstructionDetection): s
   if (!user.length && !detection.omittedSkills) return undefined;
   const parts = files.map((source) => `${source.path} (sha256 ${source.sha256.slice(0, 12)})`);
   if (skills) parts.push(`${String(skills)} skill description file${skills === 1 ? '' : 's'}`);
-  return `Codex loads user-level instructions in every isolation mode, including restricted: ${parts.join(', ')}. Results can depend on who runs this workflow. Set codex instructions: 'none' to run a call without the CODEX_HOME files; skills under $HOME/.agents/skills still load.`;
+  return `Codex loads user-level instructions in every isolation mode, including restricted: ${parts.join(', ')}. Results can depend on who runs this workflow. Set codex instructions: 'none' to run a call without them.`;
 }

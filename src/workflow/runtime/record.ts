@@ -866,7 +866,7 @@ const stepSchema = z
 /** One recorded instruction source, as a path and digest. @internal */
 export const instructionSourceSchema = z.object({
   scope: z.enum(['user', 'project']),
-  kind: z.enum(['agents', 'agents-override', 'skill', 'claude-md']),
+  kind: z.enum(['agents', 'agents-override', 'skill', 'claude-md', 'rule', 'command', 'memory']),
   path: z.string(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/u),
 });
@@ -1415,9 +1415,11 @@ export function withProjectInstructions(
  * `reason`, `conflicts`, `target`, `expected` and `actual` of a settled merge failure (#796), whose
  * schema `steps`, `maps` and `children` share, and the optional `base` of a merge's recorded result
  * in `steps` (#768).
+ * Revision 26 (#436, #568, #569) changed only a nested shape: the instruction source kinds `rule`,
+ * `command` and `memory`, in `harnesses` and `projectInstructions`.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 25;
+export const SUPPORTED_SCHEMA_REVISION = 26;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or
