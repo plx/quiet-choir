@@ -470,10 +470,13 @@ workflow, so `workflow validate --json` (`workflow.identity.files`), `workflow c
 - **Forks** follow the same rules as code: a forked step reuses its result only when its own
   identity, including the rendered prompt, still matches.
 - **Scope.** The roots are those of the static workflow tree: the root workflow's `prompts` and
-  those of its declared `children`, recursively. A child known only at runtime (`ctx.workflow` given
-  a definition outside the static tree) has its templates checked when it starts, but its prompt
-  roots are not part of the launch fingerprint. An embedded `runWorkflow` caller supplies its own
-  `source` and is not affected.
+  those of its declared `children`, recursively. A child with prompt templates must therefore be
+  declared. `ctx.workflow` refuses an undeclared one before it starts:
+  `Child kid has prompt templates, so its parent review must list it in its children (children: [child]).`
+  The same goes for a child that declares such a child. No declaration is needed when a declared
+  workflow of the run lists the same prompt roots, as when a workflow calls itself. The refusal also
+  applies in a package, although a package run hashes every file, and in an embedded `runWorkflow`
+  call, although that caller supplies its own `source`.
 
 A workflow that declares no prompts keeps a byte-identical fingerprint. A run launched by an earlier
 build from a workflow that declares prompts sees the template files as new entries once, so its

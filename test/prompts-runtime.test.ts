@@ -19,6 +19,7 @@ import {
   type Prompt,
   type StepRecord,
   type WorkflowContext,
+  type WorkflowDefinition,
   type WorkflowEvent,
 } from '../src/index.js';
 import { PROMPT_BRAND, promptTemplateOf } from '../src/workflow/prompts/prompt.js';
@@ -415,6 +416,67 @@ beforeAll(async () => {
   await writeFile(join(parent, 'Outside.md'), '{% include "../x.md" %}');
   await writeFile(join(parent, 'Syntax.md'), '{% if %}');
   broken = brokenSet(parent);
+});
+
+// #636: the source fingerprint covers the prompt roots of declared workflows only.
+it('refuses an undeclared child with prompt templates until its parent declares it', async ({
+  runs,
+  stateDir,
+}) => {
+  const fake = capture();
+  const start = (runId: string, definition: WorkflowDefinition<null, unknown>) =>
+    runs.run(definition, { stateDir, runId, input: null, harness: fake.harness });
+  const kid = defineWorkflow({
+    ...base,
+    name: 'kid',
+    prompts: [prompts],
+    run: async (ctx) => (await ctx.claude.text('ask', { prompt: render() })).output,
+  });
+  const middle = defineWorkflow({
+    ...base,
+    name: 'middle',
+    children: [kid],
+    run: (ctx) => ctx.workflow('kid', kid, null),
+  });
+  const parent = (child: WorkflowDefinition<null, unknown>, declared: boolean) =>
+    defineWorkflow({
+      ...base,
+      name: 'parent',
+      ...(declared ? { children: [child] } : {}),
+      run: (ctx) => ctx.workflow('child', child, null),
+    });
+  await expect(start('undeclared', parent(kid, false))).rejects.toThrow(
+    'Child kid has prompt templates, so its parent parent must list it in its children (children: [child]).',
+  );
+  await expect(start('undeclared-tree', parent(middle, false))).rejects.toThrow(
+    'Child middle declares a child with prompt templates, so its parent parent must list it',
+  );
+  for (const runId of ['undeclared', 'undeclared-tree']) {
+    const record = await readRun({ stateDir, runId });
+    expect(record.steps).toEqual({});
+    expect(record.children ?? {}).toEqual({});
+  }
+  expect(fake.requests).toEqual([]);
+  // A settled child never turns the refusal into an outcome.
+  await expect(
+    start(
+      'settled',
+      defineWorkflow({
+        ...base,
+        name: 'parent',
+        run: (ctx) => ctx.workflow('child', kid, null, { onError: 'return' }),
+      }),
+    ),
+  ).rejects.toThrow('Child kid has prompt templates');
+
+  await expect(start('declared', parent(kid, true))).resolves.toMatchObject({ output: 'ok' });
+  await expect(start('declared-tree', parent(middle, true))).resolves.toMatchObject({
+    output: 'ok',
+  });
+  // A set that a declared workflow of the run lists is covered, whoever calls the child.
+  await expect(
+    start('covered', defineWorkflow({ ...parent(kid, false), prompts: [prompts] })),
+  ).resolves.toMatchObject({ output: 'ok' });
 });
 
 it('rejects a workflow whose prompt set fails its checks before the body runs', async ({

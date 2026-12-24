@@ -38,10 +38,13 @@ contained no effects.
 Inside a settled map or a settled child frame, every invoked child must appear in its immediate
 parent's `children` declaration. A committed mapper or settled frame is not invoked again: its saved
 child ownership is reclaimed, and the declared tree permits version/schema checks before replay
-skips it. Dynamic undeclared children remain supported outside settled maps; their own declaration
-trees are validated, like the root's, before their frames start. As with the root, library callers
-must supply an appropriate code fingerprint or bump versions for semantic body/dependency changes;
-the CLI hashes local source.
+skips it. Elsewhere an undeclared child may run, and its own declaration tree is validated, like the
+root's, before its frame starts. The exception is a child that has
+[prompt templates](prompts.md#templates-as-execution-dependencies), or declares a child that has
+them: the run's source fingerprint covers only the templates of declared workflows, so
+`ctx.workflow` refuses the call until the parent has `children: [child]`. As with the root, library
+callers must supply an appropriate code fingerprint or bump versions for semantic body/dependency
+changes; the CLI hashes local source.
 
 A child failure is catchable, and its frame remains failed even if the parent completes. When a
 resumed body no longer invokes a frame that is still running, parked, failed or cancelled, a

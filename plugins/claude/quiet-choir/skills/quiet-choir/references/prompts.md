@@ -149,8 +149,9 @@ every file a render reads is hashed.
   `Step <id>: prompt changed on a completed step` and a `--fork-from ... --invalidate <id>` command,
   and changes nothing. An edit no completed step renders (an unused fragment) resumes under the
   flag.
-- Forks follow the code rules. A dynamic `ctx.workflow` child outside the static tree is checked at
-  start but not fingerprinted. A run launched by an earlier build from a prompt-declaring workflow
+- A child with prompt templates must be declared: `ctx.workflow` refuses an undeclared one before it
+  starts, and asks for `children: [child]` on its parent.
+- Forks follow the code rules. A run launched by an earlier build from a prompt-declaring workflow
   needs one `--accept-code-change`.
 - Keep varying text in parameters, not in template edits, when a prompt must change without an
   acceptance.

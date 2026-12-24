@@ -206,6 +206,7 @@ import {
 } from './policy.js';
 import { OperationTracker } from './tracking.js';
 import { optionData, validateAgentOptions } from './options.js';
+import { promptRoots } from '../prompts/check.js';
 import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
 import { CancelledError, FailureOrigins, rememberedError } from './fan-out.js';
@@ -948,8 +949,11 @@ export async function runWorkflow<
     .parse(options.maxChildDepth);
   checkedDefinition(definition);
   // Children and prompt sets are checked before the body runs (ADR 0026, ADR 0064 section 3).
-  if (definition.children !== undefined || definition.prompts !== undefined)
-    describeWorkflow(definition);
+  const declaredPromptRoots = new Set(
+    definition.children !== undefined || definition.prompts !== undefined
+      ? promptRoots(describeWorkflow(definition))
+      : [],
+  );
   const limiter = resolveAgentLimiter(options.agentLimit);
   // requiredGrants is recomputed once the record shows whether a resumed run opted in.
   let capabilities = resolveCapabilities(definition);
@@ -1715,6 +1719,7 @@ export async function runWorkflow<
     };
     const children: RunChildren = new RunChildren({
       definition: checkedDefinition(definition),
+      promptRoots: declaredPromptRoots,
       capabilities,
       grants,
       pins: grantedProfiles,

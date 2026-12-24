@@ -21,6 +21,11 @@
   still shows as `None`. `or_none` is the only custom filter. It is pure, so a render is still a
   pure function of its parameters. The settings table in §1 shows the original design, without the
   finalizer and the filter; `docs/prompts.md` lists the current settings.
+- Amended by #636 (§4, 2026-12-24): a child with prompt templates must be declared. The roots in the
+  fingerprint are those of the static workflow tree, so an edit to a template of an undeclared child
+  could go unnoticed on resume. `ctx.workflow` now refuses such a child before it starts, and asks
+  for `children: [child]` on its parent. Recording the child's roots when it first starts was
+  rejected: it needs a new saved field and refuses later than the launch check does.
 
 ## Context
 

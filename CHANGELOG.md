@@ -104,6 +104,12 @@
     an option.
   - A run whose `assertClean` step an earlier build completed does not resume: fork it, or start a
     new run.
+- Refuse a `ctx.workflow` call to an undeclared child that has prompt templates (#636; amends ADR
+  0064 and ADR 0026). The run's source fingerprint covers the templates of declared workflows only,
+  so a resume could miss an edit to the child's templates. Add the child to its parent's `children`.
+  A run that already called such a child is refused at that call on its next resume. Declaring the
+  child is a source edit, so that resume also needs `--accept-code-change`. An undeclared child
+  without templates still runs.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

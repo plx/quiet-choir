@@ -310,12 +310,23 @@ describe('prompt checks in the CLI loader', { timeout: 90_000 }, () => {
   });
 });
 
+const askReview = `(await ctx.claude.text('review', { prompt: prompts.Review({ title: 'T' }) })).output`;
+
+/** Where the workflow of {@link resumable} renders `Review`: the ID of the step, and the code. */
+const renderers = {
+  body: { step: 'review', code: `const reply = ${askReview};` },
+  child: { step: 'kid/review', code: `const reply = await ctx.workflow('kid', kid, null);` },
+} as const;
+
 /**
  * A project whose workflow renders `Review` in step `review` and then calls `second`, which has no
  * fixture, so a first execute fails after `review` completes. `prompts/_fragments/unused.md` is
- * under the root but no template includes it.
+ * under the root but no template includes it. Only the declared child `kid` lists the prompt set
+ * when it is the one that renders.
  */
-async function resumable() {
+async function resumable(from: keyof typeof renderers = 'body') {
+  const { step, code } = renderers[from];
+  const inChild = code.includes('kid');
   const made = await project('Review {{ title }}.\n');
   await mkdir(join(made.root, 'prompts', '_fragments'));
   await writeFile(join(made.root, 'prompts', '_fragments', 'unused.md'), 'Unused fragment.\n');
@@ -325,19 +336,28 @@ async function resumable() {
 const prompts = definePrompts(${JSON.stringify(join(made.root, 'prompts'))}, {
   Review: { file: 'Review.md', params: z.object({ title: z.string() }) },
 });
-export default defineWorkflow({
-  name: 'review',
-  version: '1',
-  input: z.null(),
-  output: z.string(),
+const base = { version: '1', input: z.null(), output: z.string() };
+export const kid = defineWorkflow({
+  ...base,
+  name: 'kid',
   prompts: [prompts],
+  run: async (ctx) => ${askReview},
+});
+export default defineWorkflow({
+  ...base,
+  name: 'review',
+  ${inChild ? 'children: [kid]' : 'prompts: [prompts]'},
   async run(ctx) {
-    const reply = await ctx.claude.text('review', { prompt: prompts.Review({ title: 'T' }) });
+    ${code}
     const next = await ctx.claude.text('second', { prompt: 'Second.' });
-    return reply.output + next.output;
+    return reply + next.output;
   },
 });
 `,
+  );
+  await writeFile(
+    join(made.root, 'fixtures.json'),
+    JSON.stringify({ version: 1, calls: [{ step, text: 'reviewed' }] }),
   );
   const stateDir = join(made.root, 'state');
   const execute = async (resume: boolean, acceptCodeChange?: boolean) =>
@@ -367,7 +387,7 @@ export default defineWorkflow({
       JSON.stringify({
         version: 1,
         calls: [
-          { step: 'review', text: 'reviewed' },
+          { step, text: 'reviewed' },
           { step: 'second', text: ' twice' },
         ],
       }),
@@ -432,6 +452,17 @@ describe('prompt templates as execution dependencies (#582)', { timeout: 60_000 
     expect(accepted.message).toContain('Step review: prompt changed on a completed step.');
     expect(accepted.message).toContain('--fork-from templated');
     expect(await readRun({ stateDir: made.stateDir, runId: 'templated' })).toEqual(before);
+  });
+
+  it('refuses an edit to a template that only a declared child renders (#636)', async () => {
+    const made = await resumable('child');
+    expect(await made.execute(false)).toMatchObject({ ok: false });
+    await writeFile(join(made.root, 'prompts', 'Review.md'), 'Review {{ title }} carefully.\n');
+    expect(await made.execute(true)).toMatchObject({
+      ok: false,
+      code: 'run.incompatible',
+      details: { files: ['prompts/Review.md'], changed: ['code'] },
+    });
   });
 
   it('refuses an edit to a fragment no template includes, and accepts it with the flag', async () => {
