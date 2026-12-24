@@ -140,8 +140,9 @@ await ctx.scope('polish', async () => {
   a new reading in the fork does not include the reused steps.
 - A rehearsal reports no usage: `costUsd` is null and every attempt is unknown. The loop then ends
   at its round limit. To rehearse the other exit, give the fixture rules a `usage`.
-- An inline child whose full ID is over 96 characters records under a short ID of its own. The scope
-  around it does not count it, but `run` does.
+- An inline child whose full ID is over 96 characters records under a short ID of its own, and the
+  scope around it still counts it. After a resume it does so once the workflow has reached that
+  child again, so read the budget after the child in the code.
 
 ## Stop new attempts after a threshold
 

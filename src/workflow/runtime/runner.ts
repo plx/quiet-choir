@@ -4142,7 +4142,7 @@ export async function runWorkflow<
           identity: 'version',
           input: null,
           schema: budgetObservationSchema,
-          run: () => observeBudget(record, runBudget, scope),
+          run: () => observeBudget(record, runBudget, (step) => names.contains(scope, step)),
         });
       },
       decide: ((leaf: string, settings: unknown) =>

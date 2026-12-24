@@ -88,7 +88,7 @@ async function run(ctx: WorkflowContext, args: z.infer<typeof input>) {
     while (dryRounds < 2 && round < maxRounds) {
       // Budget guard must check budget.total — with no target set, remaining() is
       // Infinity and this loop would run to maxRounds regardless of spend.
-      // GAP: no shared token ledger. The original low-budget exit is unavailable.
+      // GAP: this baseline omits the low-budget exit; ctx.budget(id) can now express it.
 
       // Deterministic lens rotation: round 0 takes lenses 0-2, round 1 takes 3-5...
       const lenses = Array.from(

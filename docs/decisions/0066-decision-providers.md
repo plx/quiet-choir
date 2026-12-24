@@ -6,6 +6,9 @@
   documents (see the first amendment)
 - Amended by #649 on 2026-12-24: the reference helper is removed and its type names go to the
   protocol; section 6 no longer applies (see the last section)
+- Amended by #17 on 2026-12-24 ([0025](0025-attempt-usage-and-run-budgets.md)): section 3 allows for
+  pricing configuration, and there is none. The cost of a decision stays unknown, and `ctx.budget`
+  counts it in `unknownCostAttempts`
 - Builds on: [0027](0027-typed-harness-registry-and-integration-helpers.md) (one durable step per
   helper operation, lazy adapters, explicit configuration),
   [0025](0025-attempt-usage-and-run-budgets.md) (usage) and

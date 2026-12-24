@@ -111,8 +111,7 @@ export interface BudgetObservation {
   /**
    * Only the steps under the ID scope `ctx.budget` was called in: the current `ctx.scope`,
    * `ctx.within`, `ctx.map` item or inline child. Concurrent work in other scopes is not in it.
-   * Outside every scope it equals `run`. An inline child whose full ID is over 96 characters records
-   * under a short ID of its own, so the scope around it does not count it.
+   * Outside every scope it equals `run`.
    */
   readonly scope: BudgetSpend;
   /** The run's caps when this was saved; null means unlimited. */

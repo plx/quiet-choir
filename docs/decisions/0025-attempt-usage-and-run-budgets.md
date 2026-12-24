@@ -57,6 +57,13 @@ It adds no step kind and no record field. It saves two readings of the same ledg
 - **`scope`** is the steps under the current ID scope. This answers how a loop is charged while
   other work runs: a difference of two run totals would charge it for its siblings.
 
+An inline child whose full ID is over 96 characters records under a hash, which does not show its
+scope. The execution therefore remembers the full ID of each such child that it calls. When a resume
+skips one with the settled map item or child frame that owns it, only the owner is known, so the
+child counts for the owner and the scopes around it. A saved full ID would need a new record field.
+It would add only two cases: a scope inside a skipped owner, and a child that a resume has not
+reached yet.
+
 Replay returns the saved numbers. A raised cap, or spend after the reading, shows only under a new
 ID. A fork that reuses the step keeps the source run's numbers.
 

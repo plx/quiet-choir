@@ -237,6 +237,123 @@ describe('ctx.budget', () => {
     });
   });
 
+  // A child whose full ID is over 96 characters records under `child:<sha256>`, outside its scope's
+  // prefix; the reading must still find it there.
+  const file = `src/${'deeply/'.repeat(12)}file.ts`;
+  const callOnce = defineWorkflow({
+    name: 'call-once',
+    version: '1',
+    input: z.null(),
+    output: z.unknown(),
+    run: async (ctx) => (await ctx.claude.value('call', { prompt: 'x' }), ctx.budget('budget')),
+  });
+  const costs = (budgets: unknown) =>
+    (budgets as BudgetObservation[]).map(({ run, scope }) => [scope.costUsd, run.costUsd]);
+
+  it('counts inline children with long IDs in the scopes around them, also after a resume', async () => {
+    let failing = true;
+    const definition = defineWorkflow({
+      name: 'long',
+      version: '1',
+      children: [callOnce],
+      input: z.null(),
+      output: z.unknown(),
+      run: (ctx) =>
+        ctx.map('files', [file], { concurrency: 1, key: (item) => item }, async () => {
+          const readings: BudgetObservation[] = [];
+          for (let round = 0; round < 5; round++) {
+            await ctx.workflow(ctx.id('repair', round), callOnce, null);
+            if (round === 1 && failing) throw new Error('stop here');
+            const budget = await ctx.budget(ctx.id('budget', round));
+            readings.push(budget);
+            if ((budget.scope.costUsd ?? 0) >= 0.7) break;
+          }
+          return readings;
+        }),
+    });
+    await expect(runWorkflow(definition, options({ harness }))).rejects.toThrow('stop here');
+    failing = false;
+    const resumed = await runWorkflow(definition, { ...options({ harness }), resume: true });
+    expect(Object.keys(resumed.children ?? {}).every((id) => id.startsWith('child:'))).toBe(true);
+    // The loop stops at its own allocation: the third reading is the first at or over 0.7 dollars.
+    const [readings] = resumed.output as unknown[];
+    expect(costs(readings)).toEqual([
+      [0.25, 0.25],
+      [0.5, 0.5],
+      [0.75, 0.75],
+    ]);
+  });
+
+  it('counts long children of a settled item and a settled frame that a resume skips', async () => {
+    const entered: string[] = [];
+    // Its own ID stays short in the root and long in the map; its child's ID is long in both.
+    const outer = defineWorkflow({
+      name: 'outer',
+      version: '1',
+      children: [callOnce],
+      input: z.string(),
+      output: z.unknown(),
+      async run(ctx, input) {
+        entered.push(input);
+        const inner = await ctx.workflow(`${'long-'.repeat(18)}name`, callOnce, null);
+        await ctx.claude.value('own', { prompt: 'x' });
+        return [inner, await ctx.budget('after')];
+      },
+    });
+    let failing = true;
+    const definition = defineWorkflow({
+      name: 'settled',
+      version: '1',
+      children: [outer],
+      input: z.null(),
+      output: z.unknown(),
+      run: (ctx) =>
+        ctx.scope('audit', async () => {
+          await ctx.claude.value('plan', { prompt: 'x' });
+          const items = await ctx.map(
+            'files',
+            [file],
+            { concurrency: 1, key: (item) => item, onError: 'return' },
+            () => ctx.workflow('review', outer, 'item'),
+          );
+          const frame = await ctx.workflow('summary', outer, 'frame', { onError: 'return' });
+          if (failing) throw new Error('stop here');
+          const views = [
+            await ctx.budget('all'),
+            await ctx.scope('files', () => ctx.budget('budget')),
+            await ctx.scope('summary', () => ctx.budget('late')),
+            await ctx.scope('other', () => ctx.budget('budget')),
+          ];
+          return { items, frame, views };
+        }),
+    });
+    await expect(runWorkflow(definition, options({ harness }))).rejects.toThrow('stop here');
+    expect(entered).toEqual(['item', 'frame']);
+    failing = false;
+    const resumed = await runWorkflow(definition, { ...options({ harness }), resume: true });
+    expect(entered).toEqual(['item', 'frame']);
+    const output = resumed.output as {
+      items: { value: unknown }[];
+      frame: { value: unknown };
+      views: unknown;
+    };
+    // Inside a child, the scope is the child's: `inner` made one call, and `outer` two with it.
+    expect(costs(output.items[0]?.value)).toEqual([
+      [0.25, 0.5],
+      [0.5, 0.75],
+    ]);
+    expect(costs(output.frame.value)).toEqual([
+      [0.25, 1],
+      [0.5, 1.25],
+    ]);
+    expect(costs(output.views)).toEqual([
+      [1.25, 1.25],
+      [0.5, 1.25],
+      [0.5, 1.25],
+      [0, 1.25],
+    ]);
+  });
+
   it('keeps the numbers of the source run in a fork, whose own spend starts at zero', async () => {
     let failing = true;
     const definition = workflow(async (ctx) => {

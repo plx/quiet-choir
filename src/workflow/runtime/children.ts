@@ -335,7 +335,7 @@ export class RunChildren {
         d.scopes.child(id);
         if (prior?.settled !== undefined) {
           // A settled frame is terminal: claim what it owned and replay its outcome (ADR 0007).
-          this.#claim(prior.settled);
+          this.#claim(prior.settled, `${id}/`);
           return settledCopy(prior.settled.outcome);
         }
         // Captured at invocation, like a settled map's parent signal.
@@ -482,7 +482,7 @@ export class RunChildren {
   }) as WorkflowContext['workflow'];
 
   /** Claim the effects, maps and frames a settled frame owned, as settled map replay does. */
-  #claim(settled: NonNullable<ChildRecord['settled']>): void {
+  #claim(settled: NonNullable<ChildRecord['settled']>, path: string): void {
     const d = this.#deps;
     for (const id of settled.steps) {
       if (d.used.has(id)) {
@@ -504,12 +504,14 @@ export class RunChildren {
       d.visitedMaps.add(id);
       d.scopes.map(id);
     }
-    for (const id of settled.children) this.replay(id);
+    for (const id of settled.children) this.replay(id, path);
   }
 
-  public replay(id: string): void {
+  /** Claim a frame owned by the settled map item or frame at `owner`, by default the current path. */
+  public replay(id: string, owner = this.#deps.names.path): void {
     if (this.#visited.has(id)) throw new Error(`Duplicate replayed child frame ${id}.`);
     this.#visited.add(id);
+    this.#deps.names.placeReplayed(id, owner);
     this.#deps.used.add(id);
     this.#deps.scopes.child(id);
   }

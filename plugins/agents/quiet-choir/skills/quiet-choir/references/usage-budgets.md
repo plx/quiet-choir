@@ -52,8 +52,6 @@ null when unlimited.
 - Always give a budget loop a round limit too. A rehearsal reports no usage, so only the round limit
   ends the loop there, unless its fixture rules carry `usage`.
 - A fork that reuses the step gets the source run's numbers; its own spend starts at zero.
-- An inline child whose full ID is over 96 characters counts in `run`, but not in the scope around
-  it.
 
 ```ts
 import { defineWorkflow, z } from 'quiet-choir';

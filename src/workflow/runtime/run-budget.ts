@@ -72,18 +72,13 @@ export const budgetObservationSchema: z.ZodType<BudgetObservation> = z.strictObj
   }),
 });
 
-/**
- * Read what `record` has spent, in total and in the steps whose IDs start with `scope`, an ID prefix
- * such as `files/a/` or the empty string. @internal
- */
+/** Read what `record` has spent, in total and in the steps that `inScope` accepts. @internal */
 export function observeBudget(
   record: RunRecord,
   policy: RunBudgetPolicy,
-  scope: string,
+  inScope: (stepId: string) => boolean,
 ): BudgetObservation {
-  const steps = Object.fromEntries(
-    Object.entries(record.steps).filter(([id]) => id.startsWith(scope)),
-  );
+  const steps = Object.fromEntries(Object.entries(record.steps).filter(([id]) => inScope(id)));
   return {
     run: summarizeSpend(record),
     scope: summarizeSpend({ ...record, steps }),
