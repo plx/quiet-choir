@@ -1,0 +1,15 @@
+{
+  "provider": "codex",
+  "version": "0.157.1",
+  "code": 1,
+  "signal": null,
+  "structured": false,
+  "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"error\",\"message\":\"exceeded retry limit, last status: 429 Too Many Requests\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"exceeded retry limit, last status: 429 Too Many Requests\"}}\n",
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary dir \"/fixture/codex-rate-limit-429\" (codex_home: AbsolutePathBuf(\"/fixture/codex-rate-limit-429/configuration\"))\n",
+  "expected": {
+    "reason": "exceeded retry limit, last status: 429 Too Many Requests",
+    "terminalReason": null,
+    "apiStatus": 429,
+    "kind": "rate-limit"
+  }
+}

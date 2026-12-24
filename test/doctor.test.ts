@@ -778,9 +778,11 @@ it('names CLAUDE.md files and only counts skills, commands and agent definitions
   await writeFile(join(config, 'agents', 'helper.md'), '');
   await writeFile(join(config, 'CLAUDE.md'), '');
   await writeFile(join(cwd, 'CLAUDE.md'), '');
+  await writeFile(join(cwd, 'AGENTS.md'), '');
   const many = await message();
   expect(many).toContain(`the instruction files ${join(config, 'CLAUDE.md')} (sha256 `);
   expect(many).toContain(`${join('claude-project', 'CLAUDE.md')} (sha256 `);
+  expect(many).toContain(`${join('claude-project', 'AGENTS.md')} (sha256 `);
   expect(many).toContain(
     ') and 7 skill, command or agent definition files; restricted calls skip them.',
   );

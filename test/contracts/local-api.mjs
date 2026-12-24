@@ -1,6 +1,19 @@
 // Local fake APIs for real-CLI envelope capture. No upstream transport exists in this server.
 import { createServer } from 'node:http';
 
+/** The HTTP failures that the Codex error scenarios answer with. */
+const codexHttpErrors = {
+  'codex-auth': [401, 'invalid_api_key', 'Incorrect API key provided (fake)'],
+  'codex-rate-limit-429': [429, 'rate_limit_exceeded', 'Rate limit reached (fake)'],
+  'codex-overloaded-500': [500, null, 'The server had an error (fake)'],
+  'codex-overloaded-503': [503, 'server_is_overloaded', 'Our servers are overloaded (fake)'],
+  'codex-unknown-model': [
+    404,
+    'model_not_found',
+    'The model `gpt-5.5` does not exist or you do not have access to it.',
+  ],
+};
+
 function json(response, status, value) {
   response.writeHead(status, { 'content-type': 'application/json', 'request-id': 'req_fixture' });
   response.end(JSON.stringify(value));
@@ -251,6 +264,12 @@ export async function fakeApi(scenario, options = {}) {
                 "Invalid schema for response_format 'output': required must include every property (fake).",
             },
           });
+        if (Object.hasOwn(codexHttpErrors, scenario)) {
+          const [status, code, message] = codexHttpErrors[scenario];
+          return json(response, status, {
+            error: { type: 'invalid_request_error', code, message },
+          });
+        }
         // Doctor probe scenarios: the server rejects the invalid effort or the unknown model first.
         if (scenario === 'codex-doctor-effort-first')
           return json(response, 400, {

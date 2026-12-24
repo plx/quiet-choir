@@ -213,7 +213,7 @@ describe('project files', () => {
       'above/repo/.git/HEAD': '',
       'above/repo/.claude/CLAUDE.md': '',
       'above/repo/CLAUDE.local.md': '',
-      'above/repo/pkg/CLAUDE.md': '',
+      'above/repo/pkg/CLAUDE.md': 'text',
       'above/repo/pkg/.claude/rules/r.md': '',
       'above/repo/pkg/.claude/CLAUDE.local.md': '',
       'above/repo/pkg/AGENTS.md': '',
@@ -271,6 +271,11 @@ describe('project files', () => {
     expect(names(await detect({ cwd: at('repo') }))).toEqual([
       'project:rule:repo/.claude/rules/rule.md',
     ]);
+  });
+
+  it('leaves out a rule limited to paths that starts with a byte order mark', async () => {
+    await files({ 'repo/.claude/rules/rule.md': '\ufeff---\npaths: src/**\n---\nx' });
+    expect(names(await detect({ cwd: at('repo') }))).toEqual([]);
   });
 
   it('still follows the imports of a rule that is limited to paths', async () => {
@@ -482,6 +487,106 @@ it('takes only CLAUDE.local.md from the main checkout around a nested linked wor
     `project:claude-md:${tree}/CLAUDE.md`,
     `project:rule:${tree}/pkg/.claude/rules/r.md`,
   ]);
+});
+
+describe('AGENTS.md files', () => {
+  const agents = {
+    'top/AGENTS.md': '',
+    'top/repo/.git/HEAD': '',
+    'top/repo/AGENTS.md': '@pkg/inside.md @outside.md',
+    'top/repo/outside.md': '',
+    'top/repo/.claude/AGENTS.md': '',
+    'top/repo/pkg/AGENTS.md': '@inside.md',
+    'top/repo/pkg/inside.md': '',
+    'top/repo/pkg/.claude/AGENTS.md': '',
+  };
+  const recorded = [
+    'project:agents:top/AGENTS.md',
+    'project:agents:top/repo/AGENTS.md',
+    'project:claude-md:top/repo/pkg/inside.md',
+    'project:agents:top/repo/.claude/AGENTS.md',
+    'project:agents:top/repo/pkg/AGENTS.md',
+    'project:agents:top/repo/pkg/.claude/AGENTS.md',
+  ];
+  const cwd = 'top/repo/pkg';
+  const found = async (options: Partial<ClaudeInstructionOptions> = {}): Promise<string[]> =>
+    names(await detect({ cwd: at(cwd), ...options })).filter(
+      (name) => name.includes(':agents:') || name.endsWith('/inside.md'),
+    );
+
+  it('records them from every directory down to cwd, with their imports inside cwd', async () => {
+    await files({
+      ...agents,
+      'config/AGENTS.md': '',
+      'add/AGENTS.md': '',
+      [`${cwd}/AGENTS.local.md`]: '',
+      [`${cwd}/AGENTS.override.md`]: '',
+      [`${cwd}/below/AGENTS.md`]: '',
+    });
+    const options = { cwd: at(cwd), addDirs: [at('add')], addedClaudeMd: true };
+    expect(names(await detect(options))).toEqual(recorded);
+    expect(names(await detect({ ...options, inherit: false }))).toEqual([]);
+  });
+
+  it.each([
+    ['CLAUDE.md above the Git root', 'top/CLAUDE.md', 'text'],
+    ['.claude/CLAUDE.md', 'top/repo/.claude/CLAUDE.md', 'text'],
+    ['CLAUDE.local.md', `${cwd}/CLAUDE.local.md`, 'text'],
+    ['text after a comment', `${cwd}/CLAUDE.md`, '<!-- a -->text'],
+    ['text after frontmatter', `${cwd}/CLAUDE.md`, '---\nname: x\n---\ntext'],
+    ['a comment in code', `${cwd}/CLAUDE.md`, '`<!-- a -->`'],
+    ['an import of no file', `${cwd}/CLAUDE.md`, '@missing.md'],
+    ['a line of dashes', `${cwd}/CLAUDE.md`, '---\n'],
+  ])('records none beside %s', async (_name, path, text) => {
+    await files({ ...agents, [path]: text });
+    expect(await found()).toEqual([]);
+  });
+
+  it.each([
+    ['an empty CLAUDE.md', `${cwd}/CLAUDE.md`, ''],
+    ['a blank CLAUDE.md', 'top/CLAUDE.md', ' \n\u00a0\n'],
+    ['frontmatter and comments', `${cwd}/CLAUDE.md`, '---\nname: x\n---\n<!-- a\n\n@b.md -->\n'],
+    ['frontmatter after a byte order mark', `${cwd}/CLAUDE.md`, '\ufeff---\nname: x\n---\n'],
+    ['a rule', `${cwd}/.claude/rules/r.md`, 'text'],
+    ["the user's CLAUDE.md", 'config/CLAUDE.md', 'text'],
+    ['CLAUDE.md below cwd', `${cwd}/below/CLAUDE.md`, 'text'],
+    ['CLAUDE.md of an added directory', 'add/CLAUDE.md', 'text'],
+  ])('still records them beside %s', async (_name, path, text) => {
+    await files({ ...agents, [path]: text, [`${cwd}/b.md`]: 'text' });
+    expect(await found({ addDirs: [at('add')], addedClaudeMd: true })).toEqual(recorded);
+  });
+
+  it("does not count the user's CLAUDE.md in a home directory above cwd", async () => {
+    const home = { home: at('top'), configDir: at('top/.claude') };
+    await files({ ...agents, 'top/.claude/CLAUDE.md': 'text', 'top/.claude/AGENTS.md': '' });
+    const expected = [
+      'user:agents:top/AGENTS.md',
+      'user:agents:top/.claude/AGENTS.md',
+      ...recorded.slice(1),
+    ];
+    expect(await found(home)).toEqual(expected);
+    // 2.1.357 does not read it either when CLAUDE_CONFIG_DIR is set elsewhere.
+    expect(await found({ home: at('top') })).toEqual(expected);
+    await files({ 'top/CLAUDE.md': 'text' });
+    expect(await found(home)).toEqual([]);
+  });
+
+  it('takes none from the main checkout around a nested linked worktree', async () => {
+    const tree = 'top/repo/.claude/worktrees/one';
+    await files({
+      ...agents,
+      'top/repo/CLAUDE.md': 'text',
+      'top/repo/.git/worktrees/one/commondir': '../..\n',
+      [`${tree}/.git`]: `gitdir: ${at('top/repo/.git/worktrees/one')}\n`,
+      [`${tree}/AGENTS.md`]: '',
+    });
+    expect(await found({ cwd: at(tree) })).toEqual([
+      'project:agents:top/AGENTS.md',
+      `project:agents:${tree}/AGENTS.md`,
+    ]);
+    await files({ 'top/repo/CLAUDE.local.md': 'text' });
+    expect(await found({ cwd: at(tree) })).toEqual([]);
+  });
 });
 
 describe('skills, commands and agent definitions', () => {

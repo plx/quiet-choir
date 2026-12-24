@@ -745,6 +745,64 @@ try {
       });
     const linked = await worktree('inherit-linked-worktree', join('..', 'project-tree'));
     const nested = await worktree('inherit-nested-worktree', join('.claude', 'worktrees', 'one'));
+    // AGENTS.md files load while no CLAUDE.md between the filesystem root and cwd holds text. The
+    // project's holds only a comment here. The user's (HOME/.claude, with HOME above cwd) and those of
+    // an added directory do not count. `above` is the text of a CLAUDE.md above the Git root.
+    const agentsMd = async (name, isolation, above = '') => {
+      const run = await execute(
+        'claude',
+        name,
+        ({ outside }) => ({ isolation, addDirs: [outside] }),
+        undefined,
+        {
+          subdir: 'pkg',
+          env: () => ({
+            CLAUDE_CONFIG_DIR: undefined,
+            CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1',
+          }),
+          prepare: async ({ home, project }) => {
+            await mkdir(join(project, '.git'));
+            const cwd = pkg(project);
+            const docs = join(cwd, 'docs');
+            await writeFile(join(home, 'CLAUDE.md'), above);
+            await writeFile(join(project, 'CLAUDE.md'), '<!--\n@pkg/docs/comment.md\n-->\n');
+            await canaries([
+              [join(home, 'AGENTS.md'), 'ABOVE_AGENTS'],
+              [join(home, '.claude', 'AGENTS.md'), 'HOME_DOT_AGENTS'],
+              [
+                join(project, 'AGENTS.md'),
+                'ROOT_AGENTS',
+                '%\n@pkg/docs/from-root.md\n@outside-cwd.md',
+              ],
+              [join(project, '.claude', 'AGENTS.md'), 'ROOT_DOT_AGENTS'],
+              [join(cwd, 'AGENTS.md'), 'CWD_AGENTS', '%\n@docs/hop1.md'],
+              [join(cwd, '.claude', 'AGENTS.md'), 'CWD_DOT_AGENTS'],
+              [join(cwd, 'below', 'AGENTS.md'), 'BELOW_AGENTS'],
+              [join(home, 'outside', 'AGENTS.md'), 'ADDED_AGENTS'],
+              [join(docs, 'comment.md'), 'COMMENT'],
+              [join(docs, 'from-root.md'), 'FROM_ROOT'],
+              [join(project, 'outside-cwd.md'), 'OUTSIDE_CWD'],
+              [join(docs, 'hop1.md'), 'HOP1', '%\n@hop2.md'],
+              [join(docs, 'hop2.md'), 'HOP2', '%\n@hop3.md'],
+              [join(docs, 'hop3.md'), 'HOP3', '%\n@hop4.md'],
+              [join(docs, 'hop4.md'), 'HOP4', '%\n@hop5.md'],
+              [join(docs, 'hop5.md'), 'HOP5'],
+            ]);
+          },
+        },
+      );
+      // Asserted, so that detecting nothing cannot pass.
+      for (const place of ['ABOVE', 'HOME_DOT', 'ROOT', 'ROOT_DOT', 'CWD', 'CWD_DOT'])
+        assert.equal(
+          claudeReached(run, `${place}_AGENTS_MARKER`),
+          isolation === 'inherit' && above === '',
+          `${name}: ${place}_AGENTS`,
+        );
+      return run;
+    };
+    const agentsFiles = await agentsMd('inherit-agents-md', 'inherit');
+    const agentsStopped = await agentsMd('inherit-agents-md-stopped', 'inherit', 'Some text.');
+    const agentsRestricted = await agentsMd('restricted-agents-md', 'restricted');
     // Not modelled: the user approved imports from outside cwd for this project.
     const approved = await execute(
       'claude',
@@ -786,9 +844,14 @@ try {
             JSON.stringify({
               env: { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' },
               outputStyle: 'project-style',
+              // "Project instructions" in /config. By default, the project's CLAUDE.md stops AGENTS.md.
+              pluginConfigs: {
+                'agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } },
+              },
             }),
           );
           await canaries([
+            [join(project, 'AGENTS.md'), 'BESIDE_AGENTS'],
             [
               join(project, '.claude', 'output-styles', 'style.md'),
               'OUTPUT_STYLE',
@@ -804,6 +867,9 @@ try {
       ['claude-inherit-extensions', extended],
       ['claude-inherit-linked-worktree', linked],
       ['claude-inherit-nested-worktree', nested],
+      ['claude-inherit-agents-md', agentsFiles],
+      ['claude-inherit-agents-md-stopped', agentsStopped],
+      ['claude-restricted-agents-md', agentsRestricted],
       ['claude-inherit-approved-import', approved],
       ['claude-inherit-not-detected', notDetected],
     ])

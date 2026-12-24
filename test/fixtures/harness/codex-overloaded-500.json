@@ -1,0 +1,15 @@
+{
+  "provider": "codex",
+  "version": "0.180.0",
+  "code": 1,
+  "signal": null,
+  "structured": false,
+  "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"error\",\"message\":\"Reconnecting... 1/2 (We’re currently experiencing high demand, which may cause temporary errors.)\"}\n{\"type\":\"error\",\"message\":\"Reconnecting... 2/2 (We’re currently experiencing high demand, which may cause temporary errors.)\"}\n{\"type\":\"error\",\"message\":\"We’re currently experiencing high demand, which may cause temporary errors.\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"We’re currently experiencing high demand, which may cause temporary errors.\"}}\n",
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"/fixture/codex-overloaded-500/configuration\" under the system temporary directory \"/fixture/codex-overloaded-500\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\n",
+  "expected": {
+    "reason": "We’re currently experiencing high demand, which may cause temporary errors.",
+    "terminalReason": null,
+    "apiStatus": null,
+    "kind": "overloaded"
+  }
+}

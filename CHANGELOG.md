@@ -7,6 +7,20 @@
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished
   checkout is now deleted, and a handle's checkout is created again. A `.git` file that names a
   missing registration outside the recorded repository is still refused.
+- Record the `AGENTS.md` files that an `inherit` Claude call loads (#901). By default, Claude reads
+  `AGENTS.md` and `.claude/AGENTS.md` from `cwd` and every directory above it, unless a `CLAUDE.md`
+  or `CLAUDE.local.md` there holds text. An empty one, or one with only comments, does not stop
+  them. `projectInstructions` now lists them with the kind `agents`, together with their `@`
+  imports, and `configuration doctor` names them. Detection does not read Claude's settings, so it
+  misses the ones that load beside a `CLAUDE.md` because the user changed "Project instructions" in
+  `/config`. No record shape or identity changes.
+- Classify the HTTP failures of a Codex call (#900; amends ADR 0007). A 429, 401 or 5xx had the kind
+  `unknown`, so `retry: { on: ['transient'] }` did not retry a 429 or 500. The adapter now reads the
+  status that Codex prints, as in `exceeded retry limit, last status: 429 ...`, and maps it as for
+  Claude: 429 is `rate-limit`, 401 is `authentication`. Codex's fixed sentences for HTTP 500 and for
+  a model at capacity are `overloaded`. The saved error then names the status, such as `HTTP 429`. A
+  `retry` without `on` no longer repeats a call that got a 404 or 422. An unknown model stays
+  `unknown` on Codex 0.180.0, which prints no status for it.
 - Clean up a worktree checkout whose `git worktree add` was killed (#893; amends ADR 0022). Git
   leaves such a checkout locked with the reason `initializing`, so each cleanup only warned,
   `workflow rm` stopped, and a `ctx.worktree` handle could not be used again. The next cleanup or

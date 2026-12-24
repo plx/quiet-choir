@@ -84,8 +84,8 @@ records nothing (one opt-in for added directories is below). An `inherit` call l
 own, and the run records them in `projectInstructions` by path and digest, never contents.
 `CliHarness` detects them once per distinct `cwd`, isolation mode, env edits and `addDirs`, before
 the first live call. Inherit is an explicit trust decision, so the run adds no warning for them;
-`configuration doctor` names the first five `CLAUDE.md`, rule, import and memory files that an
-inherit call would load in its `cwd`, and counts the rest and the skills, commands and agent
+`configuration doctor` names the first five `CLAUDE.md`, `AGENTS.md`, rule, import and memory files
+that an inherit call would load in its `cwd`, and counts the rest and the skills, commands and agent
 definitions. They stay outside step identity and replay. The rules were measured on Claude 2.1.283
 and 2.1.357:
 
@@ -98,6 +98,12 @@ and 2.1.357:
   Git root. Files below `cwd` do not load. When `cwd` is in a linked worktree inside its main
   checkout, only `CLAUDE.local.md` loads from that checkout. Files in `HOME` itself are recorded as
   user files.
+- **`AGENTS.md` files** (kind `agents`, scope as above): `AGENTS.md` and `.claude/AGENTS.md` in the
+  same directories. By default they load only when none of these directories has a `CLAUDE.md`,
+  `.claude/CLAUDE.md` or `CLAUDE.local.md` that loads and holds text. An empty file, or one with
+  only frontmatter and HTML comments, does not count. Neither do the user's own `CLAUDE.md`, rules
+  and files of `addDirs` directories, which never add an `AGENTS.md`. The user can change this rule
+  under "Project instructions" in Claude's `/config`; detection does not see that (below).
 - **Rules limited to paths** (a `paths` list in the frontmatter, other than `**`) do not load and
   are not recorded. Quote globs in a YAML list: an unquoted `- **/*.ts` is invalid YAML, so Claude
   ignores the limit and loads the rule. A linked project rule loads only when its target is inside
@@ -124,6 +130,8 @@ files detection errs toward recording, so it also lists some that Claude skips:
 - a file named by an `@path` in code, in an HTML comment or in other text that Claude does not read
   as an import, because detection does not parse Markdown;
 - a rule whose `paths` value is not clearly a list of patterns;
+- `AGENTS.md` files beside a `CLAUDE.md` that a rule or the user's `CLAUDE.md` imports, or whose
+  only text is a comment that Claude keeps, such as one indented like code;
 - imports of images and other file types that Claude does not read as text, files over 4 MiB, and
   skills with `disable-model-invocation`;
 - skills, commands and agent definitions that the call has no tool for: Claude lists skills and
@@ -132,21 +140,26 @@ files detection errs toward recording, so it also lists some that Claude skips:
 - a skill, command or agent definition that another one with the same name hides;
 - `~/.claude` files when `HOME` is above `cwd` and `CLAUDE_CONFIG_DIR` is set elsewhere (2.1.357
   skips them);
-- any `CLAUDE.md`, rule or import when `cwd` is below Claude's own temporary directory
+- any `CLAUDE.md`, `AGENTS.md`, rule or import when `cwd` is below Claude's own temporary directory
   `/tmp/claude-<uid>` (2.1.357 loads none there).
 
 Other inputs of an `inherit` call are not detected and can load without a record:
 
 - what only a settings file turns on, because the run reads no Claude settings: the output style
   that `outputStyle` selects, and `CLAUDE.md` and rule files of `addDirs` directories (see below);
-- `AGENTS.md` and `.claude/AGENTS.md` in `cwd` and the directories above it, which Claude loads when
-  none of these directories has a `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`;
+- `AGENTS.md` files beside a `CLAUDE.md` with text, when "Project instructions" is
+  `claude-md-and-agents-md`. That is the option `instructionFiles` of Claude's built-in plugin
+  `agents-md`, in the user's settings or the call's `settings`; project settings do not change it;
+- `AGENTS.md` files, when Claude skips every `CLAUDE.md` that would stop them because it is over 4
+  MiB or `claudeMdExcludes` excludes it;
 - what enabled plugins add;
 - imports from outside `cwd` that the user approved for the project, and managed policy files;
 - the auto-memory index when the project path is longer than 200 characters or a setting moves it.
 
-The `claudeMdExcludes` setting is not read either, so files that it excludes are still recorded. A
-rule can also be missed when its frontmatter is invalid YAML in an unusual way.
+Files that a setting stops are still recorded: those that `claudeMdExcludes` excludes, every
+`AGENTS.md` when "Project instructions" is `claude-md` or `managed-only` or the `agents-md` plugin
+is turned off, and with `managed-only` also every `CLAUDE.md` and rule. A rule can also be missed
+when its frontmatter is invalid YAML in an unusual way.
 
 Added directories. Restricted Claude loads no `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`,
 `.claude/rules` file, `.claude/skills` skill, `.claude/commands` command or `.claude/agents`
@@ -311,7 +324,7 @@ of `cwd`, and that it loads when `CLAUDE_CONFIG_DIR` is unset; it also records w
 2.1.283, false on 2.1.357).
 
 Every Claude case compares the files that reached the request with the files that `CliHarness` would
-record for the same call, and fails when one loaded without being detected. Seven cases also record
+record for the same call, and fails when one loaded without being detected. Ten cases also record
 the lists, so a change in Claude shows as a fixture diff: `reached` loaded, and `recordedOnly` is
 recorded although this version did not load it. `claude-inherit-instructions` runs below the Git
 root with canaries above it, at it, in `cwd` and below `cwd`, including rules, five import hops,
@@ -320,10 +333,13 @@ values in layouts that are easy to misread, such as a fence inside a fence or a 
 `claude-inherit-extensions` holds skills, commands and agent definitions of the user, an added
 directory and every level of a project, and some with the same name.
 `claude-inherit-linked-worktree` and `claude-inherit-nested-worktree` use real Git worktrees, which
-take skills and commands from the main checkout. The last two record gaps in `reachedOnly` instead
-of failing. `claude-inherit-approved-import` has an import from outside `cwd` that the user
-approved. `claude-inherit-not-detected` has an output style and the added-directory opt-in, both
-from the user's settings.
+take skills and commands from the main checkout. `claude-inherit-agents-md` has `AGENTS.md` files at
+every level, with imports, beside a project `CLAUDE.md` that holds only a comment, and asserts that
+they load. `claude-inherit-agents-md-stopped` adds text to a `CLAUDE.md` above the Git root, and
+`claude-restricted-agents-md` is a restricted call; both assert that none loads. The last two record
+gaps in `reachedOnly` instead of failing. `claude-inherit-approved-import` has an import from
+outside `cwd` that the user approved. `claude-inherit-not-detected` has an output style and the
+added-directory opt-in, both from the user's settings.
 
 Canaries in an added directory (`CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, a
 `.claude/rules` file, a `.claude/skills` skill, a `.claude/commands` command and a `.claude/agents`

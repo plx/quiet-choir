@@ -178,6 +178,24 @@ way. Report `toolUses` in the response diagnostics to enable the warning; withou
 unknown and nothing warns. See
 [ADR 0042](decisions/0042-idle-deadlines-and-tool-use-diagnostics.md).
 
+## Failure kinds of Codex calls
+
+Claude reports the HTTP status of a failed call in a field. Codex prints only a message, so the
+adapter reads the status from the start of that message and maps it as for Claude:
+
+| Codex prints                                                                             | Kind                                                                                                                                                      |
+| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unexpected status <n> ...` or `exceeded retry limit, last status: <n> ...`              | 401 `authentication`, 403 `permission`, 404/422 `invalid-request`, 408/504 `timeout`, 429 `rate-limit`, 500/502/503/529 `overloaded`, any other `unknown` |
+| `rate limit exceeded: ...`                                                               | `rate-limit`                                                                                                                                              |
+| `We’re currently experiencing high demand, which may cause temporary errors.` (HTTP 500) | `overloaded`                                                                                                                                              |
+| `Selected model is at capacity. Please try a different model.` (`server_is_overloaded`)  | `overloaded`                                                                                                                                              |
+| The JSON body of an HTTP 400                                                             | `invalid-request`, when the body has `"status": 400` or the type `invalid_request_error`                                                                  |
+
+Any other message is `unknown`, so `retry.on: ['transient']` does not retry it. Examples are a
+dropped stream, `Quota exceeded. ...`, `You’ve hit your usage limit. ...` and, on Codex 0.170.0 and
+0.180.0, an unknown model: they print the server's sentence for it without a status. See
+[ADR 0007](decisions/0007-durable-failure-outcomes.md#amendment-the-http-status-in-a-codex-message-900).
+
 ## Configuration doctor
 
 ```sh
@@ -279,12 +297,12 @@ result in `projectInstructions`, one entry per harness and `cwd`: the first resu
 invocation replaces the entry, and later ones add their files to it, deduplicated by kind and path
 (at most 128 entries, oldest dropped), and adds its warnings to `harnessWarnings`; a rejection
 becomes one warning and never fails the call. `CliHarness` reports Codex project `AGENTS.md` and
-skill files here without spawning a process, and for an `inherit` Claude call the `CLAUDE.md`, rule,
-import and auto-memory files it loads and the skills, commands and agent definitions of the user,
-the project and its `addDirs`. A restricted Claude call reports nothing, unless its own environment
-makes Claude load `CLAUDE.md` files from `addDirs`. A source's `kind` is `agents`,
-`agents-override`, `skill`, `claude-md`, `rule`, `command`, `memory` or `agent-definition`. The
-adapter's `metadata` reports only user-level Codex files. See
+skill files here without spawning a process, and for an `inherit` Claude call the `CLAUDE.md`,
+`AGENTS.md`, rule, import and auto-memory files it loads and the skills, commands and agent
+definitions of the user, the project and its `addDirs`. A restricted Claude call reports nothing,
+unless its own environment makes Claude load `CLAUDE.md` files from `addDirs`. A source's `kind` is
+`agents`, `agents-override`, `skill`, `claude-md`, `rule`, `command`, `memory` or
+`agent-definition`. The adapter's `metadata` reports only user-level Codex files. See
 [harness isolation](harness-isolation.md) for the discovery rules and
 [process lifecycle](process-lifecycle.md) for adapter migration and orphan recovery.
 

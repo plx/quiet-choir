@@ -325,6 +325,61 @@ it('classifies a Codex rate limit through HarnessError while plain messages stay
   expect(errorKind(new Error('rate limit exceeded: Rate limit reached'))).toBe('unknown');
 });
 
+/** The status and kind of a run in which Codex printed `message` as its terminal error. */
+function terminal(message: string): { status: number | null; kind: string } {
+  const outcome = codex([
+    started,
+    { type: 'item.completed', item: { type: 'agent_message', text: 'unexpected status 403 x' } },
+    { type: 'error', message },
+    { type: 'turn.failed', error: { message } },
+  ]);
+  if (outcome.kind !== 'failure') throw new Error('Expected failure');
+  const { kind } = new HarnessError({
+    harness: 'codex',
+    exit: { code: 1, signal: null },
+    failure: outcome.failure,
+    reason: outcome.failure.reason,
+    stderr: '',
+    stdout: '',
+  });
+  return { status: outcome.failure.apiStatus, kind };
+}
+
+// What codex-cli 0.157.1 and 0.180.0 print when a loopback API answers with the status, shortened.
+it.each([
+  ['unexpected status 401 Unauthorized: Incorrect API key, url: http://x', 401, 'authentication'],
+  ['unexpected status 403 Forbidden: Forbidden (fake), url: http://x', 403, 'permission'],
+  ['unexpected status 404 Not Found: No such route, url: http://x', 404, 'invalid-request'],
+  ['unexpected status 408 Request Timeout: Unknown error, url: http://x', 408, 'timeout'],
+  ['unexpected status 422 Unprocessable Entity: Unknown error', 422, 'invalid-request'],
+  ['unexpected status 501 Not Implemented: Unknown error', 501, 'unknown'],
+  ['unexpected status 503 Service Unavailable: Unknown error', 503, 'overloaded'],
+  ['unexpected status 504 Gateway Timeout: Unknown error', 504, 'timeout'],
+  ['unexpected status 529 <unknown status code>: Overloaded (fake)', 529, 'overloaded'],
+  ['exceeded retry limit, last status: 429 Too Many Requests, request id: req', 429, 'rate-limit'],
+  ['Selected model is at capacity. Please try a different model.', null, 'overloaded'],
+])('reads the HTTP status that Codex prints: %s', (message, status, kind) => {
+  expect(terminal(message)).toEqual({ status, kind });
+});
+
+it.each([
+  'stream disconnected before completion: unexpected status 429 Too Many Requests: x',
+  'The server said: exceeded retry limit, last status: 429 Too Many Requests',
+  'unexpected status 4290 x',
+  // A message in JSON is the server's own body.
+  JSON.stringify({ error: { message: 'unexpected status 429 Too Many Requests: x' } }),
+  'Error: Selected model is at capacity. Please try a different model.',
+  'Selected model is at capacity. Please try a different model. Or so the tool said.',
+])('reads no status or kind from other text: %s', (message) => {
+  expect(terminal(message)).toEqual({ status: null, kind: 'unknown' });
+});
+
+it('takes the status that Codex wrote over one that the server quotes', () => {
+  expect(
+    terminal('unexpected status 401 Unauthorized: unexpected status 429 Too Many Requests: x'),
+  ).toEqual({ status: 401, kind: 'authentication' });
+});
+
 it("classifies Claude's unrecognized-model stderr tag as invalid-request", async () => {
   const unknown = await capture('claude-unknown-model');
   const envelope = JSON.parse(unknown.stdout) as Record<string, unknown>;

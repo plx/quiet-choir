@@ -15,6 +15,12 @@ import { absent, Collector, kindOf, maxListed, userHomeOf } from './instruction-
  *   CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md and every .md file below .claude/rules/. Nothing
  *   below cwd loads. A linked Git worktree inside its main checkout takes only CLAUDE.local.md from
  *   the directories of that checkout.
+ * - AGENTS.md and .claude/AGENTS.md from the same directories, but only when none of them has a
+ *   CLAUDE.md, .claude/CLAUDE.md or CLAUDE.local.md that loads and holds text besides frontmatter and
+ *   HTML comments. One such file at any level stops them all. The user's CLAUDE.md, also as
+ *   $HOME/.claude/CLAUDE.md above cwd, rules and --add-dir directories do not count, and no AGENTS.md
+ *   loads from an --add-dir directory. This is the default of a setting, `instructionFiles` of the
+ *   built-in plugin agents-md ("Project instructions" in /config).
  * - A rule whose frontmatter limits it to `paths` does not load, although its imports do. The
  *   pattern `**` alone is no limit.
  * - @path imports, up to four hops from the file that starts them, resolved against the real
@@ -37,14 +43,20 @@ import { absent, Collector, kindOf, maxListed, userHomeOf } from './instruction-
  *
  * Detection errs toward recording. It records these although the noted version skips them:
  *
- * - $HOME/.claude/CLAUDE.md and $HOME/.claude/rules/ with CLAUDE_CONFIG_DIR set and HOME an ancestor
- *   of cwd (2.1.283 loads them, 2.1.357 does not).
+ * - $HOME/.claude/CLAUDE.md, AGENTS.md and rules/ with CLAUDE_CONFIG_DIR set and HOME an ancestor of
+ *   cwd. 2.1.283 loads that CLAUDE.md, which then stops every AGENTS.md; 2.1.357 loads none of them.
+ * - AGENTS.md files beside a CLAUDE.md whose only text is a comment that Claude keeps, such as one
+ *   indented like code or one that never ends, and beside one that a rule or the user's CLAUDE.md
+ *   imports, because a file is read once, for the first use.
  * - An import followed by punctuation, such as `@notes.md.` (2.1.357 loads it, 2.1.283 does not).
  * - Imports in code, HTML blocks and frontmatter, and other text after an @ that names a file. Claude
  *   parses the file as Markdown first; a partial copy of that parser would miss imports that load.
  * - Rules whose `paths` value is not clearly a list of patterns.
- * - Imports of file types Claude does not read as text, files over 4 MiB, files that the
- *   claudeMdExcludes setting excludes, and skills with disable-model-invocation.
+ * - Imports of file types Claude does not read as text, files over 4 MiB, and skills with
+ *   disable-model-invocation.
+ * - Files that a setting stops: those that claudeMdExcludes excludes; every AGENTS.md when
+ *   instructionFiles is `claude-md` or `managed-only`, or when enabledPlugins turns agents-md off;
+ *   and with `managed-only` also every CLAUDE.md and rule.
  * - Skills, commands and agent definitions that the call cannot use. Claude lists skills and commands
  *   only to a call with the Skill tool, and agent definitions only to one with the Task tool, but a
  *   prompt of `/name` and the `agent` option load one without the tool. Of two with the same name,
@@ -55,10 +67,12 @@ import { absent, Collector, kindOf, maxListed, userHomeOf } from './instruction-
  * Not modelled, so these can load without a record:
  *
  * - What only a settings file turns on for an inherit call, because detection reads no settings: the
- *   output style that `outputStyle` selects, and the CLAUDE.md and rule files of --add-dir
- *   directories when its `env` block sets CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD.
- * - AGENTS.md and .claude/AGENTS.md, which load from the directories of the project level when none of
- *   them has a CLAUDE.md, .claude/CLAUDE.md or CLAUDE.local.md.
+ *   output style that `outputStyle` selects, the CLAUDE.md and rule files of --add-dir directories
+ *   when its `env` block sets CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD, and AGENTS.md files beside
+ *   a CLAUDE.md with text when instructionFiles is `claude-md-and-agents-md`. The last setting counts
+ *   in the user's settings and in the call's `settings` option, not in the project's.
+ * - AGENTS.md files when Claude skips every CLAUDE.md that would stop them: one over 4 MiB, or one that
+ *   the claudeMdExcludes setting excludes.
  * - Imports from outside cwd that the user approved for the project, and managed policy files.
  * - Auto-memory that a setting or variable moves, or whose project path is longer than 200
  *   characters (Claude shortens it with a hash).
@@ -125,13 +139,23 @@ async function canonical(path: string): Promise<string> {
 }
 
 /**
+ * The frontmatter that starts a file, also after a byte order mark. It ends at the first `---`, even
+ * inside a line.
+ */
+const frontmatterText = /^\ufeff?---[ \t]*\r?\n([\s\S]*?)---/u;
+
+/** Whether a CLAUDE.md file holds text for Claude: more than frontmatter and HTML comments. */
+function hasText(text: string): boolean {
+  return /\S/u.test(text.replace(frontmatterText, '').replace(/<!--[\s\S]*?(?:-->|$)/gu, ''));
+}
+
+/**
  * Whether a rule's frontmatter clearly limits it to some paths; such a rule does not load on its own.
  * This reads only the YAML that such a list needs. Anything else counts as no limit, so that the rule
  * is recorded.
  */
 function limitedToPaths(text: string): boolean {
-  // The block ends at the first `---`, even inside a line.
-  const frontmatter = /^---[ \t]*\r?\n([\s\S]*?)---/u.exec(text)?.[1] ?? '';
+  const frontmatter = frontmatterText.exec(text)?.[1] ?? '';
   const lines = frontmatter.split(/\r?\n/u).map((line) => line.replace(/(?:^|\s)#[^\n]*/u, ''));
   // Such a list item needs quotes to be a string: `- **/*.ts` makes the whole block invalid.
   if (lines.some((line) => /^\s*-\s+[*&!|>{[@`%]/u.test(line))) return false;
@@ -176,11 +200,15 @@ interface FileOptions {
   readonly counted?: 'rule' | 'skill' | 'command' | 'agent definition' | 'imported';
   /** Follow @imports; inside the working directory only, unless `anywhere`. */
   readonly imports?: 'cwd' | 'anywhere';
+  /** Text in this file keeps every AGENTS.md from loading. */
+  readonly stopsAgents?: boolean;
 }
 
 /** One detection pass: it records each real file once and counts what it does not list. */
 class ClaudeScan {
   public readonly found: Collector;
+  /** Whether a file with {@link FileOptions.stopsAgents} held text. */
+  public agentsStopped = false;
   readonly #cwd: string;
   readonly #home: string;
   readonly #seen = new Set<string>();
@@ -228,6 +256,7 @@ class ClaudeScan {
       this.found.sources.push({ scope, kind, path, sha256: file.sha256 });
       if (sort !== undefined) this.#counts.set(sort, count + 1);
     }
+    if (options.stopsAgents && hasText(file.head)) this.agentsStopped = true;
     if (imports !== undefined && hop < maxImportHops)
       for (const [, target = ''] of file.head.matchAll(importText))
         if (!(await this.#import(target, dirname(real), options, hop + 1))) break;
@@ -236,14 +265,19 @@ class ClaudeScan {
 
   /** Follow one @import; returns whether the lookup limit still allows another. */
   async #import(target: string, from: string, options: FileOptions, hop: number): Promise<boolean> {
+    const imported = {
+      ...options,
+      kind: 'claude-md',
+      counted: 'imported',
+      stopsAgents: false,
+    } as const;
     for (const path of importPaths(target)) {
       this.#lookups += 1;
       if (this.#lookups > maxImportLookups) return false;
       const resolved = path.startsWith('~/')
         ? join(this.#home, path.slice(2))
         : resolve(from, path);
-      if (await this.#file(resolved, { ...options, kind: 'claude-md', counted: 'imported' }, hop))
-        break;
+      if (await this.#file(resolved, imported, hop)) break;
     }
     return true;
   }
@@ -258,27 +292,32 @@ class ClaudeScan {
       await this.#file(path, { scope, kind: 'rule', counted: 'rule', imports });
   }
 
-  /** One CLAUDE.md file and its imports. */
-  public async claudeMd(
-    scope: InstructionSource['scope'],
-    path: string,
-    imports: 'cwd' | 'anywhere',
-  ): Promise<void> {
-    await this.#file(path, { scope, kind: 'claude-md', imports });
+  /** The user's CLAUDE.md and its imports. */
+  public async userClaudeMd(path: string): Promise<void> {
+    await this.#file(path, { scope: 'user', kind: 'claude-md', imports: 'anywhere' });
   }
 
-  /** The instruction files Claude reads from one canonical directory of the project level. */
+  /** The CLAUDE.md and rule files Claude reads from one canonical directory of the project level. */
   public async directory(
     scope: InstructionSource['scope'],
     directory: string,
     files: { readonly shared: boolean; readonly local: boolean },
   ): Promise<void> {
+    const options = { scope, kind: 'claude-md', imports: 'cwd', stopsAgents: true } as const;
     if (files.shared) {
-      await this.claudeMd(scope, join(directory, 'CLAUDE.md'), 'cwd');
-      await this.claudeMd(scope, join(directory, '.claude', 'CLAUDE.md'), 'cwd');
+      await this.#file(join(directory, 'CLAUDE.md'), options);
+      // In the home directory, this one is the user's file.
+      const stopsAgents = scope === 'project';
+      await this.#file(join(directory, '.claude', 'CLAUDE.md'), { ...options, stopsAgents });
       await this.rules(scope, join(directory, '.claude', 'rules'), 'cwd');
     }
-    if (files.local) await this.claudeMd(scope, join(directory, 'CLAUDE.local.md'), 'cwd');
+    if (files.local) await this.#file(join(directory, 'CLAUDE.local.md'), options);
+  }
+
+  /** The AGENTS.md files of one canonical directory of the project level, and their imports. */
+  public async agentsMd(scope: InstructionSource['scope'], directory: string): Promise<void> {
+    for (const path of [join(directory, 'AGENTS.md'), join(directory, '.claude', 'AGENTS.md')])
+      await this.#file(path, { scope, kind: 'agents', imports: 'cwd' });
   }
 
   /** The auto-memory index of the project that holds `root`. */
@@ -394,7 +433,7 @@ export async function detectClaudeInstructionSources(options: ClaudeInstructionO
   );
   if (options.inherit) {
     const configDir = resolve(given, options.configDir);
-    await scan.claudeMd('user', join(configDir, 'CLAUDE.md'), 'anywhere');
+    await scan.userClaudeMd(join(configDir, 'CLAUDE.md'));
     await scan.rules('user', join(configDir, 'rules'), 'anywhere');
     await scan.extensions('user', configDir);
     const { root, main, git } = await scan.checkout();
@@ -402,11 +441,17 @@ export async function detectClaudeInstructionSources(options: ClaudeInstructionO
     const directories = [cwd];
     for (let next = cwd; dirname(next) !== next; next = dirname(next))
       directories.unshift(dirname(next));
+    const scopeOf = (directory: string) => (directory === userHome ? 'user' : 'project');
+    const shared = (directory: string): boolean =>
+      root === main || !inside(main, directory) || inside(root, directory);
     for (const directory of directories)
-      await scan.directory(directory === userHome ? 'user' : 'project', directory, {
-        shared: root === main || !inside(main, directory) || inside(root, directory),
+      await scan.directory(scopeOf(directory), directory, {
+        shared: shared(directory),
         local: true,
       });
+    if (!scan.agentsStopped)
+      for (const directory of directories.filter(shared))
+        await scan.agentsMd(scopeOf(directory), directory);
     await scan.memory(configDir, main);
     const levels: string[] = [];
     for (let next = cwd; next !== userHome; next = dirname(next)) {

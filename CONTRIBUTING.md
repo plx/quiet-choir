@@ -396,8 +396,9 @@ with a local console-spy capture helper (`run-result-cli`, `pending-cli`, `run-p
 ## Harness protocol captures
 
 `test/fixtures/harness/` contains sanitized stdout/stderr and process exit codes captured with
-Claude Code 2.1.283 and codex-cli 0.157.1. The tests replay those bytes through fake executables; no
-credentials, network, or paid inference are needed. Exit 1 is the normal protocol-error path.
+Claude Code 2.1.283 and codex-cli 0.157.1, and for the Codex HTTP failures also 0.180.0. The tests
+replay those bytes through fake executables; no credentials, network, or paid inference are needed.
+Exit 1 is the normal protocol-error path.
 
 To refresh captures, use an isolated CLI configuration and a local fake API: set
 `ANTHROPIC_BASE_URL` and `CLAUDE_CONFIG_DIR` for Claude, or a custom Responses API provider in an
