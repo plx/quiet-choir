@@ -121,6 +121,48 @@ it('keeps a literal capabilityKeys tuple and widens the list when it is omitted'
   expect(review.capabilityKeys).toBeUndefined();
 });
 
+it.each(['timeoutMs', 'idleTimeoutMs', 'maxTurns', 'maxBudgetUsd'] as const)(
+  'rejects the role limit %s in capabilityKeys, also in a raw declaration (#619)',
+  (limit) => {
+    const declaration = {
+      name: 'limited',
+      revision: 1,
+      options: z.object({
+        prompt: z.string(),
+        tools: z.array(z.string()).optional(),
+        timeoutMs: z.number().optional(),
+        idleTimeoutMs: z.number().optional(),
+        maxTurns: z.number().optional(),
+        maxBudgetUsd: z.number().optional(),
+      }),
+      capabilities: { structuredOutput: 'none' },
+      capabilityKeys: ['tools', limit],
+    } as const;
+    const message = `Harness limited capabilityKeys cannot include ${limit}; it is a role limit`;
+    expect(() => defineHarness(declaration)).toThrow(message);
+    const workflow = defineWorkflow({
+      name: 'limited',
+      version: '1',
+      input: z.null(),
+      output: z.null(),
+      harnesses: [declaration as unknown as HarnessDeclaration],
+      run: () => Promise.resolve(null),
+    });
+    expect(() => checkedDefinition(workflow)).toThrow(message);
+  },
+);
+
+it('still accepts cwd in capabilityKeys, which strict call sites then lose', () => {
+  const placed = defineHarness({
+    name: 'placed',
+    revision: 1,
+    options: z.object({ prompt: z.string(), cwd: z.string().optional() }),
+    capabilities: { structuredOutput: 'none' },
+    capabilityKeys: ['cwd'],
+  });
+  expect(placed.capabilityKeys).toEqual(['cwd']);
+});
+
 // Sensitive option keys for public capability manifests (#247).
 const vaultOptions = z.object({
   prompt: z.string(),

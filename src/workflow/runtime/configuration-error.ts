@@ -1,4 +1,5 @@
 import { brandError, isBranded } from './error-brand.js';
+import { spellingAdvice } from './recovery-hint.js';
 
 /**
  * A workflow or adapter misconfiguration discovered before an effect launches anything: for
@@ -104,13 +105,14 @@ export class GrantRequiredError extends ConfigurationError {
      * and the run record could not keep it.
      */
     repeatRequireGrants = false,
+    /** Claude tools whose unrecognized names alone make the access exec. */
+    public readonly unrecognizedTools: readonly string[] = [],
   ) {
     const retry = repeatRequireGrants ? 'Retry with --require-grants and' : 'Retry with';
-    super(
-      classOnly
-        ? `Role ${profile} requires ${access} access for call-site capability overrides, which roster entry grants do not cover. ${retry} --grant ${access} or --grant all.`
-        : `Role ${profile} requires ${access} access. ${retry} --grant ${profile}, --grant ${access}, or --grant all.`,
-    );
+    const refusal = classOnly
+      ? `Role ${profile} requires ${access} access for call-site capability overrides, which roster entry grants do not cover. ${retry} --grant ${access} or --grant all.`
+      : `Role ${profile} requires ${access} access. ${retry} --grant ${profile}, --grant ${access}, or --grant all.`;
+    super(`${refusal}${spellingAdvice(unrecognizedTools)}`);
     this.name = 'GrantRequiredError';
   }
 }

@@ -10,7 +10,13 @@ through its callback's or observer's `context.exec`. Amended by #155: `HarnessDe
 keys are still neither persisted nor digested. Amended by #159: `ExecOptions.meta` labels a
 `ctx.exec` like `StepDefinition.meta`, so a helper whose one operation is an exec can record
 `{ integration, op }`; `quiet-choir/github` is such a helper
-([ADR 0044](0044-gh-backed-github-reads.md)).
+([ADR 0044](0044-gh-backed-github-reads.md)). Amended by #619: `capabilityKeys` cannot name a role
+limit (`timeoutMs`, `idleTimeoutMs`, `maxTurns` or `maxBudgetUsd`). A roster entry's limits are
+launch policy, which `--profile` and `--policy` may change on any resume, so they never reach
+`access`, `harnessCapabilities` or a grant digest. Listing one looked like a grant control and
+checked nothing. `defineHarness` now refuses it, which also covers a raw declaration, since every
+registration passes through it. Forwarding limits into grants was rejected: it would change grant
+digests, and a pin on a value the operator may override protects nothing.
 
 ## Context
 

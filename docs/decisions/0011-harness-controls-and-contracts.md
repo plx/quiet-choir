@@ -4,7 +4,8 @@
 
 Accepted. Amended by [ADR 0040](0040-grade-harness-versions-against-a-tested-range.md) (#143):
 exact-argv probes now run on any version the binary reports, and versions are graded against a
-range. Amended below (#341): Codex has one `effort` option.
+range. Amended below (#341): Codex has one `effort` option. Amended below (#781): Codex web search
+is a typed control.
 
 ## Context
 
@@ -61,3 +62,21 @@ and resume after a source migration. Codex calls recorded with the old shared `e
 (`option.effort`) change identity once; the replay check refuses them even under
 `--accept-code-change` and points to a fork that invalidates the step. Golden digests computed
 before the change pin both outcomes.
+
+## Amendment: Codex web search is a typed control (#781, 2026-12)
+
+`CodexOptions.webSearch` is `'disabled' | 'cached' | 'live'` and maps to Codex's `web_search` config
+key, which `config` no longer accepts. It is a capability control: strict call sites refuse it, a
+named grant pins it, and it enters identity as `option.webSearch` only when set, so existing calls
+keep their fingerprints and pins.
+
+- `live` is `exec`, the class of `networkAccess` and of the raw config key it replaces. `disabled`
+  and `cached` are `read`.
+- An unset mode sends nothing. Codex 0.157.1 and 0.160.0 then offer cached search under restricted
+  isolation, so pinning a value for every call would change what existing calls send. The released
+  `std.codex` fragments stay as they are for the same reason
+  ([ADR 0068](0068-standard-library-scope.md) section 5).
+- Under `requireGrants` a child may narrow its parent role's mode and not widen it. An unset mode
+  counts as `cached`, or as `live` under `inherit`, where the user's configuration decides. An unset
+  child role takes a narrower parent mode, as it takes a failing `onPermissionDenied`.
+- Saved manifests gain the option in record schema revision 24.

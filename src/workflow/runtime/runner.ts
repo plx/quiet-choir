@@ -1167,7 +1167,13 @@ export async function runWorkflow<
           }
         }
         if (kept) throw error;
-        throw new GrantRequiredError(error.profile, error.access, error.classOnly, true);
+        throw new GrantRequiredError(
+          error.profile,
+          error.access,
+          error.classOnly,
+          true,
+          error.unrecognizedTools,
+        );
       }
     }
     const matchedPolicy = new Set<number>();
@@ -2867,6 +2873,7 @@ export async function runWorkflow<
           let execution: AttemptPolicy;
           let profile: ResolvedRole;
           let legacyRequest: JsonValue;
+          let harnessInput: Readonly<Record<string, unknown>> | undefined;
           const registration = registry.definitions(children.definition).get(harness);
           if (!registration)
             throw new Error(
@@ -2920,6 +2927,7 @@ export async function runWorkflow<
               registration,
             );
             profile = resolvedProfile.profile;
+            harnessInput = resolvedProfile.authored;
             children.authority?.check(profile.name, harness, resolvedProfile.options, registration);
             schema = outputSchema();
             legacyRequest = jsonValue({
@@ -2947,7 +2955,10 @@ export async function runWorkflow<
             execution = resolvePolicy(
               id,
               harness,
-              data.options,
+              // The parsed model, so a registered schema's transform applies as for a roster entry.
+              data.options.model === undefined
+                ? data.options
+                : { ...(data.options as RoleRequest), model: resolvedProfile.options.model },
               adapter?.policyDefaults?.(harness) ?? {},
               policy,
               matchedPolicy,
@@ -3064,15 +3075,18 @@ export async function runWorkflow<
             ...(execution.requestedModel === null ? {} : { model: execution.requestedModel }),
             ...(execution.effort === null ? {} : { effort: execution.effort }),
           };
-          Object.assign(
-            applied,
-            Object.fromEntries(
-              Object.entries(policyOptions).filter(([key]) => native || Object.hasOwn(shape, key)),
+          const imposed = Object.fromEntries(
+            Object.entries(policyOptions).filter(
+              ([key, value]) =>
+                (native || Object.hasOwn(shape, key)) &&
+                (applied as Readonly<Record<string, unknown>>)[key] !== value,
             ),
           );
-          request = { ...request, options: applied };
+          request = { ...request, options: { ...applied, ...imposed } };
+          // A registered schema has parsed these options already, and parsing its output would apply
+          // its transforms again: check the authored input with the values policy changes instead.
           if (native) validateAgentOptions(harness, request.options);
-          else harnessOptions(registration, request.options);
+          else harnessOptions(registration, { ...harnessInput, ...imposed });
           const result = await effect({
             id,
             kind: 'agent',
@@ -4534,6 +4548,9 @@ function classifyRecoveryCause(
       profile: grant.profile,
       access: grant.access,
       ...(grant.classOnly ? { classOnly: true as const } : {}),
+      ...(grant.unrecognizedTools.length > 0
+        ? { unrecognizedTools: [...grant.unrecognizedTools] }
+        : {}),
     };
   if (
     found.some(

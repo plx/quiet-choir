@@ -6,6 +6,14 @@ export interface CodexOptions extends AgentOptions {
   readonly effort?: 'none' | 'minimal' | Effort | undefined;
   /** Network access for workspace-write; requires that sandbox explicitly. */
   readonly networkAccess?: boolean;
+  /**
+   * Codex's hosted web search, sent as `web_search`: `'disabled'` offers no search tool, `'cached'`
+   * searches without live web access, and `'live'` lets the search reach the web, which is exec
+   * access. Unset sends nothing and enters no step identity. Codex then uses its own default, which
+   * is cached under restricted isolation in the tested versions; with `isolation: 'inherit'` the
+   * user's `config.toml` decides.
+   */
+  readonly webSearch?: 'disabled' | 'cached' | 'live';
   /** Native Codex configuration profile (Codex `--profile`), unrelated to quiet-choir roles. */
   readonly harnessProfile?: string;
   /** Dotted native config keys with JSON-to-TOML values; owned settings and null are rejected. */

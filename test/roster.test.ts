@@ -767,6 +767,296 @@ describe('ctx.roster calls', () => {
   });
 });
 
+// ADR 0063 section 3: ctx.roster.X equals the harness client bound to the entry, so a schema's
+// transforms must apply once on every path, whatever the entry's options pass through first.
+describe('registered harness option transforms (#620)', () => {
+  const seen: unknown[] = [];
+  /** What an author writes; the schema's output type would show the transformed values. */
+  interface MappedOptions {
+    readonly prompt: string;
+    readonly tag?: string;
+    readonly owner?: string;
+    readonly model?: string;
+    readonly addDirs?: readonly string[];
+    readonly maxTurns?: number;
+  }
+  const mapped = defineHarness({
+    name: 'mapped',
+    revision: 1,
+    options: z.object({
+      prompt: z.string(),
+      // Each parse appends again, so a second one shows. A described workflow needs the piped
+      // output schema, because a bare transform has no JSON Schema.
+      tag: z
+        .string()
+        .transform((tag) => `${tag}!`)
+        .pipe(z.string())
+        .optional(),
+      // The output is not valid input, so a second parse fails.
+      owner: z
+        .string()
+        .transform((name) => ({ name }))
+        .pipe(z.object({ name: z.string() }))
+        .optional(),
+      model: z
+        .enum(['fast', 'deep'])
+        .transform((model) => `vendor/${model}`)
+        .pipe(z.string())
+        .optional(),
+      addDirs: z.array(z.string()).default(['base']),
+      maxTurns: z.number().int().max(20).optional(),
+    }) as unknown as z.ZodType<MappedOptions>,
+    capabilities: { structuredOutput: 'native' },
+    capabilityKeys: ['tag'],
+    access: (options) => {
+      seen.push(options.tag);
+      return options.tag === undefined || options.tag === 'a!' ? 'read' : 'exec';
+    },
+  });
+  const authored = { tag: 'a', owner: 'ann', model: 'fast' } as const;
+  const sent = {
+    prompt,
+    tag: 'a!',
+    owner: { name: 'ann' },
+    model: 'vendor/fast',
+    addDirs: ['base'],
+  };
+  const shared = { ...base, name: 'mapped-options', harnesses: [mapped] } as const;
+  const entry = { harness: 'mapped', ...authored } as const;
+
+  it('sends one request and fingerprint for an entry, a defaults block, a bound and a raw call', async ({
+    runs,
+  }) => {
+    const definitions = {
+      roster: defineWorkflow({
+        ...shared,
+        roster: defineRoster({ Tagger: entry }, { harnesses: [mapped] }),
+        run: async (ctx) => (await ctx.roster.Tagger.text('call', { prompt })).output,
+      }),
+      defaults: defineWorkflow({
+        ...shared,
+        defaults: { harnesses: { mapped: { ...authored } } },
+        run: async (ctx) => (await ctx.agent('mapped').text('call', { prompt })).output,
+      }),
+      bound: defineWorkflow({
+        ...shared,
+        run: async (ctx) =>
+          (await ctx.agent('mapped').bind(authored).text('call', { prompt })).output,
+      }),
+      raw: defineWorkflow({
+        ...shared,
+        run: async (ctx) =>
+          (await ctx.agent('mapped').text('call', { prompt, ...authored })).output,
+      }),
+    };
+    const fingerprints = new Set<string | undefined>();
+    for (const [path, definition] of Object.entries(definitions)) {
+      const fake = capture('ok');
+      const stateDir = await tempDir();
+      seen.length = 0;
+      await runs.run(definition, {
+        stateDir,
+        runId: 'mapped',
+        input: null,
+        adapters: { mapped: fake.adapter },
+      });
+      expect(fake.requests[0]?.options, path).toMatchObject(sent);
+      expect(seen.at(-1), path).toBe('a!');
+      expect(seen, path).not.toContain('a!!');
+      const record = await readRun({ stateDir, runId: 'mapped' });
+      expect(record.steps['call']?.request?.model, path).toBe('vendor/fast');
+      fingerprints.add(record.steps['call']?.fingerprint);
+    }
+    expect(fingerprints.size).toBe(1);
+  });
+
+  it('lets call addDirs replace a schema default, as on a bound call', async ({
+    stateDir,
+    runs,
+  }) => {
+    const fake = capture('ok');
+    const definition = defineWorkflow({
+      ...shared,
+      roster: defineRoster(
+        { Plain: { harness: 'mapped' }, Rooted: { harness: 'mapped', addDirs: ['own'] } },
+        { harnesses: [mapped] },
+      ),
+      async run(ctx) {
+        await ctx.roster.Plain.text('entry', { prompt, addDirs: ['c'] });
+        await ctx
+          .agent('mapped')
+          .bind({})
+          .text('bound', { prompt, addDirs: ['c'] });
+        await ctx.roster.Rooted.text('rooted', { prompt, addDirs: ['c'] });
+        return null;
+      },
+    });
+    await runs.run(definition, {
+      stateDir,
+      runId: 'dirs',
+      input: null,
+      adapters: { mapped: fake.adapter },
+    });
+    expect(fake.requests.map((request) => request.options.addDirs)).toEqual([
+      ['c'],
+      ['c'],
+      ['own', 'c'],
+    ]);
+  });
+
+  it('keeps a limit that the schema defaults in the fingerprint, as on a bound call', async ({
+    runs,
+  }) => {
+    const options: z.ZodType<{
+      readonly prompt: string;
+      readonly maxTurns?: number;
+      readonly maxBudgetUsd?: number;
+    }> = z.object({
+      prompt: z.string(),
+      maxTurns: z.number().int().positive().default(5),
+      maxBudgetUsd: z.number().positive().default(2),
+    });
+    const limited = defineHarness({
+      name: 'limited',
+      revision: 1,
+      options,
+      capabilities: { structuredOutput: 'native' },
+      access: () => 'read',
+    });
+    const parts = { ...base, name: 'limited-options', harnesses: [limited] } as const;
+    const definitions = {
+      bound: defineWorkflow({
+        ...parts,
+        run: async (ctx) => (await ctx.agent('limited').bind({}).text('call', { prompt })).output,
+      }),
+      defaults: defineWorkflow({
+        ...parts,
+        defaults: { harnesses: { limited: {} } },
+        run: async (ctx) => (await ctx.agent('limited').text('call', { prompt })).output,
+      }),
+      roster: defineWorkflow({
+        ...parts,
+        roster: defineRoster({ Limited: { harness: 'limited' } }, { harnesses: [limited] }),
+        run: async (ctx) => (await ctx.roster.Limited.text('call', { prompt })).output,
+      }),
+      // The entry's own limits are launch policy: they are sent, but are no part of the fingerprint.
+      set: defineWorkflow({
+        ...parts,
+        roster: defineRoster(
+          { Limited: { harness: 'limited', maxTurns: 3, maxBudgetUsd: 1 } },
+          { harnesses: [limited] },
+        ),
+        run: async (ctx) => (await ctx.roster.Limited.text('call', { prompt })).output,
+      }),
+    };
+    const fingerprints = new Set<string | undefined>();
+    for (const [path, definition] of Object.entries(definitions)) {
+      const fake = capture('ok');
+      const stateDir = await tempDir();
+      await runs.run(definition, {
+        stateDir,
+        runId: 'limited',
+        input: null,
+        adapters: { limited: fake.adapter },
+      });
+      expect(fake.requests[0]?.options, path).toMatchObject(
+        path === 'set' ? { maxTurns: 3, maxBudgetUsd: 1 } : { maxTurns: 10, maxBudgetUsd: 0.5 },
+      );
+      const record = await readRun({ stateDir, runId: 'limited' });
+      fingerprints.add(record.steps['call']?.fingerprint);
+    }
+    expect(fingerprints.size).toBe(1);
+  });
+
+  it('checks a limit from launch policy against the schema without parsing its output', async ({
+    stateDir,
+    runs,
+  }) => {
+    const fake = capture('ok');
+    const definition = defineWorkflow({
+      ...shared,
+      roster: defineRoster({ Tagger: entry }, { harnesses: [mapped] }),
+      run: async (ctx) => (await ctx.roster.Tagger.text('call', { prompt })).output,
+    });
+    const options = { stateDir, input: null, adapters: { mapped: fake.adapter } };
+    await expect(
+      runs.run(definition, {
+        ...options,
+        runId: 'over',
+        profileOverrides: [{ profile: 'Tagger', maxTurns: 21 }],
+      }),
+    ).rejects.toThrow('Invalid harness mapped options: maxTurns');
+    expect(fake.requests).toEqual([]);
+    await runs.run(definition, {
+      ...options,
+      runId: 'within',
+      profileOverrides: [{ profile: 'Tagger', maxTurns: 20 }],
+    });
+    expect(fake.requests[0]?.options).toMatchObject({ ...sent, maxTurns: 20 });
+  });
+
+  it('classifies and delegates an entry by its once-parsed options under requireGrants', async ({
+    stateDir,
+    runs,
+  }) => {
+    const child = defineWorkflow({
+      ...shared,
+      name: 'mapped-child',
+      roster: defineRoster(
+        // No model of its own: it takes the parent entry's, which its schema then maps once.
+        { Tagger: { harness: 'mapped', tag: 'a' } },
+        { harnesses: [mapped] },
+      ),
+      run: async (ctx) => (await ctx.roster.Tagger.text('call', { prompt })).output,
+    });
+    const definition = defineWorkflow({
+      ...shared,
+      requireGrants: true,
+      roster: defineRoster({ Tagger: entry }, { harnesses: [mapped] }),
+      children: [child],
+      async run(ctx) {
+        await ctx.roster.Tagger.text('call', { prompt });
+        return ctx.workflow('child', child, null);
+      },
+    });
+    const live = resolveCapabilities(definition);
+    expect(live.profiles['Tagger']).toMatchObject({
+      access: 'read',
+      harnesses: { mapped: { tag: 'a!', owner: { name: 'ann' }, model: 'vendor/fast' } },
+      harnessInputs: { mapped: authored },
+      harnessCapabilities: { mapped: { tag: 'a!' } },
+    });
+    expect(capabilityManifest(definition).profiles['Tagger']).not.toHaveProperty('harnessInputs');
+    const fake = capture('ok');
+    const record = await runs.run(definition, {
+      stateDir,
+      runId: 'granted',
+      input: null,
+      adapters: { mapped: fake.adapter },
+    });
+    expect(fake.requests.map((request) => request.options)).toMatchObject([
+      sent,
+      { prompt, tag: 'a!', model: 'vendor/fast' },
+    ]);
+    expect(JSON.stringify(record.capabilities)).not.toContain('harnessInputs');
+  });
+
+  it('keeps a role at exec when its harness refuses the empty placeholder prompt', () => {
+    const strict = defineHarness({
+      name: 'strict',
+      revision: 1,
+      options: z.object({ prompt: z.string().min(1) }),
+      capabilities: { structuredOutput: 'native' },
+      access: () => 'read',
+    });
+    const manifest = resolveCapabilities({
+      harnesses: [strict],
+      roster: { Reader: { harness: 'strict' } },
+    });
+    expect(manifest.profiles['Reader']?.harnessAccess).toEqual({ strict: 'exec' });
+  });
+});
+
 describe('launch overrides and grants', () => {
   it('raises an entry limit on resume with a profile override and records the entry', async ({
     stateDir,

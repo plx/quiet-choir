@@ -57,6 +57,12 @@ const result = await ctx.roster.Scout.object('review', {
 });
 ```
 
+Claude Code drops an unknown `tools` name without an error. `workflow validate` and
+`workflow execute` warn about a name in a roster entry or `defaults.claude.tools` that is neither a
+known built-in nor `mcp__…`, and suggest the closest one. Fix the spelling. Do not grant exec for
+it: an unknown name counts as exec access, so under `requireGrants` a typo shows as a missing exec
+grant, and the refusal then names the tool.
+
 ## Structured output and errors
 
 Object calls require an object-root schema and pass its JSON Schema through `--json-schema`.

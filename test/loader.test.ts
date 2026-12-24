@@ -224,6 +224,55 @@ export const invalid: number = 'wrong';`);
     expect(log).toHaveBeenCalledWith('debug', expect.stringContaining('step.completed double'));
   });
 
+  it('warns about an unknown Claude tool name on validate and execute, for each workflow (#780)', async () => {
+    const { file, root } = await fixture(`${imports}
+import { defineRoster } from ${JSON.stringify(join(projectRoot, 'src/workflow/runtime/roster.js'))};
+const child = defineWorkflow({
+  name: 'child', version: '1', input: z.null(), output: z.null(),
+  roster: defineRoster({ Fetcher: { harness: 'claude', tools: ['DatabaseQuery'] } }),
+  run: async () => null,
+});
+export default defineWorkflow({
+  name: 'typo', version: '1', input: z.null(), output: z.null(), children: [child],
+  roster: defineRoster({
+    Reader: { harness: 'claude', tools: ['Read', 'WebSerch'] },
+    Scout: { harness: 'claude', tools: ['WebSerch', 'mcp__docs__search'] },
+    Coder: { harness: 'codex' },
+  }),
+  run: async () => null,
+});`);
+    const warnings: string[] = [];
+    const runner = new WorkflowExecutor({
+      typecheckCache,
+      logger: {
+        log: (level, message) => {
+          if (level === 'warn') warnings.push(message);
+        },
+      },
+    });
+    const drops =
+      'Claude Code drops an unknown tool without an error, and an unknown name counts as exec access.';
+    const expected = [
+      `Workflow typo: roles Reader, Scout list the tool WebSerch, which is not a Claude Code tool this build knows (did you mean WebSearch?). ${drops}`,
+      `Workflow child: role Fetcher lists the tool DatabaseQuery, which is not a Claude Code tool this build knows. ${drops}`,
+    ];
+    await expect(runner.execute(plan(file))).resolves.toMatchObject({ ok: true });
+    expect(warnings).toEqual(expected);
+    warnings.length = 0;
+    await expect(
+      runner.execute({
+        ...plan(file),
+        kind: 'workflow.execute',
+        runId: 'typo',
+        stateDir: join(root, 'state'),
+        cwd: root,
+        resume: false,
+        input: null,
+      }),
+    ).resolves.toMatchObject({ ok: true, run: { status: 'completed' } });
+    expect(warnings).toEqual(expected);
+  });
+
   it('warns instead of throwing when a configuration selects a harness declared only by a dynamically invoked child', async () => {
     const { file, root } = await fixture(`import { z } from 'zod';
 import { defineWorkflow } from ${JSON.stringify(join(projectRoot, 'src/workflow/runtime/model.js'))};

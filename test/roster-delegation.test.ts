@@ -22,7 +22,12 @@ import { describeWorkflow } from '../src/workflow/runtime/definition.js';
 import type { WorkflowDeclaration } from '../src/workflow/runtime/child-model.js';
 import { delegateCapabilities } from '../src/workflow/runtime/child-profiles.js';
 import { profileGrantDigest, resolveCapabilities } from '../src/workflow/runtime/profiles.js';
-import type { ClaudeOptions, ExecutionPolicy } from '../src/workflow/runtime/model.js';
+import type {
+  ClaudeOptions,
+  CodexOptions,
+  ExecutionPolicy,
+  JsonValue,
+} from '../src/workflow/runtime/model.js';
 import { it } from './setup/state-dir.js';
 
 const base = { version: '1', input: z.null(), output: z.null() } as const;
@@ -230,6 +235,53 @@ describe('unit delegation ceilings', () => {
     );
     expect(delegated.manifest.profiles['Author']?.codex).toMatchObject({ effort: 'minimal' });
     expect(delegated.manifest.profiles['Tuned']?.codex).toMatchObject({ effort: 'high' });
+  });
+
+  it('lets a child narrow Codex web search, never widen it, and inherit a narrower mode (#781)', () => {
+    type Codex = Readonly<Record<string, JsonValue>>;
+    const delegate = (parent: Codex, child: Codex) =>
+      delegateCapabilities(
+        declaration('child', { Asker: { harness: 'codex', ...child } }),
+        resolveCapabilities({ roster: { Asker: { harness: 'codex', ...parent } } }),
+        ['all'],
+        {},
+        [],
+        {},
+        true,
+      );
+    const mode = (parent: Codex, child: Codex) =>
+      delegate(parent, child).manifest.profiles['Asker']?.codex.webSearch;
+    const inherit = { isolation: 'inherit' } as const;
+    expect(mode({ webSearch: 'live' }, { webSearch: 'cached' })).toBe('cached');
+    expect(mode({}, { webSearch: 'cached' })).toBe('cached');
+    // An unset child takes a narrower parent mode, and keeps Codex's default otherwise.
+    expect(mode({ webSearch: 'disabled' }, {})).toBe('disabled');
+    expect(mode({ webSearch: 'cached' }, {})).toBeUndefined();
+    expect(mode({ webSearch: 'live' }, {})).toBeUndefined();
+    // Under inherit the user's configuration decides an unset mode, so it counts as live.
+    expect(mode({ ...inherit, webSearch: 'cached' }, inherit)).toBe('cached');
+    expect(mode(inherit, { webSearch: 'live' })).toBe('live');
+    const refusal = 'Child role child.Asker exceeds parent role Asker: codex.webSearch.';
+    for (const [parent, child] of [
+      [{ webSearch: 'disabled' }, { webSearch: 'cached' }],
+      [{ ...inherit, webSearch: 'cached' }, { webSearch: 'live' }],
+    ] satisfies [Codex, Codex][])
+      expect(() => delegate(parent, child)).toThrow(refusal);
+    const asker = delegate({ webSearch: 'disabled' }, {});
+    expect(() => {
+      asker.check('Asker', 'codex', { prompt: 'x', webSearch: 'cached' } as CodexOptions);
+    }).toThrow(refusal);
+    // A Claude entry cannot run on Codex, so the parent's text role does not have to match there.
+    const reader = delegateCapabilities(
+      declaration('child', { Reader: { harness: 'claude' } }),
+      resolveCapabilities({ defaults: { codex: { webSearch: 'disabled' } } }),
+      [],
+      {},
+      [],
+      { profiles: { Reader: 'text' } },
+      true,
+    );
+    expect(reader.manifest.profiles['Reader']?.codex).not.toHaveProperty('webSearch');
   });
 
   // Literal addDirs membership is transitive (#707): a grandchild is checked against its middle

@@ -10,7 +10,11 @@ import {
 import type { CliErrorCode } from '../runtime/run-errors.js';
 import type { JsonValue } from '../runtime/model.js';
 import { hasRecordedWork, recordSchemaDrift } from '../runtime/record.js';
-import { resumableWhenEmpty, type RecoveryCause } from '../runtime/recovery-hint.js';
+import {
+  resumableWhenEmpty,
+  spellingAdvice,
+  type RecoveryCause,
+} from '../runtime/recovery-hint.js';
 import type { RunRecord } from '../runtime/store.js';
 
 // The runtime builds its own refusal commands, so these live there; they stay importable here.
@@ -100,9 +104,11 @@ function failedNext(
       // class admits it.
       return [
         {
-          why: cause.classOnly
-            ? `Role ${cause.profile} needs ${cause.access} access for call-site capability overrides, which roster entry grants do not cover; grant the access class and resume. The grant is saved for later resumes, and completed steps are reused.`
-            : `Role ${cause.profile} needs ${cause.access} access; grant it and resume. The grant is saved for later resumes, and completed steps are reused.`,
+          why: `${
+            cause.classOnly
+              ? `Role ${cause.profile} needs ${cause.access} access for call-site capability overrides, which roster entry grants do not cover; grant the access class and resume. The grant is saved for later resumes, and completed steps are reused.`
+              : `Role ${cause.profile} needs ${cause.access} access; grant it and resume. The grant is saved for later resumes, and completed steps are reused.`
+          }${spellingAdvice(cause.unrecognizedTools)}`,
           argv: resume(
             launcher,
             run,

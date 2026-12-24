@@ -234,7 +234,8 @@ outcomes, re-finalizing with no repeated work; a run-budget stop suggests resumi
 value of the cap's flag or the flag off; an effect failure or a cancellation suggests a plain
 `--resume`. A dry-run gets no hint, and a run that recorded no step or map gets one only for a grant
 failure. `recoveryCause` is the typed cause behind the hint (`kind` `grant` with `profile`, `access`
-and, for call-site capability overrides, `classOnly`, `divergence`, `map-changed` with `mapperOnly`,
+and, for call-site capability overrides, `classOnly`, plus `unrecognizedTools` when only unknown
+Claude tool names make the access exec, `divergence`, `map-changed` with `mapperOnly`,
 `configuration`, `budget` with `flag`, `authoring`, `effect` or `cancelled`), saved on every failed
 or cancelled run even without a hint; it selects a failed run's `next` entries and is absent after
 success and on records from older builds. The CLI appends the hint only to this invocation's

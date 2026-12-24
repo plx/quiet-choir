@@ -131,7 +131,11 @@ export interface HarnessDefinition<
   readonly name: N;
   /** Positive revision; bump when existing recorded options change meaning. */
   readonly revision: number;
-  /** Object schema; defineHarness makes its top-level unknown-key handling strict. */
+  /**
+   * Object schema; defineHarness makes its top-level unknown-key handling strict. An adapter gets
+   * the output of one parse of the merged role and call options. Transforms must be pure, because
+   * other parses only check.
+   */
   readonly options: z.ZodType<O>;
   /** Discoverable features and structured-client availability. */
   readonly capabilities: C;
@@ -141,6 +145,9 @@ export interface HarnessDefinition<
    * Capability controls that roles own under `strictProfiles`; adapters remain responsible for
    * enforcing them.
    * Under `strictProfiles` the workflow's `ctx.agent(name)` option type omits a literal list's keys.
+   * `defineHarness` rejects unknown keys, `profile` and the role limits `timeoutMs`,
+   * `idleTimeoutMs`, `maxTurns` and `maxBudgetUsd`: launch overrides can change a limit on any
+   * resume, so no grant can pin it.
    */
   readonly capabilityKeys?: K;
   /**
@@ -154,7 +161,11 @@ export interface HarnessDefinition<
    * runtime call options roles cannot set.
    */
   readonly sensitiveOptions?: readonly (keyof O & string)[];
-  /** Pure access classification of partial role or resolved call options; omission conservatively requires exec access. */
+  /**
+   * Pure access classification of partial role or resolved call options, already parsed by
+   * `options`; omission conservatively requires exec access. Do not decide on `timeoutMs`,
+   * `idleTimeoutMs`, `maxTurns` or `maxBudgetUsd`: a roster entry's limits are not passed to it.
+   */
   readonly access?: (options: Partial<O>) => AccessClass;
   /** Construct an adapter from operator configuration, outside effect identity. */
   readonly createAdapter?: (config: JsonValue) => HarnessAdapter<O>;

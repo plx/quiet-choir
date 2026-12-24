@@ -1,6 +1,9 @@
 import { retryPolicySchema } from '../workflow/runtime/policy.js';
 import { agentWorktreeSchema } from '../workflow/runtime/agent-isolation.js';
-import { profileForbiddenHarnessOptions } from '../workflow/runtime/registered-option-keys.js';
+import {
+  profileForbiddenHarnessOptions,
+  roleLimitKeys,
+} from '../workflow/runtime/registered-option-keys.js';
 import { z } from 'zod';
 import type { AgentOptions } from '../workflow/runtime/model.js';
 import type { HarnessCapabilities, HarnessDefinition } from '../workflow/runtime/harness-model.js';
@@ -114,9 +117,15 @@ export function defineHarness<
   ])
     if (!Object.hasOwn(shape, key))
       throw new Error(`Harness ${definition.name} refers to unknown option ${key}.`);
-  if ((definition.capabilityKeys as readonly string[] | undefined)?.includes('profile'))
+  const capabilityKeys: readonly string[] = definition.capabilityKeys ?? [];
+  if (capabilityKeys.includes('profile'))
     throw new Error(
       `Harness ${definition.name} capabilityKeys cannot include profile; profile names the call's role.`,
+    );
+  const limit = roleLimitKeys.find((key) => capabilityKeys.includes(key));
+  if (limit !== undefined)
+    throw new Error(
+      `Harness ${definition.name} capabilityKeys cannot include ${limit}; it is a role limit, which launch overrides can change, so no grant can pin it.`,
     );
   for (const key of definition.policy ?? [])
     if (

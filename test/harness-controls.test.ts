@@ -24,6 +24,7 @@ import {
   validateConfig,
   tomlLiteral,
 } from '../src/workflow/runtime/agent-controls.js';
+import { planInvocation } from '../src/harnesses/invocation.js';
 import { snapshotImages } from '../src/workflow/runtime/images.js';
 import {
   MAX_PROJECT_INSTRUCTIONS,
@@ -150,6 +151,7 @@ it('passes every Codex control, preserves TOML values, snapshots images, and sep
     model: 'model',
     sandbox: 'workspace-write',
     networkAccess: true,
+    webSearch: 'live',
     isolation: 'inherit',
     harnessProfile: 'native',
     config: {
@@ -179,6 +181,7 @@ it('passes every Codex control, preserves TOML values, snapshots images, and sep
       'native',
       'model_reasoning_effort="max"',
       'sandbox_workspace_write.network_access=true',
+      'web_search="live"',
       'features.test=true',
       '--add-dir',
       join(directory, 'extra'),
@@ -414,6 +417,7 @@ it('rejects typed enum conflicts, bypass settings and config shadowing before sp
     ['claude', { settings: { permissions: { defaultMode: 'bypassPermissions' } } }],
     ['codex', { effort: 'ultra' }],
     ['codex', { networkAccess: true }],
+    ['codex', { webSearch: 'on' }],
     ['codex', { config: { thing: null } }],
   ];
   for (const [provider, options] of invalid)
@@ -436,6 +440,7 @@ it('rejects typed enum conflicts, bypass settings and config shadowing before sp
     'sandbox_workspace_write.network_access',
     'sandbox_workspace_write',
     'sandbox_workspace_write.writable_roots',
+    'web_search',
     'profiles',
     'profile',
     '"model"',
@@ -444,6 +449,25 @@ it('rejects typed enum conflicts, bypass settings and config shadowing before sp
       validateConfig({ [key]: 'value' });
     }).toThrow();
   expect(() => tomlLiteral({ value: [null] })).toThrow('null');
+});
+
+it('sends Codex web search only when set, and names webSearch for its raw spellings (#781)', () => {
+  const plan = (options: object) =>
+    planInvocation({
+      harness: 'codex',
+      cwd: directory,
+      outputSchema: null,
+      options: { prompt: 'x', ...options },
+    }).argv.filter((arg) => arg.includes('web_search'));
+  expect(plan({})).toEqual([]);
+  for (const webSearch of ['disabled', 'cached', 'live'] as const)
+    expect(plan({ webSearch })).toEqual([`web_search="${webSearch}"`]);
+  expect(() => plan({ config: { web_search: 'live' } })).toThrow(
+    'Codex config web_search is owned by webSearch; use its typed option.',
+  );
+  expect(() => plan({ extraArgs: ['--search'] })).toThrow(
+    'extraArgs "--search" is owned by webSearch; use its typed option.',
+  );
 });
 
 const semanticOptions: ['claude' | 'codex', object][] = [
@@ -467,6 +491,7 @@ const semanticOptions: ['claude' | 'codex', object][] = [
   ['codex', { effort: 'xhigh' }],
   ['codex', { effort: 'none' }],
   ['codex', { networkAccess: true }],
+  ['codex', { webSearch: 'cached' }],
   ['codex', { isolation: 'inherit', harnessProfile: 'native' }],
   ['codex', { config: { 'features.test': true } }],
   ['codex', { addDirs: ['more'] }],

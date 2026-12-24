@@ -48,6 +48,7 @@ export const claudeCapabilityKeys: readonly [
 export const codexCapabilityKeys: readonly [
   'sandbox',
   'networkAccess',
+  'webSearch',
   'config',
   'harnessProfile',
   'addDirs',
@@ -57,6 +58,7 @@ export const codexCapabilityKeys: readonly [
 ] = [
   'sandbox',
   'networkAccess',
+  'webSearch',
   'config',
   'harnessProfile',
   'addDirs',

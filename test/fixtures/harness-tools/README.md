@@ -36,6 +36,11 @@ exactly one tool use, that the MCP stream has no `tool_search` item, and, withou
 the event and item types match the checked-in capture. A change in Codex's item shapes therefore
 fails the run.
 
+The job's `codex-web-search-modes` case has no capture. It sends one restricted call per `webSearch`
+mode and reads the tools of the request. On 0.157.1 and 0.160.0 (December 24, 2026), `disabled`
+offers no `web_search` tool, `cached` offers it with `external_web_access: false`, `live` with
+`external_web_access: true`, and a call that sets no mode gets what `cached` gets.
+
 Refresh with `npm run build && npm run test:contract -- --tools --refresh`, review both files, and
 run `npm run test:contract -- --tools` once more. `test/harness.test.ts` replays these files through
 `HarnessStream` and `CodexProtocol` without the CLI.

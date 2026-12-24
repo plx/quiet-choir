@@ -11,6 +11,7 @@ import type {
 } from './profiles-model.js';
 import { ConfigurationError } from './configuration-error.js';
 import { digest } from './json.js';
+import { roleLimitKeys } from './registered-option-keys.js';
 import { compileRoster } from './roster.js';
 import {
   declaredRoleNames,
@@ -38,7 +39,7 @@ export interface ChildCapabilities {
 /** Clamp resource limit fields to a ceiling, keeping an undefined ceiling field unconstrained. */
 function clampLimits<T extends ProfileLimits>(values: T, ceiling: ProfileLimits): T {
   const result = { ...values };
-  for (const field of ['timeoutMs', 'idleTimeoutMs', 'maxTurns', 'maxBudgetUsd'] as const)
+  for (const field of roleLimitKeys)
     if (ceiling[field] !== undefined)
       Object.assign(result, {
         [field]: Math.min(result[field] ?? ceiling[field], ceiling[field]),
@@ -51,6 +52,16 @@ function narrows(rule: string, parent: string): boolean {
     rule === parent ||
     (!parent.includes('(') && rule.startsWith(`${parent}(`) && rule.endsWith(')'))
   );
+}
+
+const webSearchRank = { disabled: 0, cached: 1, live: 2 } as const;
+
+/**
+ * How far a Codex role's web search reaches. An unset mode is Codex's own default: cached under
+ * restricted isolation, and whatever the user's configuration says, so at most live, under inherit.
+ */
+function webSearchReach(codex: ResolvedRole['codex']): number {
+  return webSearchRank[codex.webSearch ?? (codex.isolation === 'inherit' ? 'live' : 'cached')];
 }
 
 /** The effective denial policy a provider call gets from a role, before call options. */
@@ -128,6 +139,8 @@ function subset(child: ResolvedRole, parent: ResolvedRole, label: string): void 
         reject(`${harness}.${field}`);
     }
   }
+  if (runs('codex') && webSearchReach(child.codex) > webSearchReach(parent.codex))
+    reject('codex.webSearch');
   if (
     runs('claude') &&
     !(parent.claude.disallowedTools ?? []).every((rule) =>
@@ -270,9 +283,18 @@ export function delegateCapabilities(
         : {}),
     };
   };
+  // An unset web-search mode takes a ceiling's narrower one, so a restriction on the parent role
+  // need not be repeated on each child role that can run on Codex.
+  const inheritWebSearch = (role: ResolvedRole, ceiling: ResolvedRole): ResolvedRole =>
+    (role.harness ?? 'codex') === 'codex' &&
+    role.codex.webSearch === undefined &&
+    ceiling.codex.webSearch !== undefined &&
+    webSearchReach(ceiling.codex) < webSearchReach(role.codex)
+      ? { ...role, codex: { ...role.codex, webSearch: ceiling.codex.webSearch } }
+      : role;
   const checkProfile = (name: string, role: ResolvedRole): ResolvedRole => {
     const ceiling = bound(name);
-    const inherited = inheritDenials(name, role, ceiling);
+    const inherited = inheritWebSearch(inheritDenials(name, role, ceiling), ceiling);
     const label = `${definition.name}.${name}`;
     pinned(inherited, ceiling, label);
     subset(inherited, ceiling, label);
@@ -296,26 +318,22 @@ export function delegateCapabilities(
     // Clamp to the effective ceiling here too: a grandchild otherwise treats the child's larger
     // declared limit as its own ceiling and can exceed the root's cap.
     const clamped = clampLimits(role, ceiling);
+    // A registered harness block without a model takes the ceiling's. The authored copy takes the
+    // ceiling's authored model, so the child's own parse applies a model transform once.
+    const harnesses = { ...clamped.harnesses };
+    const harnessInputs = { ...clamped.harnessInputs };
+    for (const [harness, controls] of Object.entries(harnesses)) {
+      const model = ceiling.harnesses?.[harness]?.['model'];
+      if (controls['model'] !== undefined || typeof model !== 'string') continue;
+      harnesses[harness] = { ...controls, model };
+      harnessInputs[harness] = {
+        ...harnessInputs[harness],
+        model: ceiling.harnessInputs?.[harness]?.['model'] ?? model,
+      };
+    }
     const inherited: ResolvedRole = {
       ...clamped,
-      ...(clamped.harnesses === undefined
-        ? {}
-        : {
-            harnesses: Object.fromEntries(
-              Object.entries(clamped.harnesses).map(([harness, controls]) => {
-                const model = ceiling.harnesses?.[harness]?.['model'];
-                return [
-                  harness,
-                  {
-                    ...controls,
-                    ...(controls['model'] === undefined && typeof model === 'string'
-                      ? { model }
-                      : {}),
-                  },
-                ];
-              }),
-            ),
-          }),
+      ...(clamped.harnesses === undefined ? {} : { harnesses, harnessInputs }),
       claude: {
         ...clamped.claude,
         ...(role.claude.model === undefined && ceiling.claude.model !== undefined
@@ -356,7 +374,7 @@ export function delegateCapabilities(
         checkProfile(name, { ...role, [harness]: { ...role[harness], ...call } });
       } else {
         if (!definition) throw new Error(`Missing harness definition ${harness}.`);
-        const { access, controls } = registeredCapabilities(definition, call);
+        const { access, controls } = registeredCapabilities(definition, { ...call });
         checkProfile(name, {
           ...role,
           harnessAccess: { ...role.harnessAccess, [harness]: access },

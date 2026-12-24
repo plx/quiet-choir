@@ -148,8 +148,9 @@ Under `requireGrants`, child models/effort inherit the mapped parent's values wh
 delegated parent limits. The child's entries remain the source of its requested tools; mapping never
 promotes it to additional parent tools. A delegated role that fails on permission denials stays
 failing: a child role that omits `onPermissionDenied` inherits `fail`, and an explicit child entry
-or Claude call `warn` is refused. Workflow JavaScript remains trusted operator code, not a security
-sandbox.
+or Claude call `warn` is refused. Codex [`webSearch`](harness-controls.md#typed-controls) works
+alike: a child role that sets none takes a narrower mode from its parent role, and a wider one is
+refused. Workflow JavaScript remains trusted operator code, not a security sandbox.
 
 ### Observation
 

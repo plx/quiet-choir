@@ -341,6 +341,38 @@
   constant, which changes only with its behaviour. A run started before this release that completed
   items in such a pattern needs `--accept-code-change` once. Your own `ctx.map` calls, and those of
   `std.flow`, are identified as before.
+- Warn about a Claude tool name that no known tool has (#780). Claude Code drops such a name without
+  an error, so `tools: ['Read', 'WebSerch']` ran without the search tool, and under `requireGrants`
+  it only looked like a missing exec grant. `workflow validate` and `workflow execute` now name the
+  workflow, the roles, the tool and the closest known one, for roster entries and
+  `defaults.claude.tools`. `mcp__` names are not reported, and nothing is refused that was accepted
+  before. A grant refusal, its recovery hint and its `next` entry name the tool when it alone makes
+  the access exec, also for a raw call; the record keeps it as `recoveryCause.unrecognizedTools`.
+- Add `webSearch: 'disabled' | 'cached' | 'live'` to the Codex options (#781; amends ADR 0011). It
+  sets the hosted search tool that Codex offers the model. `live` is `exec` access, like
+  `networkAccess`; the other modes are `read`. A call that sets nothing keeps its fingerprint and
+  Codex's own default, which is cached search in the tested versions, also for the `std.codex`
+  fragments: add `webSearch: 'disabled'` to an entry that must not search.
+  `config: { web_search: … }` and `extraArgs: ['--search']` are refused and name the option. A run
+  whose completed Codex step used that `config` key must finish on the older build or be forked.
+  Strict call sites refuse the option, named grants pin it, and under `requireGrants` a child role
+  may narrow its parent's mode, takes a narrower one when it sets none, and cannot widen it. Run
+  records use schema revision 27.
+- Apply a registered harness's option transforms once (#620; amends ADR 0005). Options from a roster
+  entry or `defaults.harnesses` went through the schema twice, so with `s => s + '!'` a roster call
+  sent `a!!` where `bind` sent `a!`, and a transform to another type failed every call. A roster
+  call, a bound call and a raw call with the same options now send the same request with the same
+  fingerprint, and `access` sees the values the adapter gets. A raw or bound `model` is now sent as
+  the schema transforms it. The request, access class, grant digest or fingerprint changes only
+  where the second parse changed a value: for a transform that changes its own output, and for a
+  roster call that passes `addDirs` when the entry has none and the schema has a default list, which
+  the call now replaces, as on a bound call. A completed step of such a call does not match on
+  resume: finish the run on the older build, or fork it.
+- Refuse a role limit in a registered harness's `capabilityKeys` (#619; amends ADR 0027).
+  `defineHarness` now rejects `timeoutMs`, `idleTimeoutMs`, `maxTurns` and `maxBudgetUsd` there, and
+  so does loading a workflow that registers a raw declaration. A roster entry's limits never reached
+  the harness's `access` function or a grant check, so such a key looked like a grant control and
+  checked nothing. Remove the key, and do not decide `access` on a limit.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

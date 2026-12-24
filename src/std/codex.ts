@@ -10,6 +10,9 @@
  * and `std.personas` fragments, which are Claude-only, do not spread onto them. Codex has no
  * standing system prompt: prepend a persona's `appendSystemPrompt` text to the call's prompt instead.
  *
+ * They set no `webSearch`, so each keeps Codex's own default, which offers cached web search. Switch
+ * it off on the entry: `{ ...std.codex.Text, webSearch: 'disabled' }`.
+ *
  * @module
  */
 

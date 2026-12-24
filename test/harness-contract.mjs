@@ -22,8 +22,10 @@ const selected = process.argv
   .find((arg) => arg.startsWith('--cases='))
   ?.slice(8)
   .split(',');
+/** Asserts the web-search tool that each `webSearch` mode offers; it has no capture to refresh. */
+const webSearchModes = 'codex-web-search-modes';
 const scenarios = tools
-  ? ['codex-mcp-tool-success', 'codex-web-search-success']
+  ? ['codex-mcp-tool-success', 'codex-web-search-success', webSearchModes]
   : usage
     ? ['codex-usage-success']
     : [
@@ -181,9 +183,79 @@ async function assertToolCapture(name, result, api) {
   await parser.finish();
   assert.equal(parser.diagnostics('')['toolUses'], 1, `${name}: HarnessStream toolUses`);
 }
+/**
+ * Send one restricted call per `webSearch` mode and compare the search tool each request offers. The
+ * loopback provider comes from `config`, because restricted isolation skips config.toml.
+ */
+async function assertWebSearchModes() {
+  const offered = { unset: false, disabled: undefined, cached: false, live: true };
+  for (const [mode, access] of Object.entries(offered)) {
+    const cwd = join(directory, `web-search-${mode}`);
+    const home = join(cwd, 'configuration');
+    await mkdir(home, { recursive: true });
+    const api = await fakeApi('codex-text-success');
+    const request = {
+      harness: 'codex',
+      cwd,
+      outputSchema: null,
+      options: {
+        prompt: 'Local contract fixture only.',
+        skipGitRepoCheck: true,
+        model: 'gpt-5.5',
+        ...(mode === 'unset' ? {} : { webSearch: mode }),
+        config: {
+          model_provider: 'fixture',
+          'model_providers.fixture.name': 'Local contract API',
+          'model_providers.fixture.base_url': `${api.url}/v1`,
+          'model_providers.fixture.wire_api': 'responses',
+          'model_providers.fixture.env_key': 'QUIET_CHOIR_FAKE_API_KEY',
+          'model_providers.fixture.requires_openai_auth': false,
+          'model_providers.fixture.request_max_retries': 0,
+        },
+      },
+    };
+    const plan = new CliHarness().plan(request);
+    const invocation = await materializeInvocation(plan, request);
+    try {
+      const result = await execute('codex', invocation.args, plan.stdin, cwd, {
+        PATH: process.env['PATH'],
+        HOME: cwd,
+        TMPDIR: cwd,
+        TERM: 'dumb',
+        NO_COLOR: '1',
+        CODEX_HOME: home,
+        QUIET_CHOIR_FAKE_API_KEY: 'sk-quiet-choir-fake',
+      });
+      assert.equal(result.code, 0, `webSearch ${mode}: ${result.stderr}\n${result.stdout}`);
+      const requests = api.requests.filter((sent) => sent.url.includes('responses'));
+      assert(requests.length > 0, `webSearch ${mode}: no request reached the local API`);
+      for (const sent of requests)
+        assert.deepEqual(
+          sent.tools
+            .filter((tool) => tool.type === 'web_search')
+            .map((tool) => tool.externalWebAccess),
+          access === undefined ? [] : [access],
+          `webSearch ${mode}: unexpected web_search tool`,
+        );
+    } finally {
+      await invocation.dispose();
+      await api.close();
+    }
+  }
+  const version = await execute('codex', ['--version'], '', directory, {
+    PATH: process.env['PATH'],
+  });
+  console.log(
+    `${webSearchModes}: ${version.stdout.trim()}, ${Object.keys(offered).join(', ')} offer the documented tool`,
+  );
+}
 
 try {
-  for (const name of scenarios.filter((name) => !selected || selected.includes(name))) {
+  if (scenarios.includes(webSearchModes) && (!selected || selected.includes(webSearchModes)))
+    await assertWebSearchModes();
+  for (const name of scenarios.filter(
+    (name) => name !== webSearchModes && (!selected || selected.includes(name)),
+  )) {
     const provider = name.startsWith('claude') ? 'claude' : 'codex';
     const cwd = join(directory, name);
     await mkdir(cwd);

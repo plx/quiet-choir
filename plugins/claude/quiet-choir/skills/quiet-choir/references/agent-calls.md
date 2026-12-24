@@ -332,4 +332,5 @@ map to parent roles of the same name (or the `ctx.workflow` `options.profiles` r
 explicitly), and missing or insufficient roles fail before child effects. Child tool exposure cannot
 grow; mapped parent model and effort defaults and limit overrides pass down, and limits are bounded
 by the parent. A parent `onPermissionDenied: 'fail'` passes down too; a child cannot weaken it to
-`warn`. Root concurrency and budgets span every frame. See [child workflows](child-workflows.md).
+`warn`. A narrower Codex `webSearch` passes down the same way, and a child cannot widen it. Root
+concurrency and budgets span every frame. See [child workflows](child-workflows.md).

@@ -245,6 +245,11 @@ export const roster = defineRoster({
 });
 ```
 
+The Codex fragments set no `webSearch`, so they keep Codex's default, which is cached search
+([harness controls](harness-controls.md#typed-controls)). Released fragments change only under a new
+name ([ADR 0068](decisions/0068-standard-library-scope.md) section 5), so switch search off on the
+entry: `{ ...std.codex.Text, webSearch: 'disabled' }`.
+
 The Codex fragments carry no `maxTurns` or `maxBudgetUsd`: those are Claude-only limits that
 `CodexOptions` does not have, so a Codex entry cannot set them (and a spread that adds one, or
 `tools`, fails typecheck like any other Claude key on a Codex entry). The tier, limits and persona
@@ -694,8 +699,17 @@ Read/Grep/Glob/WebSearch/WebFetch imply `read`; Edit/Write/NotebookEdit imply `w
 unknown/MCP tools imply `exec`. Codex read-only implies `read`, workspace-write implies `write`. An
 entry's access is its pinned harness's alone, so a tool-less Claude entry is `none` and a read-only
 Codex entry is `read`; the unused harness blocks stay at the text baseline. Native
-configuration/agent/escape/env controls, explicit inherited mode, plugins, and enabled network
-access are classified as exec access, and Codex additional directories as write access.
+configuration/agent/escape/env controls, explicit inherited mode, plugins, enabled network access
+and Codex `webSearch: 'live'` are classified as exec access, and Codex additional directories as
+write access. Codex `webSearch: 'cached'`, which is also Codex's default, stays `read`.
+
+Claude Code drops a tool name it does not know without an error, so a misspelled built-in such as
+`WebSerch` leaves the role without the tool, and with `exec` access. `workflow validate` and
+`workflow execute` therefore log a warning for each such name in a roster entry or
+`defaults.claude.tools`, naming the workflow, its roles and the closest known tool. Names that start
+with `mcp__` are never reported. The name still counts as `exec`, and a newer Claude Code may add a
+tool that this build does not know, so it is a warning and not an error. Under `requireGrants`, a
+refusal that only such a name causes says so: check the spelling before you grant.
 
 ### The manifest and requiredGrants
 
@@ -799,15 +813,16 @@ raw call site and `bind` reject the capability keys, and those keys belong on a 
 `ctx.codex` and `ctx.agent(name)` options, so that call fails typecheck and `workflow validate` with
 `load.typecheck` instead of failing when the call runs. Claude's keys are tools, allowedTools,
 disallowedTools, permissionMode, agent, agents, plugins, mcpServers, strictMcpConfig, settings,
-addDirs, extraArgs, env and isolation; Codex's are sandbox, networkAccess, config, harnessProfile,
-addDirs, extraArgs, env and isolation. The same exported lists (`claudeCapabilityKeys`,
-`codexCapabilityKeys`) drive the runtime check. `isolation` stays available as `'restricted'` only;
-`worktree` is not a capability key, so every checkout selection still compiles. A registered
-harness's literal `capabilityKeys` are removed the same way. The removed keys are typed as optional
-`never` properties, so a pre-built options variable or an explicit `undefined` is rejected too, not
-only a fresh object literal. An omitted `strictProfiles` or a literal `false` types the raw keys; a
-non-literal `boolean` also stays permissive and leaves the decision to the runtime. A helper typed
-with a bare `WorkflowContext` stays permissive (the runtime check still applies).
+addDirs, extraArgs, env and isolation; Codex's are sandbox, networkAccess, webSearch, config,
+harnessProfile, addDirs, extraArgs, env and isolation. The same exported lists
+(`claudeCapabilityKeys`, `codexCapabilityKeys`) drive the runtime check. `isolation` stays available
+as `'restricted'` only; `worktree` is not a capability key, so every checkout selection still
+compiles. A registered harness's literal `capabilityKeys` are removed the same way. The removed keys
+are typed as optional `never` properties, so a pre-built options variable or an explicit `undefined`
+is rejected too, not only a fresh object literal. An omitted `strictProfiles` or a literal `false`
+types the raw keys; a non-literal `boolean` also stays permissive and leaves the decision to the
+runtime. A helper typed with a bare `WorkflowContext` stays permissive (the runtime check still
+applies).
 
 Under `strictProfiles: true`, call-site `addDirs` are refused like the other capability keys, on raw
 calls, bound agents and roster calls alike; list the directories in the entry's `addDirs` instead.

@@ -61,6 +61,11 @@ export type RecoveryCause =
        * does not admit it, only an access-class grant does.
        */
       readonly classOnly?: true;
+      /**
+       * Present when only these Claude tools, whose names this build does not know, make the access
+       * `exec`: probably a misspelling rather than a missing grant.
+       */
+      readonly unrecognizedTools?: readonly string[];
     }
   | {
       /** A replay that left the recorded path. */
@@ -125,6 +130,17 @@ export function resumableWhenEmpty(cause: RecoveryCause | undefined): boolean {
   return cause?.kind === 'grant';
 }
 
+/**
+ * The sentence, with a leading space, that a missing-grant message, hint or `next` entry ends with
+ * when only unrecognized tool names make the access exec; empty otherwise. @internal
+ */
+export function spellingAdvice(tools: readonly string[] | undefined): string {
+  if (!tools?.length) return '';
+  return tools.length === 1
+    ? ` Only the unrecognized tool ${String(tools[0])} makes this exec access; check its spelling first.`
+    : ` Only the unrecognized tools ${tools.join(', ')} make this exec access; check their spelling first.`;
+}
+
 /** The recovery hint to save on a failed run, or undefined for none. @internal */
 export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined {
   const { cause } = input;
@@ -139,9 +155,10 @@ export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined
       const how = input.launchable
         ? `workflow resume ${input.runId} ${names}`
         : `set ${names} in the embedding application`;
-      return cause.classOnly
+      const advice = cause.classOnly
         ? `Grant the access class, then resume: ${how}; a call with call-site capability overrides ignores roster entry grants. Completed steps are reused.`
         : `Grant the access, then resume: ${how}; completed steps are reused.`;
+      return `${advice}${spellingAdvice(cause.unrecognizedTools)}`;
     }
     case 'divergence': {
       const strict = input.launchable

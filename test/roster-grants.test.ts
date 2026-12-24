@@ -17,6 +17,7 @@ import {
   readRun,
   WorkflowRunError,
   z,
+  type ClaudeOptions,
   type Harness,
   type HarnessAdapter,
   type OwnedRunStore,
@@ -26,6 +27,7 @@ import { GrantRequiredError } from '../src/workflow/runtime/configuration-error.
 import {
   parseProfileOverride,
   profileGrantDigest,
+  requireGrant,
   resolveCapabilities,
   validateProfileOverrides,
   capabilityManifest,
@@ -365,6 +367,58 @@ describe('launch grants on named entries', () => {
     );
   });
 
+  it('names a misspelled tool when it alone makes an entry exec (#780)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const refusal = async (entry: Pick<ClaudeOptions, 'tools' | 'extraArgs'>) => {
+      const definition = defineWorkflow({
+        ...base,
+        requireGrants: true,
+        roster: defineRoster({ Typo: { harness: 'claude', ...entry } }),
+        async run(ctx) {
+          return (await ctx.roster.Typo.text('ask', { prompt })).output;
+        },
+      });
+      const error: unknown = await runs
+        .run(definition, { stateDir, runId, input: null, harness })
+        .catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(GrantRequiredError);
+      return (error as Error).message;
+    };
+    const plain =
+      'Role Typo requires exec access. Retry with --grant Typo, --grant exec, or --grant all.';
+    const files = ['Read', 'Grep', 'Glob'];
+    expect(await refusal({ tools: [...files, 'WebSerch'] })).toBe(
+      `${plain} Only the unrecognized tool WebSerch makes this exec access; check its spelling first.`,
+    );
+    expect(await refusal({ tools: [...files, 'WebSerch', 'Edti'] })).toBe(
+      `${plain} Only the unrecognized tools WebSerch, Edti make this exec access; check their spelling first.`,
+    );
+    // A known exec tool, an MCP tool or another exec control is a reason of its own.
+    expect(await refusal({ tools: ['Bash', 'WebSerch'] })).toBe(plain);
+    expect(await refusal({ tools: ['WebSerch', 'mcp__docs__search'] })).toBe(plain);
+    expect(await refusal({ tools: ['WebSerch'], extraArgs: ['--verbose-x'] })).toBe(plain);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('blames a misspelled default tool on the text role only when Codex is not exec too', () => {
+    const refusal = (codex: object) => {
+      const manifest = resolveCapabilities({
+        defaults: { claude: { tools: ['WebSerch'] }, codex },
+      });
+      try {
+        requireGrant(manifest.defaults, [], {});
+      } catch (error) {
+        return (error as GrantRequiredError).unrecognizedTools;
+      }
+      throw new Error('Expected a refusal.');
+    };
+    expect(refusal({})).toEqual(['WebSerch']);
+    expect(refusal({ webSearch: 'live' })).toEqual([]);
+  });
+
   // Refused at launch: --grant write does not cover an exec entry.
   it('does not treat write as exec permission for an entry', async ({ stateDir, runs }) => {
     const { invoke, harness } = fake();
@@ -432,6 +486,49 @@ describe('launch grants on named entries', () => {
     expect(invoke).not.toHaveBeenCalled();
     const result = await runs.run(definition, { ...options, grants: ['Builder'] });
     expect(result.output).toBe('ok');
+  });
+
+  it('needs a grant for live Codex web search only, and pins the mode (#781)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    let stop = true;
+    const definition = (webSearch?: 'disabled' | 'cached' | 'live') =>
+      defineWorkflow({
+        ...base,
+        requireGrants: true,
+        roster: defineRoster({
+          Searcher: { harness: 'codex', ...(webSearch === undefined ? {} : { webSearch }) },
+        }),
+        async run(ctx) {
+          if (stop) throw new Error('pause');
+          return (await ctx.roster.Searcher.text('ask', { prompt })).output;
+        },
+      });
+    const access = (webSearch?: 'disabled' | 'cached' | 'live') =>
+      capabilityManifest(definition(webSearch)).profiles['Searcher']?.access;
+    expect([access(), access('disabled'), access('cached'), access('live')]).toEqual([
+      'read',
+      'read',
+      'read',
+      'exec',
+    ]);
+    const options = { stateDir, input: null, harness };
+    await expect(runs.run(definition('live'), { ...options, runId: 'bare' })).rejects.toThrow(
+      'Role Searcher requires exec access.',
+    );
+    // A named grant pins the mode, so a later change to live needs a new grant.
+    await expect(
+      runs.run(definition('cached'), { ...options, runId, grants: ['Searcher'] }),
+    ).rejects.toThrow('pause');
+    stop = false;
+    await expect(runs.run(definition('live'), { ...options, runId, resume: true })).rejects.toThrow(
+      'Role Searcher requires exec access.',
+    );
+    expect(invoke).not.toHaveBeenCalled();
+    await runs.run(definition('live'), { ...options, runId, resume: true, grants: ['Searcher'] });
+    expect(invoke.mock.calls[0]?.[0].options).toMatchObject({ webSearch: 'live' });
   });
 
   // Refused at launch: the registered harness reports exec for the entry's tools.
@@ -550,6 +647,38 @@ describe('call-time grant cause through a raw class-only call', () => {
       expect(invoke).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('carries a misspelled call-site tool into the saved cause, hint and next entry (#780)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const definition = defineWorkflow({
+      ...base,
+      requireGrants: true,
+      async run(ctx) {
+        return (await ctx.claude.text('look', { prompt, tools: ['Read', 'WebSerch'] })).output;
+      },
+    });
+    const { harness } = fake();
+    const advice =
+      ' Only the unrecognized tool WebSerch makes this exec access; check its spelling first.';
+    await expect(runs.run(definition, { stateDir, runId, input: null, harness })).rejects.toThrow(
+      `Retry with --grant exec or --grant all.${advice}`,
+    );
+    const saved = await readRun({ stateDir, runId });
+    expect(saved.recoveryCause).toEqual({
+      kind: 'grant',
+      profile: 'text',
+      access: 'exec',
+      classOnly: true,
+      unrecognizedTools: ['WebSerch'],
+    });
+    expect(saved.recoveryHint?.endsWith(advice)).toBe(true);
+    const launch = { entrypoint: join(stateDir, 'w.mts'), tsconfig: null };
+    const [entry] = runNextCommands({ ...saved, launch }, 'failed', stateDir);
+    expect(entry?.why.endsWith(advice)).toBe(true);
+    expect(entry?.argv.slice(-2)).toEqual(['--grant', 'exec']);
+  });
 
   it('gives the same advice when the raw call is the first effect (#480)', async ({
     stateDir,
@@ -900,51 +1029,67 @@ describe('requireGrants opt-in on entries (#577)', () => {
     expect(completed.capabilities?.requiredGrants).toEqual(['Fixer']);
   });
 
-  it('repeats --require-grants in the retry text when the refusal cannot save the flag', async ({
-    stateDir,
-    runs,
-  }) => {
-    const definition = fixerWorkflow();
-    const { invoke, harness } = fake();
-    invoke.mockRejectedValueOnce(new Error('offline'));
-    await expect(runs.run(definition, { stateDir, runId, input: null, harness })).rejects.toThrow(
-      'offline',
-    );
-    const file = new FileRunStore(stateDir);
-    const store: RunStore = {
-      stateDir: file.stateDir,
-      read: (id) => file.read(id),
-      list: () => file.list(),
-      open: async (id, openOptions): Promise<OwnedRunStore> => {
-        const owned = await file.open(id, openOptions);
-        return {
-          read: () => owned.read(),
-          append: () => Promise.reject(new Error('disk full')),
-          compact: () => owned.compact(),
-          artifacts: (stepId, attempt) => owned.artifacts(stepId, attempt),
-          trackProcess: (invocation, process) => owned.trackProcess(invocation, process),
-          release: () => owned.release(),
-        };
-      },
-    };
-    const refused: unknown = await runs
-      .run(definition, {
-        stateDir,
-        runId,
-        input: null,
-        harness,
-        store,
-        resume: true,
-        requireGrants: true,
-      })
-      .catch((cause: unknown) => cause);
-    expect(refused).toBeInstanceOf(AggregateError);
-    const grant = (refused as AggregateError).errors[0] as unknown;
-    expect(grant).toBeInstanceOf(GrantRequiredError);
-    expect((grant as Error).message).toBe(
-      'Role Fixer requires write access. Retry with --require-grants and --grant Fixer, --grant write, or --grant all.',
-    );
-    expect((refused as Error).message).toContain('disk full');
-    expect(await readRun({ stateDir, runId })).not.toHaveProperty('requireGrants');
-  });
+  it.for([
+    {
+      label: 'a write entry',
+      entry: fixer,
+      refusal:
+        'Role Fixer requires write access. Retry with --require-grants and --grant Fixer, --grant write, or --grant all.',
+    },
+    {
+      // The refusal is built again here, so it must keep the misspelled tool (#780).
+      label: 'an entry with a misspelled tool',
+      entry: { harness: 'claude', tools: ['Read', 'WebSerch'] },
+      refusal:
+        'Role Fixer requires exec access. Retry with --require-grants and --grant Fixer, --grant exec, or --grant all. Only the unrecognized tool WebSerch makes this exec access; check its spelling first.',
+    },
+  ] as const)(
+    'repeats --require-grants in the retry text when the refusal cannot save the flag: $label',
+    async ({ entry, refusal }, { stateDir, runs }) => {
+      const definition = defineWorkflow({
+        ...base,
+        roster: defineRoster({ Fixer: entry }),
+        run: async (ctx) => (await ctx.roster.Fixer.text('fix', { prompt })).output,
+      });
+      const { invoke, harness } = fake();
+      invoke.mockRejectedValueOnce(new Error('offline'));
+      await expect(runs.run(definition, { stateDir, runId, input: null, harness })).rejects.toThrow(
+        'offline',
+      );
+      const file = new FileRunStore(stateDir);
+      const store: RunStore = {
+        stateDir: file.stateDir,
+        read: (id) => file.read(id),
+        list: () => file.list(),
+        open: async (id, openOptions): Promise<OwnedRunStore> => {
+          const owned = await file.open(id, openOptions);
+          return {
+            read: () => owned.read(),
+            append: () => Promise.reject(new Error('disk full')),
+            compact: () => owned.compact(),
+            artifacts: (stepId, attempt) => owned.artifacts(stepId, attempt),
+            trackProcess: (invocation, process) => owned.trackProcess(invocation, process),
+            release: () => owned.release(),
+          };
+        },
+      };
+      const refused: unknown = await runs
+        .run(definition, {
+          stateDir,
+          runId,
+          input: null,
+          harness,
+          store,
+          resume: true,
+          requireGrants: true,
+        })
+        .catch((cause: unknown) => cause);
+      expect(refused).toBeInstanceOf(AggregateError);
+      const grant = (refused as AggregateError).errors[0] as unknown;
+      expect(grant).toBeInstanceOf(GrantRequiredError);
+      expect((grant as Error).message).toBe(refusal);
+      expect((refused as Error).message).toContain('disk full');
+      expect(await readRun({ stateDir, runId })).not.toHaveProperty('requireGrants');
+    },
+  );
 });
