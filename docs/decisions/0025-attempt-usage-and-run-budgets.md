@@ -8,7 +8,10 @@ agent step gets at most three sessions, and an unreported cost counts toward the
 last two sections. A step that a saved report finishes needs no session, so no cap or limit applies
 to it, and the cost of a session that a crash cut off is recorded as unknown (#23,
 [ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)). Amended
-by #950 on 2026-12-24 (a session that lost its connection before any work does not count).
+by #950 on 2026-12-24 (a session that lost its connection before any work does not count). Amended
+by #23 on 2026-12-24 ([ADR 0074](0074-continue-the-last-session.md)): an attempt that goes on with
+an earlier session records only its own share of the usage, and a time or turn limit that it meets
+is not an equal failure.
 
 ## Context
 

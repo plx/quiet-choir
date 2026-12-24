@@ -78,10 +78,9 @@ export interface AttemptFailure {
 }
 
 /**
- * The kinds that an agent call does not retry unless `retry.on` names them: a new session with the
- * same prompt and limits would most likely end the same way, and it pays for all the work again.
- * `unknown` is not one of them, because a lost connection is saved as that when no program names it.
- * @internal
+ * The kinds that an agent call does not retry unless `retry.on` names them: a further attempt with
+ * the same prompt and limits would most likely end the same way. `unknown` is not one of them,
+ * because a lost connection is saved as that when no program names it. @internal
  */
 export const repeatingAgentKinds: readonly ErrorKind[] = [
   'invalid-request',

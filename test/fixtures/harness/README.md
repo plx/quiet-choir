@@ -28,6 +28,9 @@ whose text differs; `--refresh` never rewrites these two. The other three messag
 the type `usage_limit_reached` (a closed plan window) and `insufficient_quota` (#906). The start of
 both messages is the same on 0.157.1 and 0.160.0.
 
+`codex-context-window` holds what codex-cli 0.180.0 prints when the API says that the conversation
+is too long for the model (`context_length_exceeded`, #23). The message is the same on 0.157.1.
+
 `claude-structured-retries` holds what Claude Code 2.1.358 prints when the local fake API answers
 with an invalid structured answer every time and the turn limit leaves room (#23): after the fifth
 wrong answer it gives up with `error_max_structured_output_retries`, and exits 1. `harness-stream/`

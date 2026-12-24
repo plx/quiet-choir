@@ -7,7 +7,10 @@ attempt with `answerBy: 'report'` also keeps its `report`, saved before the agen
 `HarnessInvocation` carries the port through which an adapter hands reports in. Amended by #23 on
 2026-12-24
 ([ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)): an
-attempt whose last report was refused keeps that report as its `response`, however it ended.
+attempt whose last report was refused keeps that report as its `response`, however it ended. Amended
+by #23 on 2026-12-24 ([ADR 0074](0074-continue-the-last-session.md)): the programs keep the
+conversation of an unfinished step, the next attempt goes on with it, and an attempt records
+`conversation`, `continues` or `newSession`.
 
 ## Context
 

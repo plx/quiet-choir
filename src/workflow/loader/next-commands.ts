@@ -21,6 +21,7 @@ import {
   refusedReportAdvice,
   savedReports,
 } from '../runtime/saved-report.js';
+import { describeKeptSessions, keptSessions } from '../runtime/continue-session.js';
 import { failedStepAdvice, resumeAdvice, type StepAdvice } from '../runtime/step-sessions.js';
 import type { RunRecord } from '../runtime/store.js';
 
@@ -129,9 +130,9 @@ function stepNext(
       ];
 }
 
-/** What a resume does with the reports that the last sessions left, or nothing. */
-function reports(run: RunRecord): string {
-  return describeSavedReports(savedReports(run));
+/** What a resume does with what the last sessions left: reports, and sessions to go on with. */
+function leftovers(run: RunRecord): string {
+  return `${describeSavedReports(savedReports(run))}${describeKeptSessions(keptSessions(run))}`;
 }
 
 /**
@@ -206,7 +207,7 @@ function failedNext(
     default:
       return [
         {
-          why: `Resume the failed run; completed steps are reused and failed ones run again.${reports(run)}`,
+          why: `Resume the failed run; completed steps are reused and failed ones run again.${leftovers(run)}`,
           argv: resume(launcher, run, run.id, stateDir),
         },
       ];
@@ -245,7 +246,7 @@ export function runNextCommands(
     return (
       spentNext ?? [
         {
-          why: `The run is marked running but its owner is gone; resume recovers it.${reports(run)}`,
+          why: `The run is marked running but its owner is gone; resume recovers it.${leftovers(run)}`,
           argv: resume(launcher, run, run.id, stateDir),
         },
       ]
@@ -275,7 +276,7 @@ export function runNextCommands(
                 typeof run.nextWakeAt === 'number'
               ? `The --max-window-utilization gate suspended the run until ${new Date(run.nextWakeAt).toISOString()}; workflow tick resumes it after then, and an earlier resume suspends it again.`
               : 'Resume once its waits are answered or due; an unanswered wait suspends it again.'
-        }${reports(run)}`,
+        }${leftovers(run)}`,
         argv: resume(launcher, run, run.id, stateDir),
       },
     ]),

@@ -298,9 +298,10 @@ review of its own and gives its client `review(id, { target, focus? })`. The ada
 requests with `review` (`target`, the full commit IDs `from` and `to`, `focus`, the repository
 `root`) and the focus or an empty text as `prompt`. It answers with a `ReviewAnswer` as JSON in
 `text`; the kit exports `reviewAnswerSchema`, which the runtime checks it with, and
-`reviewVerdict(findings)` for a program that gives no verdict. Claude/Codex shorthands remain
-available. A model-service option may be called `provider`; the request's harness name identifies
-the adapter instead.
+`reviewVerdict(findings)` for a program that gives no verdict. `sessionResume: true` says that the
+harness can go on with [an earlier session](#adapters-that-continue-a-session). Claude/Codex
+shorthands remain available. A model-service option may be called `provider`; the request's harness
+name identifies the adapter instead.
 
 `HarnessAdapter.invoke(request, signal, invocation?)` performs one attempt. Runtime calls supply the
 optional ownership context. Lookup is `RunOptions.adapters[name]`, then the legacy catch-all
@@ -342,6 +343,26 @@ adapters must enforce the resolved policy supplied in the invocation context. `m
 request options, only when its options schema declares them; otherwise entry, override and delegated
 values for them are not applied or recorded (and `--dry-run` does not warn about them). `timeoutMs`
 and the other limits are unaffected.
+
+### Adapters that continue a session
+
+An adapter whose definition declares `sessionResume: true` lets a later attempt of a step
+[go on with its last session](agent-calls.md#go-on-with-the-last-session):
+
+- `sessionFiles(request)` returns `{ directory, patterns }`: an absolute folder and path patterns in
+  it, with `{session}` for the session ID and `*` for anything else in one name. It returns null
+  when the call cannot leave a conversation. quiet-choir finds, protects and deletes the files with
+  it, and touches only those that name the session.
+- `invocation.keepSession` asks the program to keep its conversation. Without it nothing may stay on
+  disk.
+- `invocation.continueFrom` is `{ sessionId, message, path }`: go on with that conversation, and
+  send `message` in place of the prompt. Options, schema and tools are those of the new request. The
+  returned `sessionId` may be a new one. Return the usage of this call alone, also when the program
+  prints a total of the whole conversation.
+- `sessionUsage(request, path, since)`, optional, reads the usage since the time `since` from a
+  conversation whose program was stopped before it reported any.
+
+### Test an adapter
 
 Import `runProcess`, `createFakeBinary`, and `assertHarnessConformance` from
 `quiet-choir/harness-kit`. Pass `invocation.trackProcess` to the process runner so registration
@@ -387,9 +408,10 @@ must come at least 80 ms apart (the 100 ms bound with 20 ms of slack). A failure
 `reports: { refused, accepted }` the suite also runs five scenarios for an adapter that uses
 `invocation.report`, whose fake agent calls the report tool: `report` (`refused`, then `accepted`),
 `report-missing`, `report-subagent` (left out with `subagents: false`), `report-hang` and
-`report-exit`. Never point the suite at a paid agent installation. `ClaudeAdapter` and
-`CodexAdapter` pass it; `CliHarness` remains their compatibility dispatcher and rejects unknown
-names.
+`report-exit`. With `sessions: { outputTokens }` it runs `continue`, for an adapter that
+[goes on with sessions](#adapters-that-continue-a-session). Never point the suite at a paid agent
+installation. `ClaudeAdapter` and `CodexAdapter` pass it; `CliHarness` remains their compatibility
+dispatcher and rejects unknown names.
 
 The kit also exports the helpers the built-in adapters use, so a third adapter need not copy them:
 

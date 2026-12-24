@@ -1,11 +1,16 @@
 # Harness boundary
 
-Adapters perform one fresh headless call through an installed CLI. The runtime owns durability,
-validation, and replay; a returned session/thread ID is diagnostic metadata, never a resume token.
-Authentication remains native; restricted configuration is the default. Enforce the resolved mode
-without silently falling back to inherited configuration. Scrub host-session environment before
-explicit set/unset edits, and keep values out of environment diagnostics. Managed policy and the
-workflow's own TypeScript remain outside this configuration boundary.
+Adapters perform one headless call through an installed CLI. The runtime owns durability,
+validation, and replay. An adapter goes on with an earlier session only when
+`invocation.continueFrom` names one, and lets the program keep a conversation only when
+`invocation.keepSession` is set
+([ADR 0074](../../docs/decisions/0074-continue-the-last-session.md)). It never decides that, deletes
+no conversation, and never picks a session by itself. The usage of a continued call is its own
+share: both programs print a running total. `session-files.ts` has what is known of the programs'
+own files. Authentication remains native; restricted configuration is the default. Enforce the
+resolved mode without silently falling back to inherited configuration. Scrub host-session
+environment before explicit set/unset edits, and keep values out of environment diagnostics. Managed
+policy and the workflow's own TypeScript remain outside this configuration boundary.
 
 Process exit zero alone is not success: Claude must report a successful terminal result; Codex must
 report a completed turn and final agent message. A Claude review is the one exception: once its list

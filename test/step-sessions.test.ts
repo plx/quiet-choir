@@ -11,6 +11,7 @@ import type {
 import {
   DEFAULT_STEP_AGENT_ATTEMPTS,
   describeStepSessions,
+  failedStepAdvice,
   refusalAdvice,
   resumeAdvice,
   stepAgentAttemptLimit,
@@ -328,6 +329,22 @@ describe('two equal failures in a row', () => {
     });
   });
 
+  it('does not take a limit that a continued session met for the same failure', () => {
+    const continues = { attempt: 1, message: 'm' };
+    for (const errorKind of ['timeout', 'turn-limit'] as const) {
+      const met = { errorKind, error: 'limit' };
+      expect(refusal([attempt(met), attempt(met)])?.reason).toBe('repeated');
+      const further = attempt({ ...met, continues });
+      // It went on from where the first one stopped. The number of sessions still ends this.
+      expect(refusal([attempt(met), further])).toBeUndefined();
+      expect(refusal([attempt(met), further, further])?.reason).toBe('limit');
+    }
+    for (const errorKind of ['idle-timeout', 'budget-limit', 'no-report'] as const) {
+      const same = { errorKind, error: 'same' };
+      expect(refusal([attempt(same), attempt({ ...same, continues })])?.reason).toBe('repeated');
+    }
+  });
+
   it('names a limit above the default when the count is spent too', () => {
     const same = { error: 'same' };
     expect(refusal([attempt(same), attempt(same)], {}, 2)).toMatchObject({
@@ -381,6 +398,30 @@ describe('the advice', () => {
     expect(advice(2, 'declined')?.change).toBe(
       'Change the prompt or tools of plan, so that its agent has what it said it was missing',
     );
+  });
+
+  it('needs no change for a limit when the next session goes on with the last', () => {
+    const conversation = { directory: '/h', patterns: ['{session}'] };
+    const advice = (last: Partial<AttemptRecord>, before: AttemptRecord[] = []) =>
+      failedStepAdvice(
+        {
+          workflow,
+          steps: {
+            plan: {
+              status: 'failed',
+              attemptHistory: [...before, attempt({ request: {} as never, ...last })],
+            } as unknown as StepRecord,
+          },
+          rootCause: { stepId: 'plan', error: 'x', errorKind: null, effect: null },
+        },
+        { kind: 'effect' },
+      );
+    for (const errorKind of ['turn-limit', 'budget-limit'] as const) {
+      expect(advice({ errorKind })?.change).toContain('Raise max');
+      expect(advice({ errorKind, conversation })).toBeUndefined();
+      expect(advice({ errorKind, conversation }, [attempt(), attempt()])?.nextLimit).toBe(4);
+    }
+    expect(advice({ errorKind: 'schema', conversation })?.change).toContain('prompt or schema');
   });
 
   it('warns before a resume of a run in which an unfinished step has no session left', () => {

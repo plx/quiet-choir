@@ -199,7 +199,7 @@ const plan = await ctx.claude.value('plan', { prompt, schema: Plan, answerBy: 'r
 
 `answerBy: 'native'`, the default, uses the program's own structured output. The program checks the
 answer against the JSON Schema only. Refinements (`refine`, `superRefine`) run after the session has
-ended, and a failure then costs a new session.
+ended, and a failure then costs another attempt.
 
 `answerBy: 'report'` gives the agent an MCP server, `quiet-choir`, with two tools:
 
@@ -234,8 +234,10 @@ judged, and the attempt fails.
 | The agent never got the tool                           | Kind `configuration`; the session is stopped, and the failure is never saved as an outcome |
 | A time, turn or dollar limit before an accepted report | That limit's own kind                                                                      |
 
-A new session would most likely end the same way, so `retry` repeats kinds `schema` and `no-report`
-of an agent call only when `retry.on` names them.
+Another attempt would most likely end the same way, so `retry` repeats kinds `schema` and
+`no-report` of an agent call only when `retry.on` names them. It then
+[goes on with the session](#go-on-with-the-last-session) and hears again which rules its report
+broke.
 
 `onPermissionDenied: 'fail'` still fails an attempt whose agent had a tool refused. Claude Code says
 how many it refused only when it ends by itself, and Codex never says it. So with this setting an
@@ -302,7 +304,8 @@ These never finish a step:
 - an accepted report whose attempt failed for good, such as because its files could not be captured.
   The attempt keeps it as evidence, with `spent: true`;
 - a report that the agent saved after quiet-choir had died. Nobody has checked it, and on Claude
-  Code nobody can say whether the main agent or a subagent made it;
+  Code nobody can say whether the main agent or a subagent made it. The resume
+  [goes on with the session](#go-on-with-the-last-session), and the agent reports again;
 - a refused report of more than 256 KiB;
 - any report in a [fork](#forks-and-saved-reports), or of a failure that `onError: 'return'` saved.
 
@@ -356,6 +359,101 @@ the call's `env.set`. That also changes the step, so a step with
 [no session left](usage-and-budgets.md#limit-the-sessions-of-one-step) gets a new count, which a
 change in your shell does not give.
 
+## Go on with the last session
+
+An attempt after the first goes on with the last session of its step instead of starting again
+([ADR 0074](decisions/0074-continue-the-last-session.md)). This holds for Claude Code and Codex, for
+a `retry`, a resume and `workflow tick`, and needs no option. The agent keeps what it read and did.
+It is sent a short message in place of the prompt:
+
+```text
+quiet-choir stopped this session before a report was accepted (reason: time limit).
+Files may have changed since then. Check what is already done, do only what is missing, then call report.
+Your last report breaks these rules:
+- items.0.id: T9 should be numbered T1
+```
+
+The reason is the real one. The rules are those that the last answer breaks under the schema as it
+is now, and the lines are left out when there are none. When the schema changed, the message also
+has the new JSON Schema. A call without a schema is asked for its final answer instead of a report.
+
+`retry` still decides how many attempts an execution makes, a resume adds one, and the
+[limit on sessions](usage-and-budgets.md#limit-the-sessions-of-one-step) counts each of them. Turn,
+dollar and time limits start again for each attempt.
+
+Set `retry: { maxAttempts, session: 'fresh' }` to start from the prompt each time, for a call that
+should not be led by its own earlier try. A policy rule can say the same for a finished package:
+`{ "kind": "claude", "retry": { "maxAttempts": 1, "session": "fresh" } }`.
+
+### When an attempt starts again
+
+`attemptHistory[].continues` names the attempt whose session went on, with the message. When a new
+session started although there was an earlier one, `attemptHistory[].newSession` says why:
+
+- the call asks for it: `retry.session: 'fresh'`, or `transcripts: 'off'`;
+- more than the schema of the step changed: the prompt, tools, model, effort or any other option;
+- the program changed: another executable or version;
+- the last session failed with kind `invalid-request`, such as a conversation that is too long for
+  the model;
+- the conversation is no longer on disk. Claude Code deletes its own after 30 days unless you set
+  another time;
+- the program of the last attempt may still be running. Two programs never write to one
+  conversation. A resume refuses while the old program lives, and Claude Code continues a copy with
+  an ID of its own;
+- the call has a `worktree`, is a [review](code-review.md), is a Codex call with
+  `instructions: 'none'`, or its harness cannot continue sessions. Calls with a `worktree` or with
+  `instructions: 'none'` are to follow (#23).
+
+A dry run never continues a session, and a fork starts unfinished steps again.
+
+### What stays on disk, and for how long
+
+To go on with a session, its program has to keep the conversation: the prompts, the replies, and
+what the tools printed. [Transcripts](agent-streaming.md#private-transcripts-and-independent-caps)
+already hold most of that; the prompts are new.
+
+- The files stay where the program puts them: `~/.claude/projects/<folder>/<session>.jsonl` with a
+  folder of the same name, and `~/.claude/tasks/<session>/`, or
+  `~/.codex/sessions/<year>/<month>/<day>/rollout-…-<session>.jsonl` with one file for each
+  subagent. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` move them.
+- Only you can read them. Codex creates its files for everybody, so quiet-choir takes that away:
+  from the conversation about a tenth of a second after it appears, and from those of subagents
+  within five seconds.
+- They are deleted when the step completes, when its failure is saved with `onError: 'return'`, when
+  an attempt starts a new session, when the run completes without the step, and when the run is
+  removed with `workflow rm` or `workflow prune`. Until then `workflow inspect` names the steps as
+  `keptSessions`. A run that failed or was cancelled, and is never resumed or removed, keeps its
+  files. When a file cannot be deleted, a warning says so, and `workflow rm` tries again.
+- Codex also copies conversations into databases. Such a call gets databases of its own in a
+  temporary folder, which goes with the process. They start as a copy of your index of conversations
+  (`state_*.sqlite`), because Codex would otherwise read every conversation in its home first. When
+  quiet-choir itself is killed, the folder `quiet-choir-invoke-…` stays, readable by you only, until
+  something clears the temporary directory.
+- Codex does not read or write its own memories (`features.memories`) in such a call, because it
+  would start model calls of its own to write them. A `config` of the call can switch them on again.
+
+`transcripts: 'off'` keeps nothing: the programs then run with `--no-session-persistence` and
+`--ephemeral`, as does a call with `retry.session: 'fresh'`.
+
+### What a continued session costs
+
+The model reads the old conversation again. While its cache is warm, that costs a fraction of the
+input price. An attempt records only what it used itself, although both programs print a total of
+the whole conversation. Codex writes its count into the conversation after each request, so a Codex
+session that was killed now has a count too, once its call has ended or a resume goes on. For a
+killed Claude Code session it stays unknown.
+
+A program that is killed can lose the last moments of its conversation, so the agent may repeat its
+last command.
+
+### Other harnesses
+
+An adapter whose definition declares `sessionResume: true` takes part. It says in `sessionFiles`
+where the conversation will be, keeps one when `invocation.keepSession` is set and leaves none
+otherwise, and goes on with `invocation.continueFrom`. `sessionUsage` may read a count from a
+conversation. Its usage must be the attempt's own. The `continue` scenario of
+`assertHarnessConformance` checks all this when a test passes `sessions`.
+
 ## Failure kinds of Codex calls
 
 Claude reports the HTTP status of a failed call in a field. Codex prints only a message, so the
@@ -372,6 +470,7 @@ adapter reads the status from the start of that message and maps it as for Claud
 | `We’re currently experiencing high demand, which may cause temporary errors.` (HTTP 500) | `overloaded`                                                                                                                                              |
 | `Selected model is at capacity. Please try a different model.` (`server_is_overloaded`)  | `overloaded`                                                                                                                                              |
 | One of the sentences for [a lost connection](#a-lost-connection)                         | `network`                                                                                                                                                 |
+| `Codex ran out of room in the model's context window...`                                 | `invalid-request`: to send the conversation again does not help                                                                                           |
 | The JSON body of an HTTP 400                                                             | `invalid-request`, when the body has `"status": 400` or the type `invalid_request_error`                                                                  |
 
 Any other message is `unknown`, so `retry.on: ['transient']` does not retry it. An example is an

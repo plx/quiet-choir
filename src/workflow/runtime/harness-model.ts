@@ -4,6 +4,7 @@ import type {
   AgentClient,
   AgentOptions,
   AgentResultOf,
+  AgentUsage,
   BindExcess,
   BindOptions,
   BoundOptionsOf,
@@ -22,6 +23,7 @@ import type {
   ProjectInstructions,
   Prompt,
   PromptText,
+  SessionFiles,
   WorktreeSelection,
 } from './model.js';
 import type { AccessClass } from './profiles-model.js';
@@ -49,7 +51,10 @@ export interface HarnessCapabilities {
   readonly effort?: readonly string[];
   /** Whether the adapter supports an explicit filesystem sandbox. */
   readonly sandbox?: boolean;
-  /** Informational native-session support; the runtime still starts fresh attempts. */
+  /**
+   * Whether the adapter can go on with an earlier session (`invocation.continueFrom`). It then has to
+   * have `sessionFiles`, and to honor `invocation.keepSession`.
+   */
   readonly sessionResume?: boolean;
   /**
    * Whether the harness has a code review of its own (ADR 0072). `'native'` gives the client a
@@ -118,6 +123,22 @@ export interface HarnessAdapter<O extends AgentOptions = AgentOptions> {
     signal: AbortSignal,
     invocation?: HarnessInvocation,
   ): Promise<ProjectInstructions | undefined>;
+  /**
+   * For `sessionResume: true`: where the program keeps the conversation of this call when
+   * `invocation.keepSession` is set, or null when a later attempt could not continue it. Pure: it
+   * reads the request and the environment, and no file.
+   */
+  sessionFiles?(request: AgentRequest<O>): SessionFiles | null;
+  /**
+   * What the program used in the conversation at `path` since the ISO time `since`, or null when the
+   * file does not say. The runtime asks after an attempt that ended without a count, such as a killed
+   * one. Omit it when the program's conversation holds no counts.
+   */
+  sessionUsage?(
+    request: AgentRequest<O>,
+    path: string,
+    since: string,
+  ): Promise<Partial<AgentUsage> | null>;
   /** Honor abort and reject native/protocol failures; runtime calls always supply ownership hooks. */
   invoke(
     request: AgentRequest<O>,

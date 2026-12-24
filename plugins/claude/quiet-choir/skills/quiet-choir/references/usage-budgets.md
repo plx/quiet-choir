@@ -32,9 +32,11 @@ output count), `unknownCostAttempts`, `unknownTokens` and outcomes explain gaps.
 metric is null; no attempts gives zero. Model-group attempt counts can overlap when one call used
 several models. `(unknown)` is an explicit group. Legacy history fallback sets `undercounted` and
 follows the kind recorded with each redefinition; an attempt whose earlier kind is unrecorded is
-excluded from totals but still counted in `legacyAttempts`. `legacyTokenAttempts` warns that older
-input counts retain provider-specific meanings. This is not an invoice, price calculator or subagent
-reconciler.
+excluded from totals but still counted in `legacyAttempts`. An attempt that
+[goes on with an earlier session](agent-calls.md#go-on-with-the-last-session) records only its own
+share, and `reported` keeps the running total that the program printed. `legacyTokenAttempts` warns
+that older input counts retain provider-specific meanings. This is not an invoice, price calculator
+or subagent reconciler.
 
 ## Read spend in a workflow
 
@@ -127,8 +129,10 @@ branch on replay.
 ## Limit the sessions of one step
 
 An agent step gets at most 3 sessions with an unchanged prompt, schema, model and effort, over all
-retries, resumes, ticks and crashes of the run. It gets only 2 when both fail in the same way (two
-`no-report` or two `declined` always do). After that the run fails before another session starts:
+retries, resumes, ticks and crashes of the run, also when a session goes on with the one before it.
+It gets only 2 when both fail in the same way (two `no-report` or two `declined` always do; a time
+or turn limit in a session that went on with another never does). After that the run fails before
+another session starts:
 
 ```text
 Step plan failed twice in the same way (items.*.id: should be numbered). 2 sessions, $9.40. Change the prompt or schema of plan, or pass --max-step-agent-attempts 4.

@@ -15,14 +15,14 @@ and settled frame predicate (`settled-outcome.ts`), the cancelled-record transit
 running body (`run-cancellation.ts`), the metadata each kind of fresh effect must and must not carry
 (`EffectSpec` in `effect-spec.ts`), judging an agent's reports and the limits of a session that
 reports (`ReportGate` in `report-gate.ts`), when a saved report finishes a step without a session
-(`saved-report.ts`), parsing a run's workflow input (`prepareInput` in `prepare-input.ts`), and the
-order of the layers that set how new checkouts are prepared (`effectiveConfiguration` in
-`configuration-layers.ts`).
+(`saved-report.ts`), which session an attempt goes on with (`continue-session.ts`), parsing a run's
+workflow input (`prepareInput` in `prepare-input.ts`), and the order of the layers that set how new
+checkouts are prepared (`effectiveConfiguration` in `configuration-layers.ts`).
 
 - Flag, as Important, code elsewhere (usually `runner.ts`, `map.ts`, `children.ts`, `fork.ts` or the
   loader's tick) that re-derives one of these decisions inline, so the two encodings can disagree.
 - `test/attempt-failure.test.ts`, `test/replay-decision.test.ts`, `test/recovery-decision.test.ts`,
-  `test/step-sessions.test.ts`, `test/saved-report-rules.test.ts`,
+  `test/step-sessions.test.ts`, `test/saved-report-rules.test.ts`, `test/continue-session.test.ts`,
   `test/harness-config-decision.test.ts` and `test/child-identity.test.ts` are the executable tables
   of their modules, as `test/effect-spec-types.test.ts` is for `EffectSpec` (checked by
   `npm run typecheck`). A rule change that adds no row there, or edits an existing row's expectation
@@ -171,5 +171,4 @@ previews. A Git write reachable from dry-run is Important.
 
 - Breaks of the Node-free import closure of `model.ts`; `test/node-free-model.test.ts` catches them.
 - Value imports into the pure decision modules; the ESLint import guards catch them.
-- Suggestions to restore a JavaScript continuation or native agent conversation on resume. Replay
-  restarts the body by design.
+- Suggestions to restore a JavaScript continuation on resume. Replay restarts the body by design.

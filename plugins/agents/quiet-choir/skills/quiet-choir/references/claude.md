@@ -31,12 +31,15 @@ values, including fallback models, must match for completed replay. Escape-arg p
 path string only.
 
 The adapter defaults to
-`claude --print --output-format stream-json --verbose --permission-mode dontAsk` and
-`--no-session-persistence`. Each effect starts fresh; `sessionId` is for correlation only. The
-no-persistence flag disables Claude's own session transcript. quiet-choir separately retains capped
-private attempt transcripts by default. The requested UUID is derived from the saved run salt, step
-ID and attempt; the observed ID is saved on first sight. Pass earlier output explicitly in later
-prompts. See [streaming and attempt evidence](agent-streaming.md).
+`claude --print --output-format stream-json --verbose --permission-mode dontAsk`. Each effect has a
+session of its own. Claude keeps its conversation until the step is over, so that the next attempt
+can [go on with it](agent-calls.md#go-on-with-the-last-session): `--resume OLD --fork-session`
+copies it under a new ID, and turn and dollar limits start again. With `transcripts: 'off'` or
+`retry.session: 'fresh'` the adapter passes `--no-session-persistence` instead. quiet-choir
+separately retains capped private attempt transcripts by default. The requested UUID is derived from
+the saved run salt, step ID and attempt; the observed ID is saved on first sight. Pass earlier
+output explicitly in the prompts of later steps. See
+[streaming and attempt evidence](agent-streaming.md).
 
 Declare roles as roster entries and call them by name:
 

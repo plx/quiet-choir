@@ -689,11 +689,11 @@ export default defineWorkflow({
 ```
 
 **Cost:** one investigation and one extraction, plus repeated extraction attempts on failure. A
-failed investigation still starts a fresh native session when retried. **Superseded when:**
-[#23](https://github.com/plx/quiet-choir/issues/23) supplies applicable native-session recovery.
-Failure diagnostics and usage are preserved, but a native session is not resumed. If the answer has
-a schema, [`answerBy: 'report'`](agent-calls.md#answers-checked-in-the-session) corrects it in the
-session, and a resume can use the report that the session left. Use the
+failed investigation [goes on with its session](agent-calls.md#go-on-with-the-last-session) when it
+is retried or resumed, so the split is no longer needed to keep long work after a broken answer. If
+the answer has a schema, [`answerBy: 'report'`](agent-calls.md#answers-checked-in-the-session)
+corrects it in the session, and a resume can use the report that the session left. The split still
+helps when another model or role should do the extraction. Use the
 [logging decorator](extensions.md#keep-raw-responses-when-local-validation-fails) if raw successful
 adapter output must survive a later local validation failure.
 

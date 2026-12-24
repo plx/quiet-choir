@@ -34,6 +34,31 @@
   refinement is in no JSON Schema. A session from before the last accepted code change no longer
   counts as one of two equal failures. It still counts toward the limit of 3 sessions. After 3
   sessions, the message says that a changed refinement alone starts no new count.
+- Go on with the last session of an agent step instead of starting again (#23, not finished; ADR
+  0074; amends ADR 0002, 0005, 0007, 0024, 0025, 0027, 0043, 0049 and 0071). This is on by default
+  for Claude Code and Codex, for a `retry`, a resume and `workflow tick`. The agent keeps what it
+  read and did, and is told in a fixed message why its session ended, which rules its last answer
+  broke, and to do only what is missing. How many attempts there are does not change. When a new
+  session starts after all, `attemptHistory[].newSession` says why, such as a changed prompt or
+  another version of the program. Calls with a `worktree`, reviews and Codex calls with
+  `instructions: 'none'` still start again.
+  - **The programs now keep the conversation of an unfinished step on disk**, in their own folders
+    and readable by you only. It is deleted when the step is over and by `workflow rm` and
+    `workflow prune`. `transcripts: 'off'` or the new `retry: { maxAttempts, session: 'fresh' }`
+    keeps nothing. Set one of them where an attempt must not know the one before it.
+  - Codex runs such a call without its memories, also with `isolation: 'inherit'`. Set
+    `config: { 'features.memories': true }` if you need them.
+  - An attempt records its own usage, not the running total that the programs print. A Codex attempt
+    that was stopped now has its token count too.
+  - A time or turn limit in a session that went on with another is no equal failure, so all three
+    sessions of a step can run. A Codex conversation that is too long for the model now fails with
+    kind `invalid-request` instead of `unknown`.
+  - `inspect` and `next` name the steps whose session a resume goes on with (`keptSessions`), and
+    `rm` and `prune` report the deleted `conversations`.
+  - For adapters: `sessionFiles`, `sessionUsage`, `invocation.keepSession`,
+    `invocation.continueFrom`, and the conformance scenario `continue`. An adapter that does not
+    declare `sessionResume: true` needs no change.
+  - Run records use schema revision 39.
 - Finish an agent step with the report that its last session left, without a new session (#23;
   amends ADR 0071, 0005, 0006, 0007, 0022, 0024 and 0025). This is for calls with
   `answerBy: 'report'`. A resume uses an accepted report when quiet-choir died, or could not write

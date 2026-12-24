@@ -87,6 +87,13 @@ export function reportObstacle(
     : undefined;
 }
 
+/** The identity that the step had when `attempt` ran, if the record still has it. @internal */
+export function identityOf(step: StepRecord, attempt: AttemptRecord): StepIdentity | undefined {
+  return [step, ...(step.redefinitions ?? [])].find(
+    ({ fingerprint }) => fingerprint === attempt.fingerprint,
+  )?.identity;
+}
+
 /**
  * Whether `attempt` ran under the definition that the step has now, apart from the schema: the same
  * identity components, requested model and effort. @internal
@@ -96,9 +103,7 @@ export function sameButForSchema(
   attempt: AttemptRecord,
   now: Pick<AttemptPolicy, 'requestedModel' | 'effort'> & { readonly identity: StepIdentity },
 ): boolean {
-  const ran = [step, ...(step.redefinitions ?? [])].find(
-    ({ fingerprint }) => fingerprint === attempt.fingerprint,
-  )?.identity;
+  const ran = identityOf(step, attempt);
   return (
     ran !== undefined &&
     attempt.requestedModel === now.requestedModel &&

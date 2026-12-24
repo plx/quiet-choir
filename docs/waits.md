@@ -511,14 +511,15 @@ longer `--timeout` or resume the run with `workflow start --resume`.
 A first SIGINT, SIGTERM or SIGHUP to `execute`, `resume` or `tick` stops running agent calls,
 commands and callbacks too, also when the deadline has already passed. The runtime drains the active
 work and saves the run in the same way, with a reason such as `Workflow interrupted by SIGTERM.`,
-and `execute`/`resume` still exit 130. The next tick repeats the interrupted effects. `inspect`
-shows the run as `suspended` with an `Interrupted at …` line, and `inspect --watch` ends with
-exit 75. A run that a signal interrupted while it was parking a long sleep or a question-only wait
-is also due at once: the next tick imports it and it parks again, at the cost of one extra import. A
-new execution clears `interruptedBy`. Explicit or workflow-scoped cancellation (a `CancelledError`,
-or an embedder abort with any other reason) still saves `cancelled`, and a failure saves `failed`;
-tick never retries either. A body that catches the interruption and throws an error of its own
-changes none of this, with or without the interruption as its `cause`: the run is `suspended`, or
+and `execute`/`resume` still exit 130. The next tick repeats the interrupted effects, and an agent
+call [goes on with its session](harness-controls.md#go-on-with-the-last-session). `inspect` shows
+the run as `suspended` with an `Interrupted at …` line, and `inspect --watch` ends with exit 75. A
+run that a signal interrupted while it was parking a long sleep or a question-only wait is also due
+at once: the next tick imports it and it parks again, at the cost of one extra import. A new
+execution clears `interruptedBy`. Explicit or workflow-scoped cancellation (a `CancelledError`, or
+an embedder abort with any other reason) still saves `cancelled`, and a failure saves `failed`; tick
+never retries either. A body that catches the interruption and throws an error of its own changes
+none of this, with or without the interruption as its `cause`: the run is `suspended`, or
 `cancelled` after a cancel. If that error was the body's own after all, the next execution meets it
 again and the run fails. A step that had failed by itself before the signal, and a body that fails
 when the signal kept it from nothing, still save `failed`. Embedders opt in by aborting

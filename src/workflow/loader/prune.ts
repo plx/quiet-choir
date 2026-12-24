@@ -96,6 +96,8 @@ export interface PrunedRun {
   readonly caches: readonly RemovedCache[];
   readonly refsRemoved: readonly string[];
   readonly keptRefs: readonly string[];
+  /** As on `workflow rm`: absent when the run left no conversation of an agent program. */
+  readonly conversations?: readonly string[];
   readonly warnings: readonly string[];
 }
 
@@ -706,6 +708,7 @@ export async function pruneRuns(
         caches: result.caches,
         refsRemoved: result.refsRemoved,
         keptRefs: result.keptRefs,
+        ...(result.conversations ? { conversations: result.conversations } : {}),
         warnings: result.warnings,
       });
     } catch (error) {

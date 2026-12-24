@@ -236,10 +236,13 @@ Nothing deletes a run automatically. `workflow rm RUN` removes one saved run wit
 workflow code ([ADR 0049](decisions/0049-guard-held-run-removal.md); flags, refusals and result in
 the [CLI contract](cli-contract.md)). It deletes `<runId>/` with everything listed above, the legacy
 `<runId>.json` (a format-7 marker or an unmigrated flat record), `<runId>.json.v<N>` backups,
-`<runId>.json.lock`, `<runId>.inbox/` and `<runId>.cancel.json`, and the run's worktree caches.
-`workflow list` reports each run's on-disk `bytes`: the apparent size of those files in the runs
-container, without following symbolic links. Worktree caches live in their own cache root and are
-not counted.
+`<runId>.json.lock`, `<runId>.inbox/` and `<runId>.cancel.json`, the run's worktree caches, and the
+conversations that agent programs had kept in their own folders for unfinished steps
+([what stays on disk](harness-controls.md#what-stays-on-disk-and-for-how-long)). It deletes the
+conversations first, because only the record says where they are, and only files that carry the ID
+of the session. One that cannot be deleted is a warning. `workflow list` reports each run's on-disk
+`bytes`: the apparent size of those files in the runs container, without following symbolic links.
+Worktree caches live in their own cache root and are not counted.
 
 rm refuses a held lock, a live owner's lock that was moved aside to a tombstone in `<runId>/`, or
 live children, and without `--force` a running, suspended or waiting run. Then it takes the run lock
@@ -696,7 +699,15 @@ nested-only: failures gain the kind `network`, for a connection that could not b
 ([a lost connection](harness-controls.md#a-lost-connection)). Older records read, replay and resume
 unchanged, and a failure that is saved as `unknown` keeps that kind. A revision-37 build cannot read
 a record with a failure of the new kind (`run.incompatible`), and refuses to resume, fork or rewrite
-any other revision-38 record.
+any other revision-38 record. Revision 39 (#23) is nested-only: an agent attempt in
+`steps[].attemptHistory` gains the optional `conversation` (`{directory, patterns}`: where its
+program keeps the conversation, while a later attempt may go on with it), `continues`
+(`{attempt, message}`: the session it went on with) and `newSession` (why it did not, although there
+was one), and a `retry` in the run's `policy`, in `launch.policy` and in attempts gains the optional
+`session` ([ADR 0074](decisions/0074-continue-the-last-session.md)). Older records read, replay and
+resume unchanged. Their sessions left no conversation, so an unfinished agent step starts a new one.
+A revision-38 build reads a revision-39 record, but its parse strips these fields, so it refuses to
+rewrite it.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

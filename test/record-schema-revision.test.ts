@@ -146,6 +146,9 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '37': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
   // Revision 38 (#950) changed only the nested failure kinds, so it repeats 37.
   '38': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
+  // Revision 39 (#23) changed only the nested shapes of agent attempts and of the retry policy, so it
+  // repeats 38.
+  '39': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -248,6 +251,8 @@ const cancelledItemReadDigest = '5b96816ee0975ae55ad34151b8a205929037fcc243ae7a1
 const savedReportsReadDigest = 'dad793868d9952062c20f6fdec8c3a9b7d279c919537fedcddc9cd53c39b0f6c';
 // digest(readRun(...)) of the installed lost-network fixture, computed on unmodified base 9861072.
 const lostNetworkReadDigest = 'e541127e53f96b1225d397a3c44803521745e9b2319b0d877f26e735212a9ce7';
+// digest(readRun(...)) of the installed fresh-sessions fixture, computed on unmodified base d5b3819.
+const freshSessionsReadDigest = '0b24592dd04c9fa456fcb79ee4597f32c802226881fa692a0aed5d7ddc450efa';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -363,6 +368,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.6.7',
     run: '7684edc66ef70527ee38a5a1309a05fa73923253fb11631c10f49b4b7a82b4d1',
     steps: 'd2a29487a30b213a23917f29395482b75c3fe3e71dd0b2f575d4c119f5515df8',
+  },
+  '39': {
+    zod: '4.6.7',
+    run: 'd2d0e232f0ecbad7a4a86ef4a39dcc3f90377dd787cd5f9f0b3d584a6259d0d3',
+    steps: '362da773cd2ebe4339e7d7a75a62cb19b5182622b1e462be32c1eff2a6613613',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -2032,7 +2042,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(38);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(39);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -5111,5 +5121,61 @@ describe('records of a lost connection before the kind network (#950)', () => {
     expect((await readRun({ stateDir, runId })).steps['saved']?.settledError?.kind).toBe('network');
     await writeFile(path, raw.replaceAll('"unknown"', '"weather"'));
     await expect(readRun({ stateDir, runId })).rejects.toThrow();
+  });
+});
+
+describe('records of sessions that nothing could continue (#23)', () => {
+  const runId = 'fresh-sessions';
+  async function install(directory: string): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/fresh-sessions-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(directory, runId));
+    await writeFile(join(directory, runId, 'run.json'), fixture);
+    await writeFile(join(directory, runId, 'journal.jsonl'), '');
+  }
+
+  tracked('read exactly as before', async ({ stateDir }) => {
+    await install(stateDir);
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(37);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(freshSessionsReadDigest);
+  });
+
+  tracked('start a new session, and say why', async ({ stateDir, runs }) => {
+    await install(stateDir);
+    const definition = defineWorkflow({
+      name: 'schema-revision',
+      version: '1',
+      input: z.null(),
+      output: z.null(),
+      async run(ctx) {
+        await ctx.now('prepare');
+        await ctx.claude.text('plan', { prompt: 'x', retry: { maxAttempts: 2, delayMs: 0 } });
+        return null;
+      },
+    });
+    const told: unknown[] = [];
+    const run = await runs.run(definition, {
+      ...options,
+      stateDir,
+      runId,
+      resume: true,
+      harness: {
+        sessionFiles: () => ({ directory: join(stateDir, 'home'), patterns: ['{session}.jsonl'] }),
+        invoke: (_request, { continueFrom, keepSession }) => {
+          told.push({ continueFrom, keepSession });
+          return Promise.resolve({ text: 'Done.', sessionId: null });
+        },
+      },
+    });
+    expect(run.schemaRevision).toBe(SUPPORTED_SCHEMA_REVISION);
+    expect(told).toEqual([{ continueFrom: undefined, keepSession: true }]);
+    expect(run.steps['plan']?.attemptHistory?.[1]).toMatchObject({
+      status: 'completed',
+      newSession: 'attempt 1 left no conversation',
+    });
   });
 });

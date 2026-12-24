@@ -22,7 +22,9 @@ breaks one of its rules is Important. These checks add to it.
   explicit set/unset edits.
 - Environment values, settings contents, MCP server definitions, system prompts or Codex config in
   diagnostics, manifests or errors. Only names and hashes may leave the live request (ADR 0033).
-- A native session or thread ID used to resume a conversation. It is diagnostic metadata only.
+- A conversation that the runtime did not name in `invocation.continueFrom`, or one that stays on
+  disk without `invocation.keepSession`. A usage that includes what an earlier session of the
+  conversation had used.
 - Protocol state retained without a bound, or an oversized line skipped without a recognized
   nonessential native header.
 - Transcript file handling or retention in an adapter. Transcripts belong to the runtime.
@@ -46,7 +48,7 @@ breaks one of its rules is Important. These checks add to it.
 
 ## Do not report
 
-- Requests to make adapters retry, resume or checkpoint. Durability, validation and replay belong to
-  the runtime by design.
+- Requests to make adapters retry, checkpoint or choose the session to go on with. Durability,
+  validation and replay belong to the runtime by design.
 - Lossy progress events. Progress is intentionally lossy; only output and session callbacks apply
   backpressure.

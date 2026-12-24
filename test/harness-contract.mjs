@@ -29,7 +29,7 @@ const selected = process.argv
 /** Asserts the web-search tool that each `webSearch` mode offers; it has no capture to refresh. */
 const webSearchModes = 'codex-web-search-modes';
 /**
- * The start of the message that Codex must print for a failed HTTP call, and the kind it must get.
+ * The start of the message that Codex must print for a failed call, and the kind it must get.
  * From 0.170.0 on, the message for an unknown model is the server's own sentence without a status.
  */
 const codexHttpFailures = {
@@ -57,6 +57,11 @@ const codexHttpFailures = {
   'codex-login-expired': [
     'Your access token could not be refreshed because your refresh token has expired.',
     'authentication',
+  ],
+  // To send the same conversation again does not help.
+  'codex-context-window': [
+    "Codex ran out of room in the model's context window.",
+    'invalid-request',
   ],
 };
 /** What each program must print when no answer is ever complete, and its kind. */

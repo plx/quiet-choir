@@ -6,6 +6,9 @@
 - Amended by #24 on 2026-12-24 ([ADR 0071](0071-answer-through-a-report-tool.md)): the kit gains
   `serveReport`, the capability `structuredOutput: 'tool'` and the `report` conformance scenarios
 - Amended by #959 on 2026-12-24: a call that names an `effort` does not get the person's own
+- Amended by #23 on 2026-12-24 ([ADR 0074](0074-continue-the-last-session.md)): `sessionFiles` and
+  `sessionUsage` of an adapter, `keepSession` and `continueFrom` of an invocation, and the
+  `continue` conformance scenario
 
 ## Context
 

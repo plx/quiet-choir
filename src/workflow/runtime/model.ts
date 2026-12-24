@@ -358,8 +358,11 @@ export interface AgentOptions {
   readonly timeoutMs?: number | undefined;
   /** Idle deadline: no stdout/stderr output for this long ends the attempt with kind idle-timeout. Off by default; custom harnesses must enforce it. */
   readonly idleTimeoutMs?: number | undefined;
-  /** Explicit runtime retries for calls safe to repeat; not part of replay identity. */
-  readonly retry?: RetryPolicy | undefined;
+  /**
+   * Explicit runtime retries for calls safe to repeat, and what the next attempt does with the last
+   * session; not part of replay identity.
+   */
+  readonly retry?: AgentRetryPolicy | undefined;
   /** How the answer of a call with a `schema` comes back; see {@link AnswerBy}. */
   readonly answerBy?: AnswerBy | undefined;
 }
@@ -471,7 +474,7 @@ export interface HarnessResponse {
   readonly diagnostics?: AgentDiagnostics;
   /** Final text, or serialized structured output. */
   readonly text: string;
-  /** Native session/thread identifier for diagnostics; not a workflow resume token. */
+  /** Native session/thread identifier, which a later attempt continues; not a workflow resume token. */
   readonly sessionId: string | null;
   /** Optional partial measurements; the runtime fills absent values with null and preserves extras. */
   readonly usage?: Partial<AgentUsage> | null;
@@ -527,8 +530,49 @@ export interface ReportPort {
   decline(reason: string): Promise<ReportVerdict>;
 }
 
+/**
+ * Where a program keeps the conversation of one session on disk. The runtime saves it with the
+ * attempt before the program starts, so that it can find the files after a crash and delete them.
+ */
+export interface SessionFiles {
+  /** Absolute folder that holds them, among others. */
+  readonly directory: string;
+  /**
+   * Paths below it, with `/` between the segments. `*` stands for any text within one segment and
+   * `{session}` for the native session ID. The first one names the conversation itself: without that
+   * file the session cannot be continued. The others name what else belongs to the session. Files
+   * that a pattern without `{session}` in its last segment names belong to it when their first 4 KiB
+   * contain `"session_id":"<the ID>"`, as the conversations of Codex's subagents do.
+   */
+  readonly patterns: readonly string[];
+}
+
+/** The earlier session that an attempt goes on with. */
+export interface ContinuedSession {
+  /** Its native session ID. */
+  readonly sessionId: string;
+  /** What to send in place of the prompt: why the session ended, and what is still to do. */
+  readonly message: string;
+  /** Its conversation, the first path of {@link SessionFiles}. No program is writing to it. */
+  readonly path: string;
+}
+
 /** Runtime ownership and cancellation for a single harness attempt. */
 export interface HarnessInvocation {
+  /**
+   * The program has to keep this conversation on disk, where `sessionFiles` of the adapter says, so
+   * that a later attempt can continue it. The runtime deletes the files. Without it nothing of the
+   * conversation may stay on disk.
+   */
+  readonly keepSession?: true;
+  /**
+   * Go on with this session instead of starting one: send `message` and not the prompt, which the
+   * conversation already has. The rest of the request applies as for a new session. The response has
+   * only what this attempt used, although many programs report a total of the whole conversation. A
+   * program that lets two processes write to one conversation has to continue a copy, under
+   * `sessionId` if it takes one.
+   */
+  readonly continueFrom?: ContinuedSession;
   /**
    * Present exactly when the call's typed answer must come back as a report (`answerBy: 'report'`).
    * The adapter then offers the report tool instead of the program's own structured output, and the
@@ -594,7 +638,18 @@ export interface Harness {
   ): Promise<ProjectInstructions | undefined>;
   /** Report effective adapter limits for attempt records. Omit unknown defaults; never perform effects here. */
   policyDefaults?(harness: HarnessRequest['harness']): ExecutionPolicy;
-  /** Invoke one fresh session; enforce your own limits, settle on abort, and reject process/protocol failure. */
+  /** See `HarnessAdapter.sessionFiles`. A harness without it starts every attempt from the prompt. */
+  sessionFiles?(request: HarnessRequest): SessionFiles | null;
+  /** See `HarnessAdapter.sessionUsage`. */
+  sessionUsage?(
+    request: HarnessRequest,
+    path: string,
+    since: string,
+  ): Promise<Partial<AgentUsage> | null>;
+  /**
+   * Invoke one session, new or continued (`invocation.continueFrom`); enforce your own limits, settle
+   * on abort, and reject process/protocol failure.
+   */
   invoke(request: HarnessRequest, invocation: HarnessInvocation): Promise<HarnessResponse>;
 }
 
@@ -882,13 +937,29 @@ export interface RetryPolicy {
   readonly delayMs?: number;
   /**
    * Retry only these categories; `'transient'` stands for `rate-limit`, `overloaded`, `network`,
-   * `timeout` and `idle-timeout`. Omission retries every non-fatal failure except `invalid-request` and, for
-   * an agent call, what a new session would most likely repeat: `schema`, `no-report`, `turn-limit`,
-   * `budget-limit`, `output-limit`, `permission` and `authentication`. [] retries none. `declined`
-   * is never retried. An agent call also stops when its step has no session left
+   * `timeout` and `idle-timeout`. Omission retries every non-fatal failure except `invalid-request`
+   * and, for an agent call, what a further attempt would most likely repeat: `schema`, `no-report`,
+   * `turn-limit`, `budget-limit`, `output-limit`, `permission` and `authentication`. [] retries
+   * none. `declined` is never retried. An agent call also stops when its step has no session left
    * (`maxStepAgentAttempts`).
    */
   readonly on?: readonly ErrorKindFilter[];
+}
+
+/** Retry policy of an agent call. */
+export interface AgentRetryPolicy extends RetryPolicy {
+  /**
+   * What an attempt after the first does with the last session, whether `retry` or a resume started
+   * it. `'continue'`, the default, goes on with it: the agent keeps what it knows and hears why the
+   * session ended. `'fresh'` starts from the prompt again.
+   *
+   * To make that possible, the program keeps the conversation on disk while the step is unfinished.
+   * `transcripts: 'off'` forbids that, so such a call always starts fresh, as does one whose
+   * definition changed in more than the schema, one with a `worktree`, and a Codex call with
+   * `instructions: 'none'`. The attempt's record says what happened and why (`continues`,
+   * `newSession`).
+   */
+  readonly session?: 'continue' | 'fresh';
 }
 
 /** Context supplied to a local effect. */
@@ -1516,7 +1587,7 @@ export interface ExecutionPolicy {
   /** Claude per-call spend limit. */
   readonly maxBudgetUsd?: number;
   /** Runtime retry policy; repeated effects remain at least once. */
-  readonly retry?: RetryPolicy;
+  readonly retry?: AgentRetryPolicy;
   /** Legacy alias for agent maxRetainedBytes; command capture keeps its per-stream meaning. */
   readonly maxOutputBytes?: number;
   /** Adapter's termination grace period. */
@@ -1549,8 +1620,8 @@ export interface PolicyOverride {
   readonly maxTurns?: number;
   /** Claude spend limit in USD. */
   readonly maxBudgetUsd?: number;
-  /** Retry only effects safe to repeat. */
-  readonly retry?: RetryPolicy;
+  /** Retry only effects safe to repeat; `session` applies to agent calls only. */
+  readonly retry?: AgentRetryPolicy;
   /** Explicitly authorized model replacement for unfinished calls only. */
   readonly model?: string;
   /**
@@ -1574,7 +1645,7 @@ export interface AttemptPolicy {
   /** Limits used for this attempt; custom adapters may leave unknown defaults absent. */
   readonly policy: ExecutionPolicy & {
     /** Runtime retry values after filling in maxAttempts and delayMs. */
-    readonly retry: RetryPolicy & Required<Pick<RetryPolicy, 'maxAttempts' | 'delayMs'>>;
+    readonly retry: AgentRetryPolicy & Required<Pick<RetryPolicy, 'maxAttempts' | 'delayMs'>>;
   };
   /** Value origins: runtime, harness, call-site, or override:N (zero-based saved rule index). */
   readonly sources: Readonly<Record<string, string>>;

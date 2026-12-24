@@ -147,3 +147,5 @@ part of the documentation.
 - [0072: Run a harness's own code review as a call](0072-run-a-harness-review-as-a-call.md)
 
 - [0073: Read a committed project file, and run its command only after an approval](0073-project-file-and-approval.md)
+
+- [0074: Go on with the last session of an agent step](0074-continue-the-last-session.md)

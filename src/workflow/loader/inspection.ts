@@ -28,6 +28,7 @@ import { summarizeUsage } from '../runtime/usage-summary.js';
 import { latestRateLimits, type RateLimitSummary } from '../runtime/rate-limit.js';
 import type { RunBudgetStop } from '../runtime/run-budget.js';
 import { recordWarnings } from '../runtime/record-warnings.js';
+import { keptSessions } from '../runtime/continue-session.js';
 import { savedReports, type SavedReportNotice } from '../runtime/saved-report.js';
 import { classifyRecovery } from '../runtime/recovery-decision.js';
 import { summarizeDecisionStep, type DecisionStepSummary } from '../runtime/decision-summary.js';
@@ -240,6 +241,12 @@ export interface RunSummary {
    * accepts it. The key is absent when there is none, and while the run is running.
    */
   readonly savedReports?: readonly SavedReportNotice[];
+  /**
+   * The unfinished agent steps whose last session a resume goes on with, unless more than their schema
+   * changed. Their conversations are on disk, in the folders of the agent programs. The key is absent
+   * when there is none, and while the run is running.
+   */
+  readonly keptSessions?: readonly string[];
   /** The last 5 `log`, `phase` and `wait.tolerated` (tolerated poll error) entries, as stored. */
   readonly recent: readonly RunEvent[];
   /** The latest accepted code changes, at most 5, as stored; a map entry names its settled map. */
@@ -576,6 +583,7 @@ export function summarizeRun(
   const status = stale(run, ownership) ? 'stale' : run.status;
   // While a run is running, its owner still finishes the step itself.
   const reports = status === 'running' ? [] : savedReports(run);
+  const sessions = status === 'running' ? [] : keptSessions(run);
   const drift = recordSchemaDrift(run);
   return {
     children: summarizeChildren(run),
@@ -658,6 +666,7 @@ export function summarizeRun(
     ...(run.configuration ? { configuration: run.configuration } : {}),
     ...(run.launch?.policy?.skipConfig ? { skipConfig: run.launch.policy.skipConfig } : {}),
     ...(reports.length ? { savedReports: reports } : {}),
+    ...(sessions.length ? { keptSessions: sessions } : {}),
     recent,
     codeChanges: (run.codeChanges ?? []).slice(-5),
     warnings: [

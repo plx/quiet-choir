@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { AgentRequest, HarnessAdapter } from '../workflow/runtime/harness-model.js';
 import type {
   AgentOptions,
@@ -18,6 +19,7 @@ import type {
 } from '../workflow/runtime/model.js';
 import type { AgentProgress } from '../workflow/runtime/agent-stream-model.js';
 import { errorKind } from '../workflow/runtime/step-error.js';
+import { conversationPath } from '../workflow/runtime/conversation-files.js';
 import { reviewAnswerSchema } from '../workflow/runtime/review-schema.js';
 import { groupState } from '../processes/identity.js';
 
@@ -37,6 +39,12 @@ import { groupState } from '../processes/identity.js';
  * request has `review`. In `review` the fake reports the findings that the option lists, in
  * `review-clean` it reports a clean change, in `review-unusable` it answers with something that is no
  * review, and in `review-missing-usage` it answers as in `review` without saying what it used.
+ *
+ * The `continue` scenario runs only with {@link HarnessConformanceOptions.sessions}, and starts the
+ * fake three times. Each time the fake writes {@link HarnessConformanceProbe.told}. The first time it
+ * reports a session, writes its conversation where `sessionFiles` of the adapter says, and keeps
+ * running until stopped. The second time it goes on with that session and succeeds with
+ * `options.text`. The third time it starts a session that must leave no conversation, and succeeds.
  */
 export type HarnessConformanceCase =
   | 'text'
@@ -60,7 +68,8 @@ export type HarnessConformanceCase =
   | 'review'
   | 'review-clean'
   | 'review-unusable'
-  | 'review-missing-usage';
+  | 'review-missing-usage'
+  | 'continue';
 
 /**
  * Absolute paths, in a private per-scenario directory, of the marker files a fake CLI writes so the
@@ -75,6 +84,12 @@ export interface HarnessConformanceProbe {
   readonly input: string;
   /** Written by the fake as `JSON.stringify(Object.keys(process.env))` in the env scenario. */
   readonly environment: string;
+  /**
+   * Written by the fake in the continue scenario, each time it starts and before it reports its
+   * session, as the JSON of `{ session, message }`: the native ID of the session that it was asked to
+   * go on with, or null, and what its agent was told, the prompt or the message.
+   */
+  readonly told: string;
 }
 
 /** One test scenario's fake-backed installation and cleanup. */
@@ -131,6 +146,18 @@ export interface HarnessConformanceOptions<O extends AgentOptions> {
   readonly review?: {
     /** The expected findings, in order; at least one. */
     readonly findings: readonly Pick<ReviewFinding, 'severity' | 'file' | 'line'>[];
+  };
+  /**
+   * For an adapter whose definition says `sessionResume: true`; omission leaves the continue scenario
+   * out, because the suite does not see the definition.
+   */
+  readonly sessions?: {
+    /**
+     * What the second start of the fake uses, or null when its program does not say. A program that
+     * reports a total of the whole conversation has a fake that does so too, and the adapter has to
+     * take the first start off.
+     */
+    readonly outputTokens: number | null;
   };
   /**
    * Milliseconds allowed to settle cancellation in the abort scenario; defaults to 2000. The
@@ -406,6 +433,7 @@ export async function assertHarnessConformance<O extends AgentOptions>(
           (name) => name !== 'report-subagent' || reports.subagents !== false,
         )),
     ...(options.review ? reviewScenarios : []),
+    ...(options.sessions ? (['continue'] as const) : []),
   ]) {
     const directory = await mkdtemp(join(tmpdir(), 'quiet-choir-conformance-'));
     const probe: HarnessConformanceProbe = {
@@ -413,6 +441,7 @@ export async function assertHarnessConformance<O extends AgentOptions>(
       started: join(directory, 'started'),
       input: join(directory, 'input'),
       environment: join(directory, 'environment.json'),
+      told: join(directory, 'told.json'),
     };
     const saved = new Map(hostVariables.map((name) => [name, process.env[name]]));
     try {
@@ -428,6 +457,93 @@ export async function assertHarnessConformance<O extends AgentOptions>(
       await rm(directory, { recursive: true, force: true });
     }
   }
+}
+
+/** The three starts of the continue scenario. */
+async function assertContinue<O extends AgentOptions>(
+  options: HarnessConformanceOptions<O>,
+  { adapter, request }: HarnessConformanceFixture<O>,
+  probe: HarnessConformanceProbe,
+): Promise<void> {
+  const files = adapter.sessionFiles?.(request);
+  assert.ok(files, 'Adapter must say in sessionFiles where the conversation of this call will be.');
+  assert.ok(isAbsolute(files.directory), 'sessionFiles.directory must be absolute.');
+  assert.ok(
+    files.patterns[0]?.split('/').at(-1)?.includes('{session}'),
+    'The first of sessionFiles.patterns must name the conversation, with {session} in its last segment.',
+  );
+  const told = async () =>
+    JSON.parse(await readFile(probe.told, 'utf8')) as Readonly<Record<string, unknown>>;
+  /** Start the program, and say which session it reported. */
+  const start = (attempt: number, extra: Partial<HarnessInvocation>) => {
+    const controller = new AbortController();
+    const recording = new Recording(probe, false, false);
+    const own = { ...request, attempt, call: { ...request.call, attempt } };
+    const settled = Promise.resolve()
+      .then(() =>
+        adapter.invoke(own, controller.signal, {
+          ...recording.invocation(own, controller.signal, {}),
+          sessionId: randomUUID(),
+          ...extra,
+        }),
+      )
+      .finally(() => {
+        controller.abort();
+      });
+    return { controller, settled, session: () => recording.sessions[0]?.id };
+  };
+
+  const first = start(1, { keepSession: true });
+  const failure = first.settled.then(
+    () => 'it succeeded',
+    (error: unknown) => String(error),
+  );
+  let path: string | undefined;
+  const until = performance.now() + startDeadlineMs;
+  while (path === undefined) {
+    await delay(pollMs);
+    const over = await Promise.race([failure, delay(0)]);
+    assert.ok(
+      over === undefined,
+      `The first start must run until it is stopped, but ${String(over)}`,
+    );
+    const session = first.session();
+    if (session !== undefined) path = await conversationPath(files, session);
+    assert.ok(
+      path !== undefined || performance.now() < until,
+      `No conversation of session ${String(session)} where sessionFiles says; honor invocation.keepSession.`,
+    );
+  }
+  first.controller.abort(new Error('conformance stop'));
+  await failure;
+  assert.equal((await told())['session'], null, 'The first start has no session to go on with.');
+
+  const sessionId = first.session() ?? '';
+  const message = 'conformance: go on';
+  const second = await start(2, {
+    keepSession: true,
+    continueFrom: { sessionId, message, path },
+  }).settled;
+  assert.deepEqual(
+    await told(),
+    { session: sessionId, message },
+    'Adapter must go on with the session of invocation.continueFrom, and send its message and not the prompt.',
+  );
+  assert.equal(second.text, options.text);
+  assert.equal(
+    second.usage?.outputTokens ?? null,
+    options.sessions?.outputTokens ?? null,
+    'The usage of a continued session must be its own, without what the conversation had used before.',
+  );
+
+  const third = start(3, {});
+  assert.equal((await third.settled).text, options.text);
+  const unkept = third.session();
+  assert.equal(
+    unkept === undefined ? undefined : await conversationPath(files, unkept),
+    undefined,
+    'Without invocation.keepSession the program must leave no conversation on disk.',
+  );
 }
 
 /** Check the answer of one review scenario as the runtime reads it. */
@@ -477,6 +593,13 @@ async function runScenario<O extends AgentOptions>(
 ): Promise<void> {
   const fixture = await options.fixture(scenario, probe);
   const { adapter, dispose } = fixture;
+  if (scenario === 'continue')
+    try {
+      await assertContinue(options, fixture, probe);
+      return;
+    } finally {
+      await dispose?.();
+    }
   const timeoutMs = options.timeoutMs ?? 250;
   const request: AgentRequest<O> =
     scenario === 'timeout'

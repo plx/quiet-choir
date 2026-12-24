@@ -27,6 +27,7 @@ import {
 import { cappedHang } from './setup/hang.js';
 
 const reportAgent = fileURLToPath(new URL('./bin/report-agent.mjs', import.meta.url));
+const sessionAgent = fileURLToPath(new URL('./bin/session-agent.mjs', import.meta.url));
 
 type Builtin = 'claude' | 'codex';
 type ConformanceOptions = Parameters<typeof assertHarnessConformance>[0];
@@ -140,7 +141,8 @@ function builtinFixture(
       : new CodexAdapter({ binary, killGraceMs: 25 }),
 ): ConformanceOptions['fixture'] {
   return async (scenario, probe) => {
-    const hang = scenario === 'abort' || scenario === 'timeout';
+    const continues = scenario === 'continue';
+    const hang = scenario === 'abort' || scenario === 'timeout' || continues;
     const turns = reportTurns(scenario);
     const stdout = builtinEvents(harness, scenario)
       .map((value) => JSON.stringify(value) + '\n')
@@ -169,7 +171,7 @@ function builtinFixture(
       idempotencyKey: `conformance/${scenario}`,
     };
     return {
-      adapter: makeAdapter(turns ? reportAgent : binary.path),
+      adapter: makeAdapter(continues ? sessionAgent : turns ? reportAgent : binary.path),
       request: {
         harness,
         revision: 1,
@@ -181,6 +183,23 @@ function builtinFixture(
             ? {
                 env: {
                   QUIET_CHOIR_FAKE_AGENT: JSON.stringify({ program: harness, turns, stuck: true }),
+                },
+              }
+            : {}),
+          ...(continues
+            ? {
+                env: {
+                  CLAUDE_CONFIG_DIR: join(probe.directory, 'home'),
+                  CODEX_HOME: join(probe.directory, 'home'),
+                  QUIET_CHOIR_FAKE_SESSIONS: JSON.stringify({
+                    program: harness,
+                    told: probe.told,
+                    sessions: [
+                      [{ text: 'Working.' }, { hang: true }],
+                      [{ text: 'hello' }],
+                      [{ text: 'hello' }],
+                    ],
+                  }),
                 },
               }
             : {}),
@@ -204,7 +223,7 @@ function builtinFixture(
 
 // measured: 3.4-3.5 s alone on a busy machine (2.9-3.1 s before the five report scenarios; eighteen
 // fake-CLI launches, five of them with a report helper each, plus the 250 ms registration hold and
-// the 250 ms timeout)
+// the 250 ms timeout), before the three launches of the continue scenario (0.3 s)
 const builtinSuiteTimeoutMs = 12_000;
 // measured: 'ignores the timeout' 0.6 s alone (an in-process adapter for the scenarios before it,
 // then the real hanging Claude fake for the 100 ms timeout plus its 100 ms deadline); the other
@@ -215,7 +234,11 @@ for (const harness of ['claude', 'codex'] as const)
   it(
     `${harness} passes the public adapter conformance suite with fake binaries`,
     async () => {
-      await assertHarnessConformance({ ...conformance, fixture: builtinFixture(harness) });
+      await assertHarnessConformance({
+        ...conformance,
+        sessions: { outputTokens: 1 },
+        fixture: builtinFixture(harness),
+      });
     },
     builtinSuiteTimeoutMs,
   );
@@ -453,6 +476,71 @@ function scripted(defect: Defect | undefined): ConformanceOptions['fixture'] {
     });
   };
 }
+
+type ContinueDefect =
+  | 'no-session-files'
+  | 'vague-session-files'
+  | 'keeps-nothing'
+  | 'starts-again'
+  | 'running-total'
+  | 'always-keeps';
+
+/** An in-process adapter that keeps conversations as files, and breaks one rule about them. */
+function keeping(defect: ContinueDefect | undefined): ConformanceOptions['fixture'] {
+  const honest = scripted(undefined);
+  return async (scenario, probe) => {
+    const fixture = await honest(scenario, probe);
+    if (scenario !== 'continue') return fixture;
+    const invoke: HarnessAdapter['invoke'] = async (request, signal, invocation) => {
+      const { continueFrom, keepSession } = invocation ?? {};
+      const goesOn = defect === 'starts-again' ? undefined : continueFrom;
+      const session = goesOn?.sessionId ?? `session-${String(request.attempt)}`;
+      const message = goesOn?.message ?? request.options.prompt;
+      writeFileSync(probe.told, JSON.stringify({ session: goesOn?.sessionId ?? null, message }));
+      await invocation?.onSession?.(session);
+      if (defect === 'always-keeps' || (keepSession && defect !== 'keeps-nothing'))
+        writeFileSync(join(probe.directory, `${session}.jsonl`), 'x');
+      if (request.attempt === 1)
+        await new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            reject(new Error('aborted'));
+          });
+          if (defect === 'keeps-nothing') reject(new Error('gone'));
+        });
+      return {
+        text: 'hello',
+        sessionId: session,
+        usage: { outputTokens: defect === 'running-total' ? 6 : 4 },
+      };
+    };
+    const files = {
+      directory: probe.directory,
+      patterns: [defect === 'vague-session-files' ? '*.jsonl' : '{session}.jsonl'],
+    };
+    return {
+      ...fixture,
+      adapter: defect === 'no-session-files' ? { invoke } : { invoke, sessionFiles: () => files },
+    };
+  };
+}
+
+it.each<[ContinueDefect | undefined, RegExp]>([
+  [undefined, /^$/u],
+  ['no-session-files', /^Conformance scenario continue: .*must say in sessionFiles/u],
+  ['vague-session-files', /^Conformance scenario continue: .*with \{session\} in its last/u],
+  ['keeps-nothing', /^Conformance scenario continue: The first start must run until/u],
+  ['starts-again', /^Conformance scenario continue: .*must go on with the session/u],
+  ['running-total', /^Conformance scenario continue: .*must be its own/u],
+  ['always-keeps', /^Conformance scenario continue: .*must leave no conversation on disk/u],
+])('checks how an adapter with defect %s goes on with a session', async (defect, message) => {
+  const run = assertHarnessConformance({
+    ...conformance,
+    sessions: { outputTokens: 4 },
+    fixture: keeping(defect),
+  });
+  if (defect === undefined) await run;
+  else await expect(run).rejects.toThrow(message);
+});
 
 it('leaves the report scenarios out for an adapter that takes no reports', async () => {
   const seen: HarnessConformanceCase[] = [];

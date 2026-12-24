@@ -8,7 +8,7 @@ import type {
   CodexOptions,
   ExecutionPolicy,
   PolicyOverride,
-  RetryPolicy,
+  AgentRetryPolicy,
 } from './model.js';
 export type { AttemptPolicy, ExecutionPolicy, PolicyOverride } from './model.js';
 import { jsonValue } from './json.js';
@@ -23,12 +23,16 @@ export const retryPolicySchema = z.strictObject({
   delayMs: z.number().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   on: z.array(retryOnSchema).optional(),
 });
+/** The same for an agent call, which also says what becomes of the last session. @internal */
+export const agentRetryPolicySchema = retryPolicySchema.extend({
+  session: z.enum(['continue', 'fresh']).optional(),
+});
 const limits = {
   timeoutMs: duration.optional(),
   idleTimeoutMs: duration.optional(),
   maxTurns: positive.optional(),
   maxBudgetUsd: z.number().positive().optional(),
-  retry: retryPolicySchema.optional(),
+  retry: agentRetryPolicySchema.optional(),
 };
 const codexEffort = z.enum(codexEffortValues);
 const streaming = {
@@ -94,6 +98,12 @@ export const policyOverrideSchema = z
           message: `Does not apply to ${String(rule.kind)} steps`,
         });
     }
+    if ((rule.kind === 'step' || rule.kind === 'exec') && rule.retry?.session !== undefined)
+      context.addIssue({
+        code: 'custom',
+        path: ['retry', 'session'],
+        message: `Does not apply to ${rule.kind} steps`,
+      });
   });
 
 /** Saved rules: rules written before #341 spell the Codex effort reasoningEffort. @internal */
@@ -176,9 +186,10 @@ export function resolvePolicy(
   const agent = !['step', 'sleep', 'exec'].includes(kind);
   validateStepId(id);
   executionPolicySchema.parse(defaults);
-  if (callSite.retry !== undefined && !retryPolicySchema.safeParse(callSite.retry).success)
+  const retrySchema = agent ? agentRetryPolicySchema : retryPolicySchema;
+  if (callSite.retry !== undefined && !retrySchema.safeParse(callSite.retry).success)
     throw new Error(
-      'Retry policy requires positive integer maxAttempts, a nonnegative finite delayMs, and valid error kinds in on.',
+      `Retry policy requires positive integer maxAttempts, a nonnegative finite delayMs, ${agent ? "valid error kinds in on, and 'continue' or 'fresh' as session" : 'and valid error kinds in on'}.`,
     );
   const policy: AttemptPolicy['policy'] = {
     retry: { maxAttempts: 1, delayMs: 100 },
@@ -233,11 +244,12 @@ export function resolvePolicy(
     for (const [key, value] of Object.entries(values) as [string, unknown][]) {
       if (value === undefined || !applicable.has(key)) continue;
       if (key === 'retry') {
-        for (const [field, limit] of Object.entries(value as RetryPolicy) as [
+        for (const [field, limit] of Object.entries(value as AgentRetryPolicy) as [
           string,
-          RetryPolicy[keyof RetryPolicy] | undefined,
+          AgentRetryPolicy[keyof AgentRetryPolicy] | undefined,
         ][]) {
-          if (limit === undefined) continue;
+          // A rule without a kind also meets steps and commands, which have no session.
+          if (limit === undefined || (field === 'session' && !agent)) continue;
           Object.assign(policy.retry, { [field]: limit });
           sources[`retry.${field}`] = source;
         }

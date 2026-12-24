@@ -18,7 +18,10 @@ checked nothing. `defineHarness` now refuses it, which also covers a raw declara
 registration passes through it. Forwarding limits into grants was rejected: it would change grant
 digests, and a pin on a value the operator may override protects nothing. Amended by #649
 (2026-12-24): `quiet-choir/decision` no longer has the transport-injected reference helper named
-below. Its decision providers and `ctx.decide` are [ADR 0066](0066-decision-providers.md).
+below. Its decision providers and `ctx.decide` are [ADR 0066](0066-decision-providers.md). Amended
+by #23 on 2026-12-24 ([ADR 0074](0074-continue-the-last-session.md)): `sessionResume` was
+informational. An adapter that declares it can now go on with an earlier session, and says where its
+program keeps the conversation.
 
 ## Context
 

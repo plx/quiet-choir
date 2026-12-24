@@ -66,9 +66,13 @@ so a resume refreshes it, and later detections there add their files to it). Up 
 are listed per detection; the rest are counted, in the user-level warning or in a run warning for
 project skills. `configuration doctor` names the user-level files. None of it enters step identity
 or replay. Codex memories (`CODEX_HOME/memories/memory_summary.md`) do not load by default; they
-load only when `features.memories` is enabled through explicit `config` or an inherited
-`config.toml`, so they are not detected. That key, like other inherit-mode config keys such as
-`project_doc_max_bytes`, is not modelled.
+load only when `features.memories` is enabled through explicit `config`, so they are not detected. A
+call whose conversation is kept
+([go on with the last session](harness-controls.md#go-on-with-the-last-session)) passes
+`--config features.memories=false`, also with `isolation: 'inherit'`, because Codex would otherwise
+start model calls that turn the conversation into memories; `config: { 'features.memories': true }`
+turns them back on. Other `inherit` calls follow the user's `config.toml`. That key, like other
+inherit-mode config keys such as `project_doc_max_bytes`, is not modelled.
 
 Codex plugin sync. `codex exec` normally starts a background Git sync of OpenAI's curated plugins:
 it contacts github.com, clones into `CODEX_HOME/.tmp` and outlives the Codex process. Restricted

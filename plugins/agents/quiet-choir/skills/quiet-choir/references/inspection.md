@@ -214,12 +214,15 @@ report was refused, `response` is that report. An accepted one is `spent` when i
 for good afterwards; no resume uses it then. The summary's `savedReports` (a `Reports:` line in
 text) names the unfinished steps that a resume may
 [finish with such a report](agent-calls.md#what-a-resume-does-with-a-saved-report). That completes
-the old attempt, puts it last in `attemptHistory` and moves its error to a step warning. Later
-success preserves these earlier entries. Steps retain the latest phase/timing/request/stack;
-existing cancellation status and `attemptHistory` are used, with no duplicate boolean or history
-array. A `running` attempt has no saved settlement. Redefined unfinished steps retain old hashes and
-change times in `redefinitions`; unvisited unfinished steps, and unvisited child frames that are
-still running, suspended, failed or cancelled, become `superseded` when the completed run is saved.
+the old attempt, puts it last in `attemptHistory` and moves its error to a step warning.
+`keptSessions` names the unfinished steps whose
+[last session a resume goes on with](agent-calls.md#go-on-with-the-last-session); an attempt that
+did so has `continues`, and one that started again `newSession` with the reason. Later success
+preserves these earlier entries. Steps retain the latest phase/timing/request/stack; existing
+cancellation status and `attemptHistory` are used, with no duplicate boolean or history array. A
+`running` attempt has no saved settlement. Redefined unfinished steps retain old hashes and change
+times in `redefinitions`; unvisited unfinished steps, and unvisited child frames that are still
+running, suspended, failed or cancelled, become `superseded` when the completed run is saved.
 Existing terminal outcomes still must be visited. Storage format 7 retains replay contract 6. Flat
 format 6 migrates automatically; original format 1 migrates by verifying its old step identities and
 must migrate before fork reuse. Formats 2–5 remain inspection-only in this runtime. See

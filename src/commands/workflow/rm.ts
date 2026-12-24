@@ -89,6 +89,7 @@ export default class WorkflowRm extends WorkflowCommand {
           ...caches.map((cache) => `Cache: ${cache}`),
           ...result.refsRemoved.map((ref) => `Ref: ${ref}`),
           ...result.keptRefs.map((ref) => `Kept ref: ${ref}`),
+          ...(result.conversations ?? []).map((path) => `Conversation: ${path}`),
           ...result.tombstones.map((name) => `Tombstone: ${name}`),
         ]
       : result.launchOnly
@@ -108,6 +109,7 @@ export default class WorkflowRm extends WorkflowCommand {
                       `Kept ${String(result.keptRefs.length)} pinned refs under refs/quiet-choir/${result.runId}/; git for-each-ref lists them (rm --refs would have deleted them).`,
                     ]
                   : []),
+                ...(result.conversations ?? []).map((path) => `Removed conversation: ${path}`),
               ];
     const human = [...lines, ...result.warnings.map((warning) => `Warning: ${warning}`)].join('\n');
     // A removal that passed its commit point stands even when a signal arrived afterwards.

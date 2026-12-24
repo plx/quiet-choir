@@ -26,7 +26,9 @@ execution policy, like `retry`. It says how a typed answer comes back, not what 
 never hashed, and changing it never invalidates a finished step. Amended by #23 on 2026-12-24
 ([ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)): a
 report that an unfinished step has saved can finish it when nothing in its identity but `schema` has
-changed. Finished steps keep the strict rule.
+changed. Finished steps keep the strict rule. Amended by #23 on 2026-12-24
+([ADR 0074](0074-continue-the-last-session.md)): `retry.session` is execution policy too, and an
+unfinished step whose schema alone changed goes on with its last session.
 
 ## Context
 

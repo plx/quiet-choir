@@ -48,8 +48,13 @@ UUID as its namespace and `fullStepId/attempt` as its name. Forks receive a fres
 results retain their original IDs. Codex relies on `thread.started` because `codex exec` cannot
 request a thread ID. The requested and observed Claude IDs are kept separately.
 
-These IDs are correlation keys. Native `--no-session-persistence` / `--ephemeral` remain enabled;
-quiet-choir does not resume native conversations.
+The program also keeps the conversation of an unfinished step on disk under its ID, so that the next
+attempt can [go on with the session](harness-controls.md#go-on-with-the-last-session).
+`attemptHistory[].conversation` says where, until the files are deleted. An attempt with `continues`
+went on with an earlier session: Claude Code gives the copy the new ID, and Codex keeps the thread
+ID, so several Codex attempts of a step can have the same `sessionId`. Only quiet-choir continues
+sessions. For anything else the IDs are correlation keys. With `transcripts: 'off'` the programs run
+with `--no-session-persistence` and `--ephemeral`.
 
 ## Private transcripts and independent caps
 
@@ -110,7 +115,8 @@ that does not settle within that bound, preserves the completed outcome and repo
 never reruns paid work. The transcript of a session whose
 [saved report](harness-controls.md#what-a-resume-does-with-a-saved-report) finishes the step in a
 later execution stays, as the evidence of a session that did not end well. `off` creates no
-transcript.
+transcript. It also forbids the program to keep its own conversation, so each attempt of such a call
+starts from the prompt.
 
 ## Diagnostics, failures, and compatibility
 

@@ -8,7 +8,8 @@ Storage/layout and migration details below are superseded by
 [ADR 0019](0019-journal-storage-and-project-state.md); the orchestration contracts remain. Extended
 by [0030](0030-rename-published-run-locks.md) for rename-published locks and a reclaimable recovery
 marker. Superseded in part by [ADR 0005](0005-step-identity-and-policy.md) (the all-options/retry
-compatibility rule).
+compatibility rule). Amended by #23 on 2026-12-24: an attempt after the first goes on with the last
+native session of its step ([ADR 0074](0074-continue-the-last-session.md)).
 
 ## Context
 
