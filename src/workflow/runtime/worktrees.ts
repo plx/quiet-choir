@@ -597,27 +597,39 @@ export class RunWorktrees {
     return new Set(prepared);
   }
 
+  /** Put the index entries that match `pathspecs` back to their state in `start`. */
+  private async restoreIndex(
+    path: string,
+    start: string,
+    pathspecs: readonly string[],
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    if (!pathspecs.length) return;
+    await this.driver().run(
+      path,
+      ['reset', '--quiet', start, '--pathspec-from-file=-', '--pathspec-file-nul'],
+      invocation,
+      { input: pathspecs.map((pathspec) => `${pathspec}\0`).join('') },
+    );
+  }
+
   /**
-   * Put the files in the index that a snapshot leaves out back to their state in `start`: the
-   * `prepared` ones, and those that match `captureExclude`. They get there when an agent commits
-   * everything, forces them in, or changes the ignore rules, and an exclusion in `git add` does not
-   * take them out. Returns the prepared names that were there, for a warning. The patterns are the
-   * author's own choice, so nothing reports their matches.
+   * Put the `prepared` files that are in the index back to their state in `start`, and return their
+   * names. They get there when an agent commits everything, forces them in, or changes the ignore
+   * rules, and an exclusion in `git add` does not take them out.
    */
-  private async leaveOut(
+  private async leaveOutPrepared(
     path: string,
     start: string,
     prepared: ReadonlySet<string>,
     invocation: HarnessInvocation,
   ): Promise<string[]> {
-    const git = this.driver();
-    const changed = prepared.size
-      ? await git.run(
-          path,
-          ['diff-index', '--cached', '-z', '--no-renames', '--name-only', start, '--'],
-          invocation,
-        )
-      : { stdout: '' };
+    if (!prepared.size) return [];
+    const changed = await this.driver().run(
+      path,
+      ['diff-index', '--cached', '-z', '--no-renames', '--name-only', start, '--'],
+      invocation,
+    );
     const names = [
       ...new Set(changed.stdout.split('\0').flatMap((file) => coveringName(file, prepared) ?? [])),
     ];
@@ -627,17 +639,8 @@ export class RunWorktrees {
       throw new Error(
         `Cannot leave files that worktrees.setup created out of the snapshot, because their names are not valid UTF-8: ${fileList(undecodable)}.`,
       );
-    const specs = [
-      ...names.map((name) => `:(top,literal)${name}\0`),
-      ...(this.policy.captureExclude ?? []).map((pattern) => `:(top,glob)${pattern}\0`),
-    ];
-    if (specs.length)
-      await git.run(
-        path,
-        ['reset', '--quiet', start, '--pathspec-from-file=-', '--pathspec-file-nul'],
-        invocation,
-        { input: specs.join('') },
-      );
+    const pathspecs = names.map((name) => `:(top,literal)${name}`);
+    await this.restoreIndex(path, start, pathspecs, invocation);
     return names;
   }
 
@@ -647,6 +650,11 @@ export class RunWorktrees {
    * now declares as text. A file with exactly the bytes that `start` stores keeps that blob, so a
    * capture never reports a file that only Git changes. Returns the `prepared` names that had to be
    * left out.
+   *
+   * A file that matches `captureExclude` first goes back to its state in `start`, in case the agent
+   * staged or committed it, and `git add` then passes over it. In this order a file or link that the
+   * agent put in the place of a directory is still captured, although the directory held a match.
+   * The patterns are the author's own choice, so nothing reports their matches.
    */
   private async stage(
     ledger: WorktreeLedger,
@@ -656,18 +664,29 @@ export class RunWorktrees {
     invocation: HarnessInvocation,
   ): Promise<string[]> {
     const git = this.driver();
-    await git.run(
-      path,
-      ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'],
-      invocation,
-      {
-        input: capturePathspecs(
-          ledger.caches[digest(path)]?.setupPaths ?? [],
-          this.policy.captureExclude ?? [],
-        ),
-      },
-    );
-    const left = await this.leaveOut(path, start, prepared, invocation);
+    const setupPaths = ledger.caches[digest(path)]?.setupPaths ?? [];
+    const { captureExclude = [] } = this.policy;
+    const add = (excluded: readonly string[], codes: readonly number[]) =>
+      git.run(path, ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'], invocation, {
+        input: capturePathspecs(excluded, captureExclude),
+        codes,
+      });
+    const matches = captureExclude.map((pattern) => `:(top,glob)${pattern}`);
+    await this.restoreIndex(path, start, matches, invocation);
+    if ((await add(setupPaths, [0, 1, 128])).code !== 0) {
+      // Git refuses a name that the agent made it ignore (1) or put behind a link (128), also as an
+      // exclusion. Such a name is no longer listed here, and `git add` does not take it. Any other
+      // failure comes again.
+      const { stdout } = await git.run(
+        path,
+        ['status', '--porcelain', '-z', '--untracked-files=normal', '--no-renames'],
+        invocation,
+      );
+      const names = new Set(setupPaths);
+      const present = untrackedPaths(stdout).filter((name) => coveringName(name, names));
+      await add(present, [0]);
+    }
+    const left = await this.leaveOutPrepared(path, start, prepared, invocation);
     const modified = await git.run(
       path,
       ['diff-index', '--cached', '-z', '--no-renames', '--diff-filter=M', start, '--'],

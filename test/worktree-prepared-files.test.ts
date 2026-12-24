@@ -184,7 +184,7 @@ it.for([
       {
         async edit(cwd) {
           await edit(cwd);
-          await appendFile(join(cwd, '.gitignore'), 'node_modules\nlib/\n');
+          await appendFile(join(cwd, '.gitignore'), 'node_modules\nlib/\né\n');
         },
         next: (cwd) => writeFile(join(cwd, 'next.txt'), 'next\n'),
       },
@@ -193,6 +193,8 @@ it.for([
           await link(context);
           await mkdir(join(context.path, 'lib'), { recursive: true });
           await writeFile(join(context.path, 'lib', 'built.js'), 'built\n');
+          // The agent ignores all but the last one, which must not count as the agent's file.
+          for (const name of ['é', 'dist.js']) await writeFile(join(context.path, name), 'built\n');
         },
       },
     ).run();
@@ -616,6 +618,28 @@ describe('a file that matches captureExclude', () => {
     ).run();
     expect(output).toMatchObject({ files: [{ path: 'b.txt', status: 'added' }] });
   });
+
+  it.for([
+    ['a per-call checkout', call],
+    ['a handle', onHandle('edit')],
+  ] as const)(
+    'does not hide a link that takes the place of its directory, in %s',
+    async ([, body]) => {
+      const { output } = await start(
+        body,
+        {
+          async edit(cwd) {
+            await inGit(['mv', 'dist', 'out'])(cwd);
+            await symlink('out', join(cwd, 'dist'));
+            await writeFile(join(cwd, '.gitignore'), '');
+            await commitAll(cwd);
+          },
+        },
+        { captureExclude: ['dist/**'] },
+      ).run();
+      expect(await snapshot(output)).toEqual(['.gitignore', 'a.txt', 'dist', 'out/kept.js']);
+    },
+  );
 
   it('is not a change of a read-only call that commits it', async () => {
     const { output } = await start(

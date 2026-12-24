@@ -57,33 +57,38 @@ describe('stepNames', () => {
   });
 });
 
+const glob = (pattern: string) => `:(exclude,glob,top)${pattern}`;
+
 describe('capturePathspecs', () => {
   it.each([
-    ['everything', [], [], ''],
+    ['everything', [], [], []],
     [
-      'setup paths and what is in them, with the characters of a glob taken literally',
-      ['node_modules', 'a*b?[c]\\d/e'],
+      'literal setup paths',
+      ['node_modules', 'a*b', 'é/x'],
       [],
-      '[n]ode_modules [n]ode_modules/** [a][*]b[?][[]c][\\\\]d/e [a][*]b[?][[]c][\\\\]d/e/**',
+      [
+        ':(exclude,literal,top)node_modules',
+        ':(exclude,literal,top)a*b',
+        ':(exclude,literal,top)é/x',
+      ],
     ],
     [
-      'patterns with a wildcard as they are, after setup paths',
+      'patterns with a wildcard, after setup paths',
       ['deps'],
-      ['**/*.log', 'tmp/**', '*.o', '.cache/v?'],
-      '[d]eps [d]eps/** **/*.log [t]mp/** *.o .[c]ache/v?',
+      ['**/*.log', 'tmp/**', '*.o', '.cache/v?', 'é/**'],
+      [
+        ':(exclude,literal,top)deps',
+        ...['**/*.log', '[t]mp/**', '*.o', '.[c]ache/v?', 'é/**'].map(glob),
+      ],
     ],
     [
       'patterns without a wildcard and what is in them',
       [],
       ['out', 'tmp/', './a/b'],
-      '[o]ut [o]ut/** [t]mp/ [t]mp/** ./a/b ./a/b/**',
+      ['[o]ut', '[o]ut/**', '[t]mp/', '[t]mp/**', './a/b', './a/b/**'].map(glob),
     ],
-    ['a name without an ASCII letter as it is', ['é'], [], 'é é/**'],
   ])('%s', (_label, setup, patterns, expected) => {
-    const specs = expected.split(' ').filter(Boolean);
-    expect(capturePathspecs(setup, patterns)).toBe(
-      ['.', ...specs.map((spec) => `:(exclude,glob,top)${spec}`), ''].join('\0'),
-    );
+    expect(capturePathspecs(setup, patterns)).toBe(['.', ...expected, ''].join('\0'));
   });
 });
 

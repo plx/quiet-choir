@@ -613,8 +613,11 @@ cannot tell the two apart, and every ignored file in the checkout then counts as
 of the snapshot. `*` stays within one directory and `**` spans directories: `tmp/**` is everything
 under `tmp`, `*.log` is top-level logs, and `**/*.log` is logs at any depth. This also holds for a
 file that the agent stages or commits itself. A matching tracked file keeps its previous content in
-the snapshot. The patterns are your own choice, so the run does not warn about what they leave out.
-Files that match neither list are still captured.
+the snapshot, unless the agent put a file or a link in the place of its directory: the snapshot
+cannot hold both, and it takes the new one. The patterns are your own choice, so the run does not
+warn about what they leave out. If the first segment of a pattern has no ASCII letter, digit, `_` or
+`-`, as in `é/**`, and Git ignores what it names, the step fails: leave the pattern out, or write
+`**/é/**`. Files that match neither list are still captured.
 
 A captured symlink whose target is absolute, or climbs out of the repository from the link's
 directory (judged lexically, without following other links), adds a worktree warning naming the

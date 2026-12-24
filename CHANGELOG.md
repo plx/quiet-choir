@@ -44,7 +44,8 @@
   or committed it (#925; amends ADR 0022). The patterns applied only to what the runtime staged, so
   an agent that ran `git add -A && git commit` put its `debug.log` into the change. Such a file now
   goes back to its state before the call, without a warning, and an `access: 'read'` call no longer
-  fails over it.
+  fails over it. A file or link that the agent puts in the place of a directory is still captured,
+  also when the directory held a match.
 - Keep an isolated step's work when the agent ignores what `worktrees.setup` created (#924; amends
   ADR 0022). If setup linked `node_modules` and the agent added that name to `.gitignore`, the
   capture failed with Git's `The following paths are ignored`, and the step failed after the agent
