@@ -43,16 +43,17 @@ depth of `children`: no `harnesses[].options` JSON Schema; no `capabilities.defa
 environment and both entrypoint copies. The golden-path `validate --json` is about 2.7 KB. Run
 records and checkpoints keep the full manifest. `list-defs` discovers `*.workflow.ts`,
 `*.workflow.mts` and `*.workflow.cts` files (not `.d.ts` or `.tsx`). The `configuration` topic has
-one command, `configuration doctor`. `list --all` discovers registered XDG projects without imports;
-rows include `cwd` and `stateDir`. `execute --resume --run-id ID` may omit FILE and use stored
-launch paths, as does `resume ID`. A supplied different FILE is refused before import. See
-[storage](storage.md). `inspect --watch --json` emits JSONL per checkpoint/ownership change, ending
-with a snapshot and exit 0/1/75/130/3 for completed/failed/suspended/cancelled/stale (an interrupted
-run ends as suspended). It does not add an error document for an observed failure. An interrupted
-watcher emits an error document and leaves the observed run untouched. Three opt-in flags bound the
-watch for hosts with time limits. `--timeout DURATION` is measured from the first successful read: a
-run still running then ends the watch with `watch.timeout` (exit 79), whose error document carries
-the last observed `status` (`running`) and `details.timeoutMs`; the run keeps running.
+`configuration doctor` and the three [approval commands](#project-file-and-approvals). `list --all`
+discovers registered XDG projects without imports; rows include `cwd` and `stateDir`.
+`execute --resume --run-id ID` may omit FILE and use stored launch paths, as does `resume ID`. A
+supplied different FILE is refused before import. See [storage](storage.md).
+`inspect --watch --json` emits JSONL per checkpoint/ownership change, ending with a snapshot and
+exit 0/1/75/130/3 for completed/failed/suspended/cancelled/stale (an interrupted run ends as
+suspended). It does not add an error document for an observed failure. An interrupted watcher emits
+an error document and leaves the observed run untouched. Three opt-in flags bound the watch for
+hosts with time limits. `--timeout DURATION` is measured from the first successful read: a run still
+running then ends the watch with `watch.timeout` (exit 79), whose error document carries the last
+observed `status` (`running`) and `details.timeoutMs`; the run keeps running.
 `--wait-created DURATION` is measured from the start of the watch: until the first successful read,
 a missing record is retried at the interval instead of failing with `run.not_found` (exit 3), and
 when the bound expires the watch fails with `watch.record_not_created` (exit 66), `status: null` and
@@ -587,7 +588,7 @@ The error codes map to numeric exits in one CLI table:
 | Exit | Codes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Next step                                                                                                                                                                                                                                           |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1    | `workflow.failed`                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | A failed checkpoint was saved. Fix the workflow or execution policy and resume.                                                                                                                                                                     |
-| 2    | `usage.flag`, `usage.file_not_found`, `usage.entrypoint`, `usage.run_id`, `usage.input_json`, `usage.input_file`, `usage.input_schema`, `usage.resume_requires_run_id`, `answer.invalid` (the answer was not written)                                                                                                                                                                                                                                                                         | Correct arguments/input. No execution checkpoint was written.                                                                                                                                                                                       |
+| 2    | `usage.flag`, `usage.file_not_found`, `usage.entrypoint`, `usage.run_id`, `usage.input_json`, `usage.input_file`, `usage.input_schema`, `usage.resume_requires_run_id`, `usage.project_config` (the repository's `quiet-choir.json`), `answer.invalid` (the answer was not written)                                                                                                                                                                                                           | Correct arguments/input. No execution checkpoint was written.                                                                                                                                                                                       |
 | 3    | `run.exists` (also `workflow rm` after another run reused the ID), `run.not_found`, `run.locked`, `run.incompatible`, `run.input_changed`, `run.unreadable`, `run.orphans`, `run.unowned` (`workflow cancel`'s owner then exited), `run.active` (`workflow rm` without `--force` found a running, suspended or waiting run), `answer.conflict` (the question is not waiting or already has a delivery), `worktree.locked` (`workflow unlock --worktree-admin` refused a held repository lock) | Correct run/storage selection, wait for the owner, or explicitly resolve compatibility/ownership. No workflow body ran.                                                                                                                             |
 | 4    | `load.typecheck`, `load.import`, `load.definition`                                                                                                                                                                                                                                                                                                                                                                                                                                            | Fix trusted source or its definition. No execution checkpoint was written.                                                                                                                                                                          |
 | 66   | `watch.record_not_created`                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `inspect --watch --wait-created` saw no record within the bound. Check the run ID and `--state-dir`, or whether the launch failed.                                                                                                                  |
@@ -790,6 +791,7 @@ spawns, so with `--kill-orphans` start stops its identity-confirmed children the
   "status": "running",
   "log": "/abs/runs/x/launch/1.log",
   "result": "/abs/runs/x/launch/1.result.json",
+  "notices": [],
   "next": [
     {
       "why": "...",
@@ -800,10 +802,12 @@ spawns, so with `--kill-orphans` start stops its identity-confirmed children the
 ```
 
 `status` is the saved status when start returned: `running`, or `completed`, `failed` or `suspended`
-when the runner already finished. `next` holds `inspect --json --summary` and `inspect --watch`
-entries. The text form prints `Started run ID (runner PID n, status s).` (for a resume,
-`Resumed run ID …`) with `Log:`, `Result:` and `Next:` lines. The runner's own exit and document
-stay in the result file.
+when the runner already finished. `notices` is a list of texts, normally empty: what the run says at
+its start about the command of the repository's [project file](#project-file-and-approvals), such as
+that nobody approved it, or why an approval does not count. Start prints them on stderr too. `next`
+holds `inspect --json --summary` and `inspect --watch` entries. The text form prints
+`Started run ID (runner PID n, status s).` (for a resume, `Resumed run ID …`) with `Log:`, `Result:`
+and `Next:` lines. The runner's own exit and document stay in the result file.
 
 Failures use the ordinary `workflow.error` document with an added `launch` field
 `{runId, pid, log, result, exitCode, signal}`: the run ID passed to the runner, its PID (null when
@@ -1058,10 +1062,11 @@ outside the workflow fingerprint and step identity: the global harness kind (`cl
 each fixture file as its absolute path (resolved against the command's working directory) with the
 SHA-256 of its bytes (unnamed for `fixture:<file>`, named for `name=fixture:<file>`), the wait mode,
 and `--worktree-keep`, `--worktree-root` (as an absolute path), `--worktree-files` and `--hook` (as
-their text) when given. An execution that states a policy replaces the previous one, so an explicit
-flag becomes the new sticky value. An execution whose launch states none keeps the recorded policy,
-and `policy: null` clears it; the CLI passes null for a selection built from data, which a later
-resume could not reproduce. No `--harness-config` value is recorded; only its digest is, as before.
+their text) and `--skip-config` when given. An execution that states a policy replaces the previous
+one, so an explicit flag becomes the new sticky value. An execution whose launch states none keeps
+the recorded policy, and `policy: null` clears it; the CLI passes null for a selection built from
+data, which a later resume could not reproduce. No `--harness-config` value is recorded; only its
+digest is, as before.
 
 - `resume`, `execute --resume` and `answer --resume` without `--harness` use the recorded harness
   kind and fixtures, combined with this invocation's `--harness-config` (or its default); without
@@ -1087,6 +1092,9 @@ resume could not reproduce. No `--harness-config` value is recorded; only its di
   other worktree flags, and replace the values of `RunOptions` and of the root definition. `tick`
   runs an inherited hook unattended. If waft is missing, or a command fails, the run fails (exit 1)
   with `errorKind: "configuration"`, before the step starts.
+- `--skip-config project`, on the same commands, leaves out the repository's
+  [project file](#project-file-and-approvals), and `--skip-config none` reads it again. It is
+  recorded and inherited like the other flags.
 - `execute` (with or without `--resume`, and with `--fork-from`), `start` and `resume` accept
   `--require-grants`, which turns on launch grants and child delegation ceilings for the run
   ([launch grants](roster.md#requiregrants-launch-grants-and-pins)). It is saved as the record's
@@ -1119,13 +1127,47 @@ resume could not reproduce. No `--harness-config` value is recorded; only its di
   recorded one; with a `LaunchPolicy` it replaces it, and with `null` it clears it.
 
 Emitted resume commands carry `--harness fixture:<abs>`, `--harness <name>=fixture:<abs>`,
-`--wait-mode block`, `--worktree-keep`, `--worktree-root`, `--worktree-files` and `--hook` as
-recorded; the defaults (`cli`, `suspend`) are omitted, and `--harness-config` is never emitted.
-`answerCommand` only delivers an answer, so it carries none; the resume entry after it does.
+`--wait-mode block`, `--worktree-keep`, `--worktree-root`, `--worktree-files`, `--hook` and
+`--skip-config` as recorded; the defaults (`cli`, `suspend`) are omitted, and `--harness-config` is
+never emitted. `answerCommand` only delivers an answer, so it carries none; the resume entry after
+it does.
 
 Workflow `console.log` and `process.stdout.write` during import/execution are redirected to stderr
 in JSON mode. `Run ID:`, debug logs, warnings, and human diagnostics also use stderr. Redirecting
 output does not sandbox trusted workflow code.
+
+## Project file and approvals
+
+`execute`, `start`, `resume`, `answer --resume` and `tick` read
+[`quiet-choir.json`](configuration.md) at the root of the run's checkout, except with a fixture
+harness or `--skip-config project`.
+
+- **A file that cannot be used** is `usage.project_config` (exit 2) before anything runs or is
+  saved: a wrong key or value, no `version`, a higher version, broken JSON, a link, more than 64
+  KiB, or a file in a sub directory while the root has none. A resume also refuses when the file is
+  gone and the last execution used it. `error.details` is `{path}`. The message never quotes the
+  file.
+- **Its command** needs an approval. Without one, the run prints a notice on stderr at its start,
+  and fails (exit 1, `errorKind: "configuration"`) when it needs its first new checkout, before the
+  checkout and the step. `next` never has the approval command.
+- `workflow inspect` prints the source and the approval of each value. `inspect --json --summary`
+  and a rehearsal's `summary` have them as `configuration`, one entry per layer that sets something:
+  `{setting, source, path?, value, timeoutMs?, effective, approvedAt?}`, where `source` is
+  `project`, `workflow`, `options` or `flag`, and `effective: false` marks a value that does not
+  count. `skipConfig: ["project"]` is there when the file is left out.
+- `configuration approve [PATH]` shows the command and asks in the terminal. It exits 0 when the
+  command is approved in the end or there is none, and otherwise 1: for every answer but `yes`,
+  without a terminal, and in an agent session.
+- `configuration approvals [--json]` lists every approval of this user on this machine. The JSON is
+  `{kind: "configuration.approvals.result", ok, directory, problems, approvals}` with entries
+  `{gitDirectory, repositoryId, setting, command, approvedAt, counts}`. `counts` is false when the
+  repository is gone or another one is at its path. For each file that cannot be read, `problems`
+  says why; then `ok` is false, and the exit is 1. The other approvals still count.
+- `configuration revoke [PATH]` removes the approval of one repository, and `--all` every one.
+  `PATH` is a directory in the repository, or the path that `configuration approvals` lists, also of
+  a repository that is gone. It exits 0 also when there was none, and needs no terminal. It exits 1
+  when Git cannot say which repository is meant, such as for a linked worktree that you deleted, and
+  removes nothing: the approval may still count.
 
 ## File and stdin input
 
@@ -1171,59 +1213,61 @@ unchanged in-flight run can be blocked by these stricter defaults before import 
 `workflow tick` returns a single aggregate JSON document: `resumed` entries with each started
 resume's outcome (completed, suspended, interrupted, failed, cancelled or incompatible), `skipped`
 entries with a reason (not due, no longer due, locked, orphans, crash-loop, deadline, incompatible,
-unreadable or cancelled), and an `observed` count of already-terminal runs. A due or stale run whose
-record this build cannot fully read ([record schema revision](storage.md#record-schema-revision)) is
-skipped `incompatible` with the `run.incompatible` message and left unchanged. Each run appears in
-at most one entry. A `resumed` entry has `pastDeadline: { durationMs, steps }` when tick ran past
-its deadline to let steps of that run finish. Tick also recovers `running` runs whose owner is gone,
-up to 3 consecutive times without a new completed step; then it reports `crash-loop` with a message
-naming `workflow resume RUN --state-dir DIR`, behind the detected launcher like the orphans entry.
-The count is saved before the resume starts, so any crash during it counts, but a harness
-configuration mismatch (below) is skipped before the count and never counts. An `orphans` entry's
-message says tick never signals a process and names
-`workflow resume RUN --state-dir DIR --kill-orphans`, behind the detected launcher like other
-emitted commands and with the state directory shell-quoted when it needs quoting. A `locked` entry
-has a `message` only when tick, while recovering a dead owner's lock, moved a live owner's lock
-aside and could not put it back: the message names the [tombstone](storage.md#commit-and-read) that
-keeps it, and this tick does not look at the run again. With --run, exits are 0 completed (now or
-earlier), 75 pending, interrupted, locked, orphans or deadline, and 1 failed, cancelled (a run saved
-as cancelled, including a `cancelled` skip), crash-loop, incompatible or unreadable; batch per-run
-failures remain data with exit 0. A `cancelled` skip is a stale or due run behind the lock of an
-owner that `workflow cancel` targeted and that was force-killed before it saved: when tick retires
-exactly that owner's lock and the run's cancel request names its token, it saves the run `cancelled`
-without importing it and removes the request
-([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). The message names the
-request time and the dead PID. If the save fails, the run is skipped `unreadable` and the next tick
-tries again, unless an explicit resume has executed the run since. A matching request is honoured
-before the crash-loop and source checks, uses no `--max-runs` attempt and counts no stale recovery;
-a request from any other lock acquisition is ignored. An `interrupted` outcome is a resume the
-deadline stopped before the runtime reopened a stale run, which stays `running` for the next tick.
-Usage/infrastructure errors retain the command failure document. Every tick stops starting work
-after --timeout (default 540s), including --watch, with --max-runs limiting executed resumes.
-Without --run, runs are visited in ascending run-ID order (by character code), so --max-runs takes
-the first due runs in that order. When the timeout fires during a resume, nothing new starts, but
-[running agent calls and commands finish](waits.md#the-deadline) within their own time limits, so
-the command can take longer than --timeout. `ctx.step` callbacks are interrupted. A run that has a
-next step is then reported `suspended` with `message: "Tick timeout reached."` and is due on the
-next tick, which reuses its completed steps; a run whose last step finished is `completed`, and one
-whose call failed is `failed`. An info line on stderr says so when the timeout passes. A signal or
-`workflow cancel` still stops running calls and commands at once. `--claim-margin` (same duration
-syntax; default 10% of --timeout, `0ms` disables it, and it must be smaller than --timeout) stops
-new claims once less than the margin remains: a ready run is then left untouched and reported as
-skipped `deadline`, and --watch ends there. Inside the margin tick still reads each record (terminal
-runs are observed, not-due runs not due) but checks no locks, orphans, crash-loop count or sources,
-so a due or stale run is reported `deadline` with its `nextWakeAt` even if a full scan would have
-found it locked or incompatible. After the timeout tick reads no more records: each run not yet
-reported is skipped `deadline` with a `message` and no `nextWakeAt` (an earlier --watch pass's entry
-is kept), and the exit codes above are unchanged. `--harness-config` supplies CLI harness
-configuration (JSON or `@file`) for resumed CLI runs, and omitting it means the defaults. It must
-match the configuration digest the run recorded at its latest live execution: otherwise the run is
-reported as skipped `incompatible` with the `run.incompatible` message and left unchanged, before
-tick imports it, counts a stale recovery or uses a `--max-runs` attempt (with a fixture selection
-the resume itself ends `incompatible`), unless `--allow-harness-config-change` accepts the change
-for every run that tick resumes. `--harness` (repeatable, the same values as on `resume`) selects
-the harness for every run that tick resumes; without it, each run uses its recorded
-[launch policy](#launch-policy). `workflow resume`, `execute --resume` and `answer --resume` refuse
-the same mismatch with `run.incompatible` (exit 3, `error.details.previousConfigDigest` and
-`error.details.requestedConfigDigest`) and accept the same flag. See [waits](waits.md) for due
-detection and notification hooks.
+configuration, unreadable or cancelled), and an `observed` count of already-terminal runs. A due or
+stale run whose record this build cannot fully read
+([record schema revision](storage.md#record-schema-revision)) is skipped `incompatible` with the
+`run.incompatible` message and left unchanged. Each run appears in at most one entry. A `resumed`
+entry has `pastDeadline: { durationMs, steps }` when tick ran past its deadline to let steps of that
+run finish. Tick also recovers `running` runs whose owner is gone, up to 3 consecutive times without
+a new completed step; then it reports `crash-loop` with a message naming
+`workflow resume RUN --state-dir DIR`, behind the detected launcher like the orphans entry. The
+count is saved before the resume starts, so any crash during it counts, but a harness configuration
+mismatch (below) is skipped before the count and never counts. An `orphans` entry's message says
+tick never signals a process and names `workflow resume RUN --state-dir DIR --kill-orphans`, behind
+the detected launcher like other emitted commands and with the state directory shell-quoted when it
+needs quoting. A `locked` entry has a `message` only when tick, while recovering a dead owner's
+lock, moved a live owner's lock aside and could not put it back: the message names the
+[tombstone](storage.md#commit-and-read) that keeps it, and this tick does not look at the run again.
+A `configuration` entry is a run whose [project file](#project-file-and-approvals) would make the
+resume fail. It keeps waiting, uses no `--max-runs` attempt and counts no stale recovery. With
+--run, exits are 0 completed (now or earlier), 75 pending, interrupted, locked, orphans,
+configuration or deadline, and 1 failed, cancelled (a run saved as cancelled, including a
+`cancelled` skip), crash-loop, incompatible or unreadable; batch per-run failures remain data with
+exit 0. A `cancelled` skip is a stale or due run behind the lock of an owner that `workflow cancel`
+targeted and that was force-killed before it saved: when tick retires exactly that owner's lock and
+the run's cancel request names its token, it saves the run `cancelled` without importing it and
+removes the request ([ADR 0058](decisions/0058-honour-a-forced-cancel-in-stale-recovery.md)). The
+message names the request time and the dead PID. If the save fails, the run is skipped `unreadable`
+and the next tick tries again, unless an explicit resume has executed the run since. A matching
+request is honoured before the crash-loop and source checks, uses no `--max-runs` attempt and counts
+no stale recovery; a request from any other lock acquisition is ignored. An `interrupted` outcome is
+a resume the deadline stopped before the runtime reopened a stale run, which stays `running` for the
+next tick. Usage/infrastructure errors retain the command failure document. Every tick stops
+starting work after --timeout (default 540s), including --watch, with --max-runs limiting executed
+resumes. Without --run, runs are visited in ascending run-ID order (by character code), so
+--max-runs takes the first due runs in that order. When the timeout fires during a resume, nothing
+new starts, but [running agent calls and commands finish](waits.md#the-deadline) within their own
+time limits, so the command can take longer than --timeout. `ctx.step` callbacks are interrupted. A
+run that has a next step is then reported `suspended` with `message: "Tick timeout reached."` and is
+due on the next tick, which reuses its completed steps; a run whose last step finished is
+`completed`, and one whose call failed is `failed`. An info line on stderr says so when the timeout
+passes. A signal or `workflow cancel` still stops running calls and commands at once.
+`--claim-margin` (same duration syntax; default 10% of --timeout, `0ms` disables it, and it must be
+smaller than --timeout) stops new claims once less than the margin remains: a ready run is then left
+untouched and reported as skipped `deadline`, and --watch ends there. Inside the margin tick still
+reads each record (terminal runs are observed, not-due runs not due) but checks no locks, orphans,
+crash-loop count or sources, so a due or stale run is reported `deadline` with its `nextWakeAt` even
+if a full scan would have found it locked or incompatible. After the timeout tick reads no more
+records: each run not yet reported is skipped `deadline` with a `message` and no `nextWakeAt` (an
+earlier --watch pass's entry is kept), and the exit codes above are unchanged. `--harness-config`
+supplies CLI harness configuration (JSON or `@file`) for resumed CLI runs, and omitting it means the
+defaults. It must match the configuration digest the run recorded at its latest live execution:
+otherwise the run is reported as skipped `incompatible` with the `run.incompatible` message and left
+unchanged, before tick imports it, counts a stale recovery or uses a `--max-runs` attempt (with a
+fixture selection the resume itself ends `incompatible`), unless `--allow-harness-config-change`
+accepts the change for every run that tick resumes. `--harness` (repeatable, the same values as on
+`resume`) selects the harness for every run that tick resumes; without it, each run uses its
+recorded [launch policy](#launch-policy). `workflow resume`, `execute --resume` and
+`answer --resume` refuse the same mismatch with `run.incompatible` (exit 3,
+`error.details.previousConfigDigest` and `error.details.requestedConfigDigest`) and accept the same
+flag. See [waits](waits.md) for due detection and notification hooks.

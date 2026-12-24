@@ -1575,9 +1575,10 @@ export function withProjectInstructions(
  * `worktrees.caches`, and `worktrees.files` and `hooks` of `launch.policy`.
  * Revision 35 (#939) changed only nested shapes: the optional `launchItems` in `steps`, `maps` and
  * `children`.
+ * Revision 36 (#773) changed only a nested shape: the optional `skipConfig` of `launch.policy`.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 35;
+export const SUPPORTED_SCHEMA_REVISION = 36;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

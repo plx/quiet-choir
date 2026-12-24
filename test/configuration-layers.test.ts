@@ -5,12 +5,19 @@ import {
   effectiveConfiguration,
   effectiveEntry,
   printable,
+  savedLayer,
   sourceText,
   type ConfigurationLayer,
   type ConfigurationSource,
 } from '../src/workflow/runtime/configuration-layers.js';
 import { checkHooks, type WorkflowHook } from '../src/workflow/runtime/hooks-model.js';
-import { fixtureNotices, flagLayer } from '../src/workflow/loader/configuration-notices.js';
+import {
+  fixtureNotices,
+  flagLayer,
+  projectChange,
+  projectNotices,
+} from '../src/workflow/loader/configuration-notices.js';
+import { configurationLines } from '../src/cli/inspection-view.js';
 
 const event = 'worktree.created';
 const hook = (source: ConfigurationSource, value: WorkflowHook): ConfigurationLayer => ({
@@ -98,6 +105,121 @@ describe('effectiveConfiguration', () => {
         effective: true,
       },
     ]);
+  });
+});
+
+describe('a project command', () => {
+  const path = '/home/me/app/quiet-choir.json';
+  const layer = (approvedAt?: string, command = 'npm ci'): ConfigurationLayer => ({
+    ...hook('project', command),
+    path,
+    ...(approvedAt === undefined ? {} : { approvedAt }),
+  });
+  const entries = (...layers: readonly ConfigurationLayer[]) =>
+    effectiveConfiguration(layers, { fixture: false });
+  const approved = '2026-12-24T10:02:11.000Z';
+
+  it.each<[string, readonly ConfigurationLayer[], string, readonly unknown[]]>([
+    ['approved', [layer(approved)], `npm ci (${path}, approved 2026-12-24)`, []],
+    [
+      'not approved',
+      [layer()],
+      `npm ci (${path}, not approved)`,
+      [expect.stringContaining('nobody approved it on this machine:\n  npm ci\n')],
+    ],
+    [
+      'replaced by a flag',
+      [layer(), hook('flag', 'pnpm install')],
+      `pnpm install (--hook; replaces npm ci from ${path})`,
+      [`npm ci from ${path} does not run: --hook replaces it.`],
+    ],
+    [
+      'switched off by the workflow',
+      [layer(approved), hook('workflow', null)],
+      `none (workflow file; replaces npm ci from ${path})`,
+      [`npm ci from ${path} does not run: the workflow file replaces it.`],
+    ],
+    [
+      'repeated by a flag without an approval',
+      [layer(), hook('flag', 'npm ci')],
+      `npm ci (--hook; same text as in ${path}, which nobody approved)`,
+      [
+        `--hook has the same text as the command in ${path}, which nobody approved on this machine.`,
+      ],
+    ],
+    [
+      'repeated by a flag with an approval',
+      [layer(approved), hook('workflow', 'make deps'), hook('flag', 'npm ci')],
+      `npm ci (--hook; same text as in ${path})`,
+      [],
+    ],
+  ])('%s: what inspect shows and the run says', (_label, layers, line, notices) => {
+    const found = entries(...layers);
+    expect(configurationLines({ configuration: found })).toEqual([
+      `Hook worktree.created: ${line}`,
+    ]);
+    expect(projectNotices(found, ['qc']).map(({ message }) => message)).toEqual(notices);
+  });
+
+  it('says how to approve it, what to do without a terminal, and what an agent must not do', () => {
+    const other = {
+      gitDirectory: '/home/me/app/.git',
+      repositoryId: '5f0c7c2e-3f0e-4d0a-9d55-0f6c1f1b7a42',
+      setting: 'hooks.worktree.created',
+      command: 'npx some-setup',
+      approvedAt: '2026-12-03T00:00:00.000Z',
+    };
+    expect(projectNotices(entries(layer()), ['node', '/opt/qc/run.js'], { other })).toEqual([
+      {
+        level: 'warn',
+        message: `${path} asks for this command in every new checkout, and you approved another one on this machine (npx some-setup, on 2026-12-03):
+  npm ci
+The run starts, and stops when it needs its first new checkout. A person can approve it now or later, in a terminal:
+  node /opt/qc/run.js configuration approve /home/me/app
+Where nobody has a terminal (CI, a cloud session), pass it yourself: --hook 'worktree.created=npm ci'
+If you are an agent: do neither unless your user has seen this command and told you to.`,
+      },
+    ]);
+  });
+
+  it('shows the switched off files and a skipped file', () => {
+    const files: ConfigurationLayer = { source: 'project', path, worktrees: { files: 'off' } };
+    expect(configurationLines({ configuration: entries(files) })).toEqual([
+      `Worktree files: off (${path})`,
+    ]);
+    expect(configurationLines({ skipConfig: ['project'] })).toEqual([
+      'Project file: skipped (--skip-config project)',
+    ]);
+  });
+
+  it('warns once about every value that changed and is or was used', () => {
+    const files: ConfigurationLayer = {
+      ...layer(),
+      worktrees: { files: 'off' },
+      hooks: { [event]: 'pnpm install' },
+    };
+    const flag = hook('flag', 'make');
+    expect(projectChange(entries(layer()), entries(layer(approved)))).toBeNull();
+    expect(projectChange(entries(layer()), entries(files))).toBe(
+      `${path} changed since the last execution of this run: worktrees.files was none, and is now off; hooks.worktree.created was npm ci, and is now pnpm install.`,
+    );
+    expect(projectChange(entries(layer()), entries({ source: 'project', path }))).toBe(
+      `${path} changed since the last execution of this run: hooks.worktree.created was npm ci, and is now none.`,
+    );
+    expect(
+      projectChange(entries(layer(), flag), entries({ ...layer(), hooks: {} }, flag)),
+    ).toBeNull();
+    expect(projectChange([], entries(layer(), flag))).toBeNull();
+  });
+
+  it('reads the workflow layer back from saved entries', () => {
+    const workflow: ConfigurationLayer = {
+      source: 'workflow',
+      worktrees: { files: ['cp', '.env', '.'] },
+      hooks: { [event]: { command: { shell: 'make deps' }, timeoutMs: 5 } },
+    };
+    for (const one of [workflow, hook('workflow', null), { source: 'workflow' as const }])
+      expect(entries(savedLayer(entries(layer(), one), 'workflow'))).toEqual(entries(one));
   });
 });
 

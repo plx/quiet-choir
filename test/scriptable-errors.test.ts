@@ -33,7 +33,7 @@ import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
 import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
 import { readWorkflowInput } from '../src/cli/input.js';
-import { jsonErrorPosition } from '../src/cli/json-position.js';
+import { jsonErrorPosition } from '../src/workflow/loader/json-position.js';
 import { workflowArgvFailure } from '../src/cli/launch.js';
 import {
   requestedJson,

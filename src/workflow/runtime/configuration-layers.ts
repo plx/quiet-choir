@@ -118,8 +118,83 @@ export function defaultFiles(fixture: boolean): WorktreeFiles {
   return fixture ? 'off' : 'auto';
 }
 
-/** JSON text with everything outside printable ASCII escaped. */
-function asciiJson(value: unknown): string {
+/**
+ * The layer that the saved `entries` of `source` describe. `workflow tick` takes the workflow's own
+ * values this way, because it does not load the workflow. @internal
+ */
+export function savedLayer(
+  entries: readonly ConfigurationEntry[],
+  source: ConfigurationSource,
+): ConfigurationLayer {
+  const saved = (setting: ConfigurationEntry['setting']): ConfigurationEntry | undefined =>
+    entries.find((entry) => entry.source === source && entry.setting === setting);
+  const files = saved('worktrees.files')?.value ?? undefined;
+  const hook = saved('hooks.worktree.created');
+  const command = hookCommand(hook);
+  return {
+    source,
+    worktrees: { files },
+    ...(hook === undefined
+      ? {}
+      : {
+          hooks: {
+            'worktree.created':
+              command === null
+                ? null
+                : {
+                    command,
+                    ...(hook.timeoutMs === undefined ? {} : { timeoutMs: hook.timeoutMs }),
+                  },
+          },
+        }),
+  };
+}
+
+/** The project file's command for new checkouts, and what became of it. @internal */
+export interface ProjectCommand {
+  /** Its entry, effective or not. */
+  readonly entry: ConfigurationEntry;
+  /** Its text. */
+  readonly text: string;
+  /** The project file. */
+  readonly path: string;
+  /** The entry that counts; undefined when none does. */
+  readonly used: ConfigurationEntry | undefined;
+  /** Whether a later layer gives exactly the same shell command. */
+  readonly sameText: boolean;
+}
+
+/** What `entries` say about the project file's command, or undefined when it has none. @internal */
+export function projectCommand(entries: readonly ConfigurationEntry[]): ProjectCommand | undefined {
+  const setting = 'hooks.worktree.created';
+  const entry = entries.find((found) => found.source === 'project' && found.setting === setting);
+  const command = hookCommand(entry);
+  if (entry?.path === undefined || command === null || !('shell' in command)) return undefined;
+  const used = effectiveEntry(entries, setting);
+  const other = used === entry ? null : hookCommand(used);
+  return {
+    entry,
+    text: command.shell,
+    path: entry.path,
+    used,
+    sameText: other !== null && 'shell' in other && other.shell === command.shell,
+  };
+}
+
+/** The project file's command when it counts and `entries` have no approval of it. @internal */
+export function unapprovedCommand(
+  entries: readonly ConfigurationEntry[],
+): ProjectCommand | undefined {
+  const project = projectCommand(entries);
+  return project !== undefined &&
+    project.used === project.entry &&
+    project.entry.approvedAt === undefined
+    ? project
+    : undefined;
+}
+
+/** JSON text with everything outside printable ASCII escaped. @internal */
+export function asciiJson(value: unknown): string {
   return JSON.stringify(value).replace(/[^\x20-\x7e]/gu, (character) =>
     character
       .split('')

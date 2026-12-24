@@ -560,11 +560,13 @@ ledger pinned) that is never created, and returns an unchanged change
 `{ base, commit: null, ref: null, files: [] }`. Nothing prepares the directory: no ignored files are
 copied, and neither the hook `worktree.created` nor `worktrees.setup` runs. The report says what the
 real run would do ([new checkouts](worktrees.md#prepare-new-checkouts)). If waft would have to copy
-files and is not on PATH, the rehearsal fails at its first new checkout, as the real run does.
-`ctx.merge` over unchanged changes returns the no-op integration a real run would compute,
-`{ base, commit, merged: [], conflicts: [] }`, with `base` and `commit` the existing target branch
-or `HEAD`. Step IDs and fingerprints are those of the real run, except on a `ctx.worktree` handle,
-whose ID differs in every run.
+files and is not on PATH, the rehearsal fails at its first new checkout, as the real run does. If
+the command comes from the repository's `quiet-choir.json` and nobody approved it, the rehearsal
+goes on, and a warning says that the real run will stop there
+([approval](configuration.md#approval)). `ctx.merge` over unchanged changes returns the no-op
+integration a real run would compute, `{ base, commit, merged: [], conflicts: [] }`, with `base` and
+`commit` the existing target branch or `HEAD`. Step IDs and fingerprints are those of the real run,
+except on a `ctx.worktree` handle, whose ID differs in every run.
 
 `ctx.worktree` returns a placeholder handle at the base a real one would pin. Every effect on it is
 planned in its directory, which is never created, and leaves its tree as it is, so `ctx.merge` of

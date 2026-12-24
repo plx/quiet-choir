@@ -393,7 +393,11 @@ Worktree isolation also uses `ProcessRunner` above harness adapters. The runtime
 per-attempt directories, and holds shared-handle locks through snapshot persistence. Before the
 first effect in a new checkout, `worktree-preparation.ts` copies ignored files and runs the hook
 `worktree.created`, also through `ProcessRunner`; the pure `configuration-layers.ts` decides whether
-the workflow's, `RunOptions`' or a flag's setting counts. Explicit merge effects checkpoint inputs
+the project file's, the workflow's, `RunOptions`' or a flag's setting counts. The runtime never
+looks for a project file. The loader reads `quiet-choir.json` (`project-file.ts`) and owns the
+approvals (`approvals.ts`); it passes the file in as a layer, with a callback that checks the
+approval each time before the runtime starts its command
+([ADR 0073](decisions/0073-project-file-and-approval.md)). Explicit merge effects checkpoint inputs
 and publication intent before updating refs or a requested checkout. The source-free clean executor
 acquires ordinary run ownership and removes only recorded caches and pins. See
 [ADR 0022](decisions/0022-runtime-owned-worktree-isolation.md) and [worktrees](worktrees.md).

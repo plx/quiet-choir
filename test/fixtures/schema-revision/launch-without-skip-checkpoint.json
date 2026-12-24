@@ -1,0 +1,208 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": [],
+    "strictProfiles": false
+  },
+  "configuration": [
+    { "effective": true, "setting": "worktrees.files", "source": "flag", "value": "off" },
+    {
+      "effective": false,
+      "setting": "hooks.worktree.created",
+      "source": "workflow",
+      "value": { "shell": "make deps" }
+    },
+    {
+      "effective": true,
+      "setting": "hooks.worktree.created",
+      "source": "flag",
+      "value": { "shell": "npm ci" }
+    }
+  ],
+  "createdAt": "2026-12-24T18:37:06.299Z",
+  "cwd": "/fixture",
+  "engine": { "node": "v26.15.1", "quietChoir": "0.0.0", "tsx": "4.23.16", "zod": "4.6.7" },
+  "error": "fixture tail",
+  "errorStack": "Error: fixture tail\n    at Object.run (/fixture/gen.mts:13:13)\n    at async executeOwned (/fixture/src/workflow/runtime/runner.ts:4388:22)\n    at async runWorkflow (/fixture/src/workflow/runtime/runner.ts:4639:32)\n    at async <anonymous> (/fixture/gen.mts:16:3)",
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-24T18:37:06.303Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-24T18:37:06.374Z",
+      "data": null,
+      "execution": 1,
+      "message": "fixture tail",
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.failed"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": "2026-12-24T18:37:06.362Z",
+      "error": "fixture tail",
+      "errorStack": "Error: fixture tail\n    at Object.run (/fixture/gen.mts:13:13)\n    at async executeOwned (/fixture/src/workflow/runtime/runner.ts:4388:22)\n    at async runWorkflow (/fixture/src/workflow/runtime/runner.ts:4639:32)\n    at async <anonymous> (/fixture/gen.mts:16:3)",
+      "n": 1,
+      "outcome": "failed",
+      "pid": 14355,
+      "startedAt": "2026-12-24T18:37:06.301Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "f13e3aeb-7a39-401c-a32c-d750f39e36ca",
+  "grantedProfiles": {},
+  "grants": [],
+  "harness": { "kind": "none", "previousKinds": [] },
+  "id": "launch-without-skip",
+  "input": null,
+  "launch": {
+    "entrypoint": "/fixture/workflow.ts",
+    "policy": {
+      "harness": { "kind": "cli" },
+      "hooks": { "worktree.created": "npm ci" },
+      "waitMode": "suspend",
+      "worktrees": { "files": "off", "keep": "all" }
+    },
+    "tsconfig": null
+  },
+  "maps": {},
+  "maxChildDepth": 8,
+  "nextWakeAt": null,
+  "output": null,
+  "phase": null,
+  "policy": [],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "recoveryCause": { "kind": "authoring" },
+  "recoveryHint": "All recorded work has terminal outcomes, including settled map items. Fix the workflow tail, output or configuration and use --resume --accept-code-change to re-finalize; unchanged identities reuse their results.",
+  "replayWarnings": [],
+  "rootCause": { "effect": null, "error": "fixture tail", "errorKind": null, "stepId": null },
+  "runBudget": { "maxRunAgentAttempts": null, "maxRunCostUsd": null, "maxWindowUtilization": null },
+  "schemaRevision": 34,
+  "seq": 3,
+  "sessionSalt": "e18958e1-36e7-4eb1-b6e4-9cbfac1c9a67",
+  "status": "failed",
+  "steps": {
+    "prepare": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 13,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "eab201a4d337034d33a452df610bd43af76880d6f44f89df19609fdfa087bf4d",
+          "finishedAt": "2026-12-24T18:37:06.358Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-24T18:37:06.345Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 13,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "eab201a4d337034d33a452df610bd43af76880d6f44f89df19609fdfa087bf4d",
+      "finishedAt": "2026-12-24T18:37:06.358Z",
+      "identity": {
+        "cwd": "91f995d5696903e2b1dbe0a9d2c2f06955e64e665fed034f29827e2cb9958bee",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "63cd27a58e68ba86d947651d017132f4047c5f4f75d0984e107921b3293f20c4",
+        "version": "ef6a278dd5d8158fa3434604272b65ef77886edc6efaf60cee77ea6e6f0d8e27"
+      },
+      "kind": "step",
+      "launchStamp": 0,
+      "output": 1798137426358,
+      "phase": null,
+      "request": null,
+      "seq": 1,
+      "settleStamp": 1,
+      "startedAt": "2026-12-24T18:37:06.345Z",
+      "status": "completed",
+      "wakeAt": null
+    }
+  },
+  "updatedAt": "2026-12-24T18:37:06.375Z",
+  "workflow": {
+    "fingerprint": "1229e5ea621ac11ceb1703df6828b46ce6a97f810fec9a4b7d27b56ebabd1fc3",
+    "identity": {
+      "code": null,
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  }
+}

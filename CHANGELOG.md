@@ -166,6 +166,28 @@
   and the reset is known (#23). If it was the run's only attempt, the run ended `failed`, and tick
   never resumes such a run. The call is made again after the reset, also with `onError: 'return'`.
   These runs use record schema revision 33.
+- Read a committed project file, `quiet-choir.json`, and run its command only after a person
+  approved it (#773; new ADR 0073; amends ADR 0022 and ADR 0035). The file stands at the root of a
+  repository and names the command for new checkouts, such as
+  `"hooks": { "worktree.created": "npm ci" }`, so nobody has to repeat `--hook` for every run. It
+  can also switch off the copying of ignored files. The new command
+  `quiet-choir configuration approve` shows the command in a terminal and asks. The approval is for
+  this exact text, this repository and this machine; a changed text, a second clone or a fork at the
+  same path asks again. Without it the run says so at its start and stops at its first new checkout,
+  before the agent starts, and a resume continues after the approval. `configuration approvals`
+  lists the approvals, and `configuration revoke` removes one, also while a run works. In CI and
+  cloud sessions pass the command with `--hook`. A workflow file, `RunOptions` and a flag replace
+  the file's values, and the run says when that happens. `--skip-config project` leaves the file
+  out, for the run and its resumes. A wrong file, or a missing one that the run used, is the new
+  error `usage.project_config` (exit 2). `tick` leaves a run waiting whose file is wrong or whose
+  command is not approved (`configuration` in `skipped`), and `workflow start --json` has a new list
+  `notices`. `runWorkflow` never reads the file, and neither does a run with a fixture harness. **If
+  your repository already has a file of this name, a run now reads it.** The new field is record
+  schema revision 36. error `usage.project_config` (exit 2). `tick` leaves a run waiting whose file
+  is wrong, and one that already has checkouts and whose command is not approved (`configuration` in
+  `skipped`). `workflow start --json` has a new list `notices`. `runWorkflow` never reads the file,
+  and neither does a run with a fixture harness. **If your repository already has a file of this
+  name, a run now reads it.** The new field is record schema revision 33.
 - Prepare every new checkout once, before its agent or command starts (#773; amends ADR 0022 and ADR
   0035). First, ignored files are copied: if the repository's main worktree has a
   `.worktreeinclude`, quiet-choir now runs [waft](https://github.com/plx/waft) without being asked.

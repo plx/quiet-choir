@@ -104,6 +104,10 @@ const launchPolicySchema = z
       .object({ 'worktree.created': z.string().min(1).nullable().optional() })
       .strict()
       .optional(),
+    skipConfig: z
+      .array(z.enum(['project']))
+      .min(1)
+      .optional(),
   })
   .strict();
 

@@ -22,6 +22,7 @@ import { readRequiredRun } from '../runtime/read-required-run.js';
 import { refuseRecordSchemaDrift, type RunRecord } from '../runtime/store.js';
 import { disposableRunCopy } from '../runtime/accepted-replay-preflight.js';
 import { resolveStateDir } from '../runtime/paths.js';
+import { unapprovedCommand } from '../runtime/configuration-layers.js';
 import type { HarnessSelection } from './harness-selection.js';
 import { summarizeRun, type RunSummary } from './inspection.js';
 import { nameList } from './name-list.js';
@@ -490,6 +491,11 @@ export class RehearsalHarness extends FixtureHarness {
         Object.values(record.steps).some((step) => step.status === 'waiting' && step.question)
           ? 'Rehearsal stopped at an unanswered question. Temporary state is removed; answer/resume commands are unavailable. Start a real run to request and persist the decision.'
           : 'Rehearsal stopped at an unresolved external wait. Temporary state is removed; start a real run to keep polling or resume later.',
+      );
+    const unapproved = unapprovedCommand(record?.configuration ?? []);
+    if (this.checkoutPreparation !== null && unapproved !== undefined)
+      this.warnings.add(
+        `The real run will stop at its first new checkout, until a person approves this command: ${unapproved.text} (worktree.created).`,
       );
     const staleExecFixtures = this.execRules.stale();
     const staleDecisionFixtures = this.staleDecisions();

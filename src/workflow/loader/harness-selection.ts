@@ -235,6 +235,7 @@ export function launchPolicyOf(
   waitMode: LaunchPolicy['waitMode'],
   worktrees: LaunchPolicy['worktrees'] = {},
   hooks: LaunchPolicy['hooks'] = {},
+  skipConfig: NonNullable<LaunchPolicy['skipConfig']> = [],
 ): LaunchPolicy | undefined {
   const sources = selection?.sources ?? [];
   const recorded = new Set(sources.map(({ name }) => name));
@@ -268,6 +269,7 @@ export function launchPolicyOf(
     ...(hooks['worktree.created'] === undefined
       ? {}
       : { hooks: { 'worktree.created': hooks['worktree.created'] } }),
+    ...(skipConfig.length ? { skipConfig: [...skipConfig] } : {}),
   };
 }
 

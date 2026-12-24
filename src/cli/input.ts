@@ -1,4 +1,4 @@
-import { jsonErrorPosition } from './json-position.js';
+import { jsonErrorPosition } from '../workflow/loader/json-position.js';
 import { addAbortListener } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';

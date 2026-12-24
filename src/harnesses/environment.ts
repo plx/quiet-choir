@@ -10,17 +10,22 @@ import type {
  */
 export type ScrubEnvironment = false | readonly string[];
 
-/** Host-session names: identifiers, sockets and markers of the agent session that launched us. */
-const sessionNames = new Set([
+/**
+ * Names that only an agent session sets in the commands it starts. The scrub removes them, and
+ * `configuration approve` refuses to ask where one is set. The other scrubbed names can be in a
+ * person's own shell. @internal
+ */
+export const agentSessionNames: readonly string[] = [
   'CLAUDECODE',
   'CLAUDE_PID',
-  'CLAUDE_EFFORT',
+  'AI_AGENT',
   'CODEX_THREAD_ID',
   'CODEX_SESSION_ID',
   'CODEX_TURN_ID',
-  'AI_AGENT',
-  'TRACEPARENT',
-]);
+];
+
+/** Host-session names: identifiers, sockets and markers of the agent session that launched us. */
+const sessionNames = new Set([...agentSessionNames, 'CLAUDE_EFFORT', 'TRACEPARENT']);
 const sessionPrefixes = ['CLAUDE_CODE_', 'CLAUDE_PLUGIN_', 'CODEX_INTERNAL_', 'CODEX_COMPANION_'];
 /** `CLAUDE_CODE_*` names that select authentication or behavior rather than describe a session. */
 const keptClaudeCode = /^CLAUDE_CODE_(?:USE_.*|OAUTH_TOKEN|EFFORT_LEVEL|SUBAGENT_MODEL)$/u;

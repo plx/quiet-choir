@@ -13,6 +13,7 @@ import {
   type CommandLauncher,
 } from './commands.js';
 import type { ProcessRunner } from './exec-model.js';
+import type { HarnessInvocation } from './model.js';
 import {
   claimRecovery,
   isErrno,
@@ -392,23 +393,37 @@ export async function resolveCommonGitDir(
 ): Promise<string> {
   const git = new WorktreeGit(runner, true);
   return realpath(
-    await git.text(path, ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      runId: 'worktree-admin',
-      stepId: 'rev-parse',
-      attempt: 1,
-      signal,
-      // There is no run whose lock could record the child; the CLI supervisor, when given, owns it.
-      trackProcess: (child) => {
-        const forget = supervisor?.track(child);
-        return Promise.resolve({
-          release: () => {
-            forget?.();
-            return Promise.resolve();
-          },
-        });
-      },
-    }),
+    await git.text(
+      path,
+      ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+      lookupInvocation(signal, supervisor),
+    ),
   );
+}
+
+/**
+ * The invocation of a read-only Git command that belongs to no run. There is no run whose lock could
+ * record the child, so the CLI's supervisor, when given, owns it. @internal
+ */
+export function lookupInvocation(
+  signal: AbortSignal,
+  supervisor?: ProcessSupervisor,
+): HarnessInvocation {
+  return {
+    runId: 'worktree-admin',
+    stepId: 'rev-parse',
+    attempt: 1,
+    signal,
+    trackProcess: (child) => {
+      const forget = supervisor?.track(child);
+      return Promise.resolve({
+        release: () => {
+          forget?.();
+          return Promise.resolve();
+        },
+      });
+    },
+  };
 }
 
 /** A repository's worktree administration lock as `workflow inspect` reports it. @internal */

@@ -3,7 +3,7 @@
 Status: accepted. Amended below, most recently by #759 (a merge into the checkout refuses only
 uncommitted changes to tracked files, so the Decision's "clean source checkout" describes the
 original rule), #771 (one base pin per commit, and no shared checkouts) and #773 (what prepares a
-new checkout, once).
+new checkout, once; [ADR 0073](0073-project-file-and-approval.md) adds the committed project file).
 
 ## Context
 
@@ -486,7 +486,8 @@ install. Two steps now run before it, each once per checkout: the copying of ign
   with its source, for people and `workflow inspect`; no execution reads a command from there.
 - **The project layer is prepared but not used.** A committed file may name a hook later. Its
   command must then be approved, so the one function that starts a hook already refuses a command
-  from that layer unless a check allows it.
+  from that layer unless a check allows it. [ADR 0073](0073-project-file-and-approval.md) adds that
+  file and that check.
 
 The two packages that make their own checkouts do not get either step. Their checkouts stay across
 runs and move from pull request to pull request, so "once" would leave old dependencies there, and

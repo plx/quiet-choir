@@ -135,6 +135,14 @@ last two are optional in older records). Harness discovery uses the existing opt
 `Harness.metadata` port once per live provider per invocation. Metadata changes do not affect step
 identity; no discovery or inference is needed for pure replay.
 
+Two kinds of small files belong to no run. `approval-<hash>.json`, next to the project directories
+under `${XDG_STATE_HOME:-~/.local/state}/quiet-choir/`, holds the command of one repository's
+project file that you approved, whatever `--state-dir` says. The hash is that of the setting's name
+and the path of the common Git directory. `quiet-choir/repository-id` in that Git directory is the
+random ID that the approval belongs to. Both are written only by `configuration approve`, and
+`revoke` removes the first ([approval](configuration.md#approval)). Deleting either one only means
+that you are asked again.
+
 ## Commit and read
 
 The owned writer coalesces concurrent saves. Every waiter settles only after a batch containing its
@@ -670,7 +678,9 @@ launched through a `ctx.within` view that was bound elsewhere. A `cancelSiblings
 completed work of a cancelled item by it ([ADR 0008](decisions/0008-scoped-fan-out.md)). Older
 records read, replay and resume unchanged, and their work is found by its IDs, as before. A map
 gains the field when a resume runs it again. A revision-34 build reads a revision-35 record, but its
-parse strips `launchItems`, so it refuses to rewrite it.
+parse strips `launchItems`, so it refuses to rewrite it. Revision 36 (#773) is nested-only:
+`launch.policy` gains `skipConfig`, the configuration layers that `--skip-config` leaves out. Older
+records read and resume unchanged.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

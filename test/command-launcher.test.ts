@@ -288,6 +288,11 @@ describe('launchPolicyFlags', () => {
       ['--hook', 'worktree.created='],
     ],
     [
+      'a project file that is left out',
+      { harness: { kind: 'cli' }, waitMode: 'suspend', skipConfig: ['project'] },
+      ['--skip-config', 'project'],
+    ],
+    [
       'everything, unnamed fixture first',
       {
         harness: {

@@ -49,6 +49,15 @@ import { WorkflowExecutor, type WorkflowExecutorOptions } from './executor.js';
 import { workflowFailure, type WorkflowFailure } from './failure.js';
 import { harnessConfigDigest, type HarnessSelection } from './harness-selection.js';
 import { harnessConfigRefusal } from '../runtime/harness-config-decision.js';
+import {
+  effectiveConfiguration,
+  savedLayer,
+  unapprovedCommand,
+} from '../runtime/configuration-layers.js';
+import { NodeProcessRunner } from '../../processes/runner.js';
+import { approvalSkip, approvalState } from './approvals.js';
+import { flagLayer } from './configuration-notices.js';
+import { ProjectFileError, projectLayer, runProjectFile } from './project-file.js';
 import { formatArgv } from './next-commands.js';
 
 /** One pass or bounded watch over plain checkpoint readiness. No scheduler is installed. */
@@ -130,7 +139,10 @@ export interface TickPastDeadline {
  * passed before the run was read. `cancelled`: a `workflow cancel` had targeted an owner that exited
  * (force-killed) before saving, and tick saved the run as cancelled instead of resuming it, either
  * because it retired that owner's lock or because an earlier tick had accepted the request but could
- * not save (ADR 0058); it is final, like any run saved cancelled. @internal
+ * not save (ADR 0058); it is final, like any run saved cancelled. `configuration`: the repository's
+ * project file would make the resume fail (ADR 0073): it is refused, it is missing although the run
+ * used it, or it asks for a command that nobody approved and the run already has checkouts. The run
+ * keeps waiting, and a tick after the approval continues it. @internal
  */
 export type TickSkipReason =
   | 'not due'
@@ -140,6 +152,7 @@ export type TickSkipReason =
   | 'crash-loop'
   | 'deadline'
   | 'incompatible'
+  | 'configuration'
   | 'unreadable'
   | 'cancelled';
 
@@ -148,8 +161,8 @@ export interface TickSkippedEntry {
   readonly runId: string;
   readonly reason: TickSkipReason;
   /**
-   * Present for orphans, crash-loop, incompatible, unreadable and cancelled runs, and for a deadline
-   * skip of a run tick never read. An orphans message says tick never signals a process and names
+   * Present for orphans, crash-loop, incompatible, configuration, unreadable and cancelled runs, and
+   * for a deadline skip of a run tick never read. An orphans message says tick never signals a process and names
    * the `workflow resume` command with `--kill-orphans`; a cancelled message names the cancel
    * request's time and the exited owner's PID. A locked run has one only when tick moved a live
    * owner's lock aside and could not put it back: it names where that lock is kept, and this
@@ -179,7 +192,7 @@ export interface TickWorkflowsResult extends ExecutionResult {
    * cancel), or is incompatible, unreadable or crash-looping; 75 when it is
    * still pending (not due, no longer due, suspended again or interrupted by the deadline, including
    * a resume interrupted before the runtime reopened the run, locked, blocked by orphan processes,
-   * or skipped inside the claim margin).
+   * waiting for its project file or an approval, or skipped inside the claim margin).
    */
   readonly exitCode: 0 | 75 | 1;
 }
@@ -391,6 +404,63 @@ function harnessConfigPreflight(
     requestedConfigDigest: harnessConfigDigest(harness),
     allowHarnessConfigChange: plan.allowHarnessConfigChange ?? false,
   })?.message;
+}
+
+/**
+ * Why the project file would make the resume of one claimed run fail, or undefined. A failed run is
+ * left alone by every later tick, so a run that waits overnight must not fail for this. The workflow
+ * is not loaded: its own values come from the last execution's entries, which still hold because the
+ * source did not change. Nothing here is asked about a run without checkouts, since many never make
+ * one; if it then needs one, it fails and says why.
+ */
+async function projectFilePreflight(
+  plan: TickWorkflowsPlan,
+  run: RunRecord,
+  options: WorkflowExecutorOptions,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const policy = run.launch?.policy;
+  const { harness, inheritHarness } = resumeHarness(plan, run, options.harness !== undefined);
+  const kind = inheritHarness && policy ? policy.harness.kind : harness?.kind;
+  if (kind === 'fixture' || options.harness?.kind === 'fixture') return undefined;
+  if (policy?.skipConfig?.includes('project')) return undefined;
+  try {
+    const { file } = await runProjectFile(
+      run.cwd,
+      {
+        runner: options.processRunner ?? new NodeProcessRunner(),
+        signal,
+        processSupervisor: options.processSupervisor,
+      },
+      run,
+    );
+    if (file?.command === undefined || run.worktrees === undefined) return undefined;
+    const state = await approvalState(file.gitDirectory, file.command);
+    const needed = unapprovedCommand(
+      effectiveConfiguration(
+        [
+          projectLayer(file, state.approvedAt),
+          savedLayer(run.configuration ?? [], 'workflow'),
+          flagLayer({
+            ...(policy?.worktrees && { worktrees: policy.worktrees }),
+            ...(policy?.hooks && { hooks: policy.hooks }),
+          }),
+        ],
+        { fixture: false },
+      ),
+    );
+    return needed === undefined
+      ? undefined
+      : approvalSkip(
+          { path: needed.path, command: needed.text, state, gitDirectory: file.gitDirectory },
+          options.commandLauncher,
+        );
+  } catch (error) {
+    if (error instanceof ProjectFileError) return error.message;
+    // The resume then ends at the same deadline or signal, and says so.
+    if (signal.aborted) return undefined;
+    throw error;
+  }
 }
 
 /**
@@ -718,6 +788,11 @@ export class TickWorkflowExecutor implements Executor<
             );
             if (configRefusal !== undefined) {
               skip(id, 'incompatible', { message: configRefusal });
+              continue;
+            }
+            const projectRefusal = await projectFilePreflight(plan, latest, this.options, signal);
+            if (projectRefusal !== undefined) {
+              skip(id, 'configuration', { message: projectRefusal });
               continue;
             }
             // Still running under our ownership: the previous owner is provably gone. Count the

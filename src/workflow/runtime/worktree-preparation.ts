@@ -8,7 +8,12 @@ import { access, stat } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { CheckpointError } from './checkpoint.js';
 import { ConfigurationError } from './configuration-error.js';
-import { commandText, sourceText, type ConfigurationEntry } from './configuration-layers.js';
+import {
+  commandText,
+  hookCommand,
+  sourceText,
+  type ConfigurationEntry,
+} from './configuration-layers.js';
 import { ExecError } from './exec-error.js';
 import type { Command, ProcessRunner } from './exec-model.js';
 import { hookTimeoutMs, type WorktreeFiles } from './hooks-model.js';
@@ -206,9 +211,32 @@ export class CheckoutPreparation {
   }
 
   /**
-   * Run the command of the hook `worktree.created`. This is the only place that starts one, so a command from a
-   * project file is checked here, every time and whatever state the checkout is in: it must be
-   * approved with exactly this text.
+   * Refuse a command from a project file unless a person approved exactly this text for the
+   * repository, and return the time of the approval. A command from any other layer needs none. The
+   * entry is the run record's own, so `workflow inspect` shows an approval that came, or went, while
+   * the run worked.
+   */
+  public async checkApproval(
+    hook: ConfigurationEntry,
+    gitDirectory: string,
+  ): Promise<string | undefined> {
+    if (hook.source !== 'project') return undefined;
+    const command = hookCommand(hook);
+    try {
+      if (this.settings.checkApproval === undefined)
+        throw new ConfigurationError(
+          `Hook worktree.created (${command === null ? 'none' : commandText(command)}, ${sourceText(hook)}) comes from a project file, and nothing here can check its approval, so it did not run.`,
+        );
+      return (hook.approvedAt = await this.settings.checkApproval(hook, gitDirectory));
+    } catch (error) {
+      delete hook.approvedAt;
+      throw error;
+    }
+  }
+
+  /**
+   * Run the command of the hook `worktree.created`. This is the only place that starts one, so the
+   * approval of a project command is checked here, every time and whatever state the checkout is in.
    */
   public async runHook(
     hook: ConfigurationEntry,
@@ -217,14 +245,8 @@ export class CheckoutPreparation {
     gitDirectory: string,
     invocation: HarnessInvocation,
   ): Promise<void> {
-    if (hook.source === 'project') {
-      if (this.settings.checkApproval === undefined)
-        throw new ConfigurationError(
-          `Hook worktree.created (${commandText(command)}, ${sourceText(hook)}) comes from a project file, and nothing here can check its approval, so it did not run.`,
-        );
-      hook.approvedAt = await this.settings.checkApproval(hook, gitDirectory);
-    }
-    const text = `worktree.created: ${commandText(command)} (${sourceText(hook)}${hook.approvedAt === undefined ? '' : `, approved ${hook.approvedAt.slice(0, 10)}`})`;
+    const approvedAt = await this.checkApproval(hook, gitDirectory);
+    const text = `worktree.created: ${commandText(command)} (${sourceText(hook)}${approvedAt === undefined ? '' : `, approved ${approvedAt.slice(0, 10)}`})`;
     this.settings.notice?.(`${invocation.stepId}: started ${text}`);
     const started = performance.now();
     await this.run(

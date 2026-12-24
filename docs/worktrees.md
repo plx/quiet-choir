@@ -573,8 +573,9 @@ export default defineWorkflow({
 ```
 
 The value is a shell command, `{ command, timeoutMs? }` with an argument list or `{ shell }`, or
-`null` for no command. Set a hook in a workflow of your own repository. A general package does not
-know how your repository installs its dependencies, so it should not set one.
+`null` for no command. A general package does not know how your repository installs its
+dependencies, so it should not set one. To give every run in your repository the same command,
+commit it in [`quiet-choir.json`](configuration.md). A person then approves it once per clone.
 
 - **What it does outside the checkout must be safe to repeat**, such as starting a container. If it
   does not finish, it runs again, in a new checkout.
@@ -622,9 +623,10 @@ script without the sandbox. The same is true of `worktrees.setup`. What helps:
 
 ### Which value counts
 
-A flag replaces `RunOptions`, and `RunOptions` replaces the root workflow's own value, for each
-setting on its own. "Nothing" is a value too: `null` in code, `--hook worktree.created=` on the
-command line, and `off` for the files. A child workflow's settings are ignored.
+A flag replaces `RunOptions`, `RunOptions` replaces the root workflow's own value, and that replaces
+the value in the repository's [`quiet-choir.json`](configuration.md), for each setting on its own.
+"Nothing" is a value too: `null` in code, `--hook worktree.created=` on the command line, and `off`
+for the files. A child workflow's settings are ignored.
 
 With a fixture harness (`--harness fixture:FILE`, with or without named ones), only `RunOptions` and
 the flags count, and files are off by default. So a test needs no waft and pays for no install, and
@@ -640,7 +642,7 @@ workflow fingerprint, so a changed one never repeats a finished step.
 
 ```
 Worktree files: off (workflow file)
-Hook worktree.created: pnpm install (--hook; replaces npm ci from workflow file)
+Hook worktree.created: pnpm install (--hook; replaces npm ci from /home/me/app/quiet-choir.json)
 ```
 
 A dry run copies nothing and runs no hook. It says what the real run would do, and fails if waft is
@@ -692,8 +694,8 @@ From the CLI, `--worktree-keep all|failed|none` and `--worktree-root DIR` on `wo
 resolves against the invocation's directory. Like `--wait-mode`, both are recorded in the run's
 launch policy and inherited, field by field, by a later `workflow resume`, `execute --resume`,
 `answer --resume` or `workflow tick` that does not repeat them; emitted resume commands include
-them. So are `--worktree-files` and `--hook`. Tick has no worktree flags of its own. `setup` and
-`captureExclude` have no flags: declare them in code.
+them. So are `--worktree-files`, `--hook` and `--skip-config`. Tick has no worktree flags of its
+own. `setup` and `captureExclude` have no flags: declare them in code.
 
 The default root is project-specific XDG state outside the checkout; an explicit root must also be
 outside it. The canonical root is pinned on first use, so a different root on a later execution does

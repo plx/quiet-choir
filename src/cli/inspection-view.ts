@@ -8,6 +8,7 @@ import type { ExecDiagnostics, ExecSummary } from '../workflow/runtime/exec-mode
 import {
   commandText,
   printable,
+  projectCommand,
   sourceText,
   type ConfigurationEntry,
 } from '../workflow/runtime/configuration-layers.js';
@@ -246,12 +247,13 @@ function workflowLabel(run: Pick<RunSummary, 'workflow' | 'package'>): string {
 
 /**
  * One line per setting of new checkouts that a layer sets: the value that counts, where it comes
- * from, and the value it replaced. With a fixture harness the workflow's values do not count.
- * @internal
+ * from, whether a project command is approved, and the value it replaced. With a fixture harness the
+ * workflow's values do not count. A last line says that the project file is left out. @internal
  */
 export function configurationLines({
   configuration = [],
-}: Pick<RunSummary, 'configuration'>): string[] {
+  skipConfig = [],
+}: Pick<RunSummary, 'configuration' | 'skipConfig'>): string[] {
   const text = ({ value }: ConfigurationEntry): string =>
     value === null
       ? 'none'
@@ -260,7 +262,8 @@ export function configurationLines({
         : value === 'off'
           ? 'off'
           : commandText(value);
-  return (['worktrees.files', 'hooks.worktree.created'] as const).flatMap((setting) => {
+  const project = projectCommand(configuration);
+  const lines = (['worktrees.files', 'hooks.worktree.created'] as const).flatMap((setting) => {
     const entries = configuration.filter((entry) => entry.setting === setting);
     const label = setting === 'worktrees.files' ? 'Worktree files' : 'Hook worktree.created';
     const at = entries.findIndex(({ effective }) => effective);
@@ -273,10 +276,23 @@ export function configurationLines({
             `${label}: not used with a fixture harness (${text(entry)}, ${sourceText(entry)})`,
         );
     const replaced = entries[at - 1];
-    return [
-      `${label}: ${text(used)} (${sourceText(used)}${used.approvedAt === undefined ? '' : `, approved ${used.approvedAt.slice(0, 10)}`}${replaced === undefined ? '' : `; replaces ${text(replaced)} from ${sourceText(replaced)}`})`,
-    ];
+    const approval =
+      used.source !== 'project' || setting === 'worktrees.files'
+        ? ''
+        : used.approvedAt === undefined
+          ? ', not approved'
+          : `, approved ${used.approvedAt.slice(0, 10)}`;
+    const other =
+      setting === 'hooks.worktree.created' && project?.sameText
+        ? `; same text as in ${sourceText(project.entry)}${project.entry.approvedAt === undefined ? ', which nobody approved' : ''}`
+        : replaced === undefined
+          ? ''
+          : `; replaces ${text(replaced)} from ${sourceText(replaced)}`;
+    return [`${label}: ${text(used)} (${sourceText(used)}${approval}${other})`];
   });
+  return skipConfig.includes('project')
+    ? [...lines, 'Project file: skipped (--skip-config project)']
+    : lines;
 }
 
 /**

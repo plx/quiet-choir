@@ -179,8 +179,8 @@ export type WorkflowLaunchOptions = Omit<WorkflowLaunch, 'policy'> & {
 };
 
 /**
- * The CLI's harness selection, wait mode, worktree flags and hooks, replaced whenever an execution
- * states one, and outside step identity.
+ * The CLI's harness selection, wait mode, worktree flags, hooks and skipped configuration layers,
+ * replaced whenever an execution states one, and outside step identity.
  * It never holds CLI harness configuration values (only their digest is recorded, on
  * `RunRecord.harness.configDigest`).
  */
@@ -226,4 +226,9 @@ export interface LaunchPolicy {
     /** The command for every new checkout. */
     readonly 'worktree.created'?: string | null;
   };
+  /**
+   * The configuration layers that `--skip-config` leaves out, given or inherited: `project` is the
+   * repository's `quiet-choir.json`. Absent when none is left out.
+   */
+  readonly skipConfig?: readonly 'project'[];
 }

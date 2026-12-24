@@ -182,7 +182,9 @@ run-owned ref by default. The source checkout changes only with explicit `target
 sharding for structurally disjoint files; isolate overlapping writers or commands that observe
 concurrent edits. `--hook 'worktree.created=npm ci'` prepares each new checkout, and the ignored
 files that the repository's `.worktreeinclude` lists are copied into it with
-[waft](https://github.com/plx/waft). See
+[waft](https://github.com/plx/waft). A repository can commit the command in `quiet-choir.json`; it
+runs after you approved it once with `configuration approve` (see
+[the project file](docs/configuration.md)). See
 [worktree isolation, policies, and cleanup](docs/worktrees.md). `workflow clean RUN [--refs]`
 removes owned caches and optionally pins without importing source.
 `workflow rm RUN [--force] [--refs] [--dry-run]` removes a whole saved run with its caches (pins
@@ -809,14 +811,15 @@ code and does not predict dynamic step compatibility. Incompatibility returns ex
 comparison in `error.details`; loading failures return exit 4.
 
 Inherited `--log-level trace|debug|info|warn|error|fatal|silent` and `-v, --verbose` go after the
-command name and are mutually exclusive. `configuration doctor` is the only configuration command;
-layered project/user settings are deferred.
+command name and are mutually exclusive. The `configuration` commands are `doctor`, and `approve`,
+`approvals` and `revoke` for the command of a repository's [project file](docs/configuration.md). A
+settings file per user does not exist yet.
 
 | Exit | Meaning                                                                                                                                                                                                                                                                                    |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 0    | Success. Inspect accepts any readable status; check `.status`. After a first signal, only a saved execute/resume completion or a delivered `workflow answer` exits 0.                                                                                                                      |
 | 1    | `workflow.failed`: execution failed and the failure checkpoint was saved. Fix and resume. A saved `failed` run reports this even when a signal arrived.                                                                                                                                    |
-| 2    | `answer.invalid` for invalid answers, or `usage.*`: invalid flags, misplaced flags, omitted/nonexistent/unsupported FILE, invalid run ID, invalid input JSON/file/schema, or resume without an ID. No execution checkpoint is written.                                                     |
+| 2    | `answer.invalid` for invalid answers, or `usage.*`: invalid flags, misplaced flags, omitted/nonexistent/unsupported FILE, invalid run ID, invalid input JSON/file/schema, resume without an ID, or a refused `quiet-choir.json`. No execution checkpoint is written.                       |
 | 3    | `answer.conflict` for duplicate/closed questions, or `run.*`: existing/missing/locked/unreadable run, incompatible resume, changed input, surviving/unverified child processes (`run.orphans`), or a `workflow cancel` whose owner exited first (`run.unowned`). No workflow body runs.    |
 | 4    | `load.*`: typecheck, import, or workflow-definition failure. No execution checkpoint is written.                                                                                                                                                                                           |
 | 74   | `workflow.storage`: saving, process registration, or releasing ownership failed. Inspect the reported saved state; it can still be `running`, `completed`, or absent.                                                                                                                      |

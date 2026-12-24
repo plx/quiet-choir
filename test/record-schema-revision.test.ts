@@ -138,6 +138,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '34': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
   // Revision 35 (#939) changed only the nested shapes of steps, maps and children, so it repeats 34.
   '35': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
+  // Revision 36 (#773) changed only a nested shape (launch.policy.skipConfig), so it repeats 35.
+  '36': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -227,6 +229,9 @@ const preparedWorktreeReadDigest =
 // digest(readRun(...)) of the installed checkout-without-hooks fixture, computed on unmodified base 5785f0c.
 const checkoutWithoutHooksReadDigest =
   '550d56ce954c5d461caedc3e3580664847fcf7179452443edcf33dbc1d8072fe';
+// digest(readRun(...)) of the installed launch-without-skip fixture, computed on unmodified main 2b99a79.
+const launchWithoutSkipReadDigest =
+  '7eb848b56d28a0ae0f0712a38175e16bed101cdf014dcf2dd506b5388e29db2a';
 // digest(readRun(...)) of the installed network-roles fixture, computed on unmodified main 5645dc3.
 const networkRolesReadDigest = '4913a4d0f9d32c661d1791901ef66d2f32d3b41eb8d57f9c1495f3f5649a1902';
 // digest(readRun(...)) of the installed typed-answers fixture, computed on unmodified base 02f8fbb.
@@ -332,6 +337,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   '35': {
     zod: '4.6.7',
     run: '9a94c63d9655d0fb342d9e2282c8cfeadff40356f959494927fd430f0046b9fb',
+    steps: '1564414c985f8b847f5f8279e8ae3a484b1b72f250f7f927e4104a675ea9095a',
+  },
+  '36': {
+    zod: '4.6.7',
+    run: '7fd5639b4837c94fb85b160870a1f47ab6323eb6f8610aa294fce4073566851f',
     steps: '1564414c985f8b847f5f8279e8ae3a484b1b72f250f7f927e4104a675ea9095a',
   },
 };
@@ -2002,7 +2012,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(35);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(36);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -4320,6 +4330,43 @@ describe('records before the preparation of new checkouts (#773)', () => {
       { cache: { ...added.cache, preparing: false } },
     ]) {
       await write({ ...added, ...bad } as typeof added);
+      await expect(readRun({ stateDir, runId })).rejects.toThrow();
+    }
+  });
+});
+
+describe('records before --skip-config (#773)', () => {
+  const runId = 'launch-without-skip';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/launch-without-skip-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  const write = (skipConfig: unknown) =>
+    editSnapshot(runId, (raw) => {
+      raw['schemaRevision'] = SUPPORTED_SCHEMA_REVISION;
+      (raw['launch'] as { policy: Record<string, unknown> }).policy['skipConfig'] = skipConfig;
+    });
+
+  it('read exactly as on the base', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(34);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(launchWithoutSkipReadDigest);
+    expect(record.launch?.policy?.hooks).toEqual({ 'worktree.created': 'npm ci' });
+  });
+
+  it('keep the skipped layers of a newer record, and refuse other values', async () => {
+    await install();
+    await write(['project']);
+    expect((await readRun({ stateDir, runId })).launch?.policy?.skipConfig).toEqual(['project']);
+    for (const bad of [[], ['user'], 'project']) {
+      await write(bad);
       await expect(readRun({ stateDir, runId })).rejects.toThrow();
     }
   });

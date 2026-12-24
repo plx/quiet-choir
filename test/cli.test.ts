@@ -1650,6 +1650,7 @@ describe('workflow start adapter', () => {
     status: 'running' as const,
     log: `${stateDir}/x/launch/1.log`,
     result: `${stateDir}/x/launch/1.result.json`,
+    notices: [],
     next: [{ why: 'Inspect it.', argv: ['qc', 'workflow', 'inspect', 'x'] }],
   });
 

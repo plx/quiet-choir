@@ -229,6 +229,9 @@ same run after delivery.
   captured commits is previewed in a discarded temporary object store, with real
   `merged`/`conflicts`. Native calls retain native authentication and default to restricted
   configuration; see [harness isolation](references/harness-isolation.md).
+- A repository's `quiet-choir.json` can name a command for new checkouts, which needs a person's
+  approval. Never approve a project command, or pass it with `--hook`, unless your user has seen it
+  and told you to ([the file](references/worktrees.md#the-repositorys-quiet-choirjson)).
 - Effects are at least once. Pass `idempotencyKey` to systems that support deduplication; native
   CLIs do not deduplicate edits with it. Checkpoints cannot undo mutations.
 - This private 0.0.0 engine executes trusted TypeScript locally. Harness permission flags do not

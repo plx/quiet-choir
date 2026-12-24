@@ -116,9 +116,9 @@ export async function pinnedRootWarning(
 
 /**
  * Whether Git ran and refused the command with a nonzero exit, as outside a repository. A spawn or
- * I/O error, a timeout, a signal or oversized output is a failure of Git itself.
+ * I/O error, a timeout, a signal or oversized output is a failure of Git itself. @internal
  */
-function gitRefused(cause: unknown): boolean {
+export function gitRefused(cause: unknown): boolean {
   if (!(cause instanceof ExecError) || cause.kind !== 'process') return false;
   const { code, signal } = cause.diagnostics;
   return code !== null && code !== 0 && signal === null;
@@ -1122,8 +1122,13 @@ export class RunWorktrees {
       throw new Error('Worktree cache is outside this run’s directory.');
     const key = digest(path);
     const prior = ledger.caches[key];
-    // Nothing is created when its preparation cannot run.
-    await this.filesFor(ledger, prior?.preparing ? undefined : prior, invocation);
+    // Nothing is created when its preparation cannot run. The hook is checked again when it starts;
+    // that check is the protection, and this one only saves the work of a checkout.
+    const done = prior?.preparing ? undefined : prior;
+    const { hook } = this.settings;
+    if (hook && hookCommand(hook) !== null && !done?.created?.steps.includes('hook'))
+      await this.preparation?.checkApproval(hook, await this.adminKey(ledger, invocation));
+    await this.filesFor(ledger, done, invocation);
     const cache: WorktreeLedger['caches'][string] = (ledger.caches[key] = {
       path,
       stepId: id,

@@ -246,7 +246,8 @@ user/profile defaults are inspected separately, without printing secrets. Projec
 override those defaults. Exported `probeHarnessContracts` supports CI. `harnesses` in run metadata
 and inspect records first live-use binary/version; version drift warns on resume without
 invalidating completed results, and a run on an untested version records one `harnessWarnings` entry
-naming `configuration doctor`. The configuration topic has one command, `configuration doctor`. See
+naming `configuration doctor`. The other `configuration` commands approve, list and revoke
+[a repository's command](worktrees.md#the-repositorys-quiet-choirjson). See
 [durability](durability.md) before recovery and [inspection](inspection.md) for saved status.
 
 ## Execution policy flags
@@ -290,6 +291,11 @@ The text is saved with the run, so keep secrets out of it. A failed command is a
 error: fix the cause and resume. If a package's test command fails in a checkout because
 dependencies are missing, resume with a hook that installs them. See
 [new checkouts](worktrees.md#prepare-new-checkouts).
+
+A repository can commit the command in `quiet-choir.json`. It runs only after a person approved it
+with `configuration approve` in a terminal. Never approve it, or pass the same text with `--hook`,
+unless your user has seen it and told you to. `--skip-config project` leaves the file out. See
+[the repository's `quiet-choir.json`](worktrees.md#the-repositorys-quiet-choirjson).
 
 ## Code recovery flags
 

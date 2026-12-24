@@ -18,11 +18,13 @@
 // fixtures must make the call again and end as the case named in `fixtures` expects.
 // The runs start in a throwaway repository, where the made-up heads of the fixtures are real commits
 // (rehearsal-repository.mjs).
+// Every package also has the case `project-file`: a dry run without fixtures, in a repository whose
+// quiet-choir.json asks for a command that nobody approved. The package's own settings must count.
 // Run after `npm run build`; the CLI runs from dist.
 //
 //   node scripts/rehearse-packages.mjs [case | package/case ...]
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,12 +43,14 @@ const concurrency = Math.min(4, availableParallelism());
 /**
  * The packages and what their `package` section must say: name, entry, workflow names, roster
  * entries (`Name:harness:model`, sorted) and the names in the package's own prompt set. `input` puts
- * a case's temporary state root into its input, at the top level by default.
+ * a case's temporary state root into its input, at the top level by default. `plain` is the case
+ * whose input also completes without fixtures.
  */
 const PACKAGES = [
   {
     dir: 'merge-down.quiet-choir',
     cases: 'merge-down',
+    plain: 'clean-land',
     name: 'merge-down',
     entry: 'merge-down-pr',
     workflows: ['merge-down-pr'],
@@ -73,6 +77,7 @@ const PACKAGES = [
   {
     dir: 'execute-epic-ticket.quiet-choir',
     cases: 'execute-epic-ticket',
+    plain: 'ready-landed',
     name: 'execute-epic-ticket',
     entry: 'execute-epic-ticket',
     workflows: ['execute-epic-ticket'],
@@ -100,6 +105,7 @@ const PACKAGES = [
   {
     dir: 'epic-burndown.quiet-choir',
     cases: 'epic-burndown',
+    plain: 'closed-then-done',
     name: 'epic-burndown',
     entry: 'epic-burndown',
     workflows: ['epic-burndown'],
@@ -117,13 +123,15 @@ const PACKAGES = [
 const scratch = await mkdtemp(join(tmpdir(), 'rehearse-packages-'));
 const target = join(scratch, 'repository');
 
+/** The name of the case that every package has without a file. */
+const projectFileCase = 'project-file';
 const problems = [];
 const fail = (message) => problems.push(message);
 
-async function quietChoir(args) {
+async function quietChoir(args, cwd = target) {
   try {
     const { stdout } = await run(process.execPath, [cli, ...args], {
-      cwd: target,
+      cwd,
       // Checkouts of a durable run, and nothing in the developer's own state directory.
       env: { ...process.env, XDG_STATE_HOME: join(scratch, 'state') },
       maxBuffer: 256 * 1024 * 1024,
@@ -411,6 +419,54 @@ async function rehearseFailure(pkg, name, { root, inputFile, fixtureFile, fixtur
   );
 }
 
+/**
+ * The package asks for nothing in new checkouts, so its run never stops for the approval of a
+ * repository's command (#773). A run with a fixture harness does not read quiet-choir.json, so this
+ * dry run has none: every agent call and command is synthesized.
+ */
+async function rehearseProjectFile(pkg) {
+  const where = `rehearsal ${pkg.cases}/${projectFileCase}`;
+  const { input } = JSON.parse(await readFile(join(pkg.caseDir, `${pkg.plain}.json`), 'utf8'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), `${pkg.cases}-${projectFileCase}-`)));
+  try {
+    const repo = join(root, 'repo');
+    await createRehearsalRepository(repo);
+    const path = join(repo, 'quiet-choir.json');
+    const command = 'exit 1';
+    await writeFile(path, JSON.stringify({ version: 1, hooks: { 'worktree.created': command } }));
+    const inputFile = join(root, 'input.json');
+    await writeFile(inputFile, JSON.stringify(pkg.input(input, root)));
+    const report = await quietChoir(
+      ['workflow', 'execute', pkg.root, '--dry-run', '--input', `@${inputFile}`, '--json'],
+      repo,
+    );
+    if (report.ok !== true || report.run?.status !== 'completed') {
+      fail(
+        `${where}: ${report.run?.status ?? 'failed'}: ${JSON.stringify(report.error ?? report.run?.error).slice(0, 2000)}`,
+      );
+      return;
+    }
+    const hook = { setting: 'hooks.worktree.created' };
+    const mismatches = [];
+    subset(
+      report.summary?.configuration,
+      [
+        { setting: 'worktrees.files', source: 'workflow', value: 'off', effective: true },
+        { ...hook, source: 'project', path, value: { shell: command }, effective: false },
+        { ...hook, source: 'workflow', value: null, effective: true },
+      ],
+      'configuration',
+      mismatches,
+    );
+    for (const mismatch of mismatches) fail(`${where}: ${mismatch}`);
+    for (const warning of report.warnings ?? [])
+      if (warning.includes('until a person approves')) fail(`${where}: ${warning}`);
+    console.log(`Rehearsed ${pkg.cases}/${projectFileCase}: ${report.run.status}.`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
 /** The inline child frame `child` names must have completed, as the report's run summary shows it. */
 function checkChild(where, summary, child) {
   const frame = summary?.children?.find((c) => c.label === child.label);
@@ -421,32 +477,25 @@ function checkChild(where, summary, child) {
 }
 
 const wanted = process.argv.slice(2);
+const isWanted = (pkg, name) =>
+  wanted.length === 0 || wanted.includes(name) || wanted.includes(`${pkg.cases}/${name}`);
 const selected = [];
 for (const pkg of PACKAGES) {
   const names = (await readdir(pkg.caseDir))
     .filter((file) => file.endsWith('.json') && !file.endsWith('.fixtures.json'))
     .map((file) => file.slice(0, -'.json'.length))
-    .filter(
-      (name) =>
-        wanted.length === 0 || wanted.includes(name) || wanted.includes(`${pkg.cases}/${name}`),
-    )
+    .filter((name) => isWanted(pkg, name))
     .sort();
   if (names.length === 0 && wanted.length === 0)
     fail(`no rehearsal cases in ${relative(repository, pkg.caseDir)}`);
-  selected.push(...names.map((name) => ({ pkg, name })));
+  selected.push(...names.map((name) => () => rehearse(pkg, name)));
+  if (isWanted(pkg, projectFileCase)) selected.push(() => rehearseProjectFile(pkg));
 }
 if (selected.length === 0) fail(`no rehearsal case matches ${wanted.join(', ')}`);
 for (const pkg of PACKAGES) await checkSources(pkg);
 await createRehearsalRepository(target);
 // The workers share one iterator, so each takes the next task when it finishes its last.
-const tasks = [
-  ...PACKAGES.map((pkg) => () => checkValidate(pkg)),
-  ...selected.map(
-    ({ pkg, name }) =>
-      () =>
-        rehearse(pkg, name),
-  ),
-].values();
+const tasks = [...PACKAGES.map((pkg) => () => checkValidate(pkg)), ...selected].values();
 await Promise.all(
   Array.from({ length: concurrency }, async () => {
     for (const task of tasks) await task();

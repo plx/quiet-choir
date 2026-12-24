@@ -145,3 +145,5 @@ part of the documentation.
 
 - [0071: Take typed answers through a report tool that checks them in the session](0071-answer-through-a-report-tool.md)
 - [0072: Run a harness's own code review as a call](0072-run-a-harness-review-as-a-call.md)
+
+- [0073: Read a committed project file, and run its command only after an approval](0073-project-file-and-approval.md)

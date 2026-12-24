@@ -183,6 +183,7 @@ export default class WorkflowStart extends WorkflowCommand {
       if (result.launch) this.logToStderr(`Log: ${result.launch.log}`);
       this.failResult(result);
     }
+    for (const notice of result.notices) this.logToStderr(notice);
     // The runner owns its run now; report it even if a signal arrives at this point.
     this.outputSavedCompletion(
       result,

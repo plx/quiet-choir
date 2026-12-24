@@ -42,7 +42,21 @@ import {
 } from './harness-selection.js';
 import { checkWorktreeKeep, checkWorktreeRoot } from '../runtime/worktree-policy.js';
 import { checkFilesFlag, checkHooks } from '../runtime/hooks-model.js';
-import { fixtureNotices, flagLayer } from './configuration-notices.js';
+import {
+  fixtureNotices,
+  flagLayer,
+  projectChange,
+  projectNotices,
+} from './configuration-notices.js';
+import { approvalCheck, approvalState, type ApprovalState } from './approvals.js';
+import {
+  locateProjectFile,
+  ProjectFileError,
+  projectLayer,
+  runProjectFile,
+  type ProjectFile,
+} from './project-file.js';
+import { effectiveConfiguration, printable } from '../runtime/configuration-layers.js';
 import {
   closestClaudeTool,
   unrecognizedClaudeTools,
@@ -819,6 +833,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       let waitMode = plan.kind === 'workflow.execute' ? plan.waitMode : undefined;
       let worktreeFlags = plan.kind === 'workflow.execute' ? plan.worktrees : undefined;
       let hookFlags = plan.kind === 'workflow.execute' ? plan.hooks : undefined;
+      let skipConfig = plan.kind === 'workflow.execute' ? plan.skipConfig : undefined;
       if (hookFlags !== undefined) checkHooks(hookFlags, '--hook');
       if (worktreeFlags?.keep !== undefined)
         checkWorktreeKeep(worktreeFlags.keep, '--worktree-keep');
@@ -850,6 +865,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           ...(files === undefined ? {} : { files }),
         };
         hookFlags = { ...recorded?.hooks, ...hookFlags };
+        skipConfig ??= recorded?.skipConfig;
       }
       if (plan.kind === 'workflow.execute') {
         if ((plan.stubSteps?.length ?? 0) > 0 && !plan.dryRun)
@@ -951,6 +967,16 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           saved ?? (await readRequiredRun({ runId: plan.runId, stateDir: plan.stateDir }));
         packageSelection = { ...packageSelection, workflow: run.workflow.name };
       }
+      // Asked once, for the notices and for the run, so that a run does what they say. A named
+      // adapter beside the global fixture, or the harness of a dry run, does not change the answer.
+      const fixtureRun = selection?.kind === 'fixture' || this.#options.harness?.kind === 'fixture';
+      // Read once, before anything of the run changes, so an agent's edit of the file reaches only
+      // the next execution. A resume reads the file of the run's own directory.
+      const project =
+        plan.kind === 'workflow.execute' && !skipConfig?.includes('project')
+          ? await this.#projectFile(saved?.cwd ?? plan.cwd, fixtureRun, runSignal, saved)
+          : undefined;
+      stopIfAborted();
       stage = 'load.typecheck';
       const checked = await new TypeScriptExecutor(this.#options.logger, {
         durabilityLint: true,
@@ -1199,20 +1225,47 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
             'warn',
             `Decision provider ${name} is not declared in the static workflow tree; this setting only applies if a child invoked dynamically (via ctx.workflow) declares it.`,
           );
-      const policy = launchPolicyOf(selection, waitMode ?? 'suspend', worktreeFlags, hookFlags);
-      const flags = flagLayer({
-        ...(worktreeFlags && { worktrees: worktreeFlags }),
-        ...(hookFlags && { hooks: hookFlags }),
-      });
-      // Asked once, for the notices and for the run, so that a run does what they say. A named
-      // adapter beside the global fixture, or the harness of a dry run, does not change the answer.
-      const fixtureRun = selection?.kind === 'fixture' || this.#options.harness?.kind === 'fixture';
+      const policy = launchPolicyOf(
+        selection,
+        waitMode ?? 'suspend',
+        worktreeFlags,
+        hookFlags,
+        skipConfig,
+      );
+      const layers = [
+        ...(project === undefined ? [] : [projectLayer(project.file, project.approval.approvedAt)]),
+        flagLayer({
+          ...(worktreeFlags && { worktrees: worktreeFlags }),
+          ...(hookFlags && { hooks: hookFlags }),
+        }),
+      ];
+      // The runtime adds the same layer and comes to the same entries.
+      const allLayers = [
+        ...layers,
+        { source: 'workflow' as const, worktrees: definition.worktrees, hooks: definition.hooks },
+      ];
       if (fixtureRun)
-        for (const line of fixtureNotices([
-          { source: 'workflow', worktrees: definition.worktrees, hooks: definition.hooks },
-          flags,
-        ]))
-          this.#options.logger.log('info', line);
+        for (const line of fixtureNotices(allLayers)) this.#options.logger.log('info', line);
+      else {
+        const entries = effectiveConfiguration(allLayers, { fixture: false });
+        // An execution that does not read the file says nothing about what it asks for.
+        const unread =
+          skipConfig?.includes('project') === true ||
+          recordedLaunch?.policy?.skipConfig?.includes('project') === true ||
+          recordedLaunch?.policy?.harness.kind === 'fixture';
+        const change =
+          saved === undefined || unread ? null : projectChange(saved.configuration ?? [], entries);
+        if (change !== null) this.#options.logger.log('warn', change);
+        // A dry run runs nothing, so it does not stop either; its report says what the run needs. A
+        // completed run only returns its output again.
+        if (!plan.dryRun && (saved?.status !== 'completed' || plan.acceptCodeChange))
+          for (const { level, message } of projectNotices(
+            entries,
+            this.#options.commandLauncher,
+            project?.approval,
+          ))
+            this.#options.logger.log(level, message);
+      }
       // A selection built from data (a fixture with no source file, a named selection without
       // sources) has no policy a later resume could reproduce. State that explicitly: a launch
       // without a policy keeps the recorded one, which that resume would then silently inherit.
@@ -1307,8 +1360,11 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           ...(worktreeFlags?.root === undefined ? {} : { root: worktreeFlags.root }),
         },
         configuration: {
-          layers: [flags],
+          layers,
           fixture: fixtureRun,
+          ...(project === undefined
+            ? {}
+            : { checkApproval: approvalCheck(project.file, this.#options.commandLauncher) }),
           notice: (message) => {
             this.#options.logger.log('info', message);
           },
@@ -1459,11 +1515,13 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
                   error instanceof WorkflowInputError ||
                   error instanceof WatchBoundError
                 ? error.code
-                : error instanceof PackageSelectionError
-                  ? 'usage.entrypoint'
-                  : error instanceof WorkflowDefinitionError
-                    ? 'load.definition'
-                    : stage;
+                : error instanceof ProjectFileError
+                  ? 'usage.project_config'
+                  : error instanceof PackageSelectionError
+                    ? 'usage.entrypoint'
+                    : error instanceof WorkflowDefinitionError
+                      ? 'load.definition'
+                      : stage;
       return workflowFailure(
         code,
         // Only this invocation's saved failure carries its hint, never a dry-run. A divergence
@@ -1498,7 +1556,9 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
                   ? { issues: jsonValue(error.issues) }
                   : error instanceof PackageSelectionError
                     ? { reason: error.reason, workflows: [...error.workflows] }
-                    : null,
+                    : error instanceof ProjectFileError
+                      ? { path: error.path }
+                      : null,
         },
       );
     } finally {
@@ -1508,6 +1568,37 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
       unregister?.();
       await previewState?.dispose();
     }
+  }
+
+  /**
+   * The project file that a run in `directory` uses, and whether its command is approved (ADR 0073).
+   * With a fixture harness the file is only named and never read, so nothing about it can fail the
+   * run. A file that cannot be used rejects with a {@link ProjectFileError}.
+   */
+  async #projectFile(
+    directory: string,
+    fixture: boolean,
+    signal: AbortSignal | undefined,
+    saved: RunRecord | undefined,
+  ): Promise<{ readonly file: ProjectFile; readonly approval: ApprovalState } | undefined> {
+    const {
+      logger,
+      processSupervisor,
+      processRunner: runner = new NodeProcessRunner(),
+    } = this.#options;
+    const lookup = { runner, signal, processSupervisor };
+    if (fixture) {
+      const location = await locateProjectFile(directory, lookup).catch(() => undefined);
+      if (location !== undefined && 'path' in location && location.present)
+        logger.log('info', `${printable(location.path)} is not used with a fixture harness.`);
+      return undefined;
+    }
+    const { file, notices } = await runProjectFile(directory, lookup, saved);
+    for (const { level, message } of notices) logger.log(level, message);
+    if (file === undefined) return undefined;
+    const approval =
+      file.command === undefined ? {} : await approvalState(file.gitDirectory, file.command);
+    return { file, approval };
   }
 
   /**
