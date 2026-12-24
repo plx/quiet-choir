@@ -107,9 +107,16 @@ commands whose process has started finish within their own time limits and are s
   shows whether it acted on the abort. For a child frame with `onError: 'return'` this now also
   holds after a signal: the value that a body returned after it had caught the interruption was
   saved as the frame's result.
+- The body may also throw an error of its own instead of the refusal. So when work was left out, a
+  failure that names no step counts as the deadline's, as a cancellation does. This holds for the
+  run, an item and a frame. If the error was the body's own after all, the next tick meets it again,
+  and then the run fails. A step that failed by itself still fails the run. After a signal, the run
+  keeps the narrower test above: a body that throws its own error instead of a refusal ends
+  `failed`.
 - An item or a child with `onError: 'return'` whose session ended after the deadline is settled as
   usual, whether it succeeded or failed. A refused item of a `cancelSiblings` map does not stop its
-  siblings' sessions.
+  siblings' sessions. An operation that comes after the body has ended, because another branch was
+  refused first, is refused in the same way.
 - A tick entry gets `pastDeadline: { durationMs, steps }`, taken from the attempts that ran at the
   deadline and ended after it. No record shape changes.
 
@@ -126,6 +133,10 @@ branch was refused its next step while a session in another branch still ran, a 
 session is saved on its step, but the run is suspended and the next tick starts the step again,
 because the body had already ended. A limit on the sessions of one step, a separate part of #23,
 bounds that.
+
+One gap remains. The runtime attributes a refused step to the item that started it. An item of an
+`onError: 'return'` map that waits for a step of another item, catches the refusal and returns a
+value is saved with that value.
 
 **Alternatives.** Counting the deadline's kills in the crash counter would stop the loop only after
 several full sessions. Letting tick start each due run in the background, as `start --resume` does,

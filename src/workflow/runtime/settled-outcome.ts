@@ -1,10 +1,16 @@
 /**
  * The settle rules a settled map item and an `onError: 'return'` child frame share, so the two
- * cannot drift (ADR 0007, ADR 0008).
+ * cannot drift (ADR 0007, ADR 0008). The run shares {@link failedByDrain} with them (ADR 0029).
  */
-import { FanOutError, rememberedError, type FailureOrigins, type MapStepError } from './fan-out.js';
+import {
+  CancelledError,
+  FanOutError,
+  rememberedError,
+  type FailureOrigins,
+  type MapStepError,
+} from './fan-out.js';
 import type { JsonValue, Settled } from './model.js';
-import { isStopped, type MapperScope } from './scopes.js';
+import type { MapperScope, ScopeState } from './scopes.js';
 import { isTerminalStep, type RunRecord } from './record.js';
 import { errorKind, stepError } from './step-error.js';
 
@@ -53,19 +59,18 @@ export function cancelledOrigin(origin: {
 }
 
 /**
- * Whether a drain (`RunOptions.drainSignal`), and not the item or frame itself, may have caused this
- * failure: the drain left work of `scope` out, and the failure is a cancellation or names no step.
- * The body can have caught a refusal and thrown an error of its own. Such a failure is never saved
- * as the outcome; the next execution runs the item or the frame again. @internal
+ * Whether a drain (`RunOptions.drainSignal`), and not the run, item or frame itself, may have caused
+ * this failure: the drain left work of `scope` out, and the failure is a cancellation or names no
+ * step. The body can have caught a refusal and thrown an error of its own. Such a failure is never
+ * saved as the outcome; the next execution runs the item or the frame again, or goes on with the
+ * run. @internal
  */
-export function failedByDrain(
-  error: unknown,
-  scope: MapperScope,
-  origins: FailureOrigins,
-): boolean {
-  if (scope.running.aborted || !isStopped(scope)) return false;
+export function failedByDrain(error: unknown, scope: ScopeState, origins: FailureOrigins): boolean {
+  if (scope.running.aborted || !scope.signal.aborted) return false;
   const origin = origins.find(error);
-  return origin.stepId === null || cancelledOrigin(origin);
+  // An item can wait for an operation that another item started: then only the other is unfinished.
+  if (rememberedError(origin) instanceof CancelledError) return true;
+  return scope.unfinished && (origin.stepId === null || cancelledOrigin(origin));
 }
 
 /** The origin a settled failure is saved with. @internal */

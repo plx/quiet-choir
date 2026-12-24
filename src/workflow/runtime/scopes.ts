@@ -11,11 +11,17 @@ export interface ScopeSignals {
   readonly running: AbortSignal;
 }
 
+/** The signals of a scope, and whether work of it was left out. @internal */
+export interface ScopeState extends ScopeSignals {
+  /** Whether an operation of this scope was refused or stopped when the run was. */
+  readonly unfinished: boolean;
+}
+
 /**
  * Whether what a scope returned must not be kept: the scope was cancelled, or a drain left some of
  * its work out. When everything the scope started was let finish, a drain changes nothing. @internal
  */
-export function isStopped(scope: ScopeSignals & { readonly unfinished: boolean }): boolean {
+export function isStopped(scope: ScopeState): boolean {
   return scope.running.aborted || (scope.signal.aborted && scope.unfinished);
 }
 
@@ -35,7 +41,8 @@ export interface MapperScope extends ScopeSignals {
 /** Capture cancellation and mapper ownership at operation launch. @internal */
 export class ExecutionScopes {
   private readonly storage = new AsyncLocalStorage<MapperScope>();
-  private readonly root: ScopeSignals & { unfinished: boolean };
+  /** The scope of the whole run, around every mapper scope. */
+  public readonly root: ScopeSignals & { unfinished: boolean };
   public constructor(signals: ScopeSignals) {
     this.root = { ...signals, unfinished: false };
   }

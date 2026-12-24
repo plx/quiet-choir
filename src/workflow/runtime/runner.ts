@@ -244,6 +244,7 @@ import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
 import { CancelledError, FailureOrigins, errorMessage, rememberedError } from './fan-out.js';
 import { createMap, settledMapChange } from './map.js';
+import { failedByDrain } from './settled-outcome.js';
 import { settledTemplateWarnings } from './settled-templates.js';
 import { attemptSignal, ExecutionScopes } from './scopes.js';
 import { NameScopes } from './names.js';
@@ -792,9 +793,10 @@ export interface RunOptions extends WorkflowCodeOptions {
    * aborts, no effect, map or wait starts and no failed attempt is retried. Agent calls and commands
    * whose process has started finish within their own time limits and are saved as usual. A `ctx.step`
    * callback has no time limit, so its signal aborts, as does `ctx.signal`. Questions and waits stay
-   * parked. When nothing of the run was left out, the run ends as it would have; otherwise the reason
-   * decides how it is saved, as for `signal`: abort with a {@link RunInterruptedError} for a
-   * `suspended` run that is due at once. `signal` still stops everything, also during a drain.
+   * parked. When nothing of the run was left out, the run ends as it would have. Otherwise, unless
+   * the body fails on a step, the reason decides how it is saved, as for `signal`: abort with a
+   * {@link RunInterruptedError} for a `suspended` run that is due at once. `signal` still stops
+   * everything, also during a drain.
    */
   readonly drainSignal?: AbortSignal;
   /** Create a new run, reusing completed effects from an immutable source snapshot. */
@@ -1874,10 +1876,7 @@ export async function runWorkflow<
         id,
         async () => {
           try {
-            if (closed) {
-              scopes.markUnfinished();
-              throw new Error('Workflow is closed; await all workflow operations.');
-            }
+            assertOpen();
             if (effectOperation) validateStepId(id, names.describe(id));
             return await work();
           } catch (error) {
@@ -1904,6 +1903,16 @@ export async function runWorkflow<
     const inEffect = new AsyncLocalStorage<true | 'poll'>();
     let closed = false;
     let observationsClosed = false;
+    /**
+     * Refuse an operation of a body that has ended. When its scope was stopped too, the refusal is a
+     * cancellation: the stop, and not the author, is why the operation comes too late.
+     */
+    function assertOpen(): void {
+      if (!closed) return;
+      scopes.markUnfinished();
+      scopes.signal.throwIfAborted();
+      throw new Error('Workflow is closed; await all workflow operations.');
+    }
     const notify = (event: WorkflowEvent): void => {
       try {
         void Promise.resolve(options.onEvent?.(structuredClone(event))).catch(() => {
@@ -2207,7 +2216,7 @@ export async function runWorkflow<
                 canonical: false,
               }) as T,
             );
-      if (closed) throw new Error('Workflow is closed; await all workflow operations.');
+      assertOpen();
       if (inEffect.getStore())
         throw new Error(
           "Nested durable steps are unsupported; compose steps in the workflow body, or run a non-durable command with the callback's context.exec.",
@@ -4097,12 +4106,12 @@ export async function runWorkflow<
 
     function scopeEntry<T>(action: () => T): T {
       try {
-        if (closed) throw new Error('Workflow is closed; await all workflow operations.');
+        assertOpen();
         if (inEffect.getStore())
           throw new Error('Do not nest workflow operations inside a local effect callback.');
         return action();
       } catch (error) {
-        origins.markFatal(error);
+        if (!(error instanceof CancelledError)) origins.markFatal(error);
         throw error;
       }
     }
@@ -4115,7 +4124,7 @@ export async function runWorkflow<
           throw new Error('Workflow is closed; await all workflow operations.');
         return action();
       } catch (error) {
-        origins.markFatal(error);
+        if (!(error instanceof CancelledError)) origins.markFatal(error);
         throw error;
       }
     }
@@ -4129,7 +4138,7 @@ export async function runWorkflow<
       if (typeof bodyOrOptions === 'function') {
         // Validate before launch; errors from the body itself stay ordinary item failures.
         const info = observe(() => {
-          if (closed) throw new Error('Workflow is closed; await all workflow operations.');
+          assertOpen();
           return observations.checkPhase(title, options);
         });
         return launch(`phase: ${title}`, null, () => observations.scoped(info, bodyOrOptions));
@@ -4957,7 +4966,9 @@ export async function runWorkflow<
       closed = true;
       const cancelled =
         errorKind(caught) === 'cancelled' || errorKind(origins.find(caught).error) === 'cancelled';
-      let interruption = cancelled ? callerStop() : undefined;
+      // After a drain, a body can also have replaced a refusal by an error of its own.
+      let interruption =
+        cancelled || failedByDrain(caught, scopes.root, origins) ? callerStop() : undefined;
       record.rootCause = interruption
         ? { stepId: null, error: message(interruption.reason), errorKind: null, effect: null }
         : origins.root(caught, rootCauseKind);

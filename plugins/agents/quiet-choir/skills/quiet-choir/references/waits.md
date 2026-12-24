@@ -228,8 +228,9 @@ that run finish within their own time limits and are saved, so a session longer 
 not paid again by every tick. Calls that wait for a slot or a worktree, and retries, do not start. A
 `ctx.step` callback has no time limit: its signal aborts, and the next tick runs it again. A run
 with a next step is saved `suspended` with `nextWakeAt` = now and `interruptedBy: {reason, at}`,
-reported with `message: "Tick timeout reached."`, and the next tick goes on with that step. A run
-whose last step finished is `completed`; one whose call failed is `failed`. The entry's
+reported with `message: "Tick timeout reached."`, and the next tick goes on with that step, also
+when the body caught the refusal of the step and returned or threw something else. A run whose last
+step finished is `completed`; one whose call failed is `failed`. The entry's
 `pastDeadline: {durationMs, steps}` says how long tick went on, and for which steps.
 
 So tick can take longer than --timeout, by up to the longest call or command limit. Do not wait for
