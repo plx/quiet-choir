@@ -446,7 +446,7 @@ describe('Git queries', () => {
           cwd: at.root,
         });
         return [inside, above].map((result) =>
-          result.worktree?.files.map(({ path }) => [path, at.toCwd(path)]),
+          result.worktree.files.map(({ path }) => [path, at.toCwd(path)]),
         );
       });
       const { output } = await runWorkflow(definition, {
