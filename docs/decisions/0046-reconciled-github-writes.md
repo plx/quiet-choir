@@ -1,8 +1,8 @@
 # 0046: Reconciled GitHub writes
 
-- Status: accepted; amended by #668 (issue edits), #682 (labels), #683 (issue keys) and #876 (full
-  parents), see the amendments below. #649 (2026-12-24) removed `decision.choose`, named in the
-  Decision; `ctx.now` uses the same `identity: 'version'`
+- Status: accepted; amended by #668 (issue edits), #682 (labels), #683 (issue keys), #876 (full
+  parents) and #935 (failure kinds), see the amendments below. #649 (2026-12-24) removed
+  `decision.choose`, named in the Decision; `ctx.now` uses the same `identity: 'version'`
 - Issue: #161 (slice C1 of #21)
 - Builds on: [0021](0021-durable-commands-and-files.md) (commands),
   [0044](0044-gh-backed-github-reads.md) (GitHub reads), [0045](0045-head-pinned-github-waits.md)
@@ -158,3 +158,19 @@ the wanted parent, which comes before any write, now also asks for `subIssuesSum
 - **No version bump, no new field.** `parent` could already be null, and a recorded result keeps its
   meaning. Only an attempt that always failed ends differently, so a run stuck on this step
   completes when it is resumed.
+
+## Amendment: failure kinds (#935, 2026-12-24)
+
+The recommended retry for writes is `{ maxAttempts: 3, on: ['process', 'timeout'] }`, as for reads.
+The writes of this record and of [ADR 0047](0047-pull-request-writes-and-head-pinned-merge.md) threw
+plain errors of kind `unknown` for answers that they read themselves, so that filter did not repeat
+them, although some messages promised that a retry helps.
+
+- **The kind says whether a retry helps.** What GitHub has not finished or does not show yet is
+  `timeout`. An HTTP error is `process`, as when gh fails, but a 4xx other than 408, 409 and 429
+  stays `unknown`: GitHub would refuse again. An answer without a status is `process`, because
+  nothing says that it is final.
+- **The status decides, never the message**, as [ADR 0044](0044-gh-backed-github-reads.md) decided
+  for reads.
+- **No version bump.** The kind of a failed attempt is no part of a recorded result. A retry without
+  `on` repeats the same failures as before.

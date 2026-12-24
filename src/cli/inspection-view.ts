@@ -4,7 +4,7 @@ import type {
   RunSummary,
 } from '../workflow/loader/inspection.js';
 import { runFailureKind } from '../workflow/loader/inspection.js';
-import type { ExecSummary } from '../workflow/runtime/exec-model.js';
+import type { ExecDiagnostics, ExecSummary } from '../workflow/runtime/exec-model.js';
 import {
   commandText,
   printable,
@@ -113,6 +113,16 @@ function commandLabel(command: ExecSummary['command']): string {
     next.length <= maxSubcommandLabel
     ? `${program} ${next}`
     : program;
+}
+
+/** Whether an `ExecError` came from a process, rather than from a step that raised one itself. */
+function describesProcess(error: ExecDiagnostics): boolean {
+  return (
+    error.started !== undefined ||
+    error.code !== null ||
+    error.signal !== null ||
+    error.stderrTail !== ''
+  );
 }
 
 /** `integration.op` for a step labelled by an integration helper, such as `github.pr.view`. */
@@ -352,7 +362,7 @@ export function formatRunSummary(
         `Command ${step.id}${'shell' in command ? ' [SHELL]' : ' [argv]'}: ${JSON.stringify(command)} (cwd ${step.exec.cwd})`,
       );
     }
-    if (step.execError)
+    if (step.execError && describesProcess(step.execError))
       lines.push(
         step.execError.started === false
           ? 'Command did not start'

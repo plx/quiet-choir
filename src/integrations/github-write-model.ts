@@ -1848,6 +1848,16 @@ export function mergeFailure(
   return 'unknown';
 }
 
+/**
+ * Whether asking again can change an answer that a write does not settle on: no for a client error,
+ * other than a request timeout, a conflict or a rate limit. Any other status, and an answer without
+ * one, says nothing final. @internal
+ */
+export function retryCanHelp(status: string | number | undefined): boolean {
+  const code = Number(status);
+  return !(code >= 400 && code < 500) || [408, 409, 429].includes(code);
+}
+
 /** Every run once, by ID, across the pages. @internal */
 export function uniqueRuns(
   pages: readonly { readonly workflow_runs: readonly WorkflowRunRow[] }[],

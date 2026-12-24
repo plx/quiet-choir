@@ -984,8 +984,18 @@ commit's runs of every workflow.
 
 The third argument takes the same keys as a read: `timeoutMs` and `maxOutputBytes` apply to each gh
 command of the write, and `retry` is the step's retry policy. There is no default retry; the writes
-are safe to repeat, so pass one, such as `{ retry: { maxAttempts: 3 } }`. A rerun on resume needs no
-policy: an unfinished write runs again and reconciles.
+are safe to repeat, so pass `{ retry: { maxAttempts: 3, on: ['process', 'timeout'] } }`. That
+repeats the failures that a new attempt can change:
+
+- **`timeout`:** GitHub has not finished or does not show it yet, such as a merge or a close that is
+  not reported, a pending asynchronous merge or a missing stack.
+- **`process`:** gh failed. A merge, `label.ensure` and `issue.removeLabels` read some HTTP errors
+  themselves; those are `process` too, except a 4xx other than 408, 409 and 429. Such a refusal is
+  kind `unknown`, and so is a pull request merged at another head.
+
+Without `on`, the refusals are repeated as well. Kind `schema` is not covered: an incomplete
+collection, or an HTTP error that the code-scanning read of the `alerts` guard gets. Add `'schema'`
+to repeat those. A rerun on resume needs no policy: an unfinished write runs again and reconciles.
 
 A write's identity is a version constant (`github.comment/1`, `github.thread.reply/1`,
 `github.issue.create/1`, `github.issue.close/1`, `github.issue.reopen/1`, `github.issue.edit/1`,
@@ -1043,7 +1053,7 @@ export default defineWorkflow({
   output: z.boolean(),
   async run(ctx, { repo, issue, merged, fixed }) {
     const gh = github(ctx, { repo });
-    const policy = { retry: { maxAttempts: 3 } };
+    const policy = { retry: { maxAttempts: 3, on: ['process', 'timeout'] } } as const;
     for (const { threadId, note } of fixed)
       await gh.thread.reply(ctx.id('reply', threadId), { threadId, body: note }, policy);
     const closed = await gh.issue.close(
@@ -1114,7 +1124,7 @@ export default defineWorkflow({
   output: z.enum(['landed', 'rerun', 'restart', 'blocked']),
   async run(ctx, { repo, pr, sha, base, gate, round }) {
     const gh = github(ctx, { repo });
-    const policy = { retry: { maxAttempts: 3 } };
+    const policy = { retry: { maxAttempts: 3, on: ['process', 'timeout'] } } as const;
     if (gate === 'fix-ci') {
       // Round N reruns the runs that failed at or below attempt N; pass `attempts` when the runs
       // failed at different attempts (see Rerunning failed runs).

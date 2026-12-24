@@ -2,6 +2,15 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Repeat a GitHub write under the recommended retry when a retry helps (#935; amends ADR 0046). With
+  `retry: { maxAttempts: 3, on: ['process', 'timeout'] }`, `pr.merge` and `pr.close` failed at once
+  on errors that say "a retry finds the merge" or "a retry reads it again", because these had kind
+  `unknown`. A merge or close that GitHub does not report yet is now kind `timeout`. An HTTP error
+  that `pr.merge`, `label.ensure` or `issue.removeLabels` reads itself is kind `process`. A 4xx
+  other than 408, 409 and 429 stays `unknown`, so the filter does not repeat it. The guide now
+  recommends the same retry as the API comment. A retry without `on` works as before.
+  `workflow inspect` no longer prints `Command exit: unknown` for an error that a step raised
+  without a process.
 - Leave sibling map items out of the healed-step warning (#922; amends ADR 0006 and 0007). When a
   resume repaired a failed step in a map item, it listed the later steps of the other items as
   possible dependents, and `--strict-replay` stopped there. The items of one map are independent, so

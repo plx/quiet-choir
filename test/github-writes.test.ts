@@ -53,6 +53,7 @@ import {
   type FakeCall,
   type RehearsedCommands,
 } from './github-fake.js';
+import { it as tracked } from './setup/state-dir.js';
 
 // ---------------------------------------------------------------------------------------------
 // The fake gh: a real executable on PATH whose state is a JSON file (test/bin/fake-gh-writes.mjs).
@@ -953,6 +954,44 @@ describe('conditional ops', () => {
     ).rejects.toThrow(/\(HTTP 403\): Resource not accessible/u);
     expect((await state()).issues['7']?.labels).toEqual(['bug']);
   });
+
+  // The retry that `GithubWritePolicy` recommends (#935).
+  tracked.for<readonly [string, (gh: GithubClient, policy: GithubWritePolicy) => Promise<unknown>]>(
+    [
+      ['label.ensure', (gh, policy) => gh.label.ensure('write', { name: 'bug' }, policy)],
+      [
+        'removeLabels',
+        (gh, policy) => gh.issue.removeLabels('write', { number: 7, labels: ['bug'] }, policy),
+      ],
+    ],
+  )(
+    '%s repeats a server error under the recommended retry, but no refusal',
+    async ([, op], { stateDir, runs }) => {
+      const retry = { maxAttempts: 3, delayMs: 1, on: ['process', 'timeout'] } as const;
+      for (const [status, kinds] of [
+        [500, ['process', 'process', 'process']],
+        [403, ['unknown']],
+      ] as const) {
+        const { runner } = await fake({
+          issues: issue(7, { labels: ['bug'] }),
+          labelError: { status, message: 'No' },
+        });
+        const runId = `http-${String(status)}`;
+        await expect(
+          runs.run(
+            definition((ctx) => op(client(ctx), { retry })),
+            { cwd: cwd(), stateDir, runId, input: null, processRunner: runner },
+          ),
+        ).rejects.toThrow(`(HTTP ${String(status)}): No`);
+        const { steps } = await readRun({ stateDir, runId });
+        expect(steps['write']?.attemptHistory?.map((attempt) => attempt.errorKind)).toEqual(kinds);
+        // The error is the write's own, so inspection has no command to describe.
+        const text = formatRunSummary((await inspectRun({ stateDir, runId })).summary);
+        expect(text).toContain(`(HTTP ${String(status)}): No`);
+        expect(text).not.toContain('Command exit');
+      }
+    },
+  );
 
   it('removeLabels fails on an issue that does not exist', async () => {
     const { runner } = await fake();
