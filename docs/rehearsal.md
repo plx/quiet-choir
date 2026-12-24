@@ -25,10 +25,11 @@ effects. Stub named local effects when needed: `--stub-steps 'publish/**' --stub
 These patterns match fully qualified IDs; `*` stays within a segment and `**` crosses segments.
 Matched callbacks, file reads/writes and poll observers receive synthesized results through their
 original Zod validation (a matched poll completes without calling its observer); unmatched callbacks
-run normally. Commands (`ctx.exec`) never spawn unless they are declared
-[`live: true`](#live-commands): they are synthesized from their schema unless the fixture file has a
-matching exec rule (see [command fixtures](#command-fixtures)). The same holds for commands a local
-callback or poll observer runs through `context.exec`, and for each check of a
+run normally. To give the output of a step yourself, use [step outputs](#step-outputs) in a fixture
+file. Commands (`ctx.exec`) never spawn unless they are declared [`live: true`](#live-commands):
+they are synthesized from their schema unless the fixture file has a matching exec rule (see
+[command fixtures](#command-fixtures)). The same holds for commands a local callback or poll
+observer runs through `context.exec`, and for each check of a
 [command poll](waits.md#command-polls), whose output is synthesized from its `output` schema.
 Decisions (`ctx.decide`) never call their provider (see [decision fixtures](#decision-fixtures)).
 Durable sleeps complete immediately. Rehearsal preserves capability/roster validation and, under
@@ -478,6 +479,37 @@ refused; put them in the global `--harness fixture:FILE`. A fixture run records 
 decisions. A decision's identity (`decision/2`) is the same whether a fixture or the provider
 answered it.
 
+## Step outputs
+
+`--stub-steps` synthesizes the output of a local step from its schema. For a schema with a pattern,
+such as `std.types.Sha256`, there is nothing to synthesize, and the output also decides which branch
+the rehearsal takes. The global fixture file can give the output instead, in an optional `steps`
+object keyed by exact, fully qualified ID (not a glob):
+
+```json
+{
+  "version": 1,
+  "calls": [],
+  "steps": {
+    "publish/write": {
+      "output": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    },
+    "ci": { "output": "green" }
+  }
+}
+```
+
+An entry also stubs its step, so it needs no `--stub-steps`, and it wins over a pattern that
+matches. It covers what `--stub-steps` covers: a local step (also one with a `worktree`), a file
+read or write, a decision step, and a poll or wait with a poll, whose `output` is the final value.
+The callback or observer does not run. The step's own schema validates the output, so a stale entry
+fails the step with kind `schema`. Every attempt gets the same output.
+
+`steps` works only with `--dry-run`, as `--stub-steps` does. A real run would save the canned output
+and skip the effect, so it refuses a file that has entries. A named `--harness NAME=fixture:FILE`
+file with `steps` is refused too. `workflow fixtures` exports no `steps`, because the callbacks of
+local steps run for real in a rehearsal.
+
 ## Repeated poll checks
 
 A dry run checks each poll, observer or command form, back to back in one process until a check is
@@ -529,7 +561,7 @@ the real run's error.
 A command with a `worktree` is answered by a fixture rule or from its schema, like any command, and
 its `cwd` in `commands` is the placeholder directory. A local step's callback would find no
 directory there. So a step with a `worktree` fails with a configuration error, before its callback
-runs, unless `--stub-steps` matches it.
+runs, unless `--stub-steps` matches it or a [`steps` entry](#step-outputs) has its output.
 
 A dry-run resume or fork reaches `ctx.merge` with real inputs when it replays or reuses a completed
 isolated step that captured a commit, or replays a `ctx.worktree` handle (resolved from the copied
@@ -627,15 +659,15 @@ references and object intersections are supported. Samples are bounded to avoid 
 schemas or oversized allocations.
 
 Unsatisfied constraints, including patterns/formats, fail with a step ID, output JSON pointer, and
-fixture guidance. This is a deterministic sampler, not a solver for every schema. Original Zod
-validation remains authoritative. Custom refinements warn because JSON Schema cannot represent their
-code: a workflow's refinements produce one warning listing the affected step IDs (the first ten,
-then a count), while the built-in `quiet-choir/github` completeness checks and the `ctx.decide`
-answer checks, which synthesized answers satisfy, raise none (a decision is synthesized when
-`--stub-steps` matches it, or without an entry under `--dry-run`; see
-[decision fixtures](#decision-fixtures)); a choice or score answer's default is a one-hot
-distribution on its first option or level, with confidence 1. Transforms and non-JSON schema types
-still fail at their call site.
+the section of the fixture file that can hold the output: `calls`, `exec`, `decisions` or `steps`.
+This is a deterministic sampler, not a solver for every schema. Original Zod validation remains
+authoritative. Custom refinements warn because JSON Schema cannot represent their code: a workflow's
+refinements produce one warning listing the affected step IDs (the first ten, then a count), while
+the built-in `quiet-choir/github` completeness checks and the `ctx.decide` answer checks, which
+synthesized answers satisfy, raise none (a decision is synthesized when `--stub-steps` matches it,
+or without an entry under `--dry-run`; see [decision fixtures](#decision-fixtures)); a choice or
+score answer's default is a one-hot distribution on its first option or level, with confidence 1.
+Transforms and non-JSON schema types still fail at their call site.
 
 Successful `--dry-run --json` output is `{kind:"workflow.rehearsal", ok:true, ...report, run}`. The
 report contains:
@@ -680,6 +712,7 @@ report contains:
 - `staleDecisionFixtures`: step IDs of `decisions` entries that answered no attempt, with a warning
   when any exist. Entries for steps replayed from a checkpoint or stubbed with `--stub-steps` are
   always stale.
+- `staleStepFixtures`: IDs of `steps` entries that stubbed no step, with a warning when any exist.
 - `harnessCounts` (`providerCounts` retains built-in compatibility counts),
   `nominalClaudeCeilingUsd`, `stubbedSteps`, `skippedSleeps`, and `warnings`.
 
@@ -760,7 +793,7 @@ belongs under `harnesses.<name>` in the same JSON config.
 ## Embedding and native protocol tests
 
 The root entry point exports `FixtureHarness`, `parseHarnessFixtures`, `HarnessFixtures`,
-`FixtureCall`, `FixtureExecCall`, `FixtureDecision`, and `synthesizeOutput`. Supply
+`FixtureCall`, `FixtureExecCall`, `FixtureDecision`, `FixtureStep`, and `synthesizeOutput`. Supply
 `new FixtureHarness(fixtures)` to `runWorkflow` for durable fixture execution; `FixtureHarness`
 answers agent calls only. Its `decisions` apply under the CLI, which connects them to `ctx.decide`;
 an embedder tests decisions with a provider whose transport returns canned response bodies. To

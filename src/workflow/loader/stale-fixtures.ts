@@ -23,6 +23,15 @@ export function staleDecisionWarning(entries: string, alsoStale = ''): string[] 
       ];
 }
 
+/** The warning for step entries that stubbed no step, or nothing without any. @internal */
+export function staleStepWarning(entries: string): string[] {
+  return entries === ''
+    ? []
+    : [
+        `Step fixture entries ${entries} stubbed no local step, file effect or poll; check their IDs, which must be exact and fully qualified. Entries for steps replayed from a checkpoint are always stale.`,
+      ];
+}
+
 /** The warning for agent rules that matched no call, or nothing without any. @internal */
 export function staleCallWarning(rules: string): string[] {
   return rules === ''

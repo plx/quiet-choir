@@ -933,7 +933,8 @@ describe('deterministic synthesis', () => {
   it.each([z.string().regex(/^ok$/u), z.email(), z.string().regex(/^ok$/u).nullable()])(
     'requires a fixture for unsatisfied pattern/format at its exact pointer',
     (value) => {
-      expect(() => synthesizeOutput(json(z.object({ nested: z.array(value) })), 'call')).toThrow(
+      const schema = json(z.object({ nested: z.array(value) }));
+      expect(() => synthesizeOutput(schema, 'call', 'calls')).toThrow(
         /Step call at JSON pointer "\/nested\/0".*fixture/su,
       );
     },
@@ -949,7 +950,9 @@ describe('deterministic synthesis', () => {
     { type: 'string', minLength: 100001 },
     { type: 'array', maxItems: 0 },
   ])('fails boundedly with fixture guidance for %j', (schema) => {
-    expect(() => synthesizeOutput(schema, 'bounded')).toThrow(/Step bounded.*fixture/su);
+    expect(() => synthesizeOutput(schema, 'bounded', 'calls')).toThrow(/Step bounded.*fixture/su);
+    // A caller without a fixture file gets no advice to write one.
+    expect(() => synthesizeOutput(schema, 'bounded')).toThrow(/Step bounded.*explicit output/su);
   });
 });
 
@@ -1812,6 +1815,7 @@ describe('rehearsed worktrees through the executor', { timeout: 50_000 }, () => 
     await writeFile(
       file,
       `import { defineWorkflow, z } from ${JSON.stringify(join(repository, 'src/index.js'))};
+import { committedArtifact } from ${JSON.stringify(join(repository, 'src/std/exec.js'))};
 export default defineWorkflow({
   name: 'dry-worktrees', version: '1', input: z.null(), output: z.string(),
   async run(ctx) {
@@ -2012,6 +2016,40 @@ ${body}
       'refs/heads/' + git('branch', '--show-current'),
     );
     expect(worktrees()).toHaveLength(1);
+  });
+
+  const replaced = 'a'.repeat(64);
+  const replace = `const receipt = await committedArtifact(ctx, 'docs/a.md', 'new', {
+      ifMatch: '${replaced}',
+    });
+    return receipt.previousSha256 ?? 'none';`;
+  const written = { version: 1, calls: [], steps: { write: { output: replaced } } };
+
+  it('rehearses a step whose output no synthesis can make from a steps entry (#917)', async () => {
+    const select = (root: string) => readHarnessSelection('fixture:f.json', undefined, root);
+    const { result, git } = await execute(replace, select, written, { dryRun: true });
+    expect(result.run).toMatchObject({ status: 'completed', output: replaced });
+    expect(result.rehearsal).toMatchObject({ stubbedSteps: ['write'], staleStepFixtures: [] });
+    expect(git('status', '--porcelain')).toBe('');
+    // Without the entry the error names the place for it, and so does the refusal of the step.
+    const bare = { version: 1, calls: [] };
+    await expect(
+      execute(replace, select, bare, { dryRun: true, stubSteps: ['write'] }),
+    ).rejects.toThrow(
+      'must match pattern /^[0-9a-f]{64}$/. Supply its output under \\"steps\\" in',
+    );
+    await expect(execute(replace, select, bare, { dryRun: true })).rejects.toThrow(
+      'give its output under \\"steps\\" in the fixture file',
+    );
+  });
+
+  it('refuses steps entries without --dry-run, before anything runs (#917)', async () => {
+    const select = (root: string) => readHarnessSelection('fixture:f.json', undefined, root);
+    await expect(
+      execute(replace, select, written, { worktrees: { root: '/nowhere' } }),
+    ).rejects.toThrow(
+      'The fixture file has steps entries (write), which stub local steps and so require --dry-run.',
+    );
   });
 
   it('answers a command on a real worktree from its fixture without --dry-run', async () => {

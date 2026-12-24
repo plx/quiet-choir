@@ -30,6 +30,7 @@ import {
   staleCallWarning,
   staleDecisionWarning,
   staleExecWarning,
+  staleStepWarning,
 } from './stale-fixtures.js';
 
 /** One attempted live call in rehearsal order, including planner/fixture failures. @internal */
@@ -111,8 +112,8 @@ export interface RehearsalCommand {
 /**
  * One `ctx.decide` attempt the rehearsal answered without calling its provider: from the global
  * fixture file's `decisions` entry for the step, or synthesized from the step schema's one-hot
- * defaults. A `--stub-steps` match never reaches the provider path and is listed in `stubbedSteps`
- * instead. @internal
+ * defaults. A step that `--stub-steps` or a `steps` entry replaces never reaches the provider path
+ * and is listed in `stubbedSteps` instead. @internal
  */
 export interface RehearsalDecision {
   /** Fully qualified step ID. */
@@ -147,6 +148,7 @@ export interface RehearsalReport {
   /** Compatibility counts for the two original native clients. */
   readonly providerCounts: { claude: number; codex: number };
   readonly nominalClaudeCeilingUsd: number;
+  /** Local steps, file effects and polls that `--stub-steps` or a fixture entry replaced. */
   readonly stubbedSteps: readonly string[];
   readonly skippedSleeps: readonly string[];
   /** Indices into the fixture file's `exec` array of rules that matched no command. */
@@ -163,6 +165,8 @@ export interface RehearsalReport {
   }[];
   /** Step IDs of the global fixture file's `decisions` entries that answered no attempt. */
   readonly staleDecisionFixtures: readonly string[];
+  /** IDs of the global fixture file's `steps` entries that stubbed no step. */
+  readonly staleStepFixtures: readonly string[];
   readonly warnings: readonly string[];
 }
 
@@ -216,7 +220,7 @@ export class RehearsalHarness extends FixtureHarness {
         stdout:
           request.schema === null
             ? ''
-            : JSON.stringify(synthesizeOutput(request.schema, invocation.stepId)),
+            : JSON.stringify(synthesizeOutput(request.schema, invocation.stepId, 'exec')),
         stderr: '',
         truncated: false,
         durationMs: 0,
@@ -253,7 +257,7 @@ export class RehearsalHarness extends FixtureHarness {
   /** Steps whose schema carries an authored refinement, in first-seen order. */
   private readonly refinedSteps = new Set<string>();
   private readonly warnings = new Set<string>([
-    'Local callbacks, file effects, poll observers, and workflow top-level code run for real. Temporary checkpoints do not roll back filesystem or external effects; use --stub-steps for selected local effects and poll observers (a stubbed poll completes with a synthesized value). Commands are synthesized, also those that callbacks and observers issue through context.exec, except a command declared live: true, which runs for real.',
+    'Local callbacks, file effects, poll observers, and workflow top-level code run for real. Temporary checkpoints do not roll back filesystem or external effects; use --stub-steps, or steps entries in the fixture file, for selected local effects and poll observers (a stubbed poll completes with a synthesized or given value). Commands are synthesized, also those that callbacks and observers issue through context.exec, except a command declared live: true, which runs for real.',
     'The nominal Claude ceiling covers only attempted calls on the rehearsed path. One-item synthesized arrays can understate fan-out; Codex calls are counted, not priced. CLI budget limits can overshoot on a final turn.',
   ]);
   public constructor(
@@ -271,10 +275,11 @@ export class RehearsalHarness extends FixtureHarness {
         ...(selection.fixtures?.calls ?? []),
       ],
       unmatched: 'synthesize',
-      // Named files cannot carry decisions; they are keyed by step, not by harness.
+      // Named files cannot carry decisions or steps; they are keyed by step, not by harness.
       ...(selection.fixtures?.decisions === undefined
         ? {}
         : { decisions: selection.fixtures.decisions }),
+      ...(selection.fixtures?.steps === undefined ? {} : { steps: selection.fixtures.steps }),
     });
     this.callSources = [
       ...named.flatMap(([harness, fixtures]) =>
@@ -378,9 +383,11 @@ export class RehearsalHarness extends FixtureHarness {
   }
   public readonly hooks: NonNullable<RunOptions['rehearsal']> = {
     localStep: (id, schema) => {
-      if (!this.stubPatterns.some((pattern) => matchesStepGlob(pattern, id))) return undefined;
+      const entry = this.matchStep(id);
+      if (!entry && !this.stubPatterns.some((pattern) => matchesStepGlob(pattern, id)))
+        return undefined;
       this.stubbedSteps.add(id);
-      return { output: synthesizeOutput(schema, id) };
+      return entry ?? { output: synthesizeOutput(schema, id, 'steps') };
     },
     onSchema: (id, schema) => {
       if (hasRefinement(schema)) this.refinedSteps.add(id);
@@ -469,11 +476,13 @@ export class RehearsalHarness extends FixtureHarness {
       );
     const staleExecFixtures = this.execRules.stale();
     const staleDecisionFixtures = this.staleDecisions();
+    const staleStepFixtures = this.staleSteps();
     const staleCalls = new Set(this.staleCalls().map(({ index }) => index));
     const staleCallFixtures = this.callSources.filter((_, index) => staleCalls.has(index));
     for (const warning of [
       ...staleExecWarning(staleExecFixtures.join(', ')),
-      ...staleDecisionWarning(staleDecisionFixtures.join(', '), ' or stubbed with --stub-steps'),
+      ...staleDecisionWarning(staleDecisionFixtures.join(', '), ' or stubbed as a step'),
+      ...staleStepWarning(staleStepFixtures.join(', ')),
       ...staleCallWarning(staleCallFixtures.map(callRuleName).join(', ')),
     ])
       this.warnings.add(warning);
@@ -520,6 +529,7 @@ export class RehearsalHarness extends FixtureHarness {
       staleExecFixtures,
       staleCallFixtures,
       staleDecisionFixtures,
+      staleStepFixtures,
       skippedSleeps: [...this.skippedSleeps].filter((id) => {
         const step = record?.steps[id];
         return (

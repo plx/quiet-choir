@@ -187,6 +187,16 @@ export type FixtureDecision =
       readonly kind?: ErrorKind;
     };
 
+/**
+ * Canned output of one local step, file effect or poll, keyed by its fully qualified step or wait
+ * ID in {@link HarnessFixtures.steps}. The step's own schema validates it, and every attempt gets
+ * the same output.
+ */
+export interface FixtureStep {
+  /** What the callback, the file effect or the poll's terminal observation would return. */
+  readonly output: JsonValue;
+}
+
 /** Portable, versioned agent fixtures, exportable from completed run records. */
 export interface HarnessFixtures {
   /** Fixture file version. */
@@ -208,6 +218,12 @@ export interface HarnessFixtures {
    * `synthesize`; under `--dry-run` it is synthesized. No decision ever calls its provider.
    */
   readonly decisions?: Readonly<Record<string, FixtureDecision>>;
+  /**
+   * Canned outputs of local steps, file effects and polls by exact fully qualified ID (not a glob),
+   * for `--dry-run` only: a run without it refuses the file. An entry stubs its step as
+   * `--stub-steps` does, so the callback or observer does not run.
+   */
+  readonly steps?: Readonly<Record<string, FixtureStep>>;
 }
 
 const stepGlob = z
@@ -346,6 +362,9 @@ export function parseHarnessFixtures(value: unknown): HarnessFixtures {
       exec: z.array(execRule).optional(),
       commands: z.literal('fixture').optional(),
       decisions: recordWithoutProto(z.record(exactStepId, decisionEntry)).optional(),
+      steps: recordWithoutProto(
+        z.record(exactStepId, z.strictObject({ output: z.json() })),
+      ).optional(),
     })
     .strict()
     .parse(jsonValue(value)) as HarnessFixtures;
@@ -356,9 +375,10 @@ export class FixtureHarness implements Harness {
   /** Recorded provenance; changing to native execution requires explicit authorization. */
   public readonly kind: string = 'fixture';
   private readonly fixtures: HarnessFixtures;
-  /** Indices of the agent rules and step IDs of the decision entries that matched so far. */
+  /** Indices of the agent rules and IDs of the decision and step entries that matched so far. */
   private readonly usedCalls = new Set<number>();
   private readonly usedDecisions = new Set<string>();
+  private readonly usedSteps = new Set<string>();
   /** Copy and validate fixture rules so later caller mutation cannot change routing. */
   public constructor(fixtures: HarnessFixtures) {
     this.fixtures = parseHarnessFixtures(fixtures);
@@ -388,6 +408,13 @@ export class FixtureHarness implements Harness {
     this.usedDecisions.add(stepId);
     return decisions[stepId];
   }
+  /** The step entry for exactly this step or wait ID, counted as used, or undefined. */
+  protected matchStep(stepId: string): FixtureStep | undefined {
+    const { steps } = this.fixtures;
+    if (steps === undefined || !Object.hasOwn(steps, stepId)) return undefined;
+    this.usedSteps.add(stepId);
+    return steps[stepId];
+  }
   /**
    * Agent rules that have matched no call so far, with their indices. The state is per process, so
    * a rule for a step replayed from a checkpoint is always here.
@@ -406,6 +433,14 @@ export class FixtureHarness implements Harness {
    */
   public staleDecisions(): string[] {
     return Object.keys(this.fixtures.decisions ?? {}).filter((key) => !this.usedDecisions.has(key));
+  }
+  /**
+   * IDs of the step entries that have stubbed no step so far.
+   *
+   * @internal
+   */
+  public staleSteps(): string[] {
+    return Object.keys(this.fixtures.steps ?? {}).filter((key) => !this.usedSteps.has(key));
   }
   /**
    * Answer one `ctx.decide` attempt for the runtime's decision fixture hook: the step's own entry,
@@ -459,7 +494,7 @@ export class FixtureHarness implements Harness {
             : JSON.stringify(fixture.output)
           : request.outputSchema === null
             ? `[dry-run ${request.harness} ${request.call.stepId}]`
-            : JSON.stringify(synthesizeOutput(request.outputSchema, request.call.stepId))),
+            : JSON.stringify(synthesizeOutput(request.outputSchema, request.call.stepId, 'calls'))),
       sessionId: null,
       usage: {
         inputTokens: fixture?.usage?.inputTokens ?? null,
@@ -472,7 +507,7 @@ export class FixtureHarness implements Harness {
 
 /** Answers synthesized from a decision step's schema, with no served model. */
 function synthesizedDecision(request: DecisionFixtureRequest): DecisionFixtureResponse {
-  const result = synthesizeOutput(request.schema, request.stepId);
+  const result = synthesizeOutput(request.schema, request.stepId, 'decisions');
   const answers =
     typeof result === 'object' && result !== null && !Array.isArray(result)
       ? result['answers']

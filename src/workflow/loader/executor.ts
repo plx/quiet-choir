@@ -48,6 +48,7 @@ import {
 import { FixtureHarness } from '../../harnesses/fixture.js';
 import { FixtureProcessRunner } from '../../harnesses/fixture-exec.js';
 import { RehearsalHarness, rehearsalState } from './rehearsal.js';
+import { nameList } from './name-list.js';
 import { staleFixtureWarnings } from './stale-fixtures.js';
 import { divergenceRefusal } from './code-change-preflight.js';
 import {
@@ -852,6 +853,12 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         } else if (selection) {
           if (selection.kind === 'fixture') {
             if (!selection.fixtures) throw new Error('Fixture selection requires fixture data.');
+            // Like --stub-steps: a real run would save the canned output and skip the effect.
+            const stubbed = Object.keys(selection.fixtures.steps ?? {});
+            if (stubbed.length)
+              throw new Error(
+                `The fixture file has steps entries (${nameList(stubbed)}), which stub local steps and so require --dry-run.`,
+              );
             const fixtureHarness = new FixtureHarness(selection.fixtures);
             harness = fixtureHarness;
             decisionHarness = fixtureHarness;

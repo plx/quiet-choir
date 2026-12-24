@@ -146,6 +146,10 @@ async function loadFixtureSelection(
       throw new Error(
         `Named fixture file ${path} for harness ${name} has decisions; decisions are keyed by step, not by harness, so put them in the global --harness fixture:FILE.`,
       );
+    if (file.steps !== undefined)
+      throw new Error(
+        `Named fixture file ${path} for harness ${name} has steps; local steps have no harness, so put them in the global --harness fixture:FILE.`,
+      );
     Object.defineProperty(named, name, { value: file, enumerable: true });
   }
   return {

@@ -23,6 +23,14 @@
   now claims the steps, settled maps and child frames that the item had completed, and has
   `attempts: 1`. The mapper does not run again. A run that already failed this way must be forked.
   ADR 0008 names two rare kinds of work that are still not claimed.
+- Give the output of a local step in the fixture file (#917; amends ADR 0016). A step whose schema
+  has a pattern, such as `std.types.Sha256`, could not be stubbed, so a dry run of
+  `std.exec.committedArtifact` with `ifMatch` always failed, and the error told you to add a fixture
+  that did not exist. `"steps": { "write": { "output": ... } }` now holds such outputs, by exact
+  step ID. An entry stubs its step without `--stub-steps`, and also works for a file effect or a
+  poll. It needs `--dry-run`; a real run refuses the file. The report lists unused entries as
+  `staleStepFixtures`. The error of a failed synthesis now names the section of the fixture file
+  that can hold the output, and `synthesizeOutput` takes that section as an optional third argument.
 - Check the real working tree with `std.exec.assertClean` in a dry run (#929; amends ADR 0016). The
   check passed on a changed checkout there, because its `git status` got empty output, and only the
   real run stopped. A dry run now fails at the step and names the paths. An exec fixture for the

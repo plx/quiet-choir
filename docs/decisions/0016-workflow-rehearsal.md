@@ -7,8 +7,9 @@ worktree isolation; since #217 the accepted-replay probe synthesizes every workt
 by #507 (exported command failures), #512 (a merge that recorded its preparation is previewed from
 it), #673 (virtual time for the GitHub waits), #772 (commands and local steps with a fresh
 checkout), #681 (`ctx.worktree` handles, so a dry run refuses no worktree effect any more), #759
-(untracked files in the way of a merge), #793 (a body command may be declared live) and #929 (so may
-a step callback's command, and `std.exec.assertClean` reads the real tree).
+(untracked files in the way of a merge), #793 (a body command may be declared live), #929 (so may a
+step callback's command, and `std.exec.assertClean` reads the real tree) and #917 (outputs of local
+steps in the fixture file).
 
 ## Context
 
@@ -706,3 +707,29 @@ real run stopped. That is the kind of rehearsal this record rules out.
   takes no optional lock, and an empty answer is never the right one. An exec fixture does not
   answer it in a dry run, as for every live command. `live: false` or `--stub-steps` is the way to
   rehearse from a changed checkout. With a `worktree` it is not live.
+
+## Amendment: outputs of local steps in the fixture file (#917)
+
+Date: 2026-12-24.
+
+A stub's output came only from its schema. A schema with a pattern has no sample, so such a step
+could not be stubbed, and since #772 and #681 a step with a `worktree` has to be. The error of the
+sampler advised a fixture output, which existed for agent calls, commands and decisions but not for
+a local step.
+
+- **`steps` maps an exact step or wait ID to `{ output }`,** like `decisions`, and belongs to the
+  global file. The step's schema validates the output, and an unused entry is reported.
+- **An entry stubs its step.** Asking for a `--stub-steps` pattern as well would only add a way to
+  get it wrong. The entry wins over a pattern, because it says more.
+- **It needs `--dry-run`, as `--stub-steps` does.** Decisions are also answered under
+  `--harness fixture`, because no real answer is wanted there. The callback of a local step is what
+  such a run exists to exercise. A stub would leave a saved result of an effect that never ran, so
+  the file is refused before the run starts. Ignoring the entries was not an option either: the
+  effect that the author meant to stub would happen.
+- **No export.** `workflow fixtures` skips local steps as before. Their callbacks run in a
+  rehearsal, and an exported output would stop that without anyone asking for it.
+- **The sampler's error names the section that can hold the output.** The caller says which one it
+  is. A caller without a fixture file, such as an embedder's harness, gets no advice to write one.
+
+A sample value on `std.types.Sha256` was the alternative. It would change the JSON Schema, which is
+part of step identity, and would help only that one type.

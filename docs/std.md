@@ -669,8 +669,9 @@ call in `ctx.scope` or call it on `ctx.within(prefix)`.
   file or the uncommitted change that caused it is gone. A worktree that cannot be created still
   throws.
 - **Dry run.** A rehearsal has no checkout to write into, so stub the step: `--stub-steps write`,
-  with the prefix of its scope. With `ifMatch` the stub fails, because a hash cannot be synthesized;
-  rehearse that with a fixture harness in a temporary repository.
+  with the prefix of its scope. With `ifMatch` the stub fails, because a hash cannot be synthesized.
+  Give the step's output, the hash of the version it replaces, in the fixture file instead:
+  `"steps": { "write": { "output": "<sha256>" } }` ([step outputs](rehearsal.md#step-outputs)).
 
 ```ts
 const saved = await std.exec.committedArtifact(ctx, 'docs/prd.md', text, {

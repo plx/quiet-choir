@@ -13,12 +13,25 @@ function pointer(path: string, key: string | number): string {
 
 /**
  * Deterministic JSON Schema samples. Unsupported or unsatisfied constraints require an explicit
- * fixture and reject as a {@link ConfigurationError}, so a synthesis gap is never settled or retried.
+ * output and reject as a {@link ConfigurationError}, so a synthesis gap is never settled or retried.
+ *
+ * @param schema - The JSON Schema of the output.
+ * @param stepId - The step the output is for; it names the step in errors and in sample strings.
+ * @param section - The part of a fixture file that can hold this output, for the error to name.
+ * Leave it out when none can, as in a harness of your own.
  */
-export function synthesizeOutput(schema: JsonValue, stepId: string): JsonValue {
+export function synthesizeOutput(
+  schema: JsonValue,
+  stepId: string,
+  section?: 'calls' | 'exec' | 'decisions' | 'steps',
+): JsonValue {
+  const remedy =
+    section === undefined
+      ? 'Supply an explicit output for it.'
+      : `Supply its output under "${section}" in a fixture file.`;
   const fail = (path: string, reason: string): never => {
     throw new ConfigurationError(
-      `Step ${stepId} at JSON pointer ${JSON.stringify(path)}: ${reason}. Supply a fixture output for this step.`,
+      `Step ${stepId} at JSON pointer ${JSON.stringify(path)}: ${reason}. ${remedy}`,
     );
   };
   const root = object(schema) ?? {};
@@ -99,9 +112,7 @@ export function synthesizeOutput(schema: JsonValue, stepId: string): JsonValue {
           firstError ??= error;
         }
       }
-      throw firstError instanceof Error
-        ? firstError
-        : new ConfigurationError(`Step ${stepId}: empty union; supply a fixture.`);
+      throw firstError instanceof Error ? firstError : fail(path, 'empty union');
     }
     if (Array.isArray(node['allOf'])) {
       const values = node['allOf'].map((entry) => visit(entry, path, depth + 1));
