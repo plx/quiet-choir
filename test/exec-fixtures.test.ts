@@ -2921,7 +2921,7 @@ export default defineWorkflow({
     if (input === 'fail') throw new Error('stopped early');
     if (input === 'pause') await ctx.sleep('pause', 60_000);
     const two = await ctx.codex.text('two', { prompt: 'b' });
-    const three = await ctx.exec('three', ['qc-test-missing-binary']);
+    const three = await ctx.exec('three', ['qc-test-missing-binary'], { overflow: 'fail' });
     return one.output + two.output + three.stdout;
   },
 });
