@@ -1,7 +1,7 @@
 import { commitTree, integrate, type CommitIdentity } from './worktree-merge.js';
 import type { MergeOptions, MergeResult, WorktreeChange } from './worktree-model.js';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readlink, realpath } from 'node:fs/promises';
+import { mkdir, readlink, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { WorktreeGit, changedFiles, commitId } from '../../worktrees/git.js';
 import type { ProcessRunner } from './exec-model.js';
@@ -10,14 +10,19 @@ import type { RunRecord, StepRecord, AttemptRecord } from './record.js';
 import type { WorktreeBase, WorktreeHandle, WorktreePolicy } from './worktree-model.js';
 import type { ResolvedWorktree, WorktreeLedger, WorktreeStep } from './worktree-schema.js';
 import { resolveWorktree } from './worktree-schema.js';
-import { worktreeReadViolationCode } from './step-error.js';
+import { errorKind, worktreeReadViolationCode } from './step-error.js';
 import { defaultStateDir } from './paths.js';
 import { digest } from './json.js';
 import { CheckpointError } from './checkpoint.js';
 import { ConfigurationError } from './configuration-error.js';
 import { ExecError } from './exec-error.js';
 import { filePath } from './files.js';
-import { repairWorktreeRegistrations } from './worktree-recovery.js';
+import {
+  deleteOwnedCache,
+  isUnlinked,
+  lstatIfPresent,
+  repairWorktreeRegistrations,
+} from './worktree-recovery.js';
 import { acquireWorktreeAdminLock, worktreeAdminLockPath } from './worktree-admin-lock.js';
 import { checkWorktreePolicy } from './worktree-policy.js';
 import {
@@ -106,6 +111,14 @@ function causeText(cause: unknown): string {
 /** The default cache container for a repository, outside the checkout. @internal */
 export function defaultWorktreeRoot(repo: string): string {
   return join(dirname(defaultStateDir(repo)), 'worktrees');
+}
+
+/** The lines `git worktree list --porcelain -z` prints for `path`, or undefined when it has none. */
+function worktreeRegistration(output: string, path: string): string[] | undefined {
+  return output
+    .split('\0\0')
+    .map((entry) => entry.split('\0'))
+    .find(([first]) => first === `worktree ${path}`);
 }
 
 /** One handle cannot be prepared again until its prior outcome has committed. @internal */
@@ -622,12 +635,14 @@ export class RunWorktrees {
       outcome: 'running',
     });
     await this.save();
-    const stat = await lstat(path).catch((error: unknown) => {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
-      throw error;
-    });
+    let stat = await lstatIfPresent(path);
     if (stat && (!stat.isDirectory() || stat.isSymbolicLink()))
       throw new Error('Worktree cache path must be a real directory.');
+    // A handle's checkout whose removal was stopped halfway: Git can only create it again.
+    if (stat && prior && (await isUnlinked(path))) {
+      await deleteOwnedCache(ledger, this.record.id, cache);
+      stat = undefined;
+    }
     if (!stat) {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       const key = await this.adminKey(ledger, invocation);
@@ -981,25 +996,39 @@ export class RunWorktrees {
           timeoutMs: 10_000,
         }),
       );
-      if (!registered.stdout.split('\0').includes(`worktree ${cache.path}`)) {
-        const exists = await lstat(cache.path).catch((error: unknown) => {
-          if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-            return undefined;
-          throw error;
-        });
-        if (exists)
+      const registration = worktreeRegistration(registered.stdout, cache.path);
+      if (registration === undefined) {
+        if (await lstatIfPresent(cache.path))
           throw new Error(
             'Unregistered directory exists at the cache path; refusing to remove it.',
           );
-      } else
-        await administerBounded(key, () =>
-          this.driver().run(
-            ledger.repo,
-            ['worktree', 'remove', '--force', cache.path],
-            invocation,
-            { timeoutMs: 10_000 },
-          ),
-        );
+      } else {
+        const remove = (): Promise<unknown> =>
+          administerBounded(key, () =>
+            this.driver().run(
+              ledger.repo,
+              ['worktree', 'remove', '--force', cache.path],
+              invocation,
+              { timeoutMs: 10_000 },
+            ),
+          );
+        try {
+          await remove();
+        } catch (error) {
+          // Git was stopped at the time limit, or an earlier removal was stopped after it deleted
+          // the `.git` file, which makes Git refuse the directory for good. Delete the rest here,
+          // without the lock; Git then drops only this registration.
+          if (
+            error instanceof CheckpointError ||
+            invocation.signal.aborted ||
+            registration.some((line) => /^locked(?: |$)/u.test(line)) ||
+            !(errorKind(error) === 'timeout' || (await isUnlinked(cache.path)))
+          )
+            throw error;
+          await deleteOwnedCache(ledger, this.record.id, cache);
+          await remove();
+        }
+      }
       cache.state = 'removed';
       return undefined;
     } catch (error) {

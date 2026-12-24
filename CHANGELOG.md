@@ -27,6 +27,12 @@
   (#885). A call with only a prompt failed typecheck, and so did `cwd`, `timeoutMs` and the other
   per-call options, on `ctx.agent(name).bind(...)` and on a roster entry of that harness. Such an
   agent now takes every `BoundCallOptions` key. Only types change.
+- Finish the removal of a worktree checkout that `git worktree remove` left half done (#889; amends
+  ADR 0022). If Git was stopped after it had deleted the checkout's `.git` file, it refused the
+  directory for good: each cleanup only warned, `workflow rm` stopped, and the next effect on a
+  `ctx.worktree` handle failed. quiet-choir now deletes the rest of its own directory and drops only
+  that registration, also when Git reaches its 10-second limit. A handle's checkout is created
+  again.
 - Return the same key order from a first run and a resume (#884). The value of a child called with
   `onError: 'return'`, a poll value with a `z.record` or `z.json()` schema, and the `error` of an
   effect called with `onError: 'return'` printed their keys in another order on a resume, so a

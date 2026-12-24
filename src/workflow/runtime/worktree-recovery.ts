@@ -1,9 +1,77 @@
-import { lstat, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { Stats } from 'node:fs';
+import { lstat, realpath, rm } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { WorktreeLedger } from './worktree-schema.js';
 import { ConfigurationError } from './configuration-error.js';
 import type { ReadFileResult } from './file-model.js';
 import { replaceFile, snapshotFile } from './files.js';
+import { digest } from './json.js';
+
+type WorktreeCache = WorktreeLedger['caches'][string];
+
+/** `lstat`, or undefined when nothing is there. @internal */
+export async function lstatIfPresent(path: string): Promise<Stats | undefined> {
+  return lstat(path).catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+}
+
+/** A cache directory name: `RunWorktrees` names each cache by a SHA-256 digest. */
+const cacheName = /^[0-9a-f]{64}$/u;
+
+/**
+ * Whether the directory of a ledger cache exists, after checking that quiet-choir may delete it
+ * without Git. The record is the operator's own state and its namespace a schema-validated UUID, so
+ * these structural checks only keep a corrupt ledger from having anything deleted but a cache that
+ * `RunWorktrees` could have created: an absolute root; a path that is exactly
+ * `<root>/<runId>-<namespace>/<sha256 hex>`, keyed by its own digest; a namespace and a cache that
+ * are real directories, not symbolic links. Throws when one fails. @internal
+ */
+export async function ownedCacheExists(
+  ledger: WorktreeLedger,
+  runId: string,
+  cache: WorktreeCache,
+): Promise<boolean> {
+  const refuse = (reason: string): never => {
+    throw new Error(`${reason}; quiet-choir refuses to delete it.`);
+  };
+  const { path } = cache;
+  const namespace = join(ledger.root, `${runId}-${ledger.namespace}`);
+  if (!isAbsolute(ledger.root)) refuse(`Worktree root ${ledger.root} of ${path} is not absolute`);
+  if (path !== join(namespace, basename(path)))
+    refuse(`Worktree cache ${path} is outside ${namespace}`);
+  if (!cacheName.test(basename(path)))
+    refuse(`Worktree cache ${path} is not named by a SHA-256 digest`);
+  if (ledger.caches[digest(path)] !== cache)
+    refuse(`Worktree cache ${path} does not match its ledger key`);
+  const directory = await lstatIfPresent(namespace);
+  if (!directory) return false;
+  if (!directory.isDirectory()) refuse(`Worktree namespace ${namespace} is not a directory`);
+  const entry = await lstatIfPresent(path);
+  if (!entry) return false;
+  if (!entry.isDirectory()) refuse(`Worktree cache ${path} is not a directory`);
+  return true;
+}
+
+/**
+ * Delete what is left of a checkout that lost its `.git` file, or that Git did not finish removing.
+ * Git refuses such a directory, but it removes the registration once the directory is gone. Never
+ * call it for a checkout that may still be used. @internal
+ */
+export async function deleteOwnedCache(
+  ledger: WorktreeLedger,
+  runId: string,
+  cache: WorktreeCache,
+): Promise<void> {
+  if (await ownedCacheExists(ledger, runId, cache))
+    await rm(cache.path, { recursive: true, force: true });
+}
+
+/** Whether a checkout has no `.git` file, as when its removal or creation was stopped. @internal */
+export async function isUnlinked(path: string): Promise<boolean> {
+  return (await lstatIfPresent(join(path, '.git'))) === undefined;
+}
 
 // `.git`, `gitdir` and `commondir` are all small control files Git itself writes atomically.
 // A missing file is a normal race with Git's own writer (never linked yet); a non-regular file
@@ -15,11 +83,8 @@ async function registrationFile(
   path: string,
   signal: AbortSignal,
 ): Promise<ReadFileResult | undefined> {
-  const info = await lstat(path).catch((error: unknown) => {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
-    throw error;
-  });
-  if (info === null) return undefined;
+  const info = await lstatIfPresent(path);
+  if (info === undefined) return undefined;
   if (!info.isFile())
     throw new ConfigurationError('Interrupted worktree registration file is malformed.');
   try {

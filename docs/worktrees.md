@@ -450,8 +450,10 @@ in it, until the execution ends. By default, a handle whose last effect failed k
 until the run completes. Pins remain in all three cases. The effect returns once the removal, which
 takes the repository's administration lock, is done; its agent slot is free before that. A removal
 that fails is a warning, is tried again when the execution ends, and never repeats validated agent
-work. Under `'none'`, a failed attempt loses its checkout before any retry delay, but an attempt
-whose `worktrees.setup` fails keeps it until the execution ends.
+work. If `git worktree remove` takes longer than 10 seconds, or an earlier one was stopped halfway,
+quiet-choir deletes the rest of the directory itself and Git drops only that registration. Under
+`'none'`, a failed attempt loses its checkout before any retry delay, but an attempt whose
+`worktrees.setup` fails keeps it until the execution ends.
 
 `setup(context)` provisions dependencies after creation/reset, for per-call attempts and for shared
 handles (at `ctx.worktree` and before each effect on the handle). Its context includes `path`,
