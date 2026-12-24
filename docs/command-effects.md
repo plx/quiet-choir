@@ -315,7 +315,10 @@ guard program's behavior changes.
 
 The body must return JSON. Its success or ordinary failure is terminal for that guard ID, preventing
 a failed body from rerunning after an already completed restore replays. Retrying that whole body
-requires a new guard ID/run.
+requires a new guard ID, a new run, or a fork that invalidates every step of the guard:
+`--invalidate '<id>/**'`. The error of an agent call that hit its turn, budget or idle limit names a
+fork that invalidates that call only. Do not use that one for a call in a guard body: the fork
+reuses the body's completed steps, although the restore undid what they did to the file.
 
 A used-up usage window (`rate-limit`), an overloaded provider (`overloaded`), a lost connection
 (`network`) or an expired login (`authentication`) is different. The file is restored and the run

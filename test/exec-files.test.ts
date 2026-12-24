@@ -1375,6 +1375,39 @@ it('guardFile restores after an ordinary body failure and replays that terminal 
   expect(await readFile(join(cwd, 'file'), 'utf8')).toBe('preserved');
 });
 
+it('guardFile repeats its whole body in a fork that invalidates every step of the guard', async ({
+  cwd,
+  runs,
+}) => {
+  const seen: string[] = [];
+  const workflow = definition(async (ctx) => {
+    await ctx.exec('init', ['git', 'init', '-q']);
+    await ctx.writeFile('original', 'file', 'baseline');
+    return guardFile(ctx, 'guard', 'file', async () => {
+      await ctx.writeFile('mutate', 'file', 'mutated');
+      return ctx.step('judge', {
+        input: null,
+        schema: z.string(),
+        run: async () => {
+          seen.push(await readFile(join(cwd, 'file'), 'utf8'));
+          if (seen.length === 1) throw new Error('body failed');
+          return 'done';
+        },
+      });
+    });
+  });
+  const options = { ...setup(cwd), processRunner: native };
+  await expect(runs.run(workflow, options)).rejects.toThrow('Guarded body failed');
+  const fork = (runId: string, step: string) =>
+    runs.run(workflow, { ...options, runId, forkFrom: { runId: 'test', invalidate: [step] } });
+  expect((await fork('whole', 'guard/**')).output).toBe('done');
+  expect(seen).toEqual(['mutated', 'mutated']);
+  // The mutation is reused, although the restore undid it.
+  expect((await fork('one', 'guard/body/0/judge')).output).toBe('done');
+  expect(seen).toEqual(['mutated', 'mutated', 'baseline']);
+  expect(await readFile(join(cwd, 'file'), 'utf8')).toBe('baseline');
+});
+
 describe('guardFile after a body failure that says "not now" (#921)', () => {
   type Around = (ctx: WorkflowContext, guard: () => Promise<string>) => Promise<string>;
   const guarded = (around: Around = (_ctx, guard) => guard()) => {

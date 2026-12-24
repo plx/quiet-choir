@@ -727,8 +727,9 @@ the attempt.
 
 `idleTimeoutMs` (an entry, `defaults` or call limit, off by default) ends an agent attempt whose CLI
 writes nothing to stdout or stderr for that long, with error kind `idle-timeout`. Like `timeoutMs`
-it is policy outside identity, so raise it on resume with `--profile name.idleTimeoutMs=N`. Size it
-above the longest silent tool run or reasoning stretch; see
+it is policy outside identity, so raise it on resume with `--profile name.idleTimeoutMs=N`. When the
+failure is saved, use that flag on a new run or a fork, as for the turn limit above. Size it above
+the longest silent tool run or reasoning stretch; see
 [idle deadline and tool-use diagnostics](harness-controls.md#idle-deadline-and-tool-use-diagnostics).
 Roster entries are not the hermetic harness isolation proposed in #60, and there is no total run
 spending cap.

@@ -16,6 +16,8 @@
 - Amended by #882: codex-cli 0.180.0 shows a tool without an item type of its own as a `tool_call`
   item that names the tool. Such an item counts, unless the tool is `tool_search`. The fixtures are
   now from 0.180.0 and include such an item.
+- Amended by #944 on 2026-12-24: when the failure is saved, the hint names a new run or a fork and
+  not a resume, which would only replay it. The turn and budget hints do the same.
 
 ## Context
 
@@ -66,8 +68,6 @@ class as `timeout`. The trade-off is documented: a tool or reasoning stretch tha
 longer than the deadline fails the same way on every retry, so the deadline must exceed the longest
 silent stretch. The runner adds a resume hint like the turn and budget hints:
 `Retry: --resume --profile <p>.idleTimeoutMs=<2n>`, plus a `--policy` note when a step rule set it.
-(Since #944 the three hints name a new run or a fork instead when the failure is saved, because a
-resume replays it.)
 
 **Counting tool use in the stream parser.** Progress events are throttled to one per 100 ms and
 lossy, so a count built from them would be wrong. `HarnessStream` counts while parsing every line
