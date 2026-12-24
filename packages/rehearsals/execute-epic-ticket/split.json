@@ -24,6 +24,7 @@
       }
     ],
     "blocked": null,
-    "headline": "Split #9 \"Widget plugins\" into #21, #22; the next run takes #21."
+    "headline": "Split #9 \"Widget plugins\" into #21, #22; the next run takes #21.",
+    "notes": ["#7 already has the 100 sub-issues GitHub allows; #22 not linked to it"]
   }
 }

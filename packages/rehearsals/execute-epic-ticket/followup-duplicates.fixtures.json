@@ -1,0 +1,702 @@
+{
+  "version": 1,
+  "calls": [
+    {
+      "step": "ticket/9/plan/first",
+      "output": {
+        "readiness": "ready",
+        "rationale": "The widget does not exist yet.",
+        "issueComment": "",
+        "obsoleteKind": "n/a",
+        "decision": {
+          "question": "",
+          "options": [],
+          "recommendation": ""
+        },
+        "blockedBy": [],
+        "slices": [],
+        "plan": {
+          "title": "Add a widget",
+          "approach": "Add src/widget.ts and its test, then document it.",
+          "steps": [
+            {
+              "id": "s1",
+              "description": "Add the widget.",
+              "files": ["src/widget.ts"]
+            }
+          ],
+          "acceptance": [
+            {
+              "id": "a1",
+              "criterion": "A widget renders.",
+              "how": "test/widget.test.ts renders it."
+            },
+            {
+              "id": "a2",
+              "criterion": "The widget is documented.",
+              "how": "docs/widget.md."
+            }
+          ],
+          "tests": ["test/widget.test.ts"],
+          "docs": ["docs/widget.md"],
+          "risks": [],
+          "outOfScope": ["Widget themes (#10)."],
+          "complexity": "mechanical",
+          "size": "small"
+        }
+      }
+    },
+    {
+      "step": "ticket/9/impl/1",
+      "output": {
+        "criteria": [
+          {
+            "id": "a1",
+            "status": "done",
+            "commit": "abc0001",
+            "evidence": "test/widget.test.ts"
+          },
+          {
+            "id": "a2",
+            "status": "verify-on-pr",
+            "commit": "abc0002",
+            "evidence": "Check that the docs job renders docs/widget.md."
+          }
+        ],
+        "deviations": [],
+        "followups": [
+          {
+            "title": "Theme the widget",
+            "detail": "src/widget.ts:12 hard-codes the colours."
+          },
+          {
+            "title": "Name the widget sizes",
+            "detail": "src/widget.ts:20 repeats the size numbers."
+          },
+          {
+            "title": "Cache the widget",
+            "detail": "src/widget.ts:31 renders on every call."
+          },
+          {
+            "title": "Log widget errors",
+            "detail": "src/widget.ts:44 drops the error."
+          },
+          {
+            "title": "Test empty widgets",
+            "detail": "test/widget.test.ts has no empty case."
+          },
+          {
+            "title": "Translate the widget",
+            "detail": "src/widget.ts:52 has English text."
+          }
+        ],
+        "notes": ["Focused tests pass."]
+      }
+    },
+    {
+      "step": "ticket/9/followups/draft",
+      "output": {
+        "issues": [
+          {
+            "key": "f1",
+            "duplicateOf": 9,
+            "title": "Theme the widget",
+            "label": "enhancement",
+            "body": "## Summary\n\nsrc/widget.ts:12 hard-codes the colours."
+          },
+          {
+            "key": "f2",
+            "duplicateOf": 7,
+            "title": "Name the widget sizes",
+            "label": "enhancement",
+            "body": "## Summary\n\nsrc/widget.ts:20 repeats the size numbers."
+          },
+          {
+            "key": "f3",
+            "duplicateOf": 60,
+            "title": "Cache the widget",
+            "label": "enhancement",
+            "body": "## Summary\n\nsrc/widget.ts:31 renders on every call."
+          },
+          {
+            "key": "f4",
+            "duplicateOf": 61,
+            "title": "Log widget errors",
+            "label": "enhancement",
+            "body": "## Summary\n\nsrc/widget.ts:44 drops the error."
+          },
+          {
+            "key": "f5",
+            "duplicateOf": 62,
+            "title": "Test empty widgets",
+            "label": "enhancement",
+            "body": "## Summary\n\ntest/widget.test.ts has no empty case."
+          },
+          {
+            "key": "f6",
+            "duplicateOf": 0,
+            "title": "Translate the widget",
+            "label": "enhancement",
+            "body": "## Summary\n\nsrc/widget.ts:52 has English text."
+          }
+        ]
+      }
+    },
+    {
+      "step": "ticket/9/pr-text",
+      "output": {
+        "title": "Add the widget",
+        "body": "Closes #9.\nPart of #7.\n\nAdds a widget.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+      }
+    }
+  ],
+  "exec": [
+    {
+      "step": "repo-info",
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "epic-bot"
+          },
+          "repository": {
+            "nameWithOwner": "acme/widgets",
+            "isPrivate": false,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {
+              "name": "main"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "survey/epic/7",
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "epic-bot"
+          },
+          "repository": {
+            "issue": {
+              "number": 7,
+              "title": "Epic: widgets",
+              "state": "OPEN",
+              "url": "https://github.com/acme/widgets/issues/7",
+              "body": "## Items\n\n- [x] #8 First widget\n- [ ] #9 Add a widget\n- [ ] #10 Widget docs\n",
+              "subIssuesSummary": {
+                "total": 3,
+                "completed": 1
+              },
+              "subIssues": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "number": 8,
+                    "title": "First widget",
+                    "state": "CLOSED",
+                    "stateReason": "COMPLETED",
+                    "url": "https://github.com/acme/widgets/issues/8",
+                    "body": "",
+                    "repository": {
+                      "nameWithOwner": "acme/widgets"
+                    },
+                    "labels": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "assignees": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "blockedBy": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "closedByPullRequestsReferences": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "comments": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 9,
+                    "title": "Add a widget",
+                    "state": "OPEN",
+                    "stateReason": null,
+                    "url": "https://github.com/acme/widgets/issues/9",
+                    "body": "",
+                    "repository": {
+                      "nameWithOwner": "acme/widgets"
+                    },
+                    "labels": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "assignees": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "blockedBy": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "closedByPullRequestsReferences": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "comments": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  },
+                  {
+                    "number": 10,
+                    "title": "Widget docs",
+                    "state": "OPEN",
+                    "stateReason": null,
+                    "url": "https://github.com/acme/widgets/issues/10",
+                    "body": "",
+                    "repository": {
+                      "nameWithOwner": "acme/widgets"
+                    },
+                    "labels": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "assignees": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "blockedBy": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "closedByPullRequestsReferences": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    },
+                    "comments": {
+                      "pageInfo": {
+                        "hasNextPage": false
+                      },
+                      "nodes": []
+                    }
+                  }
+                ]
+              }
+            },
+            "pullRequests": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "ticket/9/issue",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "issue": {
+                "number": 9,
+                "title": "Add a widget",
+                "state": "OPEN",
+                "body": "We need a widget.",
+                "url": "https://github.com/acme/widgets/issues/9",
+                "author": {
+                  "login": "octo-human",
+                  "__typename": "User"
+                },
+                "labels": {
+                  "pageInfo": {
+                    "hasNextPage": false
+                  },
+                  "nodes": []
+                },
+                "comments": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  },
+                  "nodes": []
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "survey/epic-body/7",
+      "json": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 7,
+              "title": "Epic: widgets",
+              "state": "OPEN",
+              "body": "## Items\n\n- [x] #8 First widget\n- [ ] #9 Add a widget\n- [ ] #10 Widget docs\n",
+              "url": "https://github.com/acme/widgets/issues/7",
+              "author": {
+                "login": "octo-human",
+                "__typename": "User"
+              },
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": ["git", "fetch", "--quiet", "origin", "main"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": ["git", "worktree", "add", "--detach"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": [
+        "git",
+        "fetch",
+        "--quiet",
+        "--prune",
+        "origin",
+        "+refs/heads/epic-7/*:refs/remotes/origin/epic-7/*"
+      ],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": ["git", "rev-parse", "--path-format=absolute", "--git-path"],
+      "stdout": "/nonexistent/git-state\n"
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": ["git", "for-each-ref", "--format=%(refname)", "refs/heads/epic-7/"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": ["git", "for-each-ref", "--format=%(refname)", "refs/remotes/origin/epic-7/"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": ["git", "symbolic-ref", "--quiet", "HEAD"],
+      "stdout": "",
+      "code": 1
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": ["git", "status", "--porcelain"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": ["git", "log", "--format=%h %s", "HEAD", "--not", "--branches", "--remotes"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": ["git", "worktree", "list", "--porcelain"],
+      "stdout": "worktree /src/widgets\nHEAD a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0\nbranch refs/heads/main\n"
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": [
+        "git",
+        "checkout",
+        "--quiet",
+        "--no-track",
+        "-B",
+        "epic-7/9-add-a-widget",
+        "origin/main"
+      ],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": [
+        "git",
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "refs/remotes/origin/epic-7/9-add-a-widget"
+      ],
+      "stdout": "",
+      "code": 1
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": ["git", "rev-list", "--count"],
+      "stdout": "0\n"
+    },
+    {
+      "step": "ticket/9/start",
+      "argvPrefix": ["git", "rev-parse", "origin/main"],
+      "stdout": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0\n"
+    },
+    {
+      "step": "ticket/9/impl/1/verify",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n"
+    },
+    {
+      "step": "ticket/9/impl/1/verify",
+      "argvPrefix": ["git", "symbolic-ref", "--quiet", "HEAD"],
+      "stdout": "refs/heads/epic-7/9-add-a-widget\n"
+    },
+    {
+      "step": "ticket/9/impl/1/verify",
+      "argvPrefix": ["git", "rev-parse", "--verify", "--quiet"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/impl/1/verify",
+      "argvPrefix": ["git", "merge-base", "--is-ancestor"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/impl/1/verify",
+      "argvPrefix": ["git", "rev-list", "--count", "origin/main..HEAD"],
+      "stdout": "2\n"
+    },
+    {
+      "step": "ticket/9/impl/1/verify",
+      "argvPrefix": ["git", "status", "--porcelain"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/impl/1/check",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n"
+    },
+    {
+      "step": "ticket/9/impl/1/check",
+      "argvPrefix": ["git", "symbolic-ref", "--quiet", "HEAD"],
+      "stdout": "refs/heads/epic-7/9-add-a-widget\n"
+    },
+    {
+      "step": "ticket/9/impl/1/check",
+      "argvPrefix": ["git", "status", "--porcelain", "--untracked-files=normal"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/impl/1/check",
+      "argvPrefix": ["git", "hash-object", "package.json", "package-lock.json"],
+      "stdout": "5eedcafe\nf00dcafe\n"
+    },
+    {
+      "step": "ticket/9/impl/1/check",
+      "argvPrefix": ["npm", "ci"],
+      "stdout": "added 300 packages\n"
+    },
+    {
+      "step": "ticket/9/impl/1/check",
+      "argvPrefix": ["bash", "-c"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/snapshot",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n"
+    },
+    {
+      "step": "ticket/9/snapshot",
+      "argvPrefix": ["git", "diff", "--stat=120"],
+      "stdout": " src/widget.ts | 12 ++++++++++++\n 1 file changed, 12 insertions(+)\n"
+    },
+    {
+      "step": "ticket/9/snapshot",
+      "argvPrefix": ["git", "diff"],
+      "stdout": ""
+    },
+    {
+      "step": "ticket/9/snapshot",
+      "argvPrefix": ["git", "log", "--reverse"],
+      "stdout": "abc0001 Add the widget\nabc0002 Document the widget\n"
+    },
+    {
+      "step": "ticket/9/followups/f3/duplicate",
+      "argvPrefix": ["gh", "api", "repos/acme/widgets/issues/60"],
+      "code": 1,
+      "json": {
+        "message": "Not Found",
+        "status": "404"
+      },
+      "stderr": "gh: Not Found (HTTP 404)\n"
+    },
+    {
+      "step": "ticket/9/followups/f4/duplicate",
+      "argvPrefix": ["gh", "api", "repos/acme/widgets/issues/61"],
+      "json": {
+        "number": 61,
+        "title": "Log widget errors",
+        "state": "closed",
+        "repository_url": "https://api.github.com/repos/acme/widgets"
+      }
+    },
+    {
+      "step": "ticket/9/followups/f5/duplicate",
+      "argvPrefix": ["gh", "api", "repos/acme/widgets/issues/62"],
+      "json": {
+        "number": 62,
+        "title": "Test widgets without content",
+        "state": "open",
+        "repository_url": "https://api.github.com/repos/acme/widgets"
+      }
+    },
+    {
+      "step": "ticket/9/followups/f6/file",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "call": 1,
+      "json": {
+        "data": {
+          "repository": {
+            "wanted": {
+              "id": "I_50",
+              "number": 50,
+              "subIssuesSummary": {
+                "total": 100
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "ticket/9/followups/f6/file",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "call": 2,
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "epic-bot"
+          },
+          "repository": {
+            "nameWithOwner": "acme/widgets",
+            "isPrivate": false,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {
+              "name": "main"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "ticket/9/followups/f6/file",
+      "argvPrefix": [
+        "gh",
+        "api",
+        "repos/acme/widgets/issues?creator=epic-bot&state=all&sort=created&direction=desc&per_page=100&page=1"
+      ],
+      "json": []
+    },
+    {
+      "step": "ticket/9/followups/f6/file",
+      "argvPrefix": ["gh", "api", "-X", "POST", "repos/acme/widgets/issues"],
+      "json": {
+        "number": 63,
+        "html_url": "https://github.com/acme/widgets/issues/63",
+        "node_id": "I_63"
+      }
+    },
+    {
+      "step": "ticket/9/followups/checklist/read/1",
+      "json": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 50,
+              "title": "Epic: enhancements, wave 3",
+              "state": "OPEN",
+              "body": "## Items\n\n- [ ] #48 Resize the widget\n",
+              "url": "https://github.com/acme/widgets/issues/50",
+              "author": {
+                "login": "octo-human",
+                "__typename": "User"
+              },
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "ticket/9/followups/checklist/edit/1",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "json": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 50,
+              "title": "Epic: enhancements, wave 3",
+              "body": "## Items\n\n- [ ] #48 Resize the widget\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "ticket/9/followups/checklist/edit/1",
+      "argvPrefix": ["gh", "api", "-X", "PATCH", "repos/acme/widgets/issues/50"],
+      "json": {
+        "number": 50
+      }
+    }
+  ],
+  "unmatched": "error",
+  "commands": "fixture"
+}

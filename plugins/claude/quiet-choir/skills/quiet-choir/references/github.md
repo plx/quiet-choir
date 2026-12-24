@@ -627,6 +627,15 @@ to 200 letters, digits, `.`, `_`, `:`, `/` and `-`, starting with a letter or di
 - A found issue is returned as it is: its title, body and labels are not updated.
 - Two runs that file the same key at the same moment can both miss and file it twice.
 
+### A parent that is full
+
+GitHub allows 100 sub-issues per parent. `issue.create` reads how many the wanted `parent` has,
+closed ones included. When it has 100, the issue is filed or found as usual but not linked, and the
+result has `parent: null` (with a `key`, also `parentConflict: null`). That is an outcome to handle,
+not a failure: GitHub would refuse the link on every retry. For an epic, add the issue to its
+checklist with `gh.issue.edit`: it is then one of the epic's
+[checklist tickets](#checklist-tickets-that-are-not-sub-issues).
+
 ### Guarantees
 
 Reconciled means the op finds its own earlier write, by its marker or by the state it left.
@@ -646,7 +655,8 @@ your own through `ctx.exec` or a step of your own is, unless it reconciles.
   list, not search, whose index lags). The wanted `parent` is read first, so a missing parent or a
   pull request throws before any write; a found issue's parent is read: none links it, the same
   `parent` is a no-op, another parent throws (with a `key`, it comes back as `parentConflict`). A
-  `key` also finds an open issue that another run or step filed with it; see
+  `parent` that already has 100 sub-issues gets no link, and the result has `parent: null`. A `key`
+  also finds an open issue that another run or step filed with it; see
   [keys](#keys-finding-an-issue-from-another-run). Not covered: the list is assumed to show an issue
   right after it is created; reconciliation assumes the same `gh` account across attempts and
   resumes, and a switch of account can create a duplicate; an issue is never moved to another

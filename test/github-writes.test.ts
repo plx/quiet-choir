@@ -79,6 +79,7 @@ interface FakeIssue {
   readonly state_reason: string | null;
   readonly creator: string;
   readonly parent: number | null;
+  readonly subIssues?: number;
   readonly pull_request?: boolean;
 }
 interface FakeAlert {
@@ -96,6 +97,7 @@ interface FakeState {
   readonly labels?: { readonly name: string; readonly color?: string }[];
   readonly labelError?: { readonly status: number; readonly message: string };
   readonly unlabelAfterRead?: string;
+  readonly fillsAfterRead?: boolean;
   readonly crashAfterCommit: string | null;
   readonly calls: FakeCall[];
 }
@@ -679,6 +681,80 @@ describe('conditional ops', () => {
     },
   );
 
+  describe('issue.create under a parent with 100 sub-issues (#876)', () => {
+    const file = { title: 'Child', body: 'Body.', parent: 5 };
+    const full = issue(5, { subIssues: 100 });
+
+    it('files the issue without the link and returns that as data, with and without a key', async () => {
+      const { runner, state } = await fake({ issues: full });
+      const run = await runWorkflow(
+        definition(async (ctx) => {
+          const gh = client(ctx);
+          const plain = await gh.issue.create('plain', file);
+          const keyed = await gh.issue.create('keyed', { ...file, key: 'notes/1.4' });
+          return { plain, keyed };
+        }),
+        { ...setup('full'), processRunner: runner },
+      );
+      expect(run.output).toMatchObject({
+        plain: { created: true, parent: null },
+        keyed: { created: true, parent: null, parentConflict: null },
+      });
+      const after = await state();
+      expect(writes(after)).toEqual(['POST issues', 'POST issues']);
+      expect(Object.values(after.issues).map((i) => i.parent)).toEqual([null, null, null]);
+    });
+
+    it('lets a run finish whose earlier attempt filed the issue but could not link it', async () => {
+      const { runner, state } = await fake({
+        issues: {
+          ...full,
+          ...issue(10, { creator: VIEWER, body: `Body.\n\n${githubMarker('stuck/child')}` }),
+        },
+      });
+      const run = await runWorkflow(
+        definition((ctx) => client(ctx).issue.create('child', file)),
+        { ...setup('stuck'), processRunner: runner },
+      );
+      expect(run.output).toMatchObject({ number: 10, created: false, parent: null });
+      expect(writes(await state())).toEqual([]);
+    });
+
+    it('reads the count again on a retry when the parent filled up after the read', async () => {
+      const { runner, state } = await fake({
+        issues: issue(5, { subIssues: 99 }),
+        fillsAfterRead: true,
+      });
+      const run = await runWorkflow(
+        definition((ctx) =>
+          client(ctx).issue.create('child', file, { retry: { maxAttempts: 2, delayMs: 1 } }),
+        ),
+        { ...setup('filled'), processRunner: runner },
+      );
+      expect(run.output).toMatchObject({ created: false, parent: null });
+      // One issue: the refused link failed the first attempt, and the second found the issue.
+      expect(writes(await state())).toEqual(['POST issues', 'graphql addSubIssue']);
+    });
+
+    it('links the hundredth sub-issue, and keeps one that is already linked', async () => {
+      const { runner, state } = await fake({ issues: issue(5, { subIssues: 99 }) });
+      const run = await runWorkflow(
+        definition(async (ctx) => {
+          const gh = client(ctx);
+          const first = await gh.issue.create('last', { ...file, key: 'notes/1.4' });
+          const again = await gh.issue.create('again', { ...file, key: 'notes/1.4' });
+          return { first, again };
+        }),
+        { ...setup('last'), processRunner: runner },
+      );
+      expect(run.output).toMatchObject({
+        first: { created: true, parent: 5 },
+        again: { created: false, parent: 5 },
+      });
+      expect(writes(await state())).toEqual(['POST issues', 'graphql addSubIssue']);
+    });
+  });
+
   it('makes no extra read: a new issue with a parent is pre-read, listed, created and linked, and no parent means no parent read', async () => {
     const { runner, state } = await fake({ issues: issue(5) });
     await runWorkflow(
@@ -1167,6 +1243,11 @@ describe('response schemas', () => {
     expect(parentDecision(null, { id: 'P' })).toBe('link');
     expect(parentDecision({ id: 'P' }, { id: 'P' })).toBe('same');
     expect(parentDecision({ id: 'Q' }, { id: 'P' })).toBe('different');
+    const holding = (total: number) => ({ id: 'P', subIssuesSummary: { total } });
+    expect(parentDecision(null, holding(99))).toBe('link');
+    expect(parentDecision(null, holding(100))).toBe('full');
+    expect(parentDecision({ id: 'P' }, holding(100))).toBe('same');
+    expect(parentDecision({ id: 'Q' }, holding(100))).toBe('different');
     expect(stateMatches('OPEN', 'open')).toBe(true);
     expect(stateMatches('CLOSED', 'open')).toBe(false);
     expect(stateMatches('CLOSED', 'closed')).toBe(true);

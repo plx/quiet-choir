@@ -99,7 +99,11 @@
     }
   },
   "parentId": {
-    "data": { "repository": { "wanted": { "id": "I_kwDOPparent", "number": 5 } } }
+    "data": {
+      "repository": {
+        "wanted": { "id": "I_kwDOPparent", "number": 5, "subIssuesSummary": { "total": 3 } }
+      }
+    }
   },
   "parentLinked": {
     "data": {

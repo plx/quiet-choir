@@ -1,0 +1,67 @@
+{
+  "input": {
+    "epic": 7,
+    "repo": "acme/widgets",
+    "followupEpic": 50
+  },
+  "expect": {
+    "status": "blocked",
+    "ticket": {
+      "number": 9,
+      "title": "Add a widget",
+      "status": "ready"
+    },
+    "pr": null,
+    "landing": null,
+    "followups": [
+      {
+        "key": "f1",
+        "number": null,
+        "title": null,
+        "action": "failed",
+        "error": "claimed duplicate #9 is the ticket itself"
+      },
+      {
+        "key": "f2",
+        "number": null,
+        "title": null,
+        "action": "failed",
+        "error": "claimed duplicate #7 is the epic"
+      },
+      {
+        "key": "f3",
+        "number": null,
+        "title": null,
+        "action": "failed",
+        "error": "claimed duplicate #60 does not exist"
+      },
+      {
+        "key": "f4",
+        "number": null,
+        "title": null,
+        "action": "failed",
+        "error": "claimed duplicate #61 is CLOSED"
+      },
+      {
+        "key": "f5",
+        "number": 62,
+        "title": "Test widgets without content",
+        "action": "duplicate",
+        "error": null
+      },
+      {
+        "key": "f6",
+        "number": 63,
+        "title": "Translate the widget",
+        "action": "created",
+        "error": null
+      }
+    ],
+    "followupEpic": 50,
+    "blocked": {
+      "stage": "publish",
+      "reason": "follow-up(s) f1 (claimed duplicate #9 is the ticket itself), f2 (claimed duplicate #7 is the epic), f3 (claimed duplicate #60 does not exist), f4 (claimed duplicate #61 is CLOSED) not filed; re-running is safe, since filing finds the open issues an earlier run filed"
+    },
+    "notes": ["#50 already has the 100 sub-issues GitHub allows; #63 not linked to it"]
+  }
+}

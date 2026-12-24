@@ -18,6 +18,10 @@
 // request). `pushAfterAsync` moves the head to that SHA right after the request, and `asyncResult` is
 // the answer to every poll instead of a merge. A read shows the stack only at the API version that
 // has it.
+//
+// An issue's `subIssues` counts sub-issues beside the seeded ones, and GitHub's limit of 100 applies
+// to both together (the refusal's text is made up). `fillsAfterRead` fills a parent right after the
+// read of its count.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 // Writing and then calling process.exit can truncate stdout on a pipe, so every answer throws a
@@ -99,6 +103,9 @@ function main() {
     }
     return values;
   }
+  const subIssueTotal = (parent) =>
+    (parent.subIssues ?? 0) +
+    Object.values(state.issues).filter((i) => i.parent === parent.number).length;
   const issueByNode = (nodeId) =>
     Object.values(state.issues ?? {}).find((i) => i.node_id === nodeId);
 
@@ -133,6 +140,7 @@ function main() {
         const child = issueByNode(variables.subIssueId);
         if (!parent || !child) fail('Could not resolve to a node');
         if (child.parent != null) fail('Sub issue may only have one parent');
+        if (subIssueTotal(parent) >= 100) fail('Parent has too many sub-issues');
         child.parent = parent.number;
         committed('graphql addSubIssue', {
           data: {
@@ -196,8 +204,17 @@ function main() {
       // GitHub's issue(number:) does not resolve a pull request's number.
       const wanted = state.issues?.[variables.parent];
       if (!wanted || wanted.pull_request) fail('Could not resolve to an Issue');
+      const total = subIssueTotal(wanted);
+      if (state.fillsAfterRead) {
+        state.fillsAfterRead = false;
+        wanted.subIssues = 100;
+        save();
+      }
+      const summary = query.includes('subIssuesSummary { total }')
+        ? { subIssuesSummary: { total } }
+        : {};
       reply({
-        data: { repository: { wanted: { id: wanted.node_id, number: wanted.number } } },
+        data: { repository: { wanted: { id: wanted.node_id, number: wanted.number, ...summary } } },
       });
     }
     // gh.issue.view without comments. `editsAfterView` is how many more of these reads someone

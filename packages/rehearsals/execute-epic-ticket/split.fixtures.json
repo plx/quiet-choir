@@ -405,7 +405,10 @@
           "repository": {
             "wanted": {
               "id": "I_7",
-              "number": 7
+              "number": 7,
+              "subIssuesSummary": {
+                "total": 99
+              }
             }
           }
         }
@@ -475,7 +478,10 @@
           "repository": {
             "wanted": {
               "id": "I_7",
-              "number": 7
+              "number": 7,
+              "subIssuesSummary": {
+                "total": 100
+              }
             }
           }
         }
@@ -496,23 +502,6 @@
             "viewerPermission": "ADMIN",
             "defaultBranchRef": {
               "name": "main"
-            }
-          }
-        }
-      }
-    },
-    {
-      "step": "ticket/9/slice/2/file",
-      "argvPrefix": ["gh", "api", "graphql"],
-      "call": 3,
-      "json": {
-        "data": {
-          "addSubIssue": {
-            "issue": {
-              "number": 7
-            },
-            "subIssue": {
-              "number": 22
             }
           }
         }

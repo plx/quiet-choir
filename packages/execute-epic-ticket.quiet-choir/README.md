@@ -236,6 +236,9 @@ without a `ticket` or an unknown `until` fails before the run starts.
   and the filed follow-ups are listed from a template before the footer.
 - **Slices** are filed as sub-issues of the epic with `issue.create` (one that an earlier run filed
   is reused and linked to the epic), then one checklist step lists them after the parent.
+- **A full epic.** GitHub allows 100 sub-issues per parent. A slice or follow-up past that is filed
+  without the link, its epic's checklist lists it, and `notes` names it. The survey reads tickets
+  that only the checklist names, so nothing else changes.
 
 ## Known limitations
 
@@ -255,6 +258,14 @@ without a `ticket` or an unknown `until` fails before the run starts.
   roster allows. The roster limits can be raised on resume with `--profile Surgeon.maxTurns=…`, or
   with `'*.maxTurns=…'` when the run has a `toolchain`.
 - The landing child keeps merge-down's own limitations; its README lists them.
+- Under `--require-grants` the landing child is refused when it starts, after the ticket has been
+  planned and implemented ([#873](https://github.com/plx/quiet-choir/issues/873)). Pass
+  `"until":"pr"` with `--require-grants --grant exec`, then land the PR with the
+  [merge-down package](../merge-down.quiet-choir/README.md) under the same flags. Parent roster
+  entries for the child's roles would not be enough: under `--require-grants` a child's agent with a
+  shell may not be given a directory at the call (`addDirs`), and every merge-down agent gets its
+  state directory that way. The `package-grants` CLI smoke rehearses the refusal and the way around
+  it.
 
 ## Rehearsal
 
@@ -271,34 +282,38 @@ and rehearses the cases in
 `execute --dry-run --harness fixture:<case>.fixtures.json`: `ready-landed` (plan, implement with a
 verify-on-pr criterion and a follow-up, publish, then the merge-down child landing from merge-down's
 clean-land rules under `land/`, whose reviewer is told the plan's approach, and the report),
-`obsolete-closed` (the skeptic agrees; close and tick), `needs-decision` (comment, ensure and add
-the label), `split` (two slices filed, the second depending on the first, the checklist insert and
-the split marker), `epic-done`, `stalled`, `task-list` (an epic with no sub-issues: its checklist's
-issues are read, and one is closed and one held), `mixed-epic` (a ticket of another epic that only
-the checklist names is picked, beside a deleted one and a pull request), `unreadable-outside` (a
-dependency that 404s counts as open, and an unrelated ready ticket is still picked), `conventions`
-(with `branchPrefix` and `holdLabels`, a PR named by the prefix puts its ticket in flight, and the
-given label and `needs-decision` hold theirs) and `toolchain` (`ready-landed`'s fixtures with a
-`toolchain` input: the planner, the implementer and the landing child's reviewer get its shell rules
-and guidance and no npm ones). Every agent call and command is answered by the fixtures
-(`"commands": "fixture"`) and no rule may go unused. For `ready-landed` and `toolchain` the script
-also requires the `land` frame of `merge-down-pr` to be completed in the dry-run report's `summary`,
-which has the shape of `workflow inspect --json --summary`. It runs in `npm run check` and in the
-Package rehearsals CI job.
+`followup-duplicates` (the scribe calls each of five follow-ups a duplicate: the ticket itself, the
+epic, a missing and a closed issue are refused and only an open one counts, so the run blocks at
+`publish` before the push; a sixth is filed under a full follow-up epic and listed in its
+checklist), `obsolete-closed` (the skeptic agrees; close and tick), `needs-decision` (comment,
+ensure and add the label), `split` (two slices filed, the second depending on the first and finding
+the epic full, the checklist insert and the split marker), `epic-done`, `stalled`, `task-list` (an
+epic with no sub-issues: its checklist's issues are read, and one is closed and one held),
+`mixed-epic` (a ticket of another epic that only the checklist names is picked, beside a deleted one
+and a pull request), `unreadable-outside` (a dependency that 404s counts as open, and an unrelated
+ready ticket is still picked), `conventions` (with `branchPrefix` and `holdLabels`, a PR named by
+the prefix puts its ticket in flight, and the given label and `needs-decision` hold theirs) and
+`toolchain` (`ready-landed`'s fixtures with a `toolchain` input: the planner, the implementer and
+the landing child's reviewer get its shell rules and guidance and no npm ones). Every agent call and
+command is answered by the fixtures (`"commands": "fixture"`) and no rule may go unused. For
+`ready-landed` and `toolchain` the script also requires the `land` frame of `merge-down-pr` to be
+completed in the dry-run report's `summary`, which has the shape of
+`workflow inspect --json --summary`. It runs in `npm run check` and in the Package rehearsals CI
+job.
 
 ## Measurements
 
 Measured on this branch with the commands below, against the native originals at commit 657334c.
 
-| Measure                                                  | Package                                                      | Native                                                                                       |
-| -------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| Total lines (package without README; script plus helper) | 3,604 in 26 files                                            | 3,065 (execute-epic-ticket.js 1,371 + epic.mjs 1,694); rehearse.mjs adds 1,184               |
-| Prompt prose                                             | 279 lines, 16.4 KB in prompts/\*\*/\*.md                     | 9 multi-line template literals, 92 lines, 11.5 KB in the script                              |
-| Control flow                                             | 1,010 lines in workflows/                                    | the whole 1,371-line script                                                                  |
-| Mechanics                                                | 1,698 lines in lib/ (568 of them pure policy)                | 1,694 lines in epic.mjs                                                                      |
-| Agent call sites                                         | 6 roster or team-slot calls                                  | 6 judgment `agent(` calls + 22 clerk relay calls (one `agent(` site)                         |
-| Model calls per mechanical step                          | 0                                                            | 1 haiku clerk (a sonnet copyist for the survey and report), plus a re-read on a failed relay |
-| Rehearsal                                                | 8 cases in packages/rehearsals/ (JSON) and the shared script | rehearse.mjs, 1,184 lines                                                                    |
+| Measure                                                  | Package                                                       | Native                                                                                       |
+| -------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Total lines (package without README; script plus helper) | 3,604 in 26 files                                             | 3,065 (execute-epic-ticket.js 1,371 + epic.mjs 1,694); rehearse.mjs adds 1,184               |
+| Prompt prose                                             | 279 lines, 16.4 KB in prompts/\*\*/\*.md                      | 9 multi-line template literals, 92 lines, 11.5 KB in the script                              |
+| Control flow                                             | 1,010 lines in workflows/                                     | the whole 1,371-line script                                                                  |
+| Mechanics                                                | 1,698 lines in lib/ (568 of them pure policy)                 | 1,694 lines in epic.mjs                                                                      |
+| Agent call sites                                         | 6 roster or team-slot calls                                   | 6 judgment `agent(` calls + 22 clerk relay calls (one `agent(` site)                         |
+| Model calls per mechanical step                          | 0                                                             | 1 haiku clerk (a sonnet copyist for the survey and report), plus a re-read on a failed relay |
+| Rehearsal                                                | 12 cases in packages/rehearsals/ (JSON) and the shared script | rehearse.mjs, 1,184 lines                                                                    |
 
 ```sh
 find packages/execute-epic-ticket.quiet-choir -type f ! -name README.md -print0 | xargs -0 cat | wc -l
@@ -333,7 +348,7 @@ the follow-up epic body and section) and by the headless shell rules every agent
 Awkwardness met in the port, filed with this change under the follow-up epic, or extending existing
 issues:
 
-| Gap                                                                                                     | ADR       | Issue          |
-| ------------------------------------------------------------------------------------------------------- | --------- | -------------- |
-| `ctx.worktree` cannot be rehearsed under `--dry-run`, and a handle cannot adopt a branch across runs    | 0063      | #681           |
-| Package mechanics (command wrappers, the check-suite runner) are imported across packages, not in `std` | 0063/0065 | #685; see #671 |
+| Gap                                                                                                     | ADR       | Issue |
+| ------------------------------------------------------------------------------------------------------- | --------- | ----- |
+| `ctx.worktree` cannot be rehearsed under `--dry-run`, and a handle cannot adopt a branch across runs    | 0063      | #681  |
+| Package mechanics (command wrappers, the check-suite runner) are imported across packages, not in `std` | 0063/0065 | #685  |

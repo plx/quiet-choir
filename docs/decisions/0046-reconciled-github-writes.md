@@ -1,7 +1,7 @@
 # 0046: Reconciled GitHub writes
 
-- Status: accepted; amended by #668 (issue edits), #682 (labels) and #683 (issue keys), see the
-  amendments below
+- Status: accepted; amended by #668 (issue edits), #682 (labels), #683 (issue keys) and #876 (full
+  parents), see the amendments below
 - Issue: #161 (slice C1 of #21)
 - Builds on: [0021](0021-durable-commands-and-files.md) (commands),
   [0044](0044-gh-backed-github-reads.md) (GitHub reads), [0045](0045-head-pinned-github-waits.md)
@@ -137,3 +137,23 @@ beside the step marker. The same newest-first scan then also accepts an open iss
   ([ADR 0007](0007-durable-failure-outcomes.md)). Without a key it still throws.
 - **No version bump.** `key` enters the input, and `parentConflict` the result schema, only when a
   key is given, so a create without one keeps its identity.
+
+## Amendment: full parents (#876)
+
+GitHub allows a parent 100 sub-issues
+([adding sub-issues](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/adding-sub-issues)).
+`issue.create` created the issue and then asked for a link that GitHub refuses, and every retry and
+resume found the issue by its marker and asked again, so the step could never complete. The read of
+the wanted parent, which comes before any write, now also asks for `subIssuesSummary.total`.
+
+- **The missing link is data.** With 100 sub-issues the issue is filed and not linked, and the
+  result has `parent: null`. Refusing before the create would lose the issue, and the caller can
+  list it in the epic's checklist, which is enough for `nextTicket` (#688).
+- **The count decides, not the refusal.** GitHub's answer to a link too many is not documented, and
+  reading any failed link of a full parent as "full" would hide a lost connection. The refusal was
+  not reproduced, as that takes a write to a real repository. If GitHub raises its limit, the
+  constant must follow. A parent that fills up after the read still fails the attempt; the retry
+  counts again.
+- **No version bump, no new field.** `parent` could already be null, and a recorded result keeps its
+  meaning. Only an attempt that always failed ends differently, so a run stuck on this step
+  completes when it is resumed.
