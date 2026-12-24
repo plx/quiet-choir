@@ -1,13 +1,11 @@
 import { pinnedFork } from '../src/workflow/runtime/fork.js';
 import type { ForkProvenance } from '../src/workflow/runtime/replay-model.js';
 /* eslint-disable @typescript-eslint/require-await -- Deliberately immediate asynchronous fakes. */
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { expect } from 'vitest';
 import {
   defineWorkflow,
-  runWorkflow,
   readRun,
   summarizeUsage,
   z,
@@ -18,18 +16,9 @@ import {
 import { agentIdentity } from '../src/workflow/runtime/identity.js';
 import { digest } from '../src/workflow/runtime/json.js';
 import { parseRunRecord } from '../src/workflow/runtime/record.js';
+import { it } from './setup/state-dir.js';
 
-const directories: string[] = [];
-async function setup() {
-  const stateDir = await mkdtemp(join(tmpdir(), 'choir-helper-'));
-  directories.push(stateDir);
-  return { stateDir, runId: 'helper', input: null };
-}
-afterEach(async () => {
-  await Promise.all(
-    directories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
-  );
-});
+const place = (stateDir: string) => ({ stateDir, runId: 'helper', input: null });
 const base = { name: 'helper', version: '1', input: z.null(), output: z.string() };
 const usage = { inputTokens: 2, outputTokens: 1, costUsd: 0.2 };
 
@@ -54,8 +43,11 @@ const tracker = (
     }),
 });
 
-it('records one ordinary effect per helper call and retains separate usage on replay', async () => {
-  const options = await setup();
+it('records one ordinary effect per helper call and retains separate usage on replay', async ({
+  stateDir,
+  runs,
+}) => {
+  const options = place(stateDir);
   const keys: string[] = [];
   const definition = defineWorkflow({
     ...base,
@@ -74,7 +66,7 @@ it('records one ordinary effect per helper call and retains separate usage on re
     maxRunAgentAttempts: 1,
     harness: { invoke: async () => ({ text: 'noted', sessionId: null }) },
   };
-  const result = await runWorkflow(definition, runOptions);
+  const result = await runs.run(definition, runOptions);
   expect(Object.keys(result.steps)).toEqual(['ticket', 'note']);
   expect(result.steps['ticket']).toMatchObject({
     kind: 'step',
@@ -86,12 +78,15 @@ it('records one ordinary effect per helper call and retains separate usage on re
     integrationUsage: { attempts: 1, costUsd: 0.2 },
     byIntegration: { tracker: { attempts: 1, costUsd: 0.2 } },
   });
-  await runWorkflow(definition, { ...runOptions, resume: true, acceptCodeChange: true });
+  await runs.run(definition, { ...runOptions, resume: true, acceptCodeChange: true });
   expect(keys).toEqual(['helper/ticket']);
 });
 
-it('retains helper usage on local validation failure and includes cost when gating new agents', async () => {
-  const options = await setup();
+it('retains helper usage on local validation failure and includes cost when gating new agents', async ({
+  stateDir,
+  runs,
+}) => {
+  const options = place(stateDir);
   const bad = defineWorkflow({
     ...base,
     async run(ctx) {
@@ -99,7 +94,7 @@ it('retains helper usage on local validation failure and includes cost when gati
       return 'unreachable';
     },
   });
-  await expect(runWorkflow(bad, options)).rejects.toThrow();
+  await expect(runs.run(bad, options)).rejects.toThrow();
   expect(summarizeUsage(await readRun(options))).toMatchObject({
     attempts: 0,
     integrationUsage: { attempts: 1, outcomes: { failed: 1 }, costUsd: 0.2 },
@@ -119,7 +114,8 @@ it('retains helper usage on local validation failure and includes cost when gati
     },
   });
   const cappedOptions = {
-    ...(await setup()),
+    ...place(stateDir),
+    runId: 'capped',
     maxRunCostUsd: 0.1,
     harness: {
       invoke: async () => {
@@ -127,12 +123,15 @@ it('retains helper usage on local validation failure and includes cost when gati
       },
     },
   };
-  await expect(runWorkflow(capped, cappedOptions)).rejects.toThrow('maxRunCostUsd');
+  await expect(runs.run(capped, cappedOptions)).rejects.toThrow('maxRunCostUsd');
   expect(summarizeUsage(await readRun(cappedOptions)).attempts).toBe(0);
 });
 
-it('excludes step labels from identity and rejects late usage reporters', async () => {
-  const options = await setup();
+it('excludes step labels from identity and rejects late usage reporters', async ({
+  stateDir,
+  runs,
+}) => {
+  const options = place(stateDir);
   let label = 'first';
   let late: ((value: typeof usage) => void) | undefined;
   const definition = defineWorkflow({
@@ -149,14 +148,17 @@ it('excludes step labels from identity and rejects late usage reporters', async 
       });
     },
   });
-  const first = await runWorkflow(definition, options);
+  const first = await runs.run(definition, options);
   expect(() => late?.(usage)).toThrow('active local callback');
   label = 'second';
-  const next = await runWorkflow(definition, { ...options, resume: true, acceptCodeChange: true });
+  const next = await runs.run(definition, { ...options, resume: true, acceptCodeChange: true });
   expect(next.steps['local']?.fingerprint).toBe(first.steps['local']?.fingerprint);
 });
 
-it('pins built-in revision-one digests to predecessor e25f264 and normalizes its recorded names on read', async () => {
+it('pins built-in revision-one digests to predecessor e25f264 and normalizes its recorded names on read', async ({
+  stateDir,
+  runs,
+}) => {
   // Generated by the actual predecessor identity function before the provider rename.
   expect(
     digest(
@@ -195,14 +197,14 @@ it('pins built-in revision-one digests to predecessor e25f264 and normalizes its
       ),
     ),
   ).toBe('54cb5c4986fa7137d459cde11de005fae90ab1854887030c95b8387d90ef3e5e');
-  const result = await runWorkflow(
+  const result = await runs.run(
     defineWorkflow({
       ...base,
       async run(ctx) {
         return ctx.codex.value('old', { prompt: 'x' });
       },
     }),
-    { ...(await setup()), harness: { invoke: async () => ({ text: 'saved', sessionId: null }) } },
+    { ...place(stateDir), harness: { invoke: async () => ({ text: 'saved', sessionId: null }) } },
   );
   const legacy = structuredClone(result);
   const step = legacy.steps['old'];
@@ -230,7 +232,7 @@ it('pins built-in revision-one digests to predecessor e25f264 and normalizes its
   });
   expect(JSON.stringify(legacy)).toBe(bytes);
   const oldSource = { ...legacy, id: 'old-source', formatVersion: 6 };
-  const oldState = await setup();
+  const oldState = place(stateDir);
   const path = join(oldState.stateDir, 'old-source.json');
   const saved = JSON.stringify(oldSource);
   await writeFile(path, saved);

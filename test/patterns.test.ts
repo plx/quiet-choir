@@ -50,6 +50,7 @@ import humanReview from '../examples/patterns/human-review.workflow.js';
 import bound from '../examples/patterns/bound-agent.workflow.js';
 import ciGate from '../examples/patterns/ci-gate.workflow.js';
 import ticketLoop from '../examples/patterns/ticket-loop.workflow.js';
+import { it as tracked } from './setup/state-dir.js';
 
 it('replays a human-reviewed plan and its answer after a tail failure', async () => {
   const harness = new Fake(() => 'The saved plan');
@@ -96,10 +97,10 @@ it('shows a long plan clipped on a whole character, with a marker, and approves 
 
 let root: string;
 const execute = promisify(execFile);
-const options = () => ({
+const options = (cwd = root) => ({
   runId: 'pattern',
-  cwd: root,
-  stateDir: join(root, 'state'),
+  cwd,
+  stateDir: join(cwd, 'state'),
   fingerprint: 'patterns-v1',
   agentLimit: 4,
 });
@@ -145,15 +146,20 @@ function tailFailure<I, O>(workflow: WorkflowDefinition<I, O>): WorkflowDefiniti
     },
   };
 }
-async function replayAfterTail<I, O>(workflow: WorkflowDefinition<I, O>, input: I, harness: Fake) {
+async function replayAfterTail<I, O>(
+  workflow: WorkflowDefinition<I, O>,
+  input: I,
+  harness: Fake,
+  { cwd = root, run = runWorkflow }: { cwd?: string; run?: typeof runWorkflow } = {},
+) {
   const wrapped = tailFailure(workflow);
-  await expect(runWorkflow(wrapped, { ...options(), input, harness })).rejects.toThrow(
+  await expect(run(wrapped, { ...options(cwd), input, harness })).rejects.toThrow(
     'Injected tail failure',
   );
   const count = harness.calls.length;
-  const resumed = await runWorkflow(wrapped, { ...options(), resume: true, harness });
+  const resumed = await run(wrapped, { ...options(cwd), resume: true, harness });
   expect(harness.calls).toHaveLength(count);
-  const again = await runWorkflow(wrapped, { ...options(), resume: true, harness });
+  const again = await run(wrapped, { ...options(cwd), resume: true, harness });
   expect(again.steps).toEqual(resumed.steps);
   return resumed;
 }
@@ -315,34 +321,46 @@ const missing = (...tasks: string[]) =>
     issues: tasks.map((fix) => ({ where: 'the end', problem: 'No task does it.', fix })),
   });
 
-it('typed review/revise patches a structured draft in code until a review approves it', async () => {
-  const harness = new Fake((request) => {
-    if (request.call.stepId === 'plan/round/0/review') return missing('a rollback');
-    if (request.call.stepId === 'plan/round/1/review') return missing();
-    return JSON.stringify({ draft: ['write the rollback'] });
-  });
-  const result = await replayAfterTail(typedRevise, { draft: ['migrate'], rounds: 3 }, harness);
-  expect(result.output).toEqual({
-    approved: true,
-    draft: ['migrate', 'write the rollback'],
-    status: 'complete',
-  });
-  expect(harness.calls.map((request) => request.call.stepId)).toEqual([
-    'plan/round/0/review',
-    'plan/round/0/revise',
-    'plan/round/1/review',
-  ]);
-});
+tracked(
+  'typed review/revise patches a structured draft in code until a review approves it',
+  async ({ cwd, runs }) => {
+    const harness = new Fake((request) => {
+      if (request.call.stepId === 'plan/round/0/review') return missing('a rollback');
+      if (request.call.stepId === 'plan/round/1/review') return missing();
+      return JSON.stringify({ draft: ['write the rollback'] });
+    });
+    const result = await replayAfterTail(typedRevise, { draft: ['migrate'], rounds: 3 }, harness, {
+      cwd,
+      run: runs.run,
+    });
+    expect(result.output).toEqual({
+      approved: true,
+      draft: ['migrate', 'write the rollback'],
+      status: 'complete',
+    });
+    expect(harness.calls.map((request) => request.call.stepId)).toEqual([
+      'plan/round/0/review',
+      'plan/round/0/revise',
+      'plan/round/1/review',
+    ]);
+  },
+);
 
-it('typed review/revise returns a failed revision as data and never retries it', async () => {
-  const harness = new Fake((request) => {
-    if (request.call.stepId.endsWith('/review')) return missing('a rollback');
-    throw new Error('The writer is unavailable');
-  });
-  const result = await replayAfterTail(typedRevise, { draft: ['migrate'], rounds: 3 }, harness);
-  expect(result.output).toEqual({ approved: false, draft: ['migrate'], status: 'degraded' });
-  expect(harness.count('plan/round/0/revise')).toBe(1);
-});
+tracked(
+  'typed review/revise returns a failed revision as data and never retries it',
+  async ({ cwd, runs }) => {
+    const harness = new Fake((request) => {
+      if (request.call.stepId.endsWith('/review')) return missing('a rollback');
+      throw new Error('The writer is unavailable');
+    });
+    const result = await replayAfterTail(typedRevise, { draft: ['migrate'], rounds: 3 }, harness, {
+      cwd,
+      run: runs.run,
+    });
+    expect(result.output).toEqual({ approved: false, draft: ['migrate'], status: 'degraded' });
+    expect(harness.count('plan/round/0/revise')).toBe(1);
+  },
+);
 
 it('reusable helper gives repeated leaf IDs distinct stable file scopes', async () => {
   const harness = new Fake((request) => request.options.prompt);

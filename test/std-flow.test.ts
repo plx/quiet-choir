@@ -24,6 +24,7 @@ import {
   runOptions,
   tailFailure,
 } from './std-harness.js';
+import { it as tracked } from './setup/state-dir.js';
 
 let root: string;
 beforeEach(async () => {
@@ -325,7 +326,7 @@ describe('untilApproved', () => {
     });
   const gap = (part: string, missing: string) => ({ gaps: [{ part, missing }] });
 
-  it('revises a structured draft until a review approves it', async () => {
+  tracked('revises a structured draft until a review approves it', async ({ cwd, runs }) => {
     const harness = new ScriptedHarness((request) => {
       if (request.stepId === 'doc/round/0/audit') return gap('a', 'b');
       if (request.stepId === 'doc/round/0/repair') return { add: 'b' };
@@ -335,7 +336,7 @@ describe('untilApproved', () => {
       if (request.stepId === 'doc/round/2/audit') return { gaps: [] };
       throw new Error(`Unexpected call ${request.stepId}`);
     });
-    const result = await replayAfterTail(loop(), null, harness, root);
+    const result = await replayAfterTail(loop(), null, harness, cwd, 'std', { run: runs.run });
     expect(result.output).toEqual({
       approved: true,
       draft: { title: 'spec', parts: ['a', 'b', 'c'] },
@@ -355,46 +356,56 @@ describe('untilApproved', () => {
     expect(harness.prompt('doc/round/1/repair')).toBe('repair 1: c');
   });
 
-  it('returns the last reviewed draft when the rounds run out, without another revision', async () => {
-    const harness = new ScriptedHarness((request) =>
-      request.stepId.endsWith('/repair') ? { add: 'b' } : gap('a', 'more'),
-    );
-    const result = await run(loop(2), harness);
-    expect(result.output).toMatchObject({
-      approved: false,
-      draft: { parts: ['a', 'b'] },
-      rounds: 2,
-      failure: null,
-      status: 'complete',
-    });
-    expect(harness.ids()).toEqual(['doc/round/0/audit', 'doc/round/0/repair', 'doc/round/1/audit']);
-  });
+  tracked(
+    'returns the last reviewed draft when the rounds run out, without another revision',
+    async ({ cwd, runs }) => {
+      const harness = new ScriptedHarness((request) =>
+        request.stepId.endsWith('/repair') ? { add: 'b' } : gap('a', 'more'),
+      );
+      const result = await runs.run(loop(2), { ...runOptions(cwd), harness, input: null });
+      expect(result.output).toMatchObject({
+        approved: false,
+        draft: { parts: ['a', 'b'] },
+        rounds: 2,
+        failure: null,
+        status: 'complete',
+      });
+      expect(harness.ids()).toEqual([
+        'doc/round/0/audit',
+        'doc/round/0/repair',
+        'doc/round/1/audit',
+      ]);
+    },
+  );
 
-  it('returns a failed review as data and does not retry it on resume', async () => {
-    const harness = new ScriptedHarness((request) => {
-      if (request.stepId === 'doc/round/0/audit') return gap('a', 'b');
-      if (request.stepId === 'doc/round/0/repair') return { add: 'b' };
-      throw new Error('critic timed out');
-    });
-    const result = await replayAfterTail(loop(), null, harness, root);
-    // The draft is the revision whose review failed; the only verdict is about the one before.
-    expect(result.output).toMatchObject({
-      approved: false,
-      draft: { parts: ['a', 'b'] },
-      rounds: 2,
-      verdicts: [gap('a', 'b')],
-      failure: { stage: 'review', round: 1, error: { message: 'critic timed out', attempts: 1 } },
-      status: 'degraded',
-    });
-    expect(harness.count('doc/round/1/audit')).toBe(1);
-  });
+  tracked(
+    'returns a failed review as data and does not retry it on resume',
+    async ({ cwd, runs }) => {
+      const harness = new ScriptedHarness((request) => {
+        if (request.stepId === 'doc/round/0/audit') return gap('a', 'b');
+        if (request.stepId === 'doc/round/0/repair') return { add: 'b' };
+        throw new Error('critic timed out');
+      });
+      const result = await replayAfterTail(loop(), null, harness, cwd, 'std', { run: runs.run });
+      // The draft is the revision whose review failed; the only verdict is about the one before.
+      expect(result.output).toMatchObject({
+        approved: false,
+        draft: { parts: ['a', 'b'] },
+        rounds: 2,
+        verdicts: [gap('a', 'b')],
+        failure: { stage: 'review', round: 1, error: { message: 'critic timed out', attempts: 1 } },
+        status: 'degraded',
+      });
+      expect(harness.count('doc/round/1/audit')).toBe(1);
+    },
+  );
 
-  it('keeps the reviewed draft when its revision fails', async () => {
+  tracked('keeps the reviewed draft when its revision fails', async ({ cwd, runs }) => {
     const harness = new ScriptedHarness((request) => {
       if (request.stepId === 'doc/round/0/audit') return gap('a', 'b');
       throw new Error('author timed out');
     });
-    const result = await replayAfterTail(loop(), null, harness, root);
+    const result = await replayAfterTail(loop(), null, harness, cwd, 'std', { run: runs.run });
     expect(result.output).toMatchObject({
       approved: false,
       draft: first,
@@ -405,39 +416,45 @@ describe('untilApproved', () => {
     });
   });
 
-  it('rejects the run when a callback throws, and a resume tries that call again', async () => {
-    let failing = true;
-    const harness = new ScriptedHarness((request) => {
-      if (request.stepId === 'text/round/0/review' && failing) throw new Error('critic timed out');
-      return 'yes';
-    });
-    const definition = workflow('throws', (ctx) =>
-      flow.untilApproved(ctx, {
-        id: 'text',
-        draft: 'draft',
-        rounds: 1,
-        review: async (draft) => ({
-          ok: true,
-          value: await ctx.claude.value('review', { prompt: draft }),
+  tracked(
+    'rejects the run when a callback throws, and a resume tries that call again',
+    async ({ cwd, runs }) => {
+      let failing = true;
+      const harness = new ScriptedHarness((request) => {
+        if (request.stepId === 'text/round/0/review' && failing)
+          throw new Error('critic timed out');
+        return 'yes';
+      });
+      const definition = workflow('throws', (ctx) =>
+        flow.untilApproved(ctx, {
+          id: 'text',
+          draft: 'draft',
+          rounds: 1,
+          review: async (draft) => ({
+            ok: true,
+            value: await ctx.claude.value('review', { prompt: draft }),
+          }),
+          approved: (verdict) => verdict === 'yes',
+          revise: (draft) => Promise.resolve({ ok: true, value: draft }),
         }),
-        approved: (verdict) => verdict === 'yes',
-        revise: (draft) => Promise.resolve({ ok: true, value: draft }),
-      }),
-    );
-    await expect(run(definition, harness)).rejects.toThrow('critic timed out');
-    failing = false;
-    const resumed = await runWorkflow(definition, {
-      ...runOptions(root),
-      harness,
-      resume: true,
-    });
-    expect(resumed.output).toMatchObject({ approved: true, draft: 'draft', verdicts: ['yes'] });
-    expect(harness.count('text/round/0/review')).toBe(2);
-  });
+      );
+      await expect(
+        runs.run(definition, { ...runOptions(cwd), harness, input: null }),
+      ).rejects.toThrow('critic timed out');
+      failing = false;
+      const resumed = await runs.run(definition, {
+        ...runOptions(cwd),
+        harness,
+        resume: true,
+      });
+      expect(resumed.output).toMatchObject({ approved: true, draft: 'draft', verdicts: ['yes'] });
+      expect(harness.count('text/round/0/review')).toBe(2);
+    },
+  );
 
-  it('rejects a bad round limit before any call', async () => {
+  tracked('rejects a bad round limit before any call', async ({ cwd, runs }) => {
     const harness = scripted({});
-    await expect(run(loop(0), harness)).rejects.toThrow(
+    await expect(runs.run(loop(0), { ...runOptions(cwd), harness, input: null })).rejects.toThrow(
       'rounds must be a positive integer; got 0.',
     );
     expect(harness.calls).toHaveLength(0);

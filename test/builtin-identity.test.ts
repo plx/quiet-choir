@@ -40,6 +40,7 @@ import type { HarnessDeclaration } from '../src/workflow/runtime/harness-model.j
 import { legacyAgentIdentity } from '../src/workflow/runtime/legacy-agent.js';
 import { claudeDefinition } from '../src/harnesses/builtins/definitions.js';
 import { assertClean, type AssertCleanOptions } from '../src/std/exec.js';
+import { it as tracked } from './setup/state-dir.js';
 
 // The golden fingerprints include the cwd digest, so the cwd is fixed and never a temp directory.
 const cwd = '/golden-cwd';
@@ -92,8 +93,11 @@ function identityOf(step: { readonly identity?: StepIdentity }): StepIdentity {
   if (!step.identity) throw new Error('Step has no recorded identity.');
   return step.identity;
 }
-async function recorded(runId = 'golden'): Promise<Record<string, StepRecordIdentity>> {
-  const run = await readRun({ stateDir, runId });
+async function recorded(
+  runId = 'golden',
+  directory = stateDir,
+): Promise<Record<string, StepRecordIdentity>> {
+  const run = await readRun({ stateDir: directory, runId });
   return Object.fromEntries(
     Object.entries(run.steps).map(([id, step]) => [
       id,
@@ -184,10 +188,10 @@ describe('built-in step identity', () => {
     expect(new Set(distinct.map((id) => steps[id]?.fingerprint)).size).toBe(distinct.length);
   });
 
-  it('pins ctx.budget without a callback component', async () => {
+  tracked('pins ctx.budget without a callback component', async ({ stateDir, runs }) => {
     const definition = workflow((ctx) => ctx.budget('spent'));
-    await runWorkflow(definition, options());
-    const step = (await recorded())['spent'];
+    await runs.run(definition, options({ stateDir }));
+    const step = (await recorded('golden', stateDir))['spent'];
     expect(step?.identity).not.toHaveProperty('callback');
     pinned('ctx.budget version', step?.identity['version'], digest('budget/1'));
     pinned('ctx.budget', step, {
