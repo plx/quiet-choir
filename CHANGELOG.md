@@ -2,6 +2,15 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Class a role by its registered harness's `access` function also when the harness's schema refuses
+  an empty prompt, such as `z.string().min(1)` (#886). Such a harness made every role `exec`, so
+  `workflow validate` showed the wrong class, and under `requireGrants` the default `text` role and
+  read-only entries needed a grant. `access` still gets an empty `prompt` for a role. The class is
+  part of every named grant's pin in a workflow that registers such a harness, so a resume under
+  `requireGrants` stops before the body with `Retry with --grant NAME` for each role that still
+  needs a grant. Give the named grant again; completed steps are reused, and class grants (`write`,
+  `exec`, `all`) still count. There, a child role can also no longer exceed the real class of such a
+  parent entry.
 - Accept calls on an agent bound from a harness whose option schema is typed `z.ZodType<any>`
   (#885). A call with only a prompt failed typecheck, and so did `cwd`, `timeoutMs` and the other
   per-call options, on `ctx.agent(name).bind(...)` and on a roster entry of that harness. Such an

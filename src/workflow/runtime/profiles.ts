@@ -308,19 +308,19 @@ export function resolveCapabilities(
           );
       if (!(declaration.options instanceof z.ZodObject))
         throw new Error(`Harness ${registered} options must be a Zod object schema.`);
-      const partial = partialOptions(declaration.options);
       harnessInputs[registered] = supplied;
-      harnesses[registered] = partial.parse(supplied) as Record<string, JsonValue>;
+      harnesses[registered] = partialOptions(declaration.options).parse(supplied) as Record<
+        string,
+        JsonValue
+      >;
+      // A role has no prompt, so the classifier gets an empty one, which the schema does not check.
       const contract = registeredCapabilities(declaration, {
         ...harnesses[registered],
         prompt: '',
       });
-      // A role has no prompt, so an empty one stands in. A schema that refuses it leaves the role
-      // unclassified, which is exec.
-      const roleAccess = partial.safeParse({ prompt: '' }).success ? contract.access : 'exec';
-      harnessAccess[registered] = roleAccess;
+      harnessAccess[registered] = contract.access;
       harnessCapabilities[registered] = contract.controls;
-      if (rank[roleAccess] > rank[access]) access = roleAccess;
+      if (rank[contract.access] > rank[access]) access = contract.access;
     }
     // A roster entry's access is its pinned harness's alone, not the cross-harness maximum.
     if (pin !== undefined)

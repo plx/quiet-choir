@@ -797,12 +797,13 @@ The caller then picks `--workflow report` or `--workflow fix` instead of passing
 
 `workflow resume RUN --grant Mechanic` adds a grant to an existing run, as `execute --resume` does.
 Grants persist on resume. Named grants are pinned to exact tools, allowed rules, sandbox, the other
-declared capability controls and an entry's pinned harness; after those change (including repinning
-an entry to another harness), supply the grant again, even with `--accept-code-change`. Class/all
-grants deliberately cover roles within that class. Forks require fresh grants. Embedded callers use
-`RunOptions.grants`. Without `requireGrants`, `--grant` is still validated (an unknown name is an
-error), saved and pinned, so a later `--require-grants` resume honours it. A run created before
-schema revision 18 resumes with the layer off unless its definition opts in.
+declared capability controls, the access class of each registered harness and an entry's pinned
+harness; after those change (including repinning an entry to another harness), supply the grant
+again, even with `--accept-code-change`. Class/all grants deliberately cover roles within that
+class. Forks require fresh grants. Embedded callers use `RunOptions.grants`. Without
+`requireGrants`, `--grant` is still validated (an unknown name is an error), saved and pinned, so a
+later `--require-grants` resume honours it. A run created before schema revision 18 resumes with the
+layer off unless its definition opts in.
 
 ### Strict call sites
 

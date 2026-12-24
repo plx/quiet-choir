@@ -5,7 +5,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
 import {
   ConfigurationError,
   defineHarness,
@@ -1041,19 +1041,41 @@ describe('registered harness option transforms (#620)', () => {
     expect(JSON.stringify(record.capabilities)).not.toContain('harnessInputs');
   });
 
-  it('keeps a role at exec when its harness refuses the empty placeholder prompt', () => {
+  it('classifies a role whose harness refuses an empty prompt by its access function (#886)', () => {
+    const access = vi.fn((options: { prompt?: string; mode?: 'look' | 'fix' | undefined }) =>
+      options.mode === 'fix' ? 'write' : 'read',
+    );
     const strict = defineHarness({
       name: 'strict',
       revision: 1,
-      options: z.object({ prompt: z.string().min(1) }),
+      options: z.object({ prompt: z.string().min(1), mode: z.enum(['look', 'fix']).optional() }),
       capabilities: { structuredOutput: 'native' },
-      access: () => 'read',
+      access,
     });
-    const manifest = resolveCapabilities({
-      harnesses: [strict],
-      roster: { Reader: { harness: 'strict' } },
+    const { capabilities } = describeWorkflow(
+      defineWorkflow({
+        name: 'strict-prompt',
+        version: '1',
+        input: z.null(),
+        output: z.null(),
+        requireGrants: true,
+        harnesses: [strict],
+        roster: defineRoster(
+          { Reader: { harness: 'strict' }, Fixer: { harness: 'strict', mode: 'fix' } },
+          { harnesses: [strict] },
+        ),
+        run: () => Promise.resolve(null),
+      }),
+    );
+    expect(capabilities.profiles['Reader']).toMatchObject({
+      access: 'read',
+      harnessAccess: { strict: 'read' },
     });
-    expect(manifest.profiles['Reader']?.harnessAccess).toEqual({ strict: 'exec' });
+    expect(capabilities.profiles['Fixer']?.access).toBe('write');
+    expect(capabilities.profiles['text']?.access).toBe('read');
+    expect(capabilities.requiredGrants).toEqual(['Fixer']);
+    // A role has no prompt, so the classifier gets an empty one.
+    expect(access).toHaveBeenCalledWith({ mode: 'fix', prompt: '' });
   });
 });
 
