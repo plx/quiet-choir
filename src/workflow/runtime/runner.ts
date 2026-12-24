@@ -2552,12 +2552,11 @@ export async function runWorkflow<
               if (!classification.retry || signal.reason instanceof CheckpointError) throw error;
               // The admission release follows the backoff; the gate counts the report now.
               if (admitted) budget.observe(id);
+              const retryAt = clockNow(clock) + Math.min(30_000, delayMs * 2 ** (attempt - 1));
+              // The next attempt gets its own checkout, so this one need not outlast the delay.
+              if (lease && outcomeSaved) await lease.retire();
               try {
-                await waitUntil(
-                  clockNow(clock) + Math.min(30_000, delayMs * 2 ** (attempt - 1)),
-                  signal,
-                  clock,
-                );
+                await waitUntil(retryAt, signal, clock);
               } catch (cause) {
                 if (signal.reason instanceof CheckpointError) throw error;
                 if (errorKind(cause) !== 'cancelled') throw cause;

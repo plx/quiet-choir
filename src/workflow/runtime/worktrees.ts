@@ -282,9 +282,10 @@ export interface WorktreeLease {
   failed(): void;
   release(): void;
   /**
-   * Remove a per-call attempt's cache if the policy does not keep it. Call it once the attempt's
-   * outcome is saved: nothing reads the directory again. A removal that fails is a warning, and the
-   * cleanup at the end of the execution tries again. A handle's cache stays until then.
+   * Remove a per-call attempt's cache if the policy does not keep it. Call it only after the
+   * attempt's outcome is saved: nothing reads the directory again. It tries once, however often it
+   * is called. A removal that fails is a warning, and the cleanup at the end of the execution tries
+   * again. A handle's cache stays until then.
    */
   retire(): Promise<void>;
 }
@@ -778,6 +779,7 @@ export class RunWorktrees {
         await this.stage(ledger, path, invocation);
         expected = commitId(await this.driver().text(path, ['write-tree'], invocation));
       }
+      let retired = false;
       return {
         cwd,
         release,
@@ -794,7 +796,9 @@ export class RunWorktrees {
           cache.outcome = 'completed';
         },
         retire: async () => {
-          if (!shared && this.discards(cache)) await this.removeCache(ledger, cache);
+          if (shared || retired || !this.discards(cache)) return;
+          retired = true;
+          await this.removeCache(ledger, cache);
         },
         capture: async () => {
           // A resolved valid result remains durable after cancellation. Internal capture is bounded

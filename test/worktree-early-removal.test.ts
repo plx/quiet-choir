@@ -22,6 +22,7 @@ import {
   z,
   type Harness,
   type ProcessRunner,
+  type WorkflowClock,
   type WorkflowContext,
   type WorktreePolicy,
 } from '../src/index.js';
@@ -132,6 +133,54 @@ it.each([
     expect(new Set(Object.values(await caches()))).toEqual(new Set([gone]));
   },
 );
+
+it.each([
+  ['removes a failed checkout before the retry delay starts', 0, false, 2],
+  ['tries a failed removal again only when the execution ends', 1, true, 3],
+])('%s', async (_name, failures, present, removals) => {
+  const directories: string[] = [];
+  let now = 0;
+  const waits: [number, boolean][] = [];
+  const clock: WorkflowClock = {
+    now: () => now,
+    async sleep(ms) {
+      waits.push([ms, await exists(String(directories[0]))]);
+      now += ms;
+    },
+  };
+  let requests = 0;
+  const processRunner: ProcessRunner = {
+    run: (request, invocation) =>
+      removes(request) && ++requests <= failures
+        ? Promise.reject(new Error('device busy'))
+        : real.run(request, invocation),
+  };
+  const { status } = await runWorkflow(
+    workflow((ctx) =>
+      ctx.claude.value('edit', {
+        prompt: 'edit',
+        worktree: true,
+        retry: { maxAttempts: 2, delayMs: 3000 },
+      }),
+    ),
+    {
+      ...options({ keep: 'none' }),
+      processRunner,
+      clock,
+      harness: {
+        invoke(request) {
+          if (directories.push(request.cwd) === 1) throw new Error('agent failed');
+          return Promise.resolve(reply);
+        },
+      },
+      input: null,
+    },
+  );
+  expect(status).toBe('completed');
+  expect(waits).toEqual([[3000, present]]);
+  expect(requests).toBe(removals);
+  expect(await caches()).toEqual({ 'edit#1': 'removed, gone', 'edit#2': 'removed, gone' });
+});
 
 it('keeps the snapshot of a removed checkout for a merge, and shows the directory as removed', async () => {
   await expect(

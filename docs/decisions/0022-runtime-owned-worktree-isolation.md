@@ -179,7 +179,8 @@ and its installed dependencies at once, although nothing reads a per-call direct
 capture. A per-call attempt's cache is now removed as soon as its outcome is saved, if the policy
 does not keep it. The removal uses the same ownership checks, bounded lock wait and warnings as the
 cleanup at the end, which still runs and tries a failed removal again. It is awaited inside the
-effect, so suspension and cancellation drain it; the agent's admission ended with its call. The
+effect, so suspension and cancellation drain it; the agent's admission ended with its call. Under
+`'none'`, a failed attempt's cache goes before the retry delay, which already runs meanwhile. The
 ledger's `removed` state is saved by the next save. If the process stops before that, a later
 cleanup finds the directory missing and unregistered, and marks it.
 
