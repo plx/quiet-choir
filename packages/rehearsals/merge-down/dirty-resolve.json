@@ -1,0 +1,38 @@
+{
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7,
+    "codex": "never",
+    "until": "fix"
+  },
+  "expect": {
+    "status": "stopped",
+    "rebase": {
+      "status": "conflict",
+      "conflicts": ["CHANGELOG.md"]
+    },
+    "fixes": [
+      {
+        "key": "check:check-0",
+        "status": "fixed"
+      }
+    ],
+    "blocked": null
+  },
+  "order": ["sync", "verify-rebase", "check/check-0", "fix/1/verify", "check/fix-1"],
+  "agents": [
+    {
+      "step": "resolve",
+      "includes": ["`git clean -f -- <path>`", "Bash(git clean -f --:*)"]
+    },
+    {
+      "step": "fix/1/implement",
+      "includes": ["`git clean -f -- <path>`", "Bash(git clean -f --:*)"]
+    },
+    {
+      "step": "review",
+      "excludes": ["Bash(git clean"]
+    }
+  ]
+}

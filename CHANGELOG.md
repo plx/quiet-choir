@@ -22,6 +22,12 @@
   an interrupted removal, and names the process and the tombstone. Prune lists such a run as
   `locked`. If the process no longer works on the run, delete the tombstone directory and retry.
   `workflow inspect` shows the lock in a `Lock moved aside` line and in `ownership.displaced`.
+- Let the editing agents of the merge-down and execute-epic-ticket packages delete a scratch file
+  they left in the worktree (#690). Such a file fails the next check as `dirty worktree`, and the
+  prompts named no command that could remove it. `Mechanic` and `Surgeon` may now run
+  `git clean -f -- <path>`, which leaves tracked and ignored files and everything outside the
+  worktree alone. The prompts say to put scratch files in the state directory. The prompts and the
+  allowed tools of these agents changed, so finish running merges and tickets before you update.
 - Let CI decide on a failure that merge-down's fixer cannot reproduce (#722). When a red check and a
   review thread arrived in the same gate round, a check that the fixer reported not fixed blocked
   the run, although the thread's fix gave CI a new head to judge. Such a check is now noted and the

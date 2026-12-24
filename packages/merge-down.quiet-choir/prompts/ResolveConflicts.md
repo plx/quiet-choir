@@ -23,7 +23,8 @@ package.json, and stage it.{% endif %} Stage your resolutions and continue with
 commits, abort, or push.
 {% include "_fragments/Guidance.md" %}
 {% if situation.toolchain %}A focused check from the toolchain notes can confirm the result{% else %}A quick `npx tsc --noEmit -p tsconfig.json` can confirm types{% endif %}; the full check suite runs in a later
-stage. When the rebase has completed, run `git rev-parse HEAD` and report it as head; the workflow
+stage. When the rebase has completed, run `git status --porcelain` and delete any untracked file you
+created. Then run `git rev-parse HEAD` and report it as head; the workflow
 then checks that no rebase is still in progress and that the PR's commits survived. Return
 completed, head, one entry per file you resolved non-trivially (what you kept or adapted, and why),
 and any concerns a reviewer should double-check.

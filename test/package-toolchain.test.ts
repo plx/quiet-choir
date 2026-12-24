@@ -123,6 +123,21 @@ describe.each([
   });
 });
 
+describe.each([
+  ['merge-down', mdRoster, ['Reviewer', 'Judge', 'Scribe'], ['Mechanic', 'Surgeon']],
+  ['execute-epic-ticket', epicRoster, ['Planner', 'Skeptic', 'Scribe'], ['Mechanic', 'Surgeon']],
+] as const)('%s deletes of untracked files (#690)', (_name, module, readers, editors) => {
+  it.each([
+    ['the npm roster', module.roster],
+    ['a toolchain', module.toolchainAgents(binder, swift)],
+  ])('are allowed to the editing roles only, as `git clean -f -- <path>`, with %s', (_, staff) => {
+    const deletes = (name: string) =>
+      staff[name]?.allowedTools.filter((r) => /\bgit clean\b|\brm -/.test(r));
+    for (const name of editors) expect(deletes(name)).toEqual(['Bash(git clean -f --:*)']);
+    for (const name of readers) expect(deletes(name)).toEqual([]);
+  });
+});
+
 describe('toolchain prompts', () => {
   const mdSituation = {
     repo: 'acme/widgets',
@@ -155,6 +170,49 @@ describe('toolchain prompts', () => {
       repair: null,
     }).text ?? '';
 
+  const epicSituation = {
+    repo: 'acme/widgets',
+    epic: { number: 4, title: 'E' },
+    ticket: { number: 5, title: 'T' },
+    branch: 'b',
+    worktree: '/w',
+    base: 'main',
+    dir: '/d',
+    planFile: '/d/plan.json',
+  };
+  const epicImplement = (toolchain: Note) =>
+    epicPrompts['Implement']?.({
+      situation: { ...epicSituation, toolchain },
+      standingNotes: [],
+      plan: '{}',
+      planFile: '/d/plan.json',
+      commitTrailer: '',
+      checkCommand: 'just check',
+      retry: false,
+      followup: null,
+    }).text ?? '';
+
+  it.each([
+    ['npm', null],
+    ['a toolchain', toolchainNote(swift)],
+  ])('say where scratch files go (#690), with %s', (_name, toolchain) => {
+    for (const text of [
+      implement(toolchain),
+      mdPrompts['ResolveConflicts']?.({
+        situation: { ...mdSituation, toolchain },
+        standingNotes: [],
+        forkPoint: 'f',
+        origHead: 'o',
+        conflicted: ['a'],
+      }).text,
+      epicImplement(toolchain),
+    ]) {
+      expect(text).toContain('`git add/commit/rm/mv`, `git clean -f -- <path>`');
+      expect(text).toMatch(/Put scratch files in \/d,\s+never\s+in\s+the\s+worktree/u);
+      expect(text).toMatch(/name\s+only\s+paths\s+that\s+you\s+created\s+yourself/u);
+    }
+  });
+
   it('keeps the npm instructions without a toolchain', () => {
     const text = implement(null);
     expect(text).toContain('`npx eslint --fix <files> && npx prettier --write <files>`');
@@ -169,29 +227,8 @@ describe('toolchain prompts', () => {
     expect(text).toContain(swift.guidance);
   });
 
-  const epicSituation = {
-    repo: 'acme/widgets',
-    epic: { number: 4, title: 'E' },
-    ticket: { number: 5, title: 'T' },
-    branch: 'b',
-    worktree: '/w',
-    base: 'main',
-    dir: '/d',
-    planFile: '/d/plan.json',
-  };
-
   it('does the same for the epic implementer, and drops this repository-specific guidance', () => {
-    const text =
-      epicPrompts['Implement']?.({
-        situation: { ...epicSituation, toolchain: toolchainNote(swift) },
-        standingNotes: [],
-        plan: '{}',
-        planFile: '/d/plan.json',
-        commitTrailer: '',
-        checkCommand: 'just check',
-        retry: false,
-        followup: null,
-      }).text ?? '';
+    const text = epicImplement(toolchainNote(swift));
     expect(text).not.toMatch(/\bnpx\b|\bnpm\b|TypeDoc|CHANGELOG/);
     expect(text).toContain(swift.guidance);
     expect(text).toContain('(`just check`)');

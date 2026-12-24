@@ -150,8 +150,9 @@ output goes to `state/pr-N/<label>.log`; the step returns a small verdict pinned
 run focused checks only; no head is published without a passing suite at that exact head. The suite
 certifies a clean HEAD only: a worktree with uncommitted or untracked changes (a fixer's unfinished
 edit, or one an interrupted attempt left) fails as `dirty worktree` without running the suite, with
-the changes listed in the log and excerpt so the repair commits or discards them, and a HEAD that
-moves while the suite runs fails as `HEAD moved`.
+the changes listed in the log and excerpt so the repair commits or discards them (an editing agent
+may delete an untracked file with `git clean -f -- <path>`), and a HEAD that moves while the suite
+runs fails as `HEAD moved`.
 
 The local Codex review is a command effect, not an agent call:
 `codex review --base origin/<default>` with the native `-c model`, `review_model`,
@@ -306,32 +307,33 @@ PR still shows the replaced head, a new thread that only the gate's refresh read
 triaged, merged in round 2), `stop-at-fix` (`until: fix`, with the planned `Addressed in` reply),
 `dependabot-close` (a Dependabot PR that stays open after its closing comment and is closed by the
 workflow), `dirty-fix` (the fixer leaves uncommitted edits, so its check fails as `dirty worktree`
-and the surgeon's repair is checked instead), `blocked-gate` (red CI, a rerun that fails again,
-`maxCiRepairs: 0`), `unsynced-head` (a rebased head is pushed, but the CI wait keeps seeing the head
-it replaced while the branch is at the pushed one: blocked at `gate` with the advice to close and
-reopen the PR), `flaky-with-thread` (a red check and a Codex thread arrive in the same round, and
-the fixer fixes the thread but cannot reproduce the check: CI at the new head decides, merged in
-round 2), `flaky-unreproduced` (the same round, but the thread is rejected, so nothing changes:
-round 2 re-runs the failed jobs, which pass), `red-ci-unfixed` (red CI alone, a rerun that fails
-again, and a fixer that changes nothing: blocked at `gate` with its summary), `rerun-reconciled`
-(red CI whose failed jobs were already re-run: the gate still waits, records the flake and calls no
-fixer), `land-red-ci` (a CodeQL check that settles without alerts and green CI at the gate, but the
-land-time wait sees red: blocked at `land`, no merge), `land-required-check` (a required check that
-the gate and the land-time wait see green is missing from the land guards' rollup: blocked at
-`land`, no merge), `fork-head` (a PR whose head is in a fork: blocked at `prepare` before any git
-command or push), `land-retry` (the first merge attempt passes its guards but its PUT fails; the
-retry rereads them, finds a new unanswered thread and blocks at `land` without a second PUT),
-`multi-issue` (a PR that closes three issues of its repository and one of another: reviewed against
-its own three, of which land confirms two and leaves the one whose closing reference is gone by the
-merge), `multi-issue-keep-open` (the review finds one of them unfinished: blocked at `review` before
-any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed and whose body names an issue
-that does not exist: no CI wait or rollup read, merged without a linked issue and with the note that
-CI was not consulted), and `toolchain` (`fix-round`'s fixtures with a `toolchain` input: the
-reviewer and the fixer get its shell rules and guidance and no npm ones). Every agent call and
-command is answered by its fixtures (`"commands": "fixture"`), no rule may go unused, no command may
-fail except the simulations a case lists in `failures`, and a case's `order` lists steps that must
-start in that order (the retarget before the push). It runs in `npm run check` and in the Package
-rehearsals CI job.
+and the surgeon's repair is checked instead), `dirty-resolve` (`until: fix`; the rebase conflicts,
+the resolver leaves an untracked scratch file, `check-0` fails as `dirty worktree`, and the fixer
+deletes it), `blocked-gate` (red CI, a rerun that fails again, `maxCiRepairs: 0`), `unsynced-head`
+(a rebased head is pushed, but the CI wait keeps seeing the head it replaced while the branch is at
+the pushed one: blocked at `gate` with the advice to close and reopen the PR), `flaky-with-thread`
+(a red check and a Codex thread arrive in the same round, and the fixer fixes the thread but cannot
+reproduce the check: CI at the new head decides, merged in round 2), `flaky-unreproduced` (the same
+round, but the thread is rejected, so nothing changes: round 2 re-runs the failed jobs, which pass),
+`red-ci-unfixed` (red CI alone, a rerun that fails again, and a fixer that changes nothing: blocked
+at `gate` with its summary), `rerun-reconciled` (red CI whose failed jobs were already re-run: the
+gate still waits, records the flake and calls no fixer), `land-red-ci` (a CodeQL check that settles
+without alerts and green CI at the gate, but the land-time wait sees red: blocked at `land`, no
+merge), `land-required-check` (a required check that the gate and the land-time wait see green is
+missing from the land guards' rollup: blocked at `land`, no merge), `fork-head` (a PR whose head is
+in a fork: blocked at `prepare` before any git command or push), `land-retry` (the first merge
+attempt passes its guards but its PUT fails; the retry rereads them, finds a new unanswered thread
+and blocks at `land` without a second PUT), `multi-issue` (a PR that closes three issues of its
+repository and one of another: reviewed against its own three, of which land confirms two and leaves
+the one whose closing reference is gone by the merge), `multi-issue-keep-open` (the review finds one
+of them unfinished: blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose
+checks all failed and whose body names an issue that does not exist: no CI wait or rollup read,
+merged without a linked issue and with the note that CI was not consulted), and `toolchain`
+(`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its shell rules and
+guidance and no npm ones). Every agent call and command is answered by its fixtures
+(`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case
+lists in `failures`, and a case's `order` lists steps that must start in that order (the retarget
+before the push). It runs in `npm run check` and in the Package rehearsals CI job.
 
 ## Measurements
 
