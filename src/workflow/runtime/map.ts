@@ -19,6 +19,7 @@ import type { OperationTracker } from './tracking.js';
 import { SettledMapChangedError, isMapperOnlyChange } from './run-errors.js';
 import {
   failedByDrain,
+  failedByRefusal,
   ownedRecords,
   settledCopy,
   settledFailure,
@@ -410,11 +411,13 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         const fail = (index: number, error: unknown, itemScope: MapperScope): void => {
           const origin = origins.find(error);
           failures.push({ index, stepId: origin.stepId, error });
-          // An item that a drain stopped is no reason to stop a sibling's running session.
+          // An item that a drain stopped, or that asked for more after the body had ended, is no reason
+          // to stop a sibling's running session.
           if (
             cancelSiblings &&
             !controller.signal.aborted &&
-            !failedByDrain(error, itemScope, origins)
+            !failedByDrain(error, itemScope, origins) &&
+            !failedByRefusal(error, itemScope, origins)
           )
             controller.abort(new CancelledError(origin.stepId, error, 'map'));
         };

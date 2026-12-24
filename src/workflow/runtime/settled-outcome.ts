@@ -87,6 +87,21 @@ export function failedByDrain(error: unknown, scope: ScopeState, origins: Failur
   return !scope.running.aborted && failedByStop(error, scope, origins);
 }
 
+/**
+ * Whether `scope` failed only because it asked for work after the workflow body had ended: the
+ * failure is that refusal, or names no step. No effect failed, so a `cancelSiblings` map lets its
+ * other items finish what they run, as at a drain. @internal
+ */
+export function failedByRefusal(
+  error: unknown,
+  { refusal }: Pick<MapperScope, 'refusal'>,
+  origins: FailureOrigins,
+): boolean {
+  if (refusal === undefined) return false;
+  const origin = origins.find(error);
+  return origin.stepId === null || rememberedError(origin) === refusal;
+}
+
 /** The origin a settled failure is saved with. @internal */
 interface SettledOrigin {
   readonly error: unknown;

@@ -63,6 +63,10 @@
   fails the run. A body that listens to `ctx.signal` and throws its own error on the abort no longer
   ends `failed` either. A child with `onError: 'return'` whose body did the same is saved
   `cancelled`, and no longer `failed`.
+- Let the running sessions and commands of a `cancelSiblings` map finish when an item was only
+  refused more work, because another branch had already failed the run (#964; amends ADR 0008). The
+  refusal counted as the item's failure, so the map stopped its other items, and a resume started
+  their agent sessions again. An item whose own step fails still stops them.
 - Run a map item or a child again when it was refused more work because the run had already failed
   (#954; amends ADR 0008 and 0029). An item of an `onError: 'return'` map that caught
   `Workflow is closed` and returned a fallback was saved with the fallback, and a resume never ran
@@ -252,16 +256,16 @@
   that already has checkouts and whose command is not approved (`configuration` in `skipped`).
   `workflow start --json` has a new list `notices`. `runWorkflow` never reads the file, and neither
   does a run with a fixture harness. **If your repository already has a file of this name, a run now
-  reads it.** The new field is record schema revision 36.
-  error `usage.project_config` (exit 2). `tick` leaves a run waiting whose file is wrong or whose
-  command is not approved (`configuration` in `skipped`), and `workflow start --json` has a new list
-  `notices`. `runWorkflow` never reads the file, and neither does a run with a fixture harness. **If
-  your repository already has a file of this name, a run now reads it.** The new field is record
-  schema revision 36. error `usage.project_config` (exit 2). `tick` leaves a run waiting whose file
-  is wrong, and one that already has checkouts and whose command is not approved (`configuration` in
-  `skipped`). `workflow start --json` has a new list `notices`. `runWorkflow` never reads the file,
-  and neither does a run with a fixture harness. **If your repository already has a file of this
-  name, a run now reads it.** The new field is record schema revision 33.
+  reads it.** The new field is record schema revision 36. error `usage.project_config` (exit 2).
+  `tick` leaves a run waiting whose file is wrong or whose command is not approved (`configuration`
+  in `skipped`), and `workflow start --json` has a new list `notices`. `runWorkflow` never reads the
+  file, and neither does a run with a fixture harness. **If your repository already has a file of
+  this name, a run now reads it.** The new field is record schema revision 36. error
+  `usage.project_config` (exit 2). `tick` leaves a run waiting whose file is wrong, and one that
+  already has checkouts and whose command is not approved (`configuration` in `skipped`).
+  `workflow start --json` has a new list `notices`. `runWorkflow` never reads the file, and neither
+  does a run with a fixture harness. **If your repository already has a file of this name, a run now
+  reads it.** The new field is record schema revision 33.
 - Prepare every new checkout once, before its agent or command starts (#773; amends ADR 0022 and ADR
   0035). First, ignored files are copied: if the repository's main worktree has a
   `.worktreeinclude`, quiet-choir now runs [waft](https://github.com/plx/waft) without being asked.

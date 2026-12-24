@@ -1242,6 +1242,82 @@ tracked.for([
   },
 );
 
+tracked.for([
+  ['the refusal', 'throw', false],
+  ['the refusal', 'return', false],
+  ['an error of its own after the refusal', 'throw', true],
+] as const)(
+  'lets the running step of a sibling finish when an item ends with %s (onError %s, cancelSiblings)',
+  async ([, onError, hidden], { stateDir, runs }) => {
+    let broken = true;
+    let close = (): void => undefined;
+    // Resolved once the body has rejected and the runtime has closed it.
+    const closed = new Promise<void>((resolve) => {
+      close = () => setImmediate(resolve);
+    });
+    let refuse = (): void => undefined;
+    // Resolved well after the item that was refused has rejected.
+    const refused = new Promise<void>((resolve) => {
+      refuse = () => setTimeout(resolve, 50);
+    });
+    const definition = workflow(async (ctx) => {
+      try {
+        await Promise.all([
+          ctx.step('other', {
+            input: null,
+            schema: z.string(),
+            run: () => {
+              if (broken) throw new Error('other failed');
+              return 'other';
+            },
+          }),
+          ctx.map(
+            'items',
+            ['short', 'long'],
+            { concurrency: 2, cancelSiblings: true, onError },
+            async (id) => {
+              await ctx.step(id, {
+                input: null,
+                schema: z.string(),
+                run: async ({ signal }) => {
+                  if (broken) await (id === 'short' ? closed : refused);
+                  signal.throwIfAborted();
+                  return id;
+                },
+              });
+              const next = ctx.step(`${id}-next`, {
+                input: null,
+                schema: z.null(),
+                run: () => null,
+              });
+              next.catch(refuse);
+              return hidden
+                ? next.catch(() => {
+                    throw new Error('it went wrong');
+                  })
+                : next;
+            },
+          ),
+        ]);
+        return 'done';
+      } finally {
+        close();
+      }
+    });
+    const run = { stateDir, runId: 'siblings', input: null };
+    await expect(runs.run(definition, run)).rejects.toThrow('other failed');
+    const { steps } = await readRun(run);
+    expect(
+      Object.fromEntries(Object.entries(steps).map(([id, { status }]) => [id, status])),
+    ).toEqual({ other: 'failed', 'items/0/short': 'completed', 'items/1/long': 'completed' });
+    broken = false;
+    expect(await runs.run(definition, { ...run, resume: true })).toMatchObject({
+      status: 'completed',
+      output: 'done',
+    });
+  },
+);
+
 tracked(
   'saves the failure of an item whose own step failed after the run had failed',
   async ({ stateDir, runs }) => {
