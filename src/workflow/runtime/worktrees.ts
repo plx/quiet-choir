@@ -770,10 +770,11 @@ export class RunWorktrees {
         stepId: id,
       });
       await this.recordSetupPaths(path, cache, invocation);
-      const readOnly = !('id' in parsed) && parsed.access === 'read';
-      // The tree a read-only call must leave as it is; setup may have modified tracked files.
-      let expected = base;
-      if (readOnly && this.policy.setup) {
+      // The tree a read-only call must leave as it is. It can differ from the base's before the call:
+      // setup may modify tracked files, and staging a file again can store it in another form, such
+      // as one committed with CRLF that .gitattributes now declares as text.
+      let expected: string | undefined;
+      if (!('id' in parsed) && parsed.access === 'read') {
         await this.stage(ledger, path, invocation);
         expected = commitId(await this.driver().text(path, ['write-tree'], invocation));
       }
@@ -801,7 +802,7 @@ export class RunWorktrees {
           const capture = { ...invocation, signal: new AbortController().signal };
           const git = this.driver();
           await this.stage(ledger, path, capture);
-          if (readOnly) {
+          if (expected !== undefined) {
             // Against the index, not HEAD, so a commit that the agent made counts as well.
             const changed = await git.run(
               path,

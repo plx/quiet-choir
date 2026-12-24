@@ -195,6 +195,28 @@ describe('a read-only isolated call', () => {
     expect(preview.output).toEqual(output);
   });
 
+  it('does not count a committed file that Git stores in another form when it is staged', async () => {
+    // Committed with CRLF before .gitattributes declared it as text, so staging it again changes it.
+    await writeFile(join(repo, 'win.txt'), 'a\r\nb\r\n');
+    await command('add', '--all');
+    await command('commit', '-qm', 'crlf');
+    await writeFile(join(repo, '.gitattributes'), '*.txt text\n');
+    await command('add', '.gitattributes');
+    await command('commit', '-qm', 'attributes');
+    const head = await command('rev-parse', 'HEAD');
+    let edit = false;
+    const { harness } = reader(async (cwd) => {
+      if (edit) await writeFile(join(cwd, 'win.txt'), 'a\r\nc\r\n');
+    });
+    const definition = workflow(async (ctx) => (await review(ctx)).worktree);
+    const { output } = await runWorkflow(definition, { ...options(harness), input: null });
+    expect(output).toEqual({ base: head, commit: null, ref: null, files: [] });
+    edit = true;
+    await expect(
+      runWorkflow(definition, { ...options(harness), runId: 'edits', input: null }),
+    ).rejects.toThrow(violation('modified win.txt'));
+  });
+
   it('does not count what setup changed or captureExclude names, but still sees the agent', async () => {
     let edit = false;
     const { harness } = reader(async (cwd) => {

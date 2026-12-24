@@ -93,12 +93,12 @@ external writes outside the isolated tree are not rolled back.
 ### Calls that only read
 
 `worktree: { base, access: 'read' }` declares that a gate, audit or review only reads its checkout.
-After the output validates, the runtime compares the checkout with its base instead of capturing it.
-An unchanged checkout returns the usual receipt, `{ base, commit: null, ref: null, files: [] }`. A
-changed one fails the attempt with kind `permission` and a message that names the files, up to ten.
-`retry.on: ['permission']` tries again in a fresh checkout, `onError: 'return'` settles the failure,
-and no snapshot commit or pin is made. So `value()` is safe here: no change can be lost with the
-receipt.
+After the output validates, the runtime compares the checkout with its state before the call instead
+of capturing it. An unchanged checkout returns the usual receipt,
+`{ base, commit: null, ref: null, files: [] }`. A changed one fails the attempt with kind
+`permission` and a message that names the files, up to ten. `retry.on: ['permission']` tries again
+in a fresh checkout, `onError: 'return'` settles the failure, and no snapshot commit or pin is made.
+So `value()` is safe here: no change can be lost with the receipt.
 
 ```ts
 const commit = integrated.commit;

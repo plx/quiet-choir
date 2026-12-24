@@ -162,9 +162,10 @@ completed, where neither `retry` nor `onError` could act on it. A per-call check
   any other: it can be retried or settled, and the attempt keeps its usage and session.
 - Its kind is `permission`, which `onPermissionDenied: 'fail'` already uses for an agent that went
   beyond its role. A new kind would add a value to every retry filter for no new decision.
-- It compares the staged tree with the base, through the same pathspecs as a capture. When
-  `worktrees.setup` is declared, it compares with the tree that setup left, so a setup that rewrites
-  a lockfile is not blamed on the agent.
+- It stages the checkout before the call and after it, through the same pathspecs as a capture, and
+  compares the two trees, not the second one with the base. So the agent is not blamed for a
+  lockfile that `worktrees.setup` rewrites, or for a committed file that Git stores in another form
+  when it is staged again, such as a CRLF file that `.gitattributes` now declares as text.
 - Only `'read'` enters the step identity, so other calls keep theirs. The default normalizes away.
 - `ctx.worktree` does not take it: a handle exists to be written by several effects.
 
