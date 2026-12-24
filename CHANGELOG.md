@@ -357,7 +357,7 @@
   whose completed Codex step used that `config` key must finish on the older build or be forked.
   Strict call sites refuse the option, named grants pin it, and under `requireGrants` a child role
   may narrow its parent's mode, takes a narrower one when it sets none, and cannot widen it. Run
-  records use schema revision 24.
+  records use schema revision 27.
 - Apply a registered harness's option transforms once (#620; amends ADR 0005). Options from a roster
   entry or `defaults.harnesses` went through the schema twice, so with `s => s + '!'` a roster call
   sent `a!!` where `bind` sent `a!`, and a transform to another type failed every call. A roster
