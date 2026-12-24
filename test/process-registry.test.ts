@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import * as fs from 'node:fs/promises';
-import { hostname, tmpdir } from 'node:os';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
 import {
   CliHarness,
   CheckpointError,
@@ -12,7 +12,6 @@ import {
   OrphanProcessesError,
   ProcessSupervisor,
   readRun,
-  runWorkflow,
   z,
   type HarnessProcess,
 } from '../src/index.js';
@@ -23,19 +22,15 @@ import { lockRun } from '../src/workflow/runtime/store.js';
 import { inspectProcesses } from '../src/workflow/runtime/process-registry.js';
 import { RunRefusedError } from '../src/workflow/runtime/run-errors.js';
 import { cappedHang } from './setup/hang.js';
+import { it } from './setup/state-dir.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
   return { ...actual, open: vi.fn(actual.open) };
 });
 const actualFs = await vi.importActual<typeof fs>('node:fs/promises');
-
-let directory: string;
 const children: ChildProcess[] = [];
 const context = { runId: 'run', stepId: 'review/3', attempt: 2 };
-beforeEach(async () => {
-  directory = await fs.mkdtemp(join(tmpdir(), 'quiet-choir-registry-'));
-});
 afterEach(async () => {
   vi.restoreAllMocks();
   for (const child of children.splice(0)) {
@@ -54,9 +49,8 @@ afterEach(async () => {
       await ended;
     }
   }
-  await fs.rm(directory, { recursive: true, force: true });
 });
-async function childProcess(): Promise<HarnessProcess> {
+async function childProcess(stateDir: string): Promise<HarnessProcess> {
   const child = spawn(
     process.execPath,
     ['-e', `process.on('SIGTERM', () => {}); console.log('ready'); ${cappedHang}`],
@@ -71,18 +65,18 @@ async function childProcess(): Promise<HarnessProcess> {
     pid: child.pid,
     pgid: child.pid,
     binary: 'fake-harness',
-    cwd: directory,
+    cwd: stateDir,
     startedAt: new Date().toISOString(),
     osStartTime: identity?.start ?? null,
   };
 }
-async function abandon(): Promise<void> {
+async function abandon(stateDir: string): Promise<void> {
   // A real crash marks both the legacy guard and the directory lock with the same dead pid, since
   // one process acquires both; fake death in both so recovery reaches the directory lock's orphan
   // handling instead of stopping at a guard that still looks alive.
   for (const path of [
-    join(directory, 'run', 'lock', 'owner.json'),
-    join(directory, 'run.json.lock', 'owner.json'),
+    join(stateDir, 'run', 'lock', 'owner.json'),
+    join(stateDir, 'run.json.lock', 'owner.json'),
   ]) {
     const owner = JSON.parse(await fs.readFile(path, 'utf8')) as Record<string, unknown>;
     await fs.writeFile(path, JSON.stringify({ ...owner, pid: 2_000_000_000, osStartTime: null }));
@@ -90,17 +84,19 @@ async function abandon(): Promise<void> {
 }
 
 describe.skipIf(process.platform === 'win32')('durable harness ownership', () => {
-  it('persists private run/step/attempt records and removes them only after reaping', async () => {
-    const lock = await lockRun(directory, 'run');
-    const child = await childProcess();
+  it('persists private run/step/attempt records and removes them only after reaping', async ({
+    stateDir,
+  }) => {
+    const lock = await lockRun(stateDir, 'run');
+    const child = await childProcess(stateDir);
     const lease = await lock.trackProcess(context, child);
-    const path = join(directory, 'run', 'lock', 'processes', `${String(child.pid)}.json`);
+    const path = join(stateDir, 'run', 'lock', 'processes', `${String(child.pid)}.json`);
     const raw = await fs.readFile(path, 'utf8');
     expect(JSON.parse(raw)).toMatchObject({ ...context, ...child });
     expect((await fs.stat(path)).mode & 0o777).toBe(0o600);
-    expect(
-      (await inspectRunOwnership({ stateDir: directory, runId: 'run' })).processes[0],
-    ).toMatchObject({ state: 'alive' });
+    expect((await inspectRunOwnership({ stateDir, runId: 'run' })).processes[0]).toMatchObject({
+      state: 'alive',
+    });
     await expect(lease.release()).rejects.toBeInstanceOf(OrphanProcessesError);
     const firstChild = children[0];
     if (!firstChild) throw new Error('Missing child');
@@ -111,7 +107,7 @@ describe.skipIf(process.platform === 'win32')('durable harness ownership', () =>
     await lease.release();
     await expect(fs.stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
     await lock();
-    expect(await inspectRunOwnership({ stateDir: directory, runId: 'run' })).toEqual({
+    expect(await inspectRunOwnership({ stateDir, runId: 'run' })).toEqual({
       locked: false,
       owner: null,
       processes: [],
@@ -119,31 +115,35 @@ describe.skipIf(process.platform === 'win32')('durable harness ownership', () =>
     });
   });
 
-  it('refuses recovery with live children, then kills confirmed orphans before replacing ownership', async () => {
-    const lock = await lockRun(directory, 'run');
-    const child = await childProcess();
+  it('refuses recovery with live children, then kills confirmed orphans before replacing ownership', async ({
+    stateDir,
+  }) => {
+    const lock = await lockRun(stateDir, 'run');
+    const child = await childProcess(stateDir);
     await lock.trackProcess(context, child);
-    await abandon();
-    const before = await fs.readFile(join(directory, 'run', 'lock', 'owner.json'), 'utf8');
-    await expect(lockRun(directory, 'run')).rejects.toMatchObject({
+    await abandon(stateDir);
+    const before = await fs.readFile(join(stateDir, 'run', 'lock', 'owner.json'), 'utf8');
+    await expect(lockRun(stateDir, 'run')).rejects.toMatchObject({
       code: 'run.orphans',
       runId: 'run',
     });
-    expect(await fs.readFile(join(directory, 'run', 'lock', 'owner.json'), 'utf8')).toBe(before);
+    expect(await fs.readFile(join(stateDir, 'run', 'lock', 'owner.json'), 'utf8')).toBe(before);
     expect(groupState(child)).toBe('alive');
-    const inspected = await inspectRunOwnership({ stateDir: directory, runId: 'run' });
+    const inspected = await inspectRunOwnership({ stateDir, runId: 'run' });
     expect(inspected.owner?.state).toBe('dead');
     expect(inspected.processes[0]?.state).toBe('alive');
-    const next = await lockRun(directory, 'run', { killOrphans: true, killGraceMs: 50 });
+    const next = await lockRun(stateDir, 'run', { killOrphans: true, killGraceMs: 50 });
     expect(groupState(child)).toBe('dead');
     await next();
   });
 
-  it('finishes stopping orphans after the first interrupt and leaves replacement work unstarted', async () => {
-    const lock = await lockRun(directory, 'run');
-    const child = await childProcess();
+  it('finishes stopping orphans after the first interrupt and leaves replacement work unstarted', async ({
+    stateDir,
+  }) => {
+    const lock = await lockRun(stateDir, 'run');
+    const child = await childProcess(stateDir);
     await lock.trackProcess(context, child);
-    await abandon();
+    await abandon(stateDir);
     const controller = new AbortController();
     const supervisor = new ProcessSupervisor();
     const send = process.kill.bind(process);
@@ -154,7 +154,7 @@ describe.skipIf(process.platform === 'win32')('durable harness ownership', () =>
       return sent;
     });
     await expect(
-      lockRun(directory, 'run', {
+      lockRun(stateDir, 'run', {
         killOrphans: true,
         killGraceMs: 50,
         signal: controller.signal,
@@ -163,65 +163,70 @@ describe.skipIf(process.platform === 'win32')('durable harness ownership', () =>
     ).rejects.toBe(reason);
     expect(groupState(child)).toBe('dead');
     expect(kill).toHaveBeenCalledWith(-child.pid, 'SIGKILL');
-    expect((await inspectRunOwnership({ stateDir: directory, runId: 'run' })).owner?.state).toBe(
-      'dead',
-    );
+    expect((await inspectRunOwnership({ stateDir, runId: 'run' })).owner?.state).toBe('dead');
     kill.mockClear();
     expect(supervisor.forceKill()).toEqual([]);
     expect(kill).not.toHaveBeenCalled();
-    const next = await lockRun(directory, 'run');
+    const next = await lockRun(stateDir, 'run');
     await next();
   });
 
-  it('never signals a reused PID and permits recovery without stopping the unrelated process', async () => {
-    const lock = await lockRun(directory, 'run');
-    const child = await childProcess();
+  it('never signals a reused PID and permits recovery without stopping the unrelated process', async ({
+    stateDir,
+  }) => {
+    const lock = await lockRun(stateDir, 'run');
+    const child = await childProcess(stateDir);
     await lock.trackProcess(context, { ...child, osStartTime: 'earlier OS birth identity' });
-    await abandon();
-    expect(
-      (await inspectRunOwnership({ stateDir: directory, runId: 'run' })).processes[0]?.state,
-    ).toBe('reused');
+    await abandon(stateDir);
+    expect((await inspectRunOwnership({ stateDir, runId: 'run' })).processes[0]?.state).toBe(
+      'reused',
+    );
     const kill = vi.spyOn(process, 'kill');
-    const next = await lockRun(directory, 'run', { killOrphans: true, killGraceMs: 50 });
+    const next = await lockRun(stateDir, 'run', { killOrphans: true, killGraceMs: 50 });
     expect(kill.mock.calls.every(([, signal]) => signal === 0)).toBe(true);
     expect(groupState(child)).toBe('alive');
     await next();
   });
 
-  it('retains unconfirmed identity and malformed process records without sending signals', async () => {
-    const lock = await lockRun(directory, 'run');
-    const child = await childProcess();
+  it('retains unconfirmed identity and malformed process records without sending signals', async ({
+    stateDir,
+  }) => {
+    const lock = await lockRun(stateDir, 'run');
+    const child = await childProcess(stateDir);
     await lock.trackProcess(context, { ...child, osStartTime: null });
-    await abandon();
-    const path = join(directory, 'run', 'lock', 'processes', 'malformed.json');
+    await abandon(stateDir);
+    const path = join(stateDir, 'run', 'lock', 'processes', 'malformed.json');
     await fs.writeFile(path, '{bad');
     const kill = vi.spyOn(process, 'kill');
     await expect(
-      lockRun(directory, 'run', { killOrphans: true, killGraceMs: 10 }),
+      lockRun(stateDir, 'run', { killOrphans: true, killGraceMs: 10 }),
     ).rejects.toBeInstanceOf(OrphanProcessesError);
     expect(kill.mock.calls.every(([, signal]) => signal === 0)).toBe(true);
-    const result = await inspectRunOwnership({ stateDir: directory, runId: 'run' });
+    const result = await inspectRunOwnership({ stateDir, runId: 'run' });
     expect(result.processes.map((entry) => entry.state)).toEqual(['unknown', 'unknown']);
     expect(await fs.readFile(path, 'utf8')).toBe('{bad');
-    expect(await fs.readdir(join(directory, 'run', 'lock'))).not.toContain('recovery');
+    expect(await fs.readdir(join(stateDir, 'run', 'lock'))).not.toContain('recovery');
   });
 
-  it('retains children on release and allows recovery while the original embedder is still alive', async () => {
-    const lock = await lockRun(directory, 'run');
-    const child = await childProcess();
+  it('retains children on release and allows recovery while the original embedder is still alive', async ({
+    stateDir,
+  }) => {
+    const lock = await lockRun(stateDir, 'run');
+    const child = await childProcess(stateDir);
     await lock.trackProcess(context, child);
     await expect(lock()).rejects.toBeInstanceOf(OrphanProcessesError);
-    expect((await inspectRunOwnership({ stateDir: directory, runId: 'run' })).owner?.state).toBe(
-      'released',
-    );
-    const next = await lockRun(directory, 'run', { killOrphans: true, killGraceMs: 10 });
+    expect((await inspectRunOwnership({ stateDir, runId: 'run' })).owner?.state).toBe('released');
+    const next = await lockRun(stateDir, 'run', { killOrphans: true, killGraceMs: 10 });
     expect(groupState(child)).toBe('dead');
     await next();
   });
 
-  it('treats registry write failure as infrastructure failure instead of retry or settled data', async () => {
-    const binary = join(directory, 'fake');
-    const executed = join(directory, 'executed');
+  it('treats registry write failure as infrastructure failure instead of retry or settled data', async ({
+    stateDir,
+    runs,
+  }) => {
+    const binary = join(stateDir, 'fake');
+    const executed = join(stateDir, 'executed');
     await fs.writeFile(
       binary,
       `#!/usr/bin/env node\nif (process.argv.includes('--version')) { console.log('1.0.0'); process.exit(0); }\nprocess.stdin.on('data', () => require('node:fs').writeFileSync(${JSON.stringify(executed)}, 'unexpected')); ${cappedHang}`,
@@ -251,9 +256,9 @@ describe.skipIf(process.platform === 'win32')('durable harness ownership', () =>
     });
     let error: unknown;
     try {
-      await runWorkflow(workflow, {
+      await runs.run(workflow, {
         runId: 'run',
-        stateDir: directory,
+        stateDir,
         input: null,
         harness: {
           invoke: (request, invocation) => {
@@ -272,34 +277,36 @@ describe.skipIf(process.platform === 'win32')('durable harness ownership', () =>
     expect((error as CheckpointError).message).toContain('disk full');
     expect(calls).toBe(1);
     expect(await fs.readFile(executed, 'utf8').catch(() => null)).toBeNull();
-    expect((await readRun({ stateDir: directory, runId: 'run' })).steps['call']?.status).not.toBe(
+    expect((await readRun({ stateDir, runId: 'run' })).steps['call']?.status).not.toBe(
       'settled-failed',
     );
     opened.mockRestore();
   });
 });
 
-it('reports incomplete and remote ownership without claiming local child identities', async () => {
-  const lockPath = join(directory, 'run', 'lock');
+it('reports incomplete and remote ownership without claiming local child identities', async ({
+  stateDir,
+}) => {
+  const lockPath = join(stateDir, 'run', 'lock');
   await fs.mkdir(lockPath, { recursive: true });
-  expect((await inspectRunOwnership({ stateDir: directory, runId: 'run' })).warning).toBeTruthy();
+  expect((await inspectRunOwnership({ stateDir, runId: 'run' })).warning).toBeTruthy();
   await fs.writeFile(
     join(lockPath, 'owner.json'),
     JSON.stringify({ pid: process.pid, token: 'remote', host: `${hostname()}-remote` }),
   );
-  expect((await inspectRunOwnership({ stateDir: directory, runId: 'run' })).owner?.state).toBe(
-    'remote',
-  );
+  expect((await inspectRunOwnership({ stateDir, runId: 'run' })).owner?.state).toBe('remote');
 });
 
-it('observes records of any owner token when the lock has no readable owner', async () => {
-  const lockPath = join(directory, 'run', 'lock');
+it('observes records of any owner token when the lock has no readable owner', async ({
+  stateDir,
+}) => {
+  const lockPath = join(stateDir, 'run', 'lock');
   await fs.mkdir(join(lockPath, 'processes'), { recursive: true });
   const record = {
     pid: 2_000_000_000,
     pgid: 2_000_000_000,
     binary: 'fake-harness',
-    cwd: directory,
+    cwd: stateDir,
     startedAt: new Date().toISOString(),
     osStartTime: null,
     runId: 'run',
@@ -328,33 +335,36 @@ describe('inspecting a lock without a readable owner', () => {
     ['corrupt', '{'],
   ] as const;
 
-  it.each(owners)('lists its child records when owner.json is %s', async (_case, owner) => {
-    const child = await childProcess();
-    const lockPath = join(directory, 'run', 'lock');
-    await fs.mkdir(join(lockPath, 'processes'), { recursive: true });
-    if (owner !== undefined) await fs.writeFile(join(lockPath, 'owner.json'), owner);
-    await fs.writeFile(
-      join(lockPath, 'processes', `${String(child.pid)}.json`),
-      JSON.stringify({ ...child, ...context, ownerToken: 'whoever' }),
-    );
-    await fs.writeFile(join(lockPath, 'processes', '0.json'), 'not json');
-    const ownership = await inspectRunOwnership({ stateDir: directory, runId: 'run' });
-    expect(ownership).toMatchObject({ locked: true, owner: null });
-    expect(ownership.warning).toBeTruthy();
-    expect(ownership.processes).toMatchObject([
-      { file: '0.json', process: null, state: 'unknown' },
-      { process: { pid: child.pid, stepId: 'review/3' }, state: 'alive' },
-    ]);
-    // The hint agrees with what unlock does, and the recovery verdict does not change.
-    expect(unlockAdvice(ownership)).toBeNull();
-    expect(classifyRecovery(ownership)).toBe('held');
-    await expect(unlockRun({ runId: 'run', stateDir: directory })).rejects.toMatchObject({
-      code: 'run.orphans',
-    });
-  });
+  it.for(owners)(
+    'lists its child records when owner.json is %s',
+    async ([, owner], { stateDir }) => {
+      const child = await childProcess(stateDir);
+      const lockPath = join(stateDir, 'run', 'lock');
+      await fs.mkdir(join(lockPath, 'processes'), { recursive: true });
+      if (owner !== undefined) await fs.writeFile(join(lockPath, 'owner.json'), owner);
+      await fs.writeFile(
+        join(lockPath, 'processes', `${String(child.pid)}.json`),
+        JSON.stringify({ ...child, ...context, ownerToken: 'whoever' }),
+      );
+      await fs.writeFile(join(lockPath, 'processes', '0.json'), 'not json');
+      const ownership = await inspectRunOwnership({ stateDir, runId: 'run' });
+      expect(ownership).toMatchObject({ locked: true, owner: null });
+      expect(ownership.warning).toBeTruthy();
+      expect(ownership.processes).toMatchObject([
+        { file: '0.json', process: null, state: 'unknown' },
+        { process: { pid: child.pid, stepId: 'review/3' }, state: 'alive' },
+      ]);
+      // The hint agrees with what unlock does, and the recovery verdict does not change.
+      expect(unlockAdvice(ownership)).toBeNull();
+      expect(classifyRecovery(ownership)).toBe('held');
+      await expect(unlockRun({ runId: 'run', stateDir })).rejects.toMatchObject({
+        code: 'run.orphans',
+      });
+    },
+  );
 
-  it('reports one unknown entry when the records cannot be listed', async () => {
-    const lockPath = join(directory, 'run', 'lock');
+  it('reports one unknown entry when the records cannot be listed', async ({ stateDir }) => {
+    const lockPath = join(stateDir, 'run', 'lock');
     await fs.mkdir(lockPath, { recursive: true });
     await fs.writeFile(join(lockPath, 'processes'), 'not a directory');
     // The same holds behind a readable, dead owner.
@@ -363,7 +373,7 @@ describe('inspecting a lock without a readable owner', () => {
       JSON.stringify({ pid: 2_000_000_000, host: hostname(), token: 't' }),
     ]) {
       await fs.writeFile(join(lockPath, 'owner.json'), owner);
-      const ownership = await inspectRunOwnership({ stateDir: directory, runId: 'run' });
+      const ownership = await inspectRunOwnership({ stateDir, runId: 'run' });
       expect(ownership).toMatchObject({
         owner: null,
         processes: [{ file: 'processes', process: null, state: 'unknown' }],
