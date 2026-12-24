@@ -353,10 +353,12 @@ describe('std.claude shells and Web', () => {
     ];
     const reader = (inspect: readonly string[]): unknown =>
       capabilityKeys(claude.shell([...inspect, ...bash.nodeCheck]));
+    const clean = bash.rule('git', 'clean', '-f', '--');
     const epicEditor = capabilityKeys(
       claude.editShell([
         ...epicInspect,
         ...bash.nodeCheck,
+        clean,
         ...bash.gitCommit,
         ...bash.npmInstall,
         ...bash.npmRun('build', 'typecheck', 'lint', 'packages:rehearse'),
@@ -366,6 +368,7 @@ describe('std.claude shells and Web', () => {
       claude.editShell([
         ...mergeInspect,
         ...bash.nodeCheck,
+        clean,
         ...bash.gitCommit,
         ...bash.gitRebase,
         ...[...bash.npmInstall].reverse(),
