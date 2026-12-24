@@ -591,23 +591,21 @@ export function githubWrites(
           ...(issueKey === null ? {} : { parentConflict: null }),
         };
         if (wanted === null) return result;
-        const link = (childId: string) =>
-          gh.write(
+        // A fresh issue has no parent. If something links it first, or fills the parent, addSubIssue
+        // refuses, and the retry finds the issue and reads both again.
+        const { id: childId, parent: current } =
+          found === undefined
+            ? { id: issue.node_id, parent: null }
+            : (await gh.read(parentReadArgv(repo, issue.number), parentReadResponseSchema)).data
+                .repository.child;
+        const decision = parentDecision(current, wanted);
+        // Data, not a failure: GitHub would refuse the link on every retry and resume (#876).
+        if (decision === 'full') return { ...result, parent: null };
+        if (decision === 'link')
+          await gh.write(
             graphqlWrite(repo, ADD_SUB_ISSUE_MUTATION, { issueId: wanted.id, subIssueId: childId }),
             addSubIssueResponseSchema,
           );
-        if (found === undefined) {
-          // A fresh issue has no parent. If something links it first, addSubIssue refuses and the
-          // retry takes the found path below, which reads the parent.
-          await link(issue.node_id);
-          return result;
-        }
-        const { child } = (
-          await gh.read(parentReadArgv(repo, issue.number), parentReadResponseSchema)
-        ).data.repository;
-        const current = child.parent;
-        const decision = parentDecision(current, wanted);
-        if (decision === 'link') await link(child.id);
         if (decision !== 'different' || current === null) return result;
         const repository = current.repository.nameWithOwner;
         if (issueKey !== null)

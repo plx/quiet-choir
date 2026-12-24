@@ -157,6 +157,14 @@ export default defineWorkflow({
           `the checklist of #${String(E)} kept changing; the line of #${String(ticket)} is not ticked`,
         );
     };
+    // GitHub allows a parent 100 sub-issues; past that, an issue is filed without the link (#876)
+    // and the epic's checklist line is what makes it one of the epic's tickets.
+    const noteUnlinked = (epic: number, issues: readonly { readonly number: number }[]): void => {
+      if (issues.length)
+        record.notes.push(
+          `#${String(epic)} already has the 100 sub-issues GitHub allows; ${refs(issues.map((i) => i.number))} not linked to it`,
+        );
+    };
     // The snapshot is frozen within a run, which pins the candidate; a new run reads it again.
     const survey = async (prefer: number | null, ...key: string[]) => {
       const headRefPrefix = ticketPrefix(E, A.branchPrefix);
@@ -525,6 +533,7 @@ export default defineWorkflow({
         if (!keys.length || writeups.some((w) => w === undefined))
           return blocked('split', 'slice write-ups missing or incomplete');
         const filed: { number: number; title: string }[] = [];
+        const unlinked: typeof filed = [];
         for (const [i, w] of writeups.entries()) {
           if (w === undefined) continue;
           const body = withDependency(
@@ -548,8 +557,11 @@ export default defineWorkflow({
               'split',
               `#${String(slice.number)} was filed as this slice but now belongs to ${elsewhere.repository}#${String(elsewhere.number)}`,
             );
-          filed.push({ number: slice.number, title: w.title });
+          const entry = { number: slice.number, title: w.title };
+          filed.push(entry);
+          if (slice.parent === null) unlinked.push(entry);
         }
+        noteUnlinked(E, unlinked);
         const entries = { repo, epic: E, parent: n, entries: filed };
         if ((await insertChecklist(ctx, id('checklist'), entries)) === 'contended')
           record.notes.push(
@@ -804,6 +816,7 @@ export default defineWorkflow({
           schema: Writeups([firstKey, ...otherKeys]),
         });
         const filed: Filed[] = [];
+        const unlinked: { number: number; title: string }[] = [];
         for (const item of items) {
           const key = item.key;
           const draft = drafted.ok ? drafted.value.issues.find((w) => w.key === key) : undefined;
@@ -868,6 +881,8 @@ export default defineWorkflow({
             ctx.log(
               `Follow-up #${String(issue.number)} stays under ${elsewhere.repository}#${String(elsewhere.number)}, not #${String(parent)}`,
             );
+          else if (issue.parent === null)
+            unlinked.push({ number: issue.number, title: draft.title });
           filed.push({
             key,
             number: issue.number,
@@ -875,6 +890,15 @@ export default defineWorkflow({
             action: issue.created ? 'created' : 'existing',
             error: null,
           });
+        }
+        noteUnlinked(parent, unlinked);
+        if (unlinked.length) {
+          const entries = { repo, epic: parent, parent: null, entries: unlinked };
+          const listing = await insertChecklist(ctx, id('followups', 'checklist'), entries);
+          if (listing === 'contended')
+            record.notes.push(
+              `the checklist of #${String(parent)} kept changing; it does not list ${refs(unlinked.map((f) => f.number))}`,
+            );
         }
         return filed;
       };

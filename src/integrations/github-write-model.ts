@@ -204,13 +204,19 @@ export interface GithubIssueCreateResult {
   readonly nodeId: string;
   /** Whether this attempt created it; false when an earlier attempt's marked issue was found. */
   readonly created: boolean;
-  /** The requested parent, now linked, or null when none was requested. */
+  /**
+   * The requested parent, now linked; null when none was requested, or when the parent already has
+   * the 100 sub-issues GitHub allows, so the issue is filed without the link.
+   */
   readonly parent: number | null;
 }
 
 /** Result of `issue.create` with a `key`. */
 export interface GithubKeyedIssueCreateResult extends Omit<GithubIssueCreateResult, 'parent'> {
-  /** The requested parent, now linked; null when none was requested or `parentConflict` is set. */
+  /**
+   * The requested parent, now linked; null when none was requested, when `parentConflict` is set, or
+   * when the parent already has the 100 sub-issues GitHub allows.
+   */
   readonly parent: number | null;
   /**
    * The other parent of an issue that was found and is already a sub-issue elsewhere, which is
@@ -445,18 +451,29 @@ export function findFiled<
   return issues.find((row) => row.state === 'open' && row.body?.includes(marker) === true);
 }
 
+/**
+ * Sub-issues GitHub allows under one parent, as it documents:
+ * https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/adding-sub-issues
+ */
+const SUB_ISSUE_LIMIT = 100;
+
 /** What `issue.create` does about `parent`. @internal */
-export type ParentDecision = 'same' | 'link' | 'different';
+export type ParentDecision = 'same' | 'link' | 'full' | 'different';
 
 /**
- * Compare the issue's current parent with the wanted one by node ID: already linked, unlinked
- * (link it), or linked elsewhere (never moved). @internal
+ * Compare the issue's current parent with the wanted one by node ID: already linked, unlinked (link
+ * it, or leave it when the wanted parent is full), or linked elsewhere (never moved). A wanted parent
+ * without a count is taken to have room; GitHub always sends one, a fixture may not. @internal
  */
 export function parentDecision(
   current: { readonly id: string } | null,
-  wanted: { readonly id: string },
+  wanted: {
+    readonly id: string;
+    readonly subIssuesSummary?: { readonly total: number } | undefined;
+  },
 ): ParentDecision {
-  if (current === null) return 'link';
+  if (current === null)
+    return (wanted.subIssuesSummary?.total ?? 0) >= SUB_ISSUE_LIMIT ? 'full' : 'link';
   return current.id === wanted.id ? 'same' : 'different';
 }
 
@@ -630,11 +647,11 @@ mutation($threadId: ID!) {
   resolveReviewThread(input: { threadId: $threadId }) { thread { isResolved } }
 }`);
 
-/** The wanted parent's node ID. @internal */
+/** The wanted parent's node ID and how many sub-issues it has, closed ones included. @internal */
 export const PARENT_ID_QUERY: string = compact(`
 query($owner: String!, $name: String!, $parent: Int!) {
   repository(owner: $owner, name: $name) {
-    wanted: issue(number: $parent) { id number }
+    wanted: issue(number: $parent) { id number subIssuesSummary { total } }
   }
 }`);
 
@@ -868,11 +885,16 @@ export const parentReadResponseSchema = z.object({
   }),
 });
 
-/** The wanted parent's node ID read. @internal */
+/** The wanted parent's node ID and sub-issue count read. @internal */
 export const parentIdResponseSchema = z.object({
   data: z.object({
     repository: z.object({
-      wanted: z.object({ id: z.string(), number: issueNumber }),
+      wanted: z.object({
+        id: z.string(),
+        number: issueNumber,
+        // Optional for fixtures recorded before the read asked for it; see parentDecision.
+        subIssuesSummary: z.object({ total: z.int().nonnegative() }).optional(),
+      }),
     }),
   }),
 });

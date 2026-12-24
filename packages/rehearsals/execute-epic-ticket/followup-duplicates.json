@@ -48,12 +48,20 @@
         "title": "Test widgets without content",
         "action": "duplicate",
         "error": null
+      },
+      {
+        "key": "f6",
+        "number": 63,
+        "title": "Translate the widget",
+        "action": "created",
+        "error": null
       }
     ],
     "followupEpic": 50,
     "blocked": {
       "stage": "publish",
       "reason": "follow-up(s) f1 (claimed duplicate #9 is the ticket itself), f2 (claimed duplicate #7 is the epic), f3 (claimed duplicate #60 does not exist), f4 (claimed duplicate #61 is CLOSED) not filed; re-running is safe, since filing finds the open issues an earlier run filed"
-    }
+    },
+    "notes": ["#50 already has the 100 sub-issues GitHub allows; #63 not linked to it"]
   }
 }

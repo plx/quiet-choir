@@ -476,7 +476,8 @@ export interface GithubIssueWrites {
    * first, so a parent that does not exist (or is a pull request) throws before any write. A new
    * issue is then linked with `addSubIssue`. An issue found by its marker has its parent read: link
    * it when it has none, do nothing when it already is `parent`, and throw without any write when
-   * it has a different parent.
+   * it has a different parent. A parent that already has the 100 sub-issues GitHub allows gets no
+   * link: the issue is filed, and `parent` is null in the result.
    *
    * With `key`, an open issue of the viewer that carries the key is found as well, whichever run or
    * step filed it, so a run started again under a new run ID does not file it twice. It is returned

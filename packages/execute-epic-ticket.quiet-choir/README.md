@@ -236,6 +236,9 @@ without a `ticket` or an unknown `until` fails before the run starts.
   and the filed follow-ups are listed from a template before the footer.
 - **Slices** are filed as sub-issues of the epic with `issue.create` (one that an earlier run filed
   is reused and linked to the epic), then one checklist step lists them after the parent.
+- **A full epic.** GitHub allows 100 sub-issues per parent. A slice or follow-up past that is filed
+  without the link, its epic's checklist lists it, and `notes` names it. The survey reads tickets
+  that only the checklist names, so nothing else changes.
 
 ## Known limitations
 
@@ -273,20 +276,22 @@ verify-on-pr criterion and a follow-up, publish, then the merge-down child landi
 clean-land rules under `land/`, whose reviewer is told the plan's approach, and the report),
 `followup-duplicates` (the scribe calls each of five follow-ups a duplicate: the ticket itself, the
 epic, a missing and a closed issue are refused and only an open one counts, so the run blocks at
-`publish` before the push), `obsolete-closed` (the skeptic agrees; close and tick), `needs-decision`
-(comment, ensure and add the label), `split` (two slices filed, the second depending on the first,
-the checklist insert and the split marker), `epic-done`, `stalled`, `task-list` (an epic with no
-sub-issues: its checklist's issues are read, and one is closed and one held), `mixed-epic` (a ticket
-of another epic that only the checklist names is picked, beside a deleted one and a pull request),
-`unreadable-outside` (a dependency that 404s counts as open, and an unrelated ready ticket is still
-picked), `conventions` (with `branchPrefix` and `holdLabels`, a PR named by the prefix puts its
-ticket in flight, and the given label and `needs-decision` hold theirs) and `toolchain`
-(`ready-landed`'s fixtures with a `toolchain` input: the planner, the implementer and the landing
-child's reviewer get its shell rules and guidance and no npm ones). Every agent call and command is
-answered by the fixtures (`"commands": "fixture"`) and no rule may go unused. For `ready-landed` and
-`toolchain` the script also requires the `land` frame of `merge-down-pr` to be completed in the
-dry-run report's `summary`, which has the shape of `workflow inspect --json --summary`. It runs in
-`npm run check` and in the Package rehearsals CI job.
+`publish` before the push; a sixth is filed under a full follow-up epic and listed in its
+checklist), `obsolete-closed` (the skeptic agrees; close and tick), `needs-decision` (comment,
+ensure and add the label), `split` (two slices filed, the second depending on the first and finding
+the epic full, the checklist insert and the split marker), `epic-done`, `stalled`, `task-list` (an
+epic with no sub-issues: its checklist's issues are read, and one is closed and one held),
+`mixed-epic` (a ticket of another epic that only the checklist names is picked, beside a deleted one
+and a pull request), `unreadable-outside` (a dependency that 404s counts as open, and an unrelated
+ready ticket is still picked), `conventions` (with `branchPrefix` and `holdLabels`, a PR named by
+the prefix puts its ticket in flight, and the given label and `needs-decision` hold theirs) and
+`toolchain` (`ready-landed`'s fixtures with a `toolchain` input: the planner, the implementer and
+the landing child's reviewer get its shell rules and guidance and no npm ones). Every agent call and
+command is answered by the fixtures (`"commands": "fixture"`) and no rule may go unused. For
+`ready-landed` and `toolchain` the script also requires the `land` frame of `merge-down-pr` to be
+completed in the dry-run report's `summary`, which has the shape of
+`workflow inspect --json --summary`. It runs in `npm run check` and in the Package rehearsals CI
+job.
 
 ## Measurements
 

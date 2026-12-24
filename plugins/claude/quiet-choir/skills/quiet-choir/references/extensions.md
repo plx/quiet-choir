@@ -487,7 +487,8 @@ issue is linked at once, and a found issue's parent is looked up (another parent
 `issue.create` searches only the viewer's issues, so keep one `gh` account across a retry or resume.
 Its `key`, a name you choose for the issue, also finds an open issue that another run filed with the
 same key, so a run started again under a new run ID does not file it twice; another parent then
-comes back as `parentConflict` instead of throwing.
+comes back as `parentConflict` instead of throwing. A `parent` that already has the 100 sub-issues
+GitHub allows gets no link, and the result has `parent: null`.
 `gh.issue.close(id, { number, comment?, reason? })`, `gh.issue.reopen(id, { number, comment? })` and
 `gh.alert.dismiss(id, { number, comment, reason? })` read the state and act only when it still needs
 to change, returning `acted: false` or `dismissed: false` otherwise.

@@ -84,6 +84,10 @@
           {
             "title": "Test empty widgets",
             "detail": "test/widget.test.ts has no empty case."
+          },
+          {
+            "title": "Translate the widget",
+            "detail": "src/widget.ts:52 has English text."
           }
         ],
         "notes": ["Focused tests pass."]
@@ -127,6 +131,13 @@
             "title": "Test empty widgets",
             "label": "enhancement",
             "body": "## Summary\n\ntest/widget.test.ts has no empty case."
+          },
+          {
+            "key": "f6",
+            "duplicateOf": 0,
+            "title": "Translate the widget",
+            "label": "enhancement",
+            "body": "## Summary\n\nsrc/widget.ts:52 has English text."
           }
         ]
       }
@@ -579,6 +590,110 @@
         "title": "Test widgets without content",
         "state": "open",
         "repository_url": "https://api.github.com/repos/acme/widgets"
+      }
+    },
+    {
+      "step": "ticket/9/followups/f6/file",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "call": 1,
+      "json": {
+        "data": {
+          "repository": {
+            "wanted": {
+              "id": "I_50",
+              "number": 50,
+              "subIssuesSummary": {
+                "total": 100
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "ticket/9/followups/f6/file",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "call": 2,
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "epic-bot"
+          },
+          "repository": {
+            "nameWithOwner": "acme/widgets",
+            "isPrivate": false,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {
+              "name": "main"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "ticket/9/followups/f6/file",
+      "argvPrefix": [
+        "gh",
+        "api",
+        "repos/acme/widgets/issues?creator=epic-bot&state=all&sort=created&direction=desc&per_page=100&page=1"
+      ],
+      "json": []
+    },
+    {
+      "step": "ticket/9/followups/f6/file",
+      "argvPrefix": ["gh", "api", "-X", "POST", "repos/acme/widgets/issues"],
+      "json": {
+        "number": 63,
+        "html_url": "https://github.com/acme/widgets/issues/63",
+        "node_id": "I_63"
+      }
+    },
+    {
+      "step": "ticket/9/followups/checklist/read/1",
+      "json": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 50,
+              "title": "Epic: enhancements, wave 3",
+              "state": "OPEN",
+              "body": "## Items\n\n- [ ] #48 Resize the widget\n",
+              "url": "https://github.com/acme/widgets/issues/50",
+              "author": {
+                "login": "octo-human",
+                "__typename": "User"
+              },
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "ticket/9/followups/checklist/edit/1",
+      "argvPrefix": ["gh", "api", "graphql"],
+      "json": {
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 50,
+              "title": "Epic: enhancements, wave 3",
+              "body": "## Items\n\n- [ ] #48 Resize the widget\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "ticket/9/followups/checklist/edit/1",
+      "argvPrefix": ["gh", "api", "-X", "PATCH", "repos/acme/widgets/issues/50"],
+      "json": {
+        "number": 50
       }
     }
   ],

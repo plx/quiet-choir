@@ -113,6 +113,12 @@
   there at the wrong moment failed the whole run. The fetch now runs up to four times within a few
   seconds. The message of Git 2.51 to 2.53 for the same race is recognized too. Any other failure
   still fails at once.
+- File an issue without its link when the `parent` of `gh.issue.create` already has the 100
+  sub-issues GitHub allows (#876; amends ADR 0046). The issue was created, the link was refused, and
+  every retry and resume asked for it again, so the step never completed. The result now has
+  `parent: null`: check it if you pass a `parent`. A run that is stuck there completes when you
+  resume it. The execute-epic-ticket package then lists such an issue in the epic's checklist and
+  says so in `notes`.
 - Build the rosters of the bundled merge-down and execute-epic-ticket packages from
   `quiet-choir/std` (#671): `std.claude.shell` and `editShell`, `std.bash`, `std.tiers` and
   `std.limits`. Every entry keeps its tools, rules, model, effort and limits, so completed agent
