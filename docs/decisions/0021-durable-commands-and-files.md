@@ -125,7 +125,12 @@ shape with the other end empty. Choices:
 - **Older records keep their joined text.** The join cannot be found again, so nothing converts it.
 
 The nested shapes are record schema revision 31 ([ADR 0052](0052-run-record-schema-revision.md)).
-Native protocols do not change: their streams are text, and one past its cap fails the call.
+
+Native protocols keep text: one that prints past its cap still fails its call, and that failure
+keeps only the end of the stream, because text cannot mark a gap. In `quiet-choir/harness-kit`, a
+`ProcessRequest` therefore always gives text, so adapters do not have to handle excerpts. The
+captures that let a longer stream finish are in a request type of their own,
+`CommandProcessRequest`.
 
 ## Amendment: permissions of written files (#798)
 

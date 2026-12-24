@@ -6,7 +6,10 @@ import { outputLimitError } from './output-limit.js';
 import type { CapturedOutput } from '../workflow/runtime/exec-model.js';
 import type { HarnessInvocation, HarnessProcess } from '../workflow/runtime/model.js';
 
-/** Resource limits and command details for a single headless invocation. */
+/**
+ * Resource limits and command details for a single headless invocation, whose streams are text. A
+ * {@link CommandProcessRequest} may also keep the ends of a longer stream.
+ */
 export interface ProcessRequest {
   /** Incremental protocol capture, with backpressure and no buffered stdout. */
   readonly stream?: {
@@ -25,11 +28,11 @@ export interface ProcessRequest {
   readonly inheritEnv?: boolean;
   /**
    * What `maxOutputBytes` caps. `combined-error`, the default for native protocols, stops the
-   * process when both streams together pass it. The others cap each stream, for commands: `error`
-   * stops the process, while `truncate`, `head` and `tail` let it finish and keep both ends, only
-   * the start or only the end of a longer stream.
+   * process when both streams together pass it; the error's `processResult` then keeps the end of a
+   * stream longer than the cap. `error` caps each stream on its own and stops the process too; its
+   * `processResult` keeps both ends of such a stream, as an `OutputExcerpt`.
    */
-  readonly capture?: 'combined-error' | 'truncate' | 'head' | 'tail' | 'error';
+  readonly capture?: 'combined-error' | 'error';
   /** Arguments passed directly to the executable without a shell. */
   readonly args: readonly string[];
   /** Working directory for the executable. */
@@ -64,11 +67,20 @@ export interface ProcessRequest {
   readonly trackProcess?: HarnessInvocation['trackProcess'];
 }
 
+/** A process whose streams are capped each on its own, as those of a `ctx.exec` command are. */
+export interface CommandProcessRequest extends Omit<ProcessRequest, 'capture' | 'stream'> {
+  /**
+   * What to do with a stream longer than `maxOutputBytes`. `error` stops the process, as in a
+   * {@link ProcessRequest}. The others let it finish, and the stream is an `OutputExcerpt` in the
+   * result: `truncate` keeps both of its ends, `head` only the start and `tail` only the end.
+   */
+  readonly capture: 'truncate' | 'head' | 'tail' | 'error';
+}
+
 /**
- * Captured output and termination status for a bounded process. Its streams are text under the
- * default `combined-error` capture and in streaming mode, where a failed or streaming invocation
- * keeps the end of a longer stream. Under the other captures a stream longer than its cap is an
- * `OutputExcerpt`.
+ * Captured output and termination status for a bounded process. The streams of a
+ * {@link ProcessRequest} are text; in streaming mode stdout is empty and stderr keeps its end. A
+ * stream of a {@link CommandProcessRequest} is an `OutputExcerpt` when it was longer than its cap.
  */
 export interface ProcessResult<TOutput extends CapturedOutput = string> {
   /** Leader exit code, or null when terminated by signal. */
@@ -102,12 +114,12 @@ function launchError(binary: string, cause: unknown): Error {
 }
 
 /** Settle independently of inherited pipes, reaping the owned group on every exit path. */
+export function runProcess(request: ProcessRequest): Promise<ProcessResult>;
+/** Run a command, and keep the ends of a stream longer than its cap apart. */
+export function runProcess(request: CommandProcessRequest): Promise<ProcessResult<CapturedOutput>>;
 export function runProcess(
-  request: ProcessRequest & { readonly capture?: 'combined-error' },
-): Promise<ProcessResult>;
-/** Run a command whose streams are capped each on its own; see {@link ProcessRequest.capture}. */
-export function runProcess(request: ProcessRequest): Promise<ProcessResult<CapturedOutput>>;
-export function runProcess(request: ProcessRequest): Promise<ProcessResult<CapturedOutput>> {
+  request: ProcessRequest | (CommandProcessRequest & { readonly stream?: undefined }),
+): Promise<ProcessResult<CapturedOutput>> {
   request.signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const started = performance.now();

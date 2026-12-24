@@ -153,7 +153,11 @@
   too: they still compile, and a cut one prints `[object Object]`. `overflow: 'fail'` now also
   refuses a step that completed earlier with incomplete output, as `std.exec.git` did.
   `std.exec.check` saves the end of a long stream, not both ends. A custom `ProcessRunner` gets the
-  new `capture` values `head` and `tail`. Completed steps replay unchanged. The record schema
+  new `capture` values `head` and `tail`. For adapters, `runProcess` in `quiet-choir/harness-kit`
+  still returns text for a `ProcessRequest`. The capture `truncate`, with the new `head` and `tail`,
+  moved to the new type `CommandProcessRequest`, whose result has excerpts. When a call passes its
+  cap under the default capture, the error's `processResult` now keeps only the end of a stream, and
+  under `capture: 'error'` it has an excerpt. Completed steps replay unchanged. The record schema
   revision is 29.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with

@@ -219,6 +219,15 @@ describe('published declarations', () => {
         "export const versioned: StepDefinition<string> = { ...step, identity: 'version' };",
         "// @ts-expect-error -- 'version' is the only other identity.",
         "export const other: StepDefinition<string> = { ...step, identity: 'callback' };",
+        // An adapter's process streams are text; only a command's request can cut them (#764).
+        "import { runProcess } from 'quiet-choir/harness-kit';",
+        "import type { CommandProcessRequest, ProcessRequest } from 'quiet-choir/harness-kit';",
+        'export const launch = async (request: ProcessRequest): Promise<string> =>',
+        '  (await runProcess(request)).stdout.trim();',
+        'export const command = async (request: CommandProcessRequest): Promise<string> => {',
+        '  const { stdout } = await runProcess(request);',
+        "  return typeof stdout === 'string' ? stdout : stdout.head + stdout.tail;",
+        '};',
       ];
       expect(
         await consumerDiagnostics(join(temp, 'consumer'), { 'quiet-choir': pkg }, entries, usage),

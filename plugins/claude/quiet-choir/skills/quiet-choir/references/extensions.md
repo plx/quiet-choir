@@ -339,12 +339,14 @@ and the other limits are unaffected.
 
 Import `runProcess`, `createFakeBinary`, and `assertHarnessConformance` from
 `quiet-choir/harness-kit`. Pass `invocation.trackProcess` to the process runner so registration
-precedes input. The conformance suite passes the adapter a recording `HarnessInvocation` in every
-scenario and requires caller-supplied fakes for thirteen scenarios, in order: `text`, `structured`,
-`missing-usage`, `protocol-error` (failure on exit zero), `nonzero-stdout`, `abort`,
-`registration-before-input`, `session`, `transcript`, `timeout`, `rate-limit`, `env` and `progress`.
-The fixture receives `(scenario, probe)`; the probe holds absolute paths of marker files the fake
-writes, so the suite needs no knowledge of your protocol:
+precedes input. The streams of a `ProcessRequest` are text. A `CommandProcessRequest` (`capture`
+`truncate`, `head` or `tail`) lets the process finish past its cap, and returns such a stream as
+`{ head, tail, omittedBytes }`. The conformance suite passes the adapter a recording
+`HarnessInvocation` in every scenario and requires caller-supplied fakes for thirteen scenarios, in
+order: `text`, `structured`, `missing-usage`, `protocol-error` (failure on exit zero),
+`nonzero-stdout`, `abort`, `registration-before-input`, `session`, `transcript`, `timeout`,
+`rate-limit`, `env` and `progress`. The fixture receives `(scenario, probe)`; the probe holds
+absolute paths of marker files the fake writes, so the suite needs no knowledge of your protocol:
 
 - `probe.started`: create it as soon as the fake starts. `registration-before-input` holds
   `trackProcess` open for 250 ms after it appears.

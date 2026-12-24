@@ -13,7 +13,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
-async function request(source: string): Promise<Omit<ProcessRequest, 'capture'>> {
+async function request(source: string): Promise<ProcessRequest> {
   const file = join(directory, 'child.cjs');
   await writeFile(file, source);
   return {
