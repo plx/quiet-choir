@@ -105,9 +105,9 @@ export interface WorktreePolicy {
    */
   readonly keep?: 'all' | 'failed' | 'none';
   /**
-   * Provision dependencies after creation/reset; honor the supplied cancellation signal. Untracked,
-   * non-ignored paths that setup creates (as `git status --untracked-files=normal` lists them, so a
-   * new directory counts as one path) are recorded and left out of capture; tracked files that setup
+   * Provision dependencies after creation/reset; honor the supplied cancellation signal. Ignored and
+   * untracked files that setup creates are left out of the captured snapshot, also when the agent
+   * commits them, with a warning; a new directory counts as a whole. Tracked files that setup
    * modifies are captured.
    */
   readonly setup?: (context: WorktreeSetupContext) => void | Promise<void>;

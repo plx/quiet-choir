@@ -1,0 +1,294 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": [],
+    "strictProfiles": false
+  },
+  "createdAt": "2026-12-24T13:36:25.497Z",
+  "cwd": "/fixture/repo",
+  "engine": { "node": "v26.15.1", "quietChoir": "0.0.0", "tsx": "4.23.16", "zod": "4.6.7" },
+  "error": "fixture tail",
+  "errorStack": "Error: fixture tail\n    at Object.run (/fixture/gen-prepared.mts:15:11)\n    at async executeOwned (/fixture/src/workflow/runtime/runner.ts:4236:22)\n    at async runWorkflow (/fixture/src/workflow/runtime/runner.ts:4487:32)\n    at async <anonymous> (/fixture/gen-prepared.mts:17:1)",
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-24T13:36:25.500Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-24T13:36:26.190Z",
+      "data": null,
+      "execution": 1,
+      "message": "fixture tail",
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.failed"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": "2026-12-24T13:36:26.175Z",
+      "error": "fixture tail",
+      "errorStack": "Error: fixture tail\n    at Object.run (/fixture/gen-prepared.mts:15:11)\n    at async executeOwned (/fixture/src/workflow/runtime/runner.ts:4236:22)\n    at async runWorkflow (/fixture/src/workflow/runtime/runner.ts:4487:32)\n    at async <anonymous> (/fixture/gen-prepared.mts:17:1)",
+      "n": 1,
+      "outcome": "failed",
+      "pid": 15533,
+      "startedAt": "2026-12-24T13:36:25.499Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "ba11dbc9-7824-435b-9c0e-38c3886a2442",
+  "grantedProfiles": {},
+  "grants": [],
+  "harness": { "kind": "none", "previousKinds": [] },
+  "id": "prepared-worktree",
+  "input": null,
+  "maps": {},
+  "maxChildDepth": 8,
+  "nextWakeAt": null,
+  "output": null,
+  "phase": null,
+  "policy": [],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "recoveryCause": { "kind": "authoring" },
+  "recoveryHint": "All recorded work has terminal outcomes, including settled map items. Fix the workflow tail, output or configuration and use --resume --accept-code-change to re-finalize; unchanged identities reuse their results.",
+  "replayWarnings": [],
+  "rootCause": { "effect": null, "error": "fixture tail", "errorKind": null, "stepId": null },
+  "runBudget": { "maxRunAgentAttempts": null, "maxRunCostUsd": null, "maxWindowUtilization": null },
+  "schemaRevision": 28,
+  "seq": 16,
+  "sessionSalt": "36f27eea-9a54-4594-99cb-f948acfcaabf",
+  "status": "failed",
+  "steps": {
+    "edit": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 351,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "0cfb6007bad26eb16a2692c5614a2d90424bd82e3f3e76aef907065865ff351f",
+          "finishedAt": "2026-12-24T13:36:26.170Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-24T13:36:25.819Z",
+          "status": "completed",
+          "usage": null,
+          "worktree": {
+            "base": "50b1f2cb9c98775afbc21aaf612217388f6de7c0",
+            "commit": "65c76da7eb74034548b86a4b37460a384257fa63",
+            "files": [{ "path": "b.txt", "status": "added" }],
+            "handleId": "9bb5e586-9603-4930-b4be-96f59fbbc6d5:2c4f404e1fae7c6ec90192fd9586da3fd2a773f0df716b795687c4ad6a25df89",
+            "path": "/fixture/caches/prepared-worktree-9bb5e586-9603-4930-b4be-96f59fbbc6d5/79fe07553fee0547fbf535a3726e1cca0c9865b9ffb14f3dc7f2c51db2ed75f6",
+            "ref": "refs/quiet-choir/prepared-worktree/9bb5e586-9603-4930-b4be-96f59fbbc6d5/625d9783753e673926bce454ae9b0240146722fe3c3484be2e4565e150bc9863"
+          }
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 351,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "0cfb6007bad26eb16a2692c5614a2d90424bd82e3f3e76aef907065865ff351f",
+      "finishedAt": "2026-12-24T13:36:26.170Z",
+      "identity": {
+        "callback": "2eb7ef01b7408e4c4643eed009d245f4c87d4dc979c2db7630c9e0fba9954eb0",
+        "cwd": "9c37011b0c1e1d7cca7be9598ece378622abb9d1983cab73f770865c27ae50fd",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+        "version": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "worktree": "d851b3a2dfb839915420d1d9e1feba46d5c51b9a1c542f0f058f9cf2b037851d"
+      },
+      "kind": "step",
+      "launchStamp": 1,
+      "output": null,
+      "phase": null,
+      "request": null,
+      "seq": 2,
+      "settleStamp": 2,
+      "startedAt": "2026-12-24T13:36:25.819Z",
+      "status": "completed",
+      "wakeAt": null,
+      "worktree": {
+        "base": "50b1f2cb9c98775afbc21aaf612217388f6de7c0",
+        "commit": "65c76da7eb74034548b86a4b37460a384257fa63",
+        "files": [{ "path": "b.txt", "status": "added" }],
+        "handleId": "9bb5e586-9603-4930-b4be-96f59fbbc6d5:2c4f404e1fae7c6ec90192fd9586da3fd2a773f0df716b795687c4ad6a25df89",
+        "path": "/fixture/caches/prepared-worktree-9bb5e586-9603-4930-b4be-96f59fbbc6d5/79fe07553fee0547fbf535a3726e1cca0c9865b9ffb14f3dc7f2c51db2ed75f6",
+        "ref": "refs/quiet-choir/prepared-worktree/9bb5e586-9603-4930-b4be-96f59fbbc6d5/625d9783753e673926bce454ae9b0240146722fe3c3484be2e4565e150bc9863"
+      }
+    },
+    "tree": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 277,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "bd5707b74ff0e04690d30d469f827f57b6c10f4c477dc752144fbae1fc1d01c6",
+          "finishedAt": "2026-12-24T13:36:25.814Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-24T13:36:25.538Z",
+          "status": "completed",
+          "usage": null,
+          "worktree": {
+            "base": "50b1f2cb9c98775afbc21aaf612217388f6de7c0",
+            "commit": null,
+            "files": [],
+            "handleId": "9bb5e586-9603-4930-b4be-96f59fbbc6d5:2c4f404e1fae7c6ec90192fd9586da3fd2a773f0df716b795687c4ad6a25df89",
+            "path": "/fixture/caches/prepared-worktree-9bb5e586-9603-4930-b4be-96f59fbbc6d5/79fe07553fee0547fbf535a3726e1cca0c9865b9ffb14f3dc7f2c51db2ed75f6",
+            "ref": null
+          }
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 277,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "bd5707b74ff0e04690d30d469f827f57b6c10f4c477dc752144fbae1fc1d01c6",
+      "finishedAt": "2026-12-24T13:36:25.814Z",
+      "identity": {
+        "input": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "kind": "132b6b0926a46cc84022ded57ab195c396ce722a9536bef148dce3a7f3dec851",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "3206f85c656ca98c9ee521ca39e497d7e72d8c2792f1602be62c5459db7a4d4c"
+      },
+      "kind": "worktree",
+      "launchStamp": 0,
+      "output": {
+        "base": "50b1f2cb9c98775afbc21aaf612217388f6de7c0",
+        "id": "9bb5e586-9603-4930-b4be-96f59fbbc6d5:2c4f404e1fae7c6ec90192fd9586da3fd2a773f0df716b795687c4ad6a25df89",
+        "path": "/fixture/caches/prepared-worktree-9bb5e586-9603-4930-b4be-96f59fbbc6d5/79fe07553fee0547fbf535a3726e1cca0c9865b9ffb14f3dc7f2c51db2ed75f6"
+      },
+      "phase": null,
+      "request": null,
+      "seq": 1,
+      "settleStamp": 1,
+      "startedAt": "2026-12-24T13:36:25.538Z",
+      "status": "completed",
+      "wakeAt": null,
+      "worktree": {
+        "base": "50b1f2cb9c98775afbc21aaf612217388f6de7c0",
+        "commit": null,
+        "files": [],
+        "handleId": "9bb5e586-9603-4930-b4be-96f59fbbc6d5:2c4f404e1fae7c6ec90192fd9586da3fd2a773f0df716b795687c4ad6a25df89",
+        "path": "/fixture/caches/prepared-worktree-9bb5e586-9603-4930-b4be-96f59fbbc6d5/79fe07553fee0547fbf535a3726e1cca0c9865b9ffb14f3dc7f2c51db2ed75f6",
+        "ref": null
+      }
+    }
+  },
+  "updatedAt": "2026-12-24T13:36:26.190Z",
+  "workflow": {
+    "fingerprint": "1229e5ea621ac11ceb1703df6828b46ce6a97f810fec9a4b7d27b56ebabd1fc3",
+    "identity": {
+      "code": null,
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  },
+  "worktrees": {
+    "caches": {
+      "446ff0ef345f9664b7f65c5d7e0697988df3104400288c0d8e381bfcca9d3347": {
+        "attempt": 1,
+        "outcome": "completed",
+        "path": "/fixture/caches/prepared-worktree-9bb5e586-9603-4930-b4be-96f59fbbc6d5/79fe07553fee0547fbf535a3726e1cca0c9865b9ffb14f3dc7f2c51db2ed75f6",
+        "setupPaths": ["node_modules"],
+        "state": "ready",
+        "stepId": "edit"
+      }
+    },
+    "handles": {
+      "9bb5e586-9603-4930-b4be-96f59fbbc6d5:2c4f404e1fae7c6ec90192fd9586da3fd2a773f0df716b795687c4ad6a25df89": {
+        "handle": {
+          "base": "50b1f2cb9c98775afbc21aaf612217388f6de7c0",
+          "id": "9bb5e586-9603-4930-b4be-96f59fbbc6d5:2c4f404e1fae7c6ec90192fd9586da3fd2a773f0df716b795687c4ad6a25df89",
+          "path": "/fixture/caches/prepared-worktree-9bb5e586-9603-4930-b4be-96f59fbbc6d5/79fe07553fee0547fbf535a3726e1cca0c9865b9ffb14f3dc7f2c51db2ed75f6"
+        },
+        "latest": "65c76da7eb74034548b86a4b37460a384257fa63",
+        "ref": "refs/quiet-choir/prepared-worktree/9bb5e586-9603-4930-b4be-96f59fbbc6d5/625d9783753e673926bce454ae9b0240146722fe3c3484be2e4565e150bc9863"
+      }
+    },
+    "namespace": "9bb5e586-9603-4930-b4be-96f59fbbc6d5",
+    "refs": {
+      "refs/quiet-choir/prepared-worktree/9bb5e586-9603-4930-b4be-96f59fbbc6d5/625d9783753e673926bce454ae9b0240146722fe3c3484be2e4565e150bc9863": "65c76da7eb74034548b86a4b37460a384257fa63",
+      "refs/quiet-choir/prepared-worktree/9bb5e586-9603-4930-b4be-96f59fbbc6d5/79fe07553fee0547fbf535a3726e1cca0c9865b9ffb14f3dc7f2c51db2ed75f6": "50b1f2cb9c98775afbc21aaf612217388f6de7c0"
+    },
+    "repo": "/fixture/repo",
+    "root": "/fixture/caches"
+  }
+}

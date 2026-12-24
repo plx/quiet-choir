@@ -2,11 +2,11 @@
 // which captured symlinks point outside the repository. No I/O; the caller runs Git.
 
 /**
- * The untracked paths in `git status --porcelain -z` output, in Git's order. Only `??` entries are
- * kept; an untracked directory listed as `dir/` (as `--untracked-files=normal` collapses it) is
- * returned without its trailing slash. @internal
+ * The untracked paths in `git status --porcelain -z` output, in Git's order: the `??` entries, and
+ * with `ignored` also the `!!` ones. An untracked directory listed as `dir/` (as
+ * `--untracked-files=normal` collapses it) is returned without its trailing slash. @internal
  */
-export function untrackedPaths(output: string): string[] {
+export function untrackedPaths(output: string, ignored = false): string[] {
   const fields = output.split('\0');
   const paths: string[] = [];
   for (let index = 0; index < fields.length; index++) {
@@ -19,11 +19,44 @@ export function untrackedPaths(output: string): string[] {
       index++;
       continue;
     }
-    if (status !== '??') continue;
+    if (status !== '??' && !(ignored && status === '!!')) continue;
     const trimmed = path.endsWith('/') ? path.slice(0, -1) : path;
     if (trimmed) paths.push(trimmed);
   }
   return paths;
+}
+
+/** `path` and every directory above it, deepest first. */
+function withParents(path: string): string[] {
+  const paths = [path];
+  for (let end = path.lastIndexOf('/'); end > 0; end = path.lastIndexOf('/', end - 1))
+    paths.push(path.slice(0, end));
+  return paths;
+}
+
+/** The one of `names` that is `path` or a directory above it. @internal */
+export function coveringName(path: string, names: ReadonlySet<string>): string | undefined {
+  return withParents(path).find((name) => names.has(name));
+}
+
+/**
+ * The names in `present`, listed after preparation, that preparation put in the checkout: all but
+ * those that a step had left there. `left` was listed before this preparation, and `prior` is what
+ * earlier preparations had put there. After a change of the ignore rules Git can name a directory
+ * instead of its files, or the reverse, so a name above or below a `prior` one counts as prepared.
+ * @internal
+ */
+export function preparedNames(
+  present: readonly string[],
+  left: readonly string[],
+  prior: readonly string[],
+): string[] {
+  const names = new Set(prior);
+  const above = new Set(prior.flatMap(withParents));
+  const steps = new Set(
+    left.filter((name) => !above.has(name) && coveringName(name, names) === undefined),
+  );
+  return present.filter((name) => !steps.has(name));
 }
 
 /**

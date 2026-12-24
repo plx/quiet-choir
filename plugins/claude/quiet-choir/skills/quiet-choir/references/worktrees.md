@@ -553,14 +553,30 @@ record cannot point it elsewhere; otherwise it refuses and deletes nothing. See
 
 ### What capture leaves out
 
-The checkout is clean before setup runs (a fresh `worktree add`, or a reset and `git clean` of a
-handle), so after setup returns the runtime lists the untracked, non-ignored paths with
-`git status --porcelain --untracked-files=normal` and saves them on the cache's ledger entry before
-any agent or command starts. Capture excludes those paths literally, so a resumed run excludes them
-too. `normal` reports a new untracked directory as one path: a `node_modules` tree that setup
-creates without an ignore rule is one entry, not thousands. The trade-off is that a file an agent
-creates inside a directory that setup created is not captured either. Tracked files that setup
+A snapshot never contains what setup put in the checkout. When setup returns, before any agent or
+command starts, the runtime lists everything there that Git ignores or does not track, with
+`git status --porcelain --untracked-files=normal --ignored=matching`. A new or ignored directory is
+one name, so a `node_modules` tree is one entry, not thousands. The trade-off is that a file an
+agent creates inside a directory that setup created is not captured either. Tracked files that setup
 modifies are captured like agent edits; setup should only add untracked or ignored artifacts.
+
+This also holds when the agent commits everything, runs `git add --force .env`, or removes the rule
+that ignores `.env`. The snapshot then has the starting commit's state for these names, usually no
+file, and the run warns with the names. An `access: 'read'` call does not fail over them. The limits
+are:
+
+- **Only the snapshot is protected.** The agent can read the file. An agent that pushes a commit
+  itself, or makes a branch, can still publish it.
+- Names count, not contents. A copy under another name is captured.
+- A step cannot start to track a file that setup makes, such as a generated `dist/`. Create it in a
+  step instead.
+- If an agent adds a prepared file whose name is not valid UTF-8, the step fails, because the
+  runtime cannot name it to Git.
+
+On a handle, ignored files stay between steps. The names of the prepared ones are saved with the
+run, so they are still left out after a resume. An ignored file that an earlier step made is not
+prepared, and a later step can add it to Git. If setup fails or is interrupted on a handle, the
+runtime cannot tell the two apart, and every ignored file in the checkout then counts as prepared.
 
 `captureExclude` lists Git glob pathspecs, relative to the repository root, that capture never
 stages. `*` stays within one directory and `**` spans directories: `tmp/**` is everything under

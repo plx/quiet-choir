@@ -1431,9 +1431,11 @@ export function withProjectInstructions(
  * (#781), and the optional `unrecognizedTools` of a `grant` in `recoveryCause` (#780).
  * Revision 28 (#883) changed only a nested shape: the instruction source kind `agent-definition`,
  * in `harnesses` and `projectInstructions`.
+ * Revision 29 (#913) changed only a nested shape: the optional `preparedPaths` of a shared
+ * checkout in `worktrees.caches`.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 28;
+export const SUPPORTED_SCHEMA_REVISION = 29;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

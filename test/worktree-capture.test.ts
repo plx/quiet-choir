@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   capturePathspecs,
   capturedSymlinks,
+  coveringName,
+  preparedNames,
   rawTreeChanges,
   symlinkEscapes,
   untrackedPaths,
@@ -22,6 +24,37 @@ describe('untrackedPaths', () => {
     ['a missing trailing NUL', '?? last', ['last']],
   ])('%s', (_label, output, expected) => {
     expect(untrackedPaths(output)).toEqual(expected);
+  });
+
+  it('adds the ignored paths on request', () => {
+    const output = ' M file.txt\0?? new/\0!! .env\0!! node_modules/\0';
+    expect(untrackedPaths(output)).toEqual(['new']);
+    expect(untrackedPaths(output, true)).toEqual(['new', '.env', 'node_modules']);
+  });
+});
+
+describe('coveringName', () => {
+  it.each([
+    ['the name itself', 'a/.env', 'a/.env'],
+    ['a file below a named directory', 'deps/x/y.js', 'deps'],
+    ['a name that only starts the same', 'deps2/x', undefined],
+    ['a directory above a name', 'a', undefined],
+    ['another file', 'b.txt', undefined],
+  ])('%s', (_label, path, expected) => {
+    expect(coveringName(path, new Set(['deps', 'a/.env']))).toBe(expected);
+  });
+});
+
+describe('preparedNames', () => {
+  it.each([
+    ['everything in a new checkout', ['.env', 'deps'], [], [], ['.env', 'deps']],
+    ['not what a step left', ['.env', 'dist'], ['dist'], [], ['.env']],
+    ['what an earlier preparation made', ['.env', 'dist'], ['.env', 'dist'], ['.env'], ['.env']],
+    ['nothing that is gone', ['dist'], ['dist'], ['.env'], []],
+    ['a directory in place of its file', ['a'], ['a'], ['a/.env'], ['a']],
+    ['a file in place of its directory', ['deps/x.js'], ['deps/x.js'], ['deps'], ['deps/x.js']],
+  ])('%s', (_label, present, left, prior, expected) => {
+    expect(preparedNames(present, left, prior)).toEqual(expected);
   });
 });
 

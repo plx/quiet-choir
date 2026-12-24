@@ -48,6 +48,14 @@
   `retry: { on: ['transient'] }` did not retry it, and a workflow could not tell it from other
   failures. A spent API quota (`Quota exceeded. ...`) and a workspace without credits or at its
   spend cap stay `unknown`, because waiting does not fix them.
+- Never capture a file that `worktrees.setup` put in an isolated checkout (#913; amends ADR 0022). A
+  snapshot contained a linked `node_modules` when the agent committed everything, and an ignored
+  `.env` when the agent forced it in, committed it or removed its ignore rule. `ctx.merge` then
+  published it. The snapshot now leaves these files out, for per-call checkouts and `ctx.worktree`
+  handles, also after a resume, and the run warns with their names. An `access: 'read'` call no
+  longer fails when the agent only commits such a file. This does not stop an agent that pushes a
+  commit itself. If setup generates a file that a step should start to track, generate it in a step
+  instead. The saved names of a handle are record schema revision 29.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

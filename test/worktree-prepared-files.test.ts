@@ -1,0 +1,369 @@
+// What `worktrees.setup` puts in a checkout stays out of the captured snapshot, also when an agent
+// commits it, forces it in or changes the ignore rules (#913).
+import { access, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { describe, expect, vi } from 'vitest';
+import {
+  defineWorkflow,
+  NodeProcessRunner,
+  readRun,
+  z,
+  type Harness,
+  type WorkflowContext,
+  type WorktreePolicy,
+} from '../src/index.js';
+import { WorktreeGit } from '../src/worktrees/git.js';
+import { testInvocation } from './harness-invocation.js';
+import { it, type RunScope } from './setup/state-dir.js';
+
+// Every test drives real Git processes. measured: 0.4-1.5 s per case at a load average of 14 on 4 cores.
+vi.setConfig({ testTimeout: 20_000 });
+
+let directory: string, repo: string, base: string, runs: RunScope;
+const git = new WorktreeGit(new NodeProcessRunner());
+const command = (...args: string[]) => git.text(repo, args, testInvocation());
+const files = async (commit: string) =>
+  (await command('ls-tree', '-r', '-z', '--name-only', commit)).split('\0').filter(Boolean);
+const committed = ['.gitignore', 'a.txt', 'dist/kept.js'];
+const secret = 'SECRET=1\n';
+
+it.beforeEach(async ({ stateDir, runs: scope }) => {
+  runs = scope;
+  directory = await realpath(stateDir);
+  repo = join(directory, 'repo');
+  await mkdir(join(repo, 'dist'), { recursive: true });
+  await command('init', '-q', '-b', 'main');
+  await command('config', 'user.name', 'test');
+  await command('config', 'user.email', 'test@localhost');
+  await writeFile(join(repo, '.gitignore'), '*.env\ndist/\nnode_modules/\n');
+  await writeFile(join(repo, 'a.txt'), 'a\n');
+  await writeFile(join(repo, 'dist', 'kept.js'), 'kept\n');
+  await command('add', '--force', '--all');
+  await command('commit', '-qm', 'base');
+  base = await command('rev-parse', 'HEAD');
+});
+
+/** What the agent does in a step's checkout. */
+type Work = (cwd: string) => Promise<unknown>;
+
+/** A run whose agent does `work[stepId]`. */
+function start(
+  body: (ctx: WorkflowContext) => Promise<unknown>,
+  work: Record<string, Work>,
+  worktrees: WorktreePolicy,
+) {
+  const harness: Harness = {
+    async invoke(request) {
+      await work[request.stepId]?.(request.cwd);
+      return {
+        text: 'done',
+        sessionId: null,
+        usage: { inputTokens: null, outputTokens: null, costUsd: null },
+      };
+    },
+  };
+  const stateDir = join(directory, 'runs');
+  const definition = defineWorkflow({
+    name: 'prepared',
+    version: '1',
+    input: z.null(),
+    output: z.unknown(),
+    run: body,
+  });
+  const options = {
+    runId: 'prepared',
+    cwd: repo,
+    stateDir,
+    harness,
+    processRunner: new NodeProcessRunner(),
+    worktrees: { root: join(directory, 'caches'), ...worktrees },
+  };
+  return {
+    run: () => runs.run(definition, { ...options, input: null }),
+    resume: (changed: WorktreePolicy = {}) =>
+      runs.run(definition, {
+        ...options,
+        worktrees: { ...options.worktrees, ...changed },
+        resume: true,
+      }),
+    caches: async () =>
+      Object.values((await readRun({ stateDir, runId: 'prepared' })).worktrees?.caches ?? {}),
+  };
+}
+const call = async (ctx: WorkflowContext) =>
+  (await ctx.claude.text('edit', { prompt: 'x', worktree: true })).worktree;
+const onHandle =
+  (...ids: string[]) =>
+  async (ctx: WorkflowContext) => {
+    const tree = await ctx.worktree('tree');
+    let change;
+    for (const id of ids)
+      change = (await ctx.claude.text(id, { prompt: 'x', worktree: tree })).worktree;
+    return change;
+  };
+const inGit =
+  (...commands: string[][]): Work =>
+  async (cwd) => {
+    for (const args of commands) await git.run(cwd, args, testInvocation());
+  };
+const edit: Work = (cwd) => writeFile(join(cwd, 'a.txt'), 'mine\n');
+const commitAll = inGit(['add', '--all'], ['commit', '-qm', 'mine']);
+const env: WorktreePolicy['setup'] = ({ path }) => writeFile(join(path, '.env'), secret);
+const link: WorktreePolicy['setup'] = async ({ path }) => {
+  await rm(join(path, 'node_modules'), { force: true });
+  await symlink(join(repo, 'dist'), join(path, 'node_modules'));
+};
+const warning = (names: string, step = 'edit') =>
+  `Step ${step} added files that worktrees.setup had put in its checkout; its snapshot leaves them out: ${names}.`;
+/** The snapshot's files, once the change is checked to be one. */
+async function snapshot(change: unknown) {
+  const parsed = z.looseObject({ base: z.string(), commit: z.string() }).parse(change);
+  expect(parsed.base).toBe(base);
+  return files(parsed.commit);
+}
+
+describe.for([
+  ['a per-call checkout', call],
+  ['a handle', onHandle('edit')],
+] as const)('the snapshot of %s', ([, body]) => {
+  it.for([
+    ['a linked node_modules that the agent commits', link, commitAll, 'node_modules'],
+    [
+      'an ignored .env that the agent no longer ignores',
+      env,
+      (cwd: string) => writeFile(join(cwd, '.gitignore'), '*.js\n'),
+      '.env',
+    ],
+    ['an ignored .env that the agent forces in', env, inGit(['add', '-f', '.env']), '.env'],
+    [
+      'an ignored .env that the agent commits',
+      env,
+      inGit(['add', '-f', '.env'], ['commit', '-qm', 'mine']),
+      '.env',
+    ],
+  ] as const)('leaves out %s, also after a resume', async ([, setup, act, name]) => {
+    let stop = true;
+    const run = start(
+      body,
+      {
+        async edit(cwd) {
+          await edit(cwd);
+          await act(cwd);
+          if (stop) throw new Error('stopped');
+        },
+      },
+      { setup },
+    );
+    await expect(run.run()).rejects.toThrow('stopped');
+    stop = false;
+    const { output, warnings } = await run.resume();
+    expect(await snapshot(output)).toEqual(committed);
+    expect(
+      await command('show', `${z.object({ commit: z.string() }).parse(output).commit}:a.txt`),
+    ).toBe('mine');
+    expect(warnings).toEqual([warning(name)]);
+  });
+});
+
+it('captures tracked edits as before, also beside prepared files', async () => {
+  const { output, warnings } = await start(
+    call,
+    {
+      async edit(cwd) {
+        await edit(cwd);
+        await writeFile(join(cwd, 'dist', 'kept.js'), 'mine\n');
+        await writeFile(join(cwd, 'new.txt'), 'new\n');
+        await rm(join(cwd, '.env'));
+      },
+    },
+    {
+      async setup({ path }) {
+        await writeFile(join(path, '.env'), secret);
+        await writeFile(join(path, 'dist', 'built.js'), 'built\n');
+      },
+    },
+  ).run();
+  expect(output).toMatchObject({
+    files: [
+      { path: 'a.txt', status: 'modified' },
+      { path: 'dist/kept.js', status: 'modified' },
+      { path: 'new.txt', status: 'added' },
+    ],
+  });
+  expect(warnings).toBeUndefined();
+});
+
+it('returns an unchanged change when the agent only committed prepared files', async () => {
+  const { output, warnings } = await start(call, { edit: commitAll }, { setup: link }).run();
+  expect(output).toEqual({ base, commit: null, ref: null, files: [] });
+  expect(warnings).toEqual([warning('node_modules')]);
+});
+
+it('does not count prepared files against a read-only call', async () => {
+  const { output, warnings } = await start(
+    async (ctx) =>
+      (await ctx.claude.text('edit', { prompt: 'x', worktree: { access: 'read' } })).worktree,
+    { edit: inGit(['add', '-f', '.env'], ['commit', '-qm', 'mine']) },
+    { setup: env },
+  ).run();
+  expect(output).toEqual({ base, commit: null, ref: null, files: [] });
+  expect(warnings).toBeUndefined();
+});
+
+it('keeps the committed files of a directory that setup replaced', async () => {
+  const { output, warnings } = await start(
+    call,
+    { edit: commitAll },
+    {
+      async setup({ path }) {
+        await rm(join(path, 'dist'), { recursive: true });
+        await symlink(join(repo, 'dist'), join(path, 'dist'));
+      },
+    },
+  ).run();
+  expect(output).toEqual({ base, commit: null, ref: null, files: [] });
+  expect(warnings).toEqual([warning('dist')]);
+});
+
+it('leaves out names with special characters, and counts them after the tenth', async () => {
+  const names = ['*.env', '-x.env', ':(top)x.env', 'a "b".env', 'line\nbreak.env', 'é.env'];
+  const more = Array.from({ length: 300 }, (_, index) => `n${String(index).padStart(3, '0')}.env`);
+  const { output, warnings } = await start(
+    call,
+    { edit: (cwd) => edit(cwd).then(() => writeFile(join(cwd, '.gitignore'), '')) },
+    {
+      async setup({ path }) {
+        for (const name of [...names, ...more]) await writeFile(join(path, name), secret);
+      },
+    },
+  ).run();
+  expect(await snapshot(output)).toEqual(committed);
+  const listed = '*.env, -x.env, :(top)x.env, a "b".env, line\nbreak.env';
+  expect(warnings).toEqual([
+    warning(`${listed}, n000.env, n001.env, n002.env, n003.env, n004.env, and 296 more`),
+  ]);
+});
+
+// macOS refuses such a name.
+it.skipIf(process.platform !== 'linux')(
+  'fails rather than capture a prepared file whose name is not UTF-8',
+  async () => {
+    const setup: WorktreePolicy['setup'] = ({ path }) =>
+      writeFile(Buffer.concat([Buffer.from(`${path}/caf`), Buffer.of(0xe9)]), secret);
+    await expect(start(call, { edit: commitAll }, { setup }).run()).rejects.toThrow(
+      'Cannot leave files that worktrees.setup created out of the snapshot, because their names are not valid UTF-8: caf\uFFFD.',
+    );
+  },
+);
+
+it('tells prepared files on a handle from those that an earlier step left, also after a resume', async () => {
+  let stop = true;
+  const run = start(
+    onHandle('build', 'gate', 'track'),
+    {
+      async build(cwd) {
+        await mkdir(join(cwd, 'dist', 'web'));
+        await writeFile(join(cwd, 'dist', 'web', 'x.js'), 'built\n');
+        await edit(cwd);
+      },
+      gate: () => (stop ? Promise.reject(new Error('gate')) : Promise.resolve()),
+      track: inGit(['add', '-f', '.env', 'dist'], ['commit', '-qm', 'mine']),
+    },
+    {
+      keep: 'all',
+      // Only the first preparation makes the file. It is ignored, so it stays for later steps.
+      setup: async ({ path, stepId }) => {
+        if (stepId === 'tree') await writeFile(join(path, '.env'), secret);
+      },
+    },
+  );
+  await expect(run.run()).rejects.toThrow('gate');
+  expect(await run.caches()).toMatchObject([{ preparedPaths: ['.env'] }]);
+  stop = false;
+  const { output, warnings } = await run.resume();
+  expect(await snapshot(output)).toEqual([...committed, 'dist/web/x.js']);
+  expect(warnings).toEqual([warning('.env', 'track')]);
+});
+
+it('still leaves them out on a handle that a changed setup no longer prepares', async () => {
+  let stop = true;
+  const run = start(
+    onHandle('first', 'track'),
+    {
+      track: async (cwd) => {
+        if (stop) throw new Error('stopped');
+        await inGit(['add', '-f', '.env'])(cwd);
+      },
+    },
+    { keep: 'all', setup: env },
+  );
+  await expect(run.run()).rejects.toThrow('stopped');
+  stop = false;
+  const { output, warnings } = await run.resume({ setup: () => undefined });
+  expect(output).toEqual({ base, commit: null, ref: null, files: [] });
+  expect(warnings).toEqual([warning('.env', 'track')]);
+});
+
+it('still leaves them out when Git names them differently after a change of the ignore rules', async () => {
+  const { output, warnings } = await start(
+    onHandle('rules', 'track'),
+    {
+      rules: (cwd) => writeFile(join(cwd, '.gitignore'), 'config/\nnode_modules/*.js\n'),
+      track: inGit(['add', '-f', 'config', 'node_modules'], ['commit', '-qm', 'mine']),
+    },
+    {
+      // Named `config/prod.env` and `node_modules` at first.
+      async setup({ path, stepId }) {
+        if (stepId !== 'tree') return;
+        for (const file of ['config/prod.env', 'node_modules/x.js']) {
+          await mkdir(join(path, dirname(file)));
+          await writeFile(join(path, file), secret);
+        }
+      },
+    },
+  ).run();
+  expect(await snapshot(output)).toEqual(committed);
+  expect(warnings).toEqual([warning('config, node_modules/x.js', 'track')]);
+});
+
+it('counts everything in the checkout as prepared after an interrupted setup', async () => {
+  let interrupted = false;
+  const { output, warnings } = await start(
+    async (ctx) => {
+      const tree = await ctx.worktree('tree');
+      const retry = { maxAttempts: 2, delayMs: 0 };
+      return (await ctx.claude.text('edit', { prompt: 'x', worktree: tree, retry })).worktree;
+    },
+    { edit: (cwd) => edit(cwd).then(() => inGit(['add', '-f', 'late.env'])(cwd)) },
+    {
+      async setup({ path, stepId }) {
+        if (stepId !== 'edit' || interrupted) return;
+        interrupted = true;
+        await writeFile(join(path, 'late.env'), secret);
+        throw new Error('interrupted');
+      },
+    },
+  ).run();
+  expect(await snapshot(output)).toEqual(committed);
+  expect(warnings).toEqual([warning('late.env')]);
+});
+
+it('forgets the names with the checkout, and saves none for a per-call one', async () => {
+  const run = start(
+    async (ctx) => {
+      await call(ctx);
+      return onHandle('first')(ctx);
+    },
+    {
+      async first(cwd) {
+        await access(join(cwd, '.env'));
+      },
+    },
+    { setup: env },
+  );
+  await run.run();
+  for (const cache of await run.caches()) {
+    expect(cache.state).toBe('removed');
+    expect(cache).not.toHaveProperty('preparedPaths');
+  }
+});

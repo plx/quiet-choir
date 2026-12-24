@@ -727,6 +727,17 @@ sources `/added/.claude/skills/one/SKILL.md` (`skill`) and `/added/.claude/comma
 is checked in. Stack paths are scrubbed to `/fixture/...` and the file was formatted with Prettier;
 its read-view digest was computed on the same unmodified source from this file.
 
+`prepared-worktree-checkpoint.json` was generated at origin/main `5645dc3`, before a shared checkout
+in `worktrees.caches` gained `preparedPaths` (#913) in revision 29. Its run ID is
+`prepared-worktree` and it carries `schemaRevision: 28`. It ran a workflow `schema-revision` in a
+temporary Git repository that ignores `.env`, with `worktrees.keep: 'all'` and a `worktrees.setup`
+that links `node_modules` and writes `.env`. The body made the handle `tree`, ran the local step
+`edit` on it, which added `b.txt`, and then failed with `throw new Error('fixture tail')`. Its cache
+entry therefore holds `setupPaths: ["node_modules"]` and says nothing about `.env`. The journal was
+empty, so only `run.json` is checked in. The temporary paths are scrubbed to `/fixture/...`, so the
+key of the cache entry is not the digest of its path. The file was formatted with Prettier; nothing
+else was edited. Its read-view digest was computed on the same unmodified main from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.
