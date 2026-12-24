@@ -9,8 +9,8 @@
 //   { write, text }                 a file that the agent writes in its working directory
 //   { hang: true } / { exit: n }    keep running, or end without a terminal event
 // `starts: false` is a server that Codex cannot start, so it ends before any request. `offer: false`
-// hides the tools from the agent. `stuck` keeps Claude Code from ending by itself after an accepted
-// report. `log` is a file that gets every tool answer.
+// hides the tools from the agent. `stuck` keeps the program from ending by itself after an accepted
+// report, also when nobody reads its output any more. `log` is a file that gets every tool answer.
 import { spawn } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -39,6 +39,7 @@ if (!starts) {
   );
   process.exit(1);
 }
+if (stuck) process.stdout.on('error', () => undefined);
 const print = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 const after = (flag) => argv[argv.indexOf(flag) + 1];
 /** The value of one `--config key=value`; the TOML that quiet-choir writes for these is JSON. */
