@@ -7,24 +7,16 @@
         "threads": [],
         "findings": [],
         "alignment": {
-          "verdict": "complete",
-          "notes": "Delivers the widget the issue asks for."
+          "verdict": "no-issue",
+          "notes": "Adds the widget; no issue of this repository describes it."
         },
         "issueDisposition": {
-          "action": "close",
+          "action": "none",
           "remaining": []
         },
         "escalate": false,
         "escalateReason": "",
         "summaryNotes": []
-      }
-    },
-    {
-      "step": "report",
-      "output": {
-        "post": false,
-        "body": "",
-        "headline": "Merged #42, which adds the widget for #41."
       }
     }
   ],
@@ -69,14 +61,7 @@
                 "pageInfo": {
                   "hasNextPage": false
                 },
-                "nodes": [
-                  {
-                    "number": 41,
-                    "repository": {
-                      "nameWithOwner": "acme/widgets"
-                    }
-                  }
-                ]
+                "nodes": []
               },
               "commits": {
                 "nodes": [
@@ -158,47 +143,12 @@
     },
     {
       "step": "issue-kind/41",
+      "code": 1,
       "json": {
-        "number": 41,
-        "title": "Widget",
-        "state": "open",
-        "repository_url": "https://api.github.com/repos/acme/widgets"
+        "message": "Not Found",
+        "documentation_url": "https://docs.github.com/rest/issues/issues#get-an-issue",
+        "status": "404"
       }
-    },
-    {
-      "step": "issue/41",
-      "json": [
-        {
-          "data": {
-            "repository": {
-              "issue": {
-                "number": 41,
-                "title": "Widget",
-                "state": "OPEN",
-                "body": "We need a widget.",
-                "url": "https://github.com/acme/widgets/issues/41",
-                "author": {
-                  "login": "octo-human",
-                  "__typename": "User"
-                },
-                "comments": {
-                  "pageInfo": {
-                    "hasNextPage": false,
-                    "endCursor": null
-                  },
-                  "nodes": []
-                },
-                "labels": {
-                  "pageInfo": {
-                    "hasNextPage": false
-                  },
-                  "nodes": []
-                }
-              }
-            }
-          }
-        }
-      ]
     },
     {
       "step": "children/42",
@@ -486,95 +436,6 @@
       "step": "gate/1/visible",
       "json": {
         "sha": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
-      }
-    },
-    {
-      "step": "gate/1/body",
-      "json": {
-        "data": {
-          "repository": {
-            "pullRequest": {
-              "number": 42,
-              "title": "Add the widget",
-              "url": "https://github.com/acme/widgets/pull/42",
-              "body": "Adds the widget.\n\nCloses #41.",
-              "state": "OPEN",
-              "isDraft": false,
-              "mergeable": "MERGEABLE",
-              "mergeStateStatus": "CLEAN",
-              "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
-              "headRefName": "feature/41-widget",
-              "baseRefName": "main",
-              "author": { "login": "acme-dev", "__typename": "User" },
-              "closingIssuesReferences": {
-                "pageInfo": {
-                  "hasNextPage": false
-                },
-                "nodes": [
-                  {
-                    "number": 41,
-                    "repository": {
-                      "nameWithOwner": "acme/widgets"
-                    }
-                  }
-                ]
-              },
-              "commits": {
-                "nodes": [
-                  {
-                    "commit": {
-                      "oid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
-                      "statusCheckRollup": {
-                        "state": "FAILURE",
-                        "contexts": {
-                          "pageInfo": {
-                            "hasNextPage": false
-                          },
-                          "nodes": [
-                            {
-                              "__typename": "CheckRun",
-                              "name": "Quality and package",
-                              "status": "COMPLETED",
-                              "conclusion": "FAILURE",
-                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
-                              "checkSuite": {
-                                "workflowRun": {
-                                  "databaseId": 555
-                                }
-                              }
-                            },
-                            {
-                              "__typename": "CheckRun",
-                              "name": "test (22)",
-                              "status": "COMPLETED",
-                              "conclusion": "FAILURE",
-                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
-                              "checkSuite": {
-                                "workflowRun": {
-                                  "databaseId": 555
-                                }
-                              }
-                            }
-                          ]
-                        }
-                      }
-                    }
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "step": "gate/1/linked",
-      "json": {
-        "closingIssuesReferences": [
-          {
-            "number": 41
-          }
-        ]
       }
     },
     {
@@ -967,12 +828,6 @@
         "base": {
           "ref": "main"
         }
-      }
-    },
-    {
-      "step": "land/issue-closed",
-      "json": {
-        "state": "closed"
       }
     }
   ],

@@ -823,6 +823,31 @@
     },
     {
       "step": "gate/1/wait/ci",
+      "call": 1,
+      "json": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "number": 42,
+              "state": "OPEN",
+              "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+                      "statusCheckRollup": null
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "gate/1/wait/ci",
       "json": {
         "data": {
           "repository": {
@@ -869,6 +894,31 @@
                           ]
                         }
                       }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "gate/1/wait/review",
+      "call": 1,
+      "json": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "number": 42,
+              "state": "OPEN",
+              "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+                      "statusCheckRollup": null
                     }
                   }
                 ]
