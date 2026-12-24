@@ -9,7 +9,6 @@ import {
   appendFile,
   lstat,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   realpath,
@@ -18,9 +17,8 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { basename, join, dirname, resolve } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, vi } from 'vitest';
 import { z } from 'zod';
 import {
   CheckpointError,
@@ -59,6 +57,7 @@ import { repairWorktreeRegistrations } from '../src/workflow/runtime/worktree-re
 import { cleanWorktrees } from '../src/workflow/runtime/worktree-clean.js';
 import { rehearsalState } from '../src/workflow/loader/rehearsal.js';
 import { testInvocation } from './harness-invocation.js';
+import { it } from './setup/state-dir.js';
 import { holdAdminLock } from './worktree-admin-holder.js';
 
 // Every test drives real Git processes. measured: 0.4-1.5 s per case on the CI legs, up to 1.3 s
@@ -93,8 +92,8 @@ async function commit(message: string) {
 function options(runId: string) {
   return { runId, cwd: repo, stateDir, processRunner, worktrees: { root } };
 }
-beforeEach(async () => {
-  directory = await realpath(await mkdtemp(join(tmpdir(), 'choir-worktrees-')));
+it.beforeEach(async ({ cwd }) => {
+  directory = cwd;
   repo = join(directory, 'repo');
   stateDir = join(directory, 'runs');
   root = join(directory, 'caches');
@@ -103,9 +102,6 @@ beforeEach(async () => {
   await writeFile(join(repo, 'file.txt'), 'base\n');
   await writeFile(join(repo, '.gitignore'), 'node_modules/\n');
   await commit('baseline');
-});
-afterEach(async () => {
-  await rm(directory, { recursive: true, force: true });
 });
 
 it.each(['claude', 'codex'] as const)(
@@ -4762,9 +4758,11 @@ function timestampingRunner(started: { verb: string; at: number }[]): ProcessRun
   };
 }
 
-it('clean waits for another process holding the repository administration lock', async () => {
+it('clean waits for another process holding the repository administration lock', async ({
+  runs,
+}) => {
   const path = await runWithCache('clean-waits');
-  const holder = holdAdminLock(await realpath(join(repo, '.git')), 300);
+  const holder = holdAdminLock(runs, await realpath(join(repo, '.git')), 300);
   await holder.held;
   const started: { verb: string; at: number }[] = [];
   const result = await cleanWorktrees(
@@ -4778,10 +4776,10 @@ it('clean waits for another process holding the repository administration lock',
   expect((await holder.exited).code).toBe(0);
 });
 
-it('clean recovers the administration lock of a holder killed while it waits', async () => {
+it('clean recovers the administration lock of a holder killed while it waits', async ({ runs }) => {
   const path = await runWithCache('clean-recovers');
   const common = await realpath(join(repo, '.git'));
-  const holder = holdAdminLock(common, 'forever');
+  const holder = holdAdminLock(runs, common, 'forever');
   await holder.held;
   const started: { verb: string; at: number }[] = [];
   const cleaning = cleanWorktrees(
@@ -4798,10 +4796,12 @@ it('clean recovers the administration lock of a holder killed while it waits', a
   expect(await readdir(join(common, 'quiet-choir'))).toEqual([]);
 });
 
-it('clean warns instead of hanging when another process holds the administration lock too long', async () => {
+it('clean warns instead of hanging when another process holds the administration lock too long', async ({
+  runs,
+}) => {
   const path = await runWithCache('clean-bounded');
   const common = await realpath(join(repo, '.git'));
-  const holder = holdAdminLock(common, 'forever');
+  const holder = holdAdminLock(runs, common, 'forever');
   await holder.held;
   const original = cleanupAdminWait.ms;
   cleanupAdminWait.ms = 200;
