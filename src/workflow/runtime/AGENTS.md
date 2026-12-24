@@ -189,8 +189,9 @@ abort still gets captured. Only an agent call's fresh checkout is captured: what
 local step writes in one is thrown away. A new checkout is prepared before its first effect: ignored
 files, the hook `worktree.created`, then `worktrees.setup`. The first two run once per checkout, and
 their failure is a configuration failure; a handle's checkout where they did not finish is made
-again. What they change in tracked files, HEAD or submodules is put back, with HEAD detached first,
-because a reset moves the branch that is checked out. waft copies under the administration lock.
+again. What they change in tracked files, HEAD or submodules is put back. Every reset of a checkout
+goes through `resetTo`, which detaches HEAD first, because a reset moves the branch that is checked
+out, and that branch is the user's. waft copies under the administration lock.
 `configuration-layers.ts` is the single place that knows which layer's setting counts,
 `CheckoutPreparation.runHook` is the only function that starts a hook. It checks the approval of a
 project command every time, through a callback of the loader; the same check before

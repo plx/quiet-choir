@@ -2,8 +2,9 @@
 
 Status: accepted. Amended below, most recently by #759 (a merge into the checkout refuses only
 uncommitted changes to tracked files, so the Decision's "clean source checkout" describes the
-original rule), #771 (one base pin per commit, and no shared checkouts) and #773 (what prepares a
-new checkout, once; [ADR 0073](0073-project-file-and-approval.md) adds the committed project file).
+original rule), #771 (one base pin per commit, and no shared checkouts), #773 (what prepares a new
+checkout, once; [ADR 0073](0073-project-file-and-approval.md) adds the committed project file) and
+#948 (a reset moves no branch).
 Amended by #23 on 2026-12-24: a resume captures the checkout that a dead or failed session left,
 without a reset, when the report of that session finishes its step. The ledger then also keeps the
 prepared names of a per-call checkout, and the tree that a read-only call must leave
@@ -496,3 +497,14 @@ install. Two steps now run before it, each once per checkout: the copying of ign
 The two packages that make their own checkouts do not get either step. Their checkouts stay across
 runs and move from pull request to pull request, so "once" would leave old dependencies there, and
 their agents' commits are pushed without passing the capture that keeps a copied `.env` out.
+
+## Amendment: a reset moves no branch (#948, 2026-12-24)
+
+An effect on a handle can check out a branch of the user's repository. The reset before the next
+effect was a plain `git reset --hard`, which moved that branch to the handle's snapshot. The reset
+now does what #773 does after a hook: it detaches HEAD first, and it puts back a submodule that has
+another commit than the snapshot records. Only a merge with an explicit target moves a branch.
+
+A submodule can lack the recorded commit, for example after a shallow update. That is a
+configuration failure, because no retry helps and it says nothing about the step. The runtime does
+not make the checkout again by itself, because that would lose the ignored files of earlier effects.

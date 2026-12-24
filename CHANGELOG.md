@@ -14,6 +14,13 @@
   (`savedReports`). An attempt whose last report was refused now keeps that report as its `response`
   however the session ended; before, a session that ended at a limit kept its last message. A fork
   never uses such a report. Run records use schema revision 37.
+- Never move a branch that a step checked out on a `ctx.worktree` handle (#948; amends ADR 0022).
+  The reset before the next step was a plain `git reset --hard`. When a command or an agent had
+  checked out a branch, the reset moved that branch in the user's repository, and its commits were
+  then only in the reflog. HEAD is now detached first. The reset also puts a submodule back to the
+  commit that the handle's snapshot records, so a failed step no longer leaves another one for the
+  next step's snapshot. When the submodule does not have that commit, the run stops with a
+  configuration error that says what to delete.
 - Claim all completed work of an item that a `cancelSiblings` map with `onError: 'return'` cancels
   on a resume (#939; amends ADR 0008). Two kinds were still missed, and every resume of such a run
   failed with `Replay skipped`: work that the item ran through a `ctx.within` view bound outside the
