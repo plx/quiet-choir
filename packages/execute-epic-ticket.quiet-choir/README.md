@@ -345,11 +345,3 @@ prompt parameters (125 lines in `prompts.ts`), the roster's tools and limits, ve
 definitions, and Prettier's formatting of typed TypeScript. The prose grew by the GitHub texts that
 were string literals in the script (the decision, split and close-split comments, the follow-up epic
 body and section) and by the headless shell rules every agent now reads.
-
-## API follow-ups
-
-Awkwardness met in the port, filed with this change under the follow-up epic, or extending existing
-issues:
-
-| Gap | ADR | Issue |
-| --- | --- | ----- |
