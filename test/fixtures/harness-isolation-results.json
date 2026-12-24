@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-24T00:44:09.615Z",
+  "capturedAt": "2026-12-24T01:35:49.940Z",
   "transport": "local fake APIs and dummy keys; no inference",
   "cases": [
     {
@@ -48,6 +48,49 @@
         "project/pkg/docs/hop4.md",
         "project/pkg/docs/sentence.md"
       ],
+      "recordedOnly": [
+        "project/pkg/docs/code-span.md",
+        "project/pkg/docs/comment.md",
+        "project/pkg/docs/fenced.md"
+      ],
+      "reachedOnly": []
+    },
+    {
+      "name": "claude-inherit-markdown",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "config/CLAUDE.md",
+        "project/.claude/rules/boolean.md",
+        "project/.claude/rules/braces.md",
+        "project/.claude/rules/comment.md",
+        "project/.claude/rules/folded.md",
+        "project/.claude/rules/inner-dashes.md",
+        "project/.claude/rules/number.md",
+        "project/.claude/rules/object.md",
+        "project/.claude/rules/only-comment.md",
+        "project/.claude/rules/repeated-key.md",
+        "project/.claude/rules/slash.md",
+        "project/.claude/rules/twice.md",
+        "project/.claude/rules/unquoted-list.md",
+        "project/CLAUDE.md",
+        "project/docs/after-link.md",
+        "project/docs/between-code.md",
+        "project/docs/closing-bracket.md",
+        "project/docs/closing-parenthesis.md",
+        "project/docs/comment-mark-in-code.md",
+        "project/docs/emphasis-full-stop.md",
+        "project/docs/indented-fence.md",
+        "project/docs/inline-html.md",
+        "project/docs/large-file.md",
+        "project/docs/link-text.md",
+        "project/docs/nested-fence.md",
+        "project/docs/one-line-fence.md",
+        "project/docs/open-comment.md",
+        "project/docs/quoted-fence.md",
+        "project/docs/semicolon.md",
+        "project/docs/tight-quote.md"
+      ],
       "recordedOnly": [],
       "reachedOnly": []
     },
@@ -90,6 +133,42 @@
       ],
       "recordedOnly": [],
       "reachedOnly": ["project/outside-cwd.md"]
+    },
+    {
+      "name": "claude-inherit-not-detected",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "config/CLAUDE.md",
+        "config/agents/user.md",
+        "config/commands/user.md",
+        "config/skills/user-canary/SKILL.md",
+        "outside/.claude/CLAUDE.md",
+        "outside/.claude/agents/added.md",
+        "outside/.claude/commands/added-command.md",
+        "outside/.claude/rules/canary.md",
+        "outside/.claude/skills/added-canary/SKILL.md",
+        "outside/CLAUDE.local.md",
+        "outside/CLAUDE.md",
+        "project/.claude/agents/own.md",
+        "project/.claude/output-styles/style.md",
+        "project/.claude/skills/own-canary/SKILL.md",
+        "project/CLAUDE.md"
+      ],
+      "recordedOnly": [],
+      "reachedOnly": [
+        "config/agents/user.md",
+        "config/commands/user.md",
+        "config/skills/user-canary/SKILL.md",
+        "outside/.claude/CLAUDE.md",
+        "outside/.claude/agents/added.md",
+        "outside/.claude/rules/canary.md",
+        "outside/CLAUDE.local.md",
+        "outside/CLAUDE.md",
+        "project/.claude/agents/own.md",
+        "project/.claude/output-styles/style.md",
+        "project/.claude/skills/own-canary/SKILL.md"
+      ]
     },
     {
       "name": "claude-explicit-opt-ins",

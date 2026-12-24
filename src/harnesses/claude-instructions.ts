@@ -18,9 +18,9 @@ import { absent, Collector, kindOf, maxListed, userHomeOf } from './instruction-
  * - A rule whose frontmatter limits it to `paths` does not load, although its imports do. The
  *   pattern `**` alone is no limit.
  * - @path imports, up to four hops from the file that starts them, resolved against the real
- *   directory of the importing file. Code spans, fenced code and HTML comments are ignored. An
- *   import below the project level loads only from inside cwd; one at the user level loads from
- *   anywhere. A linked project rule has the same limit; a linked CLAUDE.md does not.
+ *   directory of the importing file. An import below the project level loads only from inside cwd;
+ *   one at the user level loads from anywhere. A linked project rule has the same limit; a linked
+ *   CLAUDE.md does not.
  * - Auto-memory: projects/<project>/memory/MEMORY.md in the configuration directory, without its
  *   imports. <project> is the main checkout's path (cwd outside Git) with every character that is
  *   not a letter or digit replaced by a dash.
@@ -36,15 +36,26 @@ import { absent, Collector, kindOf, maxListed, userHomeOf } from './instruction-
  * - $HOME/.claude/CLAUDE.md and $HOME/.claude/rules/ with CLAUDE_CONFIG_DIR set and HOME an ancestor
  *   of cwd (2.1.283 loads them, 2.1.357 does not).
  * - An import followed by punctuation, such as `@notes.md.` (2.1.357 loads it, 2.1.283 does not).
- * - Imports in indented code, imports of file types Claude does not read as text, and skills with
- *   disable-model-invocation, on every version.
+ * - Imports in code, HTML blocks and frontmatter, and other text after an @ that names a file. Claude
+ *   parses the file as Markdown first; a partial copy of that parser would miss imports that load.
+ * - Rules whose `paths` value is not clearly a list of patterns.
+ * - Imports of file types Claude does not read as text, files over 4 MiB, files that the
+ *   claudeMdExcludes setting excludes, and skills with disable-model-invocation.
  * - Any file when cwd is below the CLI's own temporary directory, /tmp/claude-<uid>, where 2.1.357
  *   loads no CLAUDE.md, rule or import.
  *
- * Not modelled: imports from outside cwd that the user approved for the project, managed policy
- * files, the claudeMdExcludes and auto-memory settings and variables, a project path longer than 200
- * characters (Claude shortens it with a hash), and the skills and commands of the user and the
- * project. Detection is a diagnostic, never part of step identity.
+ * Not modelled, so these can load without a record:
+ *
+ * - CLAUDE.md and rule files of --add-dir directories when the `env` block of a user or project
+ *   settings file sets CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD for an inherit call.
+ * - Imports from outside cwd that the user approved for the project, and managed policy files.
+ * - Auto-memory that a setting or variable moves, or whose project path is longer than 200
+ *   characters (Claude shortens it with a hash).
+ * - The skills and commands of the user and the project, agent definitions (those of --add-dir
+ *   directories too), a selected output style, and what enabled plugins add.
+ * - A rule whose frontmatter is invalid YAML in a way that `limitedToPaths` does not notice.
+ *
+ * Detection is a diagnostic, never part of step identity.
  */
 
 /** Hops from a CLAUDE.md or rule file that Claude follows @imports. */
@@ -53,11 +64,8 @@ const maxImportHops = 4;
 /** Paths one detection looks up for @imports before it stops following them with a warning. */
 const maxImportLookups = 1000;
 
-/** Leading characters of one file that are parsed for frontmatter and @imports. */
-const maxParsedCharacters = 256 * 1024;
-
-/** Longest text after an @ that is tried as a path. */
-const maxImportCharacters = 4096;
+/** Leading characters of one file that are parsed for @imports. Claude skips a file over 4 MiB. */
+const maxParsedCharacters = 4 * 1024 * 1024;
 
 /** Longest project directory name that Claude uses without shortening it. */
 const maxProjectName = 200;
@@ -106,39 +114,48 @@ async function canonical(path: string): Promise<string> {
   return realpath(path).catch(() => path);
 }
 
-/** Whether a rule's frontmatter limits it to some paths; such a rule does not load on its own. */
+/**
+ * Whether a rule's frontmatter clearly limits it to some paths; such a rule does not load on its own.
+ * This reads only the YAML that such a list needs. Anything else counts as no limit, so that the rule
+ * is recorded.
+ */
 function limitedToPaths(text: string): boolean {
-  const frontmatter = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u.exec(text)?.[1];
-  const lines = (frontmatter ?? '').split(/\r?\n/u);
-  const start = lines.findIndex((line) => line.startsWith('paths:'));
+  // The block ends at the first `---`, even inside a line.
+  const frontmatter = /^---[ \t]*\r?\n([\s\S]*?)---/u.exec(text)?.[1] ?? '';
+  const lines = frontmatter.split(/\r?\n/u).map((line) => line.replace(/(?:^|\s)#[^\n]*/u, ''));
+  // Such a list item needs quotes to be a string: `- **/*.ts` makes the whole block invalid.
+  if (lines.some((line) => /^\s*-\s+[*&!|>{[@`%]/u.test(line))) return false;
+  const start = lines.findLastIndex((line) => /^paths:(?:\s|$)/u.test(line));
   if (start < 0) return false;
   const next = lines.findIndex((line, index) => index > start && /^[^\s-]/u.test(line));
   const value = lines
     .slice(start, next < 0 ? undefined : next)
     .join('\n')
     .slice('paths:'.length);
-  return value.split(/[\s,[\]"']+/u).some((entry) => !['', '-', '**', 'null', '~'].includes(entry));
+  // An object, an anchor, a tag or a block of text rather than a string or a list.
+  if (/^\s*[{&!|>]/u.test(value)) return false;
+  const entries = value.split(/[\s,[\]{}"']+/u);
+  // `**` and `/**` are no limit, and neither is a value that is not a string.
+  const unlimited = /^(?:(?:\*\*)?(?:\/\*\*)?|~|null|true|false|[-+.\d]+)$/iu;
+  return (
+    !entries.some((entry) => entry.endsWith(':')) && entries.some((entry) => !unlimited.test(entry))
+  );
 }
 
-/** The paths of the @imports in a Markdown text, outside code and comments, as written. */
-function importPaths(text: string): string[] {
-  const prose: string[] = [];
-  let fence: string | undefined;
-  for (const line of text.replace(/<!--[\s\S]*?(?:-->|$)/gu, '').split('\n')) {
-    const marker = /^[\s>]*(`{3,}|~{3,})/u.exec(line)?.[1];
-    if (fence !== undefined) {
-      if (marker?.startsWith(fence)) fence = undefined;
-    } else if (marker !== undefined) fence = marker;
-    else prose.push(line.replace(/`+[^`]*`+/gu, ' '));
-  }
-  return [...prose.join('\n').matchAll(/(?:^|[\s*_])@((?:[^\s\\]|\\ )+)/gu)]
-    .map((match) => match[1] ?? '')
-    .filter((path) => path.length <= maxImportCharacters)
-    .map((path) => {
-      // A fragment names a section of the file, and emphasis marks belong to the text around it.
-      const [file = ''] = path.replaceAll('\\ ', ' ').split('#');
-      return file.replace(/[*_]+$/u, '');
-    });
+/**
+ * An @ that can start an import, with the text after it. Claude finds imports after whitespace and at
+ * the start of a Markdown token, so anything but a letter or a digit may come before the @.
+ */
+const importText = /(?<![\p{L}\p{N}])@(?=((?:[^\s\\]|\\ ){1,4096}))/gu;
+
+/**
+ * The paths that the text after an @ can mean, longest first. Claude ends an import where a Markdown
+ * token ends, at a # or before closing punctuation, so every punctuation mark may end it.
+ */
+function* importPaths(text: string): Generator<string> {
+  const marks = [...text.matchAll(/[^\p{L}\p{N}\s/-]/gu)].map((match) => match.index);
+  for (const end of [text.length, ...marks.reverse()])
+    if (end > 0) yield text.slice(0, end).replaceAll('\\ ', ' ');
 }
 
 /** How one file is read beyond recording it. */
@@ -200,23 +217,23 @@ class ClaudeScan {
       if (counted !== undefined) this.#counts.set(counted, count + 1);
     }
     if (imports !== undefined && hop < maxImportHops)
-      for (const target of importPaths(file.head))
-        await this.#import(target, dirname(real), options, hop + 1);
+      for (const [, target = ''] of file.head.matchAll(importText))
+        if (!(await this.#import(target, dirname(real), options, hop + 1))) break;
     return true;
   }
 
-  async #import(target: string, from: string, options: FileOptions, hop: number): Promise<void> {
-    // The path as written, then without the punctuation that ends a sentence.
-    for (const path of new Set([target, target.replace(/[.,:;!?]+$/u, '')])) {
-      if (path === '' || path.includes('\0')) continue;
+  /** Follow one @import; returns whether the lookup limit still allows another. */
+  async #import(target: string, from: string, options: FileOptions, hop: number): Promise<boolean> {
+    for (const path of importPaths(target)) {
       this.#lookups += 1;
-      if (this.#lookups > maxImportLookups) return;
+      if (this.#lookups > maxImportLookups) return false;
       const resolved = path.startsWith('~/')
         ? join(this.#home, path.slice(2))
         : resolve(from, path);
       if (await this.#file(resolved, { ...options, kind: 'claude-md', counted: 'imported' }, hop))
-        return;
+        break;
     }
+    return true;
   }
 
   /** The .md files anywhere below `root`, as rules. */

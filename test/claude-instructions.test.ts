@@ -229,21 +229,48 @@ describe('project files', () => {
   });
 
   it.each([
-    ['a list', '---\npaths:\n  - "src/**"\n---\nx', false],
-    ['an unindented list', '---\ndescription: d\npaths:\n- src/**\nother: 1\n---\nx', false],
-    ['an inline list', '---\npaths: ["**", "src/**"]\n---\nx', false],
-    ['CRLF lines', '---\r\npaths: "*"\r\n---\r\nx', false],
-    ['an empty value', '---\npaths:\n---\nx', true],
-    ['an empty list', '---\npaths: []\n---\nx', true],
-    ['only **', '---\npaths:\n  - "**"\n---\nx', true],
-    ['another key', '---\nglobs: src/**\n---\nx', true],
-    ['no closing line', '---\npaths: src/**\nx', true],
-    ['frontmatter after text', 'x\n---\npaths: src/**\n---\n', true],
-  ])('reads rule frontmatter with %s', async (_name, text, recorded) => {
+    ['a list', 'paths:\n  - "src/**"'],
+    ['an unindented list', 'description: d\npaths:\n- src/**\nother: 1'],
+    ['an inline list', 'paths: ["**", "src/**"]'],
+    ['an unquoted glob', 'paths: **/*.ts'],
+    ['CRLF lines', 'paths: "*"\r'],
+    ['braces', 'paths: "src/{a,b}/**"'],
+    ['comments', '# note\npaths: # note\n  # note\n  - src/** # note'],
+    ['a repeated key, whose last value counts', 'paths: "**"\npaths: src/**'],
+    ['text after the closing dashes', 'paths: src/** ---x'],
+  ])('leaves out a rule whose paths are %s', async (_name, frontmatter) => {
+    await files({ 'repo/.claude/rules/rule.md': `---\n${frontmatter}\n---\nx` });
+    expect(names(await detect({ cwd: at('repo') }))).toEqual([]);
+  });
+
+  it.each([
+    ['an empty value', '---\npaths:\n---\nx'],
+    ['an empty list', '---\npaths: []\n---\nx'],
+    ['only **', '---\npaths:\n  - "**"\n---\nx'],
+    ['** and a comment', '---\npaths: "**" # every file\n---\nx'],
+    ['a comment for a value', '---\npaths: # none\n---\nx'],
+    ['/**', '---\npaths: /**\n---\nx'],
+    ['**/**', '---\npaths: "**/**"\n---\nx'],
+    ['** in braces', '---\npaths: "{**,**}"\n---\nx'],
+    ['a folded **', '---\npaths: >\n  **\n---\nx'],
+    ['a boolean', '---\npaths: true\n---\nx'],
+    ['a number', '---\npaths: 5\n---\nx'],
+    ['a tag', '---\npaths: !!str "**"\n---\nx'],
+    ['an object', '---\npaths:\n  include: src/**\n---\nx'],
+    ['an inline object', '---\npaths: {a, b}\n---\nx'],
+    ['an unquoted glob in a list, which is invalid', '---\npaths:\n  - **/*.ts\n---\nx'],
+    ['an invalid list under another key', '---\nglobs:\n  - *.ts\npaths: src/**\n---\nx'],
+    ['a repeated key, whose last value counts', '---\npaths: src/**\npaths: "**"\n---\nx'],
+    ['another key', '---\nglobs: src/**\n---\nx'],
+    ['no space after the key', '---\npaths:src/**\n---\nx'],
+    ['dashes that end the frontmatter early', '---\nabout: a --- b\npaths: src/**\n---\nx'],
+    ['no closing line', '---\npaths: src/**\nx'],
+    ['frontmatter after text', 'x\n---\npaths: src/**\n---\n'],
+  ])('records a rule with %s', async (_name, text) => {
     await files({ 'repo/.claude/rules/rule.md': text });
-    expect(names(await detect({ cwd: at('repo') }))).toEqual(
-      recorded ? ['project:rule:repo/.claude/rules/rule.md'] : [],
-    );
+    expect(names(await detect({ cwd: at('repo') }))).toEqual([
+      'project:rule:repo/.claude/rules/rule.md',
+    ]);
   });
 
   it('still follows the imports of a rule that is limited to paths', async () => {
@@ -325,26 +352,57 @@ describe('imports', () => {
   });
 
   it.each([
-    ['at the start of a line', '@x.md', true],
-    ['after text', 'See @x.md for more', true],
-    ['in a list', '- @x.md', true],
-    ['in emphasis', '**@x.md**', true],
-    ['before a full stop', 'See @x.md.', true],
-    ['with a fragment', '@x.md#part', true],
-    ['after a closed fence', '```\ncode\n```\n@x.md', true],
-    ['after an unclosed backtick on another line', 'a ` b\n@x.md', true],
-    ['in a code span', 'Use `@x.md` here', false],
-    ['in a longer code span', '``@x.md``', false],
-    ['in a fence', '```md\n@x.md\n```', false],
-    ['in a tilde fence that holds backticks', '~~~\n```\n@x.md\n~~~', false],
-    ['in a comment', '<!--\n@x.md\n-->', false],
-    ['inside a word', 'mail me@x.md', false],
-    ['in parentheses', '(@x.md)', false],
-  ])('reads an import %s', async (_name, text, followed) => {
+    ['at the start of a line', '@x.md'],
+    ['after text', 'See @x.md for more'],
+    ['in a list', '- @x.md'],
+    ['in emphasis', '**@x.md**'],
+    ['in emphasis that ends a sentence', 'See **@x.md**.'],
+    ['before a full stop', 'See @x.md.'],
+    ['before a closing parenthesis', '(see @x.md).'],
+    ['before a closing bracket', '[see @x.md]'],
+    ['before a semicolon', 'See @x.md; then'],
+    ['with a fragment', '@x.md#part'],
+    ['in link text', '[@x.md](x.md)'],
+    ['before a link', '@x.md[a](b)'],
+    ['after a link', '[a](b)@x.md'],
+    ['in a quote without a space', '>@x.md'],
+    ['in inline HTML', 'A <b>@x.md</b>'],
+    ['after a line break tag', 'a<br>@x.md<br>'],
+    ['between code spans', '`a`@x.md`b`'],
+    ['in a table', '| a |\n|---|\n| @x.md |'],
+    ['after a closed fence', '```\ncode\n```\n@x.md'],
+    ['after an unclosed backtick on another line', 'a ` b\n@x.md'],
+    ['after a comment mark in a code span', 'Never write `<!--` comments.\n@x.md'],
+    ['after a comment that does not close', 'a <!-- b\n\n@x.md'],
+    ['after a one-line span of three backticks', '```npm test``` runs the tests.\n@x.md'],
+    ['after a fence inside a fence', '```md\n```js\n```\n@x.md\n```'],
+    ['after a fence that its list item ends', '- ```js\n  code\n\n@x.md'],
+    ['after a fence that its quote ends', '> ```js\n> code\n\n@x.md'],
+    ['after an indented fence marker', 'text\n\n    ```\n\n@x.md'],
+    ['late in a large file', `${'line of text\n'.repeat(30_000)}@x.md`],
+  ])('records an import %s', async (_name, text) => {
     await files({ 'repo/CLAUDE.md': text, 'repo/x.md': '' });
-    expect(names(await detect({ cwd: at('repo') })).slice(1)).toEqual(
-      followed ? ['project:claude-md:repo/x.md'] : [],
-    );
+    expect(names(await detect({ cwd: at('repo') })).slice(1)).toEqual([
+      'project:claude-md:repo/x.md',
+    ]);
+  });
+
+  it.each([
+    ['in a code span', 'Use `@x.md` here'],
+    ['in a fence', '```md\n@x.md\n```'],
+    ['in a comment', '<!--\n@x.md\n-->'],
+    ['directly in parentheses', '(@x.md)'],
+    ['before a line number', '@x.md:12'],
+  ])('also records an import %s, which Claude skips', async (_name, text) => {
+    await files({ 'repo/CLAUDE.md': text, 'repo/x.md': '' });
+    expect(names(await detect({ cwd: at('repo') })).slice(1)).toEqual([
+      'project:claude-md:repo/x.md',
+    ]);
+  });
+
+  it('does not take an address for an import', async () => {
+    await files({ 'repo/CLAUDE.md': 'mail me@x.md', 'repo/x.md': '' });
+    expect(names(await detect({ cwd: at('repo') }))).toEqual(['project:claude-md:repo/CLAUDE.md']);
   });
 
   it('reads an escaped space, and ignores text after @ that names no file', async () => {

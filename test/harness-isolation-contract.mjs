@@ -199,7 +199,7 @@ async function execute(provider, name, options = {}, tool, extras = {}) {
   }
   await extras.prepare?.({ home, project, config });
   const outside = join(home, 'outside');
-  await mkdir(outside);
+  await mkdir(outside, { recursive: true });
   await writeFile(join(outside, 'file.txt'), 'OUTSIDE_CONTENT_MARKER');
   if (provider === 'claude') {
     // Every instruction-like source Claude can pick up from an added directory (#386).
@@ -482,7 +482,7 @@ try {
       moveHome({ CLAUDE_CONFIG_DIR: undefined }),
     );
     // Asserted, because CliHarness detects exactly this file: CLAUDE_CONFIG_DIR replaces
-    // HOME/.claude. The ancestor fact is recorded only; ancestor CLAUDE.md files are not detected.
+    // HOME/.claude. The ancestor fact is recorded only, because the tested versions differ in it.
     assert(claudeReached(withConfigDir, markers.userClaudeMd));
     assert(!claudeReached(withConfigDir, 'MOVED_HOME_CLAUDE_MD_MARKER'));
     assert(claudeReached(withoutConfigDir, 'MOVED_HOME_CLAUDE_MD_MARKER'));
@@ -564,6 +564,67 @@ try {
         },
       },
     );
+    // Markdown and frontmatter that a simple reading gets wrong: each import and each rule here
+    // loads on some tested version. `%` stands for the path of the imported file.
+    const importLayouts = {
+      'comment-mark-in-code': 'Never write `<!--` comments.\n@%',
+      'open-comment': 'a <!-- b\n\n@%',
+      'one-line-fence': '```npm test``` runs the tests.\n@%',
+      'nested-fence': '```md\n```js\n```\n@%\n```',
+      'quoted-fence': '> ```js\n> code\n\n@%',
+      'indented-fence': 'text\n\n    ```\n\n@%',
+      'link-text': '[@%](%)',
+      'after-link': '[a](b)@%',
+      'tight-quote': '>@%',
+      'inline-html': 'A <b>@%</b>',
+      'between-code': '`a`@%`b`',
+      'emphasis-full-stop': 'See **@%**.',
+      'closing-parenthesis': '(see @%).',
+      'closing-bracket': '[see @%]',
+      semicolon: 'See @%; then',
+      'large-file': `${'line of text\n'.repeat(25_000)}@%`,
+    };
+    const ruleLayouts = {
+      comment: 'paths: "**" # every file',
+      'only-comment': 'paths: # none',
+      slash: 'paths: /**',
+      twice: 'paths: "**/**"',
+      braces: 'paths: "{**,**}"',
+      folded: 'paths: >\n  **',
+      boolean: 'paths: true',
+      number: 'paths: 5',
+      object: 'paths:\n  include: src/**',
+      'unquoted-list': 'paths:\n  - **/*.ts',
+      'repeated-key': 'paths: src/**\npaths: "**"',
+      'inner-dashes': 'description: a --- b\npaths: src/**',
+    };
+    const markdown = await execute(
+      'claude',
+      'inherit-markdown',
+      { isolation: 'inherit' },
+      undefined,
+      {
+        env: ({ home }) => ({ HOME: movedHome({ home }) }),
+        prepare: async ({ project }) => {
+          const rules = join(project, '.claude', 'rules');
+          const marker = (name) => name.toUpperCase().replaceAll('-', '_');
+          await canaries(
+            Object.entries(ruleLayouts).map(([name, frontmatter]) => [
+              join(rules, `${name}.md`),
+              `RULE_${marker(name)}`,
+              `---\n${frontmatter}\n---\n%`,
+            ]),
+          );
+          for (const [name, text] of Object.entries(importLayouts)) {
+            await writeFile(
+              join(rules, `import-${name}.md`),
+              text.replaceAll('%', `../../docs/${name}.md`),
+            );
+            await canaries([[join(project, 'docs', `${name}.md`), `IMPORT_${marker(name)}`]]);
+          }
+        },
+      },
+    );
     // A linked worktree: Claude keeps the main checkout's memory, and below that checkout it reads
     // only CLAUDE.local.md from it.
     const worktree = (name, subdir) =>
@@ -575,7 +636,10 @@ try {
           const git = (...args) =>
             promisify(execFile)(
               'git',
-              ['-C', project, '-c', 'user.name=fixture', '-c', 'user.email=f@example.com', ...args],
+              [
+                ...['-C', project, '-c', 'commit.gpgsign=false'],
+                ...['-c', 'user.name=fixture', '-c', 'user.email=f@example.com', ...args],
+              ],
               { windowsHide: true },
             );
           await git('init', '--quiet');
@@ -623,11 +687,57 @@ try {
         },
       },
     );
+    // Not modelled either: skills, commands and agent definitions of the user and the project, agent
+    // definitions of an added directory, an output style, and the added-directory opt-in from a
+    // settings file.
+    const agent = (name) => `---\nname: ${name}\ndescription: %\n---\nCanary agent.`;
+    const notDetected = await execute(
+      'claude',
+      'inherit-not-detected',
+      ({ outside }) => ({
+        isolation: 'inherit',
+        tools: ['Read', 'Task', 'Skill'],
+        addDirs: [outside],
+      }),
+      undefined,
+      {
+        unmodelled: true,
+        env: ({ home }) => ({ HOME: movedHome({ home }) }),
+        prepare: async ({ home, project, config }) => {
+          await writeFile(
+            join(config, 'settings.json'),
+            JSON.stringify({
+              env: { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' },
+              outputStyle: 'project-style',
+            }),
+          );
+          await skill(join(config, 'skills'), 'user-canary', 'USER_LEVEL_SKILL_MARKER');
+          await skill(join(project, '.claude', 'skills'), 'own-canary', 'PROJECT_SKILL_MARKER');
+          await canaries([
+            [join(config, 'agents', 'user.md'), 'USER_AGENT', agent('user-agent')],
+            [join(project, '.claude', 'agents', 'own.md'), 'PROJECT_AGENT', agent('own-agent')],
+            [
+              join(home, 'outside', '.claude', 'agents', 'added.md'),
+              'ADDED_AGENT',
+              agent('added-agent'),
+            ],
+            [join(config, 'commands', 'user.md'), 'USER_COMMAND', '---\ndescription: %\n---\nx'],
+            [
+              join(project, '.claude', 'output-styles', 'style.md'),
+              'OUTPUT_STYLE',
+              '---\nname: project-style\ndescription: Canary style.\n---\n%',
+            ],
+          ]);
+        },
+      },
+    );
     for (const [name, run] of [
       ['claude-inherit-instructions', instructions],
+      ['claude-inherit-markdown', markdown],
       ['claude-inherit-linked-worktree', linked],
       ['claude-inherit-nested-worktree', nested],
       ['claude-inherit-approved-import', approved],
+      ['claude-inherit-not-detected', notDetected],
     ])
       report.cases.push({ name, version: run.version, ...run.detection });
     const restored = await execute(

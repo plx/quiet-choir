@@ -263,6 +263,14 @@
   `rule`, `command` and `memory`. That is record schema revision 26: older records read and resume
   unchanged, and an older build refuses a record that holds a new kind. `configuration doctor` names
   the first five files an inherit call would load. Step identity does not change.
+  rule files of its `addDirs`, in restricted mode too. Detection does not parse Markdown, so it also
+  lists a file that an `@path` in code names. `docs/harness-isolation.md` has the rules and what is
+  still not detected, such as the project's own skills, agent definitions and output styles.
+  Detection now also runs once per distinct `addDirs`, for custom adapters too. The public
+  `InstructionSource.kind` gains `rule`, `command` and `memory`. That is record schema revision 23:
+  older records read and resume unchanged, and an older build refuses a record that holds a new
+  kind. `configuration doctor` names the first five files an inherit call would load. Step identity
+  does not change.
 - Stop naming a wrong command for the harness doctor (#456; amends ADR 0040). The `harnessWarnings`
   entry for an untested CLI version now says ``run `configuration doctor --harness NAME` `` without
   the program word `quiet-choir`, like other saved hints. The blocked verdict line of

@@ -2834,8 +2834,8 @@ export async function runWorkflow<
 
     // Keyed by registration; a Map (not WeakMap) so draining can release abandoned discovery.
     const metadataRequests = new Map<object, Promise<HarnessMetadata | undefined>>();
-    // Project instruction detection, keyed by registration and then by isolation mode, env edits
-    // and cwd.
+    // Project instruction detection, keyed by registration and then by isolation mode, env edits,
+    // addDirs and cwd.
     const projectRequests = new Map<object, Map<string, Promise<void>>>();
     // Harness and cwd pairs this invocation already recorded: the first detection replaces a
     // (possibly stale, resumed) entry, and later ones merge into it.
