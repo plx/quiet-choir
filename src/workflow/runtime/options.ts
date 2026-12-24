@@ -2,6 +2,7 @@ import {
   commonControlFields,
   claudeControlFields,
   codexControlFields,
+  exposedToolSchema,
   validateExtraArgs,
   validateConfig,
   instructionConfig,
@@ -33,7 +34,7 @@ const shared = {
 export const claudeOptionsSchema: z.ZodType = z.strictObject({
   ...shared,
   ...claudeControlFields,
-  tools: z.array(z.string()).optional(),
+  tools: z.array(exposedToolSchema).optional(),
   allowedTools: z.array(z.string()).optional(),
   maxTurns: positiveInteger.optional(),
   maxBudgetUsd: z.number().positive().optional(),

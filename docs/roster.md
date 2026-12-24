@@ -692,17 +692,19 @@ are responsible for enforcing them.
 
 ### Access classes
 
-`tools` implies `allowedTools`. An explicit allowed list may select exposed tools or narrow a bare
-tool to a rule such as `Bash(npm test:*)`. Replacing the tool list without a new allowed list
-re-infers permissions from that replacement, rather than retaining the parent's permissions. The
-exposure list determines the access class conservatively, even when the allowed list narrows it.
-Read/Grep/Glob/WebSearch/WebFetch imply `read`; Edit/Write/NotebookEdit imply `write`; Bash and
-unknown/MCP tools imply `exec`. Codex read-only implies `read`, workspace-write implies `write`. An
-entry's access is its pinned harness's alone, so a tool-less Claude entry is `none` and a read-only
-Codex entry is `read`; the unused harness blocks stay at the text baseline. Native
-configuration/agent/escape/env controls, explicit inherited mode, plugins, enabled network access
-and Codex `webSearch: 'live'` are classified as exec access, and Codex additional directories as
-write access. Codex `webSearch: 'cached'`, which is also Codex's default, stays `read`.
+`tools` implies `allowedTools`. An explicit allowed list may select exposed tools or narrow one to a
+rule such as `Bash(npm test:*)`. `tools` itself takes whole tool names, in an entry, in `defaults`
+and on a raw call: Claude Code drops a rule there without an error, so `tools: ['Read(src/**)']` is
+refused. Write `tools: ['Read'], allowedTools: ['Read(src/**)']`. Replacing the tool list without a
+new allowed list re-infers permissions from that replacement, rather than retaining the parent's
+permissions. The exposure list determines the access class conservatively, even when the allowed
+list narrows it. Read/Grep/Glob/WebSearch/WebFetch imply `read`; Edit/Write/NotebookEdit imply
+`write`; Bash and unknown/MCP tools imply `exec`. Codex read-only implies `read`, workspace-write
+implies `write`. An entry's access is its pinned harness's alone, so a tool-less Claude entry is
+`none` and a read-only Codex entry is `read`; the unused harness blocks stay at the text baseline.
+Native configuration/agent/escape/env controls, explicit inherited mode, plugins, enabled network
+access and Codex `webSearch: 'live'` are classified as exec access, and Codex additional directories
+as write access. Codex `webSearch: 'cached'`, which is also Codex's default, stays `read`.
 
 Claude Code drops a tool name it does not know without an error, so a misspelled built-in such as
 `WebSerch` leaves the role without the tool, and with `exec` access. `workflow validate` and

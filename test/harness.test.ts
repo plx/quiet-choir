@@ -528,6 +528,7 @@ describe('headless CLI adapter', () => {
       { ...request('claude'), outputSchema: { type: 'array', items: { type: 'string' } } },
       { ...request('codex'), outputSchema: tuple },
       { ...request('claude'), options: { prompt: '', tools: ['Read'], allowedTools: ['Bash'] } },
+      { ...request('claude'), options: { prompt: '', tools: ['Read(src/**)'] } },
     ]) {
       await expect(harness.invoke(invalid, testInvocation(signal))).rejects.toBeInstanceOf(
         ConfigurationError,

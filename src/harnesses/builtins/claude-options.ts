@@ -46,9 +46,15 @@ export interface ClaudeOptions extends AgentOptions {
   readonly settings?: Readonly<Record<string, JsonValue>>;
   /** Fallback model or ordered models; semantic identity, not a policy override. */
   readonly fallbackModel?: string | readonly string[];
-  /** Built-in tools to expose; declare it on a roster entry under strictProfiles. Default: none. */
+  /**
+   * Whole names of the built-in tools to expose; a rule such as `Read(src/**)` is refused here and
+   * belongs in `allowedTools`. Declare it on a roster entry under strictProfiles. Default: none.
+   */
   readonly tools?: readonly string[];
-  /** Narrower tool permissions; omission pre-approves the exposed tools. */
+  /**
+   * Narrower tool permissions: exposed tools, or rules on them such as `Read(src/**)`; omission
+   * pre-approves the exposed tools.
+   */
   readonly allowedTools?: readonly string[];
   /** Maximum agent turns; implicit text role: 10. */
   readonly maxTurns?: number;

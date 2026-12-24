@@ -11,6 +11,8 @@ retries, identity, and process recovery.
 
 | Option                               | Meaning                                                                     |
 | ------------------------------------ | --------------------------------------------------------------------------- |
+| `tools`                              | Whole tool names to expose; a rule such as `Read(src/**)` is refused        |
+| `allowedTools`                       | Exposed tools or rules on them, e.g. `Read(src/**)`; default: all exposed   |
 | `disallowedTools`                    | Denied tool rules, e.g. `Bash(git push:*)`                                  |
 | `permissionMode`                     | `dontAsk` (default), `acceptEdits`, or `plan`; bypass is unsupported        |
 | `systemPrompt`, `appendSystemPrompt` | Role text supplied through private temporary files                          |

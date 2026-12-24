@@ -2,6 +2,11 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Refuse a rule such as `Read(src/**)` in the `tools` of a raw Claude call or `bind` (#888; amends
+  ADR 0011). Claude Code drops a rule from `--tools` without an error, so the call ran without the
+  tool. Roster entries and `defaults` refused it before. The error on all of them now shows what to
+  write: `tools: ['Read'], allowedTools: ['Read(src/**)']`. An unfinished run whose completed step
+  used such a list must finish on the older build, or be forked with the list corrected.
 - Name the workflow, the harness and the option when a registered harness's option has no JSON
   Schema, such as a bare `.transform()` (#887). `workflow validate`, `workflow execute` and a run
   that declares children failed with only `Transforms cannot be represented in JSON Schema`. The

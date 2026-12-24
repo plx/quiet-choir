@@ -80,3 +80,11 @@ keep their fingerprints and pins.
   counts as `cached`, or as `live` under `inherit`, where the user's configuration decides. An unset
   child role takes a narrower parent mode, as it takes a failing `onPermissionDenied`.
 - Saved manifests gain the option in record schema revision 24.
+
+## Amendment: a Claude tool list takes whole tool names (#888, 2026-12)
+
+Claude Code drops a rule such as `Read(src/**)` from `--tools` without an error, so a raw call that
+listed one ran without the tool. Every `tools` list now refuses a rule, as roster entries and
+`defaults` already did, and the message shows the rule in `allowedTools`. The check runs before
+replay, like every other option check. A completed step with such a list is therefore refused on
+resume. The corrected list is other work, so the way on is a fork that invalidates the step.

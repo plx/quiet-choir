@@ -48,6 +48,21 @@ export const claudeControlFields = {
   settings: data.optional(),
   fallbackModel: z.union([z.string().min(1), strings.min(1)]).optional(),
 };
+/**
+ * One name in a Claude `tools` list, for raw calls, `defaults` and roster entries alike. Claude Code
+ * drops a rule such as `Read(src/**)` from its `--tools` without an error, so the call would run
+ * without the tool (#888). @internal
+ */
+export const exposedToolSchema = z.string().superRefine((tool, context) => {
+  const open = tool.indexOf('(');
+  if (open === -1) return;
+  const name = tool.slice(0, open);
+  context.addIssue({
+    code: 'custom',
+    continue: false,
+    message: `takes whole tool names, not rules; write tools: ['${name}'], allowedTools: ['${tool}']`,
+  });
+});
 /** Codex-only semantic fields. @internal */
 export const codexControlFields = {
   // Spread after commonControlFields, so Codex's wider effort replaces the shared enum.
