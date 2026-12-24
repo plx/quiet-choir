@@ -17,6 +17,7 @@ import {
   type Harness,
   type ProjectInstructionsRecord,
   type PromptText,
+  type WorkflowContext,
 } from '../src/index.js';
 import {
   codexEffortValues,
@@ -25,6 +26,7 @@ import {
   tomlLiteral,
 } from '../src/workflow/runtime/agent-controls.js';
 import { planInvocation } from '../src/harnesses/invocation.js';
+import { resolveCapabilities } from '../src/workflow/runtime/profiles.js';
 import { snapshotImages } from '../src/workflow/runtime/images.js';
 import {
   MAX_PROJECT_INSTRUCTIONS,
@@ -468,6 +470,48 @@ it('sends Codex web search only when set, and names webSearch for its raw spelli
   expect(() => plan({ extraArgs: ['--search'] })).toThrow(
     'extraArgs "--search" is owned by webSearch; use its typed option.',
   );
+});
+
+it('refuses a rule in every Claude tools list and shows it in allowedTools (#888)', async () => {
+  const message =
+    "tools.0: takes whole tool names, not rules; write tools: ['Read'], allowedTools: ['Read(src/**)']";
+  const invoke = vi.fn<Harness['invoke']>().mockResolvedValue(reply);
+  const rule = { prompt: 'x', tools: ['Read(src/**)'] };
+  const calls = [
+    (ctx: WorkflowContext) => ctx.claude.value('rule', rule),
+    // A list that permits the same rule is refused too, and the error is never settled.
+    (ctx: WorkflowContext) =>
+      ctx.claude.value('rule', { ...rule, allowedTools: rule.tools, onError: 'return' }),
+    (ctx: WorkflowContext) => ctx.claude.bind({ tools: rule.tools }).value('rule', { prompt: 'x' }),
+  ];
+  for (const [index, call] of calls.entries())
+    await expect(
+      runWorkflow(defineWorkflow({ ...base, output: z.unknown(), run: (ctx) => call(ctx) }), {
+        ...setup(),
+        runId: `rule-${String(index)}`,
+        harness: { invoke },
+      }),
+    ).rejects.toThrow(`Invalid claude options: ${message} (got "Read(src/**)")`);
+  expect(invoke).not.toHaveBeenCalled();
+
+  // Roster entries and defaults refused a rule before, without the advice.
+  const settings = [
+    { defaults: { claude: { tools: rule.tools } } },
+    { roster: { Reader: { harness: 'claude', tools: rule.tools } } },
+  ];
+  for (const setting of settings)
+    expect(() => resolveCapabilities(setting)).toThrow(
+      "takes whole tool names, not rules; write tools: ['Read'], allowedTools: ['Read(src/**)']",
+    );
+
+  const { argv } = planInvocation({
+    harness: 'claude',
+    cwd: directory,
+    outputSchema: null,
+    options: { prompt: 'x', tools: ['Read'], allowedTools: ['Read(src/**)'] },
+  });
+  expect(argv[argv.indexOf('--tools') + 1]).toBe('Read');
+  expect(argv[argv.indexOf('--allowedTools') + 1]).toBe('Read(src/**)');
 });
 
 const semanticOptions: ['claude' | 'codex', object][] = [

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/require-await -- Compile the original inference regressions without changing callback shapes. */
 // Compiled by both the repository's TypeScript 7 and the CLI's packaged TypeScript 6.
 import {
+  defineHarness,
   defineWorkflow,
   z,
   type DeadlineOutcome,
@@ -35,6 +36,31 @@ export const widened = defineWorkflow({
   // @ts-expect-error A callback cannot widen the output schema to include undefined.
   async run(_ctx, input) {
     return { n: input.n };
+  },
+});
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- A harness whose options are typed any (#885).
+const anyOptions: z.ZodType<any> = z.object({ prompt: z.string(), mode: z.string() });
+
+export const boundAny = defineWorkflow({
+  name: 'bound-any',
+  version: '1',
+  input: z.null(),
+  output: z.string(),
+  harnesses: [
+    defineHarness({
+      name: 'anyh',
+      revision: 1,
+      options: anyOptions,
+      capabilities: { structuredOutput: 'native' },
+    }),
+  ],
+  async run(ctx) {
+    const agent = ctx.agent('anyh').bind({ mode: 'a' });
+    // @ts-expect-error A bound call key keeps its type.
+    await agent.text('wrong', { prompt: 'x', cwd: 1 });
+    await agent.text('text', { prompt: 'x' });
+    return agent.value('value', { prompt: 'x', cwd: 'docs' });
   },
 });
 

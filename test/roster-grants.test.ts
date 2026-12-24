@@ -891,6 +891,108 @@ describe('requireGrants opt-in on entries (#577)', () => {
     ).rejects.toThrow('Unknown grant: Fixr.');
   });
 
+  it('asks again for a named grant that pins another class of a registered harness (#886)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const definition = (access: 'read' | 'exec') => {
+      const vault = defineHarness({
+        name: 'vault',
+        revision: 1,
+        options: z.object({ prompt: z.string().min(1) }),
+        capabilities: { structuredOutput: 'native' },
+        access: () => access,
+      });
+      return defineWorkflow({
+        ...base,
+        requireGrants: true,
+        harnesses: [vault],
+        roster: defineRoster({ Look: { harness: 'vault' }, Fixer: fixer }, { harnesses: [vault] }),
+        async run(ctx) {
+          await ctx.roster.Look.text('look', { prompt });
+          return (await ctx.roster.Fixer.text('fix', { prompt })).output;
+        },
+      });
+    };
+    const { invoke, harness } = fake();
+    const look = vi.fn<HarnessAdapter['invoke']>().mockResolvedValue(reply);
+    invoke.mockRejectedValueOnce(new Error('offline'));
+    const adapters = { vault: { invoke: look } };
+    const options = { stateDir, runId, input: null, harness, adapters };
+    // Every role's pin holds the class of every registered harness. These are the pins of a build
+    // that classed vault exec because its schema refuses an empty prompt.
+    await expect(
+      runs.run(definition('exec'), { ...options, grants: ['text', 'Look', 'Fixer'] }),
+    ).rejects.toThrow('offline');
+    const { grantedProfiles } = await readRun({ stateDir, runId });
+    // Only the entry that is elevated by itself still needs a grant, and its old pin does not count.
+    await expect(runs.run(definition('read'), { ...options, resume: true })).rejects.toThrow(
+      fixerMessage,
+    );
+    expect((await readRun({ stateDir, runId })).grantedProfiles).toEqual(grantedProfiles);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    const resumed = await runs.run(definition('read'), {
+      ...options,
+      resume: true,
+      grants: ['Fixer'],
+    });
+    expect(resumed.status).toBe('completed');
+    expect(resumed.capabilities?.requiredGrants).toEqual(['Fixer']);
+    // The step that finished before is reused.
+    expect(look).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks for the grant at a call that a prompt classes above its entry (#886)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const definition = (access: (options: { prompt?: string }) => 'read' | 'exec') => {
+      const vault = defineHarness({
+        name: 'vault',
+        revision: 1,
+        options: z.object({ prompt: z.string().min(1) }),
+        capabilities: { structuredOutput: 'native' },
+        access,
+      });
+      return defineWorkflow({
+        ...base,
+        requireGrants: true,
+        harnesses: [vault],
+        roster: defineRoster({ Look: { harness: 'vault' } }, { harnesses: [vault] }),
+        async run(ctx) {
+          await ctx.roster.Look.text('deploy', { prompt: 'deploy' });
+          return (await ctx.roster.Look.text('look', { prompt })).output;
+        },
+      });
+    };
+    const look = vi
+      .fn<HarnessAdapter['invoke']>()
+      .mockResolvedValueOnce(reply)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(reply);
+    const options = { stateDir, runId, input: null, adapters: { vault: { invoke: look } } };
+    // These are the pins of a build that classed every role exec.
+    await expect(
+      runs.run(
+        definition(() => 'exec'),
+        { ...options, grants: ['text', 'Look'] },
+      ),
+    ).rejects.toThrow('offline');
+    const byPrompt = definition((call) => (call.prompt === 'deploy' ? 'exec' : 'read'));
+    // No role needs a grant, so the body starts. The old pin does not cover the elevated call, also
+    // when its step is complete.
+    await expect(runs.run(byPrompt, { ...options, resume: true })).rejects.toThrow(
+      'Step deploy: Role Look requires exec access. Retry with --grant Look, --grant exec, or --grant all.',
+    );
+    expect(look).toHaveBeenCalledTimes(2);
+    const resumed = await runs.run(byPrompt, { ...options, resume: true, grants: ['Look'] });
+    expect(resumed.status).toBe('completed');
+    expect(resumed.capabilities?.requiredGrants).toEqual([]);
+    // Only the call that failed runs again.
+    expect(look).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps the run-level flag across resumes and does not pass it to a fork', async ({
     stateDir,
     runs,

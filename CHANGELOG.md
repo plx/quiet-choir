@@ -2,6 +2,31 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Refuse a rule such as `Read(src/**)` in the `tools` of a raw Claude call or `bind` (#888; amends
+  ADR 0011). Claude Code drops a rule from `--tools` without an error, so the call ran without the
+  tool. Roster entries and `defaults` refused it before. The error on all of them now shows what to
+  write: `tools: ['Read'], allowedTools: ['Read(src/**)']`. An unfinished run whose completed step
+  used such a list must finish on the older build, or be forked with the list corrected.
+- Name the workflow, the harness and the option when a registered harness's option has no JSON
+  Schema, such as a bare `.transform()` (#887). `workflow validate`, `workflow execute` and a run
+  that declares children failed with only `Transforms cannot be represented in JSON Schema`. The
+  error now also says to end the option in `.pipe(<output schema>)`. In the same way, a refused
+  input or output schema is named with its workflow and its top-level fields. The printed schemas do
+  not change.
+- Class a role by its registered harness's `access` function also when the harness's schema refuses
+  an empty prompt, such as `z.string().min(1)` (#886). Such a harness made every role `exec`, so
+  `workflow validate` showed the wrong class, and under `requireGrants` the default `text` role and
+  read-only entries needed a grant. `access` still gets an empty `prompt` for a role. The class is
+  part of every named grant's pin in a workflow that registers such a harness, so a resume under
+  `requireGrants` stops before the body with `Retry with --grant NAME` for each role that still
+  needs a grant. If `access` depends on the prompt, a call that is classed above its role asks for
+  the grant when the body reaches it. Give the named grant again; completed steps are reused, and
+  class grants (`write`, `exec`, `all`) still count. There, a child role can also no longer exceed
+  the real class of such a parent entry.
+- Accept calls on an agent bound from a harness whose option schema is typed `z.ZodType<any>`
+  (#885). A call with only a prompt failed typecheck, and so did `cwd`, `timeoutMs` and the other
+  per-call options, on `ctx.agent(name).bind(...)` and on a roster entry of that harness. Such an
+  agent now takes every `BoundCallOptions` key. Only types change.
 - Never save a step callback's own `AbortError` as a `cancelled` item of an `onError: 'return'` map
   (#878; amends ADR 0008). When a nested map reported it, the outer item settled as `cancelled`; the
   outer map now rejects, as it does without the nested map and as a settled child does. When the

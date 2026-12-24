@@ -535,10 +535,11 @@ client, so it is called inside the body; declaring agents at module load is the
 A registered harness whose `structuredOutput` is `'none'` binds to a text-only agent without
 `object` or a schema-bearing `value`, which a helper taking a structured `Agent` rejects at
 typecheck; `Agent<{ structuredOutput: 'none' }>` accepts both kinds. A registered harness's agent
-keeps only the both-sides keys its own option schema declares. When that schema requires one, `bind`
-may leave it to each call, and once `bind` sets it to a value whose type is always defined (not an
-optional property), the agent's calls and re-binds may omit it. An agent binds again over the
-both-sides keys only: `reviewer.bind({ addDirs: ['docs'] })` appends to its directories, while
+keeps only the `BoundCallOptions` keys its own option schema declares, or all of them when the
+schema is typed `z.ZodType<any>`. When that schema requires a both-sides key, `bind` may leave it to
+each call, and once `bind` sets it to a value whose type is always defined (not an optional
+property), the agent's calls and re-binds may omit it. An agent binds again over the both-sides keys
+only: `reviewer.bind({ addDirs: ['docs'] })` appends to its directories, while
 `reviewer.bind({ model: 'haiku' })` fails typecheck and, untyped, throws a `TypeError` naming the
 key, which the first bind fixed.
 
@@ -691,17 +692,19 @@ are responsible for enforcing them.
 
 ### Access classes
 
-`tools` implies `allowedTools`. An explicit allowed list may select exposed tools or narrow a bare
-tool to a rule such as `Bash(npm test:*)`. Replacing the tool list without a new allowed list
-re-infers permissions from that replacement, rather than retaining the parent's permissions. The
-exposure list determines the access class conservatively, even when the allowed list narrows it.
-Read/Grep/Glob/WebSearch/WebFetch imply `read`; Edit/Write/NotebookEdit imply `write`; Bash and
-unknown/MCP tools imply `exec`. Codex read-only implies `read`, workspace-write implies `write`. An
-entry's access is its pinned harness's alone, so a tool-less Claude entry is `none` and a read-only
-Codex entry is `read`; the unused harness blocks stay at the text baseline. Native
-configuration/agent/escape/env controls, explicit inherited mode, plugins, enabled network access
-and Codex `webSearch: 'live'` are classified as exec access, and Codex additional directories as
-write access. Codex `webSearch: 'cached'`, which is also Codex's default, stays `read`.
+`tools` implies `allowedTools`. An explicit allowed list may select exposed tools or narrow one to a
+rule such as `Bash(npm test:*)`. `tools` itself takes whole tool names, in an entry, in `defaults`
+and on a raw call: Claude Code drops a rule there without an error, so `tools: ['Read(src/**)']` is
+refused. Write `tools: ['Read'], allowedTools: ['Read(src/**)']`. Replacing the tool list without a
+new allowed list re-infers permissions from that replacement, rather than retaining the parent's
+permissions. The exposure list determines the access class conservatively, even when the allowed
+list narrows it. Read/Grep/Glob/WebSearch/WebFetch imply `read`; Edit/Write/NotebookEdit imply
+`write`; Bash and unknown/MCP tools imply `exec`. Codex read-only implies `read`, workspace-write
+implies `write`. An entry's access is its pinned harness's alone, so a tool-less Claude entry is
+`none` and a read-only Codex entry is `read`; the unused harness blocks stay at the text baseline.
+Native configuration/agent/escape/env controls, explicit inherited mode, plugins, enabled network
+access and Codex `webSearch: 'live'` are classified as exec access, and Codex additional directories
+as write access. Codex `webSearch: 'cached'`, which is also Codex's default, stays `read`.
 
 Claude Code drops a tool name it does not know without an error, so a misspelled built-in such as
 `WebSerch` leaves the role without the tool, and with `exec` access. `workflow validate` and
@@ -796,12 +799,13 @@ The caller then picks `--workflow report` or `--workflow fix` instead of passing
 
 `workflow resume RUN --grant Mechanic` adds a grant to an existing run, as `execute --resume` does.
 Grants persist on resume. Named grants are pinned to exact tools, allowed rules, sandbox, the other
-declared capability controls and an entry's pinned harness; after those change (including repinning
-an entry to another harness), supply the grant again, even with `--accept-code-change`. Class/all
-grants deliberately cover roles within that class. Forks require fresh grants. Embedded callers use
-`RunOptions.grants`. Without `requireGrants`, `--grant` is still validated (an unknown name is an
-error), saved and pinned, so a later `--require-grants` resume honours it. A run created before
-schema revision 18 resumes with the layer off unless its definition opts in.
+declared capability controls, the access class of each registered harness and an entry's pinned
+harness; after those change (including repinning an entry to another harness), supply the grant
+again, even with `--accept-code-change`. Class/all grants deliberately cover roles within that
+class. Forks require fresh grants. Embedded callers use `RunOptions.grants`. Without
+`requireGrants`, `--grant` is still validated (an unknown name is an error), saved and pinned, so a
+later `--require-grants` resume honours it. A run created before schema revision 18 resumes with the
+layer off unless its definition opts in.
 
 ### Strict call sites
 

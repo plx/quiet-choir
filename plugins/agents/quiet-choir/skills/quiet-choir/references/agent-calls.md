@@ -190,7 +190,8 @@ export default defineWorkflow({
 - `bind` cannot set `prompt`, `schema`, `cwd`, `worktree`, `onError`, `retry` or Codex `images`
   (typecheck, and a runtime `TypeError`). A bound call takes only those plus `addDirs`, `timeoutMs`
   and `idleTimeoutMs` (and `images` for Codex); any other key fails typecheck and an untyped one
-  rejects before a step ID is claimed.
+  rejects before a step ID is claimed. For a registered harness, a call takes only the ones that its
+  schema's type declares, or all of them when the schema is typed `z.ZodType<any>`.
 - `addDirs`, `timeoutMs` and `idleTimeoutMs` may be bound as defaults and set per call. Call
   `addDirs` append to the bound list; the call's deadline wins; an `undefined` call value keeps the
   default. When a registered harness's schema requires one of them, `bind` may leave it to each

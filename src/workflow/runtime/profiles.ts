@@ -1,5 +1,10 @@
 import type { HarnessDeclaration } from './harness-model.js';
-import { commonControlFields, claudeControlFields, codexControlFields } from './agent-controls.js';
+import {
+  commonControlFields,
+  claudeControlFields,
+  codexControlFields,
+  exposedToolSchema,
+} from './agent-controls.js';
 import { validateAgentOptions } from './options.js';
 import { GrantRequiredError, removedProfileSurface, setsOwnKey } from './configuration-error.js';
 import { z } from 'zod';
@@ -51,7 +56,7 @@ const fields = {
       ...profileControlFields,
       ...claudeControlFields,
       model: z.string().min(1).optional(),
-      tools: z.array(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_*.-]*$/u)).optional(),
+      tools: z.array(exposedToolSchema.regex(/^[a-zA-Z][a-zA-Z0-9_*.-]*$/u)).optional(),
       allowedTools: z.array(z.string().min(1)).optional(),
     })
     .optional(),
@@ -113,10 +118,9 @@ const rank: Record<AccessClass, number> = { none: 0, read: 1, write: 2, exec: 3 
 export function toolAccess(tools: readonly string[]): AccessClass {
   let access: AccessClass = 'none';
   for (const tool of tools) {
-    const base = tool.split('(')[0];
-    const next = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch'].includes(base ?? '')
+    const next = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch'].includes(tool)
       ? 'read'
-      : ['Edit', 'Write', 'NotebookEdit'].includes(base ?? '')
+      : ['Edit', 'Write', 'NotebookEdit'].includes(tool)
         ? 'write'
         : 'exec';
     if (rank[next] > rank[access]) access = next;
@@ -125,18 +129,13 @@ export function toolAccess(tools: readonly string[]): AccessClass {
 }
 
 /**
- * Check that every `allowedTools` rule selects an exposed tool or narrows a bare exposed tool to a
- * rule such as `Bash(git status)`. Throws on the first rule that would widen access.
+ * Check that every `allowedTools` rule selects an exposed tool or narrows one to a rule such as
+ * `Bash(git status)`. Throws on the first rule that would widen access. `tools` holds whole tool
+ * names, as `validateAgentOptions` checks.
  */
 export function checkAllowedTools(tools: readonly string[], allowed: readonly string[]): void {
   for (const rule of allowed) {
-    if (
-      !tools.some(
-        (tool) =>
-          rule === tool ||
-          (!tool.includes('(') && rule.startsWith(`${tool}(`) && rule.endsWith(')')),
-      )
-    )
+    if (!tools.some((tool) => rule === tool || (rule.startsWith(`${tool}(`) && rule.endsWith(')'))))
       throw new Error(`allowedTools rule ${JSON.stringify(rule)} does not narrow an exposed tool.`);
   }
 }
@@ -308,19 +307,19 @@ export function resolveCapabilities(
           );
       if (!(declaration.options instanceof z.ZodObject))
         throw new Error(`Harness ${registered} options must be a Zod object schema.`);
-      const partial = partialOptions(declaration.options);
       harnessInputs[registered] = supplied;
-      harnesses[registered] = partial.parse(supplied) as Record<string, JsonValue>;
+      harnesses[registered] = partialOptions(declaration.options).parse(supplied) as Record<
+        string,
+        JsonValue
+      >;
+      // A role has no prompt, so the classifier gets an empty one, which the schema does not check.
       const contract = registeredCapabilities(declaration, {
         ...harnesses[registered],
         prompt: '',
       });
-      // A role has no prompt, so an empty one stands in. A schema that refuses it leaves the role
-      // unclassified, which is exec.
-      const roleAccess = partial.safeParse({ prompt: '' }).success ? contract.access : 'exec';
-      harnessAccess[registered] = roleAccess;
+      harnessAccess[registered] = contract.access;
       harnessCapabilities[registered] = contract.controls;
-      if (rank[roleAccess] > rank[access]) access = roleAccess;
+      if (rank[contract.access] > rank[access]) access = contract.access;
     }
     // A roster entry's access is its pinned harness's alone, not the cross-harness maximum.
     if (pin !== undefined)

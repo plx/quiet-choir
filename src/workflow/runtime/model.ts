@@ -642,7 +642,9 @@ export type BoundDefaultKey<B> = {
  * The call options of a client bound from one with options `O` by bound options `B`: the
  * {@link BoundCallOptions} keys that `O` declares, plus Codex's per-call `images` (ADR 0063 section
  * 1). For Claude this is `BoundCallOptions`; a registered harness keeps only the bound keys its own
- * schema declares. A both-sides key (`addDirs`, `timeoutMs`, `idleTimeoutMs`) that `B` definitely
+ * schema declares. Options that accept any key, as those of a schema typed `z.ZodType<any>` do, name
+ * none, so a call takes them all; a key that such options name keeps its type.
+ * A both-sides key (`addDirs`, `timeoutMs`, `idleTimeoutMs`) that `B` definitely
  * sets ({@link BoundDefaultKey}) is optional on calls and re-binds even where `O` requires it, since the bound default
  * supplies it; one `B` leaves unset, optional or possibly `undefined` stays as `O` declares it. It distributes over a union, and `bind` passes it
  * only the {@link SelectBranch} members; a strict Claude agent's `addDirs` stays `never`. It is
@@ -652,7 +654,10 @@ export type BoundDefaultKey<B> = {
  */
 export type BoundOptionsOf<O, B = unknown> = O extends unknown
   ? Omit<Pick<O, Extract<keyof O, keyof BoundCallOptions | 'images'>>, BoundDefaultKey<B>> &
-      Partial<Pick<O, Extract<keyof O, BoundDefaultKey<B>>>> & {
+      Partial<Pick<O, Extract<keyof O, BoundDefaultKey<B>>>> &
+      (string extends keyof O
+        ? BoundCallOptions & { [K in keyof O as Extract<K, keyof BoundCallOptions>]: O[K] }
+        : unknown) & {
         /** Instructions sent over stdin, never interpolated into a shell command; see {@link AgentOptions.prompt}. */
         readonly prompt: string | Prompt;
       } extends infer F extends AgentOptions

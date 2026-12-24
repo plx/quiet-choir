@@ -134,7 +134,8 @@ export interface HarnessDefinition<
   /**
    * Object schema; defineHarness makes its top-level unknown-key handling strict. An adapter gets
    * the output of one parse of the merged role and call options. Transforms must be pure, because
-   * other parses only check.
+   * other parses only check, and must end in `.pipe(<output schema>)`, because a workflow's
+   * description prints the options as JSON Schema.
    */
   readonly options: z.ZodType<O>;
   /** Discoverable features and structured-client availability. */
@@ -163,7 +164,8 @@ export interface HarnessDefinition<
   readonly sensitiveOptions?: readonly (keyof O & string)[];
   /**
    * Pure access classification of partial role or resolved call options, already parsed by
-   * `options`; omission conservatively requires exec access. Do not decide on `timeoutMs`,
+   * `options`; omission conservatively requires exec access. A role has no prompt, so `prompt` is an
+   * empty string there, also when `options` refuses one. Do not decide on `timeoutMs`,
    * `idleTimeoutMs`, `maxTurns` or `maxBudgetUsd`: a roster entry's limits are not passed to it.
    */
   readonly access?: (options: Partial<O>) => AccessClass;

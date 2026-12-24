@@ -5,7 +5,7 @@
 Accepted. Amended by [ADR 0040](0040-grade-harness-versions-against-a-tested-range.md) (#143):
 exact-argv probes now run on any version the binary reports, and versions are graded against a
 range. Amended below (#341): Codex has one `effort` option. Amended below (#781): Codex web search
-is a typed control.
+is a typed control. Amended below (#888): a Claude `tools` list takes whole tool names.
 
 ## Context
 
@@ -80,3 +80,11 @@ keep their fingerprints and pins.
   counts as `cached`, or as `live` under `inherit`, where the user's configuration decides. An unset
   child role takes a narrower parent mode, as it takes a failing `onPermissionDenied`.
 - Saved manifests gain the option in record schema revision 24.
+
+## Amendment: a Claude tool list takes whole tool names (#888, 2026-12)
+
+Claude Code drops a rule such as `Read(src/**)` from `--tools` without an error, so a raw call that
+listed one ran without the tool. Every `tools` list now refuses a rule, as roster entries and
+`defaults` already did, and the message shows the rule in `allowedTools`. The check runs before
+replay, like every other option check. A completed step with such a list is therefore refused on
+resume. The corrected list is other work, so the way on is a fork that invalidates the step.

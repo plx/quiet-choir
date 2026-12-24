@@ -83,14 +83,13 @@ export const claudeBuiltinTools: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The entries of a Claude tool list, once each, that name neither a known built-in tool nor an MCP
- * tool (`mcp__…`). A rule such as `Bash(git status)` is judged by its tool. @internal
+ * The names in a Claude tool list, once each, that are neither a known built-in tool nor an MCP
+ * tool (`mcp__…`). @internal
  */
 export function unrecognizedClaudeTools(tools: readonly string[]): string[] {
-  return [...new Set(tools)].filter((tool) => {
-    const name = tool.split('(')[0] ?? '';
-    return !name.startsWith('mcp__') && !claudeBuiltinTools.has(name);
-  });
+  return [...new Set(tools)].filter(
+    (tool) => !tool.startsWith('mcp__') && !claudeBuiltinTools.has(tool),
+  );
 }
 
 /** The number of single-character insertions, deletions and replacements between two names. */
@@ -113,7 +112,7 @@ function editDistance(left: string, right: string): number {
 
 /** The known tool a misspelled name most likely means, ignoring case; undefined without one. @internal */
 export function closestClaudeTool(tool: string): string | undefined {
-  const name = (tool.split('(')[0] ?? '').toLowerCase();
+  const name = tool.toLowerCase();
   // One wrong character in a short name, two in a long one.
   let best = name.length < 6 ? 1 : 2;
   let closest: string | undefined;
