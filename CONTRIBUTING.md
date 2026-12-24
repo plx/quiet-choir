@@ -27,7 +27,8 @@ Workflow Lab workflow, and fails on any finding, type error or `// quiet-choir-i
 without a reason. It also lints the workflow modules of `packages/merge-down.quiet-choir`,
 `packages/execute-epic-ticket.quiet-choir` and `packages/epic-burndown.quiet-choir`, which
 `npm run typecheck` type-checks with their own tsconfigs. `packages:rehearse`, also after the build,
-validates the packages and rehearses their fixture cases in `packages/rehearsals/<package>/`
+validates the packages and rehearses their fixture cases in `packages/rehearsals/<package>/`, and
+each package once in a repository with an unapproved `quiet-choir.json`
 (`node scripts/rehearse-packages.mjs [case | package/case ...]` runs a subset); add a case there,
 with its `.fixtures.json`, when a change alters a workflow's path, and a package to the script's
 table when you add one.
