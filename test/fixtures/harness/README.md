@@ -33,6 +33,13 @@ with an invalid structured answer every time and the turn limit leaves room (#23
 wrong answer it gives up with `error_max_structured_output_retries`, and exits 1. `harness-stream/`
 has the same case as a stream.
 
+`codex-login-expired` holds what codex-cli 0.180.0 prints when a ChatGPT login cannot be renewed
+(#791): the fake API answers 401, and the fake login server refuses the refresh token as expired.
+The login is made up. The message is the same on 0.157.1 and 0.160.0. `codex-not-logged-in` holds
+what 0.180.0 prints without any login: one line on stderr and no event. It was captured with the
+adapter's own arguments, a fresh `HOME` and `CODEX_HOME`, and no network. `--refresh` never rewrites
+it, because an older version would call the real API there.
+
 `claude-overloaded-500.json` and `claude-overloaded-529.json` are synthetic, not CLI captures: each
 copies the `claude-api-error` envelope below and changes only `api_error_status` (500 or 529) and
 the result text, which ends in `(synthetic)` so the files stay recognizable. They supply the

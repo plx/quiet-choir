@@ -141,7 +141,7 @@ describe('captured exit-1 failures', () => {
         expect(error.failure?.reason).not.toMatch(/^Reconnecting/u);
         expect(error.kind).toBe(capture.expected.kind);
         if (capture.name === 'claude-auth.json') expect(error.message).not.toContain('success');
-        expect(error.stderrTail).toBe(capture.stderr.trim());
+        expect(error.stderrTail).toBe(capture.stderr.trim().slice(-1024));
         const saved = await readRun({ stateDir: directory, runId: 'capture' });
         expect(saved.steps['agent']?.error).toBe(error.message);
         expect(saved.steps['agent']?.failedAttempts).toHaveLength(resume ? 2 : 1);

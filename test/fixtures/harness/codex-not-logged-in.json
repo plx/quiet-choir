@@ -1,0 +1,15 @@
+{
+  "provider": "codex",
+  "version": "0.180.0",
+  "code": 1,
+  "signal": null,
+  "structured": false,
+  "stdout": "",
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"/fixture/codex-not-logged-in/configuration\" under the system temporary directory \"/fixture/codex-not-logged-in\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\nError: Not logged in. Run `codex login` or set CODEX_API_KEY.\n",
+  "expected": {
+    "reason": "Not logged in. Run `codex login` or set CODEX_API_KEY.",
+    "terminalReason": null,
+    "apiStatus": null,
+    "kind": "authentication"
+  }
+}

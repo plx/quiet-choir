@@ -29,7 +29,8 @@ Amended by #24 on 2026-12-24 (the kinds `no-report` and `declined`; `declined` i
 [ADR 0071](0071-answer-through-a-report-tool.md)). Amended by #757 on 2026-12-24 (the message of a
 schema failure is one `path: message` line per broken rule instead of Zod's JSON dump; a message
 that is already saved replays as it was). Amended by #23 on 2026-12-24 (an agent call does not retry
-what a new session would repeat, and Claude's structured-output failure is `schema`).
+what a new session would repeat, and Claude's structured-output failure is `schema`). Amended by
+#791 on 2026-12-24 (an expired or missing Codex login is `authentication`).
 
 ## Context
 
@@ -603,3 +604,20 @@ prompt and the same limits, pays for all the work again, and most likely ends th
   and after five wrong ones it ends with `error_max_structured_output_retries`. That was `unknown`,
   so `on: ['schema']` missed it. It is `schema` now. The attempt keeps the last answer that Claude
   refused in `response`, like any other rejected answer, and Claude's message names the broken rule.
+
+## Amendment: an expired or missing login (#791)
+
+An HTTP 401 is `authentication`. Codex does not always print one. When it cannot renew a ChatGPT
+login, it prints a sentence of its own, so the call was `unknown`. These are `authentication` now,
+by the start of Codex's own text, as in the amendments above:
+
+- `Your access token could not be refreshed`, alone or with a reason: the refresh token has expired,
+  was already used or was revoked, or the user signed in to another account.
+- `Your authentication session could not be refreshed automatically.`
+- `Error: Not logged in.` on stderr, only when Codex sent no event. Codex 0.180.0 prints it without
+  any login. Older versions send the call and get a 401.
+
+codex-cli 0.157.1, 0.160.0 and 0.180.0 print the first sentence, with the three reasons of the
+refresh token and without one, against a loopback login server. The reason of another account and
+the second sentence were read in the programs, not printed. `Failed to refresh token: <status> ...`
+stays `unknown`: the login server failed, and the login may still be good.

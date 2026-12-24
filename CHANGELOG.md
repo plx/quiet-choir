@@ -160,6 +160,13 @@
   `workflow inspect` shows each value and its source. With a fixture harness only flags and
   `RunOptions` count. The merge-down, execute-epic-ticket and epic-burndown packages ask for neither
   step. The new fields are record schema revision 34.
+- Classify an expired or missing Codex login as `authentication` (#791; amends ADR 0007). When Codex
+  cannot renew a ChatGPT login, it prints `Your access token could not be refreshed ...` or
+  `Your authentication session could not be refreshed automatically. ...` without an HTTP status,
+  and the call had the kind `unknown`. Without any login, Codex 0.180.0 prints only
+  `Error: Not logged in. ...` on stderr, and the call had the kind `protocol`. A retry policy or
+  workflow that names `authentication` now sees all of them, as it already did for an HTTP 401. A
+  failure of the login server itself (`Failed to refresh token: 500 ...`) stays `unknown`.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that

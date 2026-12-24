@@ -25,6 +25,8 @@ const codexHttpErrors = {
     'You exceeded your current quota (fake)',
     { type: 'insufficient_quota' },
   ],
+  // The API refuses the access token, and then /oauth/token below refuses to renew it.
+  'codex-login-expired': [401, 'token_expired', 'Provided authentication token is expired (fake)'],
 };
 
 function json(response, status, value) {
@@ -248,6 +250,10 @@ export async function fakeApi(scenario, options = {}) {
           : [],
       });
       options.onRequest?.({ url: request.url, body });
+      if (request.url === '/oauth/token')
+        return json(response, 401, {
+          error: { code: 'refresh_token_expired', message: 'The refresh token has expired (fake)' },
+        });
       if (request.url.includes('count_tokens')) return json(response, 200, { input_tokens: 7 });
       if (request.url.startsWith('/v1/messages')) {
         if (scenario === 'claude-api-error')
