@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-24T03:32:50.497Z",
+  "capturedAt": "2026-12-24T04:20:04.730Z",
   "transport": "local fake APIs and dummy keys; no inference",
   "cases": [
     {
@@ -105,10 +105,9 @@
         "config/commands/user-command.md",
         "config/skills/same/SKILL.md",
         "config/skills/user/SKILL.md",
-        "outside/.claude/agents/added.md",
+        "outside/.claude/agents/added-agent.md",
         "outside/.claude/commands/added-command.md",
         "outside/.claude/skills/added-canary/SKILL.md",
-        "outside/.claude/skills/added/SKILL.md",
         "project/.claude/agents/root.md",
         "project/.claude/commands/root-command.md",
         "project/.claude/skills/root/SKILL.md",
@@ -190,6 +189,7 @@
         "project/CLAUDE.md"
       ],
       "recordedOnly": [
+        "outside/.claude/agents/added-agent.md",
         "outside/.claude/commands/added-command.md",
         "outside/.claude/skills/added-canary/SKILL.md"
       ],
@@ -226,8 +226,10 @@
       "ruleReachedRequest": false,
       "skillReachedRequest": false,
       "commandReachedRequest": false,
+      "agentReachedRequest": false,
       "skillListed": false,
-      "commandListed": false
+      "commandListed": false,
+      "agentListed": false
     },
     {
       "name": "claude-added-dir-restricted-claude-md-opt-in",
@@ -238,8 +240,10 @@
       "ruleReachedRequest": true,
       "skillReachedRequest": false,
       "commandReachedRequest": false,
+      "agentReachedRequest": false,
       "skillListed": false,
-      "commandListed": false
+      "commandListed": false,
+      "agentListed": false
     },
     {
       "name": "claude-added-dir-inherit",
@@ -250,8 +254,10 @@
       "ruleReachedRequest": false,
       "skillReachedRequest": true,
       "commandReachedRequest": true,
+      "agentReachedRequest": true,
       "skillListed": true,
-      "commandListed": true
+      "commandListed": true,
+      "agentListed": true
     },
     {
       "name": "claude-added-dir-inherit-claude-md-opt-in",
@@ -262,8 +268,10 @@
       "ruleReachedRequest": true,
       "skillReachedRequest": true,
       "commandReachedRequest": true,
+      "agentReachedRequest": true,
       "skillListed": true,
-      "commandListed": true
+      "commandListed": true,
+      "agentListed": true
     },
     {
       "name": "codex-instructions-none",

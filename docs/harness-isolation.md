@@ -150,10 +150,10 @@ rule can also be missed when its frontmatter is invalid YAML in an unusual way.
 
 Added directories. Restricted Claude loads no `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`,
 `.claude/rules` file, `.claude/skills` skill, `.claude/commands` command or `.claude/agents`
-definition from an `addDirs` directory: none reaches the request, and the skill and command are
-absent from the init listing. This holds for static `addDirs` and call-site `addDirs` alike, which
-are the same `--add-dir` argument. The directory only extends the file tools' reach. It is not a
-trust decision about its contents, so the run records nothing for it. Claude's native opt-in
+definition from an `addDirs` directory: none reaches the request, and the skill, command and agent
+are absent from the init listing. This holds for static `addDirs` and call-site `addDirs` alike,
+which are the same `--add-dir` argument. The directory only extends the file tools' reach. It is not
+a trust decision about its contents, so the run records nothing for it. Claude's native opt-in
 `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` (`1`, `true`, `yes` or `on`) is not blocked, only
 gated: with it, even restricted Claude loads the added directory's `CLAUDE.md`, `.claude/CLAUDE.md`
 and `.claude/rules` files, and an inherit call also its `CLAUDE.local.md`. A host-exported value is
@@ -326,22 +326,22 @@ approved. `claude-inherit-not-detected` has an output style and the added-direct
 from the user's settings.
 
 Canaries in an added directory (`CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, a
-`.claude/rules` file, a `.claude/skills` skill and a `.claude/commands` command) cover four runs.
-`claude-added-dir-restricted` (tools `Read` and `Skill`, and the existing `outside-allowed` run)
-asserts that none reaches the request and that the skill and command names are absent from the init
-`skills` and `slash_commands` lists; it looks for the canary names because those lists still carry
-the CLI's bundled entries. Two positive controls are asserted so that this cannot pass vacuously,
-and a failure there is a native change, not a quiet-choir regression:
-`claude-added-dir-restricted-claude-md-opt-in` (the opt-in variable set through the contract's
-`extras.env`) must reach the `CLAUDE.md` canary, and `claude-added-dir-inherit` must list the skill.
-Their other facts are recorded only: the opt-in also reaches `.claude/CLAUDE.md` and the rule but
-not `CLAUDE.local.md`, the skill or the command, and inherit reaches the skill and the command (in
-the request and the listings) but none of the instruction files.
-`claude-added-dir-inherit-claude-md-opt-in` reaches all six. The scrub of the opt-in variable is
-pinned by `test/harness-kit-helpers.test.ts`. Every case asserts that the native CLI reached the
-local fake API; an explicit Codex `config` is merged over the fixture provider, and a negative case
-confirms that a call steered away from it fails the contract. No upstream inference occurs. The
-sanitized report is in
+`.claude/rules` file, a `.claude/skills` skill, a `.claude/commands` command and a `.claude/agents`
+definition) cover four runs. `claude-added-dir-restricted` (tools `Read`, `Task` and `Skill`, and
+the existing `outside-allowed` run) asserts that none reaches the request and that the skill,
+command and agent names are absent from the init `skills`, `slash_commands` and `agents` lists; it
+looks for the canary names because those lists still carry the CLI's bundled entries. Two positive
+controls are asserted so that this cannot pass vacuously, and a failure there is a native change,
+not a quiet-choir regression: `claude-added-dir-restricted-claude-md-opt-in` (the opt-in variable
+set through the contract's `extras.env`) must reach the `CLAUDE.md` canary, and
+`claude-added-dir-inherit` must list the skill and the agent definition. Their other facts are
+recorded only: the opt-in also reaches `.claude/CLAUDE.md` and the rule but not `CLAUDE.local.md`,
+the skill, the command or the agent definition, and inherit reaches those three (in the request and
+the listings) but none of the instruction files. `claude-added-dir-inherit-claude-md-opt-in` reaches
+all seven. The scrub of the opt-in variable is pinned by `test/harness-kit-helpers.test.ts`. Every
+case asserts that the native CLI reached the local fake API; an explicit Codex `config` is merged
+over the fixture provider, and a negative case confirms that a call steered away from it fails the
+contract. No upstream inference occurs. The sanitized report is in
 [`test/fixtures/harness-isolation-results.json`](../test/fixtures/harness-isolation-results.json).
 
 Earlier zero-cost OAuth probes on the same Claude version reached invalid-model responses with

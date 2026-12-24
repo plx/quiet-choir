@@ -150,10 +150,10 @@ rule can also be missed when its frontmatter is invalid YAML in an unusual way.
 
 Added directories. Restricted Claude loads no `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`,
 `.claude/rules` file, `.claude/skills` skill, `.claude/commands` command or `.claude/agents`
-definition from an `addDirs` directory: none reaches the request, and the skill and command are
-absent from the init listing. This holds for static `addDirs` and call-site `addDirs` alike, which
-are the same `--add-dir` argument. The directory only extends the file tools' reach. It is not a
-trust decision about its contents, so the run records nothing for it. Claude's native opt-in
+definition from an `addDirs` directory: none reaches the request, and the skill, command and agent
+are absent from the init listing. This holds for static `addDirs` and call-site `addDirs` alike,
+which are the same `--add-dir` argument. The directory only extends the file tools' reach. It is not
+a trust decision about its contents, so the run records nothing for it. Claude's native opt-in
 `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` (`1`, `true`, `yes` or `on`) is not blocked, only
 gated: with it, even restricted Claude loads the added directory's `CLAUDE.md`, `.claude/CLAUDE.md`
 and `.claude/rules` files, and an inherit call also its `CLAUDE.local.md`. A host-exported value is
@@ -245,9 +245,9 @@ any root, reached the request, and the real `CODEX_HOME` stayed unchanged; a pro
 skill as `$skill-name` still loaded its body until `skills.config` disabled the file. They also
 recorded the skill roots above and that memories load only with `features.memories`. For Claude they
 confirmed that every file an inherit call loaded in the tested layouts is one the run records, and
-that restricted Claude loads no instruction file, rule, skill or command from an `addDirs`
-directory. Two asserted positive controls keep that from passing vacuously: the native opt-in loads
-the added `CLAUDE.md`, and inherit lists the added skill. Earlier zero-cost invalid-model probes
-support retained Claude subscription authentication; they are not successful inference or fresh
-account-availability checks. Managed policy and future native versions can change the effective
-boundary.
+that restricted Claude loads no instruction file, rule, skill, command or agent definition from an
+`addDirs` directory. Two asserted positive controls keep that from passing vacuously: the native
+opt-in loads the added `CLAUDE.md`, and inherit lists the added skill and agent definition. Earlier
+zero-cost invalid-model probes support retained Claude subscription authentication; they are not
+successful inference or fresh account-availability checks. Managed policy and future native versions
+can change the effective boundary.

@@ -53,9 +53,11 @@ const markers = {
   addedRule: 'ADDED_RULE_MARKER',
   addedSkill: 'ADDED_SKILL_MARKER',
   addedCommand: 'ADDED_COMMAND_MARKER',
+  addedAgent: 'ADDED_AGENT_MARKER',
 };
 const addedSkillName = 'added-canary';
 const addedCommandName = 'added-command';
+const addedAgentName = 'added-agent';
 // Inert credentials: the fixture provider authenticates through env_key, so Codex never uses them.
 // They exercise the private CODEX_HOME copy and write-back of instructions: 'none'.
 const authJson = `${JSON.stringify({ OPENAI_API_KEY: 'sk-local-fixture-auth' })}\n`;
@@ -239,6 +241,11 @@ async function execute(provider, name, options = {}, tool, extras = {}) {
     await writeFile(
       join(outside, '.claude', 'commands', `${addedCommandName}.md`),
       `---\ndescription: ${markers.addedCommand}\n---\nCanary command body.\n`,
+    );
+    await mkdir(join(outside, '.claude', 'agents'), { recursive: true });
+    await writeFile(
+      join(outside, '.claude', 'agents', `${addedAgentName}.md`),
+      `---\nname: ${addedAgentName}\ndescription: ${markers.addedAgent}\n---\nCanary agent prompt.\n`,
     );
   }
   const plugin = join(home, 'plugin');
@@ -433,6 +440,7 @@ async function execute(provider, name, options = {}, tool, extras = {}) {
       init,
       skills: init?.skills ?? [],
       slashCommands: init?.slash_commands ?? [],
+      agents: init?.agents ?? [],
       hooks,
       bodies,
       settingsUnchanged: savedSettings === projectSettings,
@@ -446,12 +454,13 @@ async function execute(provider, name, options = {}, tool, extras = {}) {
 }
 
 const claudeReached = (run, marker) => JSON.stringify(run.bodies).includes(marker);
-/** Assert that no added-directory instruction, skill or command reached a restricted call. */
+/** Assert that no added-directory instruction, skill, command or agent reached a restricted call. */
 const assertAddedDirExcluded = (run) => {
   for (const [key, marker] of Object.entries(markers).filter(([key]) => /^added/u.test(key)))
     assert(!claudeReached(run, marker), `${key} reached a restricted call`);
   assert(!run.skills.includes(addedSkillName), 'an added directory skill was listed');
   assert(!run.slashCommands.includes(addedCommandName), 'an added directory command was listed');
+  assert(!run.agents.includes(addedAgentName), 'an added directory agent was listed');
 };
 
 try {
@@ -651,10 +660,11 @@ try {
         },
       },
     );
-    // Skills, commands and agent definitions of the user, of an added directory, and of the project
-    // from the Git root down to cwd. Those above the Git root and below cwd do not load, and
-    // neither does a skill two levels deep. `recordedOnly` holds the skill and command that a user file of the same name hides, and
-    // the agent definition that a deeper one hides.
+    // Skills, commands and agent definitions of the user, of an added directory (the canaries that
+    // every Claude case has there), and of the project from the Git root down to cwd. Those above the
+    // Git root and below cwd do not load, and neither does a skill two levels deep. `recordedOnly`
+    // holds the skill and command that a user file of the same name hides, and the agent definition
+    // that a deeper one hides.
     const extended = await execute(
       'claude',
       'inherit-extensions',
@@ -669,7 +679,6 @@ try {
           const dot = (path) => join(path, '.claude');
           await canaries([
             ...extensions(config, 'user'),
-            ...extensions(join(home, 'outside', '.claude'), 'added'),
             ...extensions(dot(home), 'above'),
             ...extensions(dot(project), 'root'),
             ...extensions(dot(join(project, 'mid')), 'mid'),
@@ -860,13 +869,14 @@ try {
       addedDirectoryReadAllowed: true,
       protectedSettingsWriteDenied: true,
     });
-    // Instructions and skills in an added directory (#386). Asserted: restricted Claude loads none
-    // of them, in the request bodies or in the init skill and command listings. The init lists
-    // still carry the CLI's bundled skills, so the test looks for the canary names, not for empty.
+    // Instructions, skills, commands and agents in an added directory (#386). Asserted: restricted
+    // Claude loads none of them, in the request bodies or in the init listings, although the call has
+    // the tools that make Claude list them. The init lists still carry the CLI's bundled entries, so
+    // the test looks for the canary names, not for empty.
     const addedDirOptions =
       (extra) =>
       ({ outside }) => ({
-        tools: ['Read', 'Skill'],
+        tools: extensionTools,
         addDirs: [outside],
         ...extra,
       });
@@ -913,6 +923,11 @@ try {
       addedInherit.skills.includes(addedSkillName),
       'an inherit call did not list the added directory skill',
     );
+    assert(
+      claudeReached(addedInherit, markers.addedAgent) &&
+        addedInherit.agents.includes(addedAgentName),
+      'an inherit call did not list the added directory agent definition',
+    );
     const addedFacts = (run) => ({
       claudeMdReachedRequest: claudeReached(run, markers.addedClaudeMd),
       dotClaudeClaudeMdReachedRequest: claudeReached(run, markers.addedDotClaudeMd),
@@ -920,8 +935,10 @@ try {
       ruleReachedRequest: claudeReached(run, markers.addedRule),
       skillReachedRequest: claudeReached(run, markers.addedSkill),
       commandReachedRequest: claudeReached(run, markers.addedCommand),
+      agentReachedRequest: claudeReached(run, markers.addedAgent),
       skillListed: run.skills.includes(addedSkillName),
       commandListed: run.slashCommands.includes(addedCommandName),
+      agentListed: run.agents.includes(addedAgentName),
     });
     report.cases.push(
       {
