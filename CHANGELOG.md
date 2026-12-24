@@ -27,6 +27,14 @@
   (#885). A call with only a prompt failed typecheck, and so did `cwd`, `timeoutMs` and the other
   per-call options, on `ctx.agent(name).bind(...)` and on a roster entry of that harness. Such an
   agent now takes every `BoundCallOptions` key. Only types change.
+- Return the same key order from a first run and a resume (#884). The value of a child called with
+  `onError: 'return'`, a poll value with a `z.record` or `z.json()` schema, and the `error` of an
+  effect called with `onError: 'return'` printed their keys in another order on a resume, so a
+  prompt made from them with `JSON.stringify` was refused. The first run now returns the sorted keys
+  that a resume returns. A failed item of a settled map and a failed settled child now also keep
+  their order after the process was killed. A wait whose schema refuses its own output now fails at
+  once; it was saved as completed, and no resume could read it. A run from an earlier release that
+  already completed a call with the old order in its prompt is refused on resume, as before.
 - Never save a step callback's own `AbortError` as a `cancelled` item of an `onError: 'return'` map
   (#878; amends ADR 0008). When a nested map reported it, the outer item settled as `cancelled`; the
   outer map now rejects, as it does without the nested map and as a settled child does. When the

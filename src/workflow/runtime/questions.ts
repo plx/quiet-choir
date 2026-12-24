@@ -396,7 +396,7 @@ export class RunQuestions {
               : ''),
         );
       if (prior?.status === 'completed') {
-        const answer = this.#replay(sources, prior);
+        const answer = this.#replay(sources, prior.kind, prior.output);
         emit('step.replayed', id, prior);
         return { answer: Promise.resolve(answer) };
       }
@@ -493,14 +493,13 @@ export class RunQuestions {
       finish();
     }
   }
-  #replay(sources: WaitSources, step: StepRecord): JsonValue {
-    if (step.kind === 'ask')
-      return jsonValue(
-        sources.signal?.schema.parse(structuredClone(step.output)),
-        'Question answer',
-        { canonical: false },
-      );
-    const outcome = outcomeSchema.parse(structuredClone(step.output));
+  /** What the body gets for a saved output, on the run that completes the wait and on a resume. */
+  #replay(sources: WaitSources, kind: StepRecord['kind'], output: JsonValue): JsonValue {
+    if (kind === 'ask')
+      return jsonValue(sources.signal?.schema.parse(structuredClone(output)), 'Question answer', {
+        canonical: false,
+      });
+    const outcome = outcomeSchema.parse(structuredClone(output));
     if (outcome.by === 'signal') {
       if (!sources.signal) throw new Error('Saved wait outcome requires its signal source.');
       return {
@@ -1056,10 +1055,12 @@ export class RunQuestions {
     announce?: () => void,
   ): Promise<void> {
     if (this.#closed) return;
-    const output =
-      step.kind === 'ask' && outcome.by === 'signal'
-        ? outcome.value
-        : jsonValue(outcome, 'Wait outcome', { canonical: false });
+    const output = jsonValue(
+      step.kind === 'ask' && outcome.by === 'signal' ? outcome.value : outcome,
+      'Wait outcome',
+    );
+    // Before the completion is recorded, so a wait never completes with a value no resume can read.
+    const answer = this.#replay(waiter.sources, step.kind, output);
     step.output = output;
     step.status = 'completed';
     step.finishedAt = new Date(clockNow(this.#clock)).toISOString();
@@ -1072,7 +1073,7 @@ export class RunQuestions {
     waiter.dispose();
     announce?.();
     this.#deps.emit('step.completed', id, step);
-    waiter.resolve(structuredClone(output));
+    waiter.resolve(answer);
     this.#deps.activity.touch();
   }
   public withdraw(): void {

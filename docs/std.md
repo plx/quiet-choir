@@ -393,16 +393,10 @@ arrays and interface-typed results included (the parameter is `unknown`), and ch
 Use `digest` wherever two copies of a workflow value are compared or one is approved, never a hash
 of `JSON.stringify`. The key order of a value depends on how it reached the workflow body: the
 runtime saves values with sorted keys, a `z.object` schema gives them back in the schema's own
-order, and a `z.record` or `z.json()` value and every outcome of a settled map (`onError: 'return'`)
-keep the sorted order. The same agent reply can therefore print its keys in two orders, while its
-digest is one.
-
-Use `canonicalJson`, not `JSON.stringify`, to print a value in a prompt when its key order can
-differ between a first run and a resume. A first run returns three values as they were built, and a
-resume returns them with sorted keys: the value of a child workflow called with `onError: 'return'`,
-a poll value with a `z.record` or `z.json()` schema, and the `error` of a single effect (a step,
-command or agent call) made with `onError: 'return'`. With `JSON.stringify`, the prompt of a
-completed call would change and the resume would be refused.
+order, and a `z.record` or `z.json()` value keeps the sorted order. So does a value inside the
+outcome of a settled map or of a child called with `onError: 'return'`. The same agent reply can
+therefore print its keys in two orders, while its digest is one. A call returns the same order on
+its first run and on every resume, so a prompt may print its result with `JSON.stringify`.
 
 `tally` decides with `need = threshold(rule, seats)`: `confirmed` when `upheld >= need`, `refuted`
 when `upheld + missing < need`, else `undecided`, where `missing = seats - upheld - against`. A

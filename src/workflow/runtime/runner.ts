@@ -2526,7 +2526,7 @@ export async function runWorkflow<
                 step.status = 'settled-failed';
                 // A settled command also keeps its process fields and parsed JSON, a settled file
                 // effect its reason, and a settled merge why it was refused.
-                step.settledError =
+                const settledError =
                   kind === 'exec'
                     ? execStepError(error, step.attempts, around.ran)
                     : kind === 'read-file' || kind === 'write-file'
@@ -2534,6 +2534,8 @@ export async function runWorkflow<
                       : kind === 'merge'
                         ? { ...outcome, ...mergeRefusalFields(error) }
                         : outcome;
+                // As it is saved, so that this run and a resume return the same key order.
+                step.settledError = jsonValue(settledError) as unknown as typeof settledError;
                 settle(step);
                 if (!(await trySave())) throw error;
                 outcomeSaved = true;

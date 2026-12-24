@@ -67,21 +67,13 @@ operations.
 
 The key order of a saved object depends on how the value reached the workflow body, not on the data.
 The runtime saves every value with its keys sorted. A `z.object` schema gives them back in the
-schema's own order. A value of a `z.record` or `z.json()` schema keeps the sorted order, and so does
-every outcome of a settled map (`onError: 'return'`), even when the step inside it has a `z.object`
-schema.
+schema's own order. A value of a `z.record` or `z.json()` schema keeps the sorted order. So does a
+value inside the outcome of a settled map or of a child called with `onError: 'return'`, even with a
+`z.object` schema. A call returns the same order on its first run and on every resume, so a prompt
+that prints a result with `JSON.stringify` does not change.
 
-Three values can change their key order between a first run and a resume. The first run returns them
-as they were built, and a resume returns the saved copy with sorted keys:
-
-- the value of a child workflow called with `onError: 'return'`;
-- a poll value with a `z.record` or `z.json()` schema;
-- the `error` of a single effect, such as a step, command or agent call, made with
-  `onError: 'return'`.
-
-Printed with `JSON.stringify`, such a value changes the prompt of a completed agent call, and the
-resume is refused. Print it with `std.data.canonicalJson(value)` from `quiet-choir/std`. To compare
-or approve a value, use `std.data.digest(value)`, never a hash of its `JSON.stringify` text.
+Two copies of the same data can still print differently. To compare or approve a value, use
+`std.data.digest(value)` from `quiet-choir/std`, never a hash of its `JSON.stringify` text.
 
 ## Compatibility gates
 

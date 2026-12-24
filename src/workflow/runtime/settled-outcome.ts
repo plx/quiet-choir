@@ -3,6 +3,7 @@
  * cannot drift (ADR 0007, ADR 0008).
  */
 import { FanOutError, rememberedError, type FailureOrigins, type MapStepError } from './fan-out.js';
+import type { JsonValue, Settled } from './model.js';
 import type { MapperScope } from './scopes.js';
 import type { RunRecord } from './record.js';
 import { errorKind, stepError } from './step-error.js';
@@ -104,6 +105,19 @@ export function settledFailure(
       stepId: origin.stepId,
     },
   };
+}
+
+/**
+ * A copy of a saved outcome for the workflow body, with the keys in the order that the first run
+ * returned them. A record read from its snapshot has that order already; one read from the journal,
+ * after a killed process, has sorted keys. @internal
+ */
+export function settledCopy(
+  outcome: Settled<JsonValue, MapStepError>,
+): Settled<JsonValue, MapStepError> {
+  if (outcome.ok) return { ok: true, value: structuredClone(outcome.value) };
+  const { message, kind, attempts, stepId } = outcome.error;
+  return { ok: false, error: { message, kind, attempts, stepId } };
 }
 
 /** The leaf, settled map and child frame IDs a settled scope owns, limited to recorded ones. @internal */
