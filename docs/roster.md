@@ -64,10 +64,10 @@ or a `codex: { … }` block on a Claude entry, `tools` on a Codex entry, or a Cl
 registered one.
 
 An entry cannot set the per-call-only keys (`prompt`, `schema`, `cwd`, `worktree`, `onError`,
-`retry` and Codex `images`), nor `profile`, `extends`, `access`, `addDirRoots` or the cross-harness
-`claude`, `codex` and `harnesses` blocks. The both-sides keys `addDirs`, `timeoutMs` and
-`idleTimeoutMs` are defaults a call may extend or replace. A standing prompt is a plain string on
-the entry.
+`throwOn`, `retry` and Codex `images`), nor `profile`, `extends`, `access`, `addDirRoots` or the
+cross-harness `claude`, `codex` and `harnesses` blocks. The both-sides keys `addDirs`, `timeoutMs`
+and `idleTimeoutMs` are defaults a call may extend or replace. A standing prompt is a plain string
+on the entry.
 
 There is no inheritance: spread a shared entry, as in `{ ...Reader, model: 'sonnet' }`. Declare a
 shared entry with `satisfies RosterEntry`. It keeps the literal `harness`, which `defineRoster`
@@ -353,8 +353,8 @@ registered harness gives the agent its own `bind` gives, with `D`'s capabilities
 keys its option schema declares, so a text-only registration (`structuredOutput: 'none'`) gives a
 text-only agent without `object` or a schema-bearing `value`, and a both-sides key that schema
 requires (such as `addDirs`) stays required on each call unless the entry sets it. A call takes only
-the prompt, the schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`onError`, `retry`,
-`timeoutMs`, `idleTimeoutMs`); everything else is fixed by the entry. See
+the prompt, the schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`onError`, `throwOn`,
+`retry`, `timeoutMs`, `idleTimeoutMs`); everything else is fixed by the entry. See
 [bound agents](#bound-agents) for the merge rules and errors.
 
 - **Placement.** A call's `addDirs` are appended to the entry's, so a call cannot drop a declared
@@ -427,10 +427,10 @@ export default defineWorkflow({
   decider entry must name one of the workflow's own `decisions`:
   `Roster entry Triage names decision provider jev, which workflow triage does not declare; add it to the workflow's decisions.`
   An inline child is checked against its own `decisions`, as its `ctx.decide` calls resolve.
-- **The call.** `decide(id, { state, questions, onError?, retry?, timeoutMs? })` is typed like
-  `ctx.decide`: answers are inferred from the questions, and `onError: 'return'` gives `Settled`.
-  `provider` and `model` are fixed by the entry, so passing either fails typecheck; an untyped call
-  that passes one with a defined value fails its step before any request with
+- **The call.** `decide(id, { state, questions, onError?, throwOn?, retry?, timeoutMs? })` is typed
+  like `ctx.decide`: answers are inferred from the questions, and `onError: 'return'` gives
+  `Settled`. `provider` and `model` are fixed by the entry, so passing either fails typecheck; an
+  untyped call that passes one with a defined value fails its step before any request with
   `ctx.roster.Triage.decide cannot set provider; roster entry Triage fixes it.` An entry without
   `model` leaves it to the operator configuration (`decisions.<name>.defaultModel`) and then the
   declaration's `defaultModel`, exactly as `ctx.decide({ provider })` does.
@@ -501,8 +501,8 @@ const verdict = await reviewer.value('review', { prompt, schema: Review });
 ```
 
 Keys fall into two groups. The per-call-only keys (`PerCallOnlyKey`) are `prompt`, `schema`, `cwd`,
-`worktree`, `onError`, `retry` and Codex `images`; `bind` cannot set them, at typecheck or at
-runtime, where it throws a `TypeError` naming the key. The both-sides keys are `addDirs`,
+`worktree`, `onError`, `throwOn`, `retry` and Codex `images`; `bind` cannot set them, at typecheck
+or at runtime, where it throws a `TypeError` naming the key. The both-sides keys are `addDirs`,
 `timeoutMs` and `idleTimeoutMs`: `bind` may set a default and a call may set its own. Everything
 else, such as the model, effort, tools, sandbox and environment, is fixed by `bind`. A call through
 the agent takes only `BoundCallOptions` (plus `images` for a Codex agent); any other key fails
@@ -608,7 +608,8 @@ two loops in one workflow do not collide, and `prompts` replaces the default rev
 prompts. `std.patterns.tolerantPanel` (team `std.patterns.PanelTeam`, one `panelist` slot) asks the
 panelist about each item under `ctx.map(id, items, { concurrency, onError: 'return' })` as
 `<id>/<index>/answer`, optionally with a `schema`, and returns `{ quorum, answers, failed }`: a
-failed vote is journaled, so a resume does not retry it into a different quorum. Its optional
+failed vote is journaled, so a resume does not retry it into a different quorum. A `rate-limit` or
+`overloaded` failure is not a vote; it fails the run, and a resume asks again. Its optional
 `version` is the map's `version`, a revision for the `prompt` function, the `schema` and the
 panelist's configuration, which the settled map's fingerprint does not show. Both check their team
 before any effect, so an unfilled slot throws `Team slot <name> is not filled.` instead of being

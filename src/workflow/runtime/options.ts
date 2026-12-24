@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { retryPolicySchema } from './policy.js';
 import { environmentEdits } from './agent-environment.js';
 import { resolveIsolation } from './agent-isolation.js';
+import { throwOnSchema } from './step-error.js';
 import { rejectRenamedEffort } from './effort-compat.js';
 
 const positiveInteger = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -23,6 +24,7 @@ const shared = {
   prompt: z.string(),
   profile: z.string().min(1).optional(),
   onError: z.enum(['throw', 'return']).optional(),
+  throwOn: throwOnSchema.optional(),
   model: z.string().optional(),
   cwd: z.string().optional(),
   timeoutMs: positiveInteger.max(2_147_483_647, 'must not exceed 2147483647ms').optional(),

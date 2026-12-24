@@ -46,6 +46,9 @@ const codexHttpFailures = {
     'The model `gpt-5.5` does not exist or you do not have access to it.',
     'unknown',
   ],
+  'codex-usage-limit': ['You’ve hit your usage limit.', 'rate-limit'],
+  // Waiting does not refill a spent quota, so it is no rate limit.
+  'codex-quota-exceeded': ['Quota exceeded. Check your plan and billing details.', 'unknown'],
 };
 const scenarios = tools
   ? [

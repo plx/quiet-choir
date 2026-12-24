@@ -183,6 +183,14 @@
       "completedCallsPaidAgain": 0
     },
     {
+      "workflow": "bug-hunt",
+      "fixture": "rate-limited-finder-and-resume",
+      "status": "passed",
+      "finalStatus": "completed",
+      "outputStatus": "complete",
+      "completedCallsPaidAgain": 0
+    },
+    {
       "workflow": "test-gap-filler",
       "fixture": "unknown-external-edit-refused-then-operator-restores",
       "status": "passed",

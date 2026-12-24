@@ -58,6 +58,7 @@ import {
   positiveInt,
   settledMap,
   statusOf,
+  throwOn,
   type CallDefaults,
   type PromptRecord,
 } from './pattern-kit.js';
@@ -667,6 +668,7 @@ export async function gate(ctx: WorkflowContext, options: GateOptions): Promise<
                 concurrency: record.prompts.length,
                 key: (seat) => seat.key,
                 onError: 'return',
+                throwOn,
                 version,
                 mapperVersion: 'std.gate.seat/1',
               },

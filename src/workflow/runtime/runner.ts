@@ -214,7 +214,14 @@ import { NameScopes } from './names.js';
 import { bindContext, type DecideCall } from './context.js';
 import { bindAgent, bindRole, roleOf, type BindHooks } from './bound-agent.js';
 import { rosterReader } from './roster.js';
-import { execStepError, fileStepError, stepError, errorKind, rootCauseKind } from './step-error.js';
+import {
+  execStepError,
+  fileStepError,
+  stepError,
+  errorKind,
+  rootCauseKind,
+  throwOnProblem,
+} from './step-error.js';
 import { mergeRefusalFields } from './merge-refusal.js';
 import { stepEventError } from './step-event-error.js';
 import {
@@ -1906,8 +1913,18 @@ export async function runWorkflow<
       spec: EffectSpec<T, TMode>,
     ): Promise<EffectResult<T, TMode>> {
       // Rebind first, before any await, so the phase default reads observations.phase at entry.
-      const { id, kind, schema, execution, action, local, onError, legacyDependencies, isolation } =
-        spec;
+      const {
+        id,
+        kind,
+        schema,
+        execution,
+        action,
+        local,
+        onError,
+        throwOn,
+        legacyDependencies,
+        isolation,
+      } = spec;
       // The call-site label a failure reports: the harness for an agent step, otherwise its kind.
       const effectLabel = spec.request?.harness ?? kind;
       const launchStamp = takeLaunchStamp(id);
@@ -1958,6 +1975,8 @@ export async function runWorkflow<
         const savedDependencies = jsonValue(dependencies, `Step "${id}" dependencies`);
         if (onError !== undefined && onError !== 'throw' && onError !== 'return')
           throw new Error('onError must be throw or return.');
+        const throwOnError = throwOnProblem(throwOn, onError);
+        if (throwOnError !== undefined) throw new Error(throwOnError);
         if (
           local &&
           (typeof local.run !== 'function' ||
@@ -2457,6 +2476,7 @@ export async function runWorkflow<
                 attempt,
                 maxAttempts,
                 onError,
+                throwOn,
               });
               const error = classification.scoped ? cancellationError(signal, cause) : cause;
               origins.remember(error, id, effectLabel);
@@ -2670,7 +2690,7 @@ export async function runWorkflow<
               );
               if (later.length) {
                 healed.add(id);
-                const warning = `Healed step ${id} now succeeded; later recorded steps (${later.join(', ')}) may depend on its earlier failure. Use onError: return for durable fallback decisions.`;
+                const warning = `Healed step ${id} now succeeded; later recorded steps (${later.join(', ')}) may depend on its earlier failure. If one was a fallback for it, save such a failure with onError: 'return' and leave its kind out of throwOn; otherwise nothing is wrong.`;
                 replayWarnings.push(warning);
                 // Not recorded as a divergence yet: a body that starts no later live effect goes on.
                 if (options.strictReplay)
@@ -3074,6 +3094,7 @@ export async function runWorkflow<
           const applied = { ...request.options };
           delete applied.retry;
           delete applied.onError;
+          delete applied.throwOn;
           delete applied.worktree;
           const { timeoutMs, idleTimeoutMs, maxTurns, maxBudgetUsd } = execution.policy;
           const policyOptions = {
@@ -3403,6 +3424,7 @@ export async function runWorkflow<
             },
             identity,
             ...(agentOptions.onError === undefined ? {} : { onError: agentOptions.onError }),
+            ...(agentOptions.throwOn === undefined ? {} : { throwOn: agentOptions.throwOn }),
             request: requestSummary(request, execution, promptTemplate),
             phase,
             legacyDependencies: legacyRequest,
@@ -3791,6 +3813,7 @@ export async function runWorkflow<
               },
         local: step,
         ...(step.onError === undefined ? {} : { onError: step.onError }),
+        ...(step.throwOn === undefined ? {} : { throwOn: step.throwOn }),
         ...(isolation === undefined ? {} : { isolation: { value: isolation, cwd } }),
       });
     }

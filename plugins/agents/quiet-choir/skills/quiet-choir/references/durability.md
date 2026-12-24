@@ -126,10 +126,11 @@ be lossless JSON.
 Terminal steps are `completed` successes or `settled-failed` outcomes explicitly requested with
 `onError: 'return'`. Both are immutable on resume and eligible for fork reuse. A failed/running
 record is retryable; a settled failure is a saved branch decision. Invalidate it in a new prefix
-fork to request another attempt. See [failure handling](workflow-authoring.md#failure-handling). A
-child frame invoked with `onError: 'return'` is terminal the same way once it saves its outcome: its
-body is skipped on resume, and its owned steps are claimed (see
-[child workflows](child-workflows.md)).
+fork to request another attempt. A failure of a kind in the call's `throwOn`, such as `rate-limit`,
+is not settled: the step stays failed, and a resume runs it again. See
+[failure handling](workflow-authoring.md#failure-handling). A child frame invoked with
+`onError: 'return'` is terminal the same way once it saves its outcome: its body is skipped on
+resume, and its owned steps are claimed (see [child workflows](child-workflows.md)).
 
 When a previously failed step succeeds, the runner looks for recorded steps that may depend on its
 earlier failure: those launched at or after that failure settled. A step whose terminal failure was
@@ -323,16 +324,19 @@ and authoring errors never become failed item values, with one exception: with
 cancellation is journaled. A started sibling that resolves anyway keeps its value; one that rejects
 as cancelled saves `kind: 'cancelled'` with its cancelled step's ID; an unstarted item saves
 `kind: 'cancelled'`, `attempts: 0` and a null `stepId`. A resume that finds a committed failure
-cancels unfinished items before scheduling them. Ignored child-operation failures prevent the item
-from committing.
+cancels unfinished items before scheduling them. An item that fails with a kind in the map's
+`throwOn` saves nothing: the map stops, keeps the outcomes it has and rejects, and a resume runs the
+items without one. With `cancelSiblings`, the first failure decides for the other items: after a
+`throwOn` failure none of their failures is saved, and after a saved one all are, whatever their
+kind. Ignored child-operation failures prevent the item from committing.
 
 Named-map identity includes item inputs, resolved keys, original mapper source, optional version,
-and cwd; it excludes concurrency, `onError` and `cancelSiblings`, so a journal recorded with the
-former `'settle'` spelling replays unchanged under `'return'`. Changing identity after any item
-committed, duplicating a journal ID, or skipping a recorded terminal map fails replay; a skipped map
-also triggers the pre-live divergence check. The journal also saves one digest per component
-(`items`, `keys`, `mapper`, `version`, `cwd`), so the refusal names what changed. Explicit code
-acceptance (`--accept-code-change`, `acceptCodeChange: true`) accepts a change to the `mapper`
+and cwd; it excludes concurrency, `onError`, `throwOn` and `cancelSiblings`, so a journal recorded
+with the former `'settle'` spelling replays unchanged under `'return'`. Changing identity after any
+item committed, duplicating a journal ID, or skipping a recorded terminal map fails replay; a
+skipped map also triggers the pre-live divergence check. The journal also saves one digest per
+component (`items`, `keys`, `mapper`, `version`, `cwd`), so the refusal names what changed. Explicit
+code acceptance (`--accept-code-change`, `acceptCodeChange: true`) accepts a change to the `mapper`
 component only: completed items keep their journaled outcomes and owned step claims, unfinished
 items run with the new mapper, and `codeChanges` records the map. A change to items, keys, version
 or cwd is still refused up front, with fork advice and no change to the run:

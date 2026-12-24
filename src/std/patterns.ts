@@ -8,6 +8,10 @@
  * Call a pattern with the context its team was bound from: an agent read from
  * `ctx.within(p).roster` keeps the `p/` prefix wherever it is called, so pass that same view.
  *
+ * Where a pattern tolerates a failed call, the failure is saved, and a resume replays it. A
+ * `rate-limit` or `overloaded` failure is never tolerated: it says "not now" and nothing about the
+ * work, so it fails the run, and a resume makes the call again.
+ *
  * Every result interface `XResult` has a Zod schema of the same name, so a workflow can return a
  * pattern's result as its output (`defineWorkflow({ output: std.patterns.GateResult, ... })`) and
  * the compiler checks the schema against the interface. A generic result's schema is a factory
@@ -26,7 +30,7 @@ import {
   type TeamOf,
   type WorkflowContext,
 } from '../index.js';
-import { Count } from './pattern-kit.js';
+import { Count, throwOn } from './pattern-kit.js';
 
 export type { CallDefaults } from './pattern-kit.js';
 export * from './panels.js';
@@ -185,11 +189,12 @@ export function TolerantPanelResult<O = string>(
 
 /**
  * Ask `team.panelist` about every item and decide a quorum over the answers that succeeded. The
- * calls run under `ctx.map(id, items, { concurrency, onError: 'return' })`, so each whole item
- * outcome, failure included, is journaled: a failed vote stays failed on resume instead of being
- * retried into a different quorum. Cancellation, configuration and checkpoint failures still
- * reject rather than becoming votes. The settled map fingerprints the items but not the `prompt`
- * function or the `schema`; set `version` to refuse replay after changing them.
+ * calls run under `ctx.map(id, items, { concurrency, onError: 'return', throwOn })`, so each whole
+ * item outcome, failure included, is journaled: a failed vote stays failed on resume instead of
+ * being retried into a different quorum. A `rate-limit` or `overloaded` failure is not a vote: it
+ * rejects, and a resume asks again. Cancellation, configuration and checkpoint failures reject too.
+ * The settled map fingerprints the items but not the `prompt` function or the `schema`; set
+ * `version` to refuse replay after changing them.
  *
  * @param ctx - The workflow context.
  * @param options - The map ID, the team, the items, the prompt, the map's concurrency and an
@@ -245,7 +250,7 @@ export async function tolerantPanel<T, O>(
     id,
     items,
     // Bump `mapperVersion` when `answer` changes which step it records or what it returns.
-    { concurrency, onError: 'return', version, mapperVersion: 'std.tolerant-panel/1' },
+    { concurrency, onError: 'return', throwOn, version, mapperVersion: 'std.tolerant-panel/1' },
     answer,
   );
   const answers = results.flatMap((result) => (result.ok ? [result.value] : []));

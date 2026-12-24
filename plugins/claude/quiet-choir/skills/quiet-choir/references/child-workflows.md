@@ -71,13 +71,14 @@ settled success stays `completed`; a settled failure stays `failed`, and `error.
 failing effect (null for a body error), whose attempt also gives `error.kind`. Resume returns the
 saved outcome without running the body or its effects, even if the failure would now succeed.
 Cancellation, latched budget stops, configuration and checkpoint failures, authoring guards, input
-validation, the depth guard and identity refusals still reject. A settled frame's descendants must
-be declared. Its name, version, input, schemas and `onError` cannot change on resume (no
-`--accept-code-change` hint); an unsettled frame may switch modes, so resume a failed child with
-`onError: 'return'` added. Supersession skips settled frames. A fork runs a settled frame's body
-again, reusing its terminal steps: invalidating an owned step recomputes the outcome, and a plain
-failed step inside it runs again. A fixtures export replays a settled frame's failed steps the same
-way (see `rehearsal.md`).
+validation, the depth guard and identity refusals still reject. So does a failure whose kind is in
+`throwOn`, such as `['rate-limit', 'overloaded']`: the frame stays unsettled, and a resume runs its
+body again. A settled frame's descendants must be declared. Its name, version, input, schemas and
+`onError` cannot change on resume (no `--accept-code-change` hint); an unsettled frame may switch
+modes, so resume a failed child with `onError: 'return'` added. Supersession skips settled frames. A
+fork runs a settled frame's body again, reusing its terminal steps: invalidating an owned step
+recomputes the outcome, and a plain failed step inside it runs again. A fixtures export replays a
+settled frame's failed steps the same way (see `rehearsal.md`).
 
 `RunOptions.maxChildDepth` defaults to 8, with root depth zero. `--max-child-depth N` on execute or
 resume sets the sticky guard; zero prohibits child entry. Recursion is allowed and counts toward the

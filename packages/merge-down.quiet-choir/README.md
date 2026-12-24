@@ -58,6 +58,11 @@ node bin/run.js workflow execute packages/merge-down.quiet-choir \
   it.
 - After an interruption, `node bin/run.js workflow resume merge-down-pr-<PR>` restarts the body and
   reuses every completed effect: reads, agent calls, the check suite, pushes and writes.
+- When an agent call fails because the usage window is used up (`rate-limit`) or the provider is
+  `overloaded`, the run fails there instead of ending `blocked` or going on without the agent. Wait
+  for the window, then resume it with the same command. Any other failure of an agent still selects
+  the documented fallback. The local Codex review is a command, not an agent call: when it fails,
+  the run goes on without it and notes that, whatever the reason.
 - Read the ledger record with `node bin/run.js workflow inspect merge-down-pr-<PR> --json` (the
   run's `output`).
 - A zero-publish rehearsal of a real PR: the same command with `"until":"review"` in the input and a
@@ -278,7 +283,8 @@ invalid input fails before the run starts.
 - **Thread replies and alert dismissals** that fail fail the run (resumable; the writes are
   reconciled) instead of becoming a ledger note.
 - **Mechanics that fail** (`sync` aside) settle into `blocked`; `sync` and the GitHub reads throw,
-  so a transient failure leaves a resumable run.
+  so a transient failure leaves a resumable run, as does an agent call that fails with `rate-limit`
+  or `overloaded`.
 
 ## Known limitations
 
@@ -336,12 +342,14 @@ merge), `multi-issue-keep-open` (the review finds one of them unfinished: blocke
 any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed and whose body names an issue
 that does not exist: no CI wait or rollup read, merged without a linked issue and with the note that
 CI was not consulted), `ci-ignore-codex-limit` (the same PR with `maxCodexRounds: 1`: the fix of a
-finding from the last Codex round is noted as gated on the local check suite only), and `toolchain`
+finding from the last Codex round is noted as gated on the local check suite only), `toolchain`
 (`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its shell rules and
-guidance and no npm ones). Every agent call and command is answered by its fixtures
-(`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case
-lists in `failures`, and a case's `order` lists steps that must start in that order (the retarget
-before the push). It runs in `npm run check` and in the Package rehearsals CI job.
+guidance and no npm ones), and `rate-limited-review` (the reviewer's usage window is used up: the
+run fails at `review` instead of ending `blocked`, and its resume ends as `stop-at-fix` does). Every
+agent call and command is answered by its fixtures (`"commands": "fixture"`), no rule may go unused,
+no command may fail except the simulations a case lists in `failures`, and a case's `order` lists
+steps that must start in that order (the retarget before the push). It runs in `npm run check` and
+in the Package rehearsals CI job.
 
 ## Measurements
 

@@ -44,9 +44,11 @@ export default defineWorkflow({
   `{ score, probabilities, legend, confidence }` on 2 to 10 levels, lowest first (a single level is
   refused, because its answer would be fixed). Only `choice` and `score` carry `confidence`.
 - **The call.**
-  `ctx.decide(id, { provider?, model?, state, questions, onError?, retry?, timeoutMs? })`.
-  `provider` may be omitted only when the workflow declares one provider. `retry` and `timeoutMs`
-  are policy; `retry: { maxAttempts: 3, on: ['transient'] }` retries 429, 5xx and timeouts.
+  `ctx.decide(id, { provider?, model?, state, questions, onError?, throwOn?, retry?, timeoutMs? })`.
+  `provider` may be omitted only when the workflow declares one provider. `retry`, `throwOn` and
+  `timeoutMs` are policy; `retry: { maxAttempts: 3, on: ['transient'] }` retries 429, 5xx and
+  timeouts, and `throwOn: ['rate-limit', 'overloaded']` keeps `onError: 'return'` from saving a 429
+  or 5xx.
 - **Configuration.** The operator passes `--harness-config` (JSON, `@file` or
   `QUIET_CHOIR_HARNESS_CONFIG`) with
   `{"decisions":{"jev":{"baseUrl":"https://...","apiKeyEnv":"...","defaultModel":"..."}}}`. An

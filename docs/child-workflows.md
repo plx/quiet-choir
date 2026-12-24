@@ -68,7 +68,12 @@ runs again on resume, and a healed failure takes the other branch. When the fall
 durable, pass `onError: 'return'`:
 
 ```ts
-const review = await ctx.workflow('review', reviewer, { diff }, { onError: 'return' });
+const review = await ctx.workflow(
+  'review',
+  reviewer,
+  { diff },
+  { onError: 'return', throwOn: ['rate-limit', 'overloaded'] },
+);
 if (!review.ok) return { status: 'unreviewed', reason: review.error.message };
 ```
 
@@ -81,14 +86,16 @@ recorded, also when a mapper inside the child wrapped its error. Resume returns 
 without running the body, its effects or `child.started`, even if the failure would now succeed.
 Cancellation, latched run-budget stops, configuration and checkpoint failures, and authoring guards
 still reject, as do input validation, the depth guard and identity refusals, which happen before the
-frame starts. A settled frame's descendants must be declared, as in a settled map. Its name,
-version, input, schemas and `onError` cannot change on resume, and the refusal does not suggest
-`--accept-code-change`; an unsettled frame may switch modes, so a child that failed can be resumed
-with `onError: 'return'` added. Supersession skips settled frames. A fork does not copy frames: it
-runs a settled frame's body again, reusing its completed and settled-failed steps, so an
-`--invalidate` glob matching an owned step recomputes the outcome and a plain failed step inside it
-runs again. A fixtures export replays a settled frame's failed steps the same way; see
-[rehearsal](rehearsal.md#fixtures). See [ADR 0007](decisions/0007-durable-failure-outcomes.md).
+frame starts. A failure whose `kind` is in `throwOn` rejects too: the frame stays `failed` without a
+saved outcome, and a resume runs its body again. `throwOn` is policy and may change on resume. A
+settled frame's descendants must be declared, as in a settled map. Its name, version, input, schemas
+and `onError` cannot change on resume, and the refusal does not suggest `--accept-code-change`; an
+unsettled frame may switch modes, so a child that failed can be resumed with `onError: 'return'`
+added. Supersession skips settled frames. A fork does not copy frames: it runs a settled frame's
+body again, reusing its completed and settled-failed steps, so an `--invalidate` glob matching an
+owned step recomputes the outcome and a plain failed step inside it runs again. A fixtures export
+replays a settled frame's failed steps the same way; see [rehearsal](rehearsal.md#fixtures). See
+[ADR 0007](decisions/0007-durable-failure-outcomes.md).
 
 `RunOptions.maxChildDepth` defaults to 8, with root depth zero. `--max-child-depth N` on execute or
 resume sets the sticky guard; zero prohibits child entry. Recursion is allowed and counts toward the

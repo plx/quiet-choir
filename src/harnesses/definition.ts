@@ -1,4 +1,5 @@
 import { retryPolicySchema } from '../workflow/runtime/policy.js';
+import { throwOnSchema } from '../workflow/runtime/step-error.js';
 import { agentWorktreeSchema } from '../workflow/runtime/agent-isolation.js';
 import {
   profileForbiddenHarnessOptions,
@@ -29,7 +30,7 @@ export function defineHarness<
   O &
     Pick<
       AgentOptions,
-      'cwd' | 'onError' | 'retry' | 'timeoutMs' | 'idleTimeoutMs' | 'worktree' | 'model'
+      'cwd' | 'onError' | 'throwOn' | 'retry' | 'timeoutMs' | 'idleTimeoutMs' | 'worktree' | 'model'
     >,
   C,
   K
@@ -72,6 +73,7 @@ export function defineHarness<
     profile: z.string().min(1).optional(),
     cwd: z.string().optional(),
     onError: z.enum(['throw', 'return']).optional(),
+    throwOn: throwOnSchema.optional(),
     retry: retryPolicySchema.optional(),
     timeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
     idleTimeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
@@ -142,7 +144,14 @@ export function defineHarness<
       O &
         Pick<
           AgentOptions,
-          'cwd' | 'onError' | 'retry' | 'timeoutMs' | 'idleTimeoutMs' | 'worktree' | 'model'
+          | 'cwd'
+          | 'onError'
+          | 'throwOn'
+          | 'retry'
+          | 'timeoutMs'
+          | 'idleTimeoutMs'
+          | 'worktree'
+          | 'model'
         >
     >,
   };

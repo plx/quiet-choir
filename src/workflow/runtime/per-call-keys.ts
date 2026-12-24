@@ -15,6 +15,7 @@ export const perCallOnlyKeys = [
   'cwd',
   'worktree',
   'onError',
+  'throwOn',
   'retry',
   'images',
 ] as const;

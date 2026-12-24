@@ -10,7 +10,7 @@ import { mergeRefusalSchema, mergeResultSchema } from './worktree-schema.js';
 import type { ExecStepError } from './exec-model.js';
 import { FileEffectError } from './file-error.js';
 import type { FileFailureReason, FileStepError } from './file-model.js';
-import type { ErrorKind, StepError } from './model.js';
+import type { ErrorKind, ErrorKindFilter, StepError } from './model.js';
 
 /** Code of the error a poll raises when a note fails its `noteSchema`; kind `schema`. @internal */
 export const pollNoteInvalidCode = 'QUIET_CHOIR_POLL_NOTE_INVALID';
@@ -94,6 +94,33 @@ export function isTransientErrorKind(kind: ErrorKind | null | undefined): boolea
  * @internal
  */
 export const retryOnSchema = z.enum([...errorKindSchema.options, 'transient']);
+
+/** Validation for a `throwOn` list, whose entries are those of `retry.on`. @internal */
+export const throwOnSchema = z.array(retryOnSchema);
+
+/**
+ * Whether a `retry.on` or `throwOn` list names a failure kind, itself or through `'transient'`. An
+ * absent list names none. @internal
+ */
+export function namesErrorKind(
+  filter: readonly ErrorKindFilter[] | undefined,
+  kind: ErrorKind,
+): boolean {
+  if (filter === undefined) return false;
+  return filter.includes(kind) || (filter.includes('transient') && isTransientErrorKind(kind));
+}
+
+/**
+ * Why a call, step, map or child cannot take this `throwOn`, or undefined when it can. Without
+ * `onError: 'return'` nothing is saved, so the option could only mislead: it does not make the other
+ * kinds settle. @internal
+ */
+export function throwOnProblem(throwOn: unknown, onError: unknown): string | undefined {
+  if (throwOn === undefined) return undefined;
+  if (!throwOnSchema.safeParse(throwOn).success)
+    return "throwOn must be a list of failure kinds, such as ['rate-limit', 'overloaded'].";
+  return onError === 'return' ? undefined : "throwOn requires onError: 'return'.";
+}
 
 /**
  * Checkpoint representation of a terminal failure. The optional process fields are filled only for

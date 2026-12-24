@@ -40,6 +40,7 @@ export function legacyAgentIdentity(request: HarnessRequestInput, schema: JsonVa
             'maxTurns',
             'maxBudgetUsd',
             'retry',
+            'throwOn',
             'onError',
           ].includes(key),
       ),

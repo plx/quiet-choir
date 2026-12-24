@@ -12,6 +12,19 @@ const codexHttpErrors = {
     'model_not_found',
     'The model `gpt-5.5` does not exist or you do not have access to it.',
   ],
+  // A closed plan window and a spent API quota: Codex tells them from the type, not from the code.
+  'codex-usage-limit': [
+    429,
+    null,
+    'The usage limit has been reached (fake)',
+    { type: 'usage_limit_reached', plan_type: 'plus', resets_at: 1893456000 },
+  ],
+  'codex-quota-exceeded': [
+    429,
+    'insufficient_quota',
+    'You exceeded your current quota (fake)',
+    { type: 'insufficient_quota' },
+  ],
 };
 
 function json(response, status, value) {
@@ -265,9 +278,9 @@ export async function fakeApi(scenario, options = {}) {
             },
           });
         if (Object.hasOwn(codexHttpErrors, scenario)) {
-          const [status, code, message] = codexHttpErrors[scenario];
+          const [status, code, message, fields] = codexHttpErrors[scenario];
           return json(response, status, {
-            error: { type: 'invalid_request_error', code, message },
+            error: { type: 'invalid_request_error', code, message, ...fields },
           });
         }
         // Doctor probe scenarios: the server rejects the invalid effort or the unknown model first.

@@ -66,6 +66,7 @@ import {
   positiveInt,
   settledMap,
   statusOf,
+  throwOn,
   type CallDefaults,
   type PromptRecord,
 } from './pattern-kit.js';
@@ -736,6 +737,7 @@ async function runVerify<T>(
         concurrency: record.prompts.length,
         key: (seat) => seat.key,
         onError: 'return',
+        throwOn,
         version,
         mapperVersion: 'std.verify.seat/1',
       },

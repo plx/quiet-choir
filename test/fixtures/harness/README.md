@@ -24,6 +24,10 @@ replay them locally through fake executables.
 whose text differs; `--refresh` never rewrites these two. The other three messages are the same on
 0.157.1. All seven exited 1.
 
+`codex-usage-limit` and `codex-quota-exceeded` hold what codex-cli 0.180.0 prints for an HTTP 429 of
+the type `usage_limit_reached` (a closed plan window) and `insufficient_quota` (#906). The start of
+both messages is the same on 0.157.1 and 0.160.0.
+
 `claude-overloaded-500.json` and `claude-overloaded-529.json` are synthetic, not CLI captures: each
 copies the `claude-api-error` envelope below and changes only `api_error_status` (500 or 529) and
 the result text, which ends in `(synthetic)` so the files stay recognizable. They supply the

@@ -38,7 +38,9 @@ belongs to, as for execute-epic-ticket.
   new run ID: everything already landed or closed is skipped by the survey.
 - The follow-up epic a run found or created is passed to the next run.
 - A child failure (an error, not a status) fails the burn-down run resumably:
-  `workflow resume <run-id>` replays the completed children and continues the failed one.
+  `workflow resume <run-id>` replays the completed children and continues the failed one. An agent
+  call whose usage window is used up, or whose provider is overloaded, is such a failure: resume the
+  run when the window opens again.
 - Every child uses the same `root`, one at a time, which is what execute-epic-ticket's single
   worktree requires.
 

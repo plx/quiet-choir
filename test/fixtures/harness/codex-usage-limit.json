@@ -1,0 +1,15 @@
+{
+  "provider": "codex",
+  "version": "0.180.0",
+  "code": 1,
+  "signal": null,
+  "structured": false,
+  "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"error\",\"message\":\"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Jan 1st, 2030 12:00 AM.\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Jan 1st, 2030 12:00 AM.\"}}\n",
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"/fixture/codex-usage-limit/configuration\" under the system temporary directory \"/fixture/codex-usage-limit\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\n",
+  "expected": {
+    "reason": "You’ve hit your usage limit.",
+    "terminalReason": null,
+    "apiStatus": null,
+    "kind": "rate-limit"
+  }
+}

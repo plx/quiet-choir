@@ -3,7 +3,7 @@
  * provider declarations and the transport contract. Type-only: `model.ts` imports it, so it must
  * type-check without Node types.
  */
-import type { ErrorMode, JsonInput, JsonValue, RetryPolicy } from './model.js';
+import type { ErrorKindFilter, ErrorMode, JsonInput, JsonValue, RetryPolicy } from './model.js';
 
 /** The question kinds of the shared decision protocol. */
 export type DecisionKind = 'noul' | 'choice' | 'score';
@@ -205,6 +205,8 @@ export interface DecideOptions<Q extends DecisionQuestions = DecisionQuestions> 
   readonly questions: Q;
   /** Persist and return a final failure as `Settled`; cancellation still rejects. */
   readonly onError?: ErrorMode | undefined;
+  /** With `onError: 'return'`, the kinds to throw instead of saving; see `AgentOptions.throwOn`. */
+  readonly throwOn?: readonly ErrorKindFilter[] | undefined;
   /** Retry policy, as for any step; `on: ['transient']` retries 429 and 5xx responses. */
   readonly retry?: RetryPolicy;
   /** Per-attempt request deadline in milliseconds; policy, never identity. */

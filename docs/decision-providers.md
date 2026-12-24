@@ -67,7 +67,8 @@ its question, and `AnswerOf<Q>` is one answer's type. Only `choice` and `score` 
 `confidence`. `noul` answers have none, as in the protocol. Thresholds, aggregation and fallbacks
 stay in TypeScript, and a low-confidence answer is a result, not a failure. Branch on it in code.
 
-`ctx.decide(id, { provider?, model?, state, questions, onError?, retry?, timeoutMs? })` takes:
+`ctx.decide(id, { provider?, model?, state, questions, onError?, throwOn?, retry?, timeoutMs? })`
+takes:
 
 - `provider`: a declared name. It may be omitted only when the workflow declares exactly one
   provider.
@@ -75,7 +76,8 @@ stay in TypeScript, and a low-confidence answer is a result, not a failure. Bran
 - `state`: the JSON the questions refer to.
 - `questions`: at least one named question.
 
-`onError: 'return'` gives a `Settled` result instead of a rejection, as for any step.
+`onError: 'return'` gives a `Settled` result instead of a rejection, as for any step, and
+`throwOn: ['rate-limit', 'overloaded']` keeps it from saving a 429 or 5xx as the final outcome.
 
 ## Providers
 
@@ -203,9 +205,9 @@ such as `jev-latest` starts a new decision. The served model is a recorded fact,
 model aliases. The step's `meta` is `{ integration: 'decision', op: 'decide', provider, model }`; a
 roster call adds `roster`.
 
-`retry` and `timeoutMs` are policy, never identity. `retry: { maxAttempts: 3, on: ['transient'] }`
-retries 429 and 5xx responses and timeouts. `timeoutMs` bounds each attempt, and cancellation aborts
-the request through the step's signal.
+`retry`, `throwOn` and `timeoutMs` are policy, never identity.
+`retry: { maxAttempts: 3, on: ['transient'] }` retries 429 and 5xx responses and timeouts.
+`timeoutMs` bounds each attempt, and cancellation aborts the request through the step's signal.
 
 One call is one step. A call with several questions settles as a whole and replays as a whole, so
 split the questions that should settle independently into separate calls.

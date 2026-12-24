@@ -145,22 +145,22 @@ lists before any effect. See [prompt templates](docs/prompts.md).
 
 ## Operations
 
-| API                                                                            | Behavior                                                                      |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| `ctx.claude.value(id, { schema?, ...options })`                                | Schema-inferred output, or plain text without a schema                        |
-| `ctx.codex.value`                                                              | Equivalent Codex direct-output API                                            |
-| `ctx.claude.text(id, options)`                                                 | Durable Claude text result                                                    |
-| `ctx.claude.object(id, { schema, ...options })`                                | Durable, validated Claude structured result                                   |
-| `ctx.codex.text` / `ctx.codex.object`                                          | Equivalent Codex APIs with Codex-specific options                             |
-| `ctx.step(id, { input, schema, run, retry? })`                                 | Checkpoint a local effect; explicit dependencies detect replay drift          |
-| `ctx.map(id, items, { concurrency, key?, onError?, cancelSiblings? }, mapper)` | Bounded fan-out; each item prefixes explicit leaf IDs with its map ID and key |
-| `ctx.ask(id, { prompt, schema, ... })`                                         | Durable external answer; suspends after active work drains                    |
-| `ctx.approve(id, options)`                                                     | Durable `{ approved, comment? }` decision for a specific subject              |
-| `ctx.now(id)`                                                                  | Record a stable clock anchor for replay                                       |
-| `ctx.wait(id, sources)`                                                        | Resolve a signal, read-only poll, or deadline in one record                   |
-| `ctx.sleepUntil(id, epochMs)`                                                  | Wait until a fixed deadline; long waits suspend                               |
-| `ctx.poll(id, options)`                                                        | Poll an observer or a command, with a schema, spacing, and finite deadline    |
-| `ctx.sleep(id, milliseconds)`                                                  | Persist a wake time and wait only the remaining time after resume             |
+| API                                                                                      | Behavior                                                                      |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `ctx.claude.value(id, { schema?, ...options })`                                          | Schema-inferred output, or plain text without a schema                        |
+| `ctx.codex.value`                                                                        | Equivalent Codex direct-output API                                            |
+| `ctx.claude.text(id, options)`                                                           | Durable Claude text result                                                    |
+| `ctx.claude.object(id, { schema, ...options })`                                          | Durable, validated Claude structured result                                   |
+| `ctx.codex.text` / `ctx.codex.object`                                                    | Equivalent Codex APIs with Codex-specific options                             |
+| `ctx.step(id, { input, schema, run, retry? })`                                           | Checkpoint a local effect; explicit dependencies detect replay drift          |
+| `ctx.map(id, items, { concurrency, key?, onError?, throwOn?, cancelSiblings? }, mapper)` | Bounded fan-out; each item prefixes explicit leaf IDs with its map ID and key |
+| `ctx.ask(id, { prompt, schema, ... })`                                                   | Durable external answer; suspends after active work drains                    |
+| `ctx.approve(id, options)`                                                               | Durable `{ approved, comment? }` decision for a specific subject              |
+| `ctx.now(id)`                                                                            | Record a stable clock anchor for replay                                       |
+| `ctx.wait(id, sources)`                                                                  | Resolve a signal, read-only poll, or deadline in one record                   |
+| `ctx.sleepUntil(id, epochMs)`                                                            | Wait until a fixed deadline; long waits suspend                               |
+| `ctx.poll(id, options)`                                                                  | Poll an observer or a command, with a schema, spacing, and finite deadline    |
+| `ctx.sleep(id, milliseconds)`                                                            | Persist a wake time and wait only the remaining time after resume             |
 
 Long waits suspend at quiescence without cancelling siblings; waits due within 1000 ms stay live.
 Use `workflow tick --run RUN --watch --timeout 540s --json` or periodic cron to resume due work.
@@ -431,6 +431,13 @@ Use `onError: 'return'` when a local, agent, command or file failure selects a f
 failures as `settled-failed`. Those outcomes replay without another call. Throwing remains the
 default; a caught throwing call may heal and change the replay path. Cancellation still rejects.
 
+A saved failure is final, so do not save one that only says "not now". With
+`throwOn: ['rate-limit', 'overloaded']` beside `onError: 'return'`, a used-up usage window or an
+overloaded provider fails the run instead of selecting the fallback, and `workflow resume` makes the
+call again. Agent calls, `ctx.step`, `ctx.decide`, `ctx.map` and `ctx.workflow` take it. The
+patterns of `quiet-choir/std` and the shipped packages set it. Leave it out when the fallback asks
+another provider.
+
 Use one ID with `retry: { maxAttempts: 3, delayMs: 100, on: ['transient'] }` for transient retries
 (`rate-limit`, `overloaded`, `timeout`). Retry policy can change on resume; `onError` is step
 identity. Do not race durable operations with `Promise.race`/`Promise.any`: replay may choose a
@@ -479,8 +486,11 @@ workflow-scoped cancellation saves `cancelled`.
 Pass `onError: 'return'` to retain every item's outcome, including mapper-body errors:
 
 ```ts
-const reviews = await ctx.map('reviews', topics, { concurrency: 3, onError: 'return' }, (topic) =>
-  ctx.claude.text('review', { prompt: topic }),
+const reviews = await ctx.map(
+  'reviews',
+  topics,
+  { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded'] },
+  (topic) => ctx.claude.text('review', { prompt: topic }),
 );
 const accepted = reviews.flatMap((review) => (review.ok ? [review.value.output] : []));
 ```
@@ -491,7 +501,10 @@ With `cancelSiblings: true` as well, the first failure cancels only this map's s
 siblings that resolve anyway keep their value, cancelled ones return `kind: 'cancelled'` with their
 cancelled step's ID, and unstarted ones return `kind: 'cancelled'` with `attempts: 0` and a null
 `stepId`. Run cancellation, a step callback's own `AbortError`, checkpoint failures, and authoring
-errors still reject. `onError` and `cancelSiblings` are scheduling policy, outside the map's
+errors still reject. An item failure of a kind in `throwOn` is not saved either: the map starts no
+more items, saves the outcomes of the started ones and rejects, so a resume runs only the rest. With
+`cancelSiblings`, the first failure decides for the other items: either all of their failures are
+saved, or none. `onError`, `throwOn` and `cancelSiblings` are scheduling policy, outside the map's
 identity. The full map ID names the journal and its items prefix leaf IDs. Item inputs, resolved
 keys, original mapper source, optional `version`, and cwd define its identity; concurrency can
 change on resume. Inputs and results must be lossless JSON. The map snapshots `items` when called;

@@ -61,6 +61,11 @@ contract (ADR 0068 §4), except the older `reviewRevise` and `tolerantPanel`, wh
   retrying it into a different one; the result counts the failure instead of returning a silently
   shorter list. A call the pattern cannot do without (a planner, a reducer, an author) throws, and a
   resume retries it.
+- **"Not now" is no failure to tolerate.** A tolerated call that fails with `rate-limit` (a used-up
+  usage window, for example) or `overloaded` is not saved. The calls that already run finish, the
+  run fails, and `workflow resume` continues at the failed call. Every settled call and map sets
+  `throwOn: ['rate-limit', 'overloaded']` for this, those of `std.flow.waves` and `std.flow.each`,
+  `route` with a `fallback` and `tolerantPanel` included. No option turns it off.
 - **`status` is health.** Every result's `status` is `complete`, or `degraded` exactly when a
   tolerated call failed; `failures` counts them beside the specific counters (`failedVotes`,
   `failedChunks`, ...). What the pattern decided is a named field: `outcome`, `verdict`, `decision`,
@@ -584,8 +589,8 @@ export default defineWorkflow({
 **Rule:** choose one branch by name, and fall back safely. `route` asks the `router` slot once
 (`<id>/route`) to pick one key of `routes`, each mapped to when to take it; the reply is constrained
 to those keys. With a `fallback`, a failed call is journaled and takes the fallback
-(`fallback: true`, status `degraded`) instead of throwing. The workflow then branches on `route` in
-plain code, each branch with its own step ID.
+(`fallback: true`, status `degraded`) instead of throwing, unless it failed with `rate-limit` or
+`overloaded`. The workflow then branches on `route` in plain code, each branch with its own step ID.
 
 <!-- skills-check: example pattern-std-route -->
 

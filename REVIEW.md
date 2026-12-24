@@ -82,8 +82,8 @@ code over style.
   `file:line` where the value enters identity (an `identity` or fingerprint input, a digest, the
   request summary, a JSON Schema the revision test pins). Do not infer it from a field's name. Many
   fields are deliberately outside identity: execution policy (retry, limits, timeouts, `onError`,
-  `cancelSiblings`, `observeTimeoutMs`), diagnostics, phases, logs, progress, admission events,
-  `innerCommands`, storage sequence and engine versions.
+  `throwOn`, `cancelSiblings`, `observeTimeoutMs`), diagnostics, phases, logs, progress, admission
+  events, `innerCommands`, storage sequence and engine versions.
 - A claim about how a failure is handled (retried, settled, fatal) must trace through
   `classifyAttemptFailure` in `src/workflow/runtime/attempt-failure.ts`. The runtime deliberately
   does not decide handling from JavaScript error identity, `cause` chains or message text. Public

@@ -1,5 +1,6 @@
-// Every settled map a std pattern runs is identified by a versioned constant, not by the mapper's
-// built source (#663), so a release that only reformats a pattern does not refuse in-flight runs.
+// What the settled maps and calls of every std pattern have in common. Each map is identified by a
+// versioned constant, not by the mapper's built source (#663), so a release that only reformats a
+// pattern does not refuse in-flight runs. And none saves a rate limit or an overload (#799).
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
@@ -8,16 +9,19 @@ import { promisify } from 'node:util';
 import { expect } from 'vitest';
 import {
   defineWorkflow,
+  HarnessError,
   NodeProcessRunner,
   readRun,
   synthesizeOutput,
+  WorkflowRunError,
   z,
   type Agent,
+  type ErrorKind,
   type WorkflowContext,
 } from '../src/index.js';
 import * as std from '../src/std/index.js';
 import { it } from './setup/state-dir.js';
-import { ScriptedHarness } from './std-harness.js';
+import { ScriptedHarness, type Reply } from './std-harness.js';
 
 const execute = promisify(execFile);
 const source = new URL('../src/std/', import.meta.url);
@@ -169,41 +173,44 @@ const replies: Readonly<Record<string, unknown>> = {
   'p/scout/d/leads': { leads: [{ ref: 'a.md', why: 'It says so.' }] },
 };
 
+const answer: Reply = ({ stepId, outputSchema }) =>
+  replies[stepId] ?? (outputSchema === null ? 'text' : synthesizeOutput(outputSchema, stepId));
+
+/** A workflow that returns the pattern's result. */
+const workflowOf = (run: Case['run']) =>
+  defineWorkflow({
+    name: 'mappers',
+    version: '1',
+    input: z.null(),
+    output: z.unknown(),
+    run: (ctx) => run(ctx, ctx.claude.bind({})),
+  });
+
+/** Run options in `stateDir`, with a Git repository for the pattern that needs one. */
+async function setUp(name: string, stateDir: string) {
+  const repo = join(stateDir, 'repo');
+  await mkdir(repo);
+  if (name === 'isolatedEdits') {
+    const author = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'];
+    const git = (...args: string[]) => execute('git', [...author, ...args], { cwd: repo });
+    await git('init', '--quiet');
+    await git('-c', 'commit.gpgSign=false', 'commit', '--quiet', '--allow-empty', '-m', 'base');
+  }
+  return {
+    runId: 'mappers',
+    cwd: repo,
+    stateDir: join(stateDir, 'state'),
+    fingerprint: 'std-v1',
+    processRunner: new NodeProcessRunner(),
+    worktrees: { root: join(stateDir, 'worktrees') },
+  };
+}
+
 it.for(Object.entries(cases))(
   '%s identifies the mapper of each settled map by its constant',
   async ([name, { maps, run }], { stateDir, runs }) => {
-    const repo = join(stateDir, 'repo');
-    await mkdir(repo);
-    if (name === 'isolatedEdits') {
-      const author = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'];
-      const git = (...args: string[]) => execute('git', [...author, ...args], { cwd: repo });
-      await git('init', '--quiet');
-      await git('-c', 'commit.gpgSign=false', 'commit', '--quiet', '--allow-empty', '-m', 'base');
-    }
-    const options = {
-      runId: 'mappers',
-      cwd: repo,
-      stateDir: join(stateDir, 'state'),
-      fingerprint: 'std-v1',
-      harness: new ScriptedHarness(
-        ({ stepId, outputSchema }) =>
-          replies[stepId] ??
-          (outputSchema === null ? 'text' : synthesizeOutput(outputSchema, stepId)),
-      ),
-      processRunner: new NodeProcessRunner(),
-      worktrees: { root: join(stateDir, 'worktrees') },
-    };
-    const workflow = defineWorkflow({
-      name: 'mappers',
-      version: '1',
-      input: z.null(),
-      output: z.null(),
-      async run(ctx) {
-        await run(ctx, ctx.claude.bind({}));
-        return null;
-      },
-    });
-    await runs.run(workflow, { ...options, input: null });
+    const options = { ...(await setUp(name, stateDir)), harness: new ScriptedHarness(answer) };
+    await runs.run(workflowOf(run), { ...options, input: null });
     const saved = Object.entries((await readRun(options)).maps ?? {});
     const digest = (version: string) =>
       createHash('sha256').update(JSON.stringify({ version })).digest('hex');
@@ -226,3 +233,88 @@ it('gives each ctx.map call of a pattern module its own constant, and a case abo
   expect(constants.toSorted()).toEqual(covered.toSorted());
   expect(code.match(/\bctx\.map\(/gu)).toHaveLength(constants.length);
 });
+
+/** What tolerates a failed call without a map of its own above. */
+const others: Readonly<Record<string, Case['run']>> = {
+  'critiqueRevise without lenses': (ctx, agent) =>
+    patterns.critiqueRevise(ctx, {
+      id: 'p',
+      team: { author: agent, critic: agent },
+      brief: 'b',
+      rounds: 1,
+    }),
+  fixUntilGreen: (ctx, agent) =>
+    patterns.fixUntilGreen(ctx, {
+      id: 'p',
+      team: { mechanic: agent, surgeon: agent },
+      check: ['false'],
+      rounds: 1,
+    }),
+  escalate: (ctx, agent) =>
+    patterns.escalate(ctx, {
+      id: 'p',
+      team: { mechanic: agent, surgeon: agent },
+      task: 't',
+      accept: () => true,
+    }),
+  'route with a fallback': (ctx, agent) =>
+    patterns.route<'a' | 'b'>(ctx, {
+      id: 'p',
+      team: { router: agent },
+      subject: 's',
+      routes: { a: 'A', b: 'B' },
+      fallback: 'b',
+    }),
+  'flow.waves': (ctx, agent) =>
+    std.flow.waves(ctx, {
+      id: 'p',
+      items: ['a', 'b'],
+      key: (item) => item,
+      dependsOn: (item) => (item === 'b' ? ['a'] : []),
+      run: (item) => agent.value('ask', { prompt: item }),
+    }),
+  'flow.each': (ctx, agent) =>
+    std.flow.each(ctx, 'p', ['a', 'b'], {}, (item) => agent.value('ask', { prompt: item })),
+};
+const failure = (kind: ErrorKind) =>
+  new HarnessError({
+    harness: 'claude',
+    kind,
+    exit: { code: 1, signal: null },
+    failure: null,
+    reason: kind,
+    stderr: '',
+    stdout: '',
+  });
+
+it.for([
+  ...Object.entries(cases).map(([name, { run }]) => [name, run] as const),
+  ...Object.entries(others),
+])(
+  '%s fails the run when any of its calls is rate limited or overloaded, and a resume completes it',
+  async ([name, run], { stateDir, runs }) => {
+    const options = await setUp(name, stateDir);
+    const healthy = new ScriptedHarness(answer);
+    const whole = await runs.run(workflowOf(run), { ...options, harness: healthy, input: null });
+    const steps = healthy.ids();
+    expect(steps.length).toBeGreaterThan(0);
+    for (const [index, stepId] of steps.entries()) {
+      const kind = index % 2 === 0 ? 'rate-limit' : 'overloaded';
+      let limited = true;
+      const harness = new ScriptedHarness((request) => {
+        if (limited && request.stepId === stepId) throw failure(kind);
+        return answer(request);
+      });
+      const again = { ...options, runId: `limited-${String(index)}`, harness };
+      const error: unknown = await runs
+        .run(workflowOf(run), { ...again, input: null })
+        .catch((caught: unknown) => caught);
+      if (!(error instanceof WorkflowRunError)) throw new Error(`${stepId} did not fail the run.`);
+      expect(error.run.rootCause).toMatchObject({ stepId, errorKind: kind });
+      limited = false;
+      const resumed = await runs.run(workflowOf(run), { ...again, resume: true });
+      expect(resumed.output).toEqual(whole.output);
+      expect(harness.count(stepId)).toBe(2);
+    }
+  },
+);

@@ -18,6 +18,7 @@ import type { ExecSummary } from './exec-model.js';
 import type { StepIdentity } from './identity.js';
 import type {
   AttemptPolicy,
+  ErrorKindFilter,
   ErrorMode,
   JsonInput,
   JsonValue,
@@ -73,6 +74,8 @@ interface KindFields<T, TMode extends ErrorMode> {
   readonly wakeAt: number;
   /** Failure mode; omitted means `'throw'`. */
   readonly onError: TMode;
+  /** The kinds that `onError: 'return'` throws instead of settling; policy, never identity. */
+  readonly throwOn: readonly ErrorKindFilter[];
   /** The checkout the effect runs in; an agent's captured change joins its result. */
   readonly isolation: { readonly value: ResolvedWorktree; readonly cwd: string };
   /** Why a file effect's path did not resolve, so that `identity` holds its lexical path. */
@@ -102,10 +105,10 @@ export type EffectSpec<T, TMode extends ErrorMode> =
       TMode,
       'agent',
       'dependencies' | 'identity' | 'request' | 'legacyDependencies' | 'legacySchema',
-      'onError' | 'isolation'
+      'onError' | 'throwOn' | 'isolation'
     >
   | EffectArm<T, TMode, 'exec', 'identity' | 'exec', 'meta' | 'onError' | 'isolation'>
-  | EffectArm<T, TMode, 'step', 'dependencies' | 'local', 'onError' | 'isolation'>
+  | EffectArm<T, TMode, 'step', 'dependencies' | 'local', 'onError' | 'throwOn' | 'isolation'>
   | EffectArm<T, TMode, 'read-file', 'identity', 'onError' | 'unresolvedPath'>
   | EffectArm<T, TMode, 'write-file', 'identity', 'onError' | 'unresolvedPath'>
   | EffectArm<T, TMode, 'merge', 'dependencies', 'identitySchema' | 'onError'>

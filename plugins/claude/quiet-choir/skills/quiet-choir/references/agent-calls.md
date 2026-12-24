@@ -5,8 +5,9 @@ for `ctx.claude` or `ctx.codex` directly when a call needs raw options. `value(i
 just the answer: text without `schema`, or a locally validated value with `schema`. `text` and
 `object` return `{ output, sessionId, usage, diagnostics }`. All three checkpoint the same full
 result and effect identity. Use `onError: 'return'` for a durable `Settled` outcome; cancellation,
-checkpoint, and pre-launch configuration failures still reject. See
-[failure handling](workflow-authoring.md#failure-handling).
+checkpoint, and pre-launch configuration failures still reject. Add
+`throwOn: ['rate-limit', 'overloaded']` so that a used-up usage window is not saved as that outcome.
+See [failure handling](workflow-authoring.md#failure-handling).
 
 ## Shared options and enforcement
 
@@ -14,24 +15,25 @@ These are quiet-choir options. The core resolves roster-entry and workflow defau
 requests; `CliHarness` translates them to native flags and enforces process limits. A custom harness
 must honor the resolved request itself. Native binaries/configuration still determine model support.
 
-| Option                   | Claude                                   | Codex                            | Default                                      | Enforced by                                                    |
-| ------------------------ | ---------------------------------------- | -------------------------------- | -------------------------------------------- | -------------------------------------------------------------- |
-| `prompt`                 | stdin                                    | stdin                            | Required                                     | Core validates; adapter supplies without a shell               |
-| `schema`                 | Object root                              | Compat accepts common Zod shapes | No schema for text                           | Core validates output; provider adapter prepares wire schema   |
-| roster entry             | `ctx.roster.Name`, see [Roster](#roster) | Same                             | Text baseline                                | Core resolves capabilities and grants                          |
-| `model`                  | Name/alias                               | Name/alias                       | Inherited native model                       | Adapter passes; native CLI selects                             |
-| `effort`                 | low/medium/high/xhigh/max                | Same, plus none/minimal          | Inherited                                    | Core validates; native CLI applies                             |
-| `cwd`                    | Relative to run cwd or absolute          | Same                             | Run cwd                                      | Core resolves absolute path; adapter must use `request.cwd`    |
-| `timeoutMs`              | Wall-clock                               | Wall-clock                       | Text 300,000 ms                              | Entry or baseline supplies; adapter times and terminates       |
-| `maxTurns`               | Positive integer                         | Unsupported                      | Text 10                                      | Entry or baseline supplies; Claude enforces                    |
-| `maxBudgetUsd`           | Positive finite USD                      | Unsupported                      | Text $0.50                                   | Entry or baseline supplies; Claude enforces                    |
-| `tools` / `allowedTools` | Exposed / permitted tools                | Unsupported                      | Text empty; allowed copies tools             | Core grants; Claude enforces                                   |
-| `sandbox`                | Unsupported                              | read-only/workspace-write        | read-only                                    | Core grants; Codex enforces                                    |
-| `addDirs`                | Extra dirs                               | Extra writable directories       | None                                         | Core resolves/bounds/grants; native CLI enforces               |
-| `extraArgs`              | `--flag` or `--flag=value`               | Same                             | None                                         | Adapter rejects owned flags/aliases; core fingerprints strings |
-| `env`                    | Environment overlay                      | Same                             | Inherit parent environment                   | Adapter overlays; core fingerprints explicit values            |
-| `retry`                  | Safe-to-repeat calls only                | Same                             | One attempt; opted-in delay starts at 100 ms | Core owns retry, removes it from adapter request               |
-| `onError`                | throw/return                             | Same                             | throw                                        | Core journals final outcomes                                   |
+| Option                   | Claude                                      | Codex                            | Default                                      | Enforced by                                                    |
+| ------------------------ | ------------------------------------------- | -------------------------------- | -------------------------------------------- | -------------------------------------------------------------- |
+| `prompt`                 | stdin                                       | stdin                            | Required                                     | Core validates; adapter supplies without a shell               |
+| `schema`                 | Object root                                 | Compat accepts common Zod shapes | No schema for text                           | Core validates output; provider adapter prepares wire schema   |
+| roster entry             | `ctx.roster.Name`, see [Roster](#roster)    | Same                             | Text baseline                                | Core resolves capabilities and grants                          |
+| `model`                  | Name/alias                                  | Name/alias                       | Inherited native model                       | Adapter passes; native CLI selects                             |
+| `effort`                 | low/medium/high/xhigh/max                   | Same, plus none/minimal          | Inherited                                    | Core validates; native CLI applies                             |
+| `cwd`                    | Relative to run cwd or absolute             | Same                             | Run cwd                                      | Core resolves absolute path; adapter must use `request.cwd`    |
+| `timeoutMs`              | Wall-clock                                  | Wall-clock                       | Text 300,000 ms                              | Entry or baseline supplies; adapter times and terminates       |
+| `maxTurns`               | Positive integer                            | Unsupported                      | Text 10                                      | Entry or baseline supplies; Claude enforces                    |
+| `maxBudgetUsd`           | Positive finite USD                         | Unsupported                      | Text $0.50                                   | Entry or baseline supplies; Claude enforces                    |
+| `tools` / `allowedTools` | Exposed / permitted tools                   | Unsupported                      | Text empty; allowed copies tools             | Core grants; Claude enforces                                   |
+| `sandbox`                | Unsupported                                 | read-only/workspace-write        | read-only                                    | Core grants; Codex enforces                                    |
+| `addDirs`                | Extra dirs                                  | Extra writable directories       | None                                         | Core resolves/bounds/grants; native CLI enforces               |
+| `extraArgs`              | `--flag` or `--flag=value`                  | Same                             | None                                         | Adapter rejects owned flags/aliases; core fingerprints strings |
+| `env`                    | Environment overlay                         | Same                             | Inherit parent environment                   | Adapter overlays; core fingerprints explicit values            |
+| `retry`                  | Safe-to-repeat calls only                   | Same                             | One attempt; opted-in delay starts at 100 ms | Core owns retry, removes it from adapter request               |
+| `onError`                | throw/return                                | Same                             | throw                                        | Core journals final outcomes                                   |
+| `throwOn`                | Kinds `onError: 'return'` throws, not saves | Same                             | None                                         | Core; policy, not identity                                     |
 
 `prompt`, and Claude's `systemPrompt` and `appendSystemPrompt`, also accept a `Prompt` rendered by
 `definePrompts`; the runtime sends and fingerprints its text exactly as the equal string (see
@@ -86,14 +88,14 @@ export default defineWorkflow({
   The typecheck error `An entry matches no harness` means a misspelled harness, an option of the
   wrong type, a shared constant without `satisfies`, or a registered harness missing from this
   call's `{ harnesses: [...] }`. An entry sets no per-call keys (`prompt`, `schema`, `cwd`,
-  `worktree`, `onError`, `retry`); a standing prompt is a string or a rendered
+  `worktree`, `onError`, `throwOn`, `retry`); a standing prompt is a string or a rendered
   [`Prompt`](prompts.md) in `appendSystemPrompt`. Names are PascalCase identifiers; `text`,
   `readonly` and `edit` are refused.
 - `ctx.roster.Name` is the entry's harness client bound to it, so a call takes the prompt, the
-  schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`onError`, `retry`, deadlines), and
-  `ctx.roster.Reviwer` fails typecheck. A call's `addDirs` append to the entry's. Pass an agent to a
-  helper typed `Agent` (`review(ctx.roster.Reviewer, diff)`); a bare `WorkflowContext` helper sees
-  every name as a possibly text-only agent.
+  schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`onError`, `throwOn`, `retry`,
+  deadlines), and `ctx.roster.Reviwer` fails typecheck. A call's `addDirs` append to the entry's.
+  Pass an agent to a helper typed `Agent` (`review(ctx.roster.Reviewer, diff)`); a bare
+  `WorkflowContext` helper sees every name as a possibly text-only agent.
 - A call resolves in order: the text baseline, workflow `defaults`, the entry, the call's own
   options, `--profile Name.limit=` overrides, then `--policy` rules. The request and fingerprint are
   those of a raw call that spells the entry's options, so moving a call onto a roster keeps its
@@ -115,9 +117,9 @@ export default defineWorkflow({
 A decider entry, `{ decider, model?, description? }`, names one of the workflow's `decisions`
 instead of a harness (checked when the workflow loads). `ctx.roster.Name` is then `{ decide }`:
 `ctx.decide` with the entry's provider and model fixed, so a call takes only `state`, `questions`,
-`onError`, `retry` and `timeoutMs`, and passing `provider` or `model` fails typecheck. The step's
-identity and fingerprint equal those of `ctx.decide(id, { provider, model, ... })`, and its
-`meta.roster` names the entry (a label, never identity). A decider takes no agent keys, is not a
+`onError`, `throwOn`, `retry` and `timeoutMs`, and passing `provider` or `model` fails typecheck.
+The step's identity and fingerprint equal those of `ctx.decide(id, { provider, model, ... })`, and
+its `meta.roster` names the entry (a label, never identity). A decider takes no agent keys, is not a
 role (no grant or `--profile` override) and cannot fill a team slot; `workflow validate --json`
 lists it under `workflow.deciders` with its provider and model.
 
@@ -187,11 +189,11 @@ export default defineWorkflow({
 });
 ```
 
-- `bind` cannot set `prompt`, `schema`, `cwd`, `worktree`, `onError`, `retry` or Codex `images`
-  (typecheck, and a runtime `TypeError`). A bound call takes only those plus `addDirs`, `timeoutMs`
-  and `idleTimeoutMs` (and `images` for Codex); any other key fails typecheck and an untyped one
-  rejects before a step ID is claimed. For a registered harness, a call takes only the ones that its
-  schema's type declares, or all of them when the schema is typed `z.ZodType<any>`.
+- `bind` cannot set `prompt`, `schema`, `cwd`, `worktree`, `onError`, `throwOn`, `retry` or Codex
+  `images` (typecheck, and a runtime `TypeError`). A bound call takes only those plus `addDirs`,
+  `timeoutMs` and `idleTimeoutMs` (and `images` for Codex); any other key fails typecheck and an
+  untyped one rejects before a step ID is claimed. For a registered harness, a call takes only the
+  ones that its schema's type declares, or all of them when the schema is typed `z.ZodType<any>`.
 - `addDirs`, `timeoutMs` and `idleTimeoutMs` may be bound as defaults and set per call. Call
   `addDirs` append to the bound list; the call's deadline wins; an `undefined` call value keeps the
   default. When a registered harness's schema requires one of them, `bind` may leave it to each

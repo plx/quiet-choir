@@ -33,14 +33,16 @@ A settled failure is a terminal branch decision, just like a completed result: i
 checks must preserve it on replay and fork reuse. Cancellation, configuration, and checkpoint-write
 failures never become fallback values. Configuration failures are a missing harness or process
 adapter, plus a `ConfigurationError` thrown by an adapter or worktree isolation for validation that
-fails before launch. A `PromptError` (ADR 0064) is fatal the same way, but is not infrastructure.
-Retry filtering remains policy; retain every attempt's diagnostics. Do not infer handling from
-JavaScript error identity/cause chains. `attempt-failure.ts` is the single place these attempt rules
-are encoded. It also returns the attempt's `failureOrigin`, a recorded fact for fixture export that
-no retry, settlement, replay or reuse rule may read. Every failed attempt gets one, `other` when
-nothing more is known; take it from the error's class or the site that raised it (`commandFailure`
-marks a rejection in `executeCommand`), never from a message, name or stack. Text is read only for
-attempts saved before the field, in `loader/fixtures.ts`. See
+fails before launch. A `PromptError` (ADR 0064) is fatal the same way, but is not infrastructure. A
+failure of a kind in `throwOn` is not settled either: it is an ordinary failure that a resume runs
+again. `namesErrorKind` in `step-error.ts` is the one match for `retry.on` and for the `throwOn` of
+calls, maps and child frames. Retry filtering remains policy; retain every attempt's diagnostics. Do
+not infer handling from JavaScript error identity/cause chains. `attempt-failure.ts` is the single
+place these attempt rules are encoded. It also returns the attempt's `failureOrigin`, a recorded
+fact for fixture export that no retry, settlement, replay or reuse rule may read. Every failed
+attempt gets one, `other` when nothing more is known; take it from the error's class or the site
+that raised it (`commandFailure` marks a rejection in `executeCommand`), never from a message, name
+or stack. Text is read only for attempts saved before the field, in `loader/fixtures.ts`. See
 [ADR 0007](../../../docs/decisions/0007-durable-failure-outcomes.md).
 
 Settled maps require explicit journal IDs. Each committed item owns its leaf and nested-map IDs;
@@ -51,7 +53,8 @@ mapper-only change under explicit acceptance is accepted (`decideSettledMapRepla
 before committing an item. Cancellation, storage, configuration, and authoring guards must never
 become settled map data, with one exception: in an `onError: 'return'` map with `cancelSiblings`,
 the map's own cancellation (never its parent's) journals cancelled siblings, attributed only to the
-step remembered for that exact error, and unstarted items with zero attempts. `onError` and
+step remembered for that exact error, and unstarted items with zero attempts. After a `throwOn`
+failure, nothing that `cancelSiblings` stopped is journaled. `onError`, `throwOn` and
 `cancelSiblings` are scheduling policy outside the map fingerprint. Error identity/cause tracking
 attributes diagnostics only; it does not infer durable handling. See
 [ADR 0008](../../../docs/decisions/0008-scoped-fan-out.md).

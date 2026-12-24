@@ -1,0 +1,12 @@
+{
+  "fixtures": "ready-landed",
+  "input": {
+    "epic": 7,
+    "repo": "acme/widgets",
+    "followupEpic": 50
+  },
+  "fails": {
+    "step": "land/review",
+    "kind": "overloaded"
+  }
+}

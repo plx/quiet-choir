@@ -6,7 +6,9 @@
  * Each helper takes a required `id` and records its effects under it, and runs the caller's
  * callbacks inside deterministic scopes, so a resume replays the same steps. {@link waves} and
  * {@link each} pass the caller's function itself to `ctx.map` as the mapper, so the settled map's
- * fingerprint covers that function's source; their items must be plain lossless JSON.
+ * fingerprint covers that function's source; their items must be plain lossless JSON. As in
+ * `std.patterns`, an item that fails with `rate-limit` or `overloaded` is no failed item: it fails
+ * the run, and a resume runs it again.
  *
  * ```ts
  * import * as std from 'quiet-choir/std';
@@ -29,7 +31,7 @@
  */
 import type { MapStepError, WorkflowContext } from '../index.js';
 import { fresh, topoWaves, uniqueKeys, type Health } from './data.js';
-import { DEFAULT_CONCURRENCY, positiveInt } from './pattern-kit.js';
+import { DEFAULT_CONCURRENCY, positiveInt, throwOn } from './pattern-kit.js';
 
 /** What one {@link untilDry} round reports. */
 export interface UntilDryRound<T> {
@@ -208,7 +210,8 @@ export interface WavesResult<T, U> {
  * keyed by item key, so an item's effects record as `<id>/wave/<n>/<key>/<leaf>`. An item runs
  * only when all of its dependencies are done: a dependent of a failed or skipped item is skipped
  * without running, and a wave with nothing left to run records no map. Failures are journaled by
- * the settled maps, so a resume skips the same items again.
+ * the settled maps, so a resume skips the same items again. A `rate-limit` or `overloaded` failure
+ * is not journaled: it throws, and a resume runs the item again.
  *
  * @typeParam T - The item type.
  * @typeParam U - The value `run` returns.
@@ -264,6 +267,7 @@ export async function waves<T, U>(
           concurrency,
           key: (_item, index) => keys[index] ?? String(index),
           onError: 'return',
+          throwOn,
           version,
         },
         run,
@@ -344,11 +348,12 @@ export interface EachResult<T, U> {
 }
 
 /**
- * A settled fan-out: `ctx.map(id, items, { ...options, onError: 'return' }, mapper)` with the
- * caller's `mapper` passed as is (so its source is fingerprinted) and the results split into done
- * and failed items. Item `i` records under `<id>/<key>/`, where the key is the index or, with
+ * A settled fan-out: `ctx.map(id, items, { ...options, onError: 'return', throwOn }, mapper)` with
+ * the caller's `mapper` passed as is (so its source is fingerprinted) and the results split into
+ * done and failed items. Item `i` records under `<id>/<key>/`, where the key is the index or, with
  * `key`, the item's unique ID-safe label. Each item's whole outcome is journaled, so a resume
- * neither reruns a done item nor retries a failed one.
+ * neither reruns a done item nor retries a failed one. `throwOn` names `rate-limit` and
+ * `overloaded`: such a failure throws, and a resume runs the item again.
  *
  * @typeParam T - The item type; items must be plain lossless JSON.
  * @typeParam U - The mapper's value.
@@ -381,6 +386,7 @@ export async function each<T, U>(
       concurrency,
       key: label === undefined ? undefined : (_item, index) => keys[index] ?? String(index),
       onError: 'return',
+      throwOn,
       version: options.version,
     },
     mapper,

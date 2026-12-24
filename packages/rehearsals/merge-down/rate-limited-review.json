@@ -1,0 +1,14 @@
+{
+  "fixtures": "stop-at-fix",
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7,
+    "codex": "never",
+    "until": "fix"
+  },
+  "fails": {
+    "step": "review",
+    "kind": "rate-limit"
+  }
+}

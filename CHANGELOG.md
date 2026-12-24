@@ -28,6 +28,26 @@
   with a `worktree` unless `--stub-steps` matches it, because the callback would have no directory.
   An embedder's rehearsal refuses a command with a `worktree` when no `RunOptions.execRunner` is
   given. The new type is `CommandWorktree`.
+- Fail the run, resumably, on a used-up usage window or an overloaded provider instead of saving it
+  as the final failure (#799; amends ADR 0007, 0008, 0063 and 0068). With `onError: 'return'` such a
+  failure was saved, so the workflow took its fallback, the run completed as `blocked` or
+  `degraded`, and no resume could repair it. The new option `throwOn: ['rate-limit', 'overloaded']`
+  beside `onError: 'return'` throws these kinds after the retries; every other failure is still
+  saved. Agent calls, `ctx.step`, `ctx.decide`, `ctx.map` and `ctx.workflow` take it, with the
+  entries of `retry.on`. A map then starts no more items, saves the outcomes of the started ones and
+  rejects, and a resume runs only the rest. Every pattern of `quiet-choir/std`, `std.flow.waves` and
+  `std.flow.each` included, and the merge-down and execute-epic-ticket packages set it. So a pattern
+  no longer reports such a failure as a missing vote, and `route` no longer takes its `fallback` for
+  it: resume the failed run once the provider answers again. Your own workflows must add the option.
+  It is policy, so adding it keeps every saved step and map item, but a failure that is already
+  saved still replays. `guardFile` does not set it: the outcome of its body stays final. After such
+  a failure the resume can warn that a healed step has possible dependents, and the warning now says
+  that this matters only for a fallback. No record shape or identity changes.
+- Classify a used-up Codex plan window as `rate-limit`, as for Claude (#906; amends ADR 0007). A
+  Codex call that failed with `You’ve hit your usage limit. ...` had the kind `unknown`, so
+  `retry: { on: ['transient'] }` did not retry it, and a workflow could not tell it from other
+  failures. A spent API quota (`Quota exceeded. ...`) and a workspace without credits or at its
+  spend cap stay `unknown`, because waiting does not fix them.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

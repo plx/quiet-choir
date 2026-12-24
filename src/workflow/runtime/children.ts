@@ -21,6 +21,7 @@ import {
   settledFailure,
   settlesFailure,
 } from './settled-outcome.js';
+import { namesErrorKind, throwOnProblem, throwOnSchema } from './step-error.js';
 import { frameRedefinition, type FrameRedefinition } from './child-identity.js';
 import type { Settled } from './model.js';
 
@@ -118,6 +119,7 @@ function unfinishedHint(
 const optionsSchema = z.strictObject({
   profiles: z.record(z.string().min(1), z.string().min(1)).optional(),
   onError: z.enum(['throw', 'return']).optional(),
+  throwOn: throwOnSchema.optional(),
 });
 
 /** Inline frame ownership shares the root run's effects, cancellation, admission and budget. @internal */
@@ -242,8 +244,20 @@ export class RunChildren {
             `Child workflow depth ${String(depth)} exceeds maxChildDepth ${String(d.maxDepth)}: ${chain.join(' > ')}. Raise --max-child-depth deliberately to allow deeper composition.`,
           );
         const id = d.names.childId(leaf);
-        const options = optionsSchema.parse(settings);
+        // Wrong settings are the author's mistake, so no settled map may save them as an outcome.
+        const parsedOptions = optionsSchema.safeParse(settings);
+        if (!parsedOptions.success) {
+          d.origins.markFatal(parsedOptions.error);
+          throw parsedOptions.error;
+        }
+        const options = parsedOptions.data;
         const mode = options.onError ?? 'throw';
+        const throwOnError = throwOnProblem(options.throwOn, mode);
+        if (throwOnError !== undefined) {
+          const error = new Error(`Child ${id} (${definition.name}) ${throwOnError}`);
+          d.origins.markFatal(error);
+          throw error;
+        }
         let parsed: JsonValue;
         try {
           parsed = jsonValue(
@@ -417,7 +431,7 @@ export class RunChildren {
           // A nested map's failure resolves to its leaf, which may be a cancellation even when the
           // fan-out is not; that leaf must fail the frame rather than become settled data.
           const origin = d.origins.find(cause);
-          if (
+          const outcome =
             mode === 'return' &&
             settlesFailure(cause, {
               parentAborted: parentSignal.aborted,
@@ -426,8 +440,10 @@ export class RunChildren {
               origins: d.origins,
             }) &&
             !cancelledOrigin(origin)
-          ) {
-            const outcome = settledFailure(origin, d.record);
+              ? settledFailure(origin, d.record)
+              : undefined;
+          // A failure that throwOn names leaves the frame failed, so a resume runs its body again.
+          if (outcome && !namesErrorKind(options.throwOn, outcome.error.kind)) {
             // The schema requires a started attempt; a body error without an effect counts as one.
             outcome.error = { ...outcome.error, attempts: Math.max(1, outcome.error.attempts) };
             frame.settled = { outcome, ...ownedRecords(owner, d.record) };

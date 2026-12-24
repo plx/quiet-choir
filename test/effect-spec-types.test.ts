@@ -71,6 +71,7 @@ const fields = {
   local,
   wakeAt: 0,
   onError: 'throw' as const,
+  throwOn: ['rate-limit'] as const,
   isolation: { value: {}, cwd: '/repo' },
   unresolvedPath: new Error('ENOTDIR'),
 };
@@ -158,7 +159,7 @@ it('pins what each kind requires and allows, and refuses every other field', () 
         legacyDependencies: JsonValue;
         legacySchema: z.ZodType;
       };
-      optional: 'onError' | 'isolation';
+      optional: 'onError' | 'throwOn' | 'isolation';
     };
     exec: {
       required: { identity: StepIdentity; exec: ExecSummary };
@@ -166,7 +167,7 @@ it('pins what each kind requires and allows, and refuses every other field', () 
     };
     step: {
       required: { dependencies: JsonInput; local: StepDefinition<null> };
-      optional: 'onError' | 'isolation';
+      optional: 'onError' | 'throwOn' | 'isolation';
     };
     'read-file': {
       required: { identity: StepIdentity };

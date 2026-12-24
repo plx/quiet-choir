@@ -22,6 +22,10 @@ lint would catch in a workflow must be caught here by review.
   checked (`XTeam.from(options.team)`) and its options are validated.
 - A tolerated failure handled by `try`/`catch` or by filtering results, instead of a settled map or
   an `onError: 'return'` call. A required call (author, planner, reducer, synthesizer) must throw.
+- A settled map or an `onError: 'return'` agent call that does not set `throwOn` from
+  `pattern-kit.ts` (`std.flow` included), so a rate limit would be saved as a failed vote. The tests
+  force a case only for a pattern with a map of its own. One that only has such a call needs an
+  entry in `others` in `test/std-mapper-versions.test.ts`.
 - Settled-map items that omit the rendered prompt (`std.text.promptText(...)`) or the calls'
   placement, or a pattern that does not forward `version` to its settled map. A pattern that accepts
   `calls.worktree` puts its JSON form in each item too.

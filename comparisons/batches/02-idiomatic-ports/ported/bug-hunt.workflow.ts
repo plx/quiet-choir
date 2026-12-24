@@ -79,7 +79,7 @@ export default defineWorkflow({
       const found = await round.map(
         'finders',
         panel,
-        { concurrency: 3, onError: 'return' },
+        { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded'] },
         (lens) =>
           round.roster.Reader.value('find', {
             schema: z.object({ bugs: z.array(Bug).max(20) }),
@@ -107,7 +107,7 @@ export default defineWorkflow({
         const results = await round.map(
           ctx.id('skeptics', index),
           Array.from({ length: votes }, (_, vote) => vote),
-          { concurrency: 3, onError: 'return' },
+          { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded'] },
           (vote) =>
             round.roster.Reader.value('verify', {
               schema: z.object({ refuted: z.boolean(), reasoning: z.string().min(1) }),

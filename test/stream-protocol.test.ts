@@ -358,6 +358,13 @@ it.each([
   ['unexpected status 529 <unknown status code>: Overloaded (fake)', 529, 'overloaded'],
   ['exceeded retry limit, last status: 429 Too Many Requests, request id: req', 429, 'rate-limit'],
   ['Selected model is at capacity. Please try a different model.', null, 'overloaded'],
+  // Each plan has its own ending, and one form names the limited model (#906).
+  [
+    'You’ve hit your usage limit. Upgrade to Pro (https://x) or try again at 5 PM.',
+    null,
+    'rate-limit',
+  ],
+  ['You’ve hit your usage limit for some-model. Switch to another model now.', null, 'rate-limit'],
 ])('reads the HTTP status that Codex prints: %s', (message, status, kind) => {
   expect(terminal(message)).toEqual({ status, kind });
 });
@@ -370,6 +377,11 @@ it.each([
   JSON.stringify({ error: { message: 'unexpected status 429 Too Many Requests: x' } }),
   'Error: Selected model is at capacity. Please try a different model.',
   'Selected model is at capacity. Please try a different model. Or so the tool said.',
+  'The server said: You’ve hit your usage limit.',
+  // Waiting does not fix a spent quota, credit or spend cap (#906).
+  'Quota exceeded. Check your plan and billing details.',
+  'Your workspace is out of credits. Add credits to continue.',
+  'You hit your spend cap set in your workspace. Increase your spend cap to continue.',
 ])('reads no status or kind from other text: %s', (message) => {
   expect(terminal(message)).toEqual({ status: null, kind: 'unknown' });
 });

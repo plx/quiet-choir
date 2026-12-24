@@ -278,11 +278,13 @@ upgrade or path change does not strand a resumed guard. quiet-choir bumps the ve
 guard program's behavior changes.
 
 The body must return JSON. Its success or ordinary failure is terminal for that guard ID, preventing
-a failed body from rerunning after an already completed restore replays. Retrying that whole body
-requires a new guard ID/run. A restore failure can resume without rerunning a settled body. Neither
-cancellation, runner death, suspension, nor external writers are filesystem rollback: after a hard
-kill an unfinished body may rerun before restoration. The durable baseline still replays the
-original blob. Do not treat this as automatic restore-before-retry or concurrent-writer protection.
+a failed body from rerunning after an already completed restore replays. That includes a used-up
+usage window or an overloaded provider that an agent call in the body hits: `guardFile` has no
+`throwOn`, so no resume runs the body again. Retrying that whole body requires a new guard ID/run. A
+restore failure can resume without rerunning a settled body. Neither cancellation, runner death,
+suspension, nor external writers are filesystem rollback: after a hard kill an unfinished body may
+rerun before restoration. The durable baseline still replays the original blob. Do not treat this as
+automatic restore-before-retry or concurrent-writer protection.
 
 ## Rehearsal
 

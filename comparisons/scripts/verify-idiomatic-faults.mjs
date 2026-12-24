@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readRun } from 'quiet-choir';
+import { HarnessError, readRun } from 'quiet-choir';
 import {
   command,
   commitAll,
@@ -357,6 +357,56 @@ export async function extraContracts(root) {
     fixture: 'reported-spend-gate-and-higher-cap-resume',
     status: 'passed',
     admittedBeforeStop: before,
+    completedCallsPaidAgain: 0,
+  });
+  const limited = await fixture(join(root, 'usage-window'));
+  let closed = true;
+  const hunt = harnessFor(2, 'bug-hunt', limited, {
+    onCall(request) {
+      if (closed && request.call.stepId === 'round/0/finders/1/find')
+        throw new HarnessError({
+          harness: request.harness,
+          kind: 'rate-limit',
+          exit: { code: 1, signal: null },
+          failure: null,
+          reason: 'fixture usage window',
+          stdout: '',
+          stderr: '',
+        });
+    },
+  });
+  const huntOptions = runOptions(
+    limited,
+    'usage-window',
+    hunt.harness,
+    inputFor(2, 'bug-hunt', limited),
+  );
+  await assert.rejects(drive(definition, huntOptions), /fixture usage window/u);
+  const interrupted = await readRun(huntOptions),
+    paid = hunt.calls.length;
+  assert.equal(interrupted.status, 'failed');
+  assert.equal(interrupted.rootCause.errorKind, 'rate-limit');
+  assert.deepEqual(
+    interrupted.maps['round/0/finders'].items.map((item) => item.status),
+    ['completed', 'running', 'completed'],
+  );
+  closed = false;
+  const reopened = (await drive(definition, { ...huntOptions, resume: true })).result;
+  assert.equal(reopened.output.status, 'complete');
+  assert.equal(reopened.output.failedFinders, 0);
+  assert.equal(hunt.calls[paid].call.stepId, 'round/0/finders/1/find');
+  assert.equal(
+    hunt.calls
+      .slice(paid)
+      .filter((call) => interrupted.steps[call.call.stepId]?.status === 'completed').length,
+    0,
+  );
+  results.push({
+    workflow: 'bug-hunt',
+    fixture: 'rate-limited-finder-and-resume',
+    status: 'passed',
+    finalStatus: reopened.status,
+    outputStatus: reopened.output.status,
     completedCallsPaidAgain: 0,
   });
   const target = await fixture(join(root, 'unknown-mutation'));

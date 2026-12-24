@@ -31,6 +31,7 @@ import type { WorkflowDeclaration } from './child-model.js';
 import { jsonValue } from './json.js';
 import type {
   ErrorKind,
+  ErrorKindFilter,
   ErrorMode,
   JsonValue,
   RetryPolicy,
@@ -53,6 +54,7 @@ const optionKeys = [
   'state',
   'questions',
   'onError',
+  'throwOn',
   'retry',
   'timeoutMs',
 ] as const;
@@ -254,7 +256,7 @@ export function prepareDecision(
     for (const key of ['provider', 'model'] as const)
       if (options[key] !== undefined)
         throw new Error(`${call} cannot set ${key}; roster entry ${binding.entry} fixes it.`);
-  const { onError, timeoutMs } = options;
+  const { onError, throwOn, timeoutMs } = options;
   const name = binding === undefined ? options['provider'] : binding.provider;
   const requestedModel = binding === undefined ? options['model'] : binding.model;
   if (name !== undefined && typeof name !== 'string')
@@ -308,6 +310,8 @@ export function prepareDecision(
       schema,
       ...(retry === undefined ? {} : { retry }),
       ...(onError === undefined ? {} : { onError }),
+      // The runner checks the list, as for every step.
+      ...(throwOn === undefined ? {} : { throwOn: throwOn as readonly ErrorKindFilter[] }),
       async run({ signal, idempotencyKey, reportUsage, attempt }) {
         // A fixture answerer replaces the transport for every attempt: no factory is called, so no
         // base URL or token is needed.
