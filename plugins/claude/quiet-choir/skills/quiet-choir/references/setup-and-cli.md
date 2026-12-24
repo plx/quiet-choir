@@ -229,9 +229,10 @@ warning exits 0. `--strict` turns an untested patch version, or unverified Codex
 a failure. Auth/transport failures, stderr warnings and any measured spend fail. The Claude probe
 caps spend (`maxBudgetUsd 0.01`, nonexistent model). Codex has no cost cap, so its probe sends a
 fresh nonexistent model (`quiet-choir-nonexistent-<uuid>`) and an invalid effort, and passes on a
-400 listing the efforts or a 400/404 naming the sentinel with not-found wording; after a model
-rejection the Codex enums check warns (drift unverified, nothing spent). `zeroInference` is still
-judged after the call; the remaining exposure is a CLI that substitutes a known model, which
+400 listing the efforts, a 400/404 naming the sentinel with not-found wording, or the refusal a
+ChatGPT-account sign-in gets for the sentinel (the check names the sign-in); after a model rejection
+the Codex enums check warns (drift unverified, nothing spent). `zeroInference` is still judged after
+the call; the remaining exposure is a CLI that substitutes a known model, which
 `npm run build && npm run test:contract:doctor` detects against a loopback fake API. Current tested
 bounds are Claude 2.1.283 and Codex 0.157.1..0.160.0; to widen them, run
 `npm run build && npm run test:contract` (and, for Codex, `npm run test:contract -- --tools`) from a

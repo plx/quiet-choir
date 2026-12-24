@@ -279,6 +279,8 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
     let rejection = '';
     // Which pre-inference rejection the Codex probe observed; null when it saw neither.
     let codexRejection: 'effort' | 'model' | null = null;
+    // A Codex signed in with a ChatGPT account refuses the sentinel model in its own words.
+    let chatgptAccount = false;
     await check('argv', async () => {
       const previousZeroInference = zeroInference;
       zeroInference = false;
@@ -413,22 +415,33 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
           const status = parsed.kind === 'failure' ? parsed.failure.apiStatus : null;
           const apiCode = parsed.kind === 'failure' ? (parsed.failure.apiCode ?? null) : null;
           // The server's validation order is unknown: accept whichever sentinel it rejects first.
-          if (harness === 'codex' && parsed.kind === 'failure')
-            codexRejection =
+          if (harness === 'codex' && parsed.kind === 'failure') {
+            const invalidEffort =
               status === 400 &&
               rejection.includes("Invalid value: 'bogus'") &&
-              rejection.includes('Supported values are:')
-                ? 'effort'
-                : (status === 400 ||
-                      status === 404 ||
-                      // Codex prints non-400 HTTP rejections as prose with no parsed status.
-                      /^unexpected status (?:400|404) /u.test(rejection)) &&
-                    rejection.includes(codexSentinel) &&
-                    // Echoing the sentinel is not enough: an unrelated 400 can name the model too.
-                    // Accept the structured not-found code or the prose Codex prints without one.
-                    (apiCode === 'model_not_found' || rejection.includes('does not exist'))
-                  ? 'model'
-                  : null;
+              rejection.includes('Supported values are:');
+            const unknownModel =
+              (status === 400 ||
+                status === 404 ||
+                // Codex prints non-400 HTTP rejections as prose with no parsed status.
+                /^unexpected status (?:400|404) /u.test(rejection)) &&
+              rejection.includes(codexSentinel) &&
+              // Echoing the sentinel is not enough: an unrelated 400 can name the model too.
+              // Accept the structured not-found code or the prose Codex prints without one.
+              (apiCode === 'model_not_found' || rejection.includes('does not exist'));
+            // Codex prints this refusal as the bare server body, without a status. Only the whole
+            // sentence around the fresh sentinel counts, so no other refusal can stand in for it.
+            chatgptAccount =
+              (status === null || status === 400) &&
+              rejection.includes(
+                `The '${codexSentinel}' model is not supported when using Codex with a ChatGPT account`,
+              );
+            codexRejection = invalidEffort
+              ? 'effort'
+              : unknownModel || chatgptAccount
+                ? 'model'
+                : null;
+          }
           const zero =
             parsed.kind === 'failure' &&
             noMeasuredSpend(exact.stdout) &&
@@ -442,7 +455,7 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
           return {
             ok: zero && exact.code === 1 && exact.signal === null && !warning(exact),
             message: zero
-              ? `Verified pre-inference rejection${codexRejection === null ? '' : codexRejection === 'model' ? ' (sentinel model)' : ' (invalid effort)'} with zero reported spend${warning(exact) ? `; process/stderr warning: ${[...exact.warnings, exact.stderr.slice(-1024)].filter(Boolean).join('; ')}` : ''}.`
+              ? `Verified pre-inference rejection${codexRejection === null ? '' : codexRejection === 'model' ? ` (sentinel model${chatgptAccount ? '; ChatGPT-account sign-in' : ''})` : ' (invalid effort)'} with zero reported spend${warning(exact) ? `; process/stderr warning: ${[...exact.warnings, exact.stderr.slice(-1024)].filter(Boolean).join('; ')}` : ''}.`
               : `Expected zero-cost ${harness === 'claude' ? '404 invalid model' : '400 invalid effort or 400/404 unknown sentinel model'}; received ${parsed.kind === 'failure' ? rejection : parsed.kind}${exact.stderr ? `; stderr: ${exact.stderr.slice(-1024)}` : ''}`,
           };
         } finally {

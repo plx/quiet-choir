@@ -245,6 +245,11 @@
   kinds are unchanged, except that a refused fast-forward reads `Git merge failed`, not
   `Git -c failed`. Run records are now schema revision 25; older records replay without the fields.
   `Git -c failed`. Run records are now schema revision 23; older records replay without the fields.
+- Pass `configuration doctor` for a Codex that is signed in with a ChatGPT account (#677; amends ADR
+  0040). The server refuses the probe's fake model with other words there, so the doctor reported
+  `FAIL codex argv`, `FAIL codex enums` and `blocked` on a working machine. It now accepts that
+  refusal, names the sign-in in the argv check, and reports the effort values as unverified (`WARN`;
+  `--strict` still fails them).
 - Stop restricted Codex calls from syncing OpenAI's curated plugins (#601; amends ADR 0023). Every
   `codex exec` started a background Git sync that contacted github.com, cloned into
   `CODEX_HOME/.tmp` and usually added the warning

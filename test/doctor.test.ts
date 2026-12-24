@@ -87,7 +87,11 @@ if(provider==='codex'&&model){
   // prose without a parsed status; model-envelope is a synthetic JSON envelope carrying status 404.
   const q=String.fromCharCode(96), sent=a[a.indexOf('--model')+1], named=model==='model-other'?'quiet-choir-nonexistent-other':sent;
   const text=model==='model-echo'||model==='model-echo-code'?'Invalid image for model '+q+named+q:model==='model-code'?'Unknown model: '+named:'The model '+q+named+q+' does not exist or you do not have access to it.';
-  const error=model==='model-envelope'||model==='model-code'||model==='model-echo-code'?JSON.stringify({type:'error',error:{type:'invalid_request_error',code:model==='model-echo-code'?'invalid_image':'model_not_found',message:text,param:null},status:404}):'unexpected status 404 Not Found: '+text+', url: http://127.0.0.1:12345/v1/responses';
+  // model-chatgpt modes mirror how codex-cli 0.160.0 prints the ChatGPT-account refusal: the bare
+  // server body has no status, an error envelope keeps its own.
+  const account="The '"+(model==='model-chatgpt-other'?'quiet-choir-nonexistent-other':sent)+"' model is not supported when using Codex with a ChatGPT account.";
+  const refusal=model==='model-chatgpt-envelope'||model==='model-chatgpt-401'?{type:'error',status:model==='model-chatgpt-401'?401:400,error:{type:'invalid_request_error',message:account}}:{detail:account};
+  const error=model.startsWith('model-chatgpt')?JSON.stringify(refusal):model==='model-envelope'||model==='model-code'||model==='model-echo-code'?JSON.stringify({type:'error',error:{type:'invalid_request_error',code:model==='model-echo-code'?'invalid_image':'model_not_found',message:text,param:null},status:404}):'unexpected status 404 Not Found: '+text+', url: http://127.0.0.1:12345/v1/responses';
   out=[{type:'thread.started',thread_id:'00000000-0000-4000-8000-000000000000'},{type:'item.completed',item:{id:'item_0',type:'error',message:'Model metadata for '+q+sent+q+' not found. Defaulting to fallback metadata; this can degrade performance and cause issues.'}},{type:'turn.started'},{type:'error',message:error},{type:'turn.failed',error:{message:error}}].map((line)=>JSON.stringify(line)).join('\\n')+'\\n';
 }
 if(provider==='codex'&&(has('tokens')||has('output'))) out=out.replace('{"type":"turn.failed",','{"type":"turn.failed","usage":{"input_tokens":'+(has('tokens')?1:0)+',"cached_input_tokens":0,"output_tokens":'+(has('output')?1:0)+'},');
@@ -281,6 +285,29 @@ it.each(['model-first', 'model-envelope', 'model-code'])(
     expect(report.warnings).toEqual([
       expect.stringContaining('codex enums: Effort values unavailable'),
     ]);
+  },
+);
+it.each(['model-chatgpt', 'model-chatgpt-envelope'])(
+  'accepts a %s refusal of the sentinel model and names the ChatGPT-account sign-in',
+  async (mode) => {
+    const report = await probeHarnessContracts(await probeOptions('codex', mode));
+    expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
+    expect(argv(report)?.message).toContain('(sentinel model; ChatGPT-account sign-in)');
+    expect(enums(report)).toMatchObject({ status: 'warn', ok: true });
+    expect(enums(report)?.message).toContain('enum drift unverified');
+    expect(report).toMatchObject({
+      ok: true,
+      zeroInference: true,
+      verdict: 'usable-with-warnings',
+    });
+  },
+);
+it.each(['model-chatgpt-other', 'model-chatgpt-401', 'model-chatgpt+tokens'])(
+  'fails a ChatGPT-account refusal that does not prove a free rejection (%s)',
+  async (mode) => {
+    const report = await probeHarnessContracts(await probeOptions('codex', mode));
+    expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
+    expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
   },
 );
 it('fails unverified Codex effort values under strict', async () => {
