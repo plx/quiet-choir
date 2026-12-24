@@ -819,8 +819,9 @@ first poll at once, then every 5 seconds, up to 120 polls) and confirms the merg
 above, so the result has the same shape. A `failed` or `enqueued` result is `merged: false` with
 `reason: 'not-mergeable'` and GitHub's message, unless the read finds the pull request merged,
 closed, moved or retargeted. Any other answer (an HTTP error, an unknown status) throws after that
-read, as does a request still pending after the polls, so the step's retry asks again; a 409 that
-names a pending request polls that request.
+read, as does a request still pending after the polls. The recommended retry then asks again, unless
+GitHub answered with a final 4xx (see [Policy and identity](#policy-and-identity)). A 409 that names
+a pending request polls that request.
 
 `guards` names what else must hold right before the merge. Every attempt reads it again, so a retry
 or a resume never merges on what an earlier attempt read:
@@ -899,7 +900,9 @@ repeats the failures that a new attempt can change:
   not reported, a pending asynchronous merge or a missing stack.
 - **`process`:** gh failed. A merge, `label.ensure` and `issue.removeLabels` read some HTTP errors
   themselves; those are `process` too, except a 4xx other than 408, 409 and 429. Such a refusal is
-  kind `unknown`, and so is a pull request merged at another head.
+  final and has kind `unknown`, like the error for a pull request merged at another head. A 403 is
+  final too, although GitHub also uses it for rate limits: the status alone does not tell the two
+  apart, and a retry after the default delay would not help.
 
 Without `on`, the refusals are repeated as well. Kind `schema` is not covered: an incomplete
 collection, or an HTTP error that the code-scanning read of the `alerts` guard gets. Add `'schema'`

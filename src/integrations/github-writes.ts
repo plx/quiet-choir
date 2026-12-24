@@ -506,7 +506,7 @@ const notYet = (message: string): Error => new ExecError(message, 'timeout');
 
 /**
  * The error for an HTTP answer that a write reads itself and does not settle on. That retry repeats
- * it as it repeats a failed gh, unless GitHub refused for good.
+ * it as it repeats a failed gh, unless {@link retryCanHelp} takes the status as final.
  */
 const unaccepted = (message: string, status: string | number | undefined): Error =>
   retryCanHelp(status) ? new ExecError(message, 'process') : new Error(message);
@@ -1285,7 +1285,7 @@ export function githubWrites(
               const why =
                 `${String(result.status ?? 'no status')}: ${result.details?.message ?? result.message ?? ''}`.trim();
               // Only GitHub's own verdicts settle the step; an HTTP error or an unknown answer
-              // throws, so the step's retry asks again instead of replaying a refusal.
+              // throws, so a retry or a resume can ask again instead of replaying a refusal.
               if (result.status !== 'failed' && result.status !== 'enqueued')
                 throw unaccepted(
                   `github pr.merge ${id}: GitHub did not accept the asynchronous merge of #${String(number)} (${why})${retryCanHelp(result.status) ? '; a retry asks again' : ''}.`,

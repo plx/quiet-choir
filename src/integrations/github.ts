@@ -389,8 +389,8 @@ export interface GithubReadPolicy {
  * None of it enters identity. There is no default retry; the reconciled ops are safe to repeat, so
  * a retry such as `{ maxAttempts: 3, on: ['process', 'timeout'] }` is recommended. What GitHub has
  * not finished or does not show yet is kind `timeout`, and a gh failure or an HTTP error is kind
- * `process`. An HTTP refusal that a write reads itself and no retry can change is kind `unknown`,
- * and an incomplete collection is kind `schema`.
+ * `process`. An HTTP refusal that a write reads itself is kind `unknown` when its status is a 4xx
+ * other than 408, 409 and 429, and an incomplete collection is kind `schema`.
  */
 export type GithubWritePolicy = GithubReadPolicy;
 

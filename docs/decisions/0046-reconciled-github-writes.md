@@ -118,7 +118,8 @@ named by one URL-encoded path segment.
 
 - **A 404 is data, any other refusal throws.** `label.ensure` creates only on GitHub's 404, and a
   404 on a removal means someone else removed the label, since the issue was just read. The other
-  answers fail the attempt with GitHub's message, so a retry asks again.
+  answers fail the attempt with GitHub's message, so a retry can ask again (the #935 amendment says
+  which).
 - **An existing label is not changed.** `label.ensure` makes sure of the name only. Its colour and
   description belong to whoever set them.
 
@@ -168,8 +169,11 @@ them, although some messages promised that a retry helps.
 
 - **The kind says whether a retry helps.** What GitHub has not finished or does not show yet is
   `timeout`. An HTTP error is `process`, as when gh fails, but a 4xx other than 408, 409 and 429
-  stays `unknown`: GitHub would refuse again. An answer without a status is `process`, because
-  nothing says that it is final.
+  stays `unknown` and counts as final. An answer without a status is `process`, because nothing says
+  that it is final.
+- **A 403 counts as final**, although GitHub also uses it, as well as 429, for its primary and
+  secondary rate limits. The status alone does not tell a rate limit from a missing permission, and
+  a retry after the default delay of 100 ms would not outlast the limit.
 - **The status decides, never the message**, as [ADR 0044](0044-gh-backed-github-reads.md) decided
   for reads.
 - **No version bump.** The kind of a failed attempt is no part of a recorded result. A retry without

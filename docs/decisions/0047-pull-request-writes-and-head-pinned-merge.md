@@ -1,7 +1,8 @@
 # 0047: Pull request writes and a head-pinned merge
 
 - Status: accepted; amended by #747 (stacked pull requests), #668 (`pr.close`) and #679 (landing
-  guards), see the amendments below
+  guards), see the amendments below, and by #935 (failure kinds), see
+  [0046](0046-reconciled-github-writes.md)
 - Issue: #162 (slice C2 of #21)
 - Builds on: [0044](0044-gh-backed-github-reads.md) (GitHub reads),
   [0045](0045-head-pinned-github-waits.md) (head pinning, versioned helper identity) and
@@ -127,7 +128,8 @@ above. The synchronous endpoint stays the default.
   position, and GitHub retargets the next one to the base of the stack.
 - **What settles.** `merged` is success. `failed` and `enqueued` are GitHub's verdicts and become
   `not-mergeable`. An HTTP error, an unknown status, a missing `stack` or a request still pending
-  throws, so a retry asks again and finds the merge or the pending request, which a 409 names.
+  throws, so a retry asks again and finds the merge or the pending request, which a 409 names. Since
+  #935 the recommended retry does not repeat a 4xx other than 408, 409 and 429.
 - **No version bump.** `github.pr.merge/2` stays: every path that changed used to throw, so no
   completed step's result means anything new.
 
