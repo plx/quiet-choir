@@ -195,7 +195,9 @@ nothing is written back; a torn copy left by a killed child is never written bac
 
 A [Codex review](code-review.md#how-codex-runs-it) runs in such a private home as well, also with
 `instructions: 'native'`. Its home then holds copies of the user's `AGENTS.md` and
-`AGENTS.override.md` too. The skills under `CODEX_HOME` are not copied.
+`AGENTS.override.md` too. The skills under `CODEX_HOME` are not copied. A
+[Claude review](code-review.md#project-rules-and-reviewmd) needs no such home. It follows
+`REVIEW.md` only with `isolation: 'inherit'`.
 
 The trade-off: calls lose guidance users may expect from their own or the project's `AGENTS.md` and
 skills. Supply instructions deliberately through the prompt or explicit, fingerprinted `config` such
@@ -255,9 +257,10 @@ Both modes scrub host agent-session variables by pattern: `CLAUDECODE`, `CLAUDE_
 `CLAUDE_EFFORT`, `AI_AGENT`, `TRACEPARENT`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `CODEX_TURN_ID`,
 and every `CLAUDE_PLUGIN_*`, `CODEX_INTERNAL_*`, `CODEX_COMPANION_*` and `CLAUDE_CODE_*` name. Four
 `CLAUDE_CODE_*` forms select authentication or behavior and are kept: `CLAUDE_CODE_USE_*`,
-`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_CODE_SUBAGENT_MODEL`. Native
-authentication variables (`ANTHROPIC_*`, `OPENAI_*`, `CODEX_API_KEY`) and config-home paths
-(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) remain available. Other host `CLAUDE_CODE_*` settings, such as
+`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_CODE_SUBAGENT_MODEL`. A
+[Claude review](code-review.md#how-claude-runs-it) does not get the last two. Native authentication
+variables (`ANTHROPIC_*`, `OPENAI_*`, `CODEX_API_KEY`) and config-home paths (`CLAUDE_CONFIG_DIR`,
+`CODEX_HOME`) remain available. Other host `CLAUDE_CODE_*` settings, such as
 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`, are removed too; restore one deliberately with `env.set`.
 `CliHarnessOptions.scrubEnv` adds exact names with an array, or explicitly disables scrubbing with
 `false`; `--harness-config` accepts the same option. Custom adapters get the same scrub from

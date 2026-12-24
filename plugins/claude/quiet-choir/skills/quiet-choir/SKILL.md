@@ -199,6 +199,7 @@ codes above. After `answer --resume`, add `--after-execution N` with the suspend
 | Observe native activity, inspect transcripts, retain failed response evidence          | [Agent streaming](references/agent-streaming.md)               |
 | Inspect spend, understand token categories, stop new work at a run cap                 | [Usage and budgets](references/usage-budgets.md)               |
 | Select provider-specific controls or diagnose native protocol failures                 | [Claude](references/claude.md), [Codex](references/codex.md)   |
+| Let Codex or Claude Code review commits with its own reviewer                          | [Code review](references/code-review.md)                       |
 | Rehearse with fixtures/dry-run before paying                                           | [Rehearsal](references/rehearsal.md)                           |
 | Resume after failure, accept code edits, fork completed work                           | [Durability and resumption](references/durability.md)          |
 | Read, wait on, or write GitHub through gh; burn down an epic                           | [GitHub](references/github.md)                                 |

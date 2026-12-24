@@ -478,62 +478,85 @@ it('leaves the report scenarios out for an adapter that takes no reports', async
   ]);
 });
 
-/** What the `codex-review-findings` capture holds. */
-const review: ConformanceOptions['review'] = {
-  findings: [
+/** What the `review` captures of each built-in harness hold. */
+const reviews = {
+  codex: [
     { severity: 'high', file: 'math.ts', line: 1 },
     { severity: 'medium', file: 'math.ts', line: 2 },
   ],
-};
+  claude: [
+    { severity: 'high', file: 'math.ts', line: 1 },
+    { severity: 'medium', file: 'math.ts', line: 2 },
+    { severity: 'low', file: 'math.ts', line: 3 },
+  ],
+} as const;
 const captured = {
-  review: 'codex-review-findings',
-  'review-clean': 'codex-review-clean',
-  'review-unusable': 'codex-review-prose',
-  'review-missing-usage': 'codex-review-findings',
+  review: 'findings',
+  'review-clean': 'clean',
+  'review-unusable': 'prose',
+  'review-missing-usage': 'findings',
 } as const;
 
-/** The scripted fixture, with the real Codex adapter for a review over a captured one. */
-const codexReviews: ConformanceOptions['fixture'] = async (scenario, probe) => {
-  if (!Object.hasOwn(captured, scenario)) return scripted(undefined)(scenario, probe);
-  const name = captured[scenario as keyof typeof captured];
-  const capture = JSON.parse(
-    readFileSync(new URL(`./fixtures/harness-review/${name}.json`, import.meta.url), 'utf8'),
-  ) as { stdout: string; sessions: { name: string; text: string }[] };
-  // The second session file is the reviewer's, which has the token count.
-  const sessions = scenario === 'review-missing-usage' ? [capture.sessions[0]] : capture.sessions;
-  const binary = await createFakeBinary(
-    'fake-codex',
-    `
+/** The scripted fixture, with the real adapter for a review over a captured one. */
+function capturedReviews(harness: 'claude' | 'codex'): ConformanceOptions['fixture'] {
+  return async (scenario, probe) => {
+    if (!Object.hasOwn(captured, scenario)) return scripted(undefined)(scenario, probe);
+    const name = `${harness}-review-${captured[scenario as keyof typeof captured]}`;
+    const capture = JSON.parse(
+      readFileSync(new URL(`./fixtures/harness-review/${name}.json`, import.meta.url), 'utf8'),
+    ) as { stdout: string; sessions?: { name: string; text: string }[] };
+    let { stdout, sessions = [] } = capture;
+    if (scenario === 'review-missing-usage') {
+      // Codex's second session file is the reviewer's, which has the token count.
+      sessions = sessions.slice(0, 1);
+      if (harness === 'claude')
+        stdout = stdout.replace(/"(?:usage|modelUsage|total_cost_usd)":/gu, '"unknown":');
+    }
+    const binary = await createFakeBinary(
+      `fake-${harness}`,
+      `
     import { mkdirSync, writeFileSync } from 'node:fs';
     import { join } from 'node:path';
-    for await (const _ of process.stdin);
+    let asked = '';
+    for await (const bytes of process.stdin) asked += bytes;
     const directory = join(process.env.CODEX_HOME, 'sessions');
     mkdirSync(directory);
     for (const { name, text } of ${JSON.stringify(sessions)}) writeFileSync(join(directory, name), text);
-    process.stdout.write(${JSON.stringify(capture.stdout)});
+    // Claude's agent passes on what the prompt says, for the commits of this review.
+    const args = /"args":"[^"]*"/u;
+    process.stdout.write(${JSON.stringify(stdout)}.replace(args, args.exec(asked)?.[0]));
   `,
-  );
-  const { request } = await scripted(undefined)(scenario, probe);
-  return {
-    adapter: new CodexAdapter({
-      binary: binary.path,
-      killGraceMs: 25,
-    }) as unknown as HarnessAdapter,
-    request: {
-      ...request,
-      harness: 'codex',
-      options: { prompt: '', env: { set: { CODEX_HOME: probe.directory } } },
-      cwd: binary.directory,
-      review: { target: 'base', from: 'a', to: 'b', focus: null, root: '/fixture' },
-    },
-    dispose: () => binary.dispose(),
+    );
+    const { request } = await scripted(undefined)(scenario, probe);
+    const Adapter = harness === 'claude' ? ClaudeAdapter : CodexAdapter;
+    return {
+      adapter: new Adapter({ binary: binary.path, killGraceMs: 25 }) as unknown as HarnessAdapter,
+      request: {
+        ...request,
+        harness,
+        options: { prompt: '', env: { set: { CODEX_HOME: probe.directory } } },
+        cwd: binary.directory,
+        review: {
+          target: scenario === 'review-clean' ? 'commit' : 'base',
+          from: 'a',
+          to: 'b',
+          focus: null,
+          root: '/fixture',
+        },
+      },
+      dispose: () => binary.dispose(),
+    };
   };
-};
+}
 
-it(
-  'codex passes the review scenarios with its captured reviews',
-  async () => {
-    await assertHarnessConformance({ ...conformance, review, fixture: codexReviews });
+it.each(['claude', 'codex'] as const)(
+  '%s passes the review scenarios with its captured reviews',
+  async (harness) => {
+    await assertHarnessConformance({
+      ...conformance,
+      review: { findings: reviews[harness] },
+      fixture: capturedReviews(harness),
+    });
   },
   builtinSuiteTimeoutMs,
 );
@@ -609,9 +632,9 @@ it.each<[string, HarnessConformanceCase, unknown, RegExp]>([
       },
     };
   };
-  await expect(assertHarnessConformance({ ...conformance, review, fixture })).rejects.toThrow(
-    message,
-  );
+  await expect(
+    assertHarnessConformance({ ...conformance, review: { findings: reviews.codex }, fixture }),
+  ).rejects.toThrow(message);
 });
 
 it.each([

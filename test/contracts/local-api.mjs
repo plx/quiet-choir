@@ -29,14 +29,18 @@ const codexHttpErrors = {
   'codex-login-expired': [401, 'token_expired', 'Provided authentication token is expired (fake)'],
 };
 
-function json(response, status, value) {
-  response.writeHead(status, { 'content-type': 'application/json', 'request-id': 'req_fixture' });
+function json(response, status, value, headers = {}) {
+  response.writeHead(status, {
+    'content-type': 'application/json',
+    'request-id': 'req_fixture',
+    ...headers,
+  });
   response.end(JSON.stringify(value));
 }
 function event(response, value) {
   response.write(`event: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`);
 }
-function anthropic(response, body, scenario, requestedTool) {
+function anthropic(response, body, scenario, requestedTool, requestedText) {
   const usage = {
     input_tokens: 7,
     output_tokens: 3,
@@ -57,12 +61,14 @@ function anthropic(response, body, scenario, requestedTool) {
   const block = tool
     ? {
         type: 'tool_use',
-        id: 'toolu_fixture',
+        id: requestedTool?.id ?? 'toolu_fixture',
         name: requestedTool?.name ?? structured.name,
         input: {},
       }
     : { type: 'text', text: '' };
-  const text = scenario === 'claude-structured-success' ? 'done' : 'hello from captured claude';
+  const text =
+    requestedText ??
+    (scenario === 'claude-structured-success' ? 'done' : 'hello from captured claude');
   const input = requestedTool?.input ?? (loop ? { answer: 42 } : { answer: 'captured answer' });
   response.writeHead(200, { 'content-type': 'text/event-stream', 'request-id': 'req_fixture' });
   event(response, {
@@ -261,18 +267,33 @@ export async function fakeApi(scenario, options = {}) {
             type: 'error',
             error: { type: 'invalid_request_error', message: 'Contract fixture API error (fake)' },
           });
+        // A scripted model: `{ tool }`, `{ text }` or `{ status, type, headers }` for this request.
+        const turn = options.turn?.(body);
+        if (turn?.status)
+          return json(
+            response,
+            turn.status,
+            { type: 'error', error: { type: turn.type, message: 'Contract fixture error (fake)' } },
+            { 'x-should-retry': 'false', ...turn.headers },
+          );
         if (!body.stream)
           return json(response, 200, {
             id: 'msg_fixture',
             type: 'message',
             role: 'assistant',
             model: body.model,
-            content: [{ type: 'text', text: 'hello from captured claude' }],
+            content: [{ type: 'text', text: turn?.text ?? 'hello from captured claude' }],
             stop_reason: 'end_turn',
             stop_sequence: null,
             usage: { input_tokens: 7, output_tokens: 3 },
           });
-        anthropic(response, body, scenario, claudeCalls++ === 0 ? options.tool : undefined);
+        anthropic(
+          response,
+          body,
+          scenario,
+          turn?.tool ?? (claudeCalls++ === 0 ? options.tool : undefined),
+          turn?.text,
+        );
       } else if (request.url.includes('/responses')) {
         if (scenario === 'codex-invalid-schema')
           return json(response, 400, {

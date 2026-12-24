@@ -121,7 +121,7 @@ A harness that declares `review: 'native'` also has `review()`: its own code rev
 ordinary agent effect. The core resolves the target to commits before the adapter is called, and
 owns the result schema, the marker in the identity and the rule that a count of only zeros is
 unknown (`src/workflow/runtime/review.ts` and `review-schema.ts`). The adapter owns how the reviewer
-is started and read (`src/harnesses/codex-review.ts`). See
+is started and read (`src/harnesses/codex-review.ts` and `claude-review.ts`). See
 [ADR 0072](decisions/0072-run-a-harness-review-as-a-call.md) and [code review](code-review.md).
 
 The plain-data roster publishes a capability manifest without running the body. Strict call sites,

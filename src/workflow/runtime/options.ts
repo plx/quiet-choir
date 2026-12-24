@@ -132,14 +132,29 @@ export function validateAgentOptions(
 
 /**
  * Why a built-in harness cannot review with these options, or undefined when it can. Each named
- * option would be dropped without a word, or would load the configuration that a review leaves out
+ * option would be dropped without a word, or would change what the reviewer may do or load
  * (ADR 0072). @internal
  */
 export function reviewOptionProblem(
   harness: 'claude' | 'codex',
   options: ClaudeOptions | CodexOptions,
 ): string | undefined {
-  if (harness !== 'codex') return undefined;
+  if (harness === 'claude') {
+    const claude = options as ClaudeOptions;
+    for (const key of ['systemPrompt', 'appendSystemPrompt', 'agent', 'agents'] as const)
+      if (claude[key] !== undefined)
+        return `a Claude review takes no ${key}, because its reviewer has instructions of its own; pass the text as focus. The role std.roles.NativeReviewer is made for a review.`;
+    if (claude.permissionMode !== undefined && claude.permissionMode !== 'dontAsk')
+      return `a Claude review runs in permission mode dontAsk, in which its reviewer can only read, not in ${claude.permissionMode}.`;
+    if (claude.onPermissionDenied === 'fail')
+      return "a Claude review takes no onPermissionDenied 'fail': a reviewer that was refused a command can still finish its review. The refusals become a warning.";
+    const needed = claude.disallowedTools?.find((rule) =>
+      /^(?:Bash(?:\(\*?\))?|Skill(?:\(.*\))?)$/u.test(rule),
+    );
+    return needed === undefined
+      ? undefined
+      : `a Claude review needs the tools Bash and Skill; take ${needed} out of disallowedTools.`;
+  }
   const { images, config } = options as CodexOptions;
   if (resolveIsolation(options).isolation === 'inherit')
     return "a Codex review takes no isolation 'inherit': it runs in a private CODEX_HOME without config.toml.";

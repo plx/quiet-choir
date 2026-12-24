@@ -135,9 +135,9 @@ background if the operation ever returns.
 
 ## Native code review
 
-`ctx.codex.review(id, { target, focus? })` runs Codex's own reviewer on commits, with the options of
-any other call except `prompt` and `images`. See [code review](code-review.md) for the target, the
-result and what a review refuses.
+`ctx.codex.review(id, { target, focus? })` and `ctx.claude.review(id, { target, focus? })` run the
+harness's own reviewer on commits, with the options of any other call except `prompt` and `images`.
+See [code review](code-review.md) for the target, the result and what a review refuses.
 
 ## Idle deadline and tool-use diagnostics
 
@@ -408,15 +408,16 @@ and fails unless every request carries the sentinel model and the bogus effort. 
 [ADR 0040](decisions/0040-grade-harness-versions-against-a-tested-range.md).
 
 To widen the range after a CLI update, run `npm run build && npm run test:contract`, the same with
-`-- --stream`, and `npm run test:contract:isolation` (and, for Codex, `npm run test:contract` with
-`-- --tools` and `-- --usage`, and `npm run test:contract:doctor`) from a quiet-choir checkout.
-These use local fake APIs and dummy keys. Keep `TMPDIR` outside `/tmp/claude-<uid>`
-([why](harness-isolation.md#verified-native-behavior)). Review the captures, then raise
-`testedHarnessVersions` `maximum` (or lower `minimum`) in `src/harnesses/tested-versions.ts`. For
-Claude Code, also bring the tool names in `src/harnesses/builtins/claude-tools.ts` up to date.
-Request each new name alone with `claude --print --output-format stream-json --verbose --tools NAME`
-against an unreachable `ANTHROPIC_BASE_URL` with a fake key, and read `tools` in the init event. Do
-not copy the list of `--tools default`: it leaves out tools that exist, such as Glob and Grep.
+`-- --stream` and with `-- --review`, and `npm run test:contract:isolation` (and, for Codex,
+`npm run test:contract` with `-- --tools` and `-- --usage`, and `npm run test:contract:doctor`) from
+a quiet-choir checkout. These use local fake APIs and dummy keys. Keep `TMPDIR` outside
+`/tmp/claude-<uid>` ([why](harness-isolation.md#verified-native-behavior)). Review the captures,
+then raise `testedHarnessVersions` `maximum` (or lower `minimum`) in
+`src/harnesses/tested-versions.ts`. For Claude Code, also bring the tool names in
+`src/harnesses/builtins/claude-tools.ts` up to date. Request each new name alone with
+`claude --print --output-format stream-json --verbose --tools NAME` against an unreachable
+`ANTHROPIC_BASE_URL` with a fake key, and read `tools` in the init event. Do not copy the list of
+`--tools default`: it leaves out tools that exist, such as Glob and Grep.
 
 `CliHarness` also reads `--version` on each provider's first live use in a run invocation. Saved
 `harnesses` record binary/version, and inspect shows them. Discovery failures and version changes on

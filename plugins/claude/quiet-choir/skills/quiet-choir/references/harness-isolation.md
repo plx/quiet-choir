@@ -182,14 +182,14 @@ Set Codex `instructions: 'none'` (on a Codex call, on a Codex roster entry
 files. The adapter adds `--config project_doc_max_bytes=0`, which stops project `AGENTS.md` loading,
 and `--config skills.include_instructions=false`, which removes the skill listing of every skill
 root. It runs the child against a private temporary `CODEX_HOME` holding only a 0600 copy of the
-real `auth.json`, removed after every outcome. A [review](codex.md#codexs-own-code-review) runs in
-such a home with either value of `instructions`; with `'native'` it also holds copies of the user's
-`AGENTS.md` files. A token refreshed during the call is written back to the real `auth.json`
-atomically under a lock, and only if the real file is unchanged; when another process changed it
-meanwhile, the later `last_refresh` wins and the call warns (paths, never contents). One path stays
-open: a prompt that contains `$skill-name` still loads that skill's body from
-`$HOME/.agents/skills`, the project's `.agents/skills` or `<cwd>/.codex/skills`, so results can
-still depend on who runs the workflow when a prompt quotes such text. Disable a file you know with
+real `auth.json`, removed after every outcome. A [review](code-review.md#codex) runs in such a home
+with either value of `instructions`; with `'native'` it also holds copies of the user's `AGENTS.md`
+files. A token refreshed during the call is written back to the real `auth.json` atomically under a
+lock, and only if the real file is unchanged; when another process changed it meanwhile, the later
+`last_refresh` wins and the call warns (paths, never contents). One path stays open: a prompt that
+contains `$skill-name` still loads that skill's body from `$HOME/.agents/skills`, the project's
+`.agents/skills` or `<cwd>/.codex/skills`, so results can still depend on who runs the workflow when
+a prompt quotes such text. Disable a file you know with
 `config: { 'skills.config': [{ path: '/abs/path/SKILL.md', enabled: false }] }`. The trade-off:
 calls lose guidance users may expect from their own or the project's `AGENTS.md` and skills. Supply
 instructions deliberately through the prompt or explicit `config` such as `developer_instructions`.
@@ -225,9 +225,10 @@ Both modes scrub host agent-session variables by pattern: `CLAUDECODE`, `CLAUDE_
 `CLAUDE_EFFORT`, `AI_AGENT`, `TRACEPARENT`, `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `CODEX_TURN_ID`,
 and every `CLAUDE_PLUGIN_*`, `CODEX_INTERNAL_*`, `CODEX_COMPANION_*` and `CLAUDE_CODE_*` name. Four
 `CLAUDE_CODE_*` forms select authentication or behavior and are kept: `CLAUDE_CODE_USE_*`,
-`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_CODE_SUBAGENT_MODEL`. Native
-authentication variables (`ANTHROPIC_*`, `OPENAI_*`, `CODEX_API_KEY`) and config-home paths
-(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) remain available. Other host `CLAUDE_CODE_*` settings, such as
+`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_CODE_SUBAGENT_MODEL`. A
+[Claude review](code-review.md#claude) does not get the last two. Native authentication variables
+(`ANTHROPIC_*`, `OPENAI_*`, `CODEX_API_KEY`) and config-home paths (`CLAUDE_CONFIG_DIR`,
+`CODEX_HOME`) remain available. Other host `CLAUDE_CODE_*` settings, such as
 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`, are removed too; restore one deliberately with `env.set`.
 `CliHarnessOptions.scrubEnv` adds exact names with an array, or explicitly disables scrubbing with
 `false`; `--harness-config` accepts the same option. Custom adapters get the same scrub from

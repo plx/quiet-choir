@@ -7,8 +7,8 @@ just the answer: text without `schema`, or a locally validated value with `schem
 result and effect identity. Use `onError: 'return'` for a durable `Settled` outcome; cancellation,
 checkpoint, and pre-launch configuration failures still reject. Add
 `throwOn: ['rate-limit', 'overloaded', 'authentication']` so that a used-up usage window or an
-expired login is not saved as that outcome. On Codex, `review` runs the harness's own code review on
-commits ([Codex](codex.md#codexs-own-code-review)). See
+expired login is not saved as that outcome. `review` runs the harness's own
+[code review](code-review.md) on commits. See
 [failure handling](workflow-authoring.md#failure-handling).
 
 ## Shared options and enforcement
@@ -325,14 +325,15 @@ Under it, every declared/default roster entry above `read` access needs a launch
 | Bash, an MCP server or tool, an unknown tool, `inherit`, `env` and other native controls | `exec`, which includes the network | `exec`                |
 
 `--grant exec` covers every class, as `--grant all` does. A narrower `allowedTools` rule, such as
-`WebFetch(domain:github.com)`, does not lower the class. `workflow validate` prints the roles that
-can contact any host, the `exec` ones included. The run-wide grants also hold in every child
-workflow; a named grant stays with its entry. An elevated entry is listed in `requiredGrants` and
-preflights before effects, even when no branch uses it; an entry's access is its pinned harness's
-alone. Grants persist on resume. Named grants pin the entry's capability declarations and its
-harness, and must be renewed if those change. Elevated raw call-site controls need class/all grants.
-Without the layer, `--grant` is still validated and saved, so a later `--require-grants` resume
-honours it.
+`WebFetch(domain:github.com)`, does not lower the class. Claude's own
+[code review](code-review.md#claude) has `Bash` and still counts as `read`. `workflow validate`
+prints the roles that can contact any host, the `exec` ones included. The run-wide grants also hold
+in every child workflow; a named grant stays with its entry. An elevated entry is listed in
+`requiredGrants` and preflights before effects, even when no branch uses it; an entry's access is
+its pinned harness's alone. Grants persist on resume. Named grants pin the entry's capability
+declarations and its harness, and must be renewed if those change. Elevated raw call-site controls
+need class/all grants. Without the layer, `--grant` is still validated and saved, so a later
+`--require-grants` resume honours it.
 
 ### Strict call sites
 

@@ -1,6 +1,5 @@
 import {
   z,
-  type AgentClient,
   type AgentOptions,
   type ReviewingAgentClient,
   type WorkflowContext,
@@ -57,24 +56,15 @@ export function withStageAnswer(
       } as never);
     }) as T;
   }
-  // A bound agent's prompts carry the answer too.
-  function client<O extends AgentOptions>(inner: AgentClient<O>): AgentClient<O> {
+  // A bound agent's prompts carry the answer too. A code review has no prompt to carry it.
+  function client<O extends AgentOptions>(inner: ReviewingAgentClient<O>): ReviewingAgentClient<O> {
     return {
       value: wrap(inner.value),
       text: wrap(inner.text),
       object: wrap(inner.object),
+      review: inner.review,
       bind: (options) => client(inner.bind(options)),
     };
   }
-  // A code review has no prompt to carry it.
-  function reviewing<O extends AgentOptions>(
-    inner: ReviewingAgentClient<O>,
-  ): ReviewingAgentClient<O> {
-    return {
-      ...client<O>(inner),
-      review: inner.review,
-      bind: (options) => reviewing(inner.bind(options)),
-    };
-  }
-  return { ...ctx, claude: client(ctx.claude), codex: reviewing(ctx.codex) };
+  return { ...ctx, claude: client(ctx.claude), codex: client(ctx.codex) };
 }

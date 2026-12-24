@@ -556,7 +556,7 @@ class DurabilityLinter {
       }
       case 'AgentClient':
       case 'RegisteredAgentClient':
-      case 'ReviewingAgentClient': {
+      case 'AgentReviewer': {
         return clientEffects.has(info.member);
       }
       case 'RosterDecider': {

@@ -138,6 +138,7 @@ export class HarnessStream {
   readonly #plumbing: InvocationStream;
   readonly #limit: number;
   readonly #structured: boolean;
+  readonly #observe: ((line: Record<string, unknown>) => void) | undefined;
   /** Tool calls counted from every parsed line (progress is throttled, so it cannot count). */
   #toolUses = 0;
   /** A skipped oversized line may have carried tool calls that were not counted. */
@@ -160,6 +161,10 @@ export class HarnessStream {
   readonly #reportCalls = new Map<string, 'main' | 'subagent'>();
   #sawSubagent = false;
 
+  /**
+   * `observe` sees each decoded line after the protocol state. An error that it throws rejects the
+   * chunk as it is, and so stops the program.
+   */
   public constructor(
     harness: 'claude' | 'codex',
     structured: boolean,
@@ -167,8 +172,10 @@ export class HarnessStream {
     context: HarnessInvocation,
     requested: string | null = null,
     reporting = false,
+    observe?: (line: Record<string, unknown>) => void,
   ) {
     this.#reporting = reporting;
+    this.#observe = observe;
     this.#harness = harness;
     this.#limit = limit;
     this.#structured = structured;
@@ -302,6 +309,7 @@ export class HarnessStream {
         code: 'QUIET_CHOIR_PROTOCOL',
       });
     }
+    this.#observe?.(data);
     const progress = this.#harness === 'claude' ? this.#claude(data) : this.#codex(data);
     // Thinking lines track their own run; every other progress-producing line ends it.
     if (progress && !(this.#harness === 'claude' && thinkingLine(data)))

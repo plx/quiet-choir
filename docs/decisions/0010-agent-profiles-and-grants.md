@@ -41,7 +41,10 @@ children included. A named grant stays limited to its role. See the #873 amendme
 [ADR 0063](0063-bound-agents-and-typed-rosters.md).
 
 Amended by #779 (2026-12-24): an agent that can contact any host has `+network` access and needs a
-grant for it (see the last amendment).
+grant for it (see the amendment on network access).
+
+Amended by #670 (2026-12-24): Claude Code's own code review has `Bash` and still counts as `read`
+(see the last amendment and [ADR 0072](0072-run-a-harness-review-as-a-call.md)).
 
 ## Context
 
@@ -122,3 +125,21 @@ The classes are `none`, `read`, `read+network`, `write`, `write+network` and `ex
 run-wide grant like `write`, and covers `none`, `read` and `read+network` roles. Neither of the two
 includes the other. The word `network` is reserved, so no role may take it. Manifests save the new
 classes from record schema revision 30 on. A registered harness's `access` may return them.
+
+## Amendment: a Claude review has `Bash` and counts as `read` (#670, 2026-12-24)
+
+Any role with the tool `Bash` counts as `exec`, also with a narrow rule, because a shell can do
+anything that the operating system allows. `ctx.claude.review` is the one exception. Its reviewer
+gets `Bash`, because it reads the change with `git diff`, whatever the `tools` of the role are. The
+call still counts as `read`, or as the role's own class if that is higher, and needs no grant for
+it.
+
+This rests on Claude Code itself: in the permission mode `dontAsk` and with no rule for `Bash`, it
+runs only shell commands that read, and refuses the rest. That was tried with 31 commands, and the
+contract test of the review checks a write. It is a check of the program, not a sandbox of the
+operating system, as Codex has one. So the exception holds only while nothing weakens the check: the
+adapter sets the mode and the rules itself and refuses a role with another `permissionMode`, and in
+the default isolation no settings of the user or the repository are loaded. With
+`isolation: 'inherit'` they are, and the role is `exec` as for any other call.
+
+The class of a role in the manifest does not change, and neither does any other call with `Bash`.

@@ -16,6 +16,7 @@ import {
   type PollContext,
   type IsolatedAgentResult,
   type PollOutcome,
+  type AgentResult,
   type Review,
   type Settled,
   type WorkflowContext,
@@ -46,6 +47,10 @@ export const reviews = defineWorkflow({
       .bind({ model: 'm' })
       .review('w', { target: { commit: 'HEAD' }, worktree: true, timeoutMs: 1 });
     const settled = await ctx.codex.review('t', { target, onError: 'return' });
+    // Claude Code's review has the same form, also on a bound agent.
+    const other: AgentResult<Review> = await ctx.claude
+      .bind({ effort: 'low' })
+      .review('c', { target });
     if (!settled.ok) keep(settled.error.kind);
     await ctx.agent('own').review('o', { target });
     await ctx.agent('own').bind({}).review('b', { target });
@@ -64,7 +69,7 @@ export const reviews = defineWorkflow({
     keep(ctx.agent('none').review);
     // @ts-expect-error A text-only harness with a review still has no schema calls.
     keep(ctx.agent('own').object);
-    keep(verdict, isolated);
+    keep(verdict, isolated, other);
     return null;
   },
 });

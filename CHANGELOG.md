@@ -233,6 +233,24 @@
   `Error: Not logged in. ...` on stderr, and the call had the kind `protocol`. A retry policy or
   workflow that names `authentication` now sees all of them, as it already did for an HTTP 401. A
   failure of the login server itself (`Failed to refresh token: 500 ...`) stays `unknown`.
+- Run Claude Code's own code review as an agent step (#670; amends ADR 0010 and 0072).
+  `ctx.claude.review(id, { target, focus? })` runs the built-in `/code-review` on commits and
+  returns the same `Review` as `ctx.codex.review`. It needs Claude Code 2.1.339 or newer; an older
+  one is refused before anything is spent. The role's `effort` is the level of the review. The step
+  counts as `read` and needs no grant, although the reviewer has a shell, because Claude Code
+  refuses every command there that does more than read. `timeoutMs`, `idleTimeoutMs` and
+  `maxBudgetUsd` hold, and `maxTurns` does not limit a review. An agent that does not start the
+  review exactly as asked is stopped at once, a used-up usage window is `rate-limit`, and a finished
+  review is kept when the program fails after it. By default the reviewer does not follow
+  `REVIEW.md`, and a warning says so. A role with `isolation: 'inherit'` follows the files of the
+  default branch and counts as `exec`. A review refuses a role with a persona or with
+  `onPermissionDenied: 'fail'`, among others; use the new role `std.roles.NativeReviewer`, which is
+  also in `std.rosters.readers` and `standard`. No real model has done such a review yet:
+  `npm run experiment:review` now also makes four paid Claude calls, each stopped at $3, and
+  `-- --only=claude` makes only those. A harness adapter gets the installed version as
+  `HarnessInvocation.cliVersion`. No existing step identity or record changes. Code that builds a
+  `WorkflowContext` of its own has to pass `claude.review` on. See
+  [code review](docs/code-review.md).
 - Run Codex's own code review as an agent step (part of #670; new ADR 0072, amends ADR 0031, 0041
   and 0063). `ctx.codex.review(id, { target, focus? })` reviews commits and returns a typed
   `Review`: a verdict, a summary and findings with severity, file and line. The step has a role,
@@ -250,7 +268,7 @@
   checks `review` calls for replay hazards (QC001, QC003 to QC005) as it does other agent calls. No
   existing step identity or record changes. Code that builds a `WorkflowContext` of its own, for
   example to prefix step IDs, has to pass `codex.review` on; its client type is
-  `ReviewingAgentClient`. Claude has no `review` yet. See [code review](docs/code-review.md).
+  `ReviewingAgentClient`. See [code review](docs/code-review.md).
 - Run merge-down's local Codex review as an agent step (#920, #933; part of #670). A used-up Codex
   usage window, an overloaded provider or an expired login now stops the run, and a resume reviews
   the head again. It used to go on, and could merge, without the review. A review that cannot be

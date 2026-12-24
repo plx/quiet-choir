@@ -26,7 +26,7 @@ import type {
 } from './model.js';
 import type { AccessClass } from './profiles-model.js';
 import type { HarnessIsolation } from './agent-isolation.js';
-import type { ReviewRequest, ReviewingAgentClient } from './review-model.js';
+import type { AgentReviewer, ReviewRequest, ReviewingAgentClient } from './review-model.js';
 import type {
   claudeCapabilityKeys,
   codexCapabilityKeys,
@@ -245,7 +245,7 @@ export type BuiltInHarnesses = {
   readonly claude: HarnessDefinition<
     'claude',
     ClaudeOptions,
-    NativeHarnessCapabilities,
+    ReviewingHarnessCapabilities,
     typeof claudeCapabilityKeys
   >;
   /** Codex option and response contract. */
@@ -370,5 +370,5 @@ export type RegisteredAgentClient<
 export type ReviewMethodOf<O extends AgentOptions, C extends HarnessCapabilities> = [C] extends [
   ReviewCapability,
 ]
-  ? Pick<ReviewingAgentClient<O>, 'review'>
+  ? Pick<AgentReviewer<O>, 'review'>
   : unknown;

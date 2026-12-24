@@ -12,6 +12,7 @@ import { reviewOptionProblem } from '../workflow/runtime/options.js';
 import { resolveIsolation } from '../harness-kit.js';
 import { prepareCodexHome, type PrivateCodexHome } from './codex-home.js';
 import { claudeReportOptions, codexReportArgs } from './report-args.js';
+import { claudeReviewOptions } from './claude-review.js';
 import { codexReviewCommand, codexReviewConfig } from './codex-review.js';
 
 /** Run pre-launch validation, rejecting as configuration rather than a settled effect failure. */
@@ -75,6 +76,8 @@ export function planInvocation(
     validateAgentOptions(request.harness, request.options);
     return resolveIsolation(request.options).isolation;
   });
+  const problem = request.review && reviewOptionProblem(request.harness, request.options);
+  if (problem !== undefined) throw new ConfigurationError(problem);
   const artifacts: CliPlanArtifact[] = [];
   const args: string[] = [];
   const file = (name: string, value: string | Uint8Array, offset = 1): string => {
@@ -90,14 +93,13 @@ export function planInvocation(
     return placeholder;
   };
   if (request.harness === 'claude') {
-    const permitted = request.options.allowedTools ?? request.options.tools ?? [];
+    const own = request.review ? claudeReviewOptions(request.options) : request.options;
+    const permitted = own.allowedTools ?? own.tools ?? [];
     validate(() => {
-      checkAllowedTools(request.options.tools ?? [], permitted);
+      checkAllowedTools(own.tools ?? [], permitted);
     });
     const options =
-      reportDirectory === undefined
-        ? request.options
-        : claudeReportOptions(request.options, permitted, reportDirectory);
+      reportDirectory === undefined ? own : claudeReportOptions(own, permitted, reportDirectory);
     const allowed = reportDirectory === undefined ? permitted : (options.allowedTools ?? []);
     args.push(
       '--print',
@@ -147,7 +149,7 @@ export function planInvocation(
           ? options.fallbackModel
           : options.fallbackModel.join(','),
       );
-    if (request.outputSchema !== null) {
+    if (request.outputSchema !== null && !request.review) {
       if (
         typeof request.outputSchema !== 'object' ||
         Array.isArray(request.outputSchema) ||
@@ -160,8 +162,6 @@ export function planInvocation(
     }
   } else {
     const options = request.options;
-    const problem = request.review && reviewOptionProblem('codex', options);
-    if (problem !== undefined) throw new ConfigurationError(problem);
     args.push(
       'exec',
       '--json',

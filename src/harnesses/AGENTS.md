@@ -8,9 +8,10 @@ explicit set/unset edits, and keep values out of environment diagnostics. Manage
 workflow's own TypeScript remain outside this configuration boundary.
 
 Process exit zero alone is not success: Claude must report a successful terminal result; Codex must
-report a completed turn and final agent message. Keep protocol parsing separate from process
-ownership, output limits, and cancellation. Existing tests use protocol fixtures and fake
-executables; they do not require paid agent calls.
+report a completed turn and final agent message. A Claude review is the one exception: once its list
+has arrived, it is the answer, whatever the program does after it (ADR 0072). Keep protocol parsing
+separate from process ownership, output limits, and cancellation. Existing tests use protocol
+fixtures and fake executables; they do not require paid agent calls.
 
 Register spawned groups through HarnessInvocation before writing task input, including version
 probes. Reap the group on every exit; bound inherited-pipe draining and post-KILL settlement. Stream

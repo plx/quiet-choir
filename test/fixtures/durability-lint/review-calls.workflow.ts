@@ -7,7 +7,10 @@ const lens = defineHarness({
   capabilities: { structuredOutput: 'native', review: 'native' },
   access: () => 'read',
 });
-const roster = defineRoster({ Native: { harness: 'codex', effort: 'high' } });
+const roster = defineRoster({
+  Native: { harness: 'codex', effort: 'high' },
+  Claude: { harness: 'claude', effort: 'high' },
+});
 const main = { target: { base: 'origin/main' } };
 
 // A harness's own review (ADR 0072) is an effect on every client that has one.
@@ -25,6 +28,8 @@ export default defineWorkflow({
     void bound.review('bound', main);
     void ctx.roster.Native.review('entry', main);
     void ctx.agent('lens').review('lens', main);
+    void ctx.claude.review('claude', main);
+    void ctx.roster.Claude.review('claude-entry', main);
     // Inside a step's callback.
     await ctx.step('outer', {
       input: {},

@@ -40,6 +40,7 @@ export type ReaderRole =
   | 'Scout'
   | 'Reader'
   | 'Reviewer'
+  | 'NativeReviewer'
   | 'Skeptic'
   | 'Critic'
   | 'Judge'
@@ -52,8 +53,8 @@ export type ReaderRole =
 /**
  * Every `std.roles` entry that needs no grant under `requireGrants`, because it can neither change
  * files nor contact any host: `Clerk` and `Writer` (`none`), and `Scout`, `Reader`, `Reviewer`,
- * `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`, `CodexReader`, `CodexReviewer` and
- * `CodexNativeReviewer` (`read`).
+ * `NativeReviewer`, `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`, `CodexReader`,
+ * `CodexReviewer` and `CodexNativeReviewer` (`read`).
  * `Researcher` reads the web (`read+network`), so take it from `std.roles` or {@link standard}.
  */
 export const readers: Roster<Pick<typeof roles, ReaderRole>, readonly []> = defineRoster({
@@ -62,6 +63,7 @@ export const readers: Roster<Pick<typeof roles, ReaderRole>, readonly []> = defi
   Scout: roles.Scout,
   Reader: roles.Reader,
   Reviewer: roles.Reviewer,
+  NativeReviewer: roles.NativeReviewer,
   Skeptic: roles.Skeptic,
   Critic: roles.Critic,
   Judge: roles.Judge,
@@ -91,6 +93,7 @@ export const standard: Roster<Pick<typeof roles, StandardRole>, readonly []> = d
   Reader: roles.Reader,
   Researcher: roles.Researcher,
   Reviewer: roles.Reviewer,
+  NativeReviewer: roles.NativeReviewer,
   Skeptic: roles.Skeptic,
   Critic: roles.Critic,
   Judge: roles.Judge,
