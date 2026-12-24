@@ -11,6 +11,7 @@ import {
   runWorkflow,
   testedHarnessVersions,
   z,
+  type CodexOptions,
   type Harness,
   type HarnessIsolation,
 } from '../src/index.js';
@@ -101,7 +102,7 @@ it.each(['claude', 'codex'] as const)(
       expect.arrayContaining(
         provider === 'claude'
           ? ['--restricted', '--strict-mcp-config']
-          : ['--ignore-user-config', '--ignore-rules'],
+          : ['--ignore-user-config', '--ignore-rules', 'features.plugins=false'],
       ),
     );
     expect(capture.env).toMatchObject({
@@ -941,7 +942,7 @@ it('plans none as a private CODEX_HOME without project documents or a skill list
     });
   const none = plan('none');
   expect(none.codexHome).toBe('private');
-  expect(none.argv.slice(0, 15)).toEqual([
+  expect(none.argv.slice(0, 17)).toEqual([
     'exec',
     '--json',
     '--sandbox',
@@ -954,6 +955,8 @@ it('plans none as a private CODEX_HOME without project documents or a skill list
     '--ignore-user-config',
     '--ignore-rules',
     '--config',
+    'features.plugins=false',
+    '--config',
     'project_doc_max_bytes=0',
     '--config',
     'skills.include_instructions=false',
@@ -963,6 +966,33 @@ it('plans none as a private CODEX_HOME without project documents or a skill list
     expect(other.argv).toEqual(plan().argv);
     expect(other.argv.join(' ')).not.toMatch(/project_doc_max_bytes|skills\./u);
   }
+});
+
+it("turns the Codex plugin sync off for restricted calls, before the call's own config", () => {
+  const harness = new CliHarness();
+  const configs = (options: Omit<CodexOptions, 'prompt'>) => {
+    const { argv } = harness.plan({
+      harness: 'codex',
+      cwd: directory,
+      outputSchema: null,
+      options: { prompt: '', ...options },
+    });
+    return argv.filter((_, index) => argv[index - 1] === '--config');
+  };
+  const off = 'features.plugins=false';
+  expect(configs({})).toEqual(['approval_policy="never"', off]);
+  // Codex applies the overrides in order, so a call that sets the key itself wins.
+  expect(configs({ config: { 'features.plugins': true } })).toEqual([
+    'approval_policy="never"',
+    off,
+    'features.plugins=true',
+  ]);
+  expect(configs({ config: { features: { plugins: true } } }).slice(-2)).toEqual([
+    off,
+    'features={ "plugins" = true }',
+  ]);
+  // inherit keeps the user's own setting.
+  expect(configs({ isolation: 'inherit' })).toEqual(['approval_policy="never"']);
 });
 
 it('records resolved Codex instructions, shows none in inspect, and pins none in identity', async () => {
@@ -1019,9 +1049,7 @@ it('points the user-level instruction warning at the opt-out', () => {
     warnings: [],
   });
   expect(warning).toContain('every isolation mode, including restricted');
-  expect(warning).toContain(
-    "Set codex instructions: 'none' to run a call without them.",
-  );
+  expect(warning).toContain("Set codex instructions: 'none' to run a call without them.");
 });
 
 const untestedClaude = (() => {

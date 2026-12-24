@@ -27,6 +27,12 @@ starts the same SIGTERM, grace and SIGKILL sequence with code `QUIET_CHOIR_IDLE_
 `idle-timeout`). Leader exit clears it, so draining a leftover group is bounded only by the cleanup
 periods below.
 
+`Reaping leftover process group after leader exit.` means that the leader exited while other
+processes of its group were still running, and that quiet-choir stopped them. The result is kept.
+The warning is expected for `inherit` Codex calls: Codex starts a background plugin sync and does
+not wait for it. Set `config: { 'features.plugins': false }` on the call to avoid it. Restricted
+Codex calls already do ([harness isolation](harness-isolation.md)).
+
 Input reaches stdin only after durable registration. An empty input closes stdin without a write,
 and that EOF also waits for registration. A child may close stdin or exit before its input is
 written, as a fast `git rev-parse` can under load; the resulting `EPIPE` or `ENOTCONN` does not fail

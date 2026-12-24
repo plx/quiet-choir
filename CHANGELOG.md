@@ -245,6 +245,13 @@
   kinds are unchanged, except that a refused fast-forward reads `Git merge failed`, not
   `Git -c failed`. Run records are now schema revision 25; older records replay without the fields.
   `Git -c failed`. Run records are now schema revision 23; older records replay without the fields.
+- Stop restricted Codex calls from syncing OpenAI's curated plugins (#601; amends ADR 0023). Every
+  `codex exec` started a background Git sync that contacted github.com, cloned into
+  `CODEX_HOME/.tmp` and usually added the warning
+  `Reaping leftover process group after leader exit.` Restricted calls now pass
+  `--config features.plugins=false`. Set `config: { 'features.plugins': true }` to turn plugins back
+  on. A whole `features` table in `config` replaces the default as well. `inherit` calls keep the
+  user's setting, and the warning is documented as harmless there. The step identity is unchanged.
 - Keep skills out of a Codex call with `instructions: 'none'` (#435; amends ADR 0031). The
   descriptions of skills under `$HOME/.agents/skills`, the project's `.agents/skills` and
   `<cwd>/.codex/skills` still reached such a call. It now also passes

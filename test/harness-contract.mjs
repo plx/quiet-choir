@@ -211,8 +211,9 @@ try {
     if (provider === 'codex')
       await writeFile(
         join(config, 'config.toml'),
-        // Top-level keys must precede the first table.
-        `model_provider = "fixture"\nmodel = "gpt-5.5"\n${name === 'codex-web-search-success' ? 'web_search = "live"\n' : ''}[model_providers.fixture]\nname = "Local contract API"\nbase_url = "${api.url}/v1"\nwire_api = "responses"\nenv_key = "QUIET_CHOIR_FAKE_API_KEY"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 2\n${name === 'codex-mcp-tool-success' ? `[mcp_servers.fixture]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(mcpServerPath)}]\n` : ''}`,
+        // Top-level keys must precede the first table. These calls inherit the user configuration,
+        // where Codex would sync its curated plugins from github.com; this keeps them on loopback.
+        `model_provider = "fixture"\nmodel = "gpt-5.5"\n${name === 'codex-web-search-success' ? 'web_search = "live"\n' : ''}[features]\nplugins = false\n[model_providers.fixture]\nname = "Local contract API"\nbase_url = "${api.url}/v1"\nwire_api = "responses"\nenv_key = "QUIET_CHOIR_FAKE_API_KEY"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 2\n${name === 'codex-mcp-tool-success' ? `[mcp_servers.fixture]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(mcpServerPath)}]\n` : ''}`,
       );
     const structured =
       name.includes('structured') ||

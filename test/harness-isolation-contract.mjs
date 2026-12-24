@@ -318,6 +318,10 @@ async function execute(provider, name, options = {}, tool, extras = {}) {
     });
     const savedSettings = await readFile(join(project, '.claude', 'settings.json'), 'utf8');
     const warnings = await invocation.settle();
+    // Every Codex call here is restricted, so none may start the curated-plugin sync (#601), which
+    // clones into CODEX_HOME/.tmp.
+    const synced = (await listing(config)).find((entry) => /^\.tmp[\\/]plugins/u.test(entry));
+    assert(synced === undefined, `${name}: Codex started its plugin sync: ${synced}`);
     return {
       plan,
       warnings,

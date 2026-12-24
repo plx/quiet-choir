@@ -51,21 +51,23 @@ const result = await ctx.codex.object('review', {
 ```
 
 The adapter runs
-`codex exec --json --sandbox read-only --config approval_policy="never" --ephemeral --color never --ignore-user-config --ignore-rules -- -`
+`codex exec --json --sandbox read-only --config approval_policy="never" --ephemeral --color never --ignore-user-config --ignore-rules --config features.plugins=false -- -`
 by default. It does not expose interactive approvals or an unrestricted sandbox. Declare an editing
 entry with `sandbox: 'workspace-write'` for authorized editing tasks (under `requireGrants`, launch
 with `--grant Entry`). Add `worktree: true` for a fresh checkout on every attempt, or pass a
 `ctx.worktree` handle as `worktree` for serialized write/test/fix effects. Shard structurally
 disjoint files; isolate overlapping targets, concurrent runners, and retries unsafe on partial
-edits. See [worktrees](worktrees.md) for snapshots and explicit integration. Restricted mode skips
-`config.toml` and execpolicy rules, but Codex still loads the user's `CODEX_HOME/AGENTS.md` (or
-`AGENTS.override.md`), skill descriptions under `CODEX_HOME/skills` and `$HOME/.agents/skills`,
-project `AGENTS.md` or `AGENTS.override.md` and `.agents/skills` from the Git root down to `cwd`,
-and `<cwd>/.codex/skills`, plus managed layers. Memories load only with `features.memories`. The run
-records these files as paths and digests, warns about user-level ones, and `workflow doctor` names
-them. Set `instructions: 'none'` to run a call without the `AGENTS` files and the skill listing: the
-child gets a private temporary `CODEX_HOME` holding only a copy of `auth.json` (a refreshed token is
-written back under a lock), `--config project_doc_max_bytes=0` and
+edits. See [worktrees](worktrees.md) for snapshots and explicit integration.
+`features.plugins=false` stops Codex's background plugin sync, which contacts github.com; `inherit`
+calls keep the user's setting and usually report a harmless `Reaping leftover process group`
+warning. Restricted mode skips `config.toml` and execpolicy rules, but Codex still loads the user's
+`CODEX_HOME/AGENTS.md` (or `AGENTS.override.md`), skill descriptions under `CODEX_HOME/skills` and
+`$HOME/.agents/skills`, project `AGENTS.md` or `AGENTS.override.md` and `.agents/skills` from the
+Git root down to `cwd`, and `<cwd>/.codex/skills`, plus managed layers. Memories load only with
+`features.memories`. The run records these files as paths and digests, warns about user-level ones,
+and `workflow doctor` names them. Set `instructions: 'none'` to run a call without the `AGENTS`
+files and the skill listing: the child gets a private temporary `CODEX_HOME` holding only a copy of
+`auth.json` (a refreshed token is written back under a lock), `--config project_doc_max_bytes=0` and
 `--config skills.include_instructions=false`. A prompt that contains `$skill-name` still loads that
 skill from `$HOME/.agents/skills`, project `.agents/skills` or `<cwd>/.codex/skills`. It is rejected
 with `inherit`, enters identity only as `'none'`, and drops guidance users may expect; pass needed

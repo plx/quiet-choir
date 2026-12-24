@@ -2,6 +2,18 @@
 
 Status: accepted
 
+Amended by #601: restricted Codex calls also pass `--config features.plugins=false`. Otherwise
+`codex exec` starts a background Git sync of OpenAI's curated plugins and exits without waiting for
+it. On codex-cli 0.157.1 and 0.160.0, both restricted and inherit calls contacted github.com and
+left a partial clone in `CODEX_HOME/.tmp`, and most of them ended with the warning
+`Reaping leftover process group after leader exit.` With the setting, neither happened, and the
+model request offered the same tools. Restricted mode excludes native configuration, so an
+unrequested sync does not belong there; it could also write into the private `CODEX_HOME` of an
+`instructions: 'none'` call while that home was being removed. The call's own `config` comes later
+in the argv and wins, so `'features.plugins': true` is the deliberate opt-in. An `inherit` call
+keeps the user's setting, and its warning is documented as expected. The flag is adapter plumbing
+like `--ephemeral`: it does not enter step identity, and completed steps keep replaying.
+
 ## Context
 
 Tool lists and filesystem sandboxes do not determine which native configuration a child loads.
