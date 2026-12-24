@@ -289,6 +289,25 @@ progress there is safe when an effect, the hook or `worktrees.setup` links its d
 removes such a link. Only `worktrees.setup` can keep a submodule linked, because it runs again
 before every effect; a hook that links one gets a warning, and the directory is empty again.
 
+When you work in a linked worktree yourself, a copy of all of it brings its `.git` file along, and
+Git commands in the checkout then change your own `HEAD` and index. The runtime puts the checkout's
+file back before it runs Git there, with a warning. Leave `.git` out of such a copy.
+
+The reset also covers the files inside each submodule that has a checkout in the handle, at any
+depth, by the same rules: tracked files go back, new files go, and ignored files and what the hook
+left there stay. **A snapshot holds only the commit of a submodule**, not its files. So an effect
+that succeeds with uncommitted changes in one loses them, and the run gets a warning that names the
+submodule. Tell the agent to commit there, and to push if the commit must outlive the run, because
+the submodule's own repository is removed with the checkout. This holds for a call with
+`worktree: true` too. All of this needs the repository's `.gitmodules`; another repository that an
+effect put into the checkout is not looked into.
+
+Two things stay for the next effect. A submodule inside a submodule keeps its commit when its
+repository does not have the one that is recorded for it, as after an effect that moved the outer
+one without a fetch; the run then gets a warning. And files in the directory of a submodule that was
+never initialized stay, because Git does not list them. No snapshot has those files either, and
+nothing warns about them.
+
 Local `StepContext.cwd` is the mapped execution directory; the handle's `path` is the repository
 root. Write through managed effects, not body code using `handle.path`: body code reruns and
 bypasses serialization.
@@ -616,8 +635,9 @@ commit it in [`quiet-choir.json`](#the-repositorys-quiet-choirjson).
 - **It may add only files that Git ignores or does not track.** If it changes tracked files, as
   `npm install` can change the lockfile, the runtime restores them and warns. It also goes back to
   the starting commit if the hook checked out a branch, which stays where it is, and puts back a
-  submodule that the hook moved to another commit. If it cannot restore something, the step does not
-  start. `git submodule update --init` is fine.
+  submodule that the hook moved to another commit, and tracked files inside a submodule. If it
+  cannot restore something, the step does not start. `git submodule update --init` is fine. To patch
+  a submodule for every step, use `worktrees.setup`.
 - **If it fails** (an exit code other than 0, a signal or the time limit), the step does not start
   and the run fails with a configuration error that has the exit code and the end of the output.
   `retry` and `onError: 'return'` do not apply. Agents that already run finish and are saved. Fix

@@ -45,6 +45,10 @@ it, because an older version would call the real API there.
 job checks both, and other versions print the same or, for Claude Code 2.1.283, the same sentence
 without the field `api_error`.
 
+`claude-request-timeout` and `claude-stream-idle` hold what Claude Code 2.1.358 prints when the
+local fake API never answers, and when it says nothing more after it began to answer (#962). The
+contract job shortens the two limits to 3 s and 10 s. Only the first one has the field `api_error`.
+
 `claude-no-network` and `claude-no-network-2-1-283` hold what Claude Code 2.1.357 and 2.1.283 print
 in a network namespace without a route (`unshare -n`), with a fresh `HOME`, a dummy key and the real
 API address, which they cannot reach. Each took about three minutes. `--refresh` never rewrites

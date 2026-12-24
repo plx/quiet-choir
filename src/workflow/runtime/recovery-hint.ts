@@ -197,7 +197,11 @@ export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined
       if (step?.nextLimit !== undefined)
         return `${
           step.newCount
-            ? 'A changed prompt, schema, model or limit starts a new count: edit the workflow and resume with --resume --accept-code-change, or raise the limit.'
+            ? `${
+                step.anyCodeChange
+                  ? 'Any accepted code change admits another session'
+                  : 'A changed prompt, schema, model or limit starts a new count'
+              }: edit the workflow and resume with --resume --accept-code-change, or raise the limit.`
             : 'Resume with --resume and the higher limit once the cause is fixed.'
         }${report} Completed steps are reused.`;
       return `A run budget refused a new agent attempt. Resume with --resume and a higher ${cause.flag} value, or ${cause.flag} off; completed steps are reused and replay without new spend.`;

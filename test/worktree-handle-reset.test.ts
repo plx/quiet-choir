@@ -1,7 +1,7 @@
-// The reset of a checkout that an earlier effect used: it moves no branch and leaves no submodule at
-// another commit (#948). Every other place where the runtime moves HEAD or a ref is here too, with a
-// branch that an agent or a command checked out.
-import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+// The reset of a checkout that an earlier effect used: it moves no branch, leaves no submodule at
+// another commit (#948), and undoes what an effect did inside one (#961). Every other place where
+// the runtime moves HEAD or a ref is here too, with a branch that an agent or a command checked out.
+import { cp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, vi } from 'vitest';
 import {
@@ -10,15 +10,19 @@ import {
   readRun,
   z,
   type Harness,
+  type HarnessInvocation,
+  type RunOptions,
   type WorkflowHooks,
   type WorkflowContext,
+  type WorktreeHandle,
   type WorktreePolicy,
 } from '../src/index.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
 import { testInvocation } from './harness-invocation.js';
 import { it, type RunScope } from './setup/state-dir.js';
 
-// Every test drives real Git processes. measured: 1.4-2.9 s per case at a load average of 12 on 4 cores.
+// Every test drives real Git processes. measured: 1.4-2.9 s per case at a load average of 12 on 4
+// cores; the slowest one with nested submodules takes 2.4 s at a load average of 3.
 vi.setConfig({ testTimeout: 20_000 });
 
 let directory: string, repo: string, base: string, own: string, runs: RunScope;
@@ -47,9 +51,18 @@ it.beforeEach(async ({ stateDir, runs: scope }) => {
   await command('commit', '-qam', 'work on develop');
   own = await command('rev-parse', 'develop');
   await command('checkout', '-q', 'main');
+  commands.length = 0;
 });
 
-type Work = (cwd: string, attempt: number) => Promise<unknown>;
+type Work = (cwd: string, attempt: number, invocation: HarnessInvocation) => Promise<unknown>;
+/** The arguments of every program that a run started. */
+const commands: string[] = [];
+class Recorder extends NodeProcessRunner {
+  public override run(...args: Parameters<NodeProcessRunner['run']>) {
+    commands.push(JSON.stringify(args[0].command));
+    return super.run(...args);
+  }
+}
 
 /** Run `body` with an agent that does `work[stepId]`. */
 function run(
@@ -57,11 +70,12 @@ function run(
   work: Record<string, Work> = {},
   worktrees: WorktreePolicy = {},
   hooks: WorkflowHooks = {},
+  more: Partial<RunOptions> = {},
 ) {
   const harness: Harness = {
     kind: 'test',
     async invoke(request, invocation) {
-      await work[request.call.stepId]?.(request.cwd, invocation.attempt);
+      await work[request.call.stepId]?.(request.cwd, invocation.attempt, invocation);
       return {
         text: 'done',
         sessionId: null,
@@ -82,10 +96,11 @@ function run(
       cwd: repo,
       stateDir: join(directory, 'runs'),
       harness,
-      processRunner: new NodeProcessRunner(),
+      processRunner: new Recorder(),
       worktrees: { root: join(directory, 'caches'), ...worktrees },
       hooks,
       input: null,
+      ...more,
     },
   );
 }
@@ -287,6 +302,332 @@ describe('a submodule that an effect moved', () => {
   });
 });
 
+describe('work inside a submodule (#961)', () => {
+  const allow = ['-c', 'protocol.file.allow=always'];
+  const populate =
+    'git -c protocol.file.allow=always submodule --quiet update --init --recursive sub';
+  /** `sub` ignores `*.log`, and holds the submodule `nested`, whose changes it tells Git to ignore. */
+  it.beforeEach(async () => {
+    const add = async (parent: string, source: string, name: string) => {
+      await at(parent, ...allow, 'submodule', '--quiet', 'add', source, name);
+      if (name === 'nested')
+        await at(parent, 'config', '-f', '.gitmodules', 'submodule.nested.ignore', 'all');
+      await at(parent, 'commit', '-qam', name);
+    };
+    const [inner, source] = [join(directory, 'inner'), join(directory, 'source')];
+    for (const path of [inner, source]) {
+      await repository(path);
+      await writeFile(join(path, 's.txt'), 'first\n');
+      await writeFile(join(path, '.gitignore'), '*.log\n');
+      await at(path, 'add', '--all');
+      await at(path, 'commit', '-qm', 'first');
+    }
+    await add(source, inner, 'nested');
+    await add(repo, source, 'sub');
+  });
+  /** What a step sees in the submodule: its tracked changes and new files, and those one deeper. */
+  const look = async (ctx: WorkflowContext, id: string, worktree: WorktreeHandle) =>
+    (
+      await ctx.exec(
+        id,
+        {
+          shell:
+            'git -C sub status --porcelain -unormal --ignored --ignore-submodules=none; git -C sub/nested status --porcelain',
+        },
+        { worktree, overflow: 'fail' },
+      )
+    ).stdout;
+  const fails = { onError: 'return' } as const;
+
+  it('is undone after a failed step, at any depth', async () => {
+    const { output, warnings } = await run(async (ctx) => {
+      const tree = await ctx.worktree('tree');
+      await ctx.exec('init', { shell: populate }, { worktree: tree });
+      const broken =
+        'echo half >> sub/s.txt; echo half >> sub/nested/s.txt; mkdir sub/dir; touch sub/new sub/dir/new sub/nested/new sub/kept.log; git -C sub config status.showUntrackedFiles no; exit 1';
+      await ctx.exec('one', { shell: broken }, { worktree: tree, ...fails });
+      const both = await look(ctx, 'two', tree);
+      await ctx.exec('three', { shell: 'touch sub/new; exit 1' }, { worktree: tree, ...fails });
+      const added = await look(ctx, 'four', tree);
+      // The submodule itself says that nothing changed.
+      const deep =
+        'git -C sub/nested -c user.name=h -c user.email=h@localhost commit -q --allow-empty -m deep; echo half >> sub/nested/s.txt; exit 1';
+      await ctx.exec('five', { shell: deep }, { worktree: tree, ...fails });
+      return [both, added, await look(ctx, 'six', tree)];
+    });
+    expect(output).toEqual(['!! kept.log\n', '!! kept.log\n', '!! kept.log\n']);
+    expect(warnings).toBeUndefined();
+  });
+
+  it('keeps a branch that a completed step checked out there', async () => {
+    const { output } = await run(async (ctx) => {
+      const tree = await ctx.worktree('tree');
+      const work = `${populate}; cd sub; git switch -q -c work; echo more >> s.txt; git -c user.name=h -c user.email=h@localhost commit -qam work`;
+      await ctx.exec('work', { shell: work }, { worktree: tree });
+      await ctx.exec('one', { shell: 'touch sub/new; exit 1' }, { worktree: tree, ...fails });
+      const shell =
+        'cd sub; git status --porcelain --branch; git log -1 --format=%s work; cat s.txt';
+      return (await ctx.exec('two', { shell }, { worktree: tree, overflow: 'fail' })).stdout;
+    });
+    expect(output).toBe('## work\nwork\nfirst\nmore\n');
+  });
+
+  it('is lost with a warning when a completed step did not commit it', async () => {
+    const { output, warnings } = await run(
+      async (ctx) => {
+        const tree = await ctx.worktree('tree');
+        await ctx.exec('init', { shell: populate }, { worktree: tree });
+        await ctx.claude.text('one', { prompt: 'x', worktree: tree });
+        const seen = await look(ctx, 'two', tree);
+        await ctx.claude.text('alone', { prompt: 'x', worktree: true });
+        return seen;
+      },
+      {
+        async one(cwd) {
+          await writeFile(join(cwd, 'sub', 's.txt'), 'edited\n');
+          await writeFile(join(cwd, 'sub', 'new'), '');
+          await writeFile(join(cwd, 'sub', 'some.log'), '');
+          await writeFile(join(cwd, 'sub', 'nested', 'new'), '');
+        },
+        async alone(cwd) {
+          await at(cwd, ...allow, 'submodule', '--quiet', 'update', '--init', '--recursive');
+          // `sub` does not record the new commit, and tells Git to call that no change.
+          const identity = ['-c', 'user.name=test', '-c', 'user.email=test@localhost'];
+          const nested = join(cwd, 'sub', 'nested');
+          await at(nested, ...identity, 'commit', '-q', '--allow-empty', '-m', 'mine');
+        },
+      },
+    );
+    expect(output).toBe('!! some.log\n');
+    const warning = (step: string, name: string, files: string) =>
+      `Step ${step} left changes in the submodule ${name} that it did not commit there: ${files}. A snapshot holds only the commit of a submodule, so no later step has these changes. Commit them in the submodule.`;
+    expect(warnings).toEqual([
+      warning('one', 'sub', 's.txt, new'),
+      warning('one', 'sub/nested', 'new'),
+      warning('alone', 'sub', 'nested'),
+    ]);
+  });
+
+  it('stays without a warning when the hook or `setup` put it there', async () => {
+    const seen: string[] = [];
+    const { warnings } = await run(
+      async (ctx) => {
+        const tree = await ctx.worktree('tree');
+        for (const id of ['one', 'two', 'three'])
+          await ctx.exec(id, { shell: 'echo x >> sub/built/x; exit 0' }, { worktree: tree });
+        await ctx.claude.text('alone', { prompt: 'x', worktree: true });
+      },
+      {
+        async alone(cwd) {
+          seen.push(await at(join(cwd, 'sub'), 'status', '--porcelain'));
+        },
+      },
+      {
+        keep: 'all',
+        async setup({ path, stepId }) {
+          if (stepId === 'two') seen.push(await at(join(path, 'sub'), 'status', '--porcelain'));
+          await writeFile(join(path, 'sub', 's.txt'), 'patched\n');
+          await writeFile(join(path, 'sub', 'by-setup'), '');
+        },
+      },
+      {
+        'worktree.created': `${populate}; mkdir sub/built sub/nested/built; touch sub/built/x sub/nested/built/x; echo hook >> sub/nested/s.txt`,
+      },
+    );
+    // The hook ran once. What it changed in a tracked file is undone at once, as in the checkout.
+    expect(seen).toEqual(['?? built/', ' M s.txt\n?? built/\n?? by-setup']);
+    const undone = (step: string): unknown =>
+      expect.stringContaining(
+        `Step ${step}: the hook worktree.created changed tracked files: sub/nested/s.txt. The runtime restored`,
+      );
+    expect(warnings).toEqual([undone('tree'), undone('alone')]);
+    const { worktrees } = await record();
+    const cache = Object.values(worktrees?.caches ?? {}).find(({ created }) => created);
+    expect(cache?.created?.paths).toEqual(['sub/built', 'sub/nested/built']);
+  });
+
+  it.for(['.git', 'store'])(
+    'is left alone where a `.git` file names another repository, in %s',
+    async (name) => {
+      const theirs = join(directory, 'theirs');
+      const store = join(theirs, name);
+      const source = join(directory, 'source');
+      await command('clone', '-q', `--separate-git-dir=${store}`, source, join(theirs, 'files'));
+      const { output } = await run(async (ctx) => {
+        const tree = await ctx.worktree('tree');
+        const foreign = `echo 'gitdir: ${store}' > sub/.git; echo half > sub/s.txt; git -C sub add s.txt; exit 1`;
+        await ctx.exec('one', { shell: foreign }, { worktree: tree, ...fails });
+        return (await ctx.exec('two', ['cat', 'sub/s.txt'], { worktree: tree, overflow: 'fail' }))
+          .stdout;
+      });
+      expect(output).toBe('half\n');
+      // What the step staged there is not the runtime's to undo either.
+      expect(await at(join(theirs, 'files'), 'diff', '--cached', '--name-only')).toBe('s.txt');
+    },
+  );
+
+  it('stays at its commit one level down when the new one was not fetched', async () => {
+    const { output, warnings } = await run(async (ctx) => {
+      const tree = await ctx.worktree('tree');
+      await ctx.exec('init', { shell: populate }, { worktree: tree });
+      const [inner, source] = [join(directory, 'inner'), join(directory, 'source')];
+      await at(inner, 'commit', '-q', '--allow-empty', '-m', 'second');
+      await at(join(source, 'nested'), ...allow, 'pull', '-q');
+      // Newer versions of Git add a submodule whose changes they are told to ignore only with --force.
+      await at(source, 'add', '--force', 'nested');
+      await at(source, 'commit', '-qm', 'second');
+      const move =
+        'git -C sub fetch -q --no-recurse-submodules; git -C sub checkout -q origin/main; git -C sub/nested log -1 --format=%s';
+      await ctx.exec('move', { shell: move }, { worktree: tree });
+      const broken = 'echo half >> sub/nested/s.txt; touch sub/nested/new; exit 1';
+      await ctx.exec('broken', { shell: broken }, { worktree: tree, ...fails });
+      const subjects =
+        'git -C sub log -1 --format=%s; git -C sub/nested log -1 --format=%s; git -C sub/nested status --porcelain';
+      return (await ctx.exec('look', { shell: subjects }, { worktree: tree, overflow: 'fail' }))
+        .stdout;
+    });
+    expect(output).toBe('second\nfirst\n');
+    expect(warnings).toEqual([
+      'Step move left changes in the submodule sub that it did not commit there: nested. A snapshot holds only the commit of a submodule, so no later step has these changes. Commit them in the submodule.',
+      expect.stringMatching(
+        /^The submodule \/.*\/sub\/nested stays at another commit than the one that sub records, because its repository does not have that commit or is not in this checkout\./u,
+      ),
+    ]);
+  });
+
+  it('gets no warning for what was there when a resume finishes the step with its report', async () => {
+    const attempts: number[] = [];
+    const step = (rule: string) => (ctx: WorkflowContext) =>
+      ctx.claude.value('one', {
+        prompt: 'x',
+        worktree: true,
+        answerBy: 'report',
+        schema: z.object({ id: z.string().refine((id) => id.startsWith(rule)) }),
+      });
+    const start = (rule: string, more: Partial<RunOptions> = {}) =>
+      run(
+        step(rule),
+        {
+          async one(cwd, attempt, { report }) {
+            attempts.push(attempt);
+            await writeFile(join(cwd, 'sub', 'mine'), '');
+            await report?.submit({ id: 'A' });
+          },
+        },
+        { setup: ({ path }) => writeFile(join(path, 'sub', 'by-setup'), '') },
+        { 'worktree.created': `${populate}; mkdir sub/built; touch sub/built/x` },
+        more,
+      );
+    await expect(start('T')).rejects.toThrow('Invalid input');
+    const { output, warnings } = await start('A', { resume: true });
+    expect([output, attempts]).toEqual([{ id: 'A' }, [1]]);
+    expect(warnings).toEqual([
+      'Step one left changes in the submodule sub that it did not commit there: mine. A snapshot holds only the commit of a submodule, so no later step has these changes. Commit them in the submodule.',
+    ]);
+  });
+
+  it('costs no command in a repository without submodules', async () => {
+    const inside = () =>
+      commands.filter((line) => /--ignore-submodules=none|\.gitmodules/u.test(line)).length;
+    const body = async (ctx: WorkflowContext) => {
+      const tree = await ctx.worktree('tree');
+      await ctx.exec('one', { shell: 'touch new' }, { worktree: tree });
+      await ctx.claude.text('two', { prompt: 'x', worktree: tree });
+    };
+    const setup = () => undefined;
+    const hooks = { 'worktree.created': 'true' };
+    await run(body, {}, { setup }, hooks);
+    expect(inside()).toBeGreaterThan(0);
+    await command('rm', '-q', 'sub', '.gitmodules');
+    await command('commit', '-qm', 'no submodules');
+    commands.length = 0;
+    await run(body, {}, { setup }, hooks, { runId: 'without' });
+    expect(commands.length).toBeGreaterThan(0);
+    expect(inside()).toBe(0);
+  });
+});
+
+describe('a copy of a whole linked worktree, with its `.git` file (#967)', () => {
+  let linked: string;
+  it.beforeEach(async () => {
+    linked = join(directory, 'linked');
+    await command('worktree', 'add', '-q', '-b', 'mine', linked);
+    await writeFile(join(linked, 'a.txt'), 'staged\n');
+    await at(linked, 'add', 'a.txt');
+    await writeFile(join(linked, 'a.txt'), 'open edit\n');
+  });
+  it.afterEach(async () => {
+    expect(await at(linked, 'status', '--porcelain', '--branch')).toBe('## mine\nMM a.txt');
+    expect(await at(linked, 'show', ':a.txt')).toBe('staged');
+    // The checkouts of the run could be removed.
+    expect(await command('worktree', 'list')).not.toContain('caches');
+  });
+  const copy = () => `cp -a '${linked}/.' .`;
+  const head = async (ctx: WorkflowContext, worktree: WorktreeHandle) =>
+    (
+      await ctx.exec('head', ['git', 'status', '--porcelain', '--branch'], {
+        worktree,
+        overflow: 'fail',
+      })
+    ).stdout;
+  const put = (source: string) =>
+    expect.stringMatching(
+      new RegExp(`^${source} replaced the \\.git file in .* with the one of ${linked}\\.`, 'u'),
+    ) as unknown;
+  const clean = '## HEAD (no branch)\n';
+  const more = { cwd: '' };
+
+  it.beforeEach(() => {
+    more.cwd = linked;
+  });
+
+  it('by the hook changes nothing in the original', async () => {
+    const { output, warnings } = await run(
+      async (ctx) => head(ctx, await ctx.worktree('tree')),
+      {},
+      {},
+      { 'worktree.created': copy() },
+      more,
+    );
+    expect(output).toBe(clean);
+    expect(warnings).toContainEqual(put('Step tree: the hook worktree\\.created'));
+  });
+
+  it('by `worktrees.setup` changes nothing in the original', async () => {
+    const { warnings } = await run(
+      async (ctx) => head(ctx, await ctx.worktree('tree')),
+      {},
+      { setup: ({ path }) => cp(linked, path, { recursive: true, force: true }) },
+      {},
+      more,
+    );
+    expect(warnings).toContainEqual(put('Step head: worktrees\\.setup'));
+  });
+
+  it('by a step or an agent is captured in the checkout, and changes nothing in the original', async () => {
+    const { output, warnings } = await run(
+      async (ctx) => {
+        const tree = await ctx.worktree('tree');
+        await ctx.exec(
+          'one',
+          { shell: `${copy()}; exit 1` },
+          { worktree: tree, onError: 'return' },
+        );
+        const between = await head(ctx, tree);
+        const { worktree } = await ctx.claude.text('agent', { prompt: 'x', worktree: true });
+        return { between, files: worktree.files };
+      },
+      { agent: (cwd) => cp(linked, cwd, { recursive: true, force: true }) },
+      {},
+      {},
+      more,
+    );
+    expect(output).toEqual({ between: clean, files: [{ path: 'a.txt', status: 'modified' }] });
+    expect(warnings).toContainEqual(put('An earlier step'));
+    expect(warnings).toContainEqual(put('Step agent'));
+  });
+});
+
 describe("a submodule of the user's main checkout", () => {
   let theirs: string, head: string;
   /** `vendor` holds only a submodule, in which the user has a branch and an open edit. */
@@ -403,6 +744,16 @@ describe("a submodule of the user's main checkout", () => {
       return (await ctx.claude.text('two', { prompt: 'x', worktree: tree })).worktree;
     });
     expect(output).toMatchObject(unchanged);
+  });
+
+  it('is not touched when a linked worktree of it is reset', async () => {
+    const { output } = await run(async (ctx) => {
+      const tree = await ctx.worktree('tree');
+      const linked = `git -C '${theirs}' worktree add -q --detach "$PWD/vendor/sub"; echo half > vendor/sub/s.txt; exit 1`;
+      await ctx.exec('one', { shell: linked }, { worktree: tree, onError: 'return' });
+      return (await ctx.exec('two', ['cat', 'vendor/sub/s.txt'], { worktree: tree })).stdout;
+    });
+    expect(output).toBe('first\n');
   });
 
   it('is not written to through a `.git` file, and the run stops', async () => {

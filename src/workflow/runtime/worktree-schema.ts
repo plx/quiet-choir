@@ -161,7 +161,8 @@ export interface WorktreeLedger {
        * preparation counts everything it finds, even if nothing prepares checkouts any more. So a
        * handle that was never prepared has an empty list. A per-call checkout has the list only if its
        * agent answers with a report, and only until its files are captured, because a resume may have
-       * to do that.
+       * to do that. For such an agent the list also names what was uncommitted in the submodules
+       * before it started, so that a resume does not take it for the agent's.
        */
       preparedPaths?: readonly string[];
       /**
@@ -177,7 +178,7 @@ export interface WorktreeLedger {
       created?: {
         /** `files`: the ignored files were copied. `hook`: `worktree.created` succeeded. */
         readonly steps: readonly ('files' | 'hook')[];
-        /** Relative to the checkout root. */
+        /** Relative to the checkout root, also the untracked ones inside a submodule. */
         readonly paths: readonly string[];
       };
       /**

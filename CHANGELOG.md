@@ -2,6 +2,38 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Keep a checkout's own `.git` file (#967; amends ADR 0022). When a hook, a command or an agent
+  copied a whole linked worktree into the checkout, its `.git` file came along, and the runtime's
+  next Git command there detached the user's branch and replaced their index. The runtime now puts
+  the file back first, with a warning.
+- Undo what a failed step did inside a submodule before the next step on a handle (#961; amends ADR
+  0022). Changed and new files in a submodule stayed, so the next step found half of a failed one.
+  The reset of a `ctx.worktree` handle now covers every submodule with a checkout of its own there,
+  at any depth. Ignored files stay, and so does what the copied files and the hook left. The reset
+  also removes the uncommitted changes of a step that succeeded, because a snapshot holds only the
+  commit of a submodule: the run now warns about them, also for a call with `worktree: true`. Let
+  the agent commit in the submodule. A tracked file that the hook `worktree.created` changes in a
+  submodule is put back with a warning; patch submodules in `worktrees.setup`. A submodule inside a
+  submodule keeps its commit, with a warning, when its repository does not have the recorded one. A
+  repository without `.gitmodules` runs no further Git command.
+- Give a Claude call that ran into a time limit of Claude Code itself the kind `timeout` (#962;
+  amends ADR 0007). It was `unknown`, so `retry: { on: ['transient'] }` did not repeat it. The
+  adapter reads `request_timeout`, `no_response` and `stream_idle_timeout` in the field `api_error`,
+  and `usage_limit_reached` as `rate-limit`. For a stalled answer Claude Code fills in no such
+  field, so its sentence `API Error: stream idle: no bytes for ...` is read. Other values stay
+  `unknown`. A failure that is already saved keeps its kind.
+- Let a Claude call's `effort` win over `CLAUDE_CODE_EFFORT_LEVEL` (#959; amends ADR 0043). Claude
+  Code takes that variable first, so on the machine of a person who had it set, a role with
+  `effort: 'low'` ran at their level, and the attempt still recorded `low`. The variable is now
+  removed from a call that names an `effort`, for itself or for one of its `agents`. Other calls
+  still use it as the default. To keep it for a call with an `effort`, set it in the call's
+  `env.set`. `CLAUDE_CODE_SUBAGENT_MODEL` stays: Claude Code uses it only for subagents that name no
+  model.
+- Start another session after a changed refinement (#958; amends ADR 0025). A step that failed twice
+  in the same way was refused although the broken Zod refinement had been corrected, because a
+  refinement is in no JSON Schema. A session from before the last accepted code change no longer
+  counts as one of two equal failures. It still counts toward the limit of 3 sessions. After 3
+  sessions, the message says that a changed refinement alone starts no new count.
 - Finish an agent step with the report that its last session left, without a new session (#23;
   amends ADR 0071, 0005, 0006, 0007, 0022, 0024 and 0025). This is for calls with
   `answerBy: 'report'`. A resume uses an accepted report when quiet-choir died, or could not write

@@ -1,5 +1,6 @@
 import type { Stats } from 'node:fs';
-import { lstat, realpath, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { lstat, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { WorktreeLedger } from './worktree-schema.js';
 import { ConfigurationError } from './configuration-error.js';
@@ -77,6 +78,45 @@ export async function deleteOwnedCache(
 /** Whether a checkout has no `.git` file, as when its removal or creation was stopped. @internal */
 export async function isUnlinked(path: string): Promise<boolean> {
   return (await lstatIfPresent(join(path, '.git'))) === undefined;
+}
+
+/** The checkout that a registration belongs to, or undefined when it names none. */
+async function registeredCheckout(metadata: string): Promise<string | undefined> {
+  const backlink = await readFile(join(metadata, 'gitdir'), 'utf8').catch(() => undefined);
+  if (!backlink?.trim()) return undefined;
+  const checkout = dirname(resolve(metadata, backlink.trimEnd()));
+  return realpath(checkout).catch(() => checkout);
+}
+
+/**
+ * Put the `.git` file of the checkout at `path` back when it names the registration of another
+ * checkout, as after a copy of a whole linked worktree. Every Git command in the checkout would
+ * otherwise change the `HEAD` and the index of that other one, which is usually the user's. Reads two
+ * small files when nothing is wrong. Returns the other checkout, or undefined. @internal
+ */
+export async function repairGitFile(path: string, common: string): Promise<string | undefined> {
+  const file = join(path, '.git');
+  // A directory here, or no file, is a repository of its own or none, and never the user's.
+  const pointer = await readFile(file, 'utf8').catch(() => undefined);
+  const target = /^gitdir: (.+)\n?$/u.exec(pointer ?? '')?.[1];
+  const other = target && (await registeredCheckout(resolve(path, target)));
+  if (!other || other === path) return undefined;
+  const registrations = join(common, 'worktrees');
+  for (const name of await readdir(registrations)) {
+    const metadata = join(registrations, name);
+    if ((await registeredCheckout(metadata)) !== path) continue;
+    const temporary = `${file}-${randomUUID()}`;
+    try {
+      await writeFile(temporary, `gitdir: ${metadata}\n`, { flag: 'wx' });
+      await rename(temporary, file);
+    } finally {
+      await rm(temporary, { force: true });
+    }
+    return other;
+  }
+  throw new ConfigurationError(
+    `The .git file in the worktree checkout ${path} is that of ${other}, and the checkout has no registration of its own. Delete the directory and resume.`,
+  );
 }
 
 // `.git`, `gitdir` and `commondir` are all small control files Git itself writes atomically.

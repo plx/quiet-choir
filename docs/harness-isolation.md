@@ -268,12 +268,20 @@ variables (`ANTHROPIC_*`, `OPENAI_*`, `CODEX_API_KEY`) and config-home paths (`C
 or `context.exec` that launches an agent CLI opts in with `scrubEnv`
 ([commands](command-effects.md)).
 
+`CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_CODE_SUBAGENT_MODEL` are the person's own defaults, and
+Claude Code would take the first one before a call's `effort`. So the adapter removes
+`CLAUDE_CODE_EFFORT_LEVEL` when the call, or one of its `agents`, names an `effort`; otherwise
+Claude Code uses it. `CLAUDE_CODE_SUBAGENT_MODEL` always stays, because Claude Code uses it only for
+a subagent that names no `model`. A value in `env.set` counts in any case, and `scrubEnv: false`
+keeps both.
+
 Harness metadata records observed names for `ANTHROPIC_*`, `OPENAI_*`, `CLAUDE_CODE_USE_*`, Claude
 effort/subagent-model/OAuth/config-home variables, `MAX_THINKING_TOKENS`, `CODEX_HOME`, and
-`CODEX_API_KEY`. It also records names actually removed by scrubbing. Resume warns if these name
-sets change on the first live call; credential rotation under the same name is not fingerprinted.
-Completed-only replay does not probe the environment. Values may still appear if workflow code or an
-agent deliberately returns or logs them; old checkpoints are not retroactively scrubbed.
+`CODEX_API_KEY`. It also records names actually removed by scrubbing, but not the effort variable
+that one call removes, because other calls of the run use it. Resume warns if these name sets change
+on the first live call; credential rotation under the same name is not fingerprinted. Completed-only
+replay does not probe the environment. Values may still appear if workflow code or an agent
+deliberately returns or logs them; old checkpoints are not retroactively scrubbed.
 
 Changing the resolved mode is a semantic change, not a raisable execution policy. Runs from before
 this default was introduced have incompatible completed agent fingerprints, including original
@@ -289,7 +297,8 @@ installed CLIs. It last passed on Linux with Claude 2.1.283, 2.1.290, 2.1.293, 2
 keys. Keep `TMPDIR` outside `/tmp/claude-<uid>`, where Claude 2.1.335 and later load no `CLAUDE.md`;
 the script refuses to run there. It confirms hook and project-instruction suppression, explicit
 settings/MCP/plugin/prompt/tool opt-ins, outside-read denial and `addDirs` restoration, protected
-settings-write denial, and Codex's explicit provider override. For restricted Codex it also records,
+settings-write denial, that a call's effort wins over the person's own (checked with Claude 2.1.283,
+2.1.335 and 2.1.358), and Codex's explicit provider override. For restricted Codex it also records,
 without asserting, whether canaries in a user and a project `AGENTS.md` reach the request body and
 whether the request lists a user skill (`userInstructionsReachedRequest`,
 `projectInstructionsReachedRequest` and `userSkillReachedRequest`, all true on every version above,

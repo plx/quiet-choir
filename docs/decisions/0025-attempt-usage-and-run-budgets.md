@@ -145,5 +145,17 @@ answered (`attemptHistory[].simulated`) adds nothing either: nothing was spent, 
 the flags of the real run must not fail on its nominal caps. Codex has no price and no such cap per
 call, and a run with a cost cap says so when it starts.
 
+**Changed on 2026-12-24 (#958).** Only sessions since the last accepted code change can be equal
+failures. A Zod refinement is in no JSON Schema, so a changed refinement leaves the fingerprint as
+it is, and the message told people to change a rule that they had already changed. The run already
+records when a resume accepted a code change (`codeChanges[].at`), and that is compared with the
+start of each attempt. Which rule changed is not known, so any accepted change counts. The earlier
+sessions still count toward the limit, so an agent that edits and resumes in a loop stops at three.
+A mapper that a settled map accepted (an entry with `map`) does not count: it is recorded in the
+middle of an execution, together with the change of the source that contains it. The messages name
+what helps in each case: after three sessions they say that a changed refinement alone starts no new
+count. They say it after two equal failures as well when an embedding application passes neither
+`source` nor `fingerprint`, because such a run has no code change to accept.
+
 Counting only tick's own kills in its crash counter would have been smaller. It would do nothing
 about an operator, often an agent, who follows the advice to resume.

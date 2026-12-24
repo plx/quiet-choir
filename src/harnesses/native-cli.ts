@@ -54,6 +54,7 @@ import { userHomeOf } from './instruction-files.js';
 import { claudeUsage } from './usage.js';
 import {
   childEnvironment,
+  claudeCallScrub,
   validateScrubEnvironment,
   type ScrubEnvironment,
 } from './environment.js';
@@ -424,9 +425,15 @@ export class NativeCliHarness implements Harness {
         }),
     );
     const { scrubEnv } = this.options;
+    const overriding =
+      input.harness !== 'claude'
+        ? []
+        : claudeReview
+          ? claudeReviewScrub
+          : claudeCallScrub(input.options);
     const environment = childEnvironment(
       request.options.env,
-      claudeReview && scrubEnv !== false ? [...(scrubEnv ?? []), ...claudeReviewScrub] : scrubEnv,
+      scrubEnv === false ? false : [...(scrubEnv ?? []), ...overriding],
     ).env;
     // A private home copies auth.json from the home this child would otherwise use.
     const invocation = await materializeInvocation(

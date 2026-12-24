@@ -318,12 +318,15 @@ as text. Its adapter reads the status from the start of Codex's own messages
 model at capacity as `overloaded`, and a missing login or one that Codex cannot renew
 (`Your access token could not be refreshed ...`) as `authentication`. A connection that Claude Code
 or Codex names as failed or lost is `network`, also when a time limit stops a Codex that was still
-waiting for the network. Other messages are never guessed: a spent quota and, on newer Codex
-versions, an unknown model are `unknown`. Custom adapters can set `HarnessErrorDetails.kind`, or
-`ProtocolFailure.kind` from their protocol parser; the first wins over the second, which wins over
-the HTTP status; an adapter kind of `configuration` is classified `unknown`, since that kind is
-reserved for a `ConfigurationError`. Broadly typed options with a dynamic `onError` produce a union
-result; preserve the literal mode (or explicitly use `onError: 'throw'`) to narrow it.
+waiting for the network. When Claude Code gives up on a request by its own time limit
+(`Request timed out ...`, `API Error: stream idle ...`), the kind is `timeout`; raising the step's
+`timeoutMs` does not help there, so set the limit in the call's `env.set`. Other messages are never
+guessed: a spent quota and, on newer Codex versions, an unknown model are `unknown`. Custom adapters
+can set `HarnessErrorDetails.kind`, or `ProtocolFailure.kind` from their protocol parser; the first
+wins over the second, which wins over the HTTP status; an adapter kind of `configuration` is
+classified `unknown`, since that kind is reserved for a `ConfigurationError`. Broadly typed options
+with a dynamic `onError` produce a union result; preserve the literal mode (or explicitly use
+`onError: 'throw'`) to narrow it.
 
 Do not use `Promise.race` or `Promise.any` over durable operations. Replay timing can pick a
 different winner, and the runner drains losing work instead of cancelling it. Use an agent's

@@ -236,6 +236,11 @@ and every `CLAUDE_PLUGIN_*`, `CODEX_INTERNAL_*`, `CODEX_COMPANION_*` and `CLAUDE
 or `context.exec` that launches an agent CLI opts in with `scrubEnv`
 ([commands](commands-files.md)).
 
+`CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_CODE_SUBAGENT_MODEL` are the person's own defaults. The first
+is removed when the call, or one of its `agents`, names an `effort`, because Claude Code would take
+it first; otherwise Claude Code uses it. The second always stays: Claude Code uses it only for a
+subagent that names no `model`. A value in `env.set` counts in any case.
+
 Harness metadata records observed names for `ANTHROPIC_*`, `OPENAI_*`, `CLAUDE_CODE_USE_*`, Claude
 effort/subagent-model/OAuth/config-home variables, `MAX_THINKING_TOKENS`, `CODEX_HOME`, and
 `CODEX_API_KEY`. It also records names actually removed by scrubbing. Resume warns if these name

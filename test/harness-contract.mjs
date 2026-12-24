@@ -59,10 +59,14 @@ const codexHttpFailures = {
     'authentication',
   ],
 };
-/** What each program must print when its connection is cut in every answer: kind `network`. */
-const lostConnections = {
-  'claude-connection-lost': 'API Error: Connection',
-  'codex-connection-lost': 'stream disconnected before completion: ',
+/** What each program must print when no answer is ever complete, and its kind. */
+const brokenAnswers = {
+  // Every answer is cut.
+  'claude-connection-lost': ['API Error: Connection', 'network'],
+  'codex-connection-lost': ['stream disconnected before completion: ', 'network'],
+  // The server never answers, or says nothing more inside an answer.
+  'claude-request-timeout': ['Request timed out', 'timeout'],
+  'claude-stream-idle': ['API Error: stream idle: no bytes for 10000ms', 'timeout'],
 };
 const scenarios = review
   ? [...claudeReviewScenarios, ...codexReviewScenarios]
@@ -86,7 +90,7 @@ const scenarios = review
           'codex-invalid-schema',
           'codex-reconnect-success',
           // A stream capture of them would hold the same bytes.
-          ...(stream ? [] : [...Object.keys(codexHttpFailures), ...Object.keys(lostConnections)]),
+          ...(stream ? [] : [...Object.keys(codexHttpFailures), ...Object.keys(brokenAnswers)]),
         ];
 assert(
   process.argv
@@ -372,8 +376,14 @@ try {
             DISABLE_TELEMETRY: '1',
             DISABLE_ERROR_REPORTING: '1',
             DISABLE_AUTOUPDATER: '1',
-            // By default it tries for about three minutes.
+            // By default it tries for about three minutes, and waits for minutes each time.
             ...(name === 'claude-connection-lost' ? { CLAUDE_CODE_MAX_RETRIES: '1' } : {}),
+            ...(name === 'claude-request-timeout'
+              ? { CLAUDE_CODE_MAX_RETRIES: '0', API_TIMEOUT_MS: '3000' }
+              : {}),
+            ...(name === 'claude-stream-idle'
+              ? { CLAUDE_CODE_MAX_RETRIES: '0', CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS: '10000' }
+              : {}),
           }
         : {
             CODEX_HOME: config,
@@ -500,13 +510,14 @@ try {
         );
         assert.equal(kind, expectedKind, `${name}: ${parsed.failure.reason}`);
       }
-      if (Object.hasOwn(lostConnections, name)) {
-        failureText = lostConnections[name];
+      if (Object.hasOwn(brokenAnswers, name)) {
+        let expectedKind;
+        [failureText, expectedKind] = brokenAnswers[name];
         assert(
           parsed.failure.reason.startsWith(failureText),
           `${name}: ${provider} prints another message: ${parsed.failure.reason}`,
         );
-        assert.equal(kind, 'network', `${name}: ${parsed.failure.reason}`);
+        assert.equal(kind, expectedKind, `${name}: ${parsed.failure.reason}`);
       }
       if (name === 'codex-reconnect-success')
         assert(parsed.response.warnings.some((warning) => /Reconnecting/u.test(warning)));

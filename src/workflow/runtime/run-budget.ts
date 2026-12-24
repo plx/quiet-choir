@@ -332,7 +332,7 @@ export class RunBudget {
     caught: boolean,
   ): RunBudgetExceededError {
     if (this.#error) return this.#error;
-    const { change, errorKind, newCount } = refusalAdvice(stepId, refusal);
+    const { change, errorKind, newCount } = refusalAdvice(this.#record, stepId, refusal);
     return this.#latch(
       {
         stepId,

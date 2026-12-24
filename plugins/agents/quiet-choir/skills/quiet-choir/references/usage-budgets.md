@@ -136,9 +136,11 @@ Step plan failed twice in the same way (items.*.id: should be numbered). 2 sessi
 
 **When you see this, do not just resume.** Change what the message names, then resume with
 `--accept-code-change`: a changed prompt, schema, model or effort starts a new count, and so does
-raising the limit that ended the last session (`maxTurns`, `maxBudgetUsd`, `timeoutMs`). If the
-cause was outside the workflow, such as an expired login, fix it and resume with the flag from the
-message. The failure document's `next` has both commands.
+raising the limit that ended the last session (`maxTurns`, `maxBudgetUsd`, `timeoutMs`). After two
+equal failures, any accepted code change, also of only a Zod refinement, gives the step its third
+session. A changed refinement alone starts no new count, so after 3 sessions it does not help. If
+the cause was outside the workflow, such as an expired login, fix it and resume with the flag from
+the message. The failure document's `next` has both commands.
 
 `--max-step-agent-attempts N|off` (embedded `maxStepAgentAttempts`) on execute, start or resume
 changes the limit and is saved with the run. A limit above 3, or `off`, also allows equal failures.

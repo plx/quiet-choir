@@ -4,8 +4,10 @@ Both providers take one `effort` field. Claude accepts `'low' | 'medium' | 'high
 and maps it to `--effort`; Codex also accepts `'none'` and `'minimal'` and sends it as
 `model_reasoning_effort`. A raw call's `effort` replaces one inherited from `defaults`; a roster
 entry's `effort` is fixed, so a variant needs its own entry. Omission uses native defaults under the
-selected configuration mode. Accepted enum values do not guarantee support for every model. Each
-attempt records `requested.model` and `requested.effort`, using `"inherited"` for omissions.
+selected configuration mode, and for Claude also `CLAUDE_CODE_EFFORT_LEVEL` in your environment,
+which a named `effort` [switches off](harness-isolation.md#environment-and-diagnostics). Accepted
+enum values do not guarantee support for every model. Each attempt records `requested.model` and
+`requested.effort`, using `"inherited"` for omissions.
 
 ## Typed controls
 
@@ -332,8 +334,27 @@ it from what each program says itself:
   the last thing it printed when `timeoutMs` or `idleTimeoutMs` stops it, the failure is `network`
   and not a timeout.
 
-A rejected certificate, an answer that stalls and a proxy that returns a broken answer stay
-`unknown`, or `timeout` when a time limit ends the call.
+A rejected certificate and a proxy that returns a broken answer stay `unknown`. So does a Codex
+answer that stalls, unless a time limit ends the call as `timeout`.
+
+## Failures that Claude Code names itself
+
+Claude Code also has time limits of its own on a request, such as `API_TIMEOUT_MS`, and gives up
+when an answer stalls. Beside the HTTP status, the adapter reads these values of `api_error`:
+
+| `api_error`                                             | Kind         |
+| ------------------------------------------------------- | ------------ |
+| `connection_failed`, `computer_slept`                   | `network`    |
+| `request_timeout`, `no_response`, `stream_idle_timeout` | `timeout`    |
+| `usage_limit_reached`                                   | `rate-limit` |
+
+Every other value says nothing about the kind, also one that a later version adds. Without the field
+the adapter reads the fixed sentences `Request timed out` (2.1.283) and
+`API Error: stream idle: no bytes for <n>ms` (2.1.283, 2.1.335 and 2.1.358) as `timeout`. For such a
+`timeout`, raising the step's `timeoutMs` does not help: the limit is Claude Code's own. Set it in
+the call's `env.set`. That also changes the step, so a step with
+[no session left](usage-and-budgets.md#limit-the-sessions-of-one-step) gets a new count, which a
+change in your shell does not give.
 
 ## Failure kinds of Codex calls
 

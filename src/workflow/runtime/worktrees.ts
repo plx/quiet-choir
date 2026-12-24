@@ -2,7 +2,7 @@ import { commitTree, integrate, type CommitIdentity } from './worktree-merge.js'
 import type { MergeOptions, MergeResult, WorktreeChange } from './worktree-model.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, readdir, readlink, realpath, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, readlink, realpath, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { WorktreeGit, changedFiles, commitId } from '../../worktrees/git.js';
 import type { ProcessRunner } from './exec-model.js';
@@ -38,6 +38,7 @@ import {
   isUnlinked,
   lostRegistration,
   lstatIfPresent,
+  repairGitFile,
   repairWorktreeRegistrations,
 } from './worktree-recovery.js';
 import { acquireWorktreeAdminLock, worktreeAdminLockPath } from './worktree-admin-lock.js';
@@ -394,6 +395,16 @@ interface CheckoutUse {
   readonly reports: boolean;
 }
 
+/** The files of one submodule that are in none of its commits. */
+interface SubmoduleFiles {
+  /** Where the submodule is, from the root of the checkout that was asked about. */
+  readonly name: string;
+  /** Tracked files that differ from its commit, from the root of the submodule. */
+  readonly changed: readonly string[];
+  /** New files that Git does not ignore; a whole new directory is one name. */
+  readonly added: readonly string[];
+}
+
 /** What a {@link WorktreeLease} needs of the checkout it is on. */
 interface LeasedCheckout {
   readonly id: string;
@@ -412,6 +423,11 @@ interface LeasedCheckout {
   readonly prepared: ReadonlySet<string>;
   /** The tree that a read-only call must leave as it is. */
   readonly expected: string | undefined;
+  /**
+   * The {@link fileState} of what was uncommitted in the submodules before the effect. Empty in a
+   * checkout that a resume takes up again: there `prepared` holds the names.
+   */
+  readonly inSubmodules: ReadonlyMap<string, string>;
   readonly invocation: HarnessInvocation;
   readonly release: () => void;
 }
@@ -731,6 +747,12 @@ export class RunWorktrees {
         if (this.settings.files === 'auto')
           await administer(await this.adminKey(ledger, invocation), invocation.signal, copy);
         else await copy();
+        await this.keepGitFile(
+          ledger,
+          cache.path,
+          `Step ${context.stepId}: the command that copies ignored files (${files.name})`,
+          invocation,
+        );
         present = await this.restoreTracked(
           context,
           cache.path,
@@ -747,6 +769,12 @@ export class RunWorktrees {
           command,
           checkout,
           await this.adminKey(ledger, invocation),
+          invocation,
+        );
+        await this.keepGitFile(
+          ledger,
+          cache.path,
+          `Step ${context.stepId}: the hook worktree.created`,
           invocation,
         );
         present = await this.restoreTracked(
@@ -767,7 +795,15 @@ export class RunWorktrees {
               ...(command === null ? [] : ['hook' as const]),
             ]),
           ],
-          paths: [...new Set([...(cache.created?.paths ?? []), ...prepared])],
+          paths: [
+            ...new Set([
+              ...(cache.created?.paths ?? []),
+              ...prepared,
+              ...(await this.submoduleFiles(cache.path, context.base, invocation)).flatMap(
+                ({ name, added }) => added.map((file) => `${name}/${file}`),
+              ),
+            ]),
+          ],
         };
         // An effect has used this checkout, so a `setup` that fails now must not cost what it left.
         // In a new one `setup` counts too: it can fail because of a copied file.
@@ -777,6 +813,13 @@ export class RunWorktrees {
     }
     if (setup !== undefined || prepared === undefined) {
       await setup?.(context);
+      if (setup)
+        await this.keepGitFile(
+          ledger,
+          cache.path,
+          `Step ${context.stepId}: worktrees.setup`,
+          invocation,
+        );
       if (!captures) return new Set();
       prepared = await listed(await status());
     }
@@ -784,6 +827,23 @@ export class RunWorktrees {
     delete cache.preparing;
     await this.save();
     return new Set(prepared);
+  }
+
+  /**
+   * Put the checkout's own `.git` file back before the next Git command there, with a warning, when
+   * `source` replaced it. See {@link repairGitFile}.
+   */
+  private async keepGitFile(
+    ledger: WorktreeLedger,
+    path: string,
+    source: string,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    const other = await repairGitFile(path, await this.adminKey(ledger, invocation));
+    if (other !== undefined)
+      this.warn(
+        `${source} replaced the .git file in the worktree checkout ${path} with the one of ${other}. The runtime put it back, because Git commands in the checkout would change that other one. Leave .git out of the copy.`,
+      );
   }
 
   /** Put the index entries that match `pathspecs` back to their state in `start`. */
@@ -802,17 +862,31 @@ export class RunWorktrees {
     );
   }
 
-  /** What Git lists as different between `commit` and the checkout at `path`. */
+  /**
+   * What Git lists as different between `commit` and the checkout at `path`. A submodule whose own
+   * files changed still has the recorded commit, so it is only listed when `inside` is set.
+   */
   private async listedChanges(
     path: string,
     commit: string,
     invocation: HarnessInvocation,
+    inside = false,
   ): Promise<RawTreeChange[]> {
     const { stdout } = await this.driver().run(
       path,
-      // A submodule whose own files changed still has the recorded commit.
-      ['diff-index', '-z', '--no-renames', '--ignore-submodules=dirty', commit, '--'],
+      [
+        // The user can hide new files, and Git hands a setting from here on to each submodule.
+        ...(inside ? ['-c', 'status.showUntrackedFiles=normal'] : []),
+        'diff-index',
+        '-z',
+        '--no-renames',
+        `--ignore-submodules=${inside ? 'none' : 'dirty'}`,
+        commit,
+        '--',
+      ],
       invocation,
+      // Git also looks into a checkout that a `.git` file leads to, and must not refresh its index.
+      inside ? { env: { GIT_OPTIONAL_LOCKS: '0' } } : {},
     );
     return rawTreeChanges(stdout);
   }
@@ -913,18 +987,152 @@ export class RunWorktrees {
   }
 
   /**
+   * Whether the submodule at `directory`, in the checkout at `parent`, has a checkout of its own there.
+   * A link or a `.git` file can lead to another one, such as a submodule of the user's main checkout,
+   * whose files, index or HEAD a command here would change.
+   */
+  private async hasOwnCheckout(
+    parent: string,
+    directory: string,
+    invocation: HarnessInvocation,
+  ): Promise<boolean> {
+    const driver = this.driver();
+    const [top, git, ...rest] = (
+      await driver.text(
+        directory,
+        ['rev-parse', '--show-toplevel', '--absolute-git-dir'],
+        invocation,
+      )
+    ).split('\n');
+    if (!top || !git || rest.length || (await realpath(top)) !== directory) return false;
+    // Without a setting that says otherwise, Git takes the place of a `.git` file as the checkout,
+    // whoever the Git directory belongs to. So what counts is where that directory is.
+    const own = join(directory, '.git');
+    const found = await realpath(git);
+    if (found === own) return true;
+    // A linked worktree names its `.git` file.
+    const linked = await readFile(join(found, 'gitdir'), 'utf8').catch(() => undefined);
+    if (linked !== undefined)
+      return (await realpath(resolve(found, linked.trim())).catch(() => undefined)) === own;
+    // Git keeps the submodules of a checkout, also of a linked worktree, below its Git directory.
+    const above = await driver.text(parent, ['rev-parse', '--absolute-git-dir'], invocation);
+    return within(join(await realpath(above), 'modules'), found);
+  }
+
+  /** Whether the repository of the checkout at `directory` has `commit`. */
+  private async hasCommit(
+    directory: string,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<boolean> {
+    const { code } = await this.driver().run(
+      directory,
+      ['cat-file', '-e', `${commit}^{commit}`],
+      invocation,
+      { codes: [0, 1, 128] },
+    );
+    return code === 0;
+  }
+
+  /**
+   * The submodules of the checkout at `path` with something to look at inside: those that Git calls
+   * different from `commit`, also when only their files are (`changed`), and those that have
+   * submodules themselves. Only one with a checkout of its own counts. Without a `.gitmodules` this
+   * starts no process.
+   */
+  private async submodulesToOpen(
+    path: string,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<{ name: string; directory: string; changed: boolean }[]> {
+    if (!(await lstatIfPresent(join(path, '.gitmodules')))) return [];
+    const changed = (await this.listedChanges(path, commit, invocation, true)).flatMap((change) =>
+      change.newMode === '160000' ? [change.path] : [],
+    );
+    const names = new Set(changed);
+    // A submodule can tell Git to ignore the changes in one of its own, and then looks unchanged.
+    const declared = await this.driver().run(
+      path,
+      ['config', '--file', '.gitmodules', '-z', '--get-regexp', '^submodule\\..*\\.path$'],
+      invocation,
+      { codes: [0, 1] },
+    );
+    for (const entry of declared.stdout.split('\0').filter(Boolean)) {
+      const name = entry.slice(entry.indexOf('\n') + 1);
+      const inner = await lstatIfPresent(join(path, name, '.gitmodules')).catch(() => undefined);
+      if (inner) names.add(name);
+    }
+    const open: { name: string; directory: string; changed: boolean }[] = [];
+    for (const name of names) {
+      const directory = join(path, name);
+      // A declared path is only text, so it can also name this checkout itself or one above it.
+      if (directory === path || !within(path, directory)) continue;
+      if (await this.hasOwnCheckout(path, directory, invocation))
+        open.push({ name, directory, changed: changed.includes(name) });
+    }
+    return open;
+  }
+
+  /** What is in no commit in the submodules of the checkout at `path`, at any depth. */
+  private async submoduleFiles(
+    path: string,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<SubmoduleFiles[]> {
+    const found: SubmoduleFiles[] = [];
+    for (const { name, directory } of await this.submodulesToOpen(path, commit, invocation)) {
+      const { stdout } = await this.driver().run(
+        directory,
+        ['status', '--porcelain', '-z', '--untracked-files=normal', '--ignore-submodules=dirty'],
+        invocation,
+      );
+      const added = untrackedPaths(stdout);
+      const changed = hasTrackedChange(stdout)
+        ? (await this.trackedChanges(directory, 'HEAD', invocation)).map((change) => change.path)
+        : [];
+      if (added.length || changed.length) found.push({ name, changed, added });
+      for (const inner of await this.submoduleFiles(directory, 'HEAD', invocation))
+        found.push({ ...inner, name: `${name}/${inner.name}` });
+    }
+    return found;
+  }
+
+  /** The {@link fileState} of everything that is in no commit in a submodule of the checkout. */
+  private async submoduleStates(
+    path: string,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<Map<string, string>> {
+    const files = await this.submoduleFiles(path, commit, invocation);
+    return fileStates(
+      path,
+      files.flatMap(({ name, changed, added }) =>
+        [...changed, ...added].map((file) => `${name}/${file}`),
+      ),
+    );
+  }
+
+  /**
    * Put the submodules of the checkout at `path` to the commits that `commit` records, after
-   * {@link resetTo}. A submodule counts only when its own checkout is inside this one: a `.git` file
-   * can lead to a submodule of the user's main checkout, and nothing is written there. A link in the
-   * place of a submodule is removed, and its empty directory is made again.
+   * {@link resetTo}, and their tracked files back, at any depth. With `kept` also remove their new
+   * files, except those that the preparation put there. A submodule counts only when its own checkout
+   * is inside this one ({@link hasOwnCheckout}); nothing is written elsewhere. A link in the place of
+   * a submodule is removed, and its empty directory is made again.
+   *
+   * A submodule of the checkout itself that cannot be put back is an error, because the snapshot
+   * records its commit. One further down only stays at its commit, with a warning: an effect that
+   * succeeded can move `sub` without fetching what the new commit of `sub` records. `above` names the
+   * submodule at `path`, ending in `/`. Returns the names of the submodules further down that are not
+   * at the recorded commit now.
    */
   private async resetSubmodules(
     path: string,
     commit: string,
     invocation: HarnessInvocation,
-  ): Promise<void> {
+    kept?: ReadonlySet<string>,
+    above = '',
+  ): Promise<string[]> {
     const submodules = await this.changedSubmodules(path, commit, invocation);
-    if (!submodules.length) return;
     const populated = ({ newMode }: RawTreeChange): boolean => newMode === '160000';
     const absent = submodules.filter((change) => !populated(change));
     if (absent.length) {
@@ -934,21 +1142,45 @@ export class RunWorktrees {
     }
     for (const { path: name, oldOid } of submodules.filter(populated)) {
       const directory = join(path, name);
-      if ((await this.topLevel(directory, invocation)) === directory)
+      if (
+        (await this.hasOwnCheckout(path, directory, invocation)) &&
+        (!above || (await this.hasCommit(directory, oldOid, invocation)))
+      )
         await this.resetTo(directory, oldOid, invocation);
     }
-    const left = await this.changedSubmodules(path, commit, invocation);
-    if (left.length)
-      throw new Error(
-        `submodules at another commit: ${fileList(left.map((change) => change.path))}`,
+    const stay: string[] = [];
+    for (const submodule of await this.submodulesToOpen(path, commit, invocation)) {
+      const { name, directory } = submodule;
+      const below =
+        kept &&
+        new Set(
+          [...kept].flatMap((file) =>
+            file.startsWith(`${name}/`) ? [file.slice(name.length + 1)] : [],
+          ),
+        );
+      if (submodule.changed) {
+        // HEAD stays where it is now, so a branch that is checked out there does not move.
+        await this.resetFiles(directory, 'HEAD', invocation);
+        if (below) await this.clean(directory, below, invocation);
+      }
+      const inside = `${above}${name}/`;
+      stay.push(...(await this.resetSubmodules(directory, 'HEAD', invocation, below, inside)));
+    }
+    const left = submodules.length ? await this.changedSubmodules(path, commit, invocation) : [];
+    const moved = left.map((change) => change.path);
+    if (moved.length && !above) throw new Error(`submodules at another commit: ${fileList(moved)}`);
+    for (const name of moved)
+      this.warn(
+        `The submodule ${join(path, name)} stays at another commit than the one that ${above.slice(0, -1)} records, because its repository does not have that commit or is not in this checkout. A step that needs the commit has to fetch it, for example with git submodule update --init --recursive.`,
       );
+    return [...stay, ...moved.map((name) => `${above}${name}`)];
   }
 
   /**
-   * Put HEAD, tracked files and submodules back to the starting commit, if `source` changed them,
-   * with a warning: such a change would otherwise count as the agent's, or vanish before a handle's
-   * first step. Returns the checkout's `status`, taken after that. What cannot be put back is a
-   * configuration failure.
+   * Put HEAD, tracked files and submodules, also the tracked files in those, back to the starting
+   * commit, if `source` changed them, with a warning: such a change would otherwise count as the
+   * agent's, or vanish before a handle's first step. Returns the checkout's `status`, taken after
+   * that. What cannot be put back is a configuration failure.
    */
   private async restoreTracked(
     context: WorktreeSetupContext,
@@ -970,28 +1202,34 @@ export class RunWorktrees {
         : (await git.text(path, ['rev-parse', 'HEAD'], invocation)) === base
           ? undefined
           : 'moved HEAD';
-    if (moved === undefined && !hasTrackedChange(present)) return present;
+    const inside = (await this.submoduleFiles(path, base, invocation)).flatMap(
+      ({ name, changed }) => changed.map((file) => `${name}/${file}`),
+    );
+    if (moved === undefined && !hasTrackedChange(present) && !inside.length) return present;
     const changed = await this.trackedChanges(path, base, invocation);
-    if (!changed.length && moved === undefined) return present;
-    const did = [
-      ...(changed.length
-        ? [`changed tracked files: ${fileList(changed.map((change) => change.path))}`]
-        : []),
-      ...(moved === undefined ? [] : [moved]),
-    ].join(' and ');
+    if (!changed.length && moved === undefined && !inside.length) return present;
+    const names = [...changed.map((change) => change.path), ...inside];
+    const did = (files: readonly string[]): string =>
+      [
+        ...(files.length ? [`changed tracked files: ${fileList(files)}`] : []),
+        ...(moved === undefined ? [] : [moved]),
+      ].join(' and ');
+    let stay: readonly string[];
     try {
       await this.resetTo(path, base, invocation);
-      await this.resetSubmodules(path, base, invocation);
+      stay = await this.resetSubmodules(path, base, invocation);
     } catch (cause) {
       if (cause instanceof CheckpointError || invocation.signal.aborted) throw cause;
       throw new ConfigurationError(
-        `${source[0]?.toUpperCase() ?? ''}${source.slice(1)} ${did} in the new checkout ${path}, and the runtime could not restore the starting commit, so the step did not start: ${causeText(cause).replace(/\.$/u, '')}. What prepares a checkout may only add files that Git ignores or does not track. Change the command and resume.`,
+        `${source[0]?.toUpperCase() ?? ''}${source.slice(1)} ${did(names)} in the new checkout ${path}, and the runtime could not restore the starting commit, so the step did not start: ${causeText(cause).replace(/\.$/u, '')}. What prepares a checkout may only add files that Git ignores or does not track. Change the command and resume.`,
         { cause },
       );
     }
-    this.warn(
-      `Step ${context.stepId}: ${source} ${did}. The runtime restored the starting commit. What prepares a checkout may only add files that Git ignores or does not track.`,
-    );
+    const restored = did(names.filter((name) => !stay.includes(name)));
+    if (restored)
+      this.warn(
+        `Step ${context.stepId}: ${source} ${restored}. The runtime restored the starting commit. What prepares a checkout may only add files that Git ignores or does not track.`,
+      );
     return status();
   }
 
@@ -1144,6 +1382,35 @@ export class RunWorktrees {
         this.warn(
           `Step ${id} captured symlink ${link.path} -> ${target}, which points outside the repository; create it from worktrees.setup or list it in worktrees.captureExclude to keep it out of the snapshot.`,
         );
+    }
+  }
+
+  /**
+   * Warn about what the effect left uncommitted in a submodule. It is in no snapshot, and the reset
+   * before the next effect removes it. What was there before the effect, and what the preparation put
+   * there, does not count.
+   */
+  private async warnUncommitted(
+    { id, cache, start, prepared, inSubmodules: before }: LeasedCheckout,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    const { path } = cache;
+    const kept = new Set([...(cache.created?.paths ?? []), ...prepared]);
+    try {
+      for (const { name, changed, added } of await this.submoduleFiles(path, start, invocation)) {
+        const now = await fileStates(join(path, name), [...changed, ...added]);
+        const left = [...now].flatMap(([file, state]) => {
+          const whole = `${name}/${file}`;
+          return state === before.get(whole) || coveringName(whole, kept) ? [] : [file];
+        });
+        if (left.length)
+          this.warn(
+            `Step ${id} left changes in the submodule ${name} that it did not commit there: ${fileList(left)}. A snapshot holds only the commit of a submodule, so no later step has these changes. Commit them in the submodule.`,
+          );
+      }
+    } catch (error) {
+      // The effect succeeded, so a submodule that Git cannot read only costs the warning.
+      if (error instanceof CheckpointError) throw error;
     }
   }
 
@@ -1334,6 +1601,7 @@ export class RunWorktrees {
         git.run(ledger.repo, ['worktree', 'add', ...force, '--detach', path, base], invocation),
       );
     } else {
+      await this.keepGitFile(ledger, path, 'An earlier step', invocation);
       if (!(await this.belongs(ledger, path, invocation)))
         throw new Error('Worktree cache no longer belongs to the recorded repository.');
       await this.resetCache(cache, base, invocation);
@@ -1362,8 +1630,8 @@ export class RunWorktrees {
 
   /**
    * Put a checkout that an earlier effect used back to `base`, its latest snapshot, and remove what
-   * that effect left untracked. No branch moves, also when the effect checked one out, and no
-   * submodule keeps a commit that a failed effect chose.
+   * that effect left untracked, also in submodules. No branch moves, also when the effect checked one
+   * out, and no submodule keeps a commit that a failed effect chose.
    */
   private async resetCache(
     cache: WorktreeLedger['caches'][string],
@@ -1372,15 +1640,11 @@ export class RunWorktrees {
   ): Promise<void> {
     const { path } = cache;
     await this.resetTo(path, base, invocation);
-    const spared = await this.sparedPaths(cache, invocation);
-    await this.driver().run(
-      path,
-      ['clean', '-ffd', ...spared.flatMap((name) => ['-e', exactPattern(name)])],
-      invocation,
-    );
+    const kept = new Set(cache.created?.paths);
+    const spared = await this.clean(path, kept, invocation);
     if (spared.length) cache.setupPaths = spared;
     try {
-      await this.resetSubmodules(path, base, invocation);
+      await this.resetSubmodules(path, base, invocation, kept);
     } catch (cause) {
       // Git itself failed: a time limit, a signal, or this process could not start it.
       if (cause instanceof ExecError && !gitRefused(cause)) throw cause;
@@ -1394,22 +1658,34 @@ export class RunWorktrees {
   }
 
   /**
-   * What the reset of a handle must not delete: the paths that the copied files and the hook left,
-   * as far as Git would clean them. Git leaves ignored files alone by itself. After the reset these
-   * are the only untracked files, so staging passes over exactly them.
+   * Remove the untracked files of the checkout at `path`, except what the reset of a handle must not
+   * delete: the `kept` paths that the copied files and the hook left, as far as Git would clean them.
+   * Git leaves ignored files alone by itself. Returns those paths. They are the only untracked files
+   * now, so staging passes over exactly them.
    */
-  private async sparedPaths(
-    cache: WorktreeLedger['caches'][string],
+  private async clean(
+    path: string,
+    kept: ReadonlySet<string>,
     invocation: HarnessInvocation,
   ): Promise<string[]> {
-    const kept = new Set(cache.created?.paths);
-    if (!kept.size) return [];
-    const { stdout } = await this.driver().run(
-      cache.path,
-      ['status', '--porcelain', '-z', '--untracked-files=all', '--ignore-submodules=dirty'],
+    const git = this.driver();
+    let spared: string[] = [];
+    if (kept.size) {
+      const { stdout } = await git.run(
+        path,
+        ['status', '--porcelain', '-z', '--untracked-files=all', '--ignore-submodules=dirty'],
+        invocation,
+      );
+      spared = [
+        ...new Set(untrackedPaths(stdout).flatMap((file) => coveringName(file, kept) ?? [])),
+      ];
+    }
+    await git.run(
+      path,
+      ['clean', '-ffd', ...spared.flatMap((name) => ['-e', exactPattern(name)])],
       invocation,
     );
-    return [...new Set(untrackedPaths(stdout).flatMap((path) => coveringName(path, kept) ?? []))];
+    return spared;
   }
 
   private async directory(
@@ -1542,6 +1818,15 @@ export class RunWorktrees {
         expected = commitId(await this.driver().text(path, ['write-tree'], invocation));
       }
       if (reports && expected !== undefined) cache.readTree = expected;
+      const inSubmodules =
+        captures && access === 'write'
+          ? await this.submoduleStates(path, start, invocation)
+          : new Map<string, string>();
+      if (reports && inSubmodules.size) {
+        // A resume that finishes the step no longer knows the states, so it goes by the names.
+        cache.preparedPaths = [...new Set([...prepared, ...inSubmodules.keys()])];
+        await this.save();
+      }
       return this.lease({
         id,
         attempt,
@@ -1554,6 +1839,7 @@ export class RunWorktrees {
         captures,
         prepared,
         expected,
+        inSubmodules,
         invocation,
         release,
       });
@@ -1606,6 +1892,7 @@ export class RunWorktrees {
         captures: true,
         prepared: new Set(cache.preparedPaths),
         expected: cache.readTree,
+        inSubmodules: new Map(),
         invocation,
         release,
       });
@@ -1630,21 +1917,22 @@ export class RunWorktrees {
   }
 
   /** The lease on a prepared checkout. */
-  private lease({
-    id,
-    attempt,
-    ledger,
-    cache,
-    state,
-    cwd,
-    start,
-    saved,
-    captures,
-    prepared,
-    expected,
-    invocation,
-    release,
-  }: LeasedCheckout): WorktreeLease {
+  private lease(checkout: LeasedCheckout): WorktreeLease {
+    const {
+      id,
+      attempt,
+      ledger,
+      cache,
+      state,
+      cwd,
+      start,
+      saved,
+      captures,
+      prepared,
+      expected,
+      invocation,
+      release,
+    } = checkout;
     const { base, path } = state;
     let retired = false;
     return {
@@ -1673,6 +1961,7 @@ export class RunWorktrees {
         // and registered under the same owner, but does not inherit the already-aborted scope.
         const capture = { ...invocation, signal: new AbortController().signal };
         const git = this.driver();
+        await this.keepGitFile(ledger, path, `Step ${id}`, capture);
         const left = await this.stage(ledger, path, start, prepared, capture);
         if (expected !== undefined) {
           // Against the index, not HEAD, so a commit that the agent made counts as well.
@@ -1689,6 +1978,7 @@ export class RunWorktrees {
           this.warn(
             `Step ${id} added files that the preparation of its checkout had put there; its snapshot leaves them out: ${fileList(left)}.`,
           );
+        await this.warnUncommitted(checkout, capture);
         const tree = commitId(await git.text(path, ['write-tree'], capture));
         const treeOf = async (commit: string): Promise<string> =>
           commitId(await git.text(ledger.repo, ['rev-parse', `${commit}^{tree}`], capture));
@@ -1883,6 +2173,8 @@ export class RunWorktrees {
         // of a missing one. The second --force is for the lock.
         const killed = creationWasKilled(cache, registration);
         if (killed) await deleteOwnedCache(ledger, this.record.id, cache);
+        // Git refuses to remove a checkout whose `.git` file names another one.
+        else await repairGitFile(cache.path, key);
         const force = killed ? ['--force', '--force'] : ['--force'];
         const remove = (): Promise<unknown> =>
           administerBounded(key, () =>

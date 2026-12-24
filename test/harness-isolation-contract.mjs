@@ -14,6 +14,7 @@ import {
 } from '../dist/harnesses/claude-instructions.js';
 import { materializeInvocation } from '../dist/harnesses/invocation.js';
 import { runProcess } from '../dist/harnesses/process.js';
+import { claudeEnvironment } from './contracts/claude-environment.mjs';
 import { fakeApi } from './contracts/local-api.mjs';
 
 assert(process.argv.slice(2).every((arg) => ['--claude', '--codex'].includes(arg)));
@@ -488,6 +489,10 @@ try {
       tools: [],
       mcpServers: [],
       memoryFieldPresent: false,
+    });
+    report.cases.push({
+      ...(await claudeEnvironment(join(root, 'claude-environment'))),
+      version: restricted.version,
     });
     // HOME is an ancestor of cwd in the calls above, so HOME/.claude/CLAUDE.md can also load as an
     // ancestor directory's CLAUDE.md. These two calls move HOME off cwd's ancestors.
