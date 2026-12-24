@@ -536,12 +536,14 @@ describe('an invalid throwOn', () => {
   });
   const step = { input: null, schema: z.null(), run: () => null };
   const map = { concurrency: 1 };
-  const uses: Record<string, (ctx: WorkflowContext, options: object) => Promise<unknown>> = {
+  type Use = (ctx: WorkflowContext, options: object) => Promise<unknown>;
+  const startChild: Use = (ctx, options) => ctx.workflow('x', child, null, options);
+  const uses: Record<string, Use> = {
     call: (ctx, options) => ctx.claude.text('x', { prompt: 'p', ...options }),
     'bound call': (ctx, options) => ctx.codex.bind({}).text('x', { prompt: 'p', ...options }),
     step: (ctx, options) => ctx.step('x', { ...step, ...options }),
     map: (ctx, options) => ctx.map('x', [1], { ...map, ...options }, () => Promise.resolve(1)),
-    child: (ctx, options) => ctx.workflow('x', child, null, options),
+    child: startChild,
   };
   it.for(Object.entries(uses))(
     'is refused before anything runs: %s',
@@ -566,6 +568,31 @@ describe('an invalid throwOn', () => {
         );
         expect(error.message).toContain(message);
       }
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it.for([
+    ...Object.entries(uses).map(
+      ([name, use]) => [name, use, { throwOn: ['rate-limit'] }, 'throwOn requires'] as const,
+    ),
+    ['another child setting', startChild, { onError: 'ignore' }, 'onError'] as const,
+  ])(
+    'ends the run inside a settled map instead of becoming a saved outcome: %s',
+    async ([, use, options, message], { stateDir, runs }) => {
+      const { harness, calls } = provider({});
+      const definition = defineWorkflow({
+        name: 'throw-on',
+        version: '1',
+        input: z.null(),
+        output: z.unknown(),
+        children: [child],
+        run: (ctx) =>
+          ctx.map('items', ['a'], { concurrency: 1, onError: 'return' }, () => use(ctx, options)),
+      });
+      const error = await ended(runs.run(definition, { ...run(stateDir), harness }));
+      expect(error.message).toContain(message);
+      expect(error.run.maps?.['items']?.items[0]?.outcome).toBeNull();
       expect(calls).toEqual([]);
     },
   );

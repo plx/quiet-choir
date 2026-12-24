@@ -244,11 +244,20 @@ export class RunChildren {
             `Child workflow depth ${String(depth)} exceeds maxChildDepth ${String(d.maxDepth)}: ${chain.join(' > ')}. Raise --max-child-depth deliberately to allow deeper composition.`,
           );
         const id = d.names.childId(leaf);
-        const options = optionsSchema.parse(settings);
+        // Wrong settings are the author's mistake, so no settled map may save them as an outcome.
+        const parsedOptions = optionsSchema.safeParse(settings);
+        if (!parsedOptions.success) {
+          d.origins.markFatal(parsedOptions.error);
+          throw parsedOptions.error;
+        }
+        const options = parsedOptions.data;
         const mode = options.onError ?? 'throw';
         const throwOnError = throwOnProblem(options.throwOn, mode);
-        if (throwOnError !== undefined)
-          throw new Error(`Child ${id} (${definition.name}) ${throwOnError}`);
+        if (throwOnError !== undefined) {
+          const error = new Error(`Child ${id} (${definition.name}) ${throwOnError}`);
+          d.origins.markFatal(error);
+          throw error;
+        }
         let parsed: JsonValue;
         try {
           parsed = jsonValue(
