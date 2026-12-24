@@ -12,7 +12,10 @@ import { Config } from '@oclif/core';
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const expectedCommands = [
+  'configuration:approvals',
+  'configuration:approve',
   'configuration:doctor',
+  'configuration:revoke',
   'info:version',
   'workflow:answer',
   'workflow:cancel',

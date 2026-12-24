@@ -1159,15 +1159,15 @@ harness or `--skip-config project`.
   command is approved in the end or there is none, and otherwise 1: for every answer but `yes`,
   without a terminal, and in an agent session.
 - `configuration approvals [--json]` lists every approval of this user on this machine. The JSON is
-  `{kind: "configuration.approvals.result", ok, path, problem, approvals}` with entries
+  `{kind: "configuration.approvals.result", ok, directory, problems, approvals}` with entries
   `{gitDirectory, repositoryId, setting, command, approvedAt, counts}`. `counts` is false when the
-  repository is gone or another one is at its path. If the file cannot be read, `ok` is false,
-  `problem` says why, and the exit is 1.
+  repository is gone or another one is at its path. For each file that cannot be read, `problems`
+  says why; then `ok` is false, and the exit is 1. The other approvals still count.
 - `configuration revoke [PATH]` removes the approval of one repository, and `--all` every one.
   `PATH` is a directory in the repository, or the path that `configuration approvals` lists, also of
   a repository that is gone. It exits 0 also when there was none, and needs no terminal. It exits 1
-  and removes nothing when the file cannot be read, or when Git cannot say which repository is
-  meant, such as for a linked worktree that you deleted: the approval may still count.
+  when Git cannot say which repository is meant, such as for a linked worktree that you deleted, and
+  removes nothing: the approval may still count.
 
 ## File and stdin input
 

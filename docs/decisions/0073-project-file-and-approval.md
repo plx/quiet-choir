@@ -63,8 +63,10 @@ command for new checkouts and switch off the copying of ignored files, and nothi
   everybody can write any URL into `.git/config`.
 - **One per repository and setting.** A new approval replaces the older one, so a command that was
   given up does not run again with an old branch.
-- **Where.** `approvals.json` in the user's state directory, whatever `--state-dir` says. The text
-  is saved and not a hash, so that a list can show it. The file has no check of its owner: whoever
+- **Where.** One `approval-<hash>.json` for each repository and setting in the user's state
+  directory, whatever `--state-dir` says. In one shared list, an approval for one repository could
+  bring back what a revoke for another one had just removed, unless both took a lock. The text is
+  saved and not a hash, so that a list can show it. The files have no check of their owner: whoever
   can write there can change run records, which already start code.
 - **When.** The one function that starts a hook first checks the approval of exactly the text that
   it is about to start. So a revoke works at once, and a checkout that is half prepared is checked

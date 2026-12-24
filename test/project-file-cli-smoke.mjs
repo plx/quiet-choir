@@ -26,7 +26,7 @@ const log = join(root, 'hook.log');
 const file = join(repo, 'quiet-choir.json');
 // The approvals of this process and of the CLI are in the same temporary place.
 process.env.XDG_STATE_HOME = join(root, 'xdg');
-const { saveApproval } = await import('../dist/workflow/loader/approvals.js');
+const { readApprovals, saveApproval } = await import('../dist/workflow/loader/approvals.js');
 
 function git(...args) {
   const result = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], {
@@ -104,7 +104,7 @@ export default defineWorkflow({ name: 'flow', version: '1', input: z.object({}),
   // The advice of the message does not help an agent: there is no terminal.
   const refused = run(1, 'configuration', 'approve', repo);
   assert.match(refused.stderr, /^Nothing was approved: there is no terminal to ask in\.\n/u);
-  assert.equal(existsSync(join(root, 'xdg/quiet-choir/approvals.json')), false);
+  assert.deepEqual((await readApprovals()).approvals, []);
 
   await saveApproval(join(repo, '.git'), command);
   assert.match(run(0, 'configuration', 'approve').stdout, /^Already approved on /u);
@@ -126,7 +126,7 @@ export default defineWorkflow({ name: 'flow', version: '1', input: z.object({}),
   const skipped = json(cli(75, 'tick', '--run', 'r', ...state, '--json')).skipped;
   assert.equal(skipped[0].reason, 'configuration');
   assert.ok(skipped[0].message.includes(approve), skipped[0].message);
-  assert.ok(skipped[0].message.includes(join(root, 'xdg/quiet-choir/approvals.json')));
+  assert.match(skipped[0].message, /xdg\/quiet-choir\/approval-[\da-f]{32}\.json, the file/u);
 
   // The notice of a run in the background is also the one of its start, with the same cause.
   await saveApproval(join(repo, '.git'), 'echo given up');

@@ -65,13 +65,14 @@ export interface ListedApproval extends Approval {
   readonly counts: boolean;
 }
 
-/** Every approval, with the file that holds them. */
+/** Every approval, with the directory that holds them. */
 export interface ListApprovalsResult extends ExecutionResult {
   readonly kind: 'configuration.approvals.result';
-  /** False when the file cannot be read; then no approval counts. */
+  /** False when a file cannot be read; the approval in it does not count. */
   readonly ok: boolean;
-  readonly path: string;
-  readonly problem: string | null;
+  /** The directory of the files. */
+  readonly directory: string;
+  readonly problems: readonly string[];
   readonly approvals: readonly ListedApproval[];
 }
 
@@ -117,12 +118,12 @@ export class ApprovalExecutor implements Executor<
   public async execute(plan: ApprovalPlan): Promise<ApprovalCommandResult | ListApprovalsResult> {
     if (plan.kind === 'configuration.approve') return this.approve(plan);
     if (plan.kind === 'configuration.revoke') return this.revoke(plan);
-    const { path, approvals, problem } = await readApprovals();
+    const { directory, approvals, problems } = await readApprovals();
     return {
       kind: 'configuration.approvals.result',
-      ok: problem === undefined,
-      path,
-      problem: problem ?? null,
+      ok: problems.length === 0,
+      directory,
+      problems,
       approvals: await Promise.all(
         approvals.map(async (approval) => ({
           ...approval,
@@ -171,8 +172,6 @@ export class ApprovalExecutor implements Executor<
         return refused(
           `${plan.sessionVariable} is set, so this terminal was opened from an agent session.`,
         );
-      if (state.problem !== undefined)
-        return done(false, `Nothing was approved. ${state.problem} Correct or delete the file.`);
       const answer = await this.options.ask(approvalQuestion(unapproved, repository));
       if (answer.trim() !== 'yes') return done(false, 'Nothing was approved.');
       await saveApproval(gitDirectory, command);
@@ -215,9 +214,7 @@ export class ApprovalExecutor implements Executor<
         );
       }
     try {
-      const removed = await removeApprovals(
-        ({ gitDirectory }) => gitDirectories?.includes(gitDirectory) ?? true,
-      );
+      const removed = await removeApprovals(gitDirectories);
       if (!removed.length)
         return done(
           true,

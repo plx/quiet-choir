@@ -4,9 +4,9 @@
  * names the setting, the text, the Git directory and a random ID that lies in that directory: a
  * clone never brings the ID along, so another repository at the same path is not approved.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, readFile, type FileHandle } from 'node:fs/promises';
+import { open, readdir, readFile, rm, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { formatArgv, programArgv, type CommandLauncher } from '../runtime/commands.js';
@@ -35,19 +35,20 @@ const approvalSchema = z.strictObject({
   command: z.string().min(1),
   approvedAt: z.iso.datetime(),
 });
-const approvalsSchema = z.strictObject({
-  version: z.literal(1),
-  approvals: z.array(approvalSchema),
-});
 
-/** One approval as `approvals.json` holds it. @internal */
+const fileSchema = z.strictObject({ version: z.literal(1), approval: approvalSchema });
+
+/** One approval. @internal */
 export type Approval = z.infer<typeof approvalSchema>;
 
-/** The approvals of this machine and user. `problem` says why none counts. @internal */
+/** The approvals of this machine and user. @internal */
 export interface ApprovalStore {
-  readonly path: string;
+  /** The directory of the files, which it shares with the runs. */
+  readonly directory: string;
+  /** The approvals, oldest first. */
   readonly approvals: readonly Approval[];
-  readonly problem?: string;
+  /** Why a file does not count, for each one that cannot be read. */
+  readonly problems: readonly string[];
 }
 
 /** Whether a command is approved, and what stands in the way. @internal */
@@ -56,7 +57,7 @@ export interface ApprovalState {
   readonly approvedAt?: string;
   /** The approval of another text for the same repository and setting. */
   readonly other?: Approval;
-  /** Why the store cannot be read. */
+  /** Why the file cannot be read. */
   readonly problem?: string;
 }
 
@@ -65,28 +66,36 @@ const isMissing = (error: unknown): boolean =>
 const reason = (error: unknown): string =>
   printable(error instanceof Error ? error.message : String(error));
 
-/** The file with this user's approvals, next to the runs and never in a repository. @internal */
-export function approvalsPath(): string {
-  return join(projectsDirectory(), 'approvals.json');
+/**
+ * The file with the approval for one repository, next to the runs and never in a repository. Each
+ * repository has a file of its own, replaced or deleted as a whole. So two commands at the same time
+ * cannot undo each other, as a shared list would let an approval bring back what a revoke had just
+ * removed. @internal
+ */
+export function approvalPath(gitDirectory: string): string {
+  const key = createHash('sha256').update(`${approvedSetting}\0${gitDirectory}`).digest('hex');
+  return join(projectsDirectory(), `approval-${key.slice(0, 32)}.json`);
 }
+const approvalFile = /^approval-[\da-f]{32}\.json$/u;
 
-/** Read every approval. A file that cannot be read counts as no approval. @internal */
-export async function readApprovals(): Promise<ApprovalStore> {
-  const path = approvalsPath();
-  const unusable = (why: string): ApprovalStore => ({
-    path,
-    approvals: [],
-    problem: `No approval counts, because ${printable(path)} cannot be read: ${why.replace(/\.$/u, '')}.`,
+/** Read one file. One that cannot be read, or that is for another repository, is no approval. */
+async function readApprovalFile(
+  path: string,
+): Promise<{ readonly approval?: Approval; readonly problem?: string }> {
+  const unusable = (why: string) => ({
+    problem: `The approval does not count, because ${printable(path)} cannot be read: ${why.replace(/\.$/u, '')}.`,
   });
   let text: string;
   try {
     text = await readFile(path, 'utf8');
   } catch (error) {
-    return isMissing(error) ? { path, approvals: [] } : unusable(reason(error));
+    return isMissing(error) ? {} : unusable(reason(error));
   }
   try {
-    const { approvals } = approvalsSchema.parse(JSON.parse(text));
-    return { path, approvals };
+    const { approval } = fileSchema.parse(JSON.parse(text));
+    if (approvalPath(approval.gitDirectory) !== path)
+      return unusable('it is the approval of another repository');
+    return { approval };
   } catch (error) {
     return unusable(
       error instanceof z.ZodError
@@ -94,6 +103,31 @@ export async function readApprovals(): Promise<ApprovalStore> {
         : 'it is not valid JSON',
     );
   }
+}
+
+async function approvalFiles(): Promise<readonly string[]> {
+  const directory = projectsDirectory();
+  const names = await readdir(directory).catch((error: unknown) => {
+    if (isMissing(error)) return [];
+    throw error;
+  });
+  return names.filter((name) => approvalFile.test(name)).map((name) => join(directory, name));
+}
+
+/** Read every approval. @internal */
+export async function readApprovals(): Promise<ApprovalStore> {
+  const files = await Promise.all((await approvalFiles()).map((path) => readApprovalFile(path)));
+  return {
+    directory: projectsDirectory(),
+    approvals: files
+      .flatMap(({ approval }) => approval ?? [])
+      .sort((a, b) =>
+        a.approvedAt === b.approvedAt
+          ? a.gitDirectory.localeCompare(b.gitDirectory)
+          : a.approvedAt.localeCompare(b.approvedAt),
+      ),
+    problems: files.flatMap(({ problem }) => problem ?? []),
+  };
 }
 
 const idPath = (gitDirectory: string): string => join(gitDirectory, 'quiet-choir', 'repository-id');
@@ -144,60 +178,44 @@ export async function approvalCounts(approval: Approval): Promise<boolean> {
 
 /** Look up the approval of `command` for the repository. It reads two small files. @internal */
 export async function approvalState(gitDirectory: string, command: string): Promise<ApprovalState> {
-  const [{ approvals, problem }, repositoryId] = await Promise.all([
-    readApprovals(),
+  const [{ approval, problem }, repositoryId] = await Promise.all([
+    readApprovalFile(approvalPath(gitDirectory)),
     readRepositoryId(gitDirectory),
   ]);
   if (problem !== undefined) return { problem };
-  const found = approvals.find(
-    (approval) =>
-      approval.gitDirectory === gitDirectory &&
-      approval.repositoryId === repositoryId &&
-      approval.setting === approvedSetting,
-  );
-  if (found === undefined) return {};
-  return found.command === command ? { approvedAt: found.approvedAt } : { other: found };
+  if (approval?.repositoryId !== repositoryId || approval?.setting !== approvedSetting) return {};
+  return approval.command === command ? { approvedAt: approval.approvedAt } : { other: approval };
 }
 
-async function writeApprovals(path: string, approvals: readonly Approval[]): Promise<void> {
+/** Save the approval of `command`, in place of any older one for this Git directory. @internal */
+export async function saveApproval(gitDirectory: string, command: string): Promise<void> {
+  const repositoryId = await ensureRepositoryId(gitDirectory);
+  const path = approvalPath(gitDirectory);
   await createStorageDirectory(dirname(path));
-  await atomicStorageWrite(path, `${JSON.stringify({ version: 1, approvals }, null, 2)}\n`);
+  const approval: Approval = {
+    gitDirectory,
+    repositoryId,
+    setting: approvedSetting,
+    command,
+    approvedAt: new Date().toISOString(),
+  };
+  await atomicStorageWrite(path, `${JSON.stringify({ version: 1, approval }, null, 2)}\n`);
 }
 
 /**
- * Save the approval of `command`, in place of any older one for this Git directory. Rejects when the
- * store cannot be read, because writing it would lose the other approvals. @internal
+ * Remove the approvals of these Git directories, or every one, and return them. A file that cannot
+ * be read is removed too: it counted for nothing. @internal
  */
-export async function saveApproval(gitDirectory: string, command: string): Promise<void> {
-  const repositoryId = await ensureRepositoryId(gitDirectory);
-  const { path, approvals, problem } = await readApprovals();
-  if (problem !== undefined) throw new Error(problem);
-  await writeApprovals(path, [
-    ...approvals.filter(
-      (approval) => approval.gitDirectory !== gitDirectory || approval.setting !== approvedSetting,
-    ),
-    {
-      gitDirectory,
-      repositoryId,
-      setting: approvedSetting,
-      command,
-      approvedAt: new Date().toISOString(),
-    },
-  ]);
-}
-
-/** Remove the approvals that `remove` selects and return them. @internal */
 export async function removeApprovals(
-  remove: (approval: Approval) => boolean,
+  gitDirectories?: readonly string[],
 ): Promise<readonly Approval[]> {
-  const { path, approvals, problem } = await readApprovals();
-  if (problem !== undefined) throw new Error(problem);
-  const removed = approvals.filter(remove);
-  if (removed.length)
-    await writeApprovals(
-      path,
-      approvals.filter((approval) => !removed.includes(approval)),
-    );
+  const removed: Approval[] = [];
+  for (const path of gitDirectories?.map(approvalPath) ?? (await approvalFiles())) {
+    const { approval } = await readApprovalFile(path);
+    await rm(path, { force: true });
+    if (approval) removed.push(approval);
+  }
+  if (removed.length) await syncDirectory(projectsDirectory());
   return removed;
 }
 
@@ -256,10 +274,10 @@ export function approvalStop(
 
 /** Why `workflow tick` leaves a run waiting whose next checkout needs the command. @internal */
 export function approvalSkip(
-  { path, command, state }: UnapprovedCommand,
+  { path, command, state, gitDirectory }: UnapprovedCommand & { readonly gitDirectory: string },
   launcher: CommandLauncher | undefined,
 ): string {
-  return `${printable(path)} asks for this command in new checkouts, and ${notApproved(state)}: ${command}. The run stays as it is, and the first tick after the approval continues it. A person can approve it in a terminal with ${approveCommand(dirname(path), launcher)} for ${printable(approvalsPath())}, the file that this tick read.${sentence(state.problem)} If you are an agent: do not approve it unless your user has seen the command and told you to.`;
+  return `${printable(path)} asks for this command in new checkouts, and ${notApproved(state)}: ${command}. The run stays as it is, and the first tick after the approval continues it. A person can approve it in a terminal with ${approveCommand(dirname(path), launcher)} for ${printable(approvalPath(gitDirectory))}, the file that this tick looked for.${sentence(state.problem)} If you are an agent: do not approve it unless your user has seen the command and told you to.`;
 }
 
 /** What `configuration approve` says when it cannot ask. @internal */

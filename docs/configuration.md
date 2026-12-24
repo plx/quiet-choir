@@ -149,10 +149,11 @@ install only for commits of the main branch, or a container.
 - A revoke works at once: a run that is working stops at its next new checkout. A command that is
   already running goes on; stop it with `workflow cancel`. A checkout that is already prepared stays
   in use.
-- The approvals are in `approvals.json` under `${XDG_STATE_HOME:-~/.local/state}/quiet-choir/`,
-  whatever `--state-dir` says. If that file cannot be read, no approval counts, and the message says
-  why. cron often has another `XDG_STATE_HOME` than your shell, so the message of `tick` names the
-  file that it read.
+- Each approval is one `approval-<hash>.json` under
+  `${XDG_STATE_HOME:-~/.local/state}/quiet-choir/`, whatever `--state-dir` says. An approval whose
+  file cannot be read does not count, and the message says why. A new approval replaces the file,
+  and a revoke removes it. cron often has another `XDG_STATE_HOME` than your shell, so the message
+  of `tick` names the file that it looked for.
 
 ### CI and cloud sessions
 

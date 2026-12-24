@@ -2,7 +2,7 @@
 // make, list and remove them. Every test has its own XDG state directory.
 import { execFileSync } from 'node:child_process';
 import { cp, lstat, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, vi } from 'vitest';
 import ConfigurationApprovals from '../src/commands/configuration/approvals.js';
 import ConfigurationApprove from '../src/commands/configuration/approve.js';
@@ -12,9 +12,10 @@ import { agentSessionNames } from '../src/harnesses/environment.js';
 import { NodeProcessRunner } from '../src/index.js';
 import {
   approvalCheck,
-  approvalsPath,
+  approvalPath,
   approvalState,
   readApprovals,
+  removeApprovals,
   saveApproval,
 } from '../src/workflow/loader/approvals.js';
 import { runProjectFile } from '../src/workflow/loader/project-file.js';
@@ -152,41 +153,70 @@ describe('what an approval is bound to', () => {
     );
   });
 
-  it('counts for nothing when the store or the ID cannot be read, and names the file', async () => {
-    const repo = await repository();
-    await saveApproval(join(repo, '.git'), 'npm ci');
-    const saved = await readFile(approvalsPath(), 'utf8');
+  it('counts for nothing when its file or the ID cannot be read, and names the file', async () => {
+    const [repo, other] = [await repository(), await repository('other')];
+    for (const each of [repo, other]) await saveApproval(join(each, '.git'), 'npm ci');
+    const [path, foreign] = [repo, other].map((each) => approvalPath(join(each, '.git'))) as [
+      string,
+      string,
+    ];
+    const saved = await readFile(path, 'utf8');
     for (const [text, why] of [
       ['{', 'it is not valid JSON'],
-      ['{"version":2,"approvals":[]}', 'it does not have the expected form (version)'],
-      [saved.replace('"npm ci"', '7'), 'it does not have the expected form (approvals.0.command)'],
+      [
+        saved.replace('"version": 1', '"version": 2'),
+        'it does not have the expected form (version)',
+      ],
+      [saved.replace('"npm ci"', '7'), 'it does not have the expected form (approval.command)'],
+      [await readFile(foreign, 'utf8'), 'it is the approval of another repository'],
     ] as const) {
-      await writeFile(approvalsPath(), text);
-      expect(await check(repo)).toContain(
-        `No approval counts, because ${approvalsPath()} cannot be read: ${why}.`,
-      );
-      // Writing would lose the other approvals.
-      await expect(saveApproval(join(repo, '.git'), 'npm ci')).rejects.toThrow('cannot be read');
-      expect(await readFile(approvalsPath(), 'utf8')).toBe(text);
+      await writeFile(path, text);
+      const problem = `The approval does not count, because ${path} cannot be read: ${why}.`;
+      expect(await check(repo)).toContain(problem);
+      // The other repository keeps its approval.
+      expect(await check(other)).toMatch(date);
+      expect(await readApprovals()).toMatchObject({
+        problems: [problem],
+        approvals: [{ gitDirectory: join(other, '.git') }],
+      });
     }
-    await writeFile(approvalsPath(), saved);
+    // A new approval repairs it, and a revoke removes it.
+    await saveApproval(join(repo, '.git'), 'npm ci');
     expect(await check(repo)).toMatch(date);
+    await writeFile(path, '{');
+    expect(await removeApprovals([join(repo, '.git')])).toEqual([]);
+    expect((await readApprovals()).problems).toEqual([]);
+    await saveApproval(join(repo, '.git'), 'npm ci');
     const id = join(repo, '.git', 'quiet-choir', 'repository-id');
     for (const text of ['', 'not an ID', `${await readFile(id, 'utf8')}x`]) {
       await writeFile(id, text);
       expect(await check(repo)).toContain(nobody);
     }
-    // A new approval repairs it.
     await saveApproval(join(repo, '.git'), 'npm ci');
     expect(await check(repo)).toMatch(date);
+  });
+
+  it('is not undone by commands for other repositories at the same moment', async () => {
+    const repos = await Promise.all(
+      Array.from({ length: 8 }, (_, n) => repository(`r${String(n)}`)),
+    );
+    const [revoked, approved] = [repos.slice(0, 4), repos.slice(4)];
+    for (const each of revoked) await saveApproval(join(each, '.git'), 'npm ci');
+    await Promise.all([
+      ...revoked.map((each) => removeApprovals([join(each, '.git')])),
+      ...approved.map((each) => saveApproval(join(each, '.git'), 'npm ci')),
+    ]);
+    for (const each of revoked) expect(await check(each)).toContain(nobody);
+    for (const each of approved) expect(await check(each)).toMatch(date);
   });
 
   it('is saved for its owner only, outside the repository and whatever --state-dir says', async () => {
     const repo = await repository();
     vi.stubEnv('QUIET_CHOIR_STATE_DIR', join(root, 'elsewhere'));
     await saveApproval(join(repo, '.git'), 'npm ci');
-    expect(approvalsPath()).toBe(join(root, 'xdg', 'quiet-choir', 'approvals.json'));
-    for (const file of [approvalsPath(), join(repo, '.git', 'quiet-choir', 'repository-id')])
+    const path = approvalPath(join(repo, '.git'));
+    expect(dirname(path)).toBe(join(root, 'xdg', 'quiet-choir'));
+    for (const file of [path, join(repo, '.git', 'quiet-choir', 'repository-id')])
       expect((await lstat(file)).mode & 0o777).toBe(0o600);
     expect(git(repo, 'status', '--porcelain')).toBe('');
   });
@@ -226,7 +256,7 @@ describe('configuration approve', () => {
       expect(await approve(repo)).toMatchObject({ ok: false, message: 'Nothing was approved.' });
     }
     // Nothing is saved for a no, not even an ID.
-    await expect(lstat(approvalsPath())).rejects.toThrow('ENOENT');
+    await expect(lstat(approvalPath(join(repo, '.git')))).rejects.toThrow('ENOENT');
     await expect(lstat(join(repo, '.git', 'quiet-choir'))).rejects.toThrow('ENOENT');
 
     await mkdir(join(repo, 'sub'));
@@ -327,14 +357,19 @@ Approve it for ${repo} on this machine? Type yes: `,
       message: expect.stringMatching(/^Nothing was approved: E/u) as unknown,
     });
     await rm(join(repo, '.git', 'quiet-choir'));
-    await mkdir(join(root, 'xdg', 'quiet-choir'), { recursive: true });
-    await writeFile(approvalsPath(), '{');
+    const path = approvalPath(join(repo, '.git'));
+    await mkdir(path, { recursive: true });
     questions.length = 0;
     expect(await approve(repo)).toMatchObject({
       ok: false,
-      message: expect.stringContaining(`${approvalsPath()} cannot be read`) as unknown,
+      message: expect.stringMatching(/^Nothing was approved: E/u) as unknown,
     });
-    expect(questions).toEqual([]);
+    expect(questions).toHaveLength(1);
+    // A damaged file holds nothing to lose, so the approval replaces it.
+    await rm(path, { recursive: true });
+    await writeFile(path, '{');
+    expect(await approve(repo)).toMatchObject({ ok: true });
+    expect(await check(repo)).toMatch(date);
   });
 
   it('refuses without a terminal and in an agent session, and names the cause', async () => {
@@ -388,9 +423,10 @@ describe('the commands', () => {
     expect(known.stdout).toMatch(/^Already approved on \d{4}-\d\d-\d\d for .*: npm ci$/u);
   });
 
-  it('approvals lists what counts and what does not, and names the file', async ({ cli }) => {
+  it('approvals lists what counts and what does not, and names the directory', async ({ cli }) => {
+    const directory = join(root, 'xdg', 'quiet-choir');
     const empty = await cli.run(ConfigurationApprovals);
-    expect(empty.stdout).toBe(`Approvals: ${approvalsPath()}\nThere is no approval.`);
+    expect(empty.stdout).toBe(`Approvals in ${directory}\nThere is no approval.`);
     const repo = await repository();
     const gone = await repository('gone', 'make');
     await saveApproval(join(repo, '.git'), 'npm ci');
@@ -398,7 +434,7 @@ describe('the commands', () => {
     await rm(gone, { recursive: true });
     const listed = await cli.run(ConfigurationApprovals);
     expect(listed.stdout.split('\n')).toEqual([
-      `Approvals: ${approvalsPath()}`,
+      `Approvals in ${directory}`,
       expect.stringMatching(/\/app: npm ci \(worktree\.created, approved \d{4}-\d\d-\d\d\)$/u),
       expect.stringMatching(
         /\/gone: make \(.*; does not count: the repository is gone, or another one is at this path\)$/u,
@@ -408,17 +444,18 @@ describe('the commands', () => {
     expect(JSON.parse(json.stdout)).toMatchObject({
       kind: 'configuration.approvals.result',
       ok: true,
-      path: approvalsPath(),
-      problem: null,
+      directory,
+      problems: [],
       approvals: [
         { gitDirectory: join(repo, '.git'), command: 'npm ci', counts: true },
         { gitDirectory: join(gone, '.git'), command: 'make', counts: false },
       ],
     });
-    await writeFile(approvalsPath(), '{');
+    await writeFile(approvalPath(join(gone, '.git')), '{');
     const broken = await cli.run(ConfigurationApprovals);
     expect(broken.error).toMatchObject({ oclif: { exit: 1 } });
-    expect(broken.stdout).toContain('No approval counts, because');
+    expect(broken.stdout).toContain('The approval does not count, because');
+    expect(broken.stdout).toContain('/app: npm ci (');
   });
 
   it('revoke removes one repository, also a missing one, or all, in any session', async ({

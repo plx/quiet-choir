@@ -135,12 +135,13 @@ last two are optional in older records). Harness discovery uses the existing opt
 `Harness.metadata` port once per live provider per invocation. Metadata changes do not affect step
 identity; no discovery or inference is needed for pure replay.
 
-Two small files belong to no run. `approvals.json`, next to the project directories under
-`${XDG_STATE_HOME:-~/.local/state}/quiet-choir/`, holds the commands of project files that you
-approved, whatever `--state-dir` says. `quiet-choir/repository-id` in the repository's common Git
-directory is the random ID that such an approval belongs to. Both are written only by
-`configuration approve` and `revoke` ([approval](configuration.md#approval)). Deleting either one
-only means that you are asked again.
+Two kinds of small files belong to no run. `approval-<hash>.json`, next to the project directories
+under `${XDG_STATE_HOME:-~/.local/state}/quiet-choir/`, holds the command of one repository's
+project file that you approved, whatever `--state-dir` says. The hash is that of the setting's name
+and the path of the common Git directory. `quiet-choir/repository-id` in that Git directory is the
+random ID that the approval belongs to. Both are written only by `configuration approve`, and
+`revoke` removes the first ([approval](configuration.md#approval)). Deleting either one only means
+that you are asked again.
 
 ## Commit and read
 

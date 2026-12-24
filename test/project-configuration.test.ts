@@ -19,7 +19,7 @@ import {
   type WorkflowClock,
 } from '../src/index.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
-import { approvalsPath, removeApprovals, saveApproval } from '../src/workflow/loader/approvals.js';
+import { approvalPath, removeApprovals, saveApproval } from '../src/workflow/loader/approvals.js';
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
 import type { ExecuteWorkflowPlan, WorkflowCommandResult } from '../src/workflow/loader/model.js';
@@ -265,7 +265,7 @@ If you are an agent: do neither unless your user has seen this command and told 
       expect.stringContaining('info: edit: finished worktree.created'),
     ]);
     // A completed run only returns its output again, so it asks for nothing.
-    await removeApprovals(() => true);
+    await removeApprovals();
     completed(await run.resume());
     expect(run.said()).toEqual([]);
   });
@@ -345,7 +345,7 @@ describe('while a run works', () => {
   it('a revoke stops the next checkout', async () => {
     await configure(hook(logs('hook')));
     await approve(logs('hook'));
-    const run = await cli('map', { work: { 'each/0/edit-a': () => removeApprovals(() => true) } });
+    const run = await cli('map', { work: { 'each/0/edit-a': () => removeApprovals() } });
     const failed = await run.execute();
     expect(failed).toMatchObject({
       ok: false,
@@ -406,7 +406,7 @@ describe('while a run works', () => {
   it('a step on a prepared handle goes on after a revoke', async () => {
     await configure(hook(logs('hook')));
     await approve(logs('hook'));
-    const run = await cli('handle', { work: { one: () => removeApprovals(() => true) } });
+    const run = await cli('handle', { work: { one: () => removeApprovals() } });
     expect(completed(await run.execute()).run.status).toBe('completed');
     expect([run.invoked, await logged()]).toEqual([['one', 'two'], ['hook']]);
   });
@@ -462,7 +462,7 @@ describe('a resume', () => {
 
   it('gives the notice again after a revoke', async () => {
     const run = await waiting();
-    await removeApprovals(() => true);
+    await removeApprovals();
     completed(await run.resume());
     expect(run.said()).toEqual([expect.stringContaining(nobody)]);
     expect(await run.inspect()).toContain('quiet-choir.json, not approved)');
@@ -551,10 +551,12 @@ describe('workflow start', () => {
     expect(other).toContain('you approved another one on this machine (echo old');
     expect(run.said()).toEqual([`warn: ${String(other)}`]);
     await approve(logs('new'));
-    await writeFile(approvalsPath(), '{');
+    await writeFile(approvalPath(join(repo, '.git')), '{');
     completed(await run.resume());
     const [broken] = await notices();
-    expect(broken).toContain(`because ${approvalsPath()} cannot be read: it is not valid JSON.`);
+    expect(broken).toContain(
+      `because ${approvalPath(join(repo, '.git'))} cannot be read: it is not valid JSON.`,
+    );
     expect(run.said()).toEqual([`warn: ${String(broken)}`]);
   });
 
@@ -602,7 +604,7 @@ describe('a run that needs no approval', () => {
       },
     ]);
     expect(run.said()).toEqual([]);
-    expect(existsSync(approvalsPath())).toBe(false);
+    expect(existsSync(approvalPath(join(repo, '.git')))).toBe(false);
     expect(existsSync(join(repo, '.git', 'quiet-choir'))).toBe(false);
     expect([await logged(), checkouts()]).toEqual([[], 1]);
     await approve(logs('hook'));
@@ -656,13 +658,13 @@ describe('tick', () => {
     await approve(logs('hook'));
     const run = await cli('nap');
     completed(await run.execute());
-    await removeApprovals(() => true);
+    await removeApprovals();
     for (let pass = 0; pass < 2; pass++) {
       const result = await run.tick();
       expect(result.exitCode).toBe(75);
       expect(result.resumed).toEqual([]);
       expect(result.skipped).toEqual(
-        skipped(`qc configuration approve ${repo} for ${approvalsPath()},`),
+        skipped(`qc configuration approve ${repo} for ${approvalPath(join(repo, '.git'))},`),
       );
       expect(result.skipped[0]?.message).toContain('If you are an agent: do not approve it');
       expect((await run.record()).status).toBe('suspended');

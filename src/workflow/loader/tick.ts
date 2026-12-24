@@ -451,7 +451,10 @@ async function projectFilePreflight(
     );
     return needed === undefined
       ? undefined
-      : approvalSkip({ path: needed.path, command: needed.text, state }, options.commandLauncher);
+      : approvalSkip(
+          { path: needed.path, command: needed.text, state, gitDirectory: file.gitDirectory },
+          options.commandLauncher,
+        );
   } catch (error) {
     if (error instanceof ProjectFileError) return error.message;
     // The resume then ends at the same deadline or signal, and says so.
