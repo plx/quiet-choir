@@ -474,17 +474,28 @@ workflow, so `workflow validate --json` (`workflow.identity.files`), `workflow c
   map or frame, in the run's `warnings` and in `workflow inspect`:
 
   ```text
-  Settled map m keeps its saved items, although prompt templates changed (prompts/_fragments/Tail.md). Its calls rendered Ask from the earlier files and are not run again. To run the calls whose prompt changed, use a new run with --fork-from r1 --reuse matching.
+  Settled map m keeps its saved items, although prompt templates were edited or removed (prompts/_fragments/Tail.md). Its calls rendered Ask from the earlier files and are not run again. To run the calls whose prompt changed, use a new run with --fork-from r1 --reuse matching.
   ```
 
-  `--dry-run --resume --accept-code-change` shows the warning before you accept. The record names
-  the prompt a call rendered, not the files it included, so every file under that prompt's root
-  counts when it was edited or removed. An edit to an unrelated template there therefore warns too,
-  but a new file alone does not. Only the resume that accepts the edit warns; `codeChanges` keeps
-  the file names. There is no warning for a call whose `prompt` was a string, such as
-  `prompts.Ask(params).text`, or for an embedded `runWorkflow` caller. To refuse such an edit
-  instead, put the rendered prompt in the map's items, as most `quiet-choir/std` patterns do, or
-  change the map's or the child's `version` in the same edit.
+  `--dry-run --resume --accept-code-change` shows the warning before you accept. Only the resume
+  that accepts the edit warns; `codeChanges` keeps the file names. To refuse such an edit instead,
+  put the rendered prompt in the map's items, as most `quiet-choir/std` patterns do, or change the
+  map's or the child's `version` in the same edit.
+
+  The record names the prompt a call rendered, not its files. An edited or removed file therefore
+  counts when it is under the root of the set that declares the name now. The edit can also rename
+  the entry or move the template: every removed template counts, and every edited template counts
+  when no prompt set declares the name any more. So an unrelated edit can warn too. There is no
+  warning for:
+
+  - a call whose `prompt` was a string, such as `prompts.Ask(params).text`;
+  - a template used only in `systemPrompt` or `appendSystemPrompt`, unless it counts through the
+    call's own `prompt` template, for example because both are under one root;
+  - an edit of code alone, such as an entry or a mapper that now uses another template, also a new
+    one. This is an accepted mapper edit like any other;
+  - an edited template whose entry is renamed too, when another prompt set declares the old name;
+  - an embedded `runWorkflow` caller, unless its `source.files` list the templates. Every changed
+    `.md` file there then counts.
 
 - **Forks** follow the same rules as code: a forked step reuses its result only when its own
   identity, including the rendered prompt, still matches.

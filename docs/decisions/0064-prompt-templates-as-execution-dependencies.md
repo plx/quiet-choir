@@ -29,7 +29,8 @@
 - Amended by #758 (§4, 2026-12-24): under `--accept-code-change`, a changed rendered prompt is
   refused only for a completed step that the body reaches again. A committed item of a settled map
   and a settled child frame keep their saved outcomes, and the resume warns with the map or frame
-  and the changed files. [0008](0008-scoped-fan-out.md) has the rule and its reasons.
+  and the changed files. [0008](0008-scoped-fan-out.md) has the rule, the edits that give no
+  warning, and the reasons.
 
 ## Context
 

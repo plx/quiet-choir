@@ -151,12 +151,19 @@ every file a render reads is hashed.
   renders (an unused fragment) resumes under the flag.
 - Finished items of an `onError: 'return'` map and settled child frames do not render again. The
   accepted resume keeps their old answers and adds a warning to `warnings`:
-  `Settled map <id> keeps its saved items, although prompt templates changed (<files>). …`. Preview
-  it with `--dry-run --resume --accept-code-change`. If the old answers are not good enough, use the
-  fork that the warning names: it runs only the calls whose prompt changed. Any edited or removed
-  file under the prompt's root warns, also an unrelated one. A call whose `prompt` was a string
-  (`prompts.Ask(params).text`) gives no warning. To refuse such an edit instead, put the rendered
-  prompt in the map's items, or change the map's or the child's `version` in the same edit.
+  `Settled map <id> keeps its saved items, although prompt templates were edited or removed (<files>). …`.
+  Preview it with `--dry-run --resume --accept-code-change`. If the old answers are not good enough,
+  use the fork that the warning names: it runs only the calls whose prompt changed. The record has
+  the prompt's name, not its files, so an unrelated template edit can warn too: any edited or
+  removed file under the root that declares the name, any removed template, and any edited template
+  when no set declares the name any more. To refuse such an edit instead, put the rendered prompt in
+  the map's items, or change the map's or the child's `version` in the same edit.
+- These edits give no such warning: a template behind a string `prompt`
+  (`prompts.Ask(params).text`); a template used only in `systemPrompt` or `appendSystemPrompt`,
+  unless it counts through the call's `prompt` template, for example because both are under one
+  root; code alone, such as a mapper or an entry that now uses another template; an edited template
+  whose entry is renamed too, when another set declares the old name; and an embedded `runWorkflow`
+  whose `source.files` do not list the templates.
 - A child with prompt templates must be declared: `ctx.workflow` refuses an undeclared one before it
   starts, and asks for `children: [child]` on its parent.
 - Forks follow the code rules. A run launched by an earlier build from a prompt-declaring workflow

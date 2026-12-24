@@ -1,3 +1,4 @@
+import type { SourceFingerprint } from './replay-model.js';
 import type { RunRecord } from './record.js';
 
 /** The IDs one saved outcome owns: a completed item of a settled map, or a settled child frame. */
@@ -21,16 +22,33 @@ interface SettledWork {
  * again, so no prompt is rendered and no step can report the change. Work inside other settled work
  * is covered by the warning of the outermost one.
  *
- * `changed` holds the source files that were edited or removed, and `roots` the prompt roots by
- * prompt name, both relative to the project root. The record names the prompt a call rendered, not
- * the files it included, so every changed file under the prompt's root counts. A call whose `prompt`
- * was a string has no prompt name and gives no warning. @internal
+ * `record` still has the earlier source files, and `source` is the current one. The record names the
+ * prompt a call rendered, not its files, so an edited or removed file counts for that prompt when it
+ * is under a root that declares the name now. The edit can also rename the entry or move the
+ * template: a removed template counts for every prompt, and an edited one for every prompt that is
+ * not declared now. A template is then any `.md` file, as every entry's `file` is, or any file under
+ * a declared root. A new file does not count: only an edited template or edited code can use it.
+ *
+ * A call whose `prompt` was a string has no prompt name and gives no warning. @internal
  */
 export function settledTemplateWarnings(
-  record: Pick<RunRecord, 'id' | 'steps' | 'maps' | 'children'>,
-  changed: readonly string[],
-  roots: ReadonlyMap<string, ReadonlySet<string>>,
+  record: Pick<RunRecord, 'id' | 'workflow' | 'steps' | 'maps' | 'children'>,
+  source: SourceFingerprint,
 ): string[] {
+  const roots: ReadonlyMap<string, ReadonlySet<string>> = source.promptRoots ?? new Map();
+  const under = (file: string, directories: Iterable<string>): boolean =>
+    [...directories].some((root) => root === '' || file.startsWith(`${root}/`));
+  const everyRoot = new Set([...roots.values()].flatMap((directories) => [...directories]));
+  const counts = (file: string, prompt: string): boolean => {
+    const declared = roots.get(prompt);
+    if (declared !== undefined && under(file, declared)) return true;
+    const template = file.endsWith('.md') || under(file, everyRoot);
+    return template && (declared === undefined || !Object.hasOwn(source.files, file));
+  };
+  const changed = Object.entries(record.workflow.identity?.files ?? {})
+    .filter(([file, hash]) => source.files[file] !== hash)
+    .map(([file]) => file)
+    .sort();
   const settled: readonly SettledWork[] = [
     ...Object.entries(record.maps ?? {}).map(([id, map]) => ({
       id,
@@ -54,14 +72,11 @@ export function settledTemplateWarnings(
       .flatMap(({ steps }) => steps)
       .flatMap((step) => record.steps[step]?.request?.promptTemplate ?? []);
     const prompts = [...new Set(rendered)].sort();
-    const under = prompts.flatMap((name) => [...(roots.get(name) ?? [])]);
-    const files = changed.filter((file) =>
-      under.some((root) => root === '' || file.startsWith(`${root}/`)),
-    );
+    const files = changed.filter((file) => prompts.some((prompt) => counts(file, prompt)));
     return files.length === 0
       ? []
       : [
-          `${kept}, although prompt templates changed (${files.join(', ')}). Its calls rendered ${prompts.join(', ')} from the earlier files and are not run again. To run the calls whose prompt changed, use a new run with --fork-from ${record.id} --reuse matching.`,
+          `${kept}, although prompt templates were edited or removed (${files.join(', ')}). Its calls rendered ${prompts.join(', ')} from the earlier files and are not run again. To run the calls whose prompt changed, use a new run with --fork-from ${record.id} --reuse matching.`,
         ];
   });
 }

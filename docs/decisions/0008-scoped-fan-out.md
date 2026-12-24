@@ -242,11 +242,22 @@ settled map or settled child frame, with its ID, the changed template files, the
 rendered and the fork that runs the calls whose prompt changed. Work inside other settled work is
 covered by the outermost warning. The dry-run preview shows the same entries.
 
-The warning is per prompt root. The record has the name of the prompt a call rendered, not the files
-it included, so every file under the root that was edited or removed counts. An edit to an unrelated
-template there warns too. A file that is only new does not count, because an existing template must
-change to include it. No warning is possible for a call whose `prompt` was a string, which records
-no name, or for an embedded caller, whose `source` does not say where its prompts are.
+The record has the name of the prompt a call rendered, not its files. So every edited or removed
+file counts that is under the root of the set that declares the name now. The same edit can rename
+the entry or move the template to another root. Every removed template therefore counts for every
+prompt, and every edited template for a prompt that no set declares any more. The cost is that an
+unrelated edit can warn too.
+
+Some edits give no warning:
+
+- A call whose `prompt` was a string records no name. A template used only in `systemPrompt` or
+  `appendSystemPrompt` is not recorded either, so it counts only through the call's `prompt`.
+- A new file alone does not count. An existing template must change to include it, or the code must
+  change to use it. An edit of code alone, such as an entry or mapper that uses another template, is
+  a mapper edit under the #146 amendment.
+- An edited template whose entry is renamed too, when another prompt set declares the old name.
+- An embedded caller's `source` does not say where its prompts are. If its `files` list templates,
+  every changed `.md` file counts.
 
 Refusing the edit, as for an ordinary step, was rejected. It needs a new saved record of the files
 behind each outcome, and it would be stricter than the same edit to a prompt in the mapper. An

@@ -8,6 +8,7 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -498,7 +499,7 @@ describe('prompt templates as execution dependencies (#582)', { timeout: 60_000 
       expect(await made.execute(true)).toMatchObject({ ok: false, code: 'run.incompatible' });
       const before = await readRun({ stateDir: made.stateDir, runId: 'templated' });
       const warnings = [
-        `${kept}, although prompt templates changed (prompts/Review.md). Its calls rendered Review from the earlier files and are not run again. To run the calls whose prompt changed, use a new run with --fork-from templated --reuse matching.`,
+        `${kept}, although prompt templates were edited or removed (prompts/Review.md). Its calls rendered Review from the earlier files and are not run again. To run the calls whose prompt changed, use a new run with --fork-from templated --reuse matching.`,
       ];
       expect(await made.execute(true, true, { dryRun: true })).toMatchObject({
         ok: true,
@@ -528,6 +529,49 @@ describe('prompt templates as execution dependencies (#582)', { timeout: 60_000 
       const steps = (await readRun({ stateDir: made.stateDir, runId: 'forked' })).steps;
       expect(steps['second']?.reusedFrom).toBeDefined();
       expect(Object.values(steps).filter((step) => step.reusedFrom === undefined)).toHaveLength(1);
+    },
+  );
+
+  it.for([
+    ['renames the entry', 'prompts', 'Review.md', 'CarefulReview', 'prompts/Review.md'],
+    ['replaces the template and the entry', 'prompts', 'Deep.md', 'Deep', 'prompts/Review.md'],
+    [
+      'moves the prompt root',
+      'templates',
+      'Review.md',
+      'Review',
+      'prompts/Review.md, prompts/_fragments/unused.md',
+    ],
+  ] as const)(
+    'still warns about settled work when the template edit also %s (#758)',
+    async ([, root, file, name, files]) => {
+      const made = await resumable('settledMap');
+      expect(await made.execute(false)).toMatchObject({ ok: false });
+      await rename(join(made.root, 'prompts'), join(made.root, root));
+      await rm(join(made.root, root, 'Review.md'));
+      await writeFile(join(made.root, root, file), 'Review {{ title }} carefully.\n');
+      const code = await readFile(made.file, 'utf8');
+      await writeFile(
+        made.file,
+        code
+          .replace(
+            JSON.stringify(join(made.root, 'prompts')),
+            JSON.stringify(join(made.root, root)),
+          )
+          .replace("Review: { file: 'Review.md'", `${name}: { file: '${file}'`)
+          .replaceAll('prompts.Review(', `prompts.${name}(`),
+      );
+      await made.addSecondFixture('rewritten');
+      expect(await made.execute(true, true)).toMatchObject({
+        ok: true,
+        run: { output: 'reviewed twice' },
+      });
+      const run = await readRun({ stateDir: made.stateDir, runId: 'templated' });
+      expect(run.replayWarnings).toEqual([
+        expect.stringContaining(
+          `prompt templates were edited or removed (${files}). Its calls rendered Review from`,
+        ),
+      ]);
     },
   );
 

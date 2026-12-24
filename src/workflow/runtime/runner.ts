@@ -709,8 +709,8 @@ export interface RunOptions extends WorkflowCodeOptions {
    * the body catches the error, or a settled boundary (an `onError: 'return'` child or map item)
    * absorbs it, and falls back: the copy records each divergence where it is thrown. A mapper-only
    * map change is accepted. Finished settled-map items and settled child frames keep their outcomes,
-   * and under the CLI an edited prompt template they rendered adds a warning. Top-level code outside effects therefore runs one extra
-   * time.
+   * and an edited prompt template that `source` lists and they may have rendered adds a warning.
+   * Top-level code outside effects therefore runs one extra time.
    */
   readonly acceptCodeChange?: boolean;
   /**
@@ -1493,13 +1493,7 @@ export async function runWorkflow<
     };
     let templateWarnings: string[] = [];
     if (options.acceptCodeChange && compatibility && compatibility.changed.length > 0) {
-      // A new file alone changes no earlier prompt: an existing template must first include it.
-      const earlier = record.workflow.identity?.files ?? {};
-      templateWarnings = settledTemplateWarnings(
-        record,
-        compatibility.files.filter((file) => Object.hasOwn(earlier, file)),
-        options.source?.promptRoots ?? new Map(),
-      );
+      if (options.source) templateWarnings = settledTemplateWarnings(record, options.source);
       (record.codeChanges ??= []).push({
         at: now,
         from: record.workflow.fingerprint,
