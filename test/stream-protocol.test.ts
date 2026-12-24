@@ -19,6 +19,7 @@ it.each([
   'claude-text-success',
   'claude-structured-success',
   'claude-turn-limit',
+  'claude-structured-retries',
   'claude-api-error',
   'codex-text-success',
   'codex-structured-success',
@@ -32,7 +33,12 @@ it.each([
     ) as {
       stdout: string;
       structured: boolean;
-      expected?: { reason: string; terminalReason: string | null; apiStatus: number | null };
+      expected?: {
+        reason: string;
+        terminalReason: string | null;
+        apiStatus: number | null;
+        kind?: string;
+      };
     };
     const lines = fixture.stdout.split('\n').filter(Boolean);
     const state = name.startsWith('claude')
@@ -63,8 +69,11 @@ it.each([
     } else {
       expect(outcome.kind).toBe('failure');
       if (outcome.kind !== 'failure') throw new Error('Expected captured failure');
+      // The kind belongs to the error that the adapter builds; test/harness-failures.test.ts checks it.
+      const expected = { ...fixture.expected };
+      delete expected.kind;
       expect(outcome.failure).toMatchObject({
-        ...fixture.expected,
+        ...expected,
         reason: expect.stringContaining(
           fixture.expected?.reason ?? 'missing expectation',
         ) as unknown,
@@ -78,6 +87,50 @@ it.each([
         expect(parseClaude(stdout, fixture.structured)).toEqual(outcome);
   },
 );
+
+it('keeps the answer that Claude refused last when it gives up on structured output', async () => {
+  const { stdout } = JSON.parse(
+    await readFile(
+      new URL('./fixtures/harness-stream/claude-structured-retries.json', import.meta.url),
+      'utf8',
+    ),
+  ) as { stdout: string };
+  const events = stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const read = (structured: boolean, list: typeof events) => {
+    const state = new ClaudeProtocol(structured);
+    for (const event of list) state.feed(event);
+    const outcome = state.finish();
+    if (outcome.kind !== 'failure') throw new Error('Expected captured failure');
+    return { text: state.text, failure: outcome.failure };
+  };
+  const { text, failure } = read(true, events);
+  expect(text).toBe('{"answer":42}');
+  // Claude's own error text names the broken rule.
+  expect(failure.reason).toContain('/answer: must be string');
+  const error = new HarnessError({
+    harness: 'claude',
+    exit: { code: 1, signal: null },
+    failure,
+    reason: failure.reason,
+    stderr: '',
+    stdout: '',
+    rawText: text,
+  });
+  expect(error).toMatchObject({ kind: 'schema', rawText: '{"answer":42}' });
+  // An accepted answer is no evidence of a failure, and neither is another subtype.
+  const result = events.at(-1) ?? {};
+  const accepted = [
+    ...events.slice(0, 3),
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_fixture' }] } },
+    result,
+  ];
+  expect(read(true, accepted).text).toBeNull();
+  const turns = [...events.slice(0, -1), { ...result, subtype: 'error_max_turns' }];
+  expect(read(true, turns).text).toBeNull();
+});
 
 const claudeResult = {
   type: 'result',

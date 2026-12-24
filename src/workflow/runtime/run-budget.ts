@@ -1,10 +1,17 @@
 import { brandError, isBranded } from './error-brand.js';
 import { z } from 'zod';
 import { clockNow, MAX_EPOCH_MS, systemClock } from './clock.js';
-import { RateLimitTracker, windowStop, windowStopDescription } from './rate-limit.js';
+import type { ErrorKind } from './model.js';
+import {
+  RateLimitTracker,
+  windowStop,
+  windowStopDescription,
+  type WindowStop,
+} from './rate-limit.js';
 import type { RunRecord } from './record.js';
+import { describeStepSessions, refusalAdvice, type StepSessionRefusal } from './step-sessions.js';
 import type { BudgetObservation } from './usage-model.js';
-import { summarizeSpend, summarizeUsage } from './usage-summary.js';
+import { summarizeSpend, summarizeUsage, unreportedCostCeiling } from './usage-summary.js';
 import type { WorkflowClock } from './wait-model.js';
 
 /** Sticky operator limits, outside workflow and effect identity. Null means unlimited. */
@@ -20,6 +27,12 @@ export interface RunBudgetPolicy {
    * (older records) or null means unlimited.
    */
   readonly maxWindowUtilization?: number | null;
+  /**
+   * Sessions one agent step may start with an unchanged definition, over all executions. Two equal
+   * failures in a row stop the step earlier while the limit is 3 or less. Null switches both rules
+   * off; absent (older records) means 3.
+   */
+  readonly maxStepAgentAttempts?: number | null;
 }
 
 /** Saved explanation of the most recent operator stop; cleared when a new execution starts. */
@@ -30,7 +43,10 @@ export interface RunBudgetStop {
   readonly metric: keyof RunBudgetPolicy;
   /** Configured threshold. */
   readonly limit: number;
-  /** Reported cost, admitted attempt count or window utilization (which may exceed 1) at refusal. */
+  /**
+   * What the limit was compared with: the cost, with `assumedCostUsd` in it; the admitted attempts of
+   * the run; the window utilization, which may exceed 1; or the sessions of the step.
+   */
   readonly observed: number;
   /** Refusal timestamp, not an estimate of when spending crossed the threshold. */
   readonly at: string;
@@ -40,12 +56,25 @@ export interface RunBudgetStop {
   readonly window?: string;
   /** For `maxWindowUtilization`: the window's reset in Unix epoch seconds as reported, or null. */
   readonly resetsAt?: number | null;
+  /**
+   * For `maxRunCostUsd`: the part of `observed` that no harness reported. Each session of unknown
+   * cost counts as its own `maxBudgetUsd`. Absent when every cost was reported.
+   */
+  readonly assumedCostUsd?: number;
+  /** For `maxStepAgentAttempts`: the smallest value that admits another session of the step. */
+  readonly nextLimit?: number;
+  /**
+   * For `maxStepAgentAttempts`: how the last session that counts failed. Absent when it was
+   * interrupted.
+   */
+  readonly errorKind?: ErrorKind;
 }
 
 const budgetFlags: Readonly<Record<keyof RunBudgetPolicy, string>> = {
   maxRunCostUsd: '--max-run-cost-usd',
   maxRunAgentAttempts: '--max-run-agent-attempts',
   maxWindowUtilization: '--max-window-utilization',
+  maxStepAgentAttempts: '--max-step-agent-attempts',
 };
 
 /** The CLI flag of the cap behind a run-budget stop, for messages and recovery hints. @internal */
@@ -89,6 +118,19 @@ export function observeBudget(
   };
 }
 
+/** Said when a run with a cost cap uses Codex, which the cap cannot bound. @internal */
+export const codexCostNotice =
+  'Codex reports no cost, so --max-run-cost-usd does not count its sessions; bound them with --max-run-agent-attempts.';
+
+/** `maxRunCostUsd limit 5 reached (5.5 recorded, 0.5 of it assumed for unreported costs)`. @internal */
+export function reachedDescription(stop: RunBudgetStop): string {
+  const assumed =
+    stop.assumedCostUsd === undefined
+      ? ''
+      : `, ${String(stop.assumedCostUsd)} of it assumed for unreported costs`;
+  return `${stop.metric} limit ${String(stop.limit)} reached (${String(stop.observed)} recorded${assumed})`;
+}
+
 /** A latched operator stop, delivered only after admitted agent attempts drain. */
 export class RunBudgetExceededError extends Error {
   static {
@@ -110,15 +152,23 @@ export class RunBudgetExceededError extends Error {
   /**
    * Construct an actionable refusal without implying a hard billing ceiling. `wakeAt` is the epoch
    * millisecond reset of a `maxWindowUtilization` stop, or null when the run cannot wait for it.
+   * `explanation` replaces the message, as for a `maxStepAgentAttempts` stop, which says how the
+   * step's sessions ended.
    */
-  public constructor(runId: string, stop: RunBudgetStop, wakeAt: number | null = null) {
+  public constructor(
+    runId: string,
+    stop: RunBudgetStop,
+    wakeAt: number | null = null,
+    explanation?: string,
+  ) {
     const flag = runBudgetFlag(stop.metric);
     const reached =
       stop.metric === 'maxWindowUtilization'
         ? windowStopDescription(stop, wakeAt)
-        : `${stop.metric} limit ${String(stop.limit)} reached (${String(stop.observed)} recorded)`;
+        : reachedDescription(stop);
     super(
-      `Run ${runId}: ${reached}; refused agent step ${stop.stepId}. Active attempts were allowed to finish. Resume with a higher ${flag} value or ${flag} off; completed calls replay without new spend.`,
+      explanation ??
+        `Run ${runId}: ${reached}; refused agent step ${stop.stepId}. Active attempts were allowed to finish. Resume with a higher ${flag} value or ${flag} off; completed calls replay without new spend.`,
     );
     this.name = 'RunBudgetExceededError';
     this.runId = runId;
@@ -132,6 +182,13 @@ export const runBudgetSchema = z.object({
   maxRunAgentAttempts: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
   // Optional, so records written before the gate read unchanged and reads never fill it in.
   maxWindowUtilization: z.number().min(0).max(1).nullable().optional(),
+  maxStepAgentAttempts: z
+    .number()
+    .int()
+    .positive()
+    .max(Number.MAX_SAFE_INTEGER)
+    .nullable()
+    .optional(),
 });
 
 /**
@@ -151,7 +208,12 @@ export const runBudgetSchema = z.object({
  * The cost total is not cached; `check` sums it only while `maxRunCostUsd` is set. It includes
  * integration usage that local steps report through `reportUsage`, which settles outside admission
  * and so has no release to fold it in; it depends on legacy fallbacks and on the order floats are
- * summed in; and `stop.observed` must equal the cost that inspect and run results report.
+ * summed in; and `stop.observed` must equal the cost that inspect and run results report, plus
+ * `stop.assumedCostUsd`.
+ *
+ * The step limit (`maxStepAgentAttempts`) is not checked here: `step-sessions.ts` decides it from the
+ * step's own attempts, and {@link RunBudget.refuseStep} latches the refusal. It needs no admission
+ * slot, because one step never runs twice at a time, so it does not make the run {@link enabled}.
  */
 export class RunBudget {
   readonly #record: RunRecord;
@@ -204,22 +266,54 @@ export class RunBudget {
     for (const metric of ['maxRunAgentAttempts', 'maxRunCostUsd'] as const) {
       const limit = this.#policy[metric];
       if (limit === null) continue;
-      const observed = metric === 'maxRunAgentAttempts' ? this.#attempts : this.#cost();
+      // An unreported cost is not free: it counts as the session's own cap (#23).
+      const assumed = metric === 'maxRunCostUsd' ? unreportedCostCeiling(this.#record) : 0;
+      const observed =
+        metric === 'maxRunAgentAttempts' ? this.#attempts : this.#reportedCost() + assumed;
       if (observed < limit) continue;
-      return this.#latch({ stepId, metric, limit, observed, at: new Date().toISOString() });
+      return this.#latch({
+        stepId,
+        metric,
+        limit,
+        observed,
+        at: new Date().toISOString(),
+        ...(assumed > 0 ? { assumedCostUsd: assumed } : {}),
+      });
     }
-    const windowLimit = this.#policy.maxWindowUtilization ?? null;
-    if (windowLimit === null) return undefined;
+    if (this.#windowLimit === null) return undefined;
     // Per harness: a Codex admission is never refused by Claude's windows.
     this.#rateLimits ??= this.#seedRateLimits();
-    const report = this.#rateLimits.get(harness);
-    const stop = windowStop(report, windowLimit, clockNow(this.#clock), MAX_EPOCH_MS);
-    if (!stop) return undefined;
+    const stop = this.#windowStop(this.#rateLimits.get(harness));
+    return stop && this.closeWindow(stepId, harness, stop);
+  }
+
+  get #windowLimit(): number | null {
+    return this.#policy.maxWindowUtilization ?? null;
+  }
+
+  #windowStop(report: Parameters<typeof windowStop>[0]): WindowStop | undefined {
+    return this.#windowLimit === null
+      ? undefined
+      : windowStop(report, this.#windowLimit, clockNow(this.#clock), MAX_EPOCH_MS);
+  }
+
+  /**
+   * The window that a report says is spent, when the gate is set and the window's reset is known, so
+   * that the run can wait for it instead of failing with the attempt that hit it.
+   */
+  public spentWindow(report: Parameters<typeof windowStop>[0]): WindowStop | undefined {
+    const stop = this.#windowStop(report);
+    return stop?.wakeAt == null ? undefined : stop;
+  }
+
+  /** Latch a window stop for `harness`; the run suspends when `stop` has a wake. */
+  public closeWindow(stepId: string, harness: string, stop: WindowStop): RunBudgetExceededError {
+    if (this.#error) return this.#error;
     this.#wakeAt = stop.wakeAt;
     return this.#latch({
       stepId,
       metric: 'maxWindowUtilization',
-      limit: windowLimit,
+      limit: this.#windowLimit ?? 1,
       observed: stop.observed,
       at: new Date().toISOString(),
       harness,
@@ -228,7 +322,36 @@ export class RunBudget {
     });
   }
 
-  #cost(): number {
+  /**
+   * Latch the refusal of a step that may start no further session. `caught` says that the workflow
+   * went on after the step's last failure, so that every resume would pay for the call again.
+   */
+  public refuseStep(
+    stepId: string,
+    refusal: StepSessionRefusal,
+    caught: boolean,
+  ): RunBudgetExceededError {
+    if (this.#error) return this.#error;
+    const { change, errorKind, newCount } = refusalAdvice(stepId, refusal);
+    return this.#latch(
+      {
+        stepId,
+        metric: 'maxStepAgentAttempts',
+        limit: refusal.limit,
+        observed: refusal.sessions.count,
+        at: new Date().toISOString(),
+        nextLimit: refusal.nextLimit,
+        ...(errorKind === null ? {} : { errorKind }),
+      },
+      `${describeStepSessions(stepId, refusal)} ${change}, ${newCount ? 'or' : 'then'} pass ${budgetFlags.maxStepAgentAttempts} ${String(refusal.nextLimit)}.${
+        caught
+          ? ` If the workflow handles this failure itself, onError: 'return' saves it, so that a resume does not repeat the call.`
+          : ''
+      }`,
+    );
+  }
+
+  #reportedCost(): number {
     return summarizeSpend(this.#record).costUsd ?? 0;
   }
 
@@ -255,9 +378,9 @@ export class RunBudget {
       this.#rateLimits = undefined;
   }
 
-  #latch(stop: RunBudgetStop): RunBudgetExceededError {
+  #latch(stop: RunBudgetStop, explanation?: string): RunBudgetExceededError {
     this.#record.budgetStop = stop;
-    this.#error = new RunBudgetExceededError(this.#record.id, stop, this.#wakeAt);
+    this.#error = new RunBudgetExceededError(this.#record.id, stop, this.#wakeAt, explanation);
     // Only queued limiter requests listen to this signal. Active invocations keep their scope signal.
     this.#queued.abort(this.#error);
     return this.#error;

@@ -19,7 +19,12 @@ import {
 } from 'quiet-choir/github';
 import { MergeDownInput } from '../../merge-down.quiet-choir/contracts.js';
 import { insertChecklist, tick } from '../../merge-down.quiet-choir/lib/epic.js';
-import { fixesMade, toolchainNote } from '../../merge-down.quiet-choir/lib/policy.js';
+import {
+  failureText,
+  fixesMade,
+  spentLimit,
+  toolchainNote,
+} from '../../merge-down.quiet-choir/lib/policy.js';
 import { resolveRepo } from '../../merge-down.quiet-choir/lib/prepare.js';
 import mergeDownPr from '../../merge-down.quiet-choir/workflows/merge-down-pr.js';
 import {
@@ -629,7 +634,7 @@ export default defineWorkflow({
       let round = 0;
       const ask = (
         who: 'mechanic' | 'surgeon',
-        retry: boolean,
+        retry: string | null,
         followup: Parameters<typeof prompts.Implement>[0]['followup'],
       ) => {
         round++;
@@ -693,19 +698,24 @@ export default defineWorkflow({
         return { report, head: v.head, ahead: v.ahead };
       };
 
-      let answer = await ask(slot, false, null);
-      if (!answer.ok) {
-        ctx.log('implementer ended without a result; retrying once');
-        answer = await ask(slot, true, null);
+      let answer = await ask(slot, null, null);
+      // A session that used up its turns or its budget is not repeated: the surgeon gets the job.
+      if (!answer.ok && !spentLimit(answer.error)) {
+        const why = failureText(answer.error);
+        ctx.log(`implementer ended without a result (${why}); retrying once`);
+        answer = await ask(slot, why, null);
       }
       const firstNotes = answer.ok ? answer.value.notes : [];
       let outcome: Outcome = answer.ok
         ? await evaluate(answer.value)
-        : { problems: 'the implementer returned nothing', check: null };
+        : {
+            problems: `the implementer returned nothing (${failureText(answer.error)})`,
+            check: null,
+          };
       if ('problems' in outcome) {
         if (!answer.ok && slot === 'surgeon') {
           record.implementer = { tier: slot, rounds: round };
-          return blocked('implement', 'implementer returned nothing');
+          return blocked('implement', outcome.problems);
         }
         // One follow-up round: the mechanic escalates to the surgeon, or the surgeon gets a
         // finishing round; either way the previous report and the check log go with it.
@@ -726,7 +736,7 @@ export default defineWorkflow({
               1,
             )
           : null;
-        const followed = await ask('surgeon', false, {
+        const followed = await ask('surgeon', null, {
           escalated,
           problems: outcome.problems,
           checkLog: outcome.check?.log ?? null,
@@ -737,7 +747,7 @@ export default defineWorkflow({
           record.implementer = { tier: slot, rounds: round };
           return blocked(
             'implement',
-            `the follow-up round returned nothing; before it: ${outcome.problems}`,
+            `the follow-up round returned nothing (${failureText(followed.error)}); before it: ${outcome.problems}`,
           );
         }
         outcome = await evaluate(followed.value);

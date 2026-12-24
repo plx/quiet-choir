@@ -361,9 +361,11 @@ Attempts retain execution number, timing, reported usage, request, outcome, erro
 with their existing policy and provenance. The latest attempt duration includes admission and
 checkpoint-start waiting; the call's timeout starts only when admitted. Inspection labels these
 separately. A failed or cancelled attempt also keeps its `errorKind` and, since schema revision 22,
-a `failureOrigin` that [fixture export](rehearsal.md) reads; full JSON shows both, and summaries and
-events carry only the kind. A crash can leave a running attempt with no finish time. Earlier history
-stays unchanged.
+a `failureOrigin` that [fixture export](rehearsal.md) reads. An agent attempt that something outside
+its session ended also has `endedBy` since revision 33, and one that a fixture or a dry run answered
+has `simulated` ([the limit per step](usage-and-budgets.md#limit-the-sessions-of-one-step)). Full
+JSON shows them, and summaries and events carry only the kind. A crash can leave a running attempt
+with no finish time. Earlier history stays unchanged.
 
 Request summaries contain harness, explicit model (null means inherited native configuration),
 profile, effective timeout/turn/budget/sandbox/cleanup limits, tools, cwd, structured-output flag,

@@ -1,0 +1,612 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": [],
+    "strictProfiles": false
+  },
+  "createdAt": "2026-12-24T16:02:22.101Z",
+  "cwd": "/",
+  "engine": { "node": "v26.15.1", "quietChoir": "0.0.0", "tsx": "4.23.16", "zod": "4.6.7" },
+  "error": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]",
+  "errorStack": "FanOutError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at <anonymous> (/fixture/src/workflow/runtime/map.ts:518:17)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)\nCaused by: ZodError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at action (/fixture/src/workflow/runtime/runner.ts:3439:33)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2428:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2353:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)",
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-24T16:02:22.103Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-24T16:02:22.239Z",
+      "data": null,
+      "errorKind": "schema",
+      "execution": 1,
+      "message": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]",
+      "phase": null,
+      "stepId": "work/0/plan",
+      "total": null,
+      "type": "run.failed"
+    },
+    {
+      "at": "2026-12-24T16:02:22.273Z",
+      "data": null,
+      "execution": 2,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-24T16:02:22.352Z",
+      "data": null,
+      "errorKind": "schema",
+      "execution": 2,
+      "message": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]",
+      "phase": null,
+      "stepId": "work/0/plan",
+      "total": null,
+      "type": "run.failed"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": "2026-12-24T16:02:22.239Z",
+      "error": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]",
+      "errorStack": "FanOutError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at <anonymous> (/fixture/src/workflow/runtime/map.ts:518:17)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)\nCaused by: ZodError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at action (/fixture/src/workflow/runtime/runner.ts:3439:33)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2428:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2353:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)",
+      "n": 1,
+      "outcome": "failed",
+      "pid": 3976,
+      "startedAt": "2026-12-24T16:02:22.102Z"
+    },
+    {
+      "endedAt": "2026-12-24T16:02:22.352Z",
+      "error": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]",
+      "errorStack": "FanOutError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at <anonymous> (/fixture/src/workflow/runtime/map.ts:518:17)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)\nCaused by: ZodError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at action (/fixture/src/workflow/runtime/runner.ts:3439:33)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2428:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2353:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)",
+      "n": 2,
+      "outcome": "failed",
+      "pid": 3976,
+      "startedAt": "2026-12-24T16:02:22.273Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "916c785b-ffe7-435c-a4d3-95c5c745a510",
+  "grantedProfiles": {},
+  "grants": [],
+  "harness": { "kind": "custom", "previousKinds": [] },
+  "id": "failed-sessions",
+  "input": null,
+  "maps": {},
+  "maxChildDepth": 8,
+  "nextWakeAt": null,
+  "output": null,
+  "phase": null,
+  "policy": [{ "transcripts": "off" }],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "recoveryCause": { "kind": "effect" },
+  "recoveryHint": "Resume with --resume once the cause is fixed or has passed; completed steps are reused and the failed step runs again.",
+  "replayWarnings": [],
+  "rootCause": {
+    "effect": "claude",
+    "error": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]",
+    "errorKind": "schema",
+    "stepId": "work/0/plan"
+  },
+  "runBudget": { "maxRunAgentAttempts": null, "maxRunCostUsd": null, "maxWindowUtilization": null },
+  "schemaRevision": 31,
+  "seq": 9,
+  "sessionSalt": "7a09c5fc-9792-4f61-8428-197e01979c88",
+  "status": "failed",
+  "steps": {
+    "work/0/plan": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "diagnostics": {},
+          "durationMs": 86,
+          "effort": null,
+          "error": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]",
+          "errorKind": "schema",
+          "errorStack": "ZodError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at action (/fixture/src/workflow/runtime/runner.ts:3439:33)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2428:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2353:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "d72597783c2d76168c87bca5a0314ae408cebf7d5b59412464ca321c1a0637d1",
+          "finishedAt": "2026-12-24T16:02:22.226Z",
+          "policy": {
+            "maxBudgetUsd": 0.5,
+            "maxTranscriptBytes": 67108864,
+            "maxTurns": 10,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "off"
+          },
+          "profile": "text",
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "claude",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": 0.5,
+              "maxTurns": 10,
+              "sandbox": null,
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "text",
+            "promptPreview": "plan",
+            "promptSha256": "64879f7d6b960a01909762d911a32d4582c20010c5641ee90278b644a9e3b525",
+            "revision": 1,
+            "structured": true,
+            "tools": []
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "requestedSessionId": "b924983c-6e3a-5180-bf13-3f42198c68ed",
+          "response": "{\"id\":\"T9\"}",
+          "responseTruncated": false,
+          "sessionId": null,
+          "sources": {
+            "maxBudgetUsd": "profile:text",
+            "maxTranscriptBytes": "runtime",
+            "maxTurns": "profile:text",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:text",
+            "transcripts": "override:0"
+          },
+          "startedAt": "2026-12-24T16:02:22.140Z",
+          "status": "failed",
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 4.7,
+            "inputTokens": null,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": null
+          },
+          "validationIssues": [
+            {
+              "code": "invalid_value",
+              "message": "Invalid input: expected \"T1\"",
+              "path": ["id"],
+              "values": ["T1"]
+            }
+          ]
+        },
+        {
+          "attempt": 2,
+          "diagnostics": {},
+          "durationMs": 58,
+          "effort": null,
+          "error": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]",
+          "errorKind": "schema",
+          "errorStack": "ZodError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at action (/fixture/src/workflow/runtime/runner.ts:3439:33)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2428:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2353:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)",
+          "execution": 2,
+          "failureOrigin": "other",
+          "fingerprint": "d72597783c2d76168c87bca5a0314ae408cebf7d5b59412464ca321c1a0637d1",
+          "finishedAt": "2026-12-24T16:02:22.346Z",
+          "policy": {
+            "maxBudgetUsd": 0.5,
+            "maxTranscriptBytes": 67108864,
+            "maxTurns": 10,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "off"
+          },
+          "profile": "text",
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "claude",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": 0.5,
+              "maxTurns": 10,
+              "sandbox": null,
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "text",
+            "promptPreview": "plan",
+            "promptSha256": "64879f7d6b960a01909762d911a32d4582c20010c5641ee90278b644a9e3b525",
+            "revision": 1,
+            "structured": true,
+            "tools": []
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "requestedSessionId": "222bd04e-94d0-5e5b-90a6-5554cca4f58c",
+          "response": "{\"id\":\"T9\"}",
+          "responseTruncated": false,
+          "sessionId": null,
+          "sources": {
+            "maxBudgetUsd": "profile:text",
+            "maxTranscriptBytes": "runtime",
+            "maxTurns": "profile:text",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:text",
+            "transcripts": "override:0"
+          },
+          "startedAt": "2026-12-24T16:02:22.288Z",
+          "status": "failed",
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 4.7,
+            "inputTokens": null,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": null
+          },
+          "validationIssues": [
+            {
+              "code": "invalid_value",
+              "message": "Invalid input: expected \"T1\"",
+              "path": ["id"],
+              "values": ["T1"]
+            }
+          ]
+        }
+      ],
+      "attempts": 2,
+      "durationMs": 58,
+      "error": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]",
+      "errorStack": "ZodError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at action (/fixture/src/workflow/runtime/runner.ts:3439:33)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2428:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2353:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)",
+      "failedAttempts": [
+        {
+          "attempt": 1,
+          "sessionId": null,
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 4.7,
+            "inputTokens": null,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": null
+          }
+        },
+        {
+          "attempt": 2,
+          "sessionId": null,
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 4.7,
+            "inputTokens": null,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": null
+          }
+        }
+      ],
+      "failureHistory": [
+        { "failureStamp": 1, "launchStamp": 0 },
+        { "failureStamp": 4, "launchStamp": 3 }
+      ],
+      "failureStamp": 1,
+      "fingerprint": "d72597783c2d76168c87bca5a0314ae408cebf7d5b59412464ca321c1a0637d1",
+      "finishedAt": "2026-12-24T16:02:22.346Z",
+      "harness": "claude",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "kind": "389432cbf83f3d1b64029a75864ec96f8fd06451b4c99d7b28385d395d480bfa",
+        "model": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "option.isolation": "cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03",
+        "prompt": "dbf9868785714c2519824d5a01bea297a3ef16fa141bec86a4caff8320cdbc4c",
+        "reasoningEffort": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "schema": "2908b408589a9a383c98e1508ab16dcd63d55579e886420ac33747ec904f2caf"
+      },
+      "kind": "agent",
+      "launchStamp": 3,
+      "mapItems": [
+        {
+          "invocation": "974efc78fdcad2caddfee4437b740464bbdd9aafa1daea42d6fa1cd543cd5f92",
+          "item": "work/0/"
+        }
+      ],
+      "output": null,
+      "phase": null,
+      "request": {
+        "cwd": "/",
+        "environment": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "harness": "claude",
+        "isolation": "restricted",
+        "limits": {
+          "idleTimeoutMs": null,
+          "killGraceMs": null,
+          "maxBudgetUsd": 0.5,
+          "maxTurns": 10,
+          "sandbox": null,
+          "timeoutMs": 300000
+        },
+        "model": null,
+        "profile": "text",
+        "promptPreview": "plan",
+        "promptSha256": "64879f7d6b960a01909762d911a32d4582c20010c5641ee90278b644a9e3b525",
+        "revision": 1,
+        "structured": true,
+        "tools": []
+      },
+      "revision": 1,
+      "seq": 1,
+      "settleStamp": 4,
+      "startedAt": "2026-12-24T16:02:22.288Z",
+      "status": "failed",
+      "wakeAt": null
+    },
+    "work/1/stopped": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 94,
+          "effort": null,
+          "error": "Map cancelled by step work/0/plan.",
+          "errorKind": "cancelled",
+          "errorStack": "CancelledError: Map cancelled by step work/0/plan.\n    at cancellationError (/fixture/src/workflow/runtime/runner.ts:840:12)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2499:53)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)\nCaused by: CancelledError: Map cancelled by step work/0/plan.\n    at fail (/fixture/src/workflow/runtime/map.ts:381:30)\n    at <anonymous> (/fixture/src/workflow/runtime/map.ts:446:71)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:392:17)\n    at async Promise.all (index 0)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:383:9)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)\nCaused by: ZodError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at action (/fixture/src/workflow/runtime/runner.ts:3439:33)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2428:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2353:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "a0a717bb6cf2da417cb8ddd3923269f71bfc6d8559aca010b486667233926a89",
+          "finishedAt": "2026-12-24T16:02:22.235Z",
+          "policy": {
+            "maxBudgetUsd": 0.5,
+            "maxTranscriptBytes": 67108864,
+            "maxTurns": 10,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "off"
+          },
+          "profile": "text",
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "claude",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": 0.5,
+              "maxTurns": 10,
+              "sandbox": null,
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "text",
+            "promptPreview": "stopped",
+            "promptSha256": "8322e87d24582952e5c996da182de0eca66dd2bf58fba5ec56a325c656f21b38",
+            "revision": 1,
+            "structured": true,
+            "tools": []
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "requestedSessionId": "062f5673-f0f5-52d1-850d-b54f95a24b0e",
+          "sources": {
+            "maxBudgetUsd": "profile:text",
+            "maxTranscriptBytes": "runtime",
+            "maxTurns": "profile:text",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:text",
+            "transcripts": "override:0"
+          },
+          "startedAt": "2026-12-24T16:02:22.140Z",
+          "status": "cancelled",
+          "usage": null
+        },
+        {
+          "attempt": 2,
+          "durationMs": 61,
+          "effort": null,
+          "error": "Map cancelled by step work/0/plan.",
+          "errorKind": "cancelled",
+          "errorStack": "CancelledError: Map cancelled by step work/0/plan.\n    at cancellationError (/fixture/src/workflow/runtime/runner.ts:840:12)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2499:53)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)\nCaused by: CancelledError: Map cancelled by step work/0/plan.\n    at fail (/fixture/src/workflow/runtime/map.ts:381:30)\n    at <anonymous> (/fixture/src/workflow/runtime/map.ts:446:71)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:392:17)\n    at async Promise.all (index 0)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:383:9)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)\nCaused by: ZodError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at action (/fixture/src/workflow/runtime/runner.ts:3439:33)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2428:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2353:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)",
+          "execution": 2,
+          "failureOrigin": "other",
+          "fingerprint": "a0a717bb6cf2da417cb8ddd3923269f71bfc6d8559aca010b486667233926a89",
+          "finishedAt": "2026-12-24T16:02:22.349Z",
+          "policy": {
+            "maxBudgetUsd": 0.5,
+            "maxTranscriptBytes": 67108864,
+            "maxTurns": 10,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "off"
+          },
+          "profile": "text",
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "claude",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": 0.5,
+              "maxTurns": 10,
+              "sandbox": null,
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "text",
+            "promptPreview": "stopped",
+            "promptSha256": "8322e87d24582952e5c996da182de0eca66dd2bf58fba5ec56a325c656f21b38",
+            "revision": 1,
+            "structured": true,
+            "tools": []
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "requestedSessionId": "2c202d59-d8aa-5f52-b7a3-66cdd42599a7",
+          "sources": {
+            "maxBudgetUsd": "profile:text",
+            "maxTranscriptBytes": "runtime",
+            "maxTurns": "profile:text",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:text",
+            "transcripts": "override:0"
+          },
+          "startedAt": "2026-12-24T16:02:22.288Z",
+          "status": "cancelled",
+          "usage": null
+        }
+      ],
+      "attempts": 2,
+      "cancelledBy": "work/0/plan",
+      "durationMs": 61,
+      "error": "Map cancelled by step work/0/plan.",
+      "errorStack": "CancelledError: Map cancelled by step work/0/plan.\n    at cancellationError (/fixture/src/workflow/runtime/runner.ts:840:12)\n    at effect (/fixture/src/workflow/runtime/runner.ts:2499:53)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)\nCaused by: CancelledError: Map cancelled by step work/0/plan.\n    at fail (/fixture/src/workflow/runtime/map.ts:381:30)\n    at <anonymous> (/fixture/src/workflow/runtime/map.ts:446:71)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:392:17)\n    at async Promise.all (index 0)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:383:9)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)\nCaused by: ZodError: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"T1\"\n    ],\n    \"path\": [\n      \"id\"\n    ],\n    \"message\": \"Invalid input: expected \\\"T1\\\"\"\n  }\n]\n    at action (/fixture/src/workflow/runtime/runner.ts:3439:33)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2428:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2353:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3161:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1683:20)",
+      "failedAttempts": [
+        { "attempt": 1, "sessionId": null, "usage": null },
+        { "attempt": 2, "sessionId": null, "usage": null }
+      ],
+      "fingerprint": "a0a717bb6cf2da417cb8ddd3923269f71bfc6d8559aca010b486667233926a89",
+      "finishedAt": "2026-12-24T16:02:22.349Z",
+      "harness": "claude",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "kind": "389432cbf83f3d1b64029a75864ec96f8fd06451b4c99d7b28385d395d480bfa",
+        "model": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "option.isolation": "cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03",
+        "prompt": "15b0fb141b7672221ecefd53ca5a29ea042e3bc3bad9e08c11df0cebce279c2e",
+        "reasoningEffort": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "schema": "2908b408589a9a383c98e1508ab16dcd63d55579e886420ac33747ec904f2caf"
+      },
+      "kind": "agent",
+      "launchStamp": 3,
+      "mapItems": [
+        {
+          "invocation": "974efc78fdcad2caddfee4437b740464bbdd9aafa1daea42d6fa1cd543cd5f92",
+          "item": "work/1/"
+        }
+      ],
+      "output": null,
+      "phase": null,
+      "request": {
+        "cwd": "/",
+        "environment": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "harness": "claude",
+        "isolation": "restricted",
+        "limits": {
+          "idleTimeoutMs": null,
+          "killGraceMs": null,
+          "maxBudgetUsd": 0.5,
+          "maxTurns": 10,
+          "sandbox": null,
+          "timeoutMs": 300000
+        },
+        "model": null,
+        "profile": "text",
+        "promptPreview": "stopped",
+        "promptSha256": "8322e87d24582952e5c996da182de0eca66dd2bf58fba5ec56a325c656f21b38",
+        "revision": 1,
+        "structured": true,
+        "tools": []
+      },
+      "revision": 1,
+      "seq": 2,
+      "settleStamp": 5,
+      "startedAt": "2026-12-24T16:02:22.288Z",
+      "status": "cancelled",
+      "wakeAt": null
+    }
+  },
+  "updatedAt": "2026-12-24T16:02:22.352Z",
+  "workflow": {
+    "fingerprint": "fbd16d6260602af37e4f87392b8a896e7059d0ac8694532f2cd0e55d76565838",
+    "identity": {
+      "code": "schema-revision",
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  }
+}

@@ -3,7 +3,9 @@
 ## Status
 
 Accepted. Refines the budget-enabled admission window in [0012](0012-agent-admission.md). Amended by
-#17 on 2026-12-24: a workflow can read its own spend with `ctx.budget`; see the last section.
+#17 on 2026-12-24 (a workflow can read its own spend with `ctx.budget`) and by #23 on 2026-12-24 (an
+agent step gets at most three sessions, and an unreported cost counts toward the cost cap); see the
+last two sections.
 
 ## Context
 
@@ -68,8 +70,9 @@ Replay returns the saved numbers. A raised cap, or spend after the reading, show
 ID. A fork that reuses the step keeps the source run's numbers.
 
 Unknown spend stays visible. `costUsd` adds up only reported costs, is null when none was reported,
-and stands beside `unknownCostAttempts`. There is no `remaining` field, because a remainder would
-count unknown spend as zero. The caller decides what unknown means.
+and stands beside `unknownCostAttempts`. The cost cap adds an assumed cost for those (see the
+amendment below), but a reading reports what is known. There is no `remaining` field, because a
+remainder would count unknown spend as zero. The caller decides what unknown means.
 
 Declined with #17:
 
@@ -78,3 +81,62 @@ Declined with #17:
   tiers, which need prices, go with it.
 - **Reconciling subagents inside a harness.** The totals are what the harness reports for the call.
 - **A nominal cost for synthesized calls in a rehearsal.** A fixture rule can already carry `usage`.
+
+## Amendment: a limit on the sessions of one step (#23)
+
+2026-12-24. Every cap above was off by default, and nothing counted how often one step had failed.
+Five resumes of one validation failure started five full sessions, and the advice after each was to
+resume. A session costs up to $25 in the shipped packages.
+
+**The rule.** An agent step starts at most three sessions with an unchanged definition, over all
+retries, resumes, ticks and crashes of the run. `RunOptions.maxStepAgentAttempts`
+(`--max-step-agent-attempts N|off`) changes the limit. It lives in `runBudget` with the other caps,
+so it is sticky, it holds for tick, and it is no part of identity. A record without the field has
+the default, so the rule also holds for runs that are older than it.
+
+**What counts.** A session is an attempt in which an agent ran. An attempt does not count when no
+agent ran, when another step's failure or a cancellation stopped it, or when the provider refused it
+for load before it did any work. Everything else counts, also a rate limit in the middle of a
+session and a session that tick's deadline stopped, because those are the ways in which a run could
+repeat a session without an end. Only attempts with the same fingerprint, requested model and effort
+count, and raising the limit that ended the last session starts a new count.
+
+**The attempt says why it ended.** The attempts already held definition, kind, cost and limits. They
+did not say why a session was stopped: tick, Ctrl-C, `workflow cancel` and a failing sibling all
+left `cancelled`. `attemptHistory[].endedBy` says it. Without it, a healthy sibling of a failing
+step would lose its sessions. An agent attempt is created with `no-session`, and a save removes it
+just before the harness is called. So a runner that dies leaves the right reason, also for an
+attempt that only waited for an agent slot.
+
+**Two equal failures stop a step at once.** Each failure has a fingerprint: for `schema` the broken
+rules and their places without list positions, for `no-report` and `declined` (#24) the kind alone,
+and for other kinds the kind and the message without numbers, IDs and paths. It is computed from the
+saved attempts and not stored. After two equal ones in a row, no third session starts. Rate limits,
+overloads and stopped sessions are passed over. Raising the limit above the default switches this
+rule off, because it is an order for more sessions. That way one flag answers both refusals.
+
+**Where it stops.** Before the first attempt of an execution, the refusal is the run-budget stop
+described above, so a `catch` or a settled map cannot hide it. Inside a retry loop, the rule only
+ends the retries. The step then fails with its own error, and `onError: 'return'` saves it, as when
+`maxAttempts` is used up. That spends no more than a refusal would, and it keeps the author's
+handling. `retry.maxAttempts` above the limit wins, because the author asked for it.
+
+**No admission window.** The check reads only the step's own attempts, and a step never runs twice
+at a time. So it needs no limiter slot, and a run without the other caps keeps ADR 0012's window.
+Every agent attempt is now counted as active, capped or not, so that a refusal always waits for the
+paid siblings. In a run without the other caps, an attempt waits for its slot after its record
+exists. The refusal ends that wait too: the attempt is saved as `cancelled` with `no-session`, is
+neither retried nor settled, and gets its session on the next resume.
+
+**The cost cap sees unreported costs.** This changes the sentence above that the gate can only
+compare reported spend. A session that ended without a reported cost counts as its own
+`maxBudgetUsd`. The most expensive failures, a time limit and an interruption, report nothing, so
+the cap did not see them at all. The summary still never makes up a number: reports say `unknown`,
+and `budgetStop.assumedCostUsd` says how much of the total is assumed. An attempt that is still
+running adds nothing, so admitted calls can still overshoot. An attempt that a fixture or a dry run
+answered (`attemptHistory[].simulated`) adds nothing either: nothing was spent, and a rehearsal with
+the flags of the real run must not fail on its nominal caps. Codex has no price and no such cap per
+call, and a run with a cost cap says so when it starts.
+
+Counting only tick's own kills in its crash counter would have been smaller. It would do nothing
+about an operator, often an agent, who follows the advice to resume.

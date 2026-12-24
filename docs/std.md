@@ -1235,7 +1235,7 @@ high-effort read-only entry such as `std.roles.Skeptic`.
 | `patience`       | 2                 | Consecutive dry rounds that end the hunt once every lens has run                                      |
 | `seats`          | 3                 | Skeptics per finding, or `(finding) => number`                                                        |
 | `rule`           | `'majority'`      | How many upholding seats confirm a finding                                                            |
-| `maxCalls`       | unlimited         | The most agent calls, finders and seats together                                                      |
+| `maxCalls`       | 80                | The most agent calls, finders and seats together                                                      |
 | `prompts.find`   | default prompt    | `(lens, subject, known) => prompt`; `known` is every finding of earlier rounds; `task` is then unused |
 | `prompts.verify` | default prompt    | As for `verify`                                                                                       |
 | `concurrency`    | 4                 | How many finders, and separately how many findings' panels, run at once                               |
@@ -1247,14 +1247,15 @@ findings, deduplicated by `std.data.findingKey` against every earlier finding, a
 severe first, as `verify` does with the subject as its `context`. Later finders see the earlier
 findings in their prompt. A round is dry when it adds no finding and no finder failed. The hunt
 stops after `patience` consecutive dry rounds, but never before every lens of the pool has run once;
-after `rounds` rounds; or when `maxCalls` cannot admit the next round's lenses or a new finding's
-seats. A round that `maxCalls` cuts short runs the lenses that fit, leaves the findings whose seats
-do not fit unverified, logs both, and ends the hunt.
+after `rounds` rounds; when `maxCalls` cannot admit the next round's lenses or a new finding's
+seats; or after a round in which every finder failed, because the next round would most likely fail
+for the same reason. A round that `maxCalls` cuts short runs the lenses that fit, leaves the
+findings whose seats do not fit unverified, logs both, and ends the hunt.
 
 Result: `findings` (the confirmed findings themselves, most severe first), `confirmed`, `refuted`
 and `undecided` (`Verified<Finding>` lists, most severe first), `unverified` (findings the cap left
 out), `rounds`, `dryRounds`, `failedFinders`, `failedVotes`, `callsAdmitted`, `ended` (`'dry'`,
-`'round-limit'`, or `'call-limit'` when `maxCalls` left work out), `failures`
+`'round-limit'`, `'call-limit'` when `maxCalls` left work out, or `'finders-failed'`), `failures`
 (`failedFinders + failedVotes`) and `status`, which a call cap does not degrade. Schema:
 `HuntResult`.
 

@@ -1,0 +1,28 @@
+{
+  "input": {
+    "epic": 7,
+    "repo": "acme/widgets",
+    "followupEpic": 50,
+    "until": "implement"
+  },
+  "expect": {
+    "status": "stopped",
+    "implementer": {
+      "tier": "surgeon",
+      "rounds": 2,
+      "head": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+      "commits": 2
+    },
+    "blocked": null
+  },
+  "agents": [
+    {
+      "step": "ticket/9/impl/2",
+      "role": "Surgeon",
+      "includes": [
+        "by a mid-tier implementer, left the ticket\nunfinished: the implementer returned nothing (budget-limit: ",
+        "It did not report. Check"
+      ]
+    }
+  ]
+}

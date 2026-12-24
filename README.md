@@ -671,7 +671,9 @@ and `--max-run-agent-attempts` to gate new calls across resumes. These sticky ca
 work and fail the run when tripped; raise them on resume or use `off` to clear one. In-flight calls
 can overshoot reported cost. `--max-window-utilization <0..1>` is a third sticky cap on the Claude
 subscription windows: it refuses new calls while the latest reported window is at or above the cap
-and suspends the run (exit 75) until the window resets, so `workflow tick` resumes it then. See
+and suspends the run (exit 75) until the window resets, so `workflow tick` resumes it then. Without
+any flag, an unchanged agent step gets at most 3 sessions over all retries, resumes and ticks, and
+only 2 when both fail in the same way; `--max-step-agent-attempts N|off` changes that. See
 [usage and budgets](docs/usage-and-budgets.md).
 
 ## Additional harnesses and service helpers

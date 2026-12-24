@@ -249,12 +249,13 @@ Git command ends with what Git printed on stderr.
 finders over a rotating window of lenses (`std.lenses.bugs` by default, `perRound` 3), deduplicates
 findings by `std.data.findingKey`, and has `seats` skeptics (default 3) try to refute each new
 finding in the same round. It ends `dry` after `patience` (default 2) consecutive rounds without a
-new finding or a failed finder once every lens has run, `round-limit` after `rounds` (default 4), or
-`call-limit` when `maxCalls` (finder calls plus skeptic seats) would be exceeded, as `ended` says;
-the left-out findings are logged and returned as `unverified`. `findings` holds the confirmed
-findings themselves, and `task` replaces the opening of the finder prompt. Steps:
-`<id>/round/<n>/lens/<lens>/find` and `<id>/round/<n>/item/<key>/seat/<s>/verdict`. The recipe
-returns the whole `HuntResult` as its output.
+new finding or a failed finder once every lens has run, `round-limit` after `rounds` (default 4),
+`call-limit` when `maxCalls` (finder calls plus skeptic seats, default 80) would be exceeded, or
+`finders-failed` after a round in which every finder failed, as `ended` says; the left-out findings
+are logged and returned as `unverified`. `findings` holds the confirmed findings themselves, and
+`task` replaces the opening of the finder prompt. Steps: `<id>/round/<n>/lens/<lens>/find` and
+`<id>/round/<n>/item/<key>/seat/<s>/verdict`. The recipe returns the whole `HuntResult` as its
+output.
 
 <!-- skills-check: example pattern-std-bug-hunt -->
 

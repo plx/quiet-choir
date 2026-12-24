@@ -122,7 +122,8 @@ export const prompts = definePrompts(import.meta.dirname + '/prompts', {
       situation: Situation,
       standingNotes,
       items: z.array(item),
-      retry: z.boolean(),
+      // Why the previous session gave no report; null in a first session.
+      retry: z.string().nullable(),
       repair: z
         .object({
           notes: z.string(),

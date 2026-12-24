@@ -1,8 +1,9 @@
 # Native streaming captures
 
-Claude Code 2.1.283 and Codex CLI 0.157.1 generated these fixtures against loopback fake APIs, with
-fresh temporary homes/configuration and dummy authentication. No paid inference is involved. Paths,
-UUIDs, request IDs and credentials are scrubbed before writing the fixtures.
+Claude Code 2.1.283 (2.1.358 for `claude-structured-retries`) and Codex CLI 0.157.1 generated these
+fixtures against loopback fake APIs, with fresh temporary homes/configuration and dummy
+authentication. No paid inference is involved. Paths, UUIDs, request IDs and credentials are
+scrubbed before writing the fixtures.
 
 Claude uses `--print --output-format stream-json --verbose`, including the structured-output case.
 The probe verifies that the requested `--session-id` matches init/result while

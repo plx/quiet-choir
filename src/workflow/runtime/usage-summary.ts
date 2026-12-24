@@ -123,6 +123,30 @@ function totals(values: readonly Entry[]): UsageTotals {
 }
 
 /**
+ * What the ended agent attempts without a reported cost may have cost at most: each one's own
+ * `maxBudgetUsd`, as `--max-run-cost-usd` counts them. An attempt without such a cap, as from Codex,
+ * adds nothing, and neither does one in which no agent ran, also because a fixture or a dry run
+ * answered. Reports keep saying that these costs are unknown. @internal
+ */
+export function unreportedCostCeiling(run: Pick<RunRecord, 'steps'>): number {
+  let total = 0;
+  for (const step of Object.values(run.steps)) {
+    if (step.reusedFrom) continue;
+    for (const attempt of step.attemptHistory ?? [])
+      if (
+        attempt.request &&
+        attempt.status !== 'running' &&
+        attempt.endedBy !== 'no-session' &&
+        attempt.simulated !== true &&
+        attempt.errorKind !== 'configuration' &&
+        attempt.usage?.costUsd == null
+      )
+        total += attempt.policy.maxBudgetUsd ?? 0;
+  }
+  return total;
+}
+
+/**
  * Sum every locally recorded agent attempt once, including failures and earlier executions.
  * Fork-reused results are excluded. Unknown measurements remain explicit and legacy fallback warns.
  */
@@ -232,7 +256,7 @@ export function summarizeUsage(run: RunRecord): UsageSummary {
 
 /**
  * Add up what the agent attempts and the helper reports of `run` cost. The run cost cap and
- * `ctx.budget` both read it, so they compare the same sum. @internal
+ * `ctx.budget` both read it; the cap adds {@link unreportedCostCeiling}. @internal
  */
 export function summarizeSpend(run: RunRecord): BudgetSpend {
   const agents = summarizeUsage(run);

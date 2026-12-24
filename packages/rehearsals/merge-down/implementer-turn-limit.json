@@ -1,0 +1,18 @@
+{
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7,
+    "codex": "never",
+    "until": "fix"
+  },
+  "expect": {
+    "status": "blocked",
+    "rounds": 0,
+    "blocked": {
+      "stage": "fix",
+      "reason": "implementer returned nothing (turn-limit: Step fix/1/implement: Reached maximum number of turns (150); Step fix/1/implement hit maxTurns=200 (role Mechanic; turns=unknown; costUsd=unknown). Retry: --resume --profile Mechanic.maxTurns=400)"
+    },
+    "mergeCommit": null
+  }
+}

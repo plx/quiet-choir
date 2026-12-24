@@ -640,6 +640,15 @@ the kinds `no-report` and `declined`
 ([answers through the report tool](harness-controls.md#answers-through-the-report-tool)). Older
 records read, replay and resume unchanged. A revision-31 build cannot read a record with a failure
 of a new kind (`run.incompatible`), and refuses to resume, fork or rewrite any other revision-32
+record. Revision 33 (#23) is nested-only: `runBudget` gains the optional `maxStepAgentAttempts`.
+`budgetStop` gains that metric and the optional `assumedCostUsd`, `nextLimit` (the limit that admits
+another session of the step) and `errorKind` (how its last session failed). An agent attempt in
+`steps[].attemptHistory` gains the optional `endedBy`, what stopped it from outside, and
+`simulated`, set when a fixture or a dry run answered it
+([usage and budgets](usage-and-budgets.md#limit-the-sessions-of-one-step)). Older records read and
+replay unchanged. A resume applies the default limit of 3 to them and counts their attempts, except
+cancelled ones, which do not say why they ended. A revision-32 build cannot read a record that this
+limit stopped (`run.incompatible`), and refuses to resume, fork or rewrite any other revision-33
 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown

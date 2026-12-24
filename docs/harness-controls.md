@@ -225,6 +225,9 @@ judged, and the attempt fails.
 | The agent never got the tool                           | Kind `configuration`; the session is stopped, and the failure is never saved as an outcome |
 | A time, turn or dollar limit before an accepted report | That limit's own kind                                                                      |
 
+A new session would most likely end the same way, so `retry` repeats kinds `schema` and `no-report`
+of an agent call only when `retry.on` names them.
+
 `onPermissionDenied: 'fail'` still fails an attempt whose agent had a tool refused. Claude Code says
 how many it refused only when it ends by itself, and Codex never says it. So with this setting an
 accepted report counts only when the program ended well or had already said the number. If it was

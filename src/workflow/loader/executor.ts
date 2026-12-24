@@ -67,7 +67,7 @@ import {
 import { workflowFailure } from './failure.js';
 import { cancellableRunSignal, type CancellableRunSignal } from './cancel-signal.js';
 import { cancelRun } from './cancel.js';
-import { failureKind, rootCauseErrorKind } from './failure-kind.js';
+import { budgetStopDetails, failureKind, rootCauseErrorKind } from './failure-kind.js';
 import { failureNextCommands } from './next-commands.js';
 import type { CommandLauncher } from '../runtime/commands.js';
 import type { WorkflowLaunchOptions } from '../runtime/question-model.js';
@@ -1225,6 +1225,9 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         ...(plan.maxWindowUtilization === undefined
           ? {}
           : { maxWindowUtilization: plan.maxWindowUtilization }),
+        ...(plan.maxStepAgentAttempts === undefined
+          ? {}
+          : { maxStepAgentAttempts: plan.maxStepAgentAttempts }),
         ...(this.#options.clock === undefined ? {} : { clock: this.#options.clock }),
         resume: plan.resume,
         ...(plan.killGraceMs === undefined ? {} : { killGraceMs: plan.killGraceMs }),
@@ -1307,6 +1310,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
               'warn',
               `${event.stepId}: ${String(denials)} permission denials${Array.isArray(event.diagnostics?.['deniedTools']) ? ` (${event.diagnostics['deniedTools'].filter((tool) => typeof tool === 'string').join(', ')})` : ''}.`,
             );
+          if (event.type === 'run.started')
+            for (const warning of event.warnings ?? []) this.#options.logger.log('warn', warning);
           // Denials are logged from diagnostics above, so only the tool-use warning is added here.
           if (event.type === 'agent.finished')
             for (const warning of event.warnings ?? [])
@@ -1448,7 +1453,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
           ...(refusal?.error.code === code ? { next: refusal.next } : {}),
           details:
             code === 'workflow.failed' && error instanceof WorkflowRunError
-              ? failureKind(rootCauseErrorKind(error.run))
+              ? { ...failureKind(rootCauseErrorKind(error.run)), ...budgetStopDetails(error.run) }
               : error instanceof RunRefusedError ||
                   error instanceof WorkflowInputError ||
                   error instanceof WatchBoundError

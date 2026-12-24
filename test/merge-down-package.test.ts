@@ -11,6 +11,7 @@ import {
   ensureClosesBody,
   escalationReasons,
   failedStep,
+  failureText,
   fallbackHeadline,
   fixesMade,
   headMovedReason,
@@ -28,6 +29,7 @@ import {
   refLockContention,
   replyFor,
   reviewFindings,
+  spentLimit,
   transientPush,
   underLimit,
   unfixed,
@@ -578,6 +580,28 @@ describe('Codex round policy', () => {
     expect(latestMajor([{ severity: 'blocker', verdict: 'partly-valid' }])).toBe(true);
     expect(latestMajor([{ severity: 'major', verdict: 'invalid' }])).toBe(false);
     expect(latestMajor([{ severity: 'minor', verdict: 'valid' }])).toBe(false);
+  });
+});
+
+describe('a fixer without a report (#23)', () => {
+  it('is not repeated after a turn or budget limit', () => {
+    const spent = (kind: string) => spentLimit({ kind, message: '' });
+    expect(['turn-limit', 'budget-limit'].every(spent)).toBe(true);
+    expect(['schema', 'timeout', 'unknown', 'output-limit'].some(spent)).toBe(false);
+  });
+
+  it('says in one line which rules a report broke, or what else happened', () => {
+    const issues = [
+      { code: 'custom', path: ['items', 0, 'commit'], message: 'Expected a commit' },
+      { code: 'custom', path: [], message: 'Expected\n every item' },
+    ];
+    expect(failureText({ kind: 'schema', message: JSON.stringify(issues, null, 2) })).toBe(
+      'schema: items.0.commit: Expected a commit; the result: Expected every item',
+    );
+    expect(failureText({ kind: 'timeout', message: 'timed\nout' })).toBe('timeout: timed out');
+    for (const message of ['[]', '{"a":1}', '42'])
+      expect(failureText({ kind: 'unknown', message })).toBe(`unknown: ${message}`);
+    expect(failureText({ kind: 'unknown', message: 'x'.repeat(5000) })).toHaveLength(1009);
   });
 });
 

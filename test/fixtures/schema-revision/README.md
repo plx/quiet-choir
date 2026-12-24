@@ -792,6 +792,17 @@ is checked in. Stack paths and the state directory are scrubbed to `/fixture/...
 formatted with Prettier; nothing else was edited. Its read-view digest was computed on the same
 unmodified base from this file.
 
+`failed-sessions-checkpoint.json` was generated the same way at `02f8fbb`, before `runBudget` gained
+`maxStepAgentAttempts` and an agent attempt gained `endedBy` (#23) in revision 33. It is named for
+its content. Its run ID is `failed-sessions`, and it carries `schemaRevision: 31`. It ran the
+definition that the tests of failed sessions in `test/record-schema-revision.test.ts` still run
+(`failedSessions` there), once and then once more as a resume, with transcripts off. The harness
+answered `{"id":"T9"}` for `plan`, at a cost of 4.7, and waited for its signal for `stopped`. So it
+holds two equal schema failures of `work/0/plan`, and two attempts of `work/1/stopped` that the map
+cancelled and that do not say why. The journal was empty, so only `run.json` is checked in. Stack
+paths are scrubbed to `/fixture/...` and the file was formatted with Prettier; nothing else was
+edited. Its read-view digest was computed on the same unmodified source from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

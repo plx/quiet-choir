@@ -16,6 +16,7 @@ import {
   spellingAdvice,
   type RecoveryCause,
 } from '../runtime/recovery-hint.js';
+import { failedStepAdvice, resumeAdvice, type StepAdvice } from '../runtime/step-sessions.js';
 import type { RunRecord } from '../runtime/store.js';
 
 // The runtime builds its own refusal commands, so these live there; they stay importable here.
@@ -79,11 +80,56 @@ function canFork(run: RunRecord | null | undefined): boolean {
 }
 
 /**
+ * The entries for an agent step whose failure needs a change first. The change is in the workflow
+ * when the cause lies in the step, so only then does an entry accept a code change. When a resume
+ * without a change is refused, one entry has the flag that starts another session anyway; it is the
+ * only entry when the cause lies outside the step, because nothing else would admit the session.
+ */
+function stepNext(
+  run: RunRecord,
+  advice: StepAdvice,
+  stateDir: string,
+  launcher: CommandLauncher | undefined,
+): NextCommand[] {
+  const { change, errorKind, newCount, nextLimit, stepId } = advice;
+  const failed = errorKind === null ? '' : ` It failed with kind ${errorKind}.`;
+  const command = (why: string, ...flags: string[]): NextCommand => ({
+    why: `${why} Completed steps are reused.`,
+    argv: resume(launcher, run, run.id, stateDir, ...flags),
+  });
+  if (nextLimit === undefined)
+    return [
+      newCount
+        ? command(
+            `${change} first, then resume.${failed} A new session would probably fail the same way.`,
+            '--accept-code-change',
+          )
+        : command(`${change} first, then resume.${failed}`),
+    ];
+  const higher = ['--max-step-agent-attempts', String(nextLimit)];
+  return newCount
+    ? [
+        command(
+          `${change} first, then resume.${failed} Without a change this resume is refused.`,
+          '--accept-code-change',
+        ),
+        command(`Start another session of ${stepId} without a change.`, ...higher),
+      ]
+    : [
+        command(
+          `${change} first, then resume.${failed} The step has no session left, so this raises its limit.`,
+          ...higher,
+        ),
+      ];
+}
+
+/**
  * A failed run's follow-ups, chosen by its saved {@link RecoveryCause} as the recovery hint is
  * ([ADR 0006](../../../docs/decisions/0006-code-change-recovery.md)). A plain resume would repeat a
  * grant, divergence, settled-map or run-budget failure, so those causes get the grant, fork or cap
- * that the hint names instead. Every other cause, and a record saved before the cause was (schema
- * revision 10), keeps the plain resume. A legacy (format 1) run gets no fork entry.
+ * that the hint names instead. An agent step whose failure will not pass by itself, or that has no
+ * session left, gets {@link stepNext}. Every other cause, and a record saved before the cause was
+ * (schema revision 10), keeps the plain resume. A legacy (format 1) run gets no fork entry.
  */
 function failedNext(
   run: RunRecord,
@@ -96,6 +142,8 @@ function failedNext(
     canFork(run)
       ? [{ why, argv: fork(launcher, launchSource(run, entrypoint), run.id, stateDir) }]
       : [];
+  const advice = failedStepAdvice(run, cause);
+  if (advice) return stepNext(run, advice, stateDir, launcher);
   switch (cause?.kind) {
     case 'grant':
       // Only under requireGrants, which the record keeps (saved before the body starts, and by a
@@ -160,10 +208,12 @@ function failedNext(
  * divergence or settled-map change, `<flag> <LIMIT>` after a run-budget stop, otherwise a plain
  * resume), and none when it recorded no step or map and lacks no grant, matching its absent recovery
  * hint; resume a stale run; answer a suspended run's waiting questions (at most
- * {@link maxAnswerEntries}), then resume it. A run without a stored entrypoint (an embedded run)
- * cannot be resumed by ID and gets none, and neither does a run this build cannot fully read
- * (`recordSchemaDrift`): it refuses to resume it until quiet-choir is upgraded. Resume entries
- * repeat the run's recorded launch policy (fixture harness, block wait mode).
+ * {@link maxAnswerEntries}), then resume it. When an unfinished agent step of a stale or suspended
+ * run has no session left, {@link stepNext} replaces its resume, which would be refused. A run
+ * without a stored entrypoint (an embedded run) cannot be resumed by ID and gets none, and neither
+ * does a run this build cannot fully read (`recordSchemaDrift`): it refuses to resume it until
+ * quiet-choir is upgraded. Resume entries repeat the run's recorded launch policy (fixture harness,
+ * block wait mode).
  * @internal
  */
 export function runNextCommands(
@@ -177,13 +227,18 @@ export function runNextCommands(
     return hasRecordedWork(run) || resumableWhenEmpty(run.recoveryCause)
       ? failedNext(run, run.launch.entrypoint, stateDir, launcher)
       : [];
+  // A suspended or stale run is resumed as it is, unless a step in it has no session left.
+  const spent = resumeAdvice(run);
+  const spentNext = spent && stepNext(run, spent, stateDir, launcher);
   if (status === 'stale')
-    return [
-      {
-        why: 'The run is marked running but its owner is gone; resume recovers it.',
-        argv: resume(launcher, run, run.id, stateDir),
-      },
-    ];
+    return (
+      spentNext ?? [
+        {
+          why: 'The run is marked running but its owner is gone; resume recovers it.',
+          argv: resume(launcher, run, run.id, stateDir),
+        },
+      ]
+    );
   if (status !== 'suspended') return [];
   const answers = Object.entries(run.steps)
     .filter(([, step]) => step.status === 'waiting' && step.question)
@@ -200,14 +255,16 @@ export function runNextCommands(
     }));
   return [
     ...answers,
-    {
-      why: run.interruptedBy
-        ? 'The run was interrupted into a resumable suspension; resume it.'
-        : run.budgetStop?.metric === 'maxWindowUtilization' && typeof run.nextWakeAt === 'number'
-          ? `The --max-window-utilization gate suspended the run until ${new Date(run.nextWakeAt).toISOString()}; workflow tick resumes it after then, and an earlier resume suspends it again.`
-          : 'Resume once its waits are answered or due; an unanswered wait suspends it again.',
-      argv: resume(launcher, run, run.id, stateDir),
-    },
+    ...(spentNext ?? [
+      {
+        why: run.interruptedBy
+          ? 'The run was interrupted into a resumable suspension; resume it.'
+          : run.budgetStop?.metric === 'maxWindowUtilization' && typeof run.nextWakeAt === 'number'
+            ? `The --max-window-utilization gate suspended the run until ${new Date(run.nextWakeAt).toISOString()}; workflow tick resumes it after then, and an earlier resume suspends it again.`
+            : 'Resume once its waits are answered or due; an unanswered wait suspends it again.',
+        argv: resume(launcher, run, run.id, stateDir),
+      },
+    ]),
   ];
 }
 

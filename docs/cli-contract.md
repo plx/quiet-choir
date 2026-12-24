@@ -563,20 +563,20 @@ only part of those commands. See [workflow rehearsal](rehearsal.md).
 
 Failures have these fields:
 
-| Field                         | Meaning                                                                                                                                                                                                                                                                           |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`, `ok`, `exitCode`      | `"workflow.error"`, `false`, and the process exit code                                                                                                                                                                                                                            |
-| `error.code`, `error.message` | Stable code and diagnostic naming the root effect when available                                                                                                                                                                                                                  |
-| `error.stepId`                | Root failing effect, or null for a body failure or interruption; never an aborted sibling                                                                                                                                                                                         |
-| `error.details`               | Structured context: lock PID/host, schema issues, input source/position, compatibility comparison, or available run IDs; `{errorKind, retryable}` for `workflow.failed`, the root cause's kind (`configuration` for a configuration failure)                                      |
-| `runId`, `stateDir`           | Requested/generated ID and absolute storage directory when known; otherwise null                                                                                                                                                                                                  |
-| `status`                      | Actual saved checkpoint status, or null when unavailable                                                                                                                                                                                                                          |
-| `summary`                     | execute, resume and answer without `--full`, and inspect with `--summary`: the compact run result, or null when unavailable                                                                                                                                                       |
-| `run`                         | Saved record, or null when unavailable. Every other command, inspect without `--summary`, a `--dry-run` failure, or `--full` on execute/resume/answer                                                                                                                             |
-| `failedSteps`                 | Saved failed/cancelled steps with ID, kind, attempts, error, `errorKind` (last attempt, or null) and `retryable` (the kind is `rate-limit`, `overloaded`, `timeout` or `idle-timeout`)                                                                                            |
-| `diagnostics`                 | Compiler diagnostics (`category`, `code`, `filePath`, `line`, `column`, `message`, `relatedInformation`), or the [durability lint](#durability-lint) entries of a failed validate (`rule`, `category`, `file`, `line`, `column`, `message`); never both; otherwise an empty array |
-| `next`                        | Runnable follow-ups `{why, argv}`, or an empty array; see [next commands](#next-commands)                                                                                                                                                                                         |
-| `launch`                      | `workflow start` only: `{runId, pid, log, result, exitCode, signal}`; see [workflow start](#workflow-start)                                                                                                                                                                       |
+| Field                         | Meaning                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`, `ok`, `exitCode`      | `"workflow.error"`, `false`, and the process exit code                                                                                                                                                                                                                                                                     |
+| `error.code`, `error.message` | Stable code and diagnostic naming the root effect when available                                                                                                                                                                                                                                                           |
+| `error.stepId`                | Root failing effect, or null for a body failure or interruption; never an aborted sibling                                                                                                                                                                                                                                  |
+| `error.details`               | Structured context: lock PID/host, schema issues, input source/position, compatibility comparison, or available run IDs; `{errorKind, retryable}` for `workflow.failed`, the root cause's kind (`configuration` for a configuration failure), and `{metric, stepId, observed, limit}` when a run cap refused an agent step |
+| `runId`, `stateDir`           | Requested/generated ID and absolute storage directory when known; otherwise null                                                                                                                                                                                                                                           |
+| `status`                      | Actual saved checkpoint status, or null when unavailable                                                                                                                                                                                                                                                                   |
+| `summary`                     | execute, resume and answer without `--full`, and inspect with `--summary`: the compact run result, or null when unavailable                                                                                                                                                                                                |
+| `run`                         | Saved record, or null when unavailable. Every other command, inspect without `--summary`, a `--dry-run` failure, or `--full` on execute/resume/answer                                                                                                                                                                      |
+| `failedSteps`                 | Saved failed/cancelled steps with ID, kind, attempts, error, `errorKind` (last attempt, or null) and `retryable` (the kind is `rate-limit`, `overloaded`, `timeout` or `idle-timeout`)                                                                                                                                     |
+| `diagnostics`                 | Compiler diagnostics (`category`, `code`, `filePath`, `line`, `column`, `message`, `relatedInformation`), or the [durability lint](#durability-lint) entries of a failed validate (`rule`, `category`, `file`, `line`, `column`, `message`); never both; otherwise an empty array                                          |
+| `next`                        | Runnable follow-ups `{why, argv}`, or an empty array; see [next commands](#next-commands)                                                                                                                                                                                                                                  |
+| `launch`                      | `workflow start` only: `{runId, pid, log, result, exitCode, signal}`; see [workflow start](#workflow-start)                                                                                                                                                                                                                |
 
 The error codes map to numeric exits in one CLI table:
 
@@ -946,6 +946,8 @@ placeholders. Text inspect and human failure messages print each entry as
 | `workflow.failed`, saved failed run, divergence       | a fork from the stored entrypoint; none for a legacy checkpoint                                                           |
 | `workflow.failed`, saved failed run, map changed      | `resume … --accept-code-change`, then a fork, when only the mapper changed; otherwise only a fork                         |
 | `workflow.failed`, saved failed run, budget stop      | `resume RUN --state-dir DIR <FLAG> <LIMIT>`, FLAG being the stopping cap's flag                                           |
+| `workflow.failed`, agent step, not retryable          | `resume RUN --state-dir DIR`, with `--accept-code-change` when the cause is in the step; `why` says what to do first      |
+| `workflow.failed`, agent step without a session left  | `resume … --accept-code-change` when a change of the step helps, then `resume … --max-step-agent-attempts N`              |
 | `workflow.failed`, saved failed run, other cause      | `resume RUN --state-dir DIR`, also for a record without `recoveryCause` (before revision 10)                              |
 | `workflow.interrupted` with a saved suspension        | as for a suspended summary                                                                                                |
 | `start.timeout` with a saved suspension               | as for a suspended summary                                                                                                |
@@ -999,15 +1001,22 @@ and its message names `--input`.
 A failed run's entries follow its saved `recoveryCause`, the same typed cause that chooses its
 `recoveryHint` ([ADR 0006](decisions/0006-code-change-recovery.md#cause-aware-next-entries-284)): a
 plain resume would repeat a grant, divergence, settled-map or run-budget failure, so those causes
-get the grant, fork or cap the hint names. The grant and cap entries repeat the recorded launch
-policy, as resume entries do; `--grant` is saved with the run, so later resumes need not repeat it.
-A grant cause arises only under `requireGrants`, whose run-level flag the record also keeps, so the
-grant entry does not repeat `--require-grants`. A call with call-site capability overrides (under
-`strictProfiles: false`) ignores named-entry grants, so its grant cause carries `classOnly` and its
-entry grants the access class (`write`, `network`, both, or `exec`) instead of the entry. When only
-Claude tool names that this build does not know make the access `exec`, the cause lists them in
-`unrecognizedTools`, and the hint and `why` say to check the spelling first. A
-`workflow.interrupted` or `start.timeout` document whose saved run failed gets the same entries.
+get the grant, fork or cap the hint names. A failed agent step gets its own entry when its failure
+will not pass by itself (`retryable: false`). The entry has `--accept-code-change` when the cause
+lies in the step: its prompt, schema, options or limits. After any other cause, such as an expired
+login, it is a plain resume, so that it accepts no unrelated edit. When the step has
+[no session left](usage-and-budgets.md#limit-the-sessions-of-one-step), a plain resume would be
+refused. Its entries then also replace the `resume` of a suspended or stale run, and N in
+`--max-step-agent-attempts N` is the smallest value that admits one more session. The grant and cap
+entries repeat the recorded launch policy, as resume entries do; `--grant` is saved with the run, so
+later resumes need not repeat it. A grant cause arises only under `requireGrants`, whose run-level
+flag the record also keeps, so the grant entry does not repeat `--require-grants`. A call with
+call-site capability overrides (under `strictProfiles: false`) ignores named-entry grants, so its
+grant cause carries `classOnly` and its entry grants the access class (`write`, `network`, both, or
+`exec`) instead of the entry. When only Claude tool names that this build does not know make the
+access `exec`, the cause lists them in `unrecognizedTools`, and the hint and `why` say to check the
+spelling first. A `workflow.interrupted` or `start.timeout` document whose saved run failed gets the
+same entries.
 
 `run.locked` refusals from `resume`, `execute`, `start`, `tick`, `clean`, `rm`, `cancel` and
 `unlock` build the unlock entry once, in the runtime, and render both the prose and

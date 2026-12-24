@@ -1,0 +1,40 @@
+{
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7,
+    "codex": "never",
+    "until": "fix"
+  },
+  "expect": {
+    "status": "stopped",
+    "rounds": 0,
+    "fixes": [
+      {
+        "key": "thread:PRRT_T1",
+        "status": "fixed",
+        "commit": "abc1234",
+        "summary": "render returns early on an empty list, with a test."
+      }
+    ],
+    "plannedReplies": [
+      {
+        "threadId": "PRRT_T1",
+        "body": "Valid: render now returns early on an empty list.\n\nAddressed in abc1234: render returns early on an empty list, with a test."
+      }
+    ],
+    "mergeCommit": null
+  },
+  "agents": [
+    {
+      "step": "fix/1/implement-retry",
+      "role": "Mechanic",
+      "includes": [
+        "because of this failure:\nschema: items.0.commit: Invalid input: expected string, received null\nAvoid it this time."
+      ]
+    }
+  ],
+  "logs": [
+    "fix-1: implementer ended without a result (schema: items.0.commit: Invalid input: expected string, received null); retrying once"
+  ]
+}

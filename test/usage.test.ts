@@ -237,7 +237,7 @@ it('counts a rejected response and its successful retry once, and excludes fork-
       await ctx.claude.object('answer', {
         prompt: 'x',
         schema: z.object({ count: z.number() }),
-        retry: { maxAttempts: 2, delayMs: 0 },
+        retry: { maxAttempts: 2, delayMs: 0, on: ['schema'] },
       });
       return null;
     },

@@ -142,6 +142,8 @@ export class HarnessStream {
   #toolUses = 0;
   /** A skipped oversized line may have carried tool calls that were not counted. */
   #toolUsesUnknown = false;
+  /** Codex items that finished: Codex reports no cost, so they show whether it did any work. */
+  #finishedItems = 0;
   readonly #claudeToolIds = new Set<string>();
   readonly #codexInFlight = new Set<string>();
   readonly #diagnostics: Record<string, JsonValue> = { model: null, cliVersion: null };
@@ -245,6 +247,7 @@ export class HarnessStream {
       ...this.#diagnostics,
       // A positive count is a true lower bound; only a zero is made unknown by a skipped line.
       toolUses: this.#toolUsesUnknown && this.#toolUses === 0 ? null : this.#toolUses,
+      ...(this.#harness === 'codex' ? { finishedItems: this.#finishedItems } : {}),
       skippedLines: this.#skippedLines,
       stderrTail: stderr,
       warnings: [
@@ -271,6 +274,7 @@ export class HarnessStream {
     }
     const header = codexItemHeader(prefix);
     if (header === undefined) return;
+    if (header.event === 'item.completed') this.#finishedItems++;
     if (codexToolItems.has(header.type))
       this.#countCodexTool(header.event, header.id === undefined ? undefined : { id: header.id });
   }
@@ -417,6 +421,8 @@ export class HarnessStream {
     const item = object(data['item']);
     const type = short(item?.['type']);
     if (type === 'collab_tool_call') this.#sawSubagent = true;
+    // An `error` item is a notice of Codex itself, not work.
+    if (data['type'] === 'item.completed' && type !== 'error') this.#finishedItems++;
     // Handing in the answer is no tool use, just as Claude's StructuredOutput is none.
     const reported = type === 'mcp_tool_call' && item?.['server'] === reportServerName;
     if (type !== null && !(this.#reporting && reported) && isCodexTool(type, item))

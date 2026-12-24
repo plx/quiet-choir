@@ -26,7 +26,8 @@ creating a run ([ADR 0017](0017-schema-first-values.md)). Amended by #479: `work
 `--grant`, so the grant entry and hint name `resume`. Amended by #480: a grant failure on a run that
 recorded nothing gets both. Amended by #422: a strict accepted resume also refuses a stop of strict
 replay (`ReplayDivergenceError`). Amended by #604: the CLI's `--dry-run` preview of an accepted
-resume also refuses a divergence its body caught.
+resume also refuses a divergence its body caught. Amended by #23 on 2026-12-24: advice for an agent
+step says what to change first.
 
 ## Context
 
@@ -645,3 +646,34 @@ only repeat the failure. A missing grant is different: the resume supplies it. S
 its hint and its entry on a run that recorded no step or map, and every other cause, a run-budget
 stop included, still gets neither. The hint chooser and `runNextCommands` share one predicate,
 `resumableWhenEmpty`, so they cannot disagree. A dry-run still gets no advice.
+
+## Amendment: advice for a failed agent step (#23)
+
+2026-12-24. The failure document said `retryable: false` for a schema failure or a spent turn limit,
+and its `next` still offered a plain `resume`. An agent that operates the run follows that advice,
+and each time it pays for a full session that fails the same way.
+
+When an agent step ended the run, the hint and `next` now depend on that step's saved attempts
+(`failedStepAdvice` in `step-sessions.ts`):
+
+- **The failure can pass and the step has a session left**: a plain resume, as before.
+- **The cause lies in the step**, so a new session would probably fail the same way: what to change
+  first, such as the prompt or schema, and a resume with `--accept-code-change`.
+- **The cause lies outside the step**, such as an expired login or a crashed program: what to fix
+  first, and a plain resume. It does not accept a code change, because the fix is none, and an agent
+  that runs the command must not accept unrelated edits unseen.
+- **The step has no session left**
+  ([ADR 0025](0025-attempt-usage-and-run-budgets.md#amendment-a-limit-on-the-sessions-of-one-step-23)):
+  the same, then a resume with the smallest `--max-step-agent-attempts` value that admits one more.
+  If the cause lies outside the step, only the second entry is given, because no change of the step
+  starts a new count.
+
+A suspended or stale run can hold a step without a session left too, such as one that tick's
+deadline stopped three times. Its `next` gives the entries of the last case instead of a plain
+resume (`resumeAdvice`).
+
+The entries are computed from the record when they are shown, so `recoveryCause` keeps its kinds. A
+refusal has the cause `budget` with the new flag. The advice after it follows `budgetStop`, which
+saves how the last session of the refused definition failed and which limit admits another one. The
+last attempt of the step can belong to another definition. Failed commands and local steps keep the
+plain resume, which costs no session.

@@ -13,6 +13,10 @@ export const runBudgetFlags = {
     description:
       'Sticky subscription-window utilization gate for new agent attempts, 0 to 1 or off; suspends until the window resets',
   }),
+  'max-step-agent-attempts': Flags.string({
+    description:
+      'Sticky limit on the sessions of one unchanged agent step across resumes (default 3); positive integer or off. Above 3 or off, two equal failures no longer stop a step',
+  }),
 };
 
 const decimal = /^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/iu;
@@ -22,6 +26,7 @@ export function parseRunBudget(
   cost?: string,
   attempts?: string,
   windowUtilization?: string,
+  stepAttempts?: string,
 ): Partial<RunBudgetPolicy> {
   const parse = (value: string, name: string): number | null => {
     if (value === 'off') return null;
@@ -34,6 +39,13 @@ export function parseRunBudget(
       throw new Error('--max-window-utilization must be a number from 0 to 1 or off.');
     return Number(value);
   };
+  const sessions = (value: string): number | null => {
+    if (value === 'off') return null;
+    const parsed = decimal.test(value) ? Number(value) : 0;
+    if (!Number.isSafeInteger(parsed) || parsed < 1)
+      throw new Error('--max-step-agent-attempts must be a positive integer or off.');
+    return parsed;
+  };
   const parsed = runBudgetSchema.partial().parse({
     ...(cost === undefined ? {} : { maxRunCostUsd: parse(cost, '--max-run-cost-usd') }),
     ...(attempts === undefined
@@ -42,6 +54,7 @@ export function parseRunBudget(
     ...(windowUtilization === undefined
       ? {}
       : { maxWindowUtilization: fraction(windowUtilization) }),
+    ...(stepAttempts === undefined ? {} : { maxStepAgentAttempts: sessions(stepAttempts) }),
   });
   return {
     ...(parsed.maxRunCostUsd === undefined ? {} : { maxRunCostUsd: parsed.maxRunCostUsd }),
@@ -51,5 +64,8 @@ export function parseRunBudget(
     ...(parsed.maxWindowUtilization === undefined
       ? {}
       : { maxWindowUtilization: parsed.maxWindowUtilization }),
+    ...(parsed.maxStepAgentAttempts === undefined
+      ? {}
+      : { maxStepAgentAttempts: parsed.maxStepAgentAttempts }),
   };
 }

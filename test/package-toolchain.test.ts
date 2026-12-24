@@ -170,12 +170,12 @@ describe('toolchain prompts', () => {
     detail: '',
     files: [],
   };
-  const implement = (toolchain: Note) =>
+  const implement = (toolchain: Note, retry: string | null = null) =>
     mdPrompts['Implement']?.({
       situation: { ...mdSituation, toolchain },
       standingNotes: [],
       items: [item],
-      retry: false,
+      retry,
       repair: null,
     }).text ?? '';
 
@@ -189,7 +189,7 @@ describe('toolchain prompts', () => {
     dir: '/d',
     planFile: '/d/plan.json',
   };
-  const epicImplement = (toolchain: Note) =>
+  const epicImplement = (toolchain: Note, retry: string | null = null) =>
     epicPrompts['Implement']?.({
       situation: { ...epicSituation, toolchain },
       standingNotes: [],
@@ -197,7 +197,7 @@ describe('toolchain prompts', () => {
       planFile: '/d/plan.json',
       commitTrailer: '',
       checkCommand: 'just check',
-      retry: false,
+      retry,
       followup: null,
     }).text ?? '';
 
@@ -220,6 +220,16 @@ describe('toolchain prompts', () => {
       expect(text).toMatch(/Put scratch files in \/d,\s+never\s+in\s+the\s+worktree/u);
       expect(text).toMatch(/name\s+only\s+paths\s+that\s+you\s+created\s+yourself/u);
     }
+  });
+
+  it.each([
+    ['merge-down', implement],
+    ['execute-epic-ticket', epicImplement],
+  ])('tell only the second session of %s why the first one failed (#23)', (_name, render) => {
+    expect(render(null)).not.toContain('previous attempt');
+    expect(render(null, 'schema: items.0.commit: Invalid input')).toContain(
+      'because of this failure:\nschema: items.0.commit: Invalid input\nAvoid it this time.',
+    );
   });
 
   it('keeps the npm instructions without a toolchain', () => {

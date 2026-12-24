@@ -15,13 +15,17 @@ import { errorKind, failureOrigin, namesErrorKind, type FailureOrigin } from './
 export interface AttemptFailureInput {
   /** The error the attempt threw, after any transcript-close storage failure replaced it. */
   readonly cause: unknown;
-  /** Whether the effect's scope signal is aborted. */
+  /**
+   * Whether the effect's scope signal is aborted, or a run-budget stop reached the attempt while it
+   * waited for an agent slot.
+   */
   readonly aborted: boolean;
   /** Whether `cause` is one of this run's own recorded checkpoint failures. */
   readonly checkpointProblem: boolean;
   /**
-   * The retry filter: `undefined` retries every kind except `invalid-request`, `[]` retries none,
-   * and `'transient'` stands for `rate-limit`, `overloaded`, `timeout` and `idle-timeout`.
+   * The retry filter: `undefined` retries every kind except `invalid-request` and, for an agent
+   * call, the other {@link repeatingAgentKinds}; `[]` retries none, and `'transient'` stands for
+   * `rate-limit`, `overloaded`, `timeout` and `idle-timeout`.
    */
   readonly retryOn: readonly ErrorKindFilter[] | undefined;
   /** The one-based number of the attempt that just failed. */
@@ -32,6 +36,12 @@ export interface AttemptFailureInput {
   readonly onError: ErrorMode | undefined;
   /** The kinds that `onError: 'return'` throws instead of settling; `undefined` names none. */
   readonly throwOn: readonly ErrorKindFilter[] | undefined;
+  /** Whether the effect is an agent call. */
+  readonly agent: boolean;
+  /** Whether an agent step may start no further session (`step-sessions.ts`). */
+  readonly sessionsSpent: boolean;
+  /** Whether the run's window gate is closed until a known reset by this attempt's own report. */
+  readonly windowSpent: boolean;
 }
 
 /** What the runner should do about a failed attempt. @internal */
@@ -60,7 +70,28 @@ export interface AttemptFailure {
   readonly retry: boolean;
   /** The failure becomes a settled `onError: 'return'` result. */
   readonly settle: boolean;
+  /**
+   * The run waits for the usage window that the attempt hit, and then makes the call again. It
+   * excludes `retry` and `settle`.
+   */
+  readonly suspend: boolean;
 }
+
+/**
+ * The kinds that an agent call does not retry unless `retry.on` names them: a new session with the
+ * same prompt and limits would most likely end the same way, and it pays for all the work again.
+ * `unknown` is not one of them, because a lost connection is saved as that. @internal
+ */
+export const repeatingAgentKinds: readonly ErrorKind[] = [
+  'invalid-request',
+  'schema',
+  'no-report',
+  'turn-limit',
+  'budget-limit',
+  'output-limit',
+  'permission',
+  'authentication',
+];
 
 /**
  * Classify a failed attempt.
@@ -72,10 +103,13 @@ export interface AttemptFailure {
  *   error that merely reuses `CheckpointError` is not infrastructure.
  * - A `PromptError` (ADR 0064) is a fatal authoring error, marked like a configuration failure
  *   but not infrastructure: a step callback that renders a bad prompt is never retried or settled.
- * - `retry.on` omitted retries every kind except `invalid-request`, and `[]` retries none, bounded
- *   by `maxAttempts`. The `'transient'` filter expands to `rate-limit`, `overloaded`, `timeout`
- *   and `idle-timeout`; an explicit `invalid-request` entry still retries that kind. `declined` is
- *   never retried, whatever `retry.on` says.
+ * - `retry.on` omitted retries every kind except `invalid-request` and, for an agent call, the other
+ *   {@link repeatingAgentKinds}; `[]` retries none. Both are bounded by `maxAttempts` and by the
+ *   step's sessions. The `'transient'` filter expands to `rate-limit`, `overloaded`, `timeout` and
+ *   `idle-timeout`; an explicit entry still retries its kind. `declined` is never retried, whatever
+ *   `retry.on` says.
+ * - A rate limit that closed the run's window gate until a known reset suspends the run instead of
+ *   failing it, unless the step may start no further session.
  * - Settling happens only for a failure that is not fatal, not retried, has `onError: 'return'` and
  *   is of no kind in `throwOn`. One that `throwOn` names is an ordinary failed step, which a resume
  *   runs again.
@@ -85,6 +119,7 @@ export interface AttemptFailure {
 export function classifyAttemptFailure(input: AttemptFailureInput): AttemptFailure {
   const { cause, aborted, checkpointProblem, retryOn, attempt, maxAttempts, onError, throwOn } =
     input;
+  const { agent, sessionsSpent, windowSpent } = input;
   const scoped = aborted && !checkpointProblem;
   const kind = scoped ? 'cancelled' : errorKind(cause);
   const configuration = cause instanceof ConfigurationError;
@@ -93,8 +128,11 @@ export function classifyAttemptFailure(input: AttemptFailureInput): AttemptFailu
   const infrastructure = checkpointProblem || configuration;
   // fatal deliberately reads errorKind(cause), not the scope-adjusted kind.
   const fatal = scoped || errorKind(cause) === 'cancelled' || infrastructure || authoring;
-  const retry = !fatal && attempt < maxAttempts && retries(retryOn, kind);
-  const settle = !fatal && !retry && onError === 'return' && !namesErrorKind(throwOn, kind);
+  const goesOn = !fatal && !sessionsSpent;
+  const suspend = goesOn && windowSpent && kind === 'rate-limit';
+  const retry = goesOn && !suspend && attempt < maxAttempts && retries(retryOn, kind, agent);
+  const settle =
+    !fatal && !retry && !suspend && onError === 'return' && !namesErrorKind(throwOn, kind);
   return {
     scoped,
     status: scoped ? 'cancelled' : 'failed',
@@ -105,11 +143,17 @@ export function classifyAttemptFailure(input: AttemptFailureInput): AttemptFailu
     fatal,
     retry,
     settle,
+    suspend,
   };
 }
 
-function retries(retryOn: AttemptFailureInput['retryOn'], kind: ErrorKind): boolean {
+function retries(
+  retryOn: AttemptFailureInput['retryOn'],
+  kind: ErrorKind,
+  agent: boolean,
+): boolean {
   // The agent said that it cannot do the task; the same request would only get the same answer.
   if (kind === 'declined') return false;
-  return retryOn === undefined ? kind !== 'invalid-request' : namesErrorKind(retryOn, kind);
+  if (retryOn !== undefined) return namesErrorKind(retryOn, kind);
+  return agent ? !repeatingAgentKinds.includes(kind) : kind !== 'invalid-request';
 }

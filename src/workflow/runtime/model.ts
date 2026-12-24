@@ -859,8 +859,11 @@ export interface RetryPolicy {
   readonly delayMs?: number;
   /**
    * Retry only these categories; `'transient'` stands for `rate-limit`, `overloaded`, `timeout`
-   * and `idle-timeout`. Omission retries every non-fatal failure except `invalid-request`; []
-   * retries none. `declined` is never retried.
+   * and `idle-timeout`. Omission retries every non-fatal failure except `invalid-request` and, for
+   * an agent call, what a new session would most likely repeat: `schema`, `no-report`, `turn-limit`,
+   * `budget-limit`, `output-limit`, `permission` and `authentication`. [] retries none. `declined`
+   * is never retried. An agent call also stops when its step has no session left
+   * (`maxStepAgentAttempts`).
    */
   readonly on?: readonly ErrorKindFilter[];
 }

@@ -4,7 +4,9 @@
 - Amended by #663 ([ADR 0008](0008-scoped-fan-out.md)): a pattern's settled-map mapper is identified
   by a version constant, not by its source; see the amendment below.
 - Amended by #799 on 2026-12-24 ([ADR 0007](0007-durable-failure-outcomes.md)): no pattern tolerates
-  a `rate-limit` or `overloaded` failure; see the last section.
+  a `rate-limit` or `overloaded` failure; see the amendment below.
+- Amended by #23 on 2026-12-24: `hunt` ends when every finder of a round failed, and admits 80 calls
+  by default; see the last section.
 - Amended by #685: step mechanics that two packages share stay in a package; see the amendment
   below.
 - Amended by #766 on 2026-12-24: `std.flow.untilApproved` is the review and revise loop for typed
@@ -208,3 +210,17 @@ Rejected:
 - **Run each callback in a one-item settled map**, so that any throw becomes data. The draft would
   have to be a JSON map item, every failure would be journaled twice, and a bug in a callback would
   look like a rejected draft.
+
+## Amendment: a hunt that cannot see stops (#23)
+
+2026-12-24. A failed finder never makes a round dry, so a hunt whose finders all failed for one
+reason ran all its rounds: 12 failed sessions with the defaults. And without `maxCalls`, three
+skeptics judged every finding, 360 calls for 120 findings.
+
+- `hunt` ends after a round in which every finder failed, with the new value `'finders-failed'` of
+  `ended`. A round in which one finder answered goes on as before.
+- `maxCalls` defaults to 80, the value that the recipe uses.
+
+The new value changes the JSON Schema of `HuntResult` on purpose. A workflow that returns it as its
+`output` has a new output schema, so an unfinished run of it needs `--accept-code-change`. The step
+IDs, the prompts and the mapper versions stay the same, and a finished hunt replays.

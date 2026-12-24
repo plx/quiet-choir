@@ -955,12 +955,16 @@ it('retries transient harness failures once under on transient and never an inva
 });
 
 it('stops an on-less retry at an invalid request but still retries unknown failures', async () => {
+  // Two equal failures would end the retries at the second attempt.
+  const words = ['first', 'second', 'third'];
   for (const [name, cause, kind, calls] of [
     ['not-found', () => statusFailure(404), 'invalid-request', 1],
-    ['plain', () => new Error('flaky'), 'unknown', 3],
+    ['plain', (n: number) => new Error(`flaky ${words[n] ?? ''}`), 'unknown', 3],
+    ['same', () => new Error('flaky'), 'unknown', 2],
     ['unavailable', () => statusFailure(503), 'overloaded', 3],
   ] as const) {
-    const harness = { invoke: vi.fn(() => Promise.reject(cause())) };
+    let n = 0;
+    const harness = { invoke: vi.fn(() => Promise.reject(cause(n++))) };
     const definition = workflow(async (ctx) => {
       await ctx.codex.text('ask', { prompt: 'p', retry: { maxAttempts: 3, delayMs: 0 } });
       return 'never';

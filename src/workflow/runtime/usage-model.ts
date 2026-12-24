@@ -86,9 +86,9 @@ export interface BudgetSpend {
   /** Agent attempts, failed and running ones included: what `maxRunAgentAttempts` counts. */
   readonly agentAttempts: number;
   /**
-   * The sum of the costs that were reported, in US dollars, which is what `maxRunCostUsd` compares.
-   * Null when there were attempts and none reported a cost. A lower bound while
-   * `unknownCostAttempts` is not zero.
+   * The sum of the costs that were reported, in US dollars. Null when there were attempts and none
+   * reported a cost. A lower bound while `unknownCostAttempts` is not zero. `maxRunCostUsd` compares
+   * this sum plus the `maxBudgetUsd` of each ended session that reported none.
    */
   readonly costUsd: number | null;
   /**

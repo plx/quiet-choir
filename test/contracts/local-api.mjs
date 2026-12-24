@@ -45,7 +45,8 @@ function anthropic(response, body, scenario, requestedTool) {
   const last = body.messages?.at(-1);
   const receivedToolResult =
     Array.isArray(last?.content) && last.content.some((block) => block.type === 'tool_result');
-  const loop = scenario === 'claude-turn-limit';
+  // An answer that breaks the schema every time.
+  const loop = scenario === 'claude-turn-limit' || scenario === 'claude-structured-retries';
   const tool =
     requestedTool ||
     ((loop || scenario === 'claude-structured-success') &&

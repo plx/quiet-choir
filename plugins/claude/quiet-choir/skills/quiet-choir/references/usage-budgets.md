@@ -48,7 +48,9 @@ null when unlimited.
 
 - `costUsd` adds up reported costs only. It is null when no attempt reported one, and a lower bound
   while `unknownCostAttempts` is above zero. Every Codex call is unknown, and so is a call that
-  still runs. There is no price list; limit Codex work by attempts, rounds or tokens.
+  still runs. There is no price list; limit Codex work by attempts, rounds or tokens. The cost cap
+  also counts the `maxBudgetUsd` of each ended session that reported no cost, so it can stop a run
+  while `run.costUsd` is still below it.
 - Always give a budget loop a round limit too. A rehearsal reports no usage, so only the round limit
   ends the loop there, unless its fixture rules carry `usage`.
 - A fork that reuses the step gets the source run's numbers; its own spend starts at zero.
@@ -97,8 +99,9 @@ node "$QC_CHECKOUT/bin/run.js" workflow resume review \
 The corresponding embedded options are `maxRunCostUsd`, `maxRunAgentAttempts` and
 `maxWindowUtilization` ([the window gate](#gate-on-the-windows)). Caps are sticky run policy outside
 identity: omission on resume or tick retains them, `off` (embedded null) clears one, and execute's
-`--policy-reset` clears all three along with other sticky policy. Zero permits replay and local work
-but no new agents. A fork starts with its own caps and local spend.
+`--policy-reset` clears all three along with other sticky policy. A fourth limit, on
+[the sessions of one step](#limit-the-sessions-of-one-step), is on by default. Zero permits replay
+and local work but no new agents. A fork starts with its own caps and local spend.
 
 A reached gate refuses new attempts without adding a step/attempt record, cancels queued admissions,
 drains admitted work and throws `RunBudgetExceededError`. The run is failed (or, for the window gate
@@ -110,14 +113,45 @@ of the cap that stopped the run.
 With a run cap enabled, a limiter reservation includes durable attempt setup and native invocation;
 release precedes result validation/outcome saves. This prevents queued calls crossing a newly
 reached threshold. An admitted setup failure counts as an attempt even before native inference. Cost
-is not a hard ceiling: active calls can overshoot and unknown/Codex costs are not priced. Pair cost
-with attempts and concurrency limits. Custom harnesses must still enforce timeouts and settle on
-abort so the run can drain.
+is not a hard ceiling: active calls can overshoot. A session that ended without a reported cost
+counts as its own `maxBudgetUsd` (`budgetStop.assumedCostUsd` says how much of the total is
+assumed), unless a fixture or a dry run answered it; Codex has no price and no such cap, so its
+sessions add nothing, and the run warns about that. Pair cost with attempts and concurrency limits.
+Custom harnesses must still enforce timeouts and settle on abort so the run can drain.
 
 Usage validation is outside the frozen prior usage schema used for identity. This upgrade preserves
 fingerprints from the preceding runtime; it does not remove older isolation/diagnostics upgrade
 boundaries. Do not call `summarizeUsage` or `readRun` in a workflow body: a live total changes a
 branch on replay.
+
+## Limit the sessions of one step
+
+An agent step gets at most 3 sessions with an unchanged prompt, schema, model and effort, over all
+retries, resumes, ticks and crashes of the run. It gets only 2 when both fail in the same way (two
+`no-report` or two `declined` always do). After that the run fails before another session starts:
+
+```text
+Step plan failed twice in the same way (items.*.id: should be numbered). 2 sessions, $9.40. Change the prompt or schema of plan, or pass --max-step-agent-attempts 4.
+```
+
+**When you see this, do not just resume.** Change what the message names, then resume with
+`--accept-code-change`: a changed prompt, schema, model or effort starts a new count, and so does
+raising the limit that ended the last session (`maxTurns`, `maxBudgetUsd`, `timeoutMs`). If the
+cause was outside the workflow, such as an expired login, fix it and resume with the flag from the
+message. The failure document's `next` has both commands.
+
+`--max-step-agent-attempts N|off` (embedded `maxStepAgentAttempts`) on execute, start or resume
+changes the limit and is saved with the run. A limit above 3, or `off`, also allows equal failures.
+`retry.maxAttempts` above the limit wins, but two equal failures still end the retries. A retry that
+ends this way fails with the step's own error, which `onError: 'return'` saves; a later launch of
+the step is a run-budget stop, which a `catch` or a settled map cannot hide.
+
+Not counted: an attempt in which no agent ran, also because it still waited for its turn, a rate
+limit or overload before any work, and a session that another step's failure or `workflow cancel`
+stopped. Counted: everything else, also a session that Ctrl-C or tick's deadline stopped.
+`attemptHistory[].endedBy` says what stopped an attempt from outside. A workflow that catches a
+failure and goes on repeats the call at every resume and reaches the limit too; use
+`onError: 'return'`.
 
 ## Subscription rate-limit windows
 
@@ -138,18 +172,19 @@ usage lines. Only Claude reports windows; Codex attempts are unchanged.
 A call that hits a used-up window fails with the kind `rate-limit`, from Claude and from Codex. Add
 `throwOn: ['rate-limit', 'overloaded']` to every call and settled map with `onError: 'return'`, so
 that this fails the run resumably instead of being saved
-([failures that say "not now"](workflow-authoring.md#failures-that-say-not-now)). The gate below
-stops a run before that.
+([failures that say "not now"](workflow-authoring.md#failures-that-say-not-now)). With the gate
+below, the run waits for the window instead.
 
 `--max-window-utilization <0..1|off>` (embedded `maxWindowUtilization`) refuses a new agent attempt
 while the admitting harness's latest report has a live window at or above the cap. A window's reset
 is its own `resetsAt`, or the event's when the event's `type` names it; a window whose reset has
 passed (by the runtime clock) is ignored, and one with no known reset never expires. The check is
 per harness: Codex and a run with no report are never refused by it, and `status` is not consulted.
-A refusal latches for every harness like the other caps. When every exceeded window has a known
-reset, the run then ends `suspended` (exit 75) with `nextWakeAt` at the latest reset (or an earlier
-wait deadline), `budgetStop` naming `maxWindowUtilization`, the harness, window, `resetsAt` and
-observed utilization, and a `run.suspended` message such as
+A refusal latches for every harness like the other caps. An attempt that itself fails on a window at
+or above the cap closes the gate at once, and its call is made again after the reset. When every
+exceeded window has a known reset, the run then ends `suspended` (exit 75) with `nextWakeAt` at the
+latest reset (or an earlier wait deadline), `budgetStop` naming `maxWindowUtilization`, the harness,
+window, `resetsAt` and observed utilization, and a `run.suspended` message such as
 `Run suspended until 2026-10-07T08:00:00.000Z: claude seven_day window at 84% reached --max-window-utilization 0.5.`
 `workflow tick` resumes it after that time; an earlier `resume` suspends it again without a new
 attempt. An unrelated failure alongside the stop, such as a sibling mapper that throws, still fails

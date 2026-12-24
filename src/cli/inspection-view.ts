@@ -15,6 +15,7 @@ import {
 import type { WorktreeAdminLockView } from '../workflow/runtime/worktree-admin-lock.js';
 import { unlockAdvice } from '../workflow/runtime/recovery-decision.js';
 import { eventMessage } from '../workflow/loader/event-line.js';
+import { reachedDescription } from '../workflow/runtime/run-budget.js';
 import { formatNextCommands } from './presentation.js';
 import { parseDuration } from './duration.js';
 import {
@@ -412,7 +413,7 @@ export function formatRunSummary(
               stop,
               stop.resetsAt == null ? null : Math.ceil(stop.resetsAt * 1000),
             )
-          : `${stop.metric} limit ${String(stop.limit)} reached (${String(stop.observed)} recorded)`
+          : reachedDescription(stop)
       }; refused step ${stop.stepId}`,
     );
   for (const event of run.recent)

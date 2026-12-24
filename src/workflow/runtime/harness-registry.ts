@@ -23,6 +23,14 @@ export function stepHarness(step: StepRecord): string | null {
       : null;
 }
 
+/**
+ * Whether an adapter answers agent calls without running a program, as a fixture and a dry run do.
+ * @internal
+ */
+export function answersWithoutProgram({ kind }: Pick<Harness, 'kind'>): boolean {
+  return kind === 'fixture' || kind === 'dry-run';
+}
+
 /** Explicit operator adapters, with option types erased only after registration validation. */
 export type HarnessAdapters = Readonly<Record<string, HarnessAdapter<never>>>;
 

@@ -264,6 +264,7 @@ export default defineConfig(
       'src/workflow/runtime/recovery-hint.ts',
       'src/workflow/runtime/harness-config-decision.ts',
       'src/workflow/runtime/launch-leftover-decision.ts',
+      'src/workflow/runtime/step-sessions.ts',
       'src/workflow/loader/start-readiness.ts',
       'src/workflow/loader/prune-selection.ts',
       'src/workflow/loader/root-selection.ts',
@@ -285,7 +286,7 @@ export default defineConfig(
               ],
               allowTypeImports: true,
               message:
-                'Pure decision modules (access classes, replay decisions, recovery decisions, recovery hints, harness configuration decisions, removal decisions, leftover launch directories, start readiness, prune selection, project-root selection) must stay free of I/O: import values only from ./step-error.js, ./configuration-error.js and ./access-class.js; everything else must be import type.',
+                'Pure decision modules (access classes, replay decisions, recovery decisions, recovery hints, harness configuration decisions, removal decisions, leftover launch directories, step session limits, start readiness, prune selection, project-root selection) must stay free of I/O: import values only from ./step-error.js, ./configuration-error.js and ./access-class.js; everything else must be import type.',
             },
           ],
         },

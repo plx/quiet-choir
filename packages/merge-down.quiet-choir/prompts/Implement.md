@@ -16,7 +16,9 @@ right thing and say what you did instead):
 {% endif %}
 {% endfor %}
 {% if retry %}
-A previous attempt at these items ended without reporting. It may have committed some of them: check
+A previous attempt at these items ended without a report, because of this failure:
+{{ retry }}
+Avoid it this time. The attempt may have committed some of the items: check
 `git log --oneline origin/{{ situation.base }}..HEAD` and `git status`, keep what is correct, finish
 the rest, and report every item (with the commit that addresses it, even if an earlier attempt made
 it).

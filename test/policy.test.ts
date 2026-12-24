@@ -594,7 +594,8 @@ it('uses saved policy for a still-unfinished call on bare resume, and reset rest
   const definition = workflow(
     async (ctx) => (await ctx.codex.text('ask', { prompt: 'x', timeoutMs: 100 })).output,
   );
-  const setup = { ...options(), harness: { invoke } };
+  // Four sessions of one unchanged step, three of which fail in the same way.
+  const setup = { ...options(), harness: { invoke }, maxStepAgentAttempts: null };
   await expect(runWorkflow(definition, setup)).rejects.toThrow('offline');
   await expect(
     runWorkflow(definition, { ...setup, resume: true, policy: [{ timeoutMs: 500 }] }),

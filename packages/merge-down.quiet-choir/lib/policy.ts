@@ -51,6 +51,47 @@ export interface FixReport {
   readonly summary: string;
 }
 
+/** Why an agent call gave no result, as a call with `onError: 'return'` hands it over. */
+export interface AgentFailure {
+  readonly kind: string;
+  readonly message: string;
+}
+
+/**
+ * Whether the agent stopped at its turn or budget limit. A second session has the same limit and
+ * starts the work over, so it would most likely stop there too.
+ */
+export function spentLimit(failure: AgentFailure): boolean {
+  return failure.kind === 'turn-limit' || failure.kind === 'budget-limit';
+}
+
+/**
+ * A failure on one line, for the next session's prompt and for a blocked reason: its kind, then
+ * `path: message` for each rule that the answer broke, or the message itself.
+ */
+export function failureText(failure: AgentFailure): string {
+  const rules = brokenRules(failure.message);
+  const text = (rules ?? failure.message).replace(/\s+/gu, ' ').trim();
+  return `${failure.kind}: ${text.length > 1000 ? `${text.slice(0, 999)}…` : text}`;
+}
+
+/** The rules in the message of a schema failure, which is the JSON of its issues; null for others. */
+function brokenRules(message: string): string | null {
+  let issues: unknown;
+  try {
+    issues = JSON.parse(message);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(issues) || issues.length === 0) return null;
+  return issues
+    .map((issue: { readonly path?: unknown; readonly message?: unknown }) => {
+      const path = Array.isArray(issue.path) ? issue.path.join('.') : '';
+      return `${path === '' ? 'the result' : path}: ${String(issue.message)}`;
+    })
+    .join('; ');
+}
+
 /** Models sometimes HTML-escape plain text; ledger text should read as written. */
 export function plain(text: string): string;
 export function plain(text: string | null): string | null;

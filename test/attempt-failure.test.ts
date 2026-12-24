@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import {
   classifyAttemptFailure,
+  repeatingAgentKinds,
   type AttemptFailure,
   type AttemptFailureInput,
 } from '../src/workflow/runtime/attempt-failure.js';
@@ -18,7 +19,8 @@ import type {
   ProcessRunRequest,
 } from '../src/workflow/runtime/exec-model.js';
 import { executeCommand } from '../src/workflow/runtime/exec.js';
-import type { HarnessInvocation } from '../src/workflow/runtime/model.js';
+import { HarnessError } from '../src/workflow/runtime/harness-error.js';
+import type { ErrorKind, HarnessInvocation } from '../src/workflow/runtime/model.js';
 import { CancelledError } from '../src/workflow/runtime/fan-out.js';
 import { PromptError } from '../src/workflow/prompts/error.js';
 import {
@@ -52,6 +54,9 @@ const defaults: AttemptFailureInput = {
   maxAttempts: 3,
   onError: 'throw',
   throwOn: undefined,
+  agent: false,
+  sessionsSpent: false,
+  windowSpent: false,
 };
 
 function timeout(): Error {
@@ -87,6 +92,18 @@ function harnessFailure(apiStatus: number): InstanceType<typeof secondHarness.Ha
       usage: null,
     },
     reason: 'failed',
+    stderr: '',
+    stdout: '',
+  });
+}
+
+function failureOfKind(kind: ErrorKind): Error {
+  return new HarnessError({
+    harness: 'custom',
+    kind,
+    exit: { code: 1, signal: null },
+    failure: null,
+    reason: kind,
     stderr: '',
     stdout: '',
   });
@@ -180,6 +197,7 @@ const retrying = {
   fatal: false,
   retry: true,
   settle: false,
+  suspend: false,
 } as const;
 
 const exhausted = { ...retrying, retry: false } as const;
@@ -193,6 +211,7 @@ const fatalFailure = {
   fatal: true,
   retry: false,
   settle: false,
+  suspend: false,
 } as const;
 
 interface Row {
@@ -462,6 +481,72 @@ const rows: Row[] = [
     name: 'an omitted retry.on still retries a process failure',
     input: { cause: spawnFailure() },
     expected: { ...retrying, errorKind: 'process' },
+  },
+  ...repeatingAgentKinds.map((kind): Row => ({
+    name: `an omitted retry.on does not retry a ${kind} failure of an agent call`,
+    input: { cause: failureOfKind(kind), agent: true, onError: 'return' as const },
+    expected: { ...exhausted, settle: true, errorKind: kind },
+  })),
+  {
+    name: 'an omitted retry.on retries a schema failure of a local step',
+    input: { cause: failureOfKind('schema') },
+    expected: { ...retrying, errorKind: 'schema' },
+  },
+  {
+    name: 'an explicit filter still retries a schema failure of an agent call',
+    input: { cause: failureOfKind('schema'), agent: true, retryOn: ['schema'] },
+    expected: { ...retrying, errorKind: 'schema' },
+  },
+  ...(['unknown', 'process', 'protocol', 'timeout', 'rate-limit'] as const).map((kind) => ({
+    name: `an omitted retry.on still retries a ${kind} failure of an agent call`,
+    input: { cause: failureOfKind(kind), agent: true },
+    expected: { ...retrying, errorKind: kind },
+  })),
+  {
+    name: 'a step without a session left is not retried, and settles under onError return',
+    input: { cause: timeout(), agent: true, sessionsSpent: true, onError: 'return' },
+    expected: { ...exhausted, settle: true, errorKind: 'timeout' },
+  },
+  {
+    name: 'a rate limit that closed the window gate suspends instead of retrying',
+    input: { cause: failureOfKind('rate-limit'), agent: true, windowSpent: true },
+    expected: { ...exhausted, suspend: true, errorKind: 'rate-limit' },
+  },
+  {
+    name: 'a rate limit that closed the window gate suspends the last attempt instead of settling',
+    input: {
+      cause: failureOfKind('rate-limit'),
+      agent: true,
+      windowSpent: true,
+      attempt: 3,
+      onError: 'return',
+    },
+    expected: { ...exhausted, suspend: true, errorKind: 'rate-limit' },
+  },
+  {
+    name: 'another failure beside a closed window gate does not suspend',
+    input: { cause: timeout(), agent: true, windowSpent: true },
+    expected: { ...retrying, errorKind: 'timeout' },
+  },
+  {
+    name: 'a closed window gate does not suspend for a step without a session left',
+    input: {
+      cause: failureOfKind('rate-limit'),
+      agent: true,
+      windowSpent: true,
+      sessionsSpent: true,
+    },
+    expected: { ...exhausted, errorKind: 'rate-limit' },
+  },
+  {
+    name: 'a cancelled attempt never suspends',
+    input: {
+      cause: failureOfKind('rate-limit'),
+      aborted: true,
+      agent: true,
+      windowSpent: true,
+    },
+    expected: { ...fatalFailure, scoped: true, status: 'cancelled', errorKind: 'cancelled' },
   },
   {
     name: 'an explicit invalid-request filter still retries an invalid request',

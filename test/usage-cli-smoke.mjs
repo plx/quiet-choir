@@ -86,6 +86,7 @@ const claude=!process.argv.includes('exec');
 const send=value=>console.log(JSON.stringify(value));
 process.stdin.resume();process.stdin.on('end',()=>{
 fs.appendFileSync(process.env.QC_USAGE_LEDGER,JSON.stringify({runId:process.env.QUIET_CHOIR_RUN_ID,pid:process.pid})+'\\n');
+if(claude&&process.env.QC_USAGE_MODE==='spent'){send({type:'result',subtype:'error_max_turns',is_error:true,terminal_reason:'max_turns',errors:['Reached maximum number of turns (10)'],session_id:'claude-fixture',total_cost_usd:7.5,usage:{},modelUsage:{}});process.exitCode=1;return;}
 if(claude){send({type:'result',subtype:'success',session_id:'claude-fixture',result:'ok',total_cost_usd:0.1,usage:{input_tokens:1,output_tokens:1},modelUsage:{'fixture-model':{inputTokens:7,cacheReadInputTokens:3,cacheCreationInputTokens:2,outputTokens:4,thinkingTokens:1,costUSD:0.1}}});return;}
 send({type:'thread.started',thread_id:'early-usage-session'});
 if(process.env.QC_USAGE_MODE==='hang'){${cappedHang}return;}
@@ -122,6 +123,49 @@ send({type:'turn.completed',usage:{input_tokens:100,cached_input_tokens:40,cache
     assert.match(text.stdout, /0 unknown usage; 0 unknown cost/);
     assert.match(text.stdout, /Model fixture-model/);
   }
+  // One step fails twice in the same way: the next resume is refused before a session starts, and
+  // the commands in `next` work as printed.
+  const sessions = () => calls().filter((call) => call.runId === 'repeat').length;
+  const resume = (...flags) => {
+    const result = cli(['resume', 'repeat', '--state-dir', state, '--json', ...flags], 'spent');
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    return JSON.parse(result.stdout);
+  };
+  const first = cli(argsFor('repeat'), 'spent');
+  assert.equal(first.status, 1, first.stderr + first.stdout);
+  assert.match(JSON.parse(first.stdout).next[0].why, /^Raise maxTurns or change the prompt of one/);
+  assert.match(resume().error.message, /unless it passes --max-step-agent-attempts 4/);
+  assert.equal(sessions(), 2);
+  const refused = resume();
+  assert.equal(sessions(), 2);
+  assert.match(
+    refused.error.message,
+    /Step one failed twice in the same way .* 2 sessions, \$15\.00/,
+  );
+  assert.deepEqual(refused.error.details, {
+    errorKind: 'unknown',
+    retryable: false,
+    metric: 'maxStepAgentAttempts',
+    stepId: 'one',
+    observed: 2,
+    limit: 3,
+  });
+  assert.match(cli(['inspect', 'repeat', '--state-dir', state]).stdout, /Budget stop: maxStep/);
+  const tick = cli(['tick', '--state-dir', state, '--json'], 'spent');
+  assert.equal(tick.status, 0, tick.stderr + tick.stdout);
+  assert.equal(sessions(), 2);
+  const anyway = refused.next[1].argv;
+  assert.deepEqual(anyway.slice(-2), ['--max-step-agent-attempts', '4']);
+  assert.equal(
+    spawnSync(anyway[0], anyway.slice(1), { cwd: directory, env: env('spent') }).status,
+    1,
+  );
+  assert.equal(sessions(), 3);
+  // The higher limit is saved: a plain resume starts the fourth session, and the next one none.
+  resume();
+  assert.match(resume().error.message, /has had 4 sessions/);
+  assert.equal(sessions(), 4);
+
   const invalid = cli([...argsFor('invalid'), '--max-run-agent-attempts', '1.5']);
   assert.equal(invalid.status, 2, invalid.stdout + invalid.stderr);
   assert.equal(existsSync(join(state, 'invalid', 'run.json')), false);

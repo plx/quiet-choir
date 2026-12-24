@@ -131,6 +131,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '31': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 32 (#24) changed only nested shapes of attempts and failures, so it repeats 31.
   '32': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 33 (#23) changed only nested shapes of the run budget and attempts, so it repeats 32.
+  '33': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -197,6 +199,8 @@ const revisionTwentyTwoExportDigest =
 // computed on unmodified main 5645dc3.
 const cutOutputReadDigest = 'c72af5dd4b1896489ce6d2f7f95efda2765a12fee7befc2f2dec753a36824aba';
 const cutOutputExportDigest = '32a0df5c413561afac4b12bc6be80cc6e7ff72907b36404f9245fd8de5910053';
+// digest(readRun(...)) of the installed failed-sessions fixture, computed on base 02f8fbb.
+const failedSessionsReadDigest = 'fd5e4b9e29fe7dc30347a612594f340489ded0d4b39e9ed530de81857fa58b73';
 // digest(readRun(...)) of the installed written-files fixture, computed on unmodified main 5645dc3.
 const writtenFilesReadDigest = '45ebdf77fada9faf36e3e46d15ffad190b0d1c1d87a4ea6675bb100ab130fc6e';
 // digest(readRun(...)) of the installed revision-twenty-three fixture, computed on unmodified main a4fd4a2.
@@ -304,6 +308,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.6.7',
     run: 'a2ed8588acbb220d9bf60ef9ed1607e0fe2d8a84ff13f9de51efbbedd949aa0e',
     steps: '1327e48b6cfc54143394ce818d8d3a16e8811dcada0e623ae06ebe13cdb63fe5',
+  },
+  '33': {
+    zod: '4.6.7',
+    run: 'eb93ec75b2cf538f52f8c89de3f8d9e4e0c67c2782213f8779ef6f78aa4464c9',
+    steps: 'e4a6b8fa3539521ae176eecfa4a0c2cee76986ad25bdf6b2012a99f02ece69c5',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -1177,6 +1186,7 @@ describe('revision-one records (before the window gate, #168)', () => {
       maxRunCostUsd: null,
       maxRunAgentAttempts: null,
       maxWindowUtilization: null,
+      maxStepAgentAttempts: 3,
     });
     expect(saved.budgetStop).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
@@ -1972,7 +1982,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(32);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(33);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -2097,6 +2107,8 @@ describe('revision-eleven records (a repeated failure before failureHistory, #30
       harness,
       strictReplay,
       policy: [{ transcripts: 'off' }],
+      // The record holds two equal failures of impl, which stop a step by default (#23).
+      maxStepAgentAttempts: null,
     }) as const;
   const succeeding = (invoked: string[]): Harness => ({
     invoke: (request) => {
@@ -4547,5 +4559,132 @@ describe('records of typed answers before reports (#24, #757)', () => {
       await edit(report);
       await expect(readRun({ stateDir, runId })).rejects.toThrow();
     }
+  });
+});
+
+describe('records of failed sessions before the limit per step (#23)', () => {
+  const runId = 'failed-sessions';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/failed-sessions-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  // The generating run's definition: `plan` broke its schema, which cancelled `stopped`.
+  const failedSessions = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.null(),
+    async run(ctx) {
+      await ctx.map(
+        'work',
+        ['plan', 'stopped'],
+        { cancelSiblings: true, concurrency: 2 },
+        (prompt) => ctx.claude.value(prompt, { prompt, schema: z.object({ id: z.literal('T1') }) }),
+      );
+      return null;
+    },
+  });
+  const resume = async (more: { readonly maxStepAgentAttempts?: number | null } = {}) => {
+    const invoked: string[] = [];
+    const harness: Harness = {
+      invoke: (request) => {
+        invoked.push(request.options.prompt);
+        return Promise.resolve({ text: '{"id":"T1"}', sessionId: null });
+      },
+    };
+    const error = await runWorkflow(failedSessions, {
+      ...options,
+      stateDir,
+      runId,
+      input: null,
+      resume: true,
+      harness,
+      ...more,
+    }).then(
+      () => null,
+      (cause: unknown) => cause,
+    );
+    return { invoked, error };
+  };
+
+  it('read exactly as before, without a limit or a reason why a session ended', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(31);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(failedSessionsReadDigest);
+    expect(record.runBudget).not.toHaveProperty('maxStepAgentAttempts');
+  });
+
+  it('refuse the step whose two sessions failed in the same way, before a session starts', async () => {
+    await install();
+    const { invoked, error } = await resume();
+    expect(String(error)).toContain(
+      'Step work/0/plan failed twice in the same way (id: Invalid input: expected "T#"). 2 sessions, $9.40.',
+    );
+    expect(invoked).toEqual([]);
+    const saved = await readRun({ stateDir, runId });
+    expect(saved.budgetStop).toMatchObject({
+      metric: 'maxStepAgentAttempts',
+      observed: 2,
+      limit: 3,
+    });
+    expect(saved.runBudget?.maxStepAgentAttempts).toBe(3);
+    expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
+  });
+
+  it('resume with a higher limit, and are saved with the current revision', async () => {
+    await install();
+    const { invoked, error } = await resume({ maxStepAgentAttempts: 4 });
+    expect(error).toBeNull();
+    expect(invoked).toEqual(['plan', 'stopped']);
+    const saved = await readRun({ stateDir, runId });
+    expect(saved).toMatchObject({ status: 'completed', runBudget: { maxStepAgentAttempts: 4 } });
+    expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
+  });
+
+  it('round-trip the new fields, and reject values this build does not know', async () => {
+    await install();
+    const edit = (endedBy: unknown, limit: unknown) =>
+      editSnapshot(runId, (raw) => {
+        raw['schemaRevision'] = SUPPORTED_SCHEMA_REVISION;
+        Object.assign(raw['runBudget'] as object, { maxStepAgentAttempts: limit });
+        raw['budgetStop'] = {
+          stepId: 'work/0/plan',
+          metric: 'maxRunCostUsd',
+          limit: 5,
+          observed: 5.5,
+          at: '2026-12-24T00:00:00.000Z',
+          assumedCostUsd: 0.5,
+          nextLimit: 4,
+          errorKind: 'schema',
+        };
+        const steps = raw['steps'] as Record<string, { attemptHistory: object[] }>;
+        Object.assign(steps['work/1/stopped']?.attemptHistory[0] ?? {}, {
+          endedBy,
+          simulated: true,
+        });
+      });
+    await edit('other-failure', null);
+    const record = await readRun({ stateDir, runId });
+    expect(record.steps['work/1/stopped']?.attemptHistory?.[0]).toMatchObject({
+      endedBy: 'other-failure',
+      simulated: true,
+    });
+    expect(record.runBudget?.maxStepAgentAttempts).toBeNull();
+    expect(record.budgetStop).toMatchObject({
+      assumedCostUsd: 0.5,
+      nextLimit: 4,
+      errorKind: 'schema',
+    });
+    await edit('somebody', null);
+    await expect(readRun({ stateDir, runId })).rejects.toThrow();
+    await edit('interruption', 0);
+    await expect(readRun({ stateDir, runId })).rejects.toThrow();
   });
 });

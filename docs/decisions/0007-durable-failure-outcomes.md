@@ -28,7 +28,8 @@ Amended by #922 on 2026-12-24 (the healed-step check leaves out sibling items of
 Amended by #24 on 2026-12-24 (the kinds `no-report` and `declined`; `declined` is never retried; see
 [ADR 0071](0071-answer-through-a-report-tool.md)). Amended by #757 on 2026-12-24 (the message of a
 schema failure is one `path: message` line per broken rule instead of Zod's JSON dump; a message
-that is already saved replays as it was).
+that is already saved replays as it was). Amended by #23 on 2026-12-24 (an agent call does not retry
+what a new session would repeat, and Claude's structured-output failure is `schema`).
 
 ## Context
 
@@ -580,3 +581,25 @@ For a default map whose steps come from different executions, the check cannot t
 from a later round, so it still reports the step. Branches of a `Promise.all` leave no trace in the
 record at all, so their steps are reported as before. Neither the record nor the other replay rules
 change.
+
+## Amendment: agent retries that would only repeat (#23)
+
+2026-12-24. `retry` without `on` repeated every kind but `invalid-request`. For an agent call that
+includes failures that belong to the prompt, the schema or a limit. The next session gets the same
+prompt and the same limits, pays for all the work again, and most likely ends the same way.
+
+- **The default for agent calls.** Without `on`, an agent call no longer retries `schema`,
+  `no-report`, `turn-limit`, `budget-limit`, `output-limit`, `permission` and `authentication`,
+  besides `invalid-request`. Naming a kind in `on` still retries it. `unknown` is still retried,
+  because a lost connection is saved as that. Commands, steps and decisions keep their default.
+- **The step limit ends retries.** `classifyAttemptFailure` gets the fact that a step may start no
+  further session
+  ([ADR 0025](0025-attempt-usage-and-run-budgets.md#amendment-a-limit-on-the-sessions-of-one-step-23)).
+  The failure is then final, as after the last attempt.
+- **A third outcome.** A rate limit that closed the run's window gate until a known reset is neither
+  retried nor settled: the run waits for the reset
+  ([ADR 0053](0053-window-utilization-gate-suspends-until-reset.md#amendment-the-attempt-that-hits-the-window-23)).
+- **Claude's structured-output failure.** Claude checks its answers against the JSON Schema itself,
+  and after five wrong ones it ends with `error_max_structured_output_retries`. That was `unknown`,
+  so `on: ['schema']` missed it. It is `schema` now. The attempt keeps the last answer that Claude
+  refused in `response`, like any other rejected answer, and Claude's message names the broken rule.
