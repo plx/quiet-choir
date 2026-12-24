@@ -430,7 +430,7 @@ async function rehearseProjectFile(pkg) {
   const root = await realpath(await mkdtemp(join(tmpdir(), `${pkg.cases}-${projectFileCase}-`)));
   try {
     const repo = join(root, 'repo');
-    await run('git', ['init', '-q', repo]);
+    await createRehearsalRepository(repo);
     const path = join(repo, 'quiet-choir.json');
     const command = 'exit 1';
     await writeFile(path, JSON.stringify({ version: 1, hooks: { 'worktree.created': command } }));
