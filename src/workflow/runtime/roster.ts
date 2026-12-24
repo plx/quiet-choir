@@ -6,6 +6,7 @@ import type { RoleLayer } from './profiles-model.js';
 import type { CheckedRosterEntries, Roster, RosterEntries, RosterOptions } from './roster-model.js';
 import { jsonValue } from './json.js';
 import { perCallOnlyKeys } from './per-call-keys.js';
+import { roleLimitKeys } from './registered-option-keys.js';
 import { promptOptionsAsText } from '../prompts/prompt.js';
 
 // ADR 0063 sections 3-4. A roster entry compiles to a role layer under its own name, pinned to one
@@ -50,9 +51,6 @@ const forbiddenKeys: Readonly<Record<string, string>> = {
   harnesses: 'entries have no cross-harness blocks; the harness field selects the options',
   addDirRoots: 'rooted call-site directories were removed; list addDirs on the entry',
 };
-/** Limits that compile to top-level role limits, so `--profile Name.limit=` overrides them. */
-const limitKeys = ['timeoutMs', 'idleTimeoutMs', 'maxTurns', 'maxBudgetUsd'] as const;
-
 /** Decision provider names, as `defineDecisionProvider` requires them. */
 const providerNamePattern = /^[a-z][a-z0-9-]{0,31}$/u;
 /** The only keys a decider entry may set. */
@@ -255,7 +253,8 @@ export function compileRoster(definition: {
     }
     const options: Record<string, JsonValue> = { ...entry };
     const top: Record<string, JsonValue> = {};
-    for (const key of ['description', 'expectsToolUse', ...limitKeys])
+    // The limits compile to top-level role limits, so `--profile Name.limit=` overrides them.
+    for (const key of ['description', 'expectsToolUse', ...roleLimitKeys])
       if (Object.hasOwn(options, key)) {
         top[key] = options[key] as JsonValue;
         Reflect.deleteProperty(options, key);

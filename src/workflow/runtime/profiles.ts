@@ -19,7 +19,7 @@ import { harnessIsolationSchema, isolationParts, resolveIsolation } from './agen
 import { environmentSummary, environmentSummarySchema } from './agent-environment.js';
 import { builtinCapabilityKeys } from '../../harnesses/builtins/capability-keys.js';
 import { codexBlock, legacyEffort, rejectRenamedEffort } from './effort-compat.js';
-import { profileForbiddenHarnessOptions } from './registered-option-keys.js';
+import { profileForbiddenHarnessOptions, roleLimitKeys } from './registered-option-keys.js';
 import { compileRoster } from './roster.js';
 
 const nameSchema = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/u);
@@ -28,8 +28,7 @@ const limits = {
   idleTimeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
   maxTurns: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   maxBudgetUsd: z.number().positive().optional(),
-};
-const rosterLimitKeys = Object.keys(limits) as (keyof typeof limits)[];
+} satisfies Record<(typeof roleLimitKeys)[number], z.ZodType>;
 // Roles select configuration mode only; checkout placement (worktree) is a per-call decision.
 const profileControlFields = {
   ...commonControlFields,
@@ -513,7 +512,7 @@ export function resolveProfileCall(
     const filled =
       profile.harness === undefined
         ? []
-        : rosterLimitKeys.filter(
+        : roleLimitKeys.filter(
             (key) =>
               Object.hasOwn(shape, key) &&
               !Object.hasOwn(merged, key) &&

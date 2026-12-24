@@ -341,6 +341,11 @@
   constant, which changes only with its behaviour. A run started before this release that completed
   items in such a pattern needs `--accept-code-change` once. Your own `ctx.map` calls, and those of
   `std.flow`, are identified as before.
+- Refuse a role limit in a registered harness's `capabilityKeys` (#619; amends ADR 0027).
+  `defineHarness` now rejects `timeoutMs`, `idleTimeoutMs`, `maxTurns` and `maxBudgetUsd` there, and
+  so does loading a workflow that registers a raw declaration. A roster entry's limits never reached
+  the harness's `access` function or a grant check, so such a key looked like a grant control and
+  checked nothing. Remove the key, and do not decide `access` on a limit.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

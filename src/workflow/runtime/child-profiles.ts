@@ -11,6 +11,7 @@ import type {
 } from './profiles-model.js';
 import { ConfigurationError } from './configuration-error.js';
 import { digest } from './json.js';
+import { roleLimitKeys } from './registered-option-keys.js';
 import { compileRoster } from './roster.js';
 import {
   declaredRoleNames,
@@ -38,7 +39,7 @@ export interface ChildCapabilities {
 /** Clamp resource limit fields to a ceiling, keeping an undefined ceiling field unconstrained. */
 function clampLimits<T extends ProfileLimits>(values: T, ceiling: ProfileLimits): T {
   const result = { ...values };
-  for (const field of ['timeoutMs', 'idleTimeoutMs', 'maxTurns', 'maxBudgetUsd'] as const)
+  for (const field of roleLimitKeys)
     if (ceiling[field] !== undefined)
       Object.assign(result, {
         [field]: Math.min(result[field] ?? ceiling[field], ceiling[field]),
