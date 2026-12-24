@@ -1867,10 +1867,18 @@ export async function runWorkflow<
       }
     }
     const used = new Set<string>();
-    const operations = new OperationTracker();
+    // The scope that launched a refused or stopped operation is marked at once. This marks any other
+    // scope that awaits it, such as a second map item that shares the step.
+    const operations = new OperationTracker((error) => {
+      const cause = rememberedError(origins.find(error));
+      if (refusals.has(cause)) scopes.markUnfinished(cause as Error);
+      else if (signal.aborted && errorKind(cause) === 'cancelled') scopes.markUnfinished();
+    });
     const scopes = new ExecutionScopes({ signal, running });
     const names = new NameScopes();
     const origins = new FailureOrigins((error) => errorKind(error) === 'cancelled');
+    /** Errors of operations that came after the body had ended. */
+    const refusals = new Set<unknown>();
     // A bound agent's bind and call validation errors are authoring errors, as a raw call's are,
     // and a call's fails in an operation launched on its harness, so the tracker owns it.
     const bindHooks = (harness: string): BindHooks => ({
@@ -1940,13 +1948,18 @@ export async function runWorkflow<
     let observationsClosed = false;
     /**
      * Refuse an operation of a body that has ended. When its scope was stopped too, the refusal is a
-     * cancellation: the stop, and not the author, is why the operation comes too late.
+     * cancellation: the stop, and not the author, is why the operation comes too late. Otherwise it
+     * is fatal, so that no settled map item or child frame saves it as its failure.
      */
     function assertOpen(): void {
       if (!closed) return;
       scopes.markUnfinished();
       scopes.signal.throwIfAborted();
-      throw new Error('Workflow is closed; await all workflow operations.');
+      const refusal = new Error('Workflow is closed; await all workflow operations.');
+      refusals.add(refusal);
+      origins.markFatal(refusal);
+      scopes.markUnfinished(refusal);
+      throw refusal;
     }
     const notify = (event: WorkflowEvent): void => {
       try {

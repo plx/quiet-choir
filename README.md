@@ -488,8 +488,10 @@ rejects with `FanOutError` (`policy: 'drain'`). Its `failures` identify input in
 originating step IDs; `unscheduled` lists items never started. Drain can wait for the slowest active
 call. A body rejection (for example from `Promise.all`) closes the workflow: effects already started
 finish and checkpoint before the run lock is released, but any new launch fails with "Workflow is
-closed", including an active mapper's next step and a map started by a still-running branch. To let
-sibling branches finish, catch inside each branch or use `Promise.allSettled`.
+closed", including an active mapper's next step and a map started by a still-running branch. An item
+of an `onError: 'return'` map, or a child, that was refused such a launch is not saved, also when it
+caught the refusal; a resume runs it again. To let sibling branches finish, catch inside each branch
+or use `Promise.allSettled`.
 
 Pass `cancelSiblings: true` to cancel just that map's subtree after a failure (`policy: 'abort'`).
 Catching a failed map allows later workflow steps, and a caught inner-map failure leaves other outer

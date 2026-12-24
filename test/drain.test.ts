@@ -788,6 +788,58 @@ describe('drainSignal', { timeout: 60_000 }, () => {
     expect(work.started).toHaveLength(3);
   });
 
+  it.for([
+    ['of another item', false],
+    ['of the body', true],
+  ] as const)(
+    'never saves the fallback of an item that waits for a refused or stopped step %s',
+    async ([, outside], { stateDir, runs }) => {
+      const { work, options, drain, drainSignal, saved } = setup(stateDir);
+      const gate = new AbortController();
+      const definition = workflow(async (ctx) => {
+        const step = () =>
+          ctx.step('shared', {
+            input: null,
+            schema: z.string(),
+            run: ({ signal }) =>
+              gate.signal.aborted
+                ? 'shared'
+                : new Promise<string>((_, reject) => {
+                    signal.addEventListener('abort', () => {
+                      reject(signal.reason as Error);
+                    });
+                  }),
+          });
+        // Outside the map, the deadline stops the step; inside it, the step is refused.
+        let shared = outside ? step() : undefined;
+        shared?.catch(() => undefined);
+        return ctx.map('calls', ['a', 'b'], { onError: 'return', concurrency: 2 }, async (id) => {
+          await ask(ctx, id);
+          return (shared ??= step()).catch(() => 'fallback');
+        });
+      }, z.json());
+      const run = runs.run(definition, options({ drainSignal, agentLimit: 2 }));
+      await work.running('calls/0/a', 'calls/1/b');
+      drain();
+      gate.abort();
+      work.finish('calls/0/a', json('ok'));
+      work.finish('calls/1/b', json('ok'));
+      await expect(run).rejects.toBeInstanceOf(WorkflowRunError);
+      const record = await saved();
+      expect(record.status).toBe('suspended');
+      expect(record.maps?.['calls']?.items).toMatchObject([
+        { status: 'running', outcome: null },
+        { status: 'running', outcome: null },
+      ]);
+      const done = { ok: true, value: 'shared' };
+      expect(await runs.run(definition, options({ resume: true }))).toMatchObject({
+        status: 'completed',
+        output: [done, done],
+      });
+      expect(work.started).toHaveLength(2);
+    },
+  );
+
   it('settles a child whose session failed after the drain', async ({ stateDir, runs }) => {
     const { work, options, drain, drainSignal, saved } = setup(stateDir);
     const child = defineWorkflow({

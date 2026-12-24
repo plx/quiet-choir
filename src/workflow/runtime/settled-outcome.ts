@@ -25,6 +25,8 @@ export interface SettleFacts {
   readonly ownCancellation: boolean;
   /** Whether the error is this run's own checkpoint failure. */
   readonly checkpointFailure: boolean;
+  /** Whether work of the settled scope was refused because the workflow body had ended. */
+  readonly refused: boolean;
   /** Fatal authoring, configuration and budget errors never settle. */
   readonly origins: FailureOrigins;
 }
@@ -32,14 +34,16 @@ export interface SettleFacts {
 /**
  * Whether a failure may become a settled outcome: the owning scope is not cancelled, the failure is
  * not a cancellation (unless it is the settled scope's own), and it is neither this run's checkpoint
- * failure nor a fatal error. @internal
+ * failure nor a fatal error. After a refusal, a failure that names no step does not settle either: the
+ * mapper or the body can have caught the refusal and thrown an error of its own. @internal
  */
 export function settlesFailure(error: unknown, facts: SettleFacts): boolean {
   return (
     !facts.parentAborted &&
     (errorKind(error) !== 'cancelled' || facts.ownCancellation) &&
     !facts.checkpointFailure &&
-    !facts.origins.isFatal(error)
+    !facts.origins.isFatal(error) &&
+    !(facts.refused && facts.origins.find(error).stepId === null)
   );
 }
 

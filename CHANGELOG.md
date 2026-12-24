@@ -48,6 +48,14 @@
   Such a link is now removed, with any version of Git; newer ones refused to reset the checkout. In
   a repository with submodules, the setting `submodule.recurse` no longer makes the steps on a
   handle fail.
+- Run a map item or a child again when it was refused more work because the run had already failed
+  (#954; amends ADR 0008 and 0029). An item of an `onError: 'return'` map that caught
+  `Workflow is closed` and returned a fallback was saved with the fallback, and a resume never ran
+  the refused step. Such an item now stays unfinished, and so does a child. An item whose own step
+  failed is still saved with that failure. The same now holds for an item that only waits for a step
+  of another item or of the body when tick's deadline or a failure refuses or stops that step. Items
+  that share the promise of an async helper of your own are not covered: run shared work before the
+  map.
 - Claim all completed work of an item that a `cancelSiblings` map with `onError: 'return'` cancels
   on a resume (#939; amends ADR 0008). Two kinds were still missed, and every resume of such a run
   failed with `Replay skipped`: work that the item ran through a `ctx.within` view bound outside the
@@ -230,6 +238,15 @@
   `workflow start --json` has a new list `notices`. `runWorkflow` never reads the file, and neither
   does a run with a fixture harness. **If your repository already has a file of this name, a run now
   reads it.** The new field is record schema revision 36.
+  error `usage.project_config` (exit 2). `tick` leaves a run waiting whose file is wrong or whose
+  command is not approved (`configuration` in `skipped`), and `workflow start --json` has a new list
+  `notices`. `runWorkflow` never reads the file, and neither does a run with a fixture harness. **If
+  your repository already has a file of this name, a run now reads it.** The new field is record
+  schema revision 36. error `usage.project_config` (exit 2). `tick` leaves a run waiting whose file
+  is wrong, and one that already has checkouts and whose command is not approved (`configuration` in
+  `skipped`). `workflow start --json` has a new list `notices`. `runWorkflow` never reads the file,
+  and neither does a run with a fixture harness. **If your repository already has a file of this
+  name, a run now reads it.** The new field is record schema revision 33.
 - Prepare every new checkout once, before its agent or command starts (#773; amends ADR 0022 and ADR
   0035). First, ignored files are copied: if the repository's main worktree has a
   `.worktreeinclude`, quiet-choir now runs [waft](https://github.com/plx/waft) without being asked.

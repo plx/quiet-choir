@@ -410,6 +410,7 @@ export class RunChildren {
                   if (failure) throw failure.cause;
                   // The body may have caught the refusal of an operation and returned without it.
                   if (owner.unfinished) owner.signal.throwIfAborted();
+                  if (owner.refusal) throw owner.refusal;
                   try {
                     return jsonValue(
                       definition.output.parse(returned),
@@ -459,6 +460,7 @@ export class RunChildren {
               parentAborted: outer.running.aborted,
               ownCancellation: false,
               checkpointFailure: d.isCheckpointFailure(cause),
+              refused: owner.refusal !== undefined,
               origins: d.origins,
             }) &&
             !cancelledOrigin(origin)

@@ -377,8 +377,10 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         // In return mode, cancelSiblings may abort only the map's controller; work still drains
         // and journals until the parent scope itself is cancelled.
         const outer = mode === 'return' ? parent : mapSignals;
-        const throwIfStopped = ({ unfinished }: MapperScope): void => {
+        const throwIfStopped = ({ unfinished, refusal }: MapperScope): void => {
           if (isStopped({ ...outer, unfinished })) outer.signal.throwIfAborted();
+          // Without a journal, only the body that has ended would see the result.
+          if (saved && refusal) throw refusal;
         };
         const results: (U | Settled<U, MapStepError>)[] = new Array<U | Settled<U, MapStepError>>(
           snapshot.length,
@@ -523,6 +525,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                         // Only this map's own cancelSiblings cancellation becomes item data.
                         ownCancellation: controller.signal.aborted,
                         checkpointFailure: isCheckpointFailure(error),
+                        refused: itemScope.refusal !== undefined,
                         origins,
                       };
                       const origin =

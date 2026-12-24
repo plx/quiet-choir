@@ -1,8 +1,9 @@
 # 0029: Persist external interruptions as resumable suspensions
 
 - Status: accepted
-- Issue: #199; amended by #288 (`workflow cancel`, ADR 0039) and by #23 on 2026-12-24 (tick's
-  deadline lets running agent calls and commands finish)
+- Issue: #199; amended by #288 (`workflow cancel`, ADR 0039), by #23 on 2026-12-24 (tick's deadline
+  lets running agent calls and commands finish) and by #954 on 2026-12-24 (a refused step also
+  counts for an item that only waits for it)
 
 ## Context
 
@@ -136,9 +137,27 @@ bounds that.
 
 One gap remains. The runtime attributes a refused step to the item that started it. An item of an
 `onError: 'return'` map that waits for a step of another item, catches the refusal and returns a
-value is saved with that value.
+value is saved with that value. (Narrowed by the
+[#954 amendment](#amendment-a-refused-step-counts-for-whoever-waits-for-it-954).)
 
 **Alternatives.** Counting the deadline's kills in the crash counter would stop the loop only after
 several full sessions. Letting tick start each due run in the background, as `start --resume` does,
 would remove the problem, but tick could then not report how a run ended, and several runs would
 spend at once, each with its own agent limit.
+
+## Amendment: a refused step counts for whoever waits for it (#954)
+
+Accepted 2026-12-24.
+
+A step can be shared: two items of a map wait for the same promise, or an item waits for a step that
+the body started. The deadline marked only the scope that had started the step. So an item that
+waited for it, caught the refusal and returned a fallback was saved with the fallback.
+
+The promise of every `ctx` operation now tells the runtime when it hands a rejection to a consumer,
+and the scope of that consumer gets the mark too. This also covers work that is refused because the
+run has failed
+([ADR 0008](0008-scoped-fan-out.md#amendment-an-item-refused-more-work-after-the-run-has-failed-954-2026-12-24)).
+
+The runtime does not see a promise that the workflow makes itself. When the items share the result
+of an async helper that calls the step, only the item that called the helper is marked. Run such
+shared work before the map.
