@@ -14,6 +14,17 @@
   (`savedReports`). An attempt whose last report was refused now keeps that report as its `response`
   however the session ended; before, a session that ended at a limit kept its last message. A fork
   never uses such a report. Run records use schema revision 37.
+- Give a call that lost its connection the kind `network` (#950; amends ADR 0007, 0008, 0021, 0025
+  and 0068). It was `unknown`, so `retry: { on: ['transient'] }` did not repeat it, and a settled
+  map saved it as a final failure. `network` is one of the transient kinds and is in
+  `std.patterns.throwOn`, so the patterns and packages fail the run instead of losing the answer,
+  and a resume makes the call again. `guardFile` runs its body again after it. A session that lost
+  its connection before any work does not count toward the sessions of its step. Claude Code names
+  the reason in a field, or in a fixed sentence up to 2.1.290. Codex has fixed sentences for a
+  connection that was cut. Without a network it waits forever, so a time limit that stops it there
+  is `network` and not `timeout`. The decision provider `jevCompatible` reports it too. A workflow
+  with its own list of kinds should add `network`. A failure that is already saved as `unknown`
+  keeps that kind (record schema revision 38).
 - Keep the result's own fields out of the record check of a dry run (#949). A `--dry-run` that
   stopped at a question or an unresolved wait said in `rehearsal.summary.warnings` that its record
   has fields that this build does not know: `pending` and `resumeCommand`. A completed dry run with

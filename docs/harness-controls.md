@@ -313,6 +313,27 @@ A fork copies finished steps only. An unfinished step runs live there, also when
 accepted, because its checkout and its session belong to the source run. To use the report, resume
 the source run, and fork it after that if you still need to.
 
+## A lost connection
+
+A call that could not reach the provider, or lost the connection before the answer, fails with kind
+`network`. It says nothing about the work, so `'transient'` retries it, `std.patterns.throwOn` keeps
+it from being saved, and it counts as a session of its step only after some work. The adapter reads
+it from what each program says itself:
+
+- **Claude Code** names it in the field `api_error` of its result, as `connection_failed` or
+  `computer_slept`. Version 2.1.290 and older have no such field, so there it is their fixed
+  sentence, such as `API Error: Connection refused ... (ECONNREFUSED)`. By default Claude Code tries
+  for about three minutes before it says so.
+- **Codex** prints `stream disconnected before completion: ` and then `error sending request`,
+  `Transport error: network error: error decoding response body` or
+  `stream closed before response.completed`. When it cannot reach the server at all, it prints
+  `Reconnecting... waiting for network (...)` again and again and does not end by itself. If that is
+  the last thing it printed when `timeoutMs` or `idleTimeoutMs` stops it, the failure is `network`
+  and not a timeout.
+
+A rejected certificate, an answer that stalls and a proxy that returns a broken answer stay
+`unknown`, or `timeout` when a time limit ends the call.
+
 ## Failure kinds of Codex calls
 
 Claude reports the HTTP status of a failed call in a field. Codex prints only a message, so the
@@ -328,14 +349,16 @@ adapter reads the status from the start of that message and maps it as for Claud
 | `Error: Not logged in...` on stderr, before any event (Codex 0.180.0)                    | `authentication`                                                                                                                                          |
 | `We’re currently experiencing high demand, which may cause temporary errors.` (HTTP 500) | `overloaded`                                                                                                                                              |
 | `Selected model is at capacity. Please try a different model.` (`server_is_overloaded`)  | `overloaded`                                                                                                                                              |
+| One of the sentences for [a lost connection](#a-lost-connection)                         | `network`                                                                                                                                                 |
 | The JSON body of an HTTP 400                                                             | `invalid-request`, when the body has `"status": 400` or the type `invalid_request_error`                                                                  |
 
-Any other message is `unknown`, so `retry.on: ['transient']` does not retry it. Examples are a
-dropped stream and, on Codex 0.170.0 and 0.180.0, an unknown model: they print the server's sentence
-for it without a status. A spent API quota (`Quota exceeded. ...`) and a workspace without credits
-or at its spend cap are `unknown` too, because waiting does not fix them. So is
-`Failed to refresh token: <status> ...`: the login server failed, and the login may still be good.
-See
+Any other message is `unknown`, so `retry.on: ['transient']` does not retry it. An example is an
+unknown model on Codex 0.170.0 and 0.180.0: they print the server's sentence for it without a
+status. `stream disconnected before completion: ` with another ending is `unknown` too, because
+Codex starts the server's own sentence for a failure inside the stream with the same words. A spent
+API quota (`Quota exceeded. ...`) and a workspace without credits or at its spend cap are `unknown`
+too, because waiting does not fix them. So is `Failed to refresh token: <status> ...`: the login
+server failed, and the login may still be good. See
 [ADR 0007](decisions/0007-durable-failure-outcomes.md#amendment-the-http-status-in-a-codex-message-900).
 
 ## Configuration doctor

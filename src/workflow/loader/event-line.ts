@@ -57,8 +57,8 @@ export interface EventLine {
    */
   readonly errorKind?: ErrorKind | null;
   /**
-   * Whether `errorKind` is in the transient set (rate-limit, overloaded, timeout, idle-timeout),
-   * as in failure documents. It does not promise the runtime will retry. Present exactly when
+   * Whether `errorKind` is in the transient set (rate-limit, overloaded, network, timeout,
+   * idle-timeout), as in failure documents. It does not promise the runtime will retry. Present exactly when
    * `errorKind` is.
    */
   readonly retryable?: boolean;

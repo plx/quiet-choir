@@ -214,6 +214,11 @@ export class HarnessStream {
     return this.#sawStdout;
   }
 
+  /** Whether the last thing that the program printed says that it cannot reach its server. */
+  public get waitingForNetwork(): boolean {
+    return this.protocol instanceof CodexProtocol && this.protocol.waitingForNetwork;
+  }
+
   /** Whether a subagent has worked in this session, as far as the program told. */
   public get sawSubagent(): boolean {
     return this.#sawSubagent;

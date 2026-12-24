@@ -17,6 +17,7 @@ import {
   ExecError,
   FileRunStore,
   FixtureHarness,
+  HarnessError,
   listPending,
   readRun,
   RunRefusedError,
@@ -143,6 +144,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   // Revision 37 (#23) changed only nested shapes (the readTree of a checkout, and the spent of an
   // accepted report), so it repeats 36.
   '37': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
+  // Revision 38 (#950) changed only the nested failure kinds, so it repeats 37.
+  '38': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -243,6 +246,8 @@ const typedAnswersReadDigest = '15cb3f2f503eb8a68957d48bc0d849cc0a387ac80ac62011
 const cancelledItemReadDigest = '5b96816ee0975ae55ad34151b8a205929037fcc243ae7a160cfe0fef315d8613';
 // digest(readRun(...)) of the installed saved-reports fixture, computed on unmodified base 9861072.
 const savedReportsReadDigest = 'dad793868d9952062c20f6fdec8c3a9b7d279c919537fedcddc9cd53c39b0f6c';
+// digest(readRun(...)) of the installed lost-network fixture, computed on unmodified base 9861072.
+const lostNetworkReadDigest = 'e541127e53f96b1225d397a3c44803521745e9b2319b0d877f26e735212a9ce7';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -353,6 +358,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.6.7',
     run: '10cd75151ddb80c0e8871901e3c50fc34fcbd7e794e75aa41320510cc070821b',
     steps: '6202e64ce7a5f9fdc263bb0fb5c27ba33806615750d315d3319a581a778f46e9',
+  },
+  '38': {
+    zod: '4.6.7',
+    run: 'c385a43eb8b1fddd08587b7cd58eecfab047ebe5e89e85e92903f39e790ee6b8',
+    steps: '93be908b3b2e2d7ac1920846c340fad344feca78f4a38cb0ff2ea7868a27467b',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -2022,7 +2032,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(37);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(38);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -5010,6 +5020,96 @@ describe('records of saved reports before a resume used them (#23)', () => {
     const { worktrees } = await readRun({ stateDir, runId });
     expect(worktrees?.caches['cache']?.readTree).toBe('a'.repeat(40));
     await edit('HEAD');
+    await expect(readRun({ stateDir, runId })).rejects.toThrow();
+  });
+});
+
+describe('records of a lost connection before the kind network (#950)', () => {
+  const runId = 'lost-network';
+  async function install(directory: string): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/lost-network-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(directory, runId));
+    await writeFile(join(directory, runId, 'run.json'), fixture);
+    await writeFile(join(directory, runId, 'journal.jsonl'), '');
+  }
+  // The definition that wrote the fixture: every call lost its connection. The internal
+  // mapperVersion stands for the mapper source.
+  const definition = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.unknown(),
+    async run(ctx) {
+      const saved = await ctx.claude.text('saved', { prompt: 'saved', onError: 'return' });
+      const map = await ctx.map(
+        'work',
+        ['one'],
+        { concurrency: 1, onError: 'return', mapperVersion: '1' },
+        (prompt) => ctx.claude.text('call', { prompt }),
+      );
+      const { output } = await ctx.claude.text('open', { prompt: 'open' });
+      return { saved, map, output };
+    },
+  });
+
+  tracked('read exactly as on main, with kind unknown', async ({ stateDir }) => {
+    await install(stateDir);
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(35);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(lostNetworkReadDigest);
+    expect(record.rootCause).toMatchObject({ stepId: 'open', errorKind: 'unknown' });
+  });
+
+  tracked(
+    'keep their saved failures, and save a new one as network',
+    async ({ stateDir, runs }) => {
+      await install(stateDir);
+      const prompts: string[] = [];
+      const harness: Harness = {
+        invoke({ options: { prompt } }) {
+          prompts.push(prompt);
+          return prompts.length === 1
+            ? Promise.reject(
+                new HarnessError({
+                  harness: 'claude',
+                  kind: 'network',
+                  exit: { code: 1, signal: null },
+                  failure: null,
+                  reason: 'API Error: Connection dropped (ECONNRESET)',
+                  stderr: '',
+                  stdout: '',
+                }),
+              )
+            : Promise.resolve({ text: 'opened', sessionId: null });
+        },
+      };
+      const resumed = { ...options, stateDir, runId, harness, resume: true } as const;
+      await expect(runs.run(definition, resumed)).rejects.toThrow('ECONNRESET');
+      const failed = await readRun({ stateDir, runId });
+      expect(failed.schemaRevision).toBe(SUPPORTED_SCHEMA_REVISION);
+      expect(failed.rootCause).toMatchObject({ stepId: 'open', errorKind: 'network' });
+      expect(failed.steps['open']?.attemptHistory?.map(({ errorKind }) => errorKind)).toEqual([
+        'unknown',
+        'network',
+      ]);
+      const { output } = await runs.run(definition, resumed);
+      const lost = { ok: false, error: { kind: 'unknown', attempts: 1 } };
+      expect(output).toMatchObject({ saved: lost, map: [lost], output: 'opened' });
+      expect(prompts).toEqual(['open', 'open']);
+    },
+  );
+
+  tracked('refuse a kind that this build does not know', async ({ stateDir }) => {
+    await install(stateDir);
+    const path = join(stateDir, runId, 'run.json');
+    const raw = await readFile(path, 'utf8');
+    await writeFile(path, raw.replaceAll('"unknown"', '"network"'));
+    expect((await readRun({ stateDir, runId })).steps['saved']?.settledError?.kind).toBe('network');
+    await writeFile(path, raw.replaceAll('"unknown"', '"weather"'));
     await expect(readRun({ stateDir, runId })).rejects.toThrow();
   });
 });

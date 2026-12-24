@@ -98,8 +98,10 @@ export type JsonInput =
 /**
  * Stable categories used by settled outcomes and selective retry. `invalid-request` is a request
  * the provider rejected as malformed (HTTP 400/404/422, an unknown model or an invalid option);
- * `overloaded` is a provider-side failure (HTTP 500/502/503/529). `idle-timeout` is an agent
- * attempt that produced no output for its `idleTimeoutMs`, distinct from the wall-clock `timeout`.
+ * `overloaded` is a provider-side failure (HTTP 500/502/503/529). `network` is a connection that could not be
+ * made or was lost before the answer, when the called program or the transport says so. `idle-timeout`
+ * is an agent attempt that produced no output for its `idleTimeoutMs`, distinct from the wall-clock
+ * `timeout`.
  * `configuration` is a `ConfigurationError`, raised before an effect's attempt, such as a missing
  * access grant, or inside it, such as a missing harness adapter. It is never retried or settled, so
  * it appears on attempts and on a run's root cause but never on a settled failure, and `retry.on`
@@ -113,6 +115,7 @@ export type ErrorKind =
   | 'idle-timeout'
   | 'rate-limit'
   | 'overloaded'
+  | 'network'
   | 'invalid-request'
   | 'schema'
   | 'no-report'
@@ -130,7 +133,7 @@ export type ErrorKind =
 
 /**
  * One entry of `retry.on` and `throwOn`: an {@link ErrorKind}, or `'transient'`, which stands for
- * `rate-limit`, `overloaded`, `timeout` and `idle-timeout`.
+ * `rate-limit`, `overloaded`, `network`, `timeout` and `idle-timeout`.
  */
 export type ErrorKindFilter = ErrorKind | 'transient';
 
@@ -333,8 +336,9 @@ export interface AgentOptions {
   readonly onError?: ErrorMode | undefined;
   /**
    * With `onError: 'return'`, throw a final failure of these kinds instead of saving it, so the run
-   * fails and a resume calls the agent again. Use `['rate-limit', 'overloaded', 'authentication']`
-   * (`std.patterns.throwOn` of `quiet-choir/std`) when a failure that says nothing about the work
+   * fails and a resume calls the agent again. Use `std.patterns.throwOn` of `quiet-choir/std`
+   * (`rate-limit`, `overloaded`, `network` and `authentication`) when a failure that says nothing
+   * about the work
    * must not take the workflow's fallback branch for good. A settled map or child around the call
    * needs its own `throwOn`. It applies after the retries, is refused without `onError: 'return'`,
    * and is policy, not replay identity: a failure that is already saved still replays.
@@ -877,8 +881,8 @@ export interface RetryPolicy {
   /** Initial delay in milliseconds, doubled on each retry; defaults to 100. */
   readonly delayMs?: number;
   /**
-   * Retry only these categories; `'transient'` stands for `rate-limit`, `overloaded`, `timeout`
-   * and `idle-timeout`. Omission retries every non-fatal failure except `invalid-request` and, for
+   * Retry only these categories; `'transient'` stands for `rate-limit`, `overloaded`, `network`,
+   * `timeout` and `idle-timeout`. Omission retries every non-fatal failure except `invalid-request` and, for
    * an agent call, what a new session would most likely repeat: `schema`, `no-report`, `turn-limit`,
    * `budget-limit`, `output-limit`, `permission` and `authentication`. [] retries none. `declined`
    * is never retried. An agent call also stops when its step has no session left

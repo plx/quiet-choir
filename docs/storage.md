@@ -691,7 +691,12 @@ good, so the answer is kept as evidence and no resume uses it. Older records rea
 unchanged, and a resume uses the reports in them too. The exception is a read-only call in a
 checkout: without a `readTree` nobody can check it, so a session starts. An attempt whose report
 finishes the step moves to the end of its `attemptHistory`. A revision-36 build reads a revision-37
-record, but its parse strips these fields, so it refuses to rewrite it.
+record, but its parse strips these fields, so it refuses to rewrite it. Revision 38 (#950) is
+nested-only: failures gain the kind `network`, for a connection that could not be made or was lost
+([a lost connection](harness-controls.md#a-lost-connection)). Older records read, replay and resume
+unchanged, and a failure that is saved as `unknown` keeps that kind. A revision-37 build cannot read
+a record with a failure of the new kind (`run.incompatible`), and refuses to resume, fork or rewrite
+any other revision-38 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

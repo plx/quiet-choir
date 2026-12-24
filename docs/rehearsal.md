@@ -89,10 +89,10 @@ validation, and checkpointing; stale fixtures fail at their named step. Missing 
 step, harness, and attempt unless `unmatched` is `synthesize`. Unmatched calls and synthesis gaps
 reject as configuration errors and are never settled or retried, while a rule's `error` simulates a
 settleable invocation failure. An optional `kind` (an `ErrorKind`, such as `timeout`, `rate-limit`,
-`overloaded` or `invalid-request`; it requires `error`) gives that failure a category: the call
-rejects with a `HarnessError` of that kind and the same `Step <id>: <error>` message, so `retry.on`
-filters, `StepError.kind` and branches on it can be rehearsed. Without `kind` the failure is
-`unknown`, as before.
+`overloaded`, `network` or `invalid-request`; it requires `error`) gives that failure a category:
+the call rejects with a `HarnessError` of that kind and the same `Step <id>: <error>` message, so
+`retry.on` filters, `StepError.kind` and branches on it can be rehearsed. Without `kind` the failure
+is `unknown`, as before.
 
 For a call with `answerBy: 'report'` a rule plays the agent, and its answer goes through the same
 checks as a real one. `output` is its one report. `reports` lists several, so
@@ -193,10 +193,10 @@ the same step's prefix is exported without it, so export, replay and export agai
 file. It does not modify the source checkpoint.
 
 A [`guardFile`](command-effects.md#guarding-a-mutation) that ran its body again after a used-up
-usage window, an overloaded provider or an expired login exports the rules of every round. The
-failed call of an ended round is an error rule, so a fresh rehearsal stops there. Before you
-rehearse, delete the rules of the ended rounds and remove `round-<n>/` from the step IDs of the last
-one.
+usage window, an overloaded provider, a lost connection or an expired login exports the rules of
+every round. The failed call of an ended round is an error rule, so a fresh rehearsal stops there.
+Before you rehearse, delete the rules of the ended rounds and remove `round-<n>/` from the step IDs
+of the last one.
 
 Steps inside a child frame invoked with `onError: 'return'` export like any absorbed failure. The
 frame settles its error but leaves each failed step `failed`, so its agent and command rules appear

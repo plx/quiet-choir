@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ClaudeProtocol,
   CodexProtocol,
@@ -439,6 +439,10 @@ it.each([
   'Failed to refresh token: 500 Internal Server Error',
   'The server said: Your access token could not be refreshed. Please log out and sign in again.',
   'Not logged in. Run `codex login` or set CODEX_API_KEY.',
+  // Codex says the same words before a failure that the server reports in the stream (#950).
+  'stream disconnected before completion: The server had an error while processing your request.',
+  'stream disconnected before completion: idle timeout waiting for SSE',
+  'The server said: stream disconnected before completion: error sending request',
 ])('reads no status or kind from other text: %s', (message) => {
   expect(terminal(message)).toEqual({ status: null, kind: 'unknown' });
 });
@@ -453,6 +457,85 @@ it.each([
   'Your authentication session could not be refreshed automatically. Please log out and sign in again.',
 ])('classifies a login that Codex cannot renew: %s', (message) => {
   expect(terminal(message)).toEqual({ status: null, kind: 'authentication' });
+});
+
+// What codex-cli 0.157.1, 0.160.0 and 0.180.0 print on loopback when the server cuts the connection
+// before it answers, inside an answer, or ends an answer too early (#950).
+it.each([
+  'stream disconnected before completion: error sending request',
+  'stream disconnected before completion: Transport error: network error: error decoding response body',
+  'stream disconnected before completion: stream closed before response.completed',
+])('classifies a connection that Codex lost: %s', (message) => {
+  expect(terminal(message)).toEqual({ status: null, kind: 'network' });
+});
+
+it('classifies a Codex that ended while it waited for the network', () => {
+  const waiting = {
+    type: 'error',
+    message: 'Reconnecting... waiting for network (Connection failed: error sending request)',
+  };
+  const answer = { type: 'item.completed', item: { type: 'agent_message', text: 'x' } };
+  expect(failureKind(codex([started, waiting, waiting]))).toBe('network');
+  // It went on, so something else ended it.
+  expect(failureKind(codex([started, waiting, answer]))).toBeUndefined();
+  expect(codex([started, waiting, answer, { type: 'turn.completed' }]).kind).toBe('success');
+});
+
+describe('a connection that Claude lost (#950)', () => {
+  const kindOf = (fields: Record<string, unknown>) =>
+    failureKind(
+      parseClaude(
+        JSON.stringify({
+          type: 'result',
+          subtype: 'success',
+          is_error: true,
+          terminal_reason: 'api_error',
+          api_error_status: null,
+          result: 'API Error: Something else',
+          ...fields,
+        }),
+        false,
+      ),
+    );
+
+  it.each([
+    ['connection_failed', 'network'],
+    ['computer_slept', 'network'],
+    ['unexpected_response', undefined],
+    ['stream_idle_timeout', undefined],
+    [null, undefined],
+    [['connection_failed'], undefined],
+  ])('reads the field api_error %j as %s', (value, kind) => {
+    expect(kindOf({ api_error: value })).toBe(kind);
+  });
+
+  // 2.1.283 and 2.1.290 have no such field. 2.1.283 printed these sentences without a login, on
+  // loopback; it has the fourth one too, which only newer versions printed.
+  it.each([
+    'Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)',
+    'Connection dropped (ECONNRESET)',
+    "Can't reach the API server — check your internet or DNS (EAI_AGAIN)",
+    'No internet route — check your connection or VPN (ENETUNREACH)',
+    "Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host",
+    'Connection to the API was lost (ECONNRESET). This is usually temporary — try again.',
+  ])('reads the sentence of an older version: %s', (sentence) => {
+    const result = `API Error: ${sentence}`;
+    expect(kindOf({ result })).toBe('network');
+    // The field wins over the sentence, and so does a status.
+    expect(kindOf({ result, api_error: 'unexpected_response' })).toBeUndefined();
+    expect(kindOf({ result, api_error_status: 500 })).toBeUndefined();
+    expect(kindOf({ result, terminal_reason: 'completed' })).toBeUndefined();
+    expect(kindOf({ result: `The tool said: ${result}` })).toBeUndefined();
+  });
+
+  it('keeps other sentences unknown', () => {
+    for (const sentence of [
+      'Unable to connect to API. Check your internet connection',
+      'Unable to connect to API: SSL certificate has expired',
+      'Connection refused by the reviewer (me)',
+    ])
+      expect(kindOf({ result: `API Error: ${sentence}` })).toBeUndefined();
+  });
 });
 
 it('reads a missing Codex login from stderr only when Codex sent no event', async () => {

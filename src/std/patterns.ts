@@ -9,9 +9,9 @@
  * `ctx.within(p).roster` keeps the `p/` prefix wherever it is called, so pass that same view.
  *
  * Where a pattern tolerates a failed call, the failure is saved, and a resume replays it. A failure
- * of a kind in {@link throwOn} is never tolerated: a used-up usage window, an overloaded provider
- * and an expired login say nothing about the work, so it fails the run, and a resume makes the call
- * again.
+ * of a kind in {@link throwOn} is never tolerated: a used-up usage window, an overloaded provider,
+ * a lost connection and an expired login say nothing about the work, so it fails the run, and a
+ * resume makes the call again.
  *
  * Every result interface `XResult` has a Zod schema of the same name, so a workflow can return a
  * pattern's result as its output (`defineWorkflow({ output: std.patterns.GateResult, ... })`) and

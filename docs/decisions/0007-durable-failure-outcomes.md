@@ -33,7 +33,9 @@ what a new session would repeat, and Claude's structured-output failure is `sche
 #791 on 2026-12-24 (an expired or missing Codex login is `authentication`, which std and the
 packages do not save either). Amended by #23 on 2026-12-24 (a resume can complete a failed or
 interrupted agent attempt with the report that it saved; a settled failure stays as it is; see
-[ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)).
+[ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)). Amended
+by #950 on 2026-12-24 (a connection that failed or was lost is `network`, one of the transient
+kinds, and is not saved either).
 
 ## Context
 
@@ -631,3 +633,34 @@ beside `rate-limit` and `overloaded`. The list is public as `std.patterns.throwO
 ([ADR 0068](0068-standard-library-scope.md)). `authentication` does not join `'transient'`: a retry
 in the same run would fail in the same way. The price is that a run stops when one provider is
 logged out, also when another still answers. A used-up window already does the same.
+
+## Amendment: a connection that failed or was lost (#950, 2026-12-24)
+
+A call without a network ended as `unknown`, although Claude Code names the reason in a field. So
+`on: ['transient']` did not retry it, and a settled map saved it as a final failure. The new kind
+`network` stands for a connection that could not be made or was lost before the answer.
+
+- **A kind of its own, not `overloaded`.** The provider is well, and a person has to look somewhere
+  else: at the network, the VPN or the proxy.
+- **It says nothing about the work.** So it is one of the kinds behind `'transient'`, std and the
+  packages do not save it, `guardFile` runs its body again after it, and a session that lost its
+  connection before any work does not count
+  ([ADR 0025](0025-attempt-usage-and-run-budgets.md#amendment-a-limit-on-the-sessions-of-one-step-23)).
+- **Only what a program says itself.** Claude Code has the field `api_error`. Its values
+  `connection_failed` and `computer_slept` are `network`. 2.1.283 and 2.1.290 have no such field, so
+  their fixed sentences are read. Codex has three fixed endings of
+  `stream disconnected before completion: `. It starts the server's own sentence for a failure
+  inside the stream with the same words, so no other ending counts. The decision transport reads the
+  error code of the connection. Everything else stays `unknown`: a rejected certificate, an answer
+  that stalls, a proxy's broken answer.
+- **A Codex without a network never ends.** 0.157.1, 0.160.0 and 0.180.0 print
+  `Reconnecting... waiting for network (...)` and still did so after 20 minutes. quiet-choir's time
+  limit then stops the call. When that notice is the last thing Codex printed, the kind is `network`
+  and not `timeout`: a settled map would save a `timeout` for good. If Codex got its connection back
+  and printed nothing until the limit, the kind is wrong, but both kinds are transient.
+
+Measured with no login, no paid call and only loopback or no route: Claude Code 2.1.283, 2.1.290,
+2.1.314, 2.1.339, 2.1.345, 2.1.357 and 2.1.358, and the three Codex versions above. Only
+`computer_slept` was read in the program and not printed: a Claude Code that was stopped for six
+minutes sent its request again by itself. The record needs schema revision 38. A failure that an
+older build saved as `unknown` keeps that kind.

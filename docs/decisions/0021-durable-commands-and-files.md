@@ -189,6 +189,6 @@ error as the cause. The resume replays the ended rounds and starts the next one.
 - **Two limits.** The steps of a context view bound outside the guard keep their IDs, so they cannot
   run in a second round. An edited body is refused as before, because its source is part of the
   identity of the ended round's map.
-- **The kinds are fixed**: these two and, since #791, `authentication`, as in every pattern of
-  `quiet-choir/std` ([ADR 0068](0068-standard-library-scope.md)). Other failures stay final for the
-  guard ID.
+- **The kinds are fixed**: these two and, since #791 and #950, `authentication` and `network`, as in
+  every pattern of `quiet-choir/std` ([ADR 0068](0068-standard-library-scope.md)). Other failures
+  stay final for the guard ID.

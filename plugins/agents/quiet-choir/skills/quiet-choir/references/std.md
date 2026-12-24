@@ -63,12 +63,13 @@ contract (ADR 0068 §4), except the older `reviewRevise` and `tolerantPanel`, wh
   shorter list. A call the pattern cannot do without (a planner, a reducer, an author) throws, and a
   resume retries it.
 - **"Not now" is no failure to tolerate.** A tolerated call that fails with `rate-limit` (a used-up
-  usage window, for example), `overloaded` or `authentication` (an expired or missing login) is not
-  saved. The calls that already run finish, the run fails, and `workflow resume` continues at the
-  failed call; sign in first when the login expired. Every settled call and map sets
-  `throwOn: ['rate-limit', 'overloaded', 'authentication']` for this, those of `std.flow.waves` and
-  `std.flow.each`, `route` with a `fallback` and `tolerantPanel` included. No option turns it off.
-  The list is `std.patterns.throwOn`; set it on a settled call or map of your own too.
+  usage window, for example), `overloaded`, `network` (a lost connection) or `authentication` (an
+  expired or missing login) is not saved. The calls that already run finish, the run fails, and
+  `workflow resume` continues at the failed call; sign in first when the login expired. Every
+  settled call and map sets `throwOn: ['rate-limit', 'overloaded', 'network', 'authentication']` for
+  this, those of `std.flow.waves` and `std.flow.each`, `route` with a `fallback` and `tolerantPanel`
+  included. No option turns it off. The list is `std.patterns.throwOn`; set it on a settled call or
+  map of your own too.
 - **`status` is health.** Every result's `status` is `complete`, or `degraded` exactly when a
   tolerated call failed; `failures` counts them beside the specific counters (`failedVotes`,
   `failedChunks`, ...). What the pattern decided is a named field: `outcome`, `verdict`, `decision`,

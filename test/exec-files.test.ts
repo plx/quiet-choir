@@ -1379,7 +1379,7 @@ describe('guardFile after a body failure that says "not now" (#921)', () => {
   type Around = (ctx: WorkflowContext, guard: () => Promise<string>) => Promise<string>;
   const guarded = (around: Around = (_ctx, guard) => guard()) => {
     const state = {
-      kind: 'rate-limit' as 'rate-limit' | 'overloaded' | 'authentication' | undefined,
+      kind: 'rate-limit' as 'rate-limit' | 'overloaded' | 'network' | 'authentication' | undefined,
       restores: true,
       tail: false,
       /** What the file held at each agent call. */
@@ -1454,29 +1454,32 @@ describe('guardFile after a body failure that says "not now" (#921)', () => {
       'Guarded body failed',
     );
     expect(await content(cwd)).toBe('edited by hand');
-    state.kind = 'authentication';
-    await expect(runs.run(workflow, { ...options(cwd), resume: true })).rejects.toThrow(
-      'Guarded body failed',
-    );
+    for (const kind of ['network', 'authentication'] as const) {
+      state.kind = kind;
+      await expect(runs.run(workflow, { ...options(cwd), resume: true })).rejects.toThrow(
+        'Guarded body failed',
+      );
+    }
 
     state.kind = undefined;
     state.tail = true;
     await expect(runs.run(workflow, { ...options(cwd), resume: true })).rejects.toThrow('tail');
     // The body wrote its mutation again before every call.
-    expect(state.seen).toEqual(['mutated', 'mutated', 'mutated', 'mutated']);
+    expect(state.seen).toEqual(['mutated', 'mutated', 'mutated', 'mutated', 'mutated']);
 
     // A body that succeeded is final: it does not run again, and nothing is restored again.
     state.tail = false;
     const finished = await runs.run(workflow, { ...options(cwd), resume: true });
     expect(finished.output).toBe('judged');
     expect(finished.warnings).toBeUndefined();
-    expect(state.seen).toHaveLength(4);
+    expect(state.seen).toHaveLength(5);
     expect(await content(cwd)).toBe('after the guard');
     expect(Object.keys(finished.steps).filter((id) => id.endsWith('/restore'))).toEqual([
       'guard/restore',
       'guard/round-2/restore',
       'guard/round-3/restore',
       'guard/round-4/restore',
+      'guard/round-5/restore',
     ]);
   });
 

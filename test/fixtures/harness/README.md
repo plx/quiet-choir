@@ -40,6 +40,16 @@ what 0.180.0 prints without any login: one line on stderr and no event. It was c
 adapter's own arguments, a fresh `HOME` and `CODEX_HOME`, and no network. `--refresh` never rewrites
 it, because an older version would call the real API there.
 
+`claude-connection-lost` and `codex-connection-lost` hold what Claude Code 2.1.357 and codex-cli
+0.180.0 print when the local fake API cuts the connection inside every answer (#950). The contract
+job checks both, and other versions print the same or, for Claude Code 2.1.283, the same sentence
+without the field `api_error`.
+
+`claude-no-network` and `claude-no-network-2-1-283` hold what Claude Code 2.1.357 and 2.1.283 print
+in a network namespace without a route (`unshare -n`), with a fresh `HOME`, a dummy key and the real
+API address, which they cannot reach. Each took about three minutes. `--refresh` never rewrites
+them. Codex has no such capture, because without a network it never ends.
+
 `claude-overloaded-500.json` and `claude-overloaded-529.json` are synthetic, not CLI captures: each
 copies the `claude-api-error` envelope below and changes only `api_error_status` (500 or 529) and
 the result text, which ends in `(synthetic)` so the files stay recognizable. They supply the

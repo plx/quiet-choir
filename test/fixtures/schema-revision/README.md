@@ -854,6 +854,17 @@ wrote it back as one snapshot, so only `run.json` is checked in. Stack paths and
 are scrubbed to `/fixture/...` and the file was formatted with Prettier; nothing else was edited.
 Its read-view digest was computed on the same unmodified base from this file.
 
+`lost-network-checkpoint.json` was generated the same way at the base `9861072` of its change,
+before a lost connection had a kind of its own (#950) in revision 38. Its run ID is `lost-network`,
+and it carries `schemaRevision: 35`. It ran the definition that the tests of a lost connection in
+`test/record-schema-revision.test.ts` still run, with transcripts off. The harness rejected every
+call with the `HarnessError` that the Claude adapter made of `terminal_reason: "api_error"` and
+`API Error: No internet route — check your connection or VPN (ENETUNREACH)`. So it holds a settled
+call and a settled map item of kind `unknown`, and the failed step `open`. The journal was empty, so
+only `run.json` is checked in. Stack paths are scrubbed to `/fixture/...` and the file was formatted
+with Prettier; nothing else was edited. Its read-view digest was computed on the same unmodified
+base from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

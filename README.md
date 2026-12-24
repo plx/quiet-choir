@@ -449,16 +449,16 @@ failures as `settled-failed`. Those outcomes replay without another call. Throwi
 default; a caught throwing call may heal and change the replay path. Cancellation still rejects.
 
 A saved failure is final, so do not save one that says nothing about the work. With
-`throwOn: ['rate-limit', 'overloaded', 'authentication']` beside `onError: 'return'`, a used-up
-usage window, an overloaded provider or an expired login fails the run instead of selecting the
-fallback, and `workflow resume` makes the call again. Agent calls, `ctx.step`, `ctx.decide`,
-`ctx.map` and `ctx.workflow` take it. The patterns of `quiet-choir/std` and the shipped packages set
-this list, which is also `std.patterns.throwOn`. Leave it out when the fallback asks another
-provider.
+`throwOn: ['rate-limit', 'overloaded', 'network', 'authentication']` beside `onError: 'return'`, a
+used-up usage window, an overloaded provider, a lost connection or an expired login fails the run
+instead of selecting the fallback, and `workflow resume` makes the call again. Agent calls,
+`ctx.step`, `ctx.decide`, `ctx.map` and `ctx.workflow` take it. The patterns of `quiet-choir/std`
+and the shipped packages set this list, which is also `std.patterns.throwOn`. Leave it out when the
+fallback asks another provider.
 
 Use one ID with `retry: { maxAttempts: 3, delayMs: 100, on: ['transient'] }` for transient retries
-(`rate-limit`, `overloaded`, `timeout`). Retry policy can change on resume; `onError` is step
-identity. Do not race durable operations with `Promise.race`/`Promise.any`: replay may choose a
+(`rate-limit`, `overloaded`, `network`, `timeout`). Retry policy can change on resume; `onError` is
+step identity. Do not race durable operations with `Promise.race`/`Promise.any`: replay may choose a
 different winner. Agent `timeoutMs` plus `onError: 'return'` journals a timeout decision.
 Signal/poll/deadline races use one `ctx.wait`; arbitrary effect races remain unsupported. See
 [failure handling](plugins/agents/quiet-choir/skills/quiet-choir/references/workflow-authoring.md#failure-handling)
@@ -507,7 +507,11 @@ Pass `onError: 'return'` to retain every item's outcome, including mapper-body e
 const reviews = await ctx.map(
   'reviews',
   topics,
-  { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded', 'authentication'] },
+  {
+    concurrency: 3,
+    onError: 'return',
+    throwOn: ['rate-limit', 'overloaded', 'network', 'authentication'],
+  },
   (topic) => ctx.claude.text('review', { prompt: topic }),
 );
 const accepted = reviews.flatMap((review) => (review.ok ? [review.value.output] : []));

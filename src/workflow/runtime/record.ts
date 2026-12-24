@@ -1591,9 +1591,11 @@ export function withProjectInstructions(
  * Revision 36 (#773) changed only a nested shape: the optional `skipConfig` of `launch.policy`.
  * Revision 37 (#23) changed only nested shapes: the optional `readTree` of a checkout in
  * `worktrees.caches`, and the optional `spent` of an attempt's accepted report in `steps`.
+ * Revision 38 (#950) changed only nested shapes: the error kind `network`, whose schema `steps`,
+ * `maps`, `children`, `events`, `rootCause` and `budgetStop` share.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 37;
+export const SUPPORTED_SCHEMA_REVISION = 38;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

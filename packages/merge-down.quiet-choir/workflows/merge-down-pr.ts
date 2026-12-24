@@ -301,7 +301,8 @@ export default defineWorkflow({
     // The roster's roles, with the shell rules of the run's toolchain, or npm's (#735).
     const R = staff(ctx, A.toolchain);
     // A failed agent is an answer the run acts on, but a used-up usage window, an overloaded
-    // provider or an expired login is not one: it fails the run, and a resume asks the agent again.
+    // provider, a lost connection or an expired login is not one: it fails the run, and a resume asks
+    // the agent again.
     const place = {
       cwd: W,
       addDirs: [DIR],

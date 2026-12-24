@@ -6,8 +6,8 @@ just the answer: text without `schema`, or a locally validated value with `schem
 `object` return `{ output, sessionId, usage, diagnostics }`. All three checkpoint the same full
 result and effect identity. Use `onError: 'return'` for a durable `Settled` outcome; cancellation,
 checkpoint, and pre-launch configuration failures still reject. Add
-`throwOn: ['rate-limit', 'overloaded', 'authentication']` so that a used-up usage window or an
-expired login is not saved as that outcome. `review` runs the harness's own
+`throwOn: ['rate-limit', 'overloaded', 'network', 'authentication']` so that a used-up usage window,
+a lost connection or an expired login is not saved as that outcome. `review` runs the harness's own
 [code review](code-review.md) on commits. See
 [failure handling](workflow-authoring.md#failure-handling).
 

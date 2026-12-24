@@ -98,12 +98,13 @@ the default, so the rule also holds for runs that are older than it.
 
 **What counts.** A session is an attempt in which an agent ran. An attempt does not count when no
 agent ran, when another step's failure or a cancellation stopped it, or when the provider refused
-it, for load or for an expired login (#791), before it did any work. Everything else counts, also a
-rate limit in the middle of a session and a session that a signal stopped, because those are the
-ways in which a run could repeat a session without an end. Tick's deadline no longer stops a session
-(see [ADR 0029](0029-persist-interruptions-as-resumable-suspensions.md)). Only attempts with the
-same fingerprint, requested model and effort count, and raising the limit that ended the last
-session starts a new count.
+it, for load or for an expired login (#791), or was out of reach (#950), before it did any work.
+Everything else counts, also a rate limit in the middle of a session and a session that a signal
+stopped, because those are the ways in which a run could repeat a session without an end. Tick's
+deadline no longer stops a session (see
+[ADR 0029](0029-persist-interruptions-as-resumable-suspensions.md)). Only attempts with the same
+fingerprint, requested model and effort count, and raising the limit that ended the last session
+starts a new count.
 
 **The attempt says why it ended.** The attempts already held definition, kind, cost and limits. They
 did not say why a session was stopped: tick, Ctrl-C, `workflow cancel` and a failing sibling all
@@ -116,9 +117,9 @@ attempt that only waited for an agent slot.
 rules and their places without list positions, for `no-report` and `declined` (#24) the kind alone,
 and for other kinds the kind and the message without numbers, IDs and paths. It is computed from the
 saved attempts and not stored. After two equal ones in a row, no third session starts. Rate limits,
-overloads, refused logins and stopped sessions are passed over. Raising the limit above the default
-switches this rule off, because it is an order for more sessions. That way one flag answers both
-refusals.
+overloads, lost connections, refused logins and stopped sessions are passed over. Raising the limit
+above the default switches this rule off, because it is an order for more sessions. That way one
+flag answers both refusals.
 
 **Where it stops.** Before the first attempt of an execution, the refusal is the run-budget stop
 described above, so a `catch` or a settled map cannot hide it. Inside a retry loop, the rule only

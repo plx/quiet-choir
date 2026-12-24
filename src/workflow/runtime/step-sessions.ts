@@ -8,7 +8,8 @@
  * - Only attempts with the same definition count: the same fingerprint, requested model and effort.
  * - Raising the limit that ended the last session starts a new count.
  * - An attempt counts unless no agent ran, the run was cancelled or another failure stopped it, or
- *   the provider refused it, for load or for its login, before the agent did any work.
+ *   the provider refused it, for load or for its login, or could not be reached, before the agent
+ *   did any work.
  * - A step stops at the limit, or at its call's `retry.maxAttempts` when that is higher.
  * - It also stops after two equal failures in a row, unless the limit was raised above the default.
  *
@@ -66,10 +67,11 @@ export interface StepSessionRefusal {
   readonly sessions: StepSessions;
 }
 
-/** Failures that say "not now" about the provider or the login, and nothing about the step. */
+/** Failures that say "not now" about the provider, the network or the login, and nothing about the step. */
 const notNowKinds: readonly (ErrorKind | undefined)[] = [
   'rate-limit',
   'overloaded',
+  'network',
   'authentication',
 ];
 
@@ -148,7 +150,8 @@ function brokenRule(issue: unknown): string {
 
 /**
  * What a failed session has in common with another that failed in the same way, or null when it
- * cannot repeat: the provider refused it, the attempt was cancelled, or it has no recorded failure.
+ * cannot repeat: the provider refused it or was out of reach, the attempt was cancelled, or it has no
+ * recorded failure.
  */
 function failureFingerprint(attempt: AttemptRecord): string | null {
   const { errorKind: kind, validationIssues: issues } = attempt;
@@ -289,6 +292,8 @@ function remedy(kind: ErrorKind | null, stepId: string): string {
     case 'rate-limit':
     case 'overloaded':
       return `Wait until the provider of ${stepId} accepts work again`;
+    case 'network':
+      return `Check the network connection to the provider of ${stepId}`;
     default:
       return `Find and fix what stopped ${stepId}`;
   }

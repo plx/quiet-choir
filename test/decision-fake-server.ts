@@ -4,8 +4,9 @@ import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 /**
- * One scripted reply; `hold` never answers, so the client must abort, and `flood` streams an
- * unending body until the client disconnects.
+ * One scripted reply; `hold` never answers, so the client must abort, `cut` closes the connection
+ * instead of an answer or inside its body, and `flood` streams an unending body until the client
+ * disconnects.
  */
 export type FakeReply =
   | {
@@ -15,6 +16,7 @@ export type FakeReply =
       readonly text?: string;
     }
   | { readonly hold: true }
+  | { readonly cut: 'request' | 'body' }
   | { readonly flood: true; readonly status?: number };
 
 /** A request the server received. */
@@ -82,6 +84,15 @@ export async function startFakeDecisionServer(token: string): Promise<FakeDecisi
           resolveDisconnected();
         });
         resolveHeld();
+        return;
+      }
+      if ('cut' in reply) {
+        if (reply.cut === 'request') {
+          request.socket.destroy();
+          return;
+        }
+        response.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' });
+        response.write('{', () => request.socket.destroy());
         return;
       }
       response.writeHead(reply.status ?? 200, { 'content-type': 'application/json' });

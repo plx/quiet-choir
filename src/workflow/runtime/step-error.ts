@@ -24,6 +24,7 @@ export const errorKindSchema = z.enum([
   'idle-timeout',
   'rate-limit',
   'overloaded',
+  'network',
   'invalid-request',
   'schema',
   'no-report',
@@ -96,7 +97,13 @@ const fileFailureReasonSchema = z.enum([
 ] satisfies readonly FileFailureReason[]);
 
 /** The kinds the `'transient'` retry filter stands for. @internal */
-export const transientErrorKinds = ['rate-limit', 'overloaded', 'timeout', 'idle-timeout'] as const;
+export const transientErrorKinds = [
+  'rate-limit',
+  'overloaded',
+  'network',
+  'timeout',
+  'idle-timeout',
+] as const;
 
 /**
  * Whether a failure of this kind is worth retrying later: membership in
@@ -140,7 +147,7 @@ export function namesErrorKind(
 export function throwOnProblem(throwOn: unknown, onError: unknown): string | undefined {
   if (throwOn === undefined) return undefined;
   if (!throwOnSchema.safeParse(throwOn).success)
-    return "throwOn must be a list of failure kinds, such as ['rate-limit', 'overloaded', 'authentication'].";
+    return "throwOn must be a list of failure kinds, such as ['rate-limit', 'overloaded', 'network', 'authentication'].";
   return onError === 'return' ? undefined : "throwOn requires onError: 'return'.";
 }
 

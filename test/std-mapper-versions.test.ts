@@ -289,7 +289,12 @@ const failure = (kind: ErrorKind) =>
   });
 
 /** The kinds no pattern saves. */
-const kinds = ['rate-limit', 'overloaded', 'authentication'] as const satisfies ErrorKind[];
+const kinds = [
+  'rate-limit',
+  'overloaded',
+  'network',
+  'authentication',
+] as const satisfies ErrorKind[];
 
 it('names the failures that no pattern saves in one public, frozen list', () => {
   expect([...patterns.throwOn].sort()).toEqual([...kinds].sort());

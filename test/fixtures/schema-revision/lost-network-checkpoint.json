@@ -1,0 +1,654 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": [],
+    "strictProfiles": false
+  },
+  "createdAt": "2026-12-24T20:01:42.785Z",
+  "cwd": "/",
+  "engine": { "node": "v26.15.1", "quietChoir": "0.0.0", "tsx": "4.23.16", "zod": "4.6.7" },
+  "error": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]",
+  "errorStack": "HarnessError: claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]\n    at lost (/fixture/gen.ts:5:3)\n    at Object.invoke (/fixture/gen.ts:21:57)\n    at action (/fixture/src/workflow/runtime/runner.ts:3683:22)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2635:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2560:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3443:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1847:20)",
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-24T20:01:42.789Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-24T20:01:43.099Z",
+      "data": null,
+      "errorKind": "unknown",
+      "execution": 1,
+      "message": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]",
+      "phase": null,
+      "stepId": "open",
+      "total": null,
+      "type": "run.failed"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": "2026-12-24T20:01:43.099Z",
+      "error": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]",
+      "errorStack": "HarnessError: claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]\n    at lost (/fixture/gen.ts:5:3)\n    at Object.invoke (/fixture/gen.ts:21:57)\n    at action (/fixture/src/workflow/runtime/runner.ts:3683:22)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2635:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2560:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3443:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1847:20)",
+      "n": 1,
+      "outcome": "failed",
+      "pid": 26576,
+      "startedAt": "2026-12-24T20:01:42.787Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "53e7e5b8-72e0-4c22-bf70-2f9194dda97f",
+  "grantedProfiles": {},
+  "grants": [],
+  "harness": { "kind": "custom", "previousKinds": [] },
+  "id": "lost-network",
+  "input": null,
+  "maps": {
+    "work": {
+      "components": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "items": "79b2a602ceb42ef0c50814dc8e90274ab9c06e8fc8fab32355703f1dd6ccb452",
+        "keys": "a37bbbb0764cc5bf8d8c251cb1c95e3d2e142934792916ccb362ceb5902d9f0b",
+        "mapper": "aa5bc61f44d5f633935d04cbccf2654c56806fc924b0083a6cb6b7545369ad64",
+        "version": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      },
+      "fingerprint": "1536456d09c16ba5671c49678cae915f71dbb0f044f0eb2180ae919e518b3d2d",
+      "items": [
+        {
+          "children": [],
+          "maps": [],
+          "outcome": {
+            "error": {
+              "attempts": 1,
+              "kind": "unknown",
+              "message": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]",
+              "stepId": "work/0/call"
+            },
+            "ok": false
+          },
+          "status": "completed",
+          "steps": ["work/0/call"]
+        }
+      ],
+      "launchItems": [],
+      "seq": 2,
+      "status": "completed"
+    }
+  },
+  "maxChildDepth": 8,
+  "nextWakeAt": null,
+  "output": null,
+  "phase": null,
+  "policy": [],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "recoveryCause": { "kind": "effect" },
+  "recoveryHint": "Find and fix what stopped open first, then resume with --resume. Completed steps are reused.",
+  "replayWarnings": [],
+  "rootCause": {
+    "effect": "claude",
+    "error": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]",
+    "errorKind": "unknown",
+    "stepId": "open"
+  },
+  "runBudget": {
+    "maxRunAgentAttempts": null,
+    "maxRunCostUsd": null,
+    "maxStepAgentAttempts": 3,
+    "maxWindowUtilization": null
+  },
+  "schemaRevision": 35,
+  "seq": 16,
+  "sessionSalt": "873e7bff-a3de-4bf6-8caa-7c4766f179ad",
+  "status": "failed",
+  "steps": {
+    "open": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "diagnostics": {
+            "transcript": {
+              "bytes": 0,
+              "path": "/fixture/state/lost-network/attempts/2348f998744212575d85959674f9607ab26f67708a917157472832386337c904/1.claude.jsonl",
+              "retained": true,
+              "truncated": false
+            }
+          },
+          "durationMs": 42,
+          "effort": null,
+          "error": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]",
+          "errorKind": "unknown",
+          "errorStack": "HarnessError: claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]\n    at lost (/fixture/gen.ts:5:3)\n    at Object.invoke (/fixture/gen.ts:21:57)\n    at action (/fixture/src/workflow/runtime/runner.ts:3683:22)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2635:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2560:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3443:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1847:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "52bfbfa5f6b5d94c139cec1558b4a76d7eedb6b605b173a8739ea2bf7d740451",
+          "finishedAt": "2026-12-24T20:01:43.094Z",
+          "policy": {
+            "maxBudgetUsd": 0.5,
+            "maxTranscriptBytes": 67108864,
+            "maxTurns": 10,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "on"
+          },
+          "profile": "text",
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "claude",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": 0.5,
+              "maxTurns": 10,
+              "sandbox": null,
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "text",
+            "promptPreview": "open",
+            "promptSha256": "2348f998744212575d85959674f9607ab26f67708a917157472832386337c904",
+            "revision": 1,
+            "structured": false,
+            "tools": []
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "requestedSessionId": "989dfdf7-f766-5ec9-aa91-024a74300375",
+          "response": null,
+          "responseTruncated": false,
+          "sessionId": "cf33d0db-a88b-4e79-8116-40cb7a0c8c50",
+          "sources": {
+            "maxBudgetUsd": "profile:text",
+            "maxTranscriptBytes": "runtime",
+            "maxTurns": "profile:text",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:text",
+            "transcripts": "runtime"
+          },
+          "startedAt": "2026-12-24T20:01:43.052Z",
+          "status": "failed",
+          "transcript": {
+            "bytes": 0,
+            "path": "/fixture/state/lost-network/attempts/2348f998744212575d85959674f9607ab26f67708a917157472832386337c904/1.claude.jsonl",
+            "retained": true,
+            "truncated": false
+          },
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 0,
+            "inputTokens": 0,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": 0
+          }
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 42,
+      "error": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]",
+      "errorStack": "HarnessError: claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]\n    at lost (/fixture/gen.ts:5:3)\n    at Object.invoke (/fixture/gen.ts:21:57)\n    at action (/fixture/src/workflow/runtime/runner.ts:3683:22)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2635:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2560:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3443:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1847:20)",
+      "failedAttempts": [
+        {
+          "attempt": 1,
+          "sessionId": "cf33d0db-a88b-4e79-8116-40cb7a0c8c50",
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 0,
+            "inputTokens": 0,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": 0
+          }
+        }
+      ],
+      "failureHistory": [{ "failureStamp": 3, "launchStamp": 2 }],
+      "failureStamp": 3,
+      "fingerprint": "52bfbfa5f6b5d94c139cec1558b4a76d7eedb6b605b173a8739ea2bf7d740451",
+      "finishedAt": "2026-12-24T20:01:43.094Z",
+      "harness": "claude",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "kind": "389432cbf83f3d1b64029a75864ec96f8fd06451b4c99d7b28385d395d480bfa",
+        "model": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "option.isolation": "cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03",
+        "prompt": "35ff74aeea25311f4fe759a6b762c8cd41a79adb23dd5615b92cf215175a63e5",
+        "reasoningEffort": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "schema": "1a7dffe553dca5717f29f1586271c9a170f0aa97be651b7f2e59bbaecde9bbd1"
+      },
+      "kind": "agent",
+      "launchStamp": 2,
+      "output": null,
+      "phase": null,
+      "request": {
+        "cwd": "/",
+        "environment": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "harness": "claude",
+        "isolation": "restricted",
+        "limits": {
+          "idleTimeoutMs": null,
+          "killGraceMs": null,
+          "maxBudgetUsd": 0.5,
+          "maxTurns": 10,
+          "sandbox": null,
+          "timeoutMs": 300000
+        },
+        "model": null,
+        "profile": "text",
+        "promptPreview": "open",
+        "promptSha256": "2348f998744212575d85959674f9607ab26f67708a917157472832386337c904",
+        "revision": 1,
+        "structured": false,
+        "tools": []
+      },
+      "revision": 1,
+      "seq": 4,
+      "settleStamp": 3,
+      "startedAt": "2026-12-24T20:01:43.052Z",
+      "status": "failed",
+      "wakeAt": null
+    },
+    "saved": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "diagnostics": {
+            "transcript": {
+              "bytes": 0,
+              "path": "/fixture/state/lost-network/attempts/d81c55f49c5bb0d36bc11e3966ec4efab66f8dfefbbc1761161ca9d230e5466a/1.claude.jsonl",
+              "retained": true,
+              "truncated": false
+            }
+          },
+          "durationMs": 72,
+          "effort": null,
+          "error": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]",
+          "errorKind": "unknown",
+          "errorStack": "HarnessError: claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]\n    at lost (/fixture/gen.ts:5:3)\n    at Object.invoke (/fixture/gen.ts:21:57)\n    at action (/fixture/src/workflow/runtime/runner.ts:3683:22)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2635:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2560:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3443:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1847:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "47f7cc282dfa999032d21abfbeae7ddac2cfb7291a2ffcccc9aa88896142c238",
+          "finishedAt": "2026-12-24T20:01:42.914Z",
+          "policy": {
+            "maxBudgetUsd": 0.5,
+            "maxTranscriptBytes": 67108864,
+            "maxTurns": 10,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "on"
+          },
+          "profile": "text",
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "claude",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": 0.5,
+              "maxTurns": 10,
+              "sandbox": null,
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "text",
+            "promptPreview": "saved",
+            "promptSha256": "d81c55f49c5bb0d36bc11e3966ec4efab66f8dfefbbc1761161ca9d230e5466a",
+            "revision": 1,
+            "structured": false,
+            "tools": []
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "requestedSessionId": "82abf9d8-8a84-52f4-9e63-1da2c2ee7dce",
+          "response": null,
+          "responseTruncated": false,
+          "sessionId": "cf33d0db-a88b-4e79-8116-40cb7a0c8c50",
+          "sources": {
+            "maxBudgetUsd": "profile:text",
+            "maxTranscriptBytes": "runtime",
+            "maxTurns": "profile:text",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:text",
+            "transcripts": "runtime"
+          },
+          "startedAt": "2026-12-24T20:01:42.842Z",
+          "status": "failed",
+          "transcript": {
+            "bytes": 0,
+            "path": "/fixture/state/lost-network/attempts/d81c55f49c5bb0d36bc11e3966ec4efab66f8dfefbbc1761161ca9d230e5466a/1.claude.jsonl",
+            "retained": true,
+            "truncated": false
+          },
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 0,
+            "inputTokens": 0,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": 0
+          }
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 72,
+      "error": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]",
+      "errorStack": "HarnessError: claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]\n    at lost (/fixture/gen.ts:5:3)\n    at Object.invoke (/fixture/gen.ts:21:57)\n    at action (/fixture/src/workflow/runtime/runner.ts:3683:22)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2635:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2560:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3443:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1847:20)",
+      "failedAttempts": [
+        {
+          "attempt": 1,
+          "sessionId": "cf33d0db-a88b-4e79-8116-40cb7a0c8c50",
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 0,
+            "inputTokens": 0,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": 0
+          }
+        }
+      ],
+      "fingerprint": "47f7cc282dfa999032d21abfbeae7ddac2cfb7291a2ffcccc9aa88896142c238",
+      "finishedAt": "2026-12-24T20:01:42.914Z",
+      "harness": "claude",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "kind": "389432cbf83f3d1b64029a75864ec96f8fd06451b4c99d7b28385d395d480bfa",
+        "model": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "onError": "fa2a72d1b0c86d72bf4f6df4bc26281622560ec8b78682109784e911ab0a0681",
+        "option.isolation": "cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03",
+        "prompt": "a9347c50430fb5947a6d022b1ae4dcfc5f961af3fd9a22899aff3b4437c0136b",
+        "reasoningEffort": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "schema": "1a7dffe553dca5717f29f1586271c9a170f0aa97be651b7f2e59bbaecde9bbd1"
+      },
+      "kind": "agent",
+      "launchStamp": 0,
+      "output": null,
+      "phase": null,
+      "request": {
+        "cwd": "/",
+        "environment": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "harness": "claude",
+        "isolation": "restricted",
+        "limits": {
+          "idleTimeoutMs": null,
+          "killGraceMs": null,
+          "maxBudgetUsd": 0.5,
+          "maxTurns": 10,
+          "sandbox": null,
+          "timeoutMs": 300000
+        },
+        "model": null,
+        "profile": "text",
+        "promptPreview": "saved",
+        "promptSha256": "d81c55f49c5bb0d36bc11e3966ec4efab66f8dfefbbc1761161ca9d230e5466a",
+        "revision": 1,
+        "structured": false,
+        "tools": []
+      },
+      "revision": 1,
+      "seq": 1,
+      "settleStamp": 1,
+      "settledError": {
+        "attempts": 1,
+        "kind": "unknown",
+        "message": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]"
+      },
+      "startedAt": "2026-12-24T20:01:42.842Z",
+      "status": "settled-failed",
+      "wakeAt": null
+    },
+    "work/0/call": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "diagnostics": {
+            "transcript": {
+              "bytes": 0,
+              "path": "/fixture/state/lost-network/attempts/a89b022eda779a71a5dcbe89c93db25030274a44ab284cf3ccc049bd79c3dae2/1.claude.jsonl",
+              "retained": true,
+              "truncated": false
+            }
+          },
+          "durationMs": 32,
+          "effort": null,
+          "error": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]",
+          "errorKind": "unknown",
+          "errorStack": "HarnessError: claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]\n    at lost (/fixture/gen.ts:5:3)\n    at Object.invoke (/fixture/gen.ts:21:57)\n    at action (/fixture/src/workflow/runtime/runner.ts:3683:22)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2635:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2560:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3443:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1847:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "532600d3590c5ba5358e6740e7020a1db4dae463a0fe50a51593f84d00727762",
+          "finishedAt": "2026-12-24T20:01:43.011Z",
+          "policy": {
+            "maxBudgetUsd": 0.5,
+            "maxTranscriptBytes": 67108864,
+            "maxTurns": 10,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "on"
+          },
+          "profile": "text",
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "claude",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": 0.5,
+              "maxTurns": 10,
+              "sandbox": null,
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "text",
+            "promptPreview": "one",
+            "promptSha256": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+            "revision": 1,
+            "structured": false,
+            "tools": []
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "requestedSessionId": "21e81941-bbfe-529f-8ecb-0774ea90badf",
+          "response": null,
+          "responseTruncated": false,
+          "sessionId": "cf33d0db-a88b-4e79-8116-40cb7a0c8c50",
+          "sources": {
+            "maxBudgetUsd": "profile:text",
+            "maxTranscriptBytes": "runtime",
+            "maxTurns": "profile:text",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:text",
+            "transcripts": "runtime"
+          },
+          "startedAt": "2026-12-24T20:01:42.979Z",
+          "status": "failed",
+          "transcript": {
+            "bytes": 0,
+            "path": "/fixture/state/lost-network/attempts/a89b022eda779a71a5dcbe89c93db25030274a44ab284cf3ccc049bd79c3dae2/1.claude.jsonl",
+            "retained": true,
+            "truncated": false
+          },
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 0,
+            "inputTokens": 0,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": 0
+          }
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 32,
+      "error": "claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]",
+      "errorStack": "HarnessError: claude api_error: API Error: No internet route — check your connection or VPN (ENETUNREACH) [exit code 1]\n    at lost (/fixture/gen.ts:5:3)\n    at Object.invoke (/fixture/gen.ts:21:57)\n    at action (/fixture/src/workflow/runtime/runner.ts:3683:22)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2635:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2560:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3443:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1847:20)",
+      "failedAttempts": [
+        {
+          "attempt": 1,
+          "sessionId": "cf33d0db-a88b-4e79-8116-40cb7a0c8c50",
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 0,
+            "inputTokens": 0,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": 0
+          }
+        }
+      ],
+      "failureHistory": [{ "failureStamp": 2, "launchStamp": 1 }],
+      "failureStamp": 2,
+      "fingerprint": "532600d3590c5ba5358e6740e7020a1db4dae463a0fe50a51593f84d00727762",
+      "finishedAt": "2026-12-24T20:01:43.011Z",
+      "harness": "claude",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "kind": "389432cbf83f3d1b64029a75864ec96f8fd06451b4c99d7b28385d395d480bfa",
+        "model": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "option.isolation": "cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03",
+        "prompt": "49e9fcfb5617aad332d56d58ffd0c7020d29ec1d0d0a03b7d7c47f268820acf3",
+        "reasoningEffort": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "schema": "1a7dffe553dca5717f29f1586271c9a170f0aa97be651b7f2e59bbaecde9bbd1"
+      },
+      "kind": "agent",
+      "launchStamp": 1,
+      "mapItems": [
+        {
+          "invocation": "777b5e345ca72c081b723bb1eec052f9123d9ba263198ab75a10008e1aecf78f",
+          "item": "work/0/"
+        }
+      ],
+      "output": null,
+      "phase": null,
+      "request": {
+        "cwd": "/",
+        "environment": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "harness": "claude",
+        "isolation": "restricted",
+        "limits": {
+          "idleTimeoutMs": null,
+          "killGraceMs": null,
+          "maxBudgetUsd": 0.5,
+          "maxTurns": 10,
+          "sandbox": null,
+          "timeoutMs": 300000
+        },
+        "model": null,
+        "profile": "text",
+        "promptPreview": "one",
+        "promptSha256": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+        "revision": 1,
+        "structured": false,
+        "tools": []
+      },
+      "revision": 1,
+      "seq": 3,
+      "settleStamp": 2,
+      "startedAt": "2026-12-24T20:01:42.979Z",
+      "status": "failed",
+      "wakeAt": null
+    }
+  },
+  "updatedAt": "2026-12-24T20:01:43.099Z",
+  "workflow": {
+    "fingerprint": "c8e7ba86e205faa6825d1329d61c4ef7474ddafb95caf66443cc5f4b70dcab08",
+    "identity": {
+      "code": "schema-revision",
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "d03c54f3209978faa97a15da835462ec5e01a40c5e9d54bb6d859999ac2ccd22"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  }
+}
