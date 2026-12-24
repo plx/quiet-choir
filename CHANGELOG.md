@@ -44,9 +44,11 @@
   effect called with `onError: 'return'` printed their keys in another order on a resume, so a
   prompt made from them with `JSON.stringify` was refused. The first run now returns the sorted keys
   that a resume returns. A failed item of a settled map and a failed settled child now also keep
-  their order after the process was killed. A wait whose schema refuses its own output now fails at
-  once; it was saved as completed, and no resume could read it. A run from an earlier release that
-  already completed a call with the old order in its prompt is refused on resume, as before.
+  their order after the process was killed. The schema of a wait now parses the saved value again on
+  the first run too, so a transform that is not idempotent applies twice there, as on a resume. A
+  wait whose schema refuses its own output now fails at once; it was saved as completed, and no
+  resume could read it. A run from an earlier release that already completed a call with the old
+  order in its prompt is refused on resume, as before.
 - Settle a failed `ctx.exec.json` call whose output holds a number that a record cannot keep, such
   as `-0.0` or `1e999` (#884). With `onError: 'return'`, the run stopped with a checkpoint problem.
   The call now settles without `parsed`; the start and end of the output stay in the error.

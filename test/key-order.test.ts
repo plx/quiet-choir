@@ -1,28 +1,19 @@
-import { cp, mkdtemp, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { cp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { expect } from 'vitest';
 
 import {
   defineWorkflow,
   NodeProcessRunner,
   readRun,
-  runWorkflow,
   writeAnswer,
   z,
   type WorkflowContext,
   type WorkflowEvent,
 } from '../src/index.js';
 import { legacyRunPath, runDirectory } from '../src/workflow/runtime/paths.js';
-
-let root: string;
-beforeEach(async () => {
-  root = await realpath(await mkdtemp(join(tmpdir(), 'choir-key-order-')));
-});
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
-});
+import { it } from './setup/state-dir.js';
 
 const unsorted = { z: 1, a: 2 };
 const numbers = z.record(z.string(), z.number());
@@ -164,9 +155,9 @@ const cases: Record<
   },
 };
 
-it.each(Object.entries(cases))(
+it.for(Object.entries(cases))(
   'prints %s in the same key order on a first run, a resume, and a resume after a kill',
-  async (_name, { call, text }) => {
+  async ([, { call, text }], { stateDir: root, runs }) => {
     const stateDir = join(root, 'state');
     const killed = join(root, 'killed');
     const printed: string[] = [];
@@ -204,16 +195,16 @@ it.each(Object.entries(cases))(
           answers.push(writeAnswer({ stateDir, runId: 'order', stepId: 'call', value: {} }));
       },
     };
-    await expect(runWorkflow(definition, { ...options, stateDir })).rejects.toThrow('tail');
+    await expect(runs.run(definition, { ...options, stateDir })).rejects.toThrow('tail');
     await Promise.all(answers);
     first = false;
-    await runWorkflow(definition, { ...options, stateDir, resume: true });
+    await runs.run(definition, { ...options, stateDir, resume: true });
     for (const lock of [
       join(runDirectory(killed, 'order'), 'lock'),
       `${legacyRunPath(killed, 'order')}.lock`,
     ])
       await rm(lock, { recursive: true });
-    await runWorkflow(definition, { ...options, stateDir: killed, resume: true });
+    await runs.run(definition, { ...options, stateDir: killed, resume: true });
 
     expect(printed).toHaveLength(3);
     expect(new Set(printed).size, printed.join('\n')).toBe(1);
@@ -221,8 +212,10 @@ it.each(Object.entries(cases))(
   },
 );
 
-it('does not complete a wait with a value that its schema would refuse on a resume', async () => {
-  const stateDir = join(root, 'state');
+it('does not complete a wait with a value that its schema would refuse on a resume', async ({
+  stateDir,
+  runs,
+}) => {
   const definition = defineWorkflow({
     name: 'unreadable',
     version: '1',
@@ -238,7 +231,7 @@ it('does not complete a wait with a value that its schema would refuse on a resu
         observe: () => Promise.resolve({ done: true, value: 'ok' }),
       }),
   });
-  await expect(runWorkflow(definition, { stateDir, runId: 'order', input: null })).rejects.toThrow(
+  await expect(runs.run(definition, { stateDir, runId: 'order', input: null })).rejects.toThrow(
     '<=3 characters',
   );
   expect((await readRun({ stateDir, runId: 'order' })).steps['call']).toMatchObject({

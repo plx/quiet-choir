@@ -75,6 +75,12 @@ operations inside observers; it cannot prevent arbitrary filesystem/network writ
 JavaScript. Parse terminal results through the supplied Zod schema. Unknown object keys are
 projected away before lossless JSON validation.
 
+The body gets the saved value parsed with `schema` again, on the first run as on every resume, and
+the same holds for the answer of a signal or question. The schema must therefore accept its own
+output, and a transform that is not idempotent applies twice. If the schema refuses its own output,
+the wait fails and stays unfinished, and each resume fails the same way. Fix the schema and use a
+new wait ID, or fork the run.
+
 Run commands such as `gh pr view` through `context.exec(argv, options)` or
 `context.exec.json(argv, { schema })` rather than spawning them yourself. They use the run's process
 runner, are owned by the wait for orphan recovery, stop with the observation's signal (so
