@@ -1,12 +1,20 @@
 import { pinnedFork } from '../src/workflow/runtime/fork.js';
 import type { ForkProvenance } from '../src/workflow/runtime/replay-model.js';
-/* eslint-disable @typescript-eslint/require-await -- Deliberately immediate asynchronous fake transports. */
+/* eslint-disable @typescript-eslint/require-await -- Deliberately immediate asynchronous fakes. */
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { defineWorkflow, runWorkflow, readRun, summarizeUsage, z } from '../src/index.js';
-import { decision } from '../src/integrations/decision.js';
+import {
+  defineWorkflow,
+  runWorkflow,
+  readRun,
+  summarizeUsage,
+  z,
+  type AgentUsage,
+  type JsonValue,
+  type WorkflowContext,
+} from '../src/index.js';
 import { agentIdentity } from '../src/workflow/runtime/identity.js';
 import { digest } from '../src/workflow/runtime/json.js';
 import { parseRunRecord } from '../src/workflow/runtime/record.js';
@@ -25,23 +33,40 @@ afterEach(async () => {
 const base = { name: 'helper', version: '1', input: z.null(), output: z.string() };
 const usage = { inputTokens: 2, outputTokens: 1, costUsd: 0.2 };
 
-it('records one ordinary effect per fake-transport helper call and retains separate usage on replay', async () => {
+/** A helper as an extension author writes one: one labelled step around an injected service. */
+const tracker = (
+  ctx: Pick<WorkflowContext, 'step'>,
+  send: (
+    title: string,
+    context: { readonly signal: AbortSignal; readonly idempotencyKey: string },
+  ) => Promise<{ output: JsonValue; usage: AgentUsage }>,
+) => ({
+  file: (id: string, title: string) =>
+    ctx.step(id, {
+      input: { title },
+      schema: z.object({ issue: z.string() }),
+      meta: { integration: 'tracker', op: 'file' },
+      async run({ signal, idempotencyKey, reportUsage }) {
+        const response = await send(title, { signal, idempotencyKey });
+        reportUsage(response.usage);
+        return z.object({ issue: z.string() }).parse(response.output);
+      },
+    }),
+});
+
+it('records one ordinary effect per helper call and retains separate usage on replay', async () => {
   const options = await setup();
   const keys: string[] = [];
   const definition = defineWorkflow({
     ...base,
     async run(ctx) {
-      const answer = await decision(ctx, async (_question, context) => {
+      const { issue } = await tracker(ctx, async (_title, context) => {
         keys.push(context.idempotencyKey);
         expect(context.signal.aborted).toBe(false);
-        return { output: { answer: 'fix', probabilities: { fix: 0.75, skip: 0.25 } }, usage };
-      }).choose('route', {
-        state: { ready: true },
-        question: 'What next?',
-        answers: ['fix', 'skip'],
-      });
-      await ctx.codex.value('note', { prompt: answer.answer });
-      return answer.answer;
+        return { output: { issue: 'QC-1' }, usage };
+      }).file('ticket', 'Broken build');
+      await ctx.codex.value('note', { prompt: issue });
+      return issue;
     },
   });
   const runOptions = {
@@ -50,73 +75,19 @@ it('records one ordinary effect per fake-transport helper call and retains separ
     harness: { invoke: async () => ({ text: 'noted', sessionId: null }) },
   };
   const result = await runWorkflow(definition, runOptions);
-  expect(Object.keys(result.steps)).toEqual(['route', 'note']);
-  expect(result.steps['route']).toMatchObject({
+  expect(Object.keys(result.steps)).toEqual(['ticket', 'note']);
+  expect(result.steps['ticket']).toMatchObject({
     kind: 'step',
-    meta: { integration: 'decision', op: 'choose' },
-    attemptHistory: [{ integration: 'decision', usage }],
+    meta: { integration: 'tracker', op: 'file' },
+    attemptHistory: [{ integration: 'tracker', usage }],
   });
   expect(summarizeUsage(result)).toMatchObject({
     attempts: 1,
     integrationUsage: { attempts: 1, costUsd: 0.2 },
-    byIntegration: { decision: { attempts: 1, costUsd: 0.2 } },
+    byIntegration: { tracker: { attempts: 1, costUsd: 0.2 } },
   });
   await runWorkflow(definition, { ...runOptions, resume: true, acceptCodeChange: true });
-  expect(keys).toEqual(['helper/route']);
-});
-
-it('gives every transport attempt a copy of the fingerprinted decision snapshot', async () => {
-  const seen: unknown[] = [];
-  const options = await setup();
-  const definition = defineWorkflow({
-    ...base,
-    async run(ctx) {
-      const question = {
-        state: { ready: true, items: ['a'] },
-        question: 'What next?',
-        answers: ['fix', 'skip'] as const,
-      };
-      const pending = decision(ctx, async (asked) => {
-        seen.push(structuredClone(asked));
-        if (seen.length === 1) {
-          // A transport that mutates its argument must not change the retried request.
-          Object.assign(asked, { question: 'Mutated by transport' });
-          (asked.state as { items: string[] }).items.push('transport');
-          throw new Error('transient');
-        }
-        return { output: { answer: 'fix', probabilities: { fix: 1, skip: 0 } } };
-      }).choose('route', question);
-      // Caller mutations after choose() returns must not reach the transport.
-      Object.assign(question, { question: 'Mutated by caller' });
-      question.state.items.push('caller');
-      return (await pending).answer;
-    },
-  });
-  const result = await runWorkflow(definition, {
-    ...options,
-    policy: [{ match: 'route', retry: { maxAttempts: 2, delayMs: 0 } }],
-  });
-  expect(result.output).toBe('fix');
-  const original = {
-    state: { ready: true, items: ['a'] },
-    question: 'What next?',
-    answers: ['fix', 'skip'],
-  };
-  expect(seen).toEqual([original, original]);
-  const unmutated = await runWorkflow(
-    defineWorkflow({
-      ...base,
-      async run(ctx) {
-        const answer = await decision(ctx, async () => ({
-          output: { answer: 'fix', probabilities: { fix: 1, skip: 0 } },
-        })).choose('route', { ...original, answers: ['fix', 'skip'] });
-        return answer.answer;
-      },
-    }),
-    await setup(),
-  );
-  // The durable identity is the original question, not either mutated form.
-  expect(result.steps['route']?.fingerprint).toBe(unmutated.steps['route']?.fingerprint);
+  expect(keys).toEqual(['helper/ticket']);
 });
 
 it('retains helper usage on local validation failure and includes cost when gating new agents', async () => {
@@ -124,11 +95,7 @@ it('retains helper usage on local validation failure and includes cost when gati
   const bad = defineWorkflow({
     ...base,
     async run(ctx) {
-      await decision(ctx, async () => ({ output: { answer: 'unknown' }, usage })).choose('bad', {
-        state: null,
-        question: 'x',
-        answers: ['a', 'b'],
-      });
+      await tracker(ctx, async () => ({ output: { issue: 7 }, usage })).file('bad', 'x');
       return 'unreachable';
     },
   });
@@ -162,30 +129,6 @@ it('retains helper usage on local validation failure and includes cost when gati
   };
   await expect(runWorkflow(capped, cappedOptions)).rejects.toThrow('maxRunCostUsd');
   expect(summarizeUsage(await readRun(cappedOptions)).attempts).toBe(0);
-});
-
-it('rejects non-normalized decision distributions and tolerates float error', async () => {
-  const choose = (probabilities: Record<string, number>) =>
-    defineWorkflow({
-      ...base,
-      async run(ctx) {
-        const answers = Object.keys(probabilities) as [string, ...string[]];
-        const answer = await decision(ctx, async () => ({
-          output: { answer: answers[0], probabilities },
-        })).choose('route', { state: null, question: 'x', answers });
-        return answer.answer;
-      },
-    });
-  const options = await setup();
-  await expect(runWorkflow(choose({ fix: 0.2, skip: 0.2 }), options)).rejects.toThrow(
-    'Probabilities must sum to 1.',
-  );
-  expect((await readRun(options)).steps['route']).toMatchObject({
-    status: 'failed',
-    output: null,
-  });
-  // 0.7 + 0.2 + 0.1 is 0.9999999999999999 in binary floating point.
-  expect((await runWorkflow(choose({ a: 0.7, b: 0.2, c: 0.1 }), await setup())).output).toBe('a');
 });
 
 it('excludes step labels from identity and rejects late usage reporters', async () => {

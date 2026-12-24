@@ -112,16 +112,16 @@ export function fixturesFromRun(run: RunRecord): HarnessFixtures {
 
 /**
  * Decision entries for the run's completed, settled-failed and absorbed (`failed` in a completed
- * run) `ctx.decide` steps, selected by their `decision`/`decide` meta, so the legacy
- * `decision().choose` helper (op `choose`) is left out; undefined when there are none. A completed
- * step exports its answers, its served model when one was recorded, and the token counts of its
- * last attempt when any is known. A failure exports its message without the
+ * run) `ctx.decide` steps, selected by their `decision`/`decide` meta; undefined when there are
+ * none. A completed step exports its answers, its served model when one was recorded, and the token
+ * counts of its last attempt when any is known. A failure exports its message without the
  * `Decision provider <name>: ` prefix that the replayed `DecisionError` adds again, and its kind
  * (except `unknown`; unlike agent rules, `cancelled` is kept, because a replayed `DecisionError` of
- * that kind is fatal as the original was), so export, replay and export give the same file. Lossy edges: a failure that was not a `DecisionError`, such as a transport's bare `Error`,
- * replays with the prefix added; a replayed `schema` failure keeps its kind and message but not
- * the raw body or issues; a failed attempt's token counts and served model, the attempt count and a
- * live response's other `usage` fields (`reported`) are not exported.
+ * that kind is fatal as the original was), so export, replay and export give the same file. Lossy
+ * edges: a failure that was not a `DecisionError`, such as a transport's bare `Error`, replays with
+ * the prefix added; a replayed `schema` failure keeps its kind and message but not the raw body or
+ * issues; a failed attempt's token counts and served model, the attempt count and a live response's
+ * other `usage` fields (`reported`) are not exported.
  *
  * An absorbed failure that was a fatal configuration failure (see `configurationFailure`),
  * such as a transport factory that threw, is left out on purpose: an error entry would replay as an

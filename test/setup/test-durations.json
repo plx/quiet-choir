@@ -23,7 +23,6 @@
   "test/codex-schema.test.ts": 2304,
   "test/command-launcher.test.ts": 81,
   "test/decide-then-act.test.ts": 30973,
-  "test/decision-choose-deprecation.test.ts": 653,
   "test/decision-conformance.test.ts": 1043,
   "test/decision-fixtures.test.ts": 984,
   "test/decision-inspection.test.ts": 533,

@@ -452,12 +452,6 @@ callback returns reject. Inspect separates `integrationUsage`/`byIntegration` fr
 helpers do not consume agent attempt slots, while reported cost contributes to the next agent's cost
 gate. Replay makes no service call.
 
-`quiet-choir/decision` still exports the older `decision(ctx, transport).choose(id, question)`
-helper, which is deprecated: it emits a `DeprecationWarning` with code `QUIET_CHOIR_DECISION_CHOOSE`
-once per process. Completed steps it recorded keep identity `decision/1` and keep replaying without
-calling the transport. Write new decisions with `ctx.decide` (see
-[decision providers](decisions.md)).
-
 `quiet-choir/github` exports `github(ctx, { repo })` with typed reads (`repo.info`, `pr.view`,
 `pr.list`, `pr.reviewThreads`, `issue.view`, `issue.kind`, `issue.timeline`, `codeScanning.alerts`).
 Each read is one `ctx.exec.json` over `gh api` argv with your ID, labelled

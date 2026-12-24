@@ -131,9 +131,8 @@ fork-reused step whose `usage` is zero, and `questions` as
 `unknown`, taken from the recorded answer's shape; `noul` has no `confidence`, `score` has the
 nearest legend `level`), and text prints a `completed ID  decision PROVIDER MODEL -> SERVED` line
 (`reused from RUN` replaces the attempts and tokens for a fork-reused step) with one indented line
-per question; a legacy `decision(ctx, transport).choose` step shows one `choice` question named
-`answer`. Failed decision steps print on the generic step line. `-v` restores two-line commands with
-absolute argv and cwd, all recent agent rows and saved stacks. For embedding,
+per question. Failed decision steps print on the generic step line. `-v` restores two-line commands
+with absolute argv and cwd, all recent agent rows and saved stacks. For embedding,
 `await readRun({ runId, cwd, stateDir })` returns the validated checkpoint alone;
 `inspectRunOwnership({ runId, cwd, stateDir })` returns the separate current ownership view. Like
 `runWorkflow`, it resolves explicit options, then `QUIET_CHOIR_STATE_DIR`, an existing run's legacy

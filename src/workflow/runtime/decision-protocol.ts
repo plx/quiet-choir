@@ -18,10 +18,10 @@ import type {
   DecisionKind,
   DecisionProviderConfiguration,
   DecisionProviderDeclaration,
-  ProtocolQuestion,
+  DecisionQuestion,
   DecisionQuestions,
-  ProviderTransportFactory,
-  ProviderTransportResponse,
+  DecisionTransportFactory,
+  DecisionTransportResponse,
   NoulCriteria,
   NoulQuestion,
   ScoreQuestion,
@@ -136,7 +136,7 @@ function questionProblem(value: unknown): string | null {
   return null;
 }
 
-function checkedQuestion<Q extends ProtocolQuestion>(question: Q, label: string): Q {
+function checkedQuestion<Q extends DecisionQuestion>(question: Q, label: string): Q {
   const problem = questionProblem(question);
   if (problem !== null) throw new Error(`${label} ${problem}.`);
   return question;
@@ -326,7 +326,7 @@ export interface DecisionProviderDefinition {
   /** Model requested when neither the call nor the operator configuration names one. */
   readonly defaultModel?: string;
   /** Lazy transport factory; it receives the operator configuration for this provider's name. */
-  readonly transport: ProviderTransportFactory;
+  readonly transport: DecisionTransportFactory;
 }
 
 /**
@@ -446,7 +446,7 @@ const sumsToOne = (values: readonly number[]): boolean =>
  * One answer's schema. A choice or score answer carries a one-hot JSON Schema `default`, the sample
  * rehearsal synthesizes, because a type-based sample cannot satisfy its sum-to-one refinement.
  */
-function answerSchema(question: ProtocolQuestion): z.ZodType {
+function answerSchema(question: DecisionQuestion): z.ZodType {
   if (question.type === 'noul') return z.object({ noul: probability });
   if (question.type === 'choice') {
     const names = Object.keys(question.options) as [string, ...string[]];
@@ -534,7 +534,7 @@ function indexed(value: unknown, length: number): unknown {
 }
 
 /** Translate one wire answer into the recorded shape, without validating it. */
-function wireAnswer(question: ProtocolQuestion, raw: unknown): unknown {
+function wireAnswer(question: DecisionQuestion, raw: unknown): unknown {
   if (!plainObject(raw)) return raw;
   const wire = decisionWire.answer;
   if (question.type === 'noul') return { noul: raw[wire.noul] };
@@ -634,7 +634,7 @@ export function servedModel(body: unknown): string | null {
 export function parseDecisionResponse(
   provider: string,
   questions: DecisionQuestions,
-  response: ProviderTransportResponse,
+  response: DecisionTransportResponse,
 ): DecisionResult {
   const { body } = response;
   const rawText = response.rawText ?? safeStringify(body);
@@ -725,19 +725,19 @@ export type {
   ChoiceAnswer,
   ChoiceQuestion,
   DecideOptions,
-  AnswerOf,
+  DecisionAnswer,
   DecisionAnswers,
   DecisionCapabilities,
   DecisionKind,
   DecisionProviderConfiguration,
   DecisionProviderDeclaration,
-  ProtocolQuestion,
+  DecisionQuestion,
   DecisionQuestions,
-  ProviderTransport,
-  ProviderTransportContext,
-  ProviderTransportFactory,
-  ProviderTransportRequest,
-  ProviderTransportResponse,
+  DecisionTransport,
+  DecisionTransportContext,
+  DecisionTransportFactory,
+  DecisionTransportRequest,
+  DecisionTransportResponse,
   NoulAnswer,
   NoulCriteria,
   NoulQuestion,

@@ -299,8 +299,7 @@ Built-in steps such as `ctx.now` and `ctx.decide` are identified by an explicit 
 `decision/2`) instead of callback text, so refactoring quiet-choir or changing the loader does not
 strand them; their versions change only for a deliberate behavior change. A `ctx.decide` step's
 identity also covers its provider name and revision, requested model, state and questions (see
-[decision providers](decisions.md#identity)). The deprecated `decision(ctx, transport).choose`
-helper keeps `decision/1`, so its completed steps still replay.
+[decision providers](decisions.md#identity)).
 
 Embedded equivalents are `forkFrom: { runId, stateDir?, reuse?, invalidate? }`,
 `resume: true, acceptCodeChange: true`, and `strictReplay: true`. Exported

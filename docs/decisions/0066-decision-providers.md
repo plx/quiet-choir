@@ -3,7 +3,9 @@
 - Status: accepted
 - Issue: #20
 - Amended by #650: why a score needs at least two levels, and what the upstream error reference
-  documents (see the last section)
+  documents (see the first amendment)
+- Amended by #649 on 2026-12-24: the reference helper is removed and its type names go to the
+  protocol; section 6 no longer applies (see the last section)
 - Builds on: [0027](0027-typed-harness-registry-and-integration-helpers.md) (one durable step per
   helper operation, lazy adapters, explicit configuration),
   [0025](0025-attempt-usage-and-run-budgets.md) (usage) and
@@ -155,3 +157,22 @@ says to retry 429 and 529 with backoff. That matches section 3: 429 and every 5x
 other listed codes are not. The reference documents no idempotency header, so
 `capabilities.idempotencyKey` is false by default in `jevCompatible` and exists for hosts that
 document one. Without it, a request repeated after a lost response may be billed twice.
+
+## Amendment: the reference helper is removed (#649, 2026-12-24)
+
+Section 6 deprecated `decision(ctx, transport).choose(...)` and kept its `decision/1` steps
+replayable. The helper is now removed, before any release, because nothing used it and it held the
+best names. The protocol types take them, so one concept has one name and all of them share the
+`Decision` prefix of `DecisionQuestions` and `DecisionAnswers`:
+
+| Before                                                | Now                                                   |
+| ----------------------------------------------------- | ----------------------------------------------------- |
+| `ProtocolQuestion`                                    | `DecisionQuestion`                                    |
+| `AnswerOf<Q>`                                         | `DecisionAnswer<Q>`                                   |
+| `ProviderTransport`                                   | `DecisionTransport`                                   |
+| `ProviderTransport{Request,Response,Context,Factory}` | `DecisionTransport{Request,Response,Context,Factory}` |
+
+There are no aliases. An unfinished run that completed a `decision/1` step cannot resume, because no
+code can produce that identity again. A `decision/1` step in an old record is an ordinary local step
+to `inspect`, the event lines and the fixture export. `decision/2`, the identity of `ctx.decide`,
+does not change.

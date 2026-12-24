@@ -56,14 +56,16 @@ try {
     `import {appendFileSync} from 'node:fs';
 import {defineWorkflow,z} from 'quiet-choir';
 import {defineHarness,runProcess} from 'quiet-choir/harness-kit';
-import {decision} from 'quiet-choir/decision';
+import {choice,defineDecisionProvider} from 'quiet-choir/decision';
 const third=defineHarness({name:'third',revision:1,options:z.object({prompt:z.string(),provider:z.string(),effort:z.enum(['brief','deep'])}), capabilities:{structuredOutput:'prompted',effort:['brief','deep']},access:()=> 'none',
  createAdapter(config){const {binary}=z.object({binary:z.string()}).parse(config); appendFileSync(${JSON.stringify(constructed)},'construct\\n');
  return {async invoke(request,signal,invocation){const result=await runProcess({binary,args:[],cwd:request.cwd,input:JSON.stringify(request.options),signal,timeoutMs:invocation?.policy?.timeoutMs??1000,maxOutputBytes:10000,killGraceMs:25,...(invocation?{trackProcess:invocation.trackProcess}: {})});if(result.code!==0)throw new Error(result.stderr);return{text:result.stdout,sessionId:null};}};},
  async probe(config,signal){const {binary}=z.object({binary:z.string()}).parse(config);const result=await runProcess({binary,args:['--version'],cwd:${JSON.stringify(directory)},input:'',signal:signal??new AbortController().signal,timeoutMs:1000,maxOutputBytes:10000,killGraceMs:25});if(result.code!==0)throw new Error(result.stderr);return{version:result.stdout.trim()};}});
-export default defineWorkflow({name:'custom-cli',version:'1',harnesses:[third],input:z.object({}),output:z.string(),async run(ctx){
- const route=await decision(ctx,async()=>({output:{answer:'fix',probabilities:{fix:1,skip:0}},usage:{inputTokens:1,outputTokens:1,costUsd:0.01}})).choose('route',{state:null,question:'route?',answers:['fix','skip']});
- const answer=await ctx.agent('third').value('answer',{prompt:route.answer,provider:'openai',effort:'deep',schema:z.object({answer:z.string()})});return answer.answer;}});`,
+const router=defineDecisionProvider({name:'router',revision:1,capabilities:{kinds:['choice'],maxOptions:255,levels:[2,10],idempotencyKey:false},
+ transport:()=>async()=>({body:{model:'router-1',answers:{route:{type:'choice',choice:'fix',probabilities:{fix:1,skip:0},confidence:1}},usage:{input_tokens:1,output_tokens:1}}})});
+export default defineWorkflow({name:'custom-cli',version:'1',harnesses:[third],decisions:[router],input:z.object({}),output:z.string(),async run(ctx){
+ const {route}=await ctx.decide('route',{state:null,questions:{route:choice({instructions:'route?',options:{fix:null,skip:null}})}});
+ const answer=await ctx.agent('third').value('answer',{prompt:route.choice,provider:'openai',effort:'deep',schema:z.object({answer:z.string()})});return answer.answer;}});`,
   );
   const validated = ok(['workflow', 'validate', source, '--json']);
   assert.equal(validated.workflow.harnesses.find((item) => item.name === 'third').revision, 1);

@@ -16,7 +16,7 @@ import {
   defineDecisionProvider,
   noul,
   type DecisionCapabilities,
-  type ProviderTransportRequest,
+  type DecisionTransportRequest,
 } from '../src/integrations/decision.js';
 import { checkedDefinition, describeWorkflow } from '../src/workflow/runtime/definition.js';
 import { digest } from '../src/workflow/runtime/json.js';
@@ -37,8 +37,8 @@ const state = { ticket: 42 };
 
 /** A provider whose transport records each request and answers every question. */
 function recording(name: string, defaultModel?: string) {
-  const requests: ProviderTransportRequest[] = [];
-  const factory = vi.fn(() => (request: ProviderTransportRequest) => {
+  const requests: DecisionTransportRequest[] = [];
+  const factory = vi.fn(() => (request: DecisionTransportRequest) => {
     requests.push(request);
     return Promise.resolve({
       body: {

@@ -25,9 +25,9 @@ the client that `github(ctx, { repo })` returns. Its context parameter widens to
 `Pick<WorkflowContext, 'exec' | 'poll' | 'step'>`.
 
 - **One step per op, identified by a version.** Each op is exactly one `ctx.step` under the caller's
-  ID, with the internal `identity: 'version'` that `decision.choose` uses and a version constant per
-  op (`github.comment/1` and so on). The input is the repository key and the normalized arguments;
-  the result schema is fixed. The callback's source text never enters identity, so a reformatted or
+  ID, with the internal `identity: 'version'` that `ctx.now` uses and a version constant per op
+  (`github.comment/1` and so on). The input is the repository key and the normalized arguments; the
+  result schema is fixed. The callback's source text never enters identity, so a reformatted or
   differently loaded helper cannot strand a run, and a deliberate behaviour change bumps the
   version. Policy (`timeoutMs` and `maxOutputBytes` per command, `retry` for the step) stays out of
   identity. Each step records `meta: { integration: 'github', op }`.

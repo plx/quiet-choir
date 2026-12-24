@@ -16,7 +16,9 @@ launch policy, which `--profile` and `--policy` may change on any resume, so the
 `access`, `harnessCapabilities` or a grant digest. Listing one looked like a grant control and
 checked nothing. `defineHarness` now refuses it, which also covers a raw declaration, since every
 registration passes through it. Forwarding limits into grants was rejected: it would change grant
-digests, and a pin on a value the operator may override protects nothing.
+digests, and a pin on a value the operator may override protects nothing. Amended by #649
+(2026-12-24): `quiet-choir/decision` no longer has the transport-injected reference helper named
+below. Its decision providers and `ctx.decide` are [ADR 0066](0066-decision-providers.md).
 
 ## Context
 

@@ -228,18 +228,18 @@ Completed `ctx.decide` steps export as `decisions` entries keyed by full step ID
 `answers`, the served `model` when one was recorded and the last attempt's known token counts as
 `usage`. A settled (`onError: 'return'`) or absorbed decision failure exports as `{ error, kind }`:
 the message without its `Decision provider <name>: ` prefix, which the replay adds again, and the
-kind except `unknown`, so export, replay and export give the same file. The legacy
-`decision().choose` helper's steps are not exported. Some edges are lossy: a failure that was not a
-`DecisionError` (such as a custom transport's plain `Error`) replays with the prefix added; a
-replayed `schema` failure keeps its kind and message but not the original raw body or issues; and a
-failed attempt's token counts and served model, the provider's other `usage` fields and the attempt
-count are not kept. A decision failure the workflow caught that was a fatal `ConfigurationError`,
-such as a transport factory that threw, exports no entry, so its replay under `--harness fixture`
-meets an unmatched decision, which is fatal configuration as the original was, instead of an error
-entry that `onError: 'return'` would settle. That too is read from the latest attempt's
-`failureOrigin`, so another library's error class that happens to be named `ConfigurationError`
-exports as the ordinary failure it was; for an attempt recorded before schema revision 22, the class
-name that starts the recorded stack decides. A run without decisions exports no `decisions` key.
+kind except `unknown`, so export, replay and export give the same file. Some edges are lossy: a
+failure that was not a `DecisionError` (such as a custom transport's plain `Error`) replays with the
+prefix added; a replayed `schema` failure keeps its kind and message but not the original raw body
+or issues; and a failed attempt's token counts and served model, the provider's other `usage` fields
+and the attempt count are not kept. A decision failure the workflow caught that was a fatal
+`ConfigurationError`, such as a transport factory that threw, exports no entry, so its replay under
+`--harness fixture` meets an unmatched decision, which is fatal configuration as the original was,
+instead of an error entry that `onError: 'return'` would settle. That too is read from the latest
+attempt's `failureOrigin`, so another library's error class that happens to be named
+`ConfigurationError` exports as the ordinary failure it was; for an attempt recorded before schema
+revision 22, the class name that starts the recorded stack decides. A run without decisions exports
+no `decisions` key.
 
 ## Command fixtures
 

@@ -170,6 +170,14 @@
   no longer end the run as `blocked`. An answer from GitHub that is no refusal, such as a 403 or a
   502, fails the run, and a resume tries again. A PR merged at another head fails the run for good,
   so start a new one if you still need it.
+- Breaking: remove the deprecated `decision(ctx, transport).choose` helper and give its type names
+  to the current decision types (#649; amends ADR 0066). Use `ctx.decide` with a decision provider.
+  In `quiet-choir/decision`, `ProtocolQuestion` is now `DecisionQuestion`, `AnswerOf` is
+  `DecisionAnswer`, and `ProviderTransport` with its `Request`, `Response`, `Context` and `Factory`
+  types is `DecisionTransport` with the same endings. There are no aliases. An unfinished run that
+  completed a `decision/1` step cannot resume; start it again. `inspect` and the event lines show
+  such a step as an ordinary step, so `op` in a step's `decision` object is always `decide`. The
+  identity of `ctx.decide` does not change.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

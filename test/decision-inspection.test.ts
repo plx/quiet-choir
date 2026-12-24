@@ -1,6 +1,6 @@
 // Completed decision steps in inspect and on their step.completed event lines (ADR 0066 section 5,
 // #653): the pure summarizer, the run summary and its text, the live --events line and the
-// follower's line, and a legacy decision/1 choose step. In-process providers only.
+// follower's line. In-process providers only.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,7 +17,6 @@ import {
 } from '../src/index.js';
 import {
   choice,
-  decision,
   defineDecisionProvider,
   noul,
   score,
@@ -25,11 +24,7 @@ import {
 } from '../src/integrations/decision.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
 import { recordEventLines } from '../src/workflow/loader/event-follow.js';
-import {
-  EventLineMemory,
-  WorkflowEventLog,
-  formatEventLine,
-} from '../src/workflow/loader/events.js';
+import { WorkflowEventLog } from '../src/workflow/loader/events.js';
 import type { EventLine } from '../src/workflow/loader/event-line.js';
 import { inspectRun, type RunSummary } from '../src/workflow/loader/inspection.js';
 import { summarizeDecisionStep } from '../src/workflow/runtime/decision-summary.js';
@@ -244,41 +239,7 @@ describe('summarizeDecisionStep', () => {
     } satisfies DecisionStepSummary);
   });
 
-  it('summarizes a legacy choose step from its answer and last attempt usage', () => {
-    const summary = summarizeDecisionStep(
-      record({
-        meta: { integration: 'decision', op: 'choose' },
-        output: { answer: 'yes', probabilities: { yes: 0.7, no: 0.3 } },
-        attemptHistory: [
-          {
-            usage: {
-              ...usage(4, 1),
-              provider: 'svc',
-              model: { requested: 'old', effective: null },
-            },
-          },
-          {
-            usage: {
-              ...usage(6, 2),
-              provider: 'svc',
-              model: { requested: 'm1', effective: ['x'] },
-            },
-          },
-        ],
-        attempts: 2,
-      }),
-    );
-    expect(summary).toEqual({
-      op: 'choose',
-      provider: 'svc',
-      requestedModel: 'm1',
-      servedModel: null,
-      questions: [{ name: 'answer', kind: 'choice', answer: 'yes' }],
-      usage: { attempts: 2, inputTokens: 10, outputTokens: 3 },
-    });
-  });
-
-  it('returns null for steps that are not completed decide or choose steps', () => {
+  it('returns null for steps that are not completed decide steps', () => {
     expect(summarizeDecisionStep(record({ status: 'failed' }))).toBeNull();
     expect(summarizeDecisionStep(record({ status: 'settled-failed' }))).toBeNull();
     expect(summarizeDecisionStep(record({ kind: 'exec' }))).toBeNull();
@@ -330,12 +291,8 @@ describe('summarizeDecisionStep', () => {
     ]);
     expect(odd?.questions[4]).not.toHaveProperty('level');
     expect(odd?.questions[7]).not.toHaveProperty('level');
-    for (const output of [null, 'text', 3, [], { answers: 'x' }, { answers: null }]) {
+    for (const output of [null, 'text', 3, [], { answers: 'x' }, { answers: null }])
       expect(summarizeDecisionStep(record({ output }))?.questions).toEqual([]);
-      expect(
-        summarizeDecisionStep(record({ output, meta: { integration: 'decision', op: 'choose' } })),
-      ).toMatchObject({ questions: [], servedModel: null });
-    }
     expect(summarizeDecisionStep(record({ attemptHistory: undefined }))?.usage).toEqual({
       attempts: 1,
       inputTokens: null,
@@ -644,97 +601,5 @@ describe('a redefined decision step', () => {
       provider: 'stub',
       requestedModel: 'new',
     });
-  });
-});
-
-describe('a legacy decision/1 choose run', () => {
-  it('inspects, formats and follows without error', async () => {
-    await runWorkflow(
-      defineWorkflow({
-        name: 'legacy',
-        version: '1',
-        input: z.null(),
-        output: z.unknown(),
-        run: async (ctx) =>
-          decision(ctx, () =>
-            Promise.resolve({
-              output: { answer: 'yes', probabilities: { yes: 0.75, no: 0.25 } },
-              usage: {
-                inputTokens: 4,
-                outputTokens: 1,
-                costUsd: null,
-                provider: 'svc',
-                model: { requested: 'm1', effective: null },
-              },
-            }),
-          ).choose('pick', { state: 'x', question: 'Ship?', answers: ['yes', 'no'] }),
-      }),
-      { runId: 'legacy', stateDir, input: null },
-    );
-    const { summary, run } = await inspectRun({ stateDir, runId: 'legacy' });
-    const entry = stepSummary(summary, 'pick');
-    expect(entry.decision).toEqual({
-      op: 'choose',
-      provider: 'svc',
-      requestedModel: 'm1',
-      servedModel: null,
-      questions: [{ name: 'answer', kind: 'choice', answer: 'yes' }],
-      usage: { attempts: 1, inputTokens: 4, outputTokens: 1 },
-    });
-    expect(entry.decision?.questions[0]).not.toHaveProperty('confidence');
-    const text = formatRunSummary({
-      ...summary,
-      steps: summary.steps.map((step) => ({ ...step, elapsedMs: null })),
-    });
-    expect(text).toContain(
-      'completed pick  decision svc m1 -> unknown  1 attempts, 4 in / 1 out tokens\n  answer choice yes',
-    );
-    const lines = recordEventLines(run, null, 'all').lines.map(
-      (line) => JSON.parse(line) as EventLine,
-    );
-    expect(lines.find((line) => line.ev === 'step.completed')?.msg).toBe(
-      'decision svc m1->- 4/1 tok 1 att: answer=yes',
-    );
-    // The live formatter agrees with the follower.
-    const live = formatEventLine(
-      {
-        type: 'step.completed',
-        at: '2026-10-01T12:00:00.000Z',
-        execution: 1,
-        runId: 'legacy',
-        stepId: 'pick',
-        attempt: 1,
-        decision: entry.decision ?? undefined,
-      } as WorkflowEvent,
-      new EventLineMemory(),
-    );
-    expect((JSON.parse(live ?? '{}') as EventLine).msg).toBe(
-      'decision svc m1->- 4/1 tok 1 att: answer=yes',
-    );
-  });
-
-  it('still inspects a legacy step that reported no usage', async () => {
-    await runWorkflow(
-      defineWorkflow({
-        name: 'legacy',
-        version: '1',
-        input: z.null(),
-        output: z.unknown(),
-        run: async (ctx) =>
-          decision(ctx, () =>
-            Promise.resolve({ output: { answer: 'no', probabilities: { yes: 0.1, no: 0.9 } } }),
-          ).choose('pick', { state: 'x', question: 'Ship?', answers: ['yes', 'no'] }),
-      }),
-      { runId: 'legacy-bare', stateDir, input: null },
-    );
-    const { summary, run } = await inspectRun({ stateDir, runId: 'legacy-bare' });
-    expect(stepSummary(summary, 'pick').decision).toMatchObject({
-      op: 'choose',
-      provider: null,
-      requestedModel: null,
-      usage: { attempts: 1, inputTokens: null, outputTokens: null },
-    });
-    expect(() => formatRunSummary(summary)).not.toThrow();
-    expect(() => recordEventLines(run, null, 'all')).not.toThrow();
   });
 });

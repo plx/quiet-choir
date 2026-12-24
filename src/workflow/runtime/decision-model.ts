@@ -56,10 +56,10 @@ export interface ScoreQuestion<L extends string = string> {
 }
 
 /** Any question of the protocol. */
-export type ProtocolQuestion = NoulQuestion | ChoiceQuestion | ScoreQuestion;
+export type DecisionQuestion = NoulQuestion | ChoiceQuestion | ScoreQuestion;
 
 /** A call's questions by name; each name keys its answer. */
-export type DecisionQuestions = Readonly<Record<string, ProtocolQuestion>>;
+export type DecisionQuestions = Readonly<Record<string, DecisionQuestion>>;
 
 /** The answer to a {@link NoulQuestion}. It has no `confidence`, as in the protocol. */
 export interface NoulAnswer {
@@ -90,7 +90,7 @@ export interface ScoreAnswer<L extends string = string> {
 }
 
 /** The answer type of question `Q`. */
-export type AnswerOf<Q> = Q extends NoulQuestion
+export type DecisionAnswer<Q> = Q extends NoulQuestion
   ? NoulAnswer
   : Q extends ChoiceQuestion<infer O>
     ? ChoiceAnswer<O>
@@ -100,7 +100,7 @@ export type AnswerOf<Q> = Q extends NoulQuestion
 
 /** The answers of a `ctx.decide` call, keyed like its questions. */
 export type DecisionAnswers<Q extends DecisionQuestions> = {
-  readonly [K in keyof Q]: AnswerOf<Q[K]>;
+  readonly [K in keyof Q]: DecisionAnswer<Q[K]>;
 };
 
 /** What a provider accepts; `ctx.decide` checks every call against it before any request. */
@@ -129,7 +129,7 @@ export interface DecisionProviderConfiguration {
 }
 
 /** One request a transport performs. */
-export interface ProviderTransportRequest {
+export interface DecisionTransportRequest {
   /** The requested model, or null to let the host choose. */
   readonly model: string | null;
   /** The state the questions refer to. */
@@ -141,7 +141,7 @@ export interface ProviderTransportRequest {
 }
 
 /** Per-request context a transport receives. */
-export interface ProviderTransportContext {
+export interface DecisionTransportContext {
   /** Aborted on cancellation or when the call's `timeoutMs` elapses; pass it to the request. */
   readonly signal: AbortSignal;
   /**
@@ -152,7 +152,7 @@ export interface ProviderTransportContext {
 }
 
 /** The raw response of one request; `ctx.decide` validates it. */
-export interface ProviderTransportResponse {
+export interface DecisionTransportResponse {
   /** The parsed JSON response body, in wire shape: every answer carries its question's `type`. */
   readonly body: unknown;
   /** The response text, kept as evidence when validation fails; defaults to `body` as JSON. */
@@ -165,19 +165,19 @@ export interface ProviderTransportResponse {
  * and reports no usage; once the transport returns its promise, the attempt counts under its
  * provider with unknown tokens until the response reports them.
  */
-export type ProviderTransport = (
-  request: ProviderTransportRequest,
-  context: ProviderTransportContext,
-) => Promise<ProviderTransportResponse>;
+export type DecisionTransport = (
+  request: DecisionTransportRequest,
+  context: DecisionTransportContext,
+) => Promise<DecisionTransportResponse>;
 
 /**
  * Create a provider's transport from its operator configuration. The runtime calls it lazily, at
  * most once per run, before the first live request; replay never calls it. A throw is a
  * configuration failure.
  */
-export type ProviderTransportFactory = (
+export type DecisionTransportFactory = (
   configuration: DecisionProviderConfiguration,
-) => ProviderTransport;
+) => DecisionTransport;
 
 /** A decision provider, as `defineDecisionProvider` returns it: plain frozen data. */
 export interface DecisionProviderDeclaration {
@@ -190,7 +190,7 @@ export interface DecisionProviderDeclaration {
   /** Model requested when neither the call nor the configuration names one, or null. */
   readonly defaultModel: string | null;
   /** Lazy transport factory. */
-  readonly transport: ProviderTransportFactory;
+  readonly transport: DecisionTransportFactory;
 }
 
 /** Options of one `ctx.decide` call over questions `Q`. */

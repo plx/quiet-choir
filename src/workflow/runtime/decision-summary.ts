@@ -31,13 +31,12 @@ export interface DecisionQuestionSummary {
 }
 
 /**
- * What `workflow inspect` and the `step.completed` event line show for a completed decision step:
- * a `ctx.decide` call, or a legacy `decision(ctx, transport).choose` call. Plain JSON, derived
- * from the step record by a pure function that never throws.
+ * What `workflow inspect` and the `step.completed` event line show for a completed `ctx.decide`
+ * step. Plain JSON, derived from the step record by a pure function that never throws.
  */
 export interface DecisionStepSummary {
-  /** `decide` for a `ctx.decide` step, `choose` for a legacy `decision/1` step. */
-  readonly op: 'decide' | 'choose';
+  /** The operation the step's `meta` labels it with. */
+  readonly op: 'decide';
   /**
    * The provider's declared name, from the latest attempt's usage and else the step's `meta`; null
    * when the record names none.
@@ -134,15 +133,14 @@ function question(name: string, raw: unknown): DecisionQuestionSummary {
 /**
  * The summary of a completed decision step, or null for every other step: one whose kind is not
  * `step`, that has not completed, or whose `meta` does not label it `decision` with the op
- * `decide` or `choose`. Failed and settled decision steps stay on the generic step line. Reads the
- * record only and never throws: malformed fields become null, `unknown` questions or an empty list.
+ * `decide`. Failed and settled decision steps stay on the generic step line. Reads the record only
+ * and never throws: malformed fields become null, `unknown` questions or an empty list.
  */
 export function summarizeDecisionStep(step: StepRecord): DecisionStepSummary | null {
   if (step.kind !== 'step' || step.status !== 'completed') return null;
   const meta: unknown = step.meta;
-  if (!plain(meta) || own(meta, 'integration') !== 'decision') return null;
-  const op = own(meta, 'op');
-  if (op !== 'decide' && op !== 'choose') return null;
+  if (!plain(meta) || own(meta, 'integration') !== 'decision' || own(meta, 'op') !== 'decide')
+    return null;
   const output: unknown = step.output;
   const history = Array.isArray(step.attemptHistory) ? step.attemptHistory : [];
   const usages = history.map((attempt) => (plain(attempt) ? attempt.usage : undefined));
@@ -161,33 +159,17 @@ export function summarizeDecisionStep(step: StepRecord): DecisionStepSummary | n
   const last = usages.at(-1);
   const lastUsage = plain(last) ? last : undefined;
   const lastModel = lastUsage ? own(lastUsage, 'model') : undefined;
-  if (op === 'decide') {
-    const answers = plain(output) ? own(output, 'answers') : undefined;
-    return {
-      op,
-      // The latest attempt's usage is authoritative; `meta` is the fallback. A recorded `requested`
-      // of null means the provider default, so only a missing model object falls back.
-      provider:
-        (lastUsage ? text(own(lastUsage, 'provider')) : null) ?? text(own(meta, 'provider')),
-      requestedModel: plain(lastModel)
-        ? text(own(lastModel, 'requested'))
-        : text(own(meta, 'model')),
-      servedModel: plain(output) ? text(own(output, 'model')) : null,
-      questions: plain(answers)
-        ? Object.keys(answers).map((name) => question(name, own(answers, name)))
-        : [],
-      ...reuse,
-      usage,
-    };
-  }
-  const chosen = plain(output) ? own(output, 'answer') : undefined;
+  const answers = plain(output) ? own(output, 'answers') : undefined;
   return {
-    op,
-    provider: lastUsage ? text(own(lastUsage, 'provider')) : null,
-    requestedModel: plain(lastModel) ? text(own(lastModel, 'requested')) : null,
-    servedModel: null,
-    questions:
-      typeof chosen === 'string' ? [{ name: 'answer', kind: 'choice', answer: chosen }] : [],
+    op: 'decide',
+    // The latest attempt's usage is authoritative; `meta` is the fallback. A recorded `requested`
+    // of null means the provider default, so only a missing model object falls back.
+    provider: (lastUsage ? text(own(lastUsage, 'provider')) : null) ?? text(own(meta, 'provider')),
+    requestedModel: plain(lastModel) ? text(own(lastModel, 'requested')) : text(own(meta, 'model')),
+    servedModel: plain(output) ? text(own(output, 'model')) : null,
+    questions: plain(answers)
+      ? Object.keys(answers).map((name) => question(name, own(answers, name)))
+      : [],
     ...reuse,
     usage,
   };

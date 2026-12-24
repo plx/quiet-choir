@@ -26,7 +26,7 @@ import {
   score,
   type DecisionCapabilities,
   type DecisionProviderDeclaration,
-  type ProviderTransportRequest,
+  type DecisionTransportRequest,
 } from '../src/integrations/decision.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
@@ -93,8 +93,8 @@ function workflow(
 }
 /** A provider whose transport records each request and answers every noul question. */
 function recording(name: string, defaultModel?: string) {
-  const requests: ProviderTransportRequest[] = [];
-  const factory = vi.fn(() => (request: ProviderTransportRequest) => {
+  const requests: DecisionTransportRequest[] = [];
+  const factory = vi.fn(() => (request: DecisionTransportRequest) => {
     requests.push(request);
     return Promise.resolve({
       body: {
@@ -581,6 +581,56 @@ describe('ctx.decide', () => {
         confidence: 1,
       },
     });
+  });
+
+  it('rejects a distribution that does not sum to one and tolerates float error', async () => {
+    const decided = (runId: string, probabilities: Record<string, number>) => {
+      const names = Object.fromEntries(Object.keys(probabilities).map((key) => [key, null]));
+      const best = Object.keys(probabilities)[0] ?? '';
+      server.script({
+        status: 200,
+        body: {
+          model: 'm',
+          answers: { route: { type: 'choice', choice: best, probabilities, confidence: 0.5 } },
+        },
+      });
+      return runWorkflow(
+        workflow([jev()], (ctx) =>
+          ctx.decide('ask', {
+            state: null,
+            questions: { route: choice({ instructions: 'Route?', options: names }) },
+          }),
+        ),
+        options({ runId }),
+      );
+    };
+    await expect(decided('short', { fix: 0.2, skip: 0.2 })).rejects.toThrow(
+      'Probabilities must sum to 1',
+    );
+    expect((await readRun({ stateDir, runId: 'short' })).steps['ask']).toMatchObject({
+      status: 'failed',
+      output: null,
+    });
+    // 0.7 + 0.2 + 0.1 is 0.9999999999999999 in binary floating point.
+    expect((await decided('float', { a: 0.7, b: 0.2, c: 0.1 })).status).toBe('completed');
+  });
+
+  it('sends the state and questions as they were when the call was made', async () => {
+    const { provider, requests } = recording('a');
+    const state = { items: ['a'] };
+    const questions = { refund: { ...refund } };
+    await runWorkflow(
+      workflow([provider], (ctx) => {
+        const pending = ctx.decide('ask', { state, questions });
+        state.items.push('caller');
+        Object.assign(questions.refund, { instructions: 'Changed by the caller' });
+        return pending;
+      }),
+      options(),
+    );
+    expect(requests.map((request) => [request.state, request.questions])).toEqual([
+      [{ items: ['a'] }, { refund: { ...refund } }],
+    ]);
   });
 
   it('strips a confidence a server sends for a noul answer', async () => {

@@ -11,7 +11,7 @@ import type {
   DecisionProviderConfiguration,
   DecisionProviderDeclaration,
   DecisionQuestions,
-  ProviderTransport,
+  DecisionTransport,
 } from './decision-model.js';
 import {
   checkDecisionCapabilities,
@@ -90,7 +90,7 @@ export type DecisionFixture = (request: DecisionFixtureRequest) => DecisionFixtu
 /** Resolve providers and build their transports lazily for one run. @internal */
 export class DecisionProviders {
   readonly #configurations: DecisionConfigurations;
-  readonly #transports = new WeakMap<DecisionProviderDeclaration, ProviderTransport>();
+  readonly #transports = new WeakMap<DecisionProviderDeclaration, DecisionTransport>();
   readonly #failures = new WeakMap<DecisionProviderDeclaration, ConfigurationError>();
   /** The fixture answerer; when set, no transport is ever built. */
   public readonly fixture: DecisionFixture | undefined;
@@ -151,7 +151,7 @@ export class DecisionProviders {
    * The provider's transport, created on first use; a factory failure is cached and rethrown as a
    * {@link ConfigurationError}, so it is never settled or retried.
    */
-  public transport(declaration: DecisionProviderDeclaration): ProviderTransport {
+  public transport(declaration: DecisionProviderDeclaration): DecisionTransport {
     const cached = this.#transports.get(declaration);
     if (cached) return cached;
     const failed = this.#failures.get(declaration);
@@ -172,8 +172,8 @@ export class DecisionProviders {
       this.#failures.set(declaration, error);
       throw error;
     }
-    this.#transports.set(declaration, transport as ProviderTransport);
-    return transport as ProviderTransport;
+    this.#transports.set(declaration, transport as DecisionTransport);
+    return transport as DecisionTransport;
   }
 }
 
@@ -340,7 +340,7 @@ export function prepareDecision(
         // reports them. Reported before any await, so a checkpoint saved while the request is in
         // flight keeps the provider and model if the process dies.
         reportUsage(decisionUsage(provider, model, null));
-        let response: Awaited<ReturnType<ProviderTransport>>;
+        let response: Awaited<ReturnType<DecisionTransport>>;
         try {
           response = await pending;
         } catch (cause) {
