@@ -130,7 +130,7 @@
   resume would be refused, they give the flag, also for a suspended or stale run. `error.details` of
   a failure that a run cap caused also has `metric`, `stepId`, `observed` and `limit`.
 - Do not retry an agent call by default when a new session would most likely fail the same way
-  (#23). `retry` without `on` no longer repeats `schema`, `turn-limit`, `budget-limit`,
+  (#23). `retry` without `on` no longer repeats `schema`, `no-report`, `turn-limit`, `budget-limit`,
   `output-limit`, `permission` and `authentication` for agent calls. **Name a kind in `retry.on` to
   keep retrying it.** Commands, steps and decisions keep their default.
 - Class Claude's own give-up on structured output as `schema` instead of `unknown` (#23), and save

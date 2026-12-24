@@ -70,8 +70,9 @@ Replay returns the saved numbers. A raised cap, or spend after the reading, show
 ID. A fork that reuses the step keeps the source run's numbers.
 
 Unknown spend stays visible. `costUsd` adds up only reported costs, is null when none was reported,
-and stands beside `unknownCostAttempts`. There is no `remaining` field, because a remainder would
-count unknown spend as zero. The caller decides what unknown means.
+and stands beside `unknownCostAttempts`. The cost cap adds an assumed cost for those (see the
+amendment below), but a reading reports what is known. There is no `remaining` field, because a
+remainder would count unknown spend as zero. The caller decides what unknown means.
 
 Declined with #17:
 
@@ -108,11 +109,11 @@ just before the harness is called. So a runner that dies leaves the right reason
 attempt that only waited for an agent slot.
 
 **Two equal failures stop a step at once.** Each failure has a fingerprint: for `schema` the broken
-rules and their places without list positions, for other kinds the kind and the message without
-numbers, IDs and paths. It is computed from the saved attempts and not stored. After two equal ones
-in a row, no third session starts. Rate limits, overloads and stopped sessions are passed over.
-Raising the limit above the default switches this rule off, because it is an order for more
-sessions. That way one flag answers both refusals.
+rules and their places without list positions, for `no-report` and `declined` (#24) the kind alone,
+and for other kinds the kind and the message without numbers, IDs and paths. It is computed from the
+saved attempts and not stored. After two equal ones in a row, no third session starts. Rate limits,
+overloads and stopped sessions are passed over. Raising the limit above the default switches this
+rule off, because it is an order for more sessions. That way one flag answers both refusals.
 
 **Where it stops.** Before the first attempt of an execution, the refusal is the run-budget stop
 described above, so a `catch` or a settled map cannot hide it. Inside a retry loop, the rule only

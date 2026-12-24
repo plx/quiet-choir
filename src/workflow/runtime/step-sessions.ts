@@ -109,12 +109,21 @@ function counts(attempt: AttemptRecord): boolean {
   return !(attempt.status === 'failed' && loadKinds.includes(attempt.errorKind)) || worked(attempt);
 }
 
+/** Whether a word has a digit, then a letter, then a digit, as UUIDs and hashes have. */
+function looksLikeId(word: string): boolean {
+  const first = word.search(/\d/u);
+  const letter = first < 0 ? -1 : word.slice(first).search(/[a-z]/iu);
+  return letter >= 0 && /\d/u.test(word.slice(first + letter));
+}
+
 /** A failure message without what differs between two sessions: IDs, paths and numbers. */
 function plain(text: string): string {
+  // One pass per pattern, with the test inside the callback: a pattern that looks ahead for a digit,
+  // a letter and a digit takes cubic time on text such as `1-1-1-…`.
   return text
     .slice(0, 4096)
-    .replace(/[^\s'"`()<>,;]*[\\/][^\s'"`()<>,;]*/gu, '<path>')
-    .replace(/\b(?=[\w-]*\d[\w-]*[a-z][\w-]*\d)[\w-]{8,}\b/giu, '<id>')
+    .replace(/[^\s'"`()<>,;]+/gu, (part) => (/[\\/]/u.test(part) ? '<path>' : part))
+    .replace(/[\w-]{8,}/gu, (part) => (looksLikeId(part) ? '<id>' : part))
     .replace(/\d+(?:[.,]\d+)*/gu, '#')
     .replace(/\s+/gu, ' ')
     .trim();
@@ -137,6 +146,8 @@ function failureFingerprint(attempt: AttemptRecord): string | null {
   const { errorKind: kind, validationIssues: issues } = attempt;
   if (attempt.status !== 'failed' || kind === undefined || kind === 'cancelled') return null;
   if (loadKinds.includes(kind)) return null;
+  // An agent words its reason or its last message differently each time.
+  if (kind === 'declined' || kind === 'no-report') return kind;
   return kind === 'schema' && issues?.length
     ? `${kind}\n${[...new Set(issues.map(brokenRule))].sort().join('\n')}`
     : `${kind}\n${plain(attempt.error ?? '')}`;
@@ -231,6 +242,8 @@ export function describeStepSessions(stepId: string, refusal: StepSessionRefusal
  */
 const ownCauses: readonly (ErrorKind | null)[] = [
   'schema',
+  'no-report',
+  'declined',
   'invalid-request',
   'permission',
   'turn-limit',
@@ -245,6 +258,10 @@ function remedy(kind: ErrorKind | null, stepId: string): string {
   switch (kind) {
     case 'schema':
       return `Change the prompt or schema of ${stepId}`;
+    case 'no-report':
+      return `Change the prompt of ${stepId}, so that its agent hands in an answer`;
+    case 'declined':
+      return `Give ${stepId} what its agent said it was missing, or change its prompt`;
     case 'invalid-request':
       return `Change the model or options of ${stepId}`;
     case 'authentication':

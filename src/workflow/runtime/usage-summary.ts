@@ -256,7 +256,7 @@ export function summarizeUsage(run: RunRecord): UsageSummary {
 
 /**
  * Add up what the agent attempts and the helper reports of `run` cost. The run cost cap and
- * `ctx.budget` both read it, so they compare the same sum. @internal
+ * `ctx.budget` both read it; the cap adds {@link unreportedCostCeiling}. @internal
  */
 export function summarizeSpend(run: RunRecord): BudgetSpend {
   const agents = summarizeUsage(run);

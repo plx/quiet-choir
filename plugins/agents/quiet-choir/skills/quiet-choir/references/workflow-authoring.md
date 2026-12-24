@@ -280,9 +280,9 @@ calls. `retry.on` limits retries to listed error kinds; `'transient'` stands for
 `overloaded`, `timeout`, and `idle-timeout`, and can be combined with other kinds. Omit `on` to
 retry all effect failures except cancellation, configuration, checkpoint-write, and
 `invalid-request` failures. An agent call then also leaves out what a new session would most likely
-repeat: `schema`, `turn-limit`, `budget-limit`, `output-limit`, `permission` and `authentication`.
-List a kind to retry it, or use `[]` to retry none. Two equal failures in a row, or three sessions
-of one step, end the retries of an agent call
+repeat: `schema`, `no-report`, `turn-limit`, `budget-limit`, `output-limit`, `permission` and
+`authentication`. List a kind to retry it, or use `[]` to retry none. Two equal failures in a row,
+or three sessions of one step, end the retries of an agent call
 ([limit the sessions of one step](usage-budgets.md#limit-the-sessions-of-one-step)). `transient` is
 only a filter: saved failures and attempts never have that kind. `declined`, an agent that said it
 cannot do the task, is never retried. Harness process failures (`process`, including any CLI launch

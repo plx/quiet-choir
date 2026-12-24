@@ -219,6 +219,27 @@ describe('two equal failures in a row', () => {
     ).toBeUndefined();
   });
 
+  it('compares a missing and a declined report by kind alone', () => {
+    for (const errorKind of ['no-report', 'declined'] as const) {
+      const words = (error: string) => attempt({ errorKind, error });
+      const refused = refusal([words('I had no access.'), words('The file is missing.')]);
+      expect(refused?.sessions.repeated).toBe(errorKind);
+      expect(refused && refusalAdvice('plan', refused)).toMatchObject({
+        errorKind,
+        newCount: true,
+      });
+    }
+    expect(
+      refusal([attempt({ errorKind: 'no-report' }), attempt({ errorKind: 'declined' })]),
+    ).toBeUndefined();
+  });
+
+  it('reads a long message in linear time', () => {
+    // A look-ahead for a digit, a letter and a digit took about 15 s on this text.
+    const error = `cannot parse ${'1-'.repeat(2048)}`;
+    expect(refusal([attempt({ error }), attempt({ error })])?.reason).toBe('repeated');
+  });
+
   it('looks past attempts that say nothing about the step, and only within one count', () => {
     const failed = { error: 'same' };
     const between: Partial<AttemptRecord>[] = [

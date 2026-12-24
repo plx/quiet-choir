@@ -589,9 +589,9 @@ includes failures that belong to the prompt, the schema or a limit. The next ses
 prompt and the same limits, pays for all the work again, and most likely ends the same way.
 
 - **The default for agent calls.** Without `on`, an agent call no longer retries `schema`,
-  `turn-limit`, `budget-limit`, `output-limit`, `permission` and `authentication`, besides
-  `invalid-request`. Naming a kind in `on` still retries it. `unknown` is still retried, because a
-  lost connection is saved as that. Commands, steps and decisions keep their default.
+  `no-report`, `turn-limit`, `budget-limit`, `output-limit`, `permission` and `authentication`,
+  besides `invalid-request`. Naming a kind in `on` still retries it. `unknown` is still retried,
+  because a lost connection is saved as that. Commands, steps and decisions keep their default.
 - **The step limit ends retries.** `classifyAttemptFailure` gets the fact that a step may start no
   further session
   ([ADR 0025](0025-attempt-usage-and-run-budgets.md#amendment-a-limit-on-the-sessions-of-one-step-23)).

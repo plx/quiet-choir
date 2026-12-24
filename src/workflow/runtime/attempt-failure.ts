@@ -85,6 +85,7 @@ export interface AttemptFailure {
 export const repeatingAgentKinds: readonly ErrorKind[] = [
   'invalid-request',
   'schema',
+  'no-report',
   'turn-limit',
   'budget-limit',
   'output-limit',

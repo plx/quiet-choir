@@ -103,8 +103,9 @@ have these fields:
 | `unknownTokenAttempts`        | Attempts without a reported input or output count                            |
 
 `caps` has the run's `maxRunCostUsd` and `maxRunAgentAttempts` at that moment, null when unlimited.
-Cost and tokens include what helpers and `ctx.decide` reported, so `run.costUsd` is the number that
-the cost cap compares, and `run.agentAttempts` is the one the attempt cap compares.
+Cost and tokens include what helpers and `ctx.decide` reported. `run.agentAttempts` is the number
+that the attempt cap compares. The cost cap compares `run.costUsd` plus the `maxBudgetUsd` of each
+ended session that reported no cost, so it can stop a run while `run.costUsd` is still below it.
 
 **`costUsd` is not the whole bill while `unknownCostAttempts` is above zero.** Codex reports no
 cost, so every Codex call is unknown, and so are a call that is still running and one that ended
@@ -239,10 +240,11 @@ Step plan failed twice in the same way (items.*.id: should be numbered). 2 sessi
 ```
 
 Two `schema` failures are equal when the same rules are broken at the same places, whatever the list
-positions and numbers are. Other failures are equal when their kind and message are, without
-numbers, IDs and paths. Rate limits, overloads and stopped sessions are passed over. This rule is
-off while the limit is above 3 or `off`, because that asks for more sessions than a step normally
-gets.
+positions and numbers are. A `no-report` equals another `no-report`, and a `declined` another
+`declined`, because an agent words those differently each time. Other failures are equal when their
+kind and message are, without numbers, IDs and paths. Rate limits, overloads and stopped sessions
+are passed over. This rule is off while the limit is above 3 or `off`, because that asks for more
+sessions than a step normally gets.
 
 After a failure that does not pass by itself, `recoveryHint` and `next` say what to change or fix
 first ([next commands](cli-contract.md#next-commands)). When the step has no session left, they give

@@ -48,7 +48,9 @@ null when unlimited.
 
 - `costUsd` adds up reported costs only. It is null when no attempt reported one, and a lower bound
   while `unknownCostAttempts` is above zero. Every Codex call is unknown, and so is a call that
-  still runs. There is no price list; limit Codex work by attempts, rounds or tokens.
+  still runs. There is no price list; limit Codex work by attempts, rounds or tokens. The cost cap
+  also counts the `maxBudgetUsd` of each ended session that reported no cost, so it can stop a run
+  while `run.costUsd` is still below it.
 - Always give a budget loop a round limit too. A rehearsal reports no usage, so only the round limit
   ends the loop there, unless its fixture rules carry `usage`.
 - A fork that reuses the step gets the source run's numbers; its own spend starts at zero.
@@ -125,8 +127,8 @@ branch on replay.
 ## Limit the sessions of one step
 
 An agent step gets at most 3 sessions with an unchanged prompt, schema, model and effort, over all
-retries, resumes, ticks and crashes of the run. It gets only 2 when both fail in the same way. After
-that the run fails before another session starts:
+retries, resumes, ticks and crashes of the run. It gets only 2 when both fail in the same way (two
+`no-report` or two `declined` always do). After that the run fails before another session starts:
 
 ```text
 Step plan failed twice in the same way (items.*.id: should be numbered). 2 sessions, $9.40. Change the prompt or schema of plan, or pass --max-step-agent-attempts 4.
