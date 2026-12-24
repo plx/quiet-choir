@@ -338,7 +338,8 @@ describe('two equal failures in a row', () => {
         retry: { maxAttempts: 3, delayMs: 0, on: ['schema'] },
       }),
     );
-    const { errors, record } = await executions(runs, typed, options(stateDir, broken), 1);
+    const base = { ...options(stateDir, broken), fingerprint: 'one' };
+    const { errors, record } = await executions(runs, typed, base, 1);
     expect(broken.prompts).toHaveLength(2);
     // The retries end with the step's own failure; the resume is refused.
     expect(cause(errors[0])).toBeInstanceOf(z.ZodError);
@@ -350,7 +351,7 @@ describe('two equal failures in a row', () => {
     expect(next[0]?.why).toMatch(/^Change the prompt or schema of plan first, then resume\./u);
     expect(next[1]?.argv.slice(-2)).toEqual(['--max-step-agent-attempts', '4']);
     // The flag it names admits the session.
-    const admitted = { ...options(stateDir, broken), resume: true, maxStepAgentAttempts: 4 };
+    const admitted = { ...base, resume: true, maxStepAgentAttempts: 4 };
     await executions(runs, typed, admitted, 0);
     expect(broken.prompts).toHaveLength(4);
   });
@@ -390,6 +391,45 @@ describe('two equal failures in a row', () => {
       'Step plan has had 3 sessions ($3.00): schema, schema, schema. Not starting another. Change the prompt or schema of plan (a changed refinement alone starts no new count), or pass --max-step-agent-attempts 4.',
     );
     expect(new Set(attempts(record, 'plan').map(({ fingerprint }) => fingerprint)).size).toBe(1);
+  });
+
+  it('says that a changed refinement does not help a run that knows no source', async ({
+    stateDir,
+    runs,
+  }) => {
+    const harness = agent(() => '{"id":"A"}');
+    const starting = (letter: string) =>
+      workflow((ctx) =>
+        ctx.claude.value('plan', {
+          prompt: 'plan',
+          schema: z.object({ id: z.string().refine((id) => id.startsWith(letter)) }),
+        }),
+      );
+    const base = options(stateDir, harness);
+    await executions(runs, starting('T'), base, 1);
+    const edited = { ...base, resume: true, acceptCodeChange: true };
+    const { record } = await executions(runs, starting('A'), edited, 0);
+    expect(harness.prompts).toHaveLength(2);
+    expect(record.error).toContain(
+      'Change the prompt or schema of plan (a changed refinement alone starts no new count), or pass',
+    );
+    expect(record.recoveryHint).toMatch(/^A changed prompt, schema, model or limit starts/u);
+  });
+
+  it('starts the third session with a time limit of the program in env.set', async ({
+    stateDir,
+    runs,
+  }) => {
+    const harness = agent(() => failure('timeout', 'Request timed out'));
+    const base = options(stateDir, harness);
+    const { record } = await executions(runs, plan, base, 2);
+    expect(harness.prompts).toHaveLength(2);
+    expect(record.error).toContain('set the limit that the error names in env.set of plan');
+    const longer = workflow((ctx) =>
+      ctx.claude.text('plan', { prompt: 'plan', env: { set: { API_TIMEOUT_MS: '900000' } } }),
+    );
+    await executions(runs, longer, { ...base, resume: true }, 0);
+    expect(harness.prompts).toHaveLength(3);
   });
 
   it('settles the second failure of a call with onError return', async ({ stateDir, runs }) => {

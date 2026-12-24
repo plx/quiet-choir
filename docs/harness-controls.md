@@ -351,7 +351,10 @@ when an answer stalls. Beside the HTTP status, the adapter reads these values of
 Every other value says nothing about the kind, also one that a later version adds. Without the field
 the adapter reads the fixed sentences `Request timed out` (2.1.283) and
 `API Error: stream idle: no bytes for <n>ms` (2.1.283, 2.1.335 and 2.1.358) as `timeout`. For such a
-`timeout`, raising the step's `timeoutMs` does not help: the limit is Claude Code's own.
+`timeout`, raising the step's `timeoutMs` does not help: the limit is Claude Code's own. Set it in
+the call's `env.set`. That also changes the step, so a step with
+[no session left](usage-and-budgets.md#limit-the-sessions-of-one-step) gets a new count, which a
+change in your shell does not give.
 
 ## Failure kinds of Codex calls
 

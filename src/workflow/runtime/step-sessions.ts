@@ -2,8 +2,9 @@
  * Pure rules for how many sessions one agent step may start, following
  * [ADR 0025](../../../docs/decisions/0025-attempt-usage-and-run-budgets.md).
  *
- * A session is one attempt in which an agent ran. The rules read only the step's saved attempts, so
- * a retry, a resume, `workflow tick` and the advice after a failure all count alike:
+ * A session is one attempt in which an agent ran. The rules read only the step's saved attempts and
+ * the code changes that the run accepted, so a retry, a resume, `workflow tick` and the advice after a
+ * failure all count alike:
  *
  * - Only attempts with the same definition count: the same fingerprint, requested model and effort.
  * - Raising the limit that ended the last session starts a new count.
@@ -229,9 +230,9 @@ export function stepSessions(
 
 /**
  * Decide whether a step may start another session, from its saved attempts, the definition and policy
- * the session would run with, and the code changes accepted so far. Undefined admits it. `limit` null switches both rules off, and
- * a limit above the default switches off the rule about equal failures, because it asks for more
- * sessions than a step normally gets. @internal
+ * the session would run with, and the code changes accepted so far. Undefined admits it. `limit` null
+ * switches both rules off, and a limit above the default switches off the rule about equal failures,
+ * because it asks for more sessions than a step normally gets. @internal
  */
 export function stepSessionRefusal(
   history: readonly AttemptRecord[] | undefined,
@@ -289,23 +290,24 @@ const ownCauses: readonly (ErrorKind | null)[] = [
 
 /**
  * What a person has to do about each kind of failure before the same session can do better. After a
- * refusal it is also what admits that session without a higher limit.
+ * refusal it is also what admits that session without a higher limit: `anything` when every accepted
+ * code change does, and `definition` when only a change of the step's own definition or limits does.
  */
 function remedy(
   kind: ErrorKind | null,
   stepId: string,
-  refused?: StepSessionRefusal['reason'],
+  admits?: 'anything' | 'definition',
 ): string {
   switch (kind) {
     case 'schema':
       return `Change the prompt or schema of ${stepId}${
         // A refinement is in no JSON Schema, so the definition stays the same without it.
-        refused === 'limit' ? ' (a changed refinement alone starts no new count)' : ''
+        admits === 'definition' ? ' (a changed refinement alone starts no new count)' : ''
       }`;
     case 'no-report':
       return `Change the prompt of ${stepId}, so that its agent hands in an answer`;
     case 'declined':
-      return refused === undefined
+      return admits === undefined
         ? `Give ${stepId} what its agent said it was missing, or change its prompt`
         : `Change the prompt or tools of ${stepId}, so that its agent has what it said it was missing`;
     case 'invalid-request':
@@ -321,8 +323,11 @@ function remedy(
     case 'output-limit':
       return `Raise maxRetainedBytes or change the prompt of ${stepId}`;
     case 'timeout':
-      // A program has time limits of its own too, and its message says so.
-      return `Raise timeoutMs, or the limit that the error names, or change the prompt of ${stepId}`;
+      // A program has time limits of its own too, and its message says so. They are variables of its
+      // environment, and the run sees a change there only in the call.
+      return admits === undefined
+        ? `Raise timeoutMs, or the limit that the error names, or change the prompt of ${stepId}`
+        : `Raise timeoutMs, set the limit that the error names in env.set of ${stepId}, or change its prompt`;
     case 'idle-timeout':
       return `Raise idleTimeoutMs or change the prompt of ${stepId}`;
     case 'rate-limit':
@@ -336,7 +341,7 @@ function remedy(
 }
 
 /** What {@link failedStepAdvice} and {@link resumeAdvice} read of a run. */
-interface AdvisedRun extends Pick<RunRecord, 'steps' | 'worktrees' | 'codeChanges'> {
+interface AdvisedRun extends Pick<RunRecord, 'workflow' | 'steps' | 'worktrees' | 'codeChanges'> {
   readonly runBudget?: RunBudgetPolicy;
   readonly rootCause?: RootCause | null;
   readonly budgetStop?: RunBudgetStop;
@@ -357,8 +362,8 @@ export interface StepAdvice {
   readonly newCount: boolean;
   /** Set when a resume without a change is refused: the flag value that admits one. */
   readonly nextLimit?: number;
-  /** Set with `nextLimit`: the rule that refuses. After `repeated`, any code change admits a session. */
-  readonly refused?: StepSessionRefusal['reason'];
+  /** Set with `nextLimit` when every accepted code change admits a session, not only `change`. */
+  readonly anyCodeChange?: true;
   /**
    * Set when the last session's last report was refused and is saved: if only the schema changes and
    * accepts it, a resume finishes the step without a session (`saved-report.ts`).
@@ -367,23 +372,31 @@ export interface StepAdvice {
 }
 
 function adviceFor(
+  { workflow }: Pick<AdvisedRun, 'workflow'>,
   stepId: string,
   errorKind: ErrorKind | null,
   refusal?: Pick<StepSessionRefusal, 'reason' | 'nextLimit'>,
 ): StepAdvice {
+  // An embedding application that passes neither `source` nor `fingerprint` has no edit to accept.
+  const anything = refusal?.reason === 'repeated' && workflow.identity?.code != null;
   return {
     stepId,
     errorKind,
-    change: remedy(errorKind, stepId, refusal?.reason),
+    change: remedy(errorKind, stepId, refusal && (anything ? 'anything' : 'definition')),
     newCount: ownCauses.includes(errorKind),
-    ...(refusal === undefined ? {} : { nextLimit: refusal.nextLimit, refused: refusal.reason }),
+    ...(refusal === undefined ? {} : { nextLimit: refusal.nextLimit }),
+    ...(anything ? { anyCodeChange: true } : {}),
   };
 }
 
 /** Advice for a step that may start no further session, from the sessions that count. @internal */
-export function refusalAdvice(stepId: string, refusal: StepSessionRefusal): StepAdvice {
+export function refusalAdvice(
+  run: Pick<AdvisedRun, 'workflow'>,
+  stepId: string,
+  refusal: StepSessionRefusal,
+): StepAdvice {
   const end = refusal.sessions.ends.at(-1) ?? 'interrupted';
-  return adviceFor(stepId, end === 'interrupted' ? null : end, refusal);
+  return adviceFor(run, stepId, end === 'interrupted' ? null : end, refusal);
 }
 
 /**
@@ -399,7 +412,7 @@ export function failedStepAdvice(
   if (cause?.kind === 'budget')
     return stop?.metric === 'maxStepAgentAttempts'
       ? {
-          ...adviceFor(stop.stepId, stop.errorKind ?? null, {
+          ...adviceFor(run, stop.stepId, stop.errorKind ?? null, {
             reason: stop.observed < stop.limit ? 'repeated' : 'limit',
             nextLimit: stop.nextLimit ?? stop.observed + 1,
           }),
@@ -444,9 +457,9 @@ function stepAdvice(run: AdvisedRun, stepId: string): StepAdvice | undefined {
   const limit = stepAgentAttemptLimit(run.runBudget);
   const refusal = stepSessionRefusal(step.attemptHistory, last, limit, run.codeChanges);
   if (refusal !== undefined)
-    return { ...refusalAdvice(stepId, refusal), ...refusedReport(run, stepId) };
+    return { ...refusalAdvice(run, stepId, refusal), ...refusedReport(run, stepId) };
   const errorKind = last.endedBy === undefined ? (last.errorKind ?? null) : null;
   return step.status !== 'failed' || isTransientErrorKind(errorKind)
     ? undefined
-    : { ...adviceFor(stepId, errorKind), ...refusedReport(run, stepId) };
+    : { ...adviceFor(run, stepId, errorKind), ...refusedReport(run, stepId) };
 }

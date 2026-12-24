@@ -198,7 +198,7 @@ export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined
         return `${
           step.newCount
             ? `${
-                step.refused === 'repeated'
+                step.anyCodeChange
                   ? 'Any accepted code change admits another session'
                   : 'A changed prompt, schema, model or limit starts a new count'
               }: edit the workflow and resume with --resume --accept-code-change, or raise the limit.`

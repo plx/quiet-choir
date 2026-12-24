@@ -154,7 +154,8 @@ sessions still count toward the limit, so an agent that edits and resumes in a l
 A mapper that a settled map accepted (an entry with `map`) does not count: it is recorded in the
 middle of an execution, together with the change of the source that contains it. The messages name
 what helps in each case: after three sessions they say that a changed refinement alone starts no new
-count.
+count. They say it after two equal failures as well when an embedding application passes neither
+`source` nor `fingerprint`, because such a run has no code change to accept.
 
 Counting only tick's own kills in its crash counter would have been smaller. It would do nothing
 about an operator, often an agent, who follows the advice to resume.
