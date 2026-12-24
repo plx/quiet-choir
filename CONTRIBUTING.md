@@ -558,8 +558,6 @@ CI, and no agent may run it for you. It says what it can cost at most and waits 
 the issue, with the reason of every call that was not accepted. After such a call it also keeps the
 run with its transcripts, and prints where it is.
 
-## Paid experiments
-
 `npm run experiment:review` (after `npm run build`) lets the Codex installed on your machine review
 a small prepared change three times, with your login (#670): once with a planted bug, once without
 one, and once with a `focus`. It shows what a loopback API cannot: what a real model replies, and

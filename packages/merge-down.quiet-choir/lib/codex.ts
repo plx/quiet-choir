@@ -3,6 +3,7 @@
 // rounds share the PR worktree. It runs no tests: the check suite does. The step ID holds the head,
 // the model and the effort, so a resumed run reuses a finished review.
 import type { AgentResult, Review, ReviewFinding, Settled, WorkflowContext } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
 import type { MergeDownInput } from '../contracts.js';
 
 const MINUTE = 60_000;
@@ -93,9 +94,9 @@ function readReview(
 
 /**
  * Review head `sha` against `origin/<base>`, as the step `codex/<label>/<sha>/<model>/<effort>`. A
- * failure is returned in `error`, and the gate goes on without the review, except for a used-up usage
- * window and an overloaded provider: they only say "not now", so they stop the run, and a resume
- * reviews the head again (#920). A head that changes nothing stops the run for good, so the workflow
+ * failure is returned in `error`, and the gate goes on without the review, except for the kinds in
+ * `std.patterns.throwOn`, such as a used-up usage window or an expired login: they only say "not
+ * now", so they stop the run, and a resume reviews the head again (#920). A head that changes nothing stops the run for good, so the workflow
  * blocks such a PR before.
  */
 export async function localCodexReview(
@@ -114,7 +115,7 @@ export async function localCodexReview(
       target: { base: `origin/${base}` },
       worktree: { base: sha, access: 'read' },
       onError: 'return',
-      throwOn: ['rate-limit', 'overloaded'],
+      throwOn: std.patterns.throwOn,
     }),
   );
 }

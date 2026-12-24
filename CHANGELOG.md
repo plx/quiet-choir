@@ -203,19 +203,6 @@
   `Error: Not logged in. ...` on stderr, and the call had the kind `protocol`. A retry policy or
   workflow that names `authentication` now sees all of them, as it already did for an HTTP 401. A
   failure of the login server itself (`Failed to refresh token: 500 ...`) stays `unknown`.
-- Run Codex's own code review as an agent step (part of #670; new ADR 0072, amends ADR 0031 and
-  0063). `ctx.codex.review(id, { target, focus? })` reviews commits and returns a typed `Review`: a
-  verdict, a summary and findings with severity, file and line. The step has a role, limits,
-  retries, a worktree and a token count, which a `codex review` command did not have. The target is
-  `{ base }` or `{ commit }`. An unknown name, an empty range or, for `base`, a changed tracked file
-  stops the run before anything is spent. A reply that cannot be read as a review fails with kind
-  `schema` and never looks clean, and a used-up usage window is `rate-limit`. The verdict and the
-  tokens come from Codex's session files, so a review runs in a private `CODEX_HOME`; when they
-  cannot be read, the findings come from the printed text, with a warning. `std.roles` and
-  `std.rosters.readers` have the new role `CodexNativeReviewer`. A harness package can declare
-  `review: 'native'` in its capabilities; `quiet-choir/harness-kit` exports `reviewAnswerSchema` and
-  `reviewVerdict`, and `assertHarnessConformance` has four scenarios behind its new option `review`.
-  No existing step identity or record changes. Code that builds a `WorkflowContext` of its own, for
 - Run Codex's own code review as an agent step (part of #670; new ADR 0072, amends ADR 0031, 0041
   and 0063). `ctx.codex.review(id, { target, focus? })` reviews commits and returns a typed
   `Review`: a verdict, a summary and findings with severity, file and line. The step has a role,
@@ -235,20 +222,21 @@
   example to prefix step IDs, has to pass `codex.review` on; its client type is
   `ReviewingAgentClient`. Claude has no `review` yet. See [code review](docs/code-review.md).
 - Run merge-down's local Codex review as an agent step (#920, #933; part of #670). A used-up Codex
-  usage window or an overloaded provider now stops the run, and a resume reviews the head again. It
-  used to go on, and could merge, without the review. A review that cannot be read, or that is not
-  complete and lists nothing, is noted as failed; it used to count as clean when no priority tag was
-  left in the text. The triage gets the numbered findings and must decide each of them; when it
-  leaves one out twice, the run blocks at `review`. It used to go on with a note. The review is
-  read-only: it runs no tests, and nothing is installed for it. A PR that changes nothing against
-  the default branch, for example because its commits are there already, is now `blocked` at
-  `rebase` before any review starts; a dependency PR still gets its own review. What to change: the
-  input `codexEffort` takes only `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, an
-  entry of `localReviews` has `verdict` and `severities` in place of `priorities`, `elapsedSeconds`,
-  `file` and `deps`, and there is no `codex-review-<sha>.md` file. A dry run from fixtures looks up
-  the head of the review with Git, so start it in a repository that has that commit, or outside any
-  repository. A run started before this change starts its local review again when it resumes. The
-  review reads `AGENTS.md` and not the Codex configuration of the user.
+  usage window, an overloaded provider or an expired login now stops the run, and a resume reviews
+  the head again. It used to go on, and could merge, without the review. A review that cannot be
+  read, or that is not complete and lists nothing, is noted as failed; it used to count as clean
+  when no priority tag was left in the text. The triage gets the numbered findings and must decide
+  each of them; when it leaves one out twice, the run blocks at `review`. It used to go on with a
+  note. The review is read-only: it runs no tests, and nothing is installed for it. A PR that
+  changes nothing against the default branch, for example because its commits are there already, is
+  now `blocked` at `rebase` before any review starts; a dependency PR still gets its own review.
+  What to change: the input `codexEffort` takes only `none`, `minimal`, `low`, `medium`, `high`,
+  `xhigh` or `max`, an entry of `localReviews` has `verdict` and `severities` in place of
+  `priorities`, `elapsedSeconds`, `file` and `deps`, and there is no `codex-review-<sha>.md` file. A
+  dry run from fixtures looks up the head of the review with Git, so start it in a repository that
+  has that commit, or outside any repository. A run started before this change starts its local
+  review again when it resumes. The review reads `AGENTS.md` and not the Codex configuration of the
+  user.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that

@@ -92,8 +92,9 @@ A reviewer stops after some findings. When you fix them and review again, a new 
 ## Failures
 
 A failed review has the [kind](harness-controls.md#failure-kinds-of-codex-calls) of any Codex call.
-A used-up usage window is `rate-limit`. With `throwOn: ['rate-limit', 'overloaded']` it stops the
-run, and a resume runs the review again. A reply that cannot be read as a review is `schema`, so
+A used-up usage window is `rate-limit`. With
+`throwOn: ['rate-limit', 'overloaded', 'authentication']` it stops the run, and a resume runs the
+review again. A reply that cannot be read as a review is `schema`, so
 `retry: { maxAttempts: 2, on: ['schema'] }` asks once more. It is never a clean review.
 
 ## Step identity
