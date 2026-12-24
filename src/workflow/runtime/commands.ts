@@ -13,11 +13,16 @@ export type CommandLauncher = readonly string[];
 export const defaultCommandLauncher: CommandLauncher = ['quiet-choir'];
 
 /**
- * Build a `workflow` subcommand argument vector behind the launcher. An absent or empty launcher
- * falls back to {@link defaultCommandLauncher}. @internal
+ * Build a CLI argument vector behind the launcher. An absent or empty launcher falls back to
+ * {@link defaultCommandLauncher}. @internal
  */
+export function programArgv(launcher: CommandLauncher | undefined, ...args: string[]): string[] {
+  return [...(launcher?.length ? launcher : defaultCommandLauncher), ...args];
+}
+
+/** Build a `workflow` subcommand argument vector behind the launcher. @internal */
 export function workflowArgv(launcher: CommandLauncher | undefined, ...args: string[]): string[] {
-  return [...(launcher?.length ? launcher : defaultCommandLauncher), 'workflow', ...args];
+  return programArgv(launcher, 'workflow', ...args);
 }
 
 /** The `--by` value an emitted human-question answer command carries for the caller to replace. @internal */

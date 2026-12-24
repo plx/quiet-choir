@@ -56,5 +56,6 @@ it('builds a deterministic untested-version warning that names the doctor', () =
   expect(text).toContain(
     `${testedHarnessVersions.claude.minimum}..${testedHarnessVersions.claude.maximum}`,
   );
-  expect(text).toContain('quiet-choir configuration doctor --harness claude');
+  // The text is saved in the run record, so it names no launcher.
+  expect(text).toContain('run `configuration doctor --harness claude`');
 });

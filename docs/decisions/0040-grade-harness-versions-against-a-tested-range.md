@@ -10,6 +10,11 @@
   server sends it as a bare body, which codex-cli 0.160.0 prints without a status, so a missing
   status or 400 is accepted, but only with the whole sentence around the fresh sentinel. The enums
   check warns as after any other model rejection.
+- Amended by #456: the run-time warning names `configuration doctor --harness <name>`, without a
+  program word. Runs save the text and drop exact duplicates, so a launcher in it would add a second
+  warning after a resume through another launcher and would save a machine path. Adapters therefore
+  need no launcher, and the harness kit does not change. The doctor's own verdict line is computed
+  per invocation and does start with the launcher.
 
 ## Context
 

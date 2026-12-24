@@ -232,9 +232,10 @@ review the captures, then raise `testedHarnessVersions` `maximum` (or lower `min
 `CliHarness` also reads `--version` on each provider's first live use in a run invocation. Saved
 `harnesses` record binary/version, and inspect shows them. Discovery failures and version changes on
 resume are warnings, not identity changes. So is a discovered version outside the tested range: the
-run records one `harnessWarnings` entry naming `quiet-choir configuration doctor --harness <name>`,
-once per run. Completed-only replay does not launch version probes. Custom harnesses can implement
-optional `metadata(request, invocation)`; the invocation supplies the run's discovery signal and
+run records one `harnessWarnings` entry naming `configuration doctor --harness <name>`, once per
+run. Run it with the launcher you use for quiet-choir; the saved text names none. Completed-only
+replay does not launch version probes. Custom harnesses can implement optional
+`metadata(request, invocation)`; the invocation supplies the run's discovery signal and
 process-registration port. Older records remain readable. Discovery is shared by the run: an aborted
 map scope stops waiting for it, and the run aborts `invocation.signal` and awaits it before
 releasing ownership when no effect still needs the result. They can also implement optional

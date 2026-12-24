@@ -245,6 +245,11 @@
   kinds are unchanged, except that a refused fast-forward reads `Git merge failed`, not
   `Git -c failed`. Run records are now schema revision 25; older records replay without the fields.
   `Git -c failed`. Run records are now schema revision 23; older records replay without the fields.
+- Stop naming a wrong command for the harness doctor (#456; amends ADR 0040). The `harnessWarnings`
+  entry for an untested CLI version now says ``run `configuration doctor --harness NAME` `` without
+  the program word `quiet-choir`, like other saved hints. The blocked verdict line of
+  `configuration doctor` names the launcher in use, such as `node /checkout/bin/run.js`. A run that
+  already saved the old text gains one more warning if it resumes on an untested version.
 - Pass `configuration doctor` for a Codex that is signed in with a ChatGPT account (#677; amends ADR
   0040). The server refuses the probe's fake model with other words there, so the doctor reported
   `FAIL codex argv`, `FAIL codex enums` and `blocked` on a working machine. It now accepts that

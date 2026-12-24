@@ -12,6 +12,7 @@ import {
   CliHarness,
   type DoctorReport,
 } from '../src/index.js';
+import { doctorVerdictLine } from '../src/application/doctor.js';
 import ConfigurationDoctor from '../src/commands/configuration/doctor.js';
 import * as invocations from '../src/harnesses/invocation.js';
 import { cappedHang } from './setup/hang.js';
@@ -572,6 +573,13 @@ it.each([
     else expect(error).toMatchObject({ oclif: { exit: 1 } });
   },
 );
+it('names the launcher of this invocation in the blocked verdict line', () => {
+  const report = { verdict: 'blocked', checks: [], harnesses: {} } as const;
+  expect(doctorVerdictLine(report, ['/opt/node', '/checkout with space/bin/run.js'])).toBe(
+    "blocked: fix the FAIL checks above, then rerun `/opt/node '/checkout with space/bin/run.js' configuration doctor`",
+  );
+  expect(doctorVerdictLine(report)).toContain('rerun `quiet-choir configuration doctor`');
+});
 it.each([
   ['ok', [], /^ok$/u, undefined],
   [

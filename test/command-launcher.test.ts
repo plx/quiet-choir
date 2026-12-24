@@ -324,8 +324,8 @@ describe('killOrphansArgv', () => {
 });
 
 describe('runtime prose hints', () => {
-  /** Every non-comment source line that spells a workflow command with a hard-coded program word. */
-  it('never hard-codes the program word before a workflow command in src/', () => {
+  /** Every non-comment source line that spells a CLI command with a hard-coded program word. */
+  it('never hard-codes the program word before a workflow or configuration command in src/', () => {
     const source = fileURLToPath(new URL('../src', import.meta.url));
     const files = (directory: string): string[] =>
       readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
@@ -340,7 +340,7 @@ describe('runtime prose hints', () => {
         .split('\n')
         .map((line, index) => ({ file, line, number: index + 1 }))
         .filter(({ line }) => !/^\s*(\*|\/\/|\/\*)/u.test(line))
-        .filter(({ line }) => line.includes('quiet-choir workflow '))
+        .filter(({ line }) => /quiet-choir (?:workflow|configuration) /u.test(line))
         .map(({ file, number }) => `${file}:${String(number)}`),
     );
     expect(offenders).toEqual([]);
