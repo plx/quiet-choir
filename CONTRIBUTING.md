@@ -563,6 +563,12 @@ CI, and no agent may run it for you. It says what it can cost at most and waits 
 the issue, with the reason of every call that was not accepted. After such a call it also keeps the
 run with its transcripts, and prints where it is.
 
+`npm run experiment:report -- --continue` is its second part (#23): each program gets one task of 15
+small steps, is killed after ten, and goes on with its session. It has a cost statement and a `yes`
+of its own, takes the same options, and prints a block too. It passes only when every program was
+killed and went on, repeated no step that it had finished, and gave the right answer; a run that
+stopped early is never a pass.
+
 `npm run experiment:review` (after `npm run build`) lets the Codex and the Claude Code installed on
 your machine review a small prepared change, with your logins (#670): each once with a planted bug,
 once without one and once with a `focus`, and Claude Code also once at its lowest level. It shows
