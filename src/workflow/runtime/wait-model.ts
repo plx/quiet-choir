@@ -5,13 +5,7 @@
 // enforces this and names the offending import.
 import type { z } from 'zod';
 import type { JsonInput, JsonValue, StepContext } from './model.js';
-import type {
-  Command,
-  ExecSummary,
-  PollExecOptions,
-  StepExecFunction,
-  StepExecOptions,
-} from './exec-model.js';
+import type { Command, ExecSummary, StepExecFunction, StepExecOptions } from './exec-model.js';
 import type {
   AskOptions,
   QuestionRequest,
@@ -53,7 +47,7 @@ export type PollContext<N extends JsonInput = JsonValue> = Omit<StepContext, 'ex
    * {@link StepContext.exec}. The child is owned by the wait and aborted with the observation's
    * signal. `live: true` runs the real process even under `--dry-run`, for read-only checks only.
    */
-  readonly exec: StepExecFunction<PollExecOptions>;
+  readonly exec: StepExecFunction;
   /** Progress persisted before this check; frozen, so observers cannot change saved state. */
   readonly previous: {
     /**
@@ -200,10 +194,14 @@ export interface PollSource<T, N extends JsonInput = JsonValue> {
 /**
  * Options of the command a {@link CommandPollSource} runs on each check: those of a callback's
  * `context.exec` without `timeoutMs` (the poll's `observeTimeoutMs` bounds each check),
- * `onError` (a failed command is a rejected observation, so the poll's `onError` applies) and
- * `overflow` (JSON output past `maxOutputBytes` always fails the check).
+ * `onError` (a failed command is a rejected observation, so the poll's `onError` applies),
+ * `overflow` (JSON output past `maxOutputBytes` always fails the check) and `live` (the poll has
+ * its own).
  */
-export type PollCommandExecOptions = Omit<StepExecOptions, 'timeoutMs' | 'onError' | 'overflow'>;
+export type PollCommandExecOptions = Omit<
+  StepExecOptions,
+  'timeoutMs' | 'onError' | 'overflow' | 'live'
+>;
 
 /**
  * A poll whose every check runs one command through the run's process runner, validates its JSON

@@ -368,12 +368,12 @@ or answered by an `exec` rule, and listed in `commands` with `parentStepId` set 
 IDs, so all of one parent's commands share an occurrence. `call` tells them apart: it selects the
 nth command of that parent, counted per attempt, so two identical `gh pr checks` commands in one
 callback can get different answers (`argvPrefix` also works when their argv differs). Each check of
-a command poll counts as a call. A poll observer may pass `live: true` too. Each check of a command
-poll is rehearsed the same way, with `stepId` and `parentStepId` set to the wait ID, and a command
-poll's own `live: true` keeps it real. A dry run makes up to five checks of a poll in one process,
-each rehearsed this way; see [repeated poll checks](rehearsal.md#repeated-poll-checks). `live` is
-refused in a step callback, and outside `--dry-run` it changes nothing. `workflow fixtures` exports
-these commands as `exec` rules keyed by the parent's ID, argv and digests: a step's latest attempt,
-or a poll's terminal check, with `call` only where the parent ran more than one matching command.
-See [command fixtures](rehearsal.md#command-fixtures) and the
+a command poll counts as a call. `context.exec` takes `live: true` too, except in a step with a
+`worktree`. Each check of a command poll is rehearsed the same way, with `stepId` and `parentStepId`
+set to the wait ID, and a command poll's own `live: true` keeps it real. A dry run makes up to five
+checks of a poll in one process, each rehearsed this way; see
+[repeated poll checks](rehearsal.md#repeated-poll-checks). `workflow fixtures` exports these
+commands as `exec` rules keyed by the parent's ID, argv and digests: a step's latest attempt, or a
+poll's terminal check, with `call` only where the parent ran more than one matching command. See
+[command fixtures](rehearsal.md#command-fixtures) and the
 [verified cookbook](../plugins/agents/quiet-choir/skills/quiet-choir/references/patterns.md#commands-and-test-verdicts).

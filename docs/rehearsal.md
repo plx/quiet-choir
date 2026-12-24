@@ -45,15 +45,19 @@ const base = await std.exec.head(ctx, 'base', { live: true });
 const files = await std.exec.changedFiles(ctx, 'files', `main...${base}`, { live: true });
 ```
 
-`ctx.exec`, `ctx.exec.json`, the `std.exec` helpers, a poll observer's `context.exec` and a command
-poll accept it. A step callback refuses it, and so does a command with a `worktree`, because a dry
-run makes no checkout to run it in. You declare that the command only reads: nothing checks it. A
-Git subcommand is not read-only by its name. `git diff` and `git log` write a file with `--output`,
-`git grep -O` starts a program, and `git diff` and `git show` run the text converters that the
-repository's configuration names. Never build a live command's argv from data you have not checked.
-A live command always runs for real in a dry run: a matching exec rule does not answer it, is not
-counted for it, and is reported as stale. Without `--dry-run`, `live` changes nothing, so an exec
-rule answers the command as usual. It is not part of the step's identity and is not recorded.
+`ctx.exec`, `ctx.exec.json`, the `std.exec` helpers, the `context.exec` of a step callback or a poll
+observer, and a command poll accept it. A command with a `worktree` refuses it, also inside a step
+that has one, because a dry run makes no checkout to run it in. You declare that the command only
+reads: nothing checks it. A Git subcommand is not read-only by its name. `git diff` and `git log`
+write a file with `--output`, `git grep -O` starts a program, and `git diff` and `git show` run the
+text converters that the repository's configuration names. Never build a live command's argv from
+data you have not checked. A live command always runs for real in a dry run: a matching exec rule
+does not answer it, is not counted for it, and is reported as stale. Without `--dry-run`, `live`
+changes nothing, so an exec rule answers the command as usual. It is not part of the step's
+identity. A step or poll that `--stub-steps` replaces runs no command, live or not.
+
+`std.exec.assertClean` is live by default, so a dry run stops at a changed checkout as the real run
+does. To rehearse from one, pass `live: false`, or stub the step: `--stub-steps clean`.
 
 ## Fixtures
 

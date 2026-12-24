@@ -427,7 +427,7 @@ paid for in vain:
 await std.exec.assertClean(ctx, 'clean', { allowUntracked: true });
 ```
 
-It fails while tracked files have uncommitted changes, and a resume checks again.
+It fails while tracked files have uncommitted changes, also in a dry run, and a resume checks again.
 
 ### Publish exactly what was verified
 

@@ -2100,6 +2100,7 @@ describe('dry-run commands from callbacks and observers', { timeout: 40_000 }, (
     await writeFile(
       file,
       `import { defineWorkflow, z } from ${JSON.stringify(join(repository, 'src/index.js'))};
+import { assertClean } from ${JSON.stringify(join(repository, 'src/std/exec.js'))};
 const state = z.object({ state: z.string() });
 export default defineWorkflow({
   name: 'dry-inner', version: '1', input: z.object({ live: z.boolean() }), output: z.unknown(),
@@ -2218,20 +2219,57 @@ export default defineWorkflow({
     return { sha, files };
   },`;
 
+  /** Make `root` a repository whose one commit holds `docs`, and return the commit. */
+  const commitDocs = async (root: string) => {
+    const git = (...args: string[]) =>
+      childProcess.execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+        cwd: root,
+        encoding: 'utf8',
+      });
+    await mkdir(join(root, 'docs'));
+    for (const name of ['a.md', 'b.md', 'c.md']) await writeFile(join(root, 'docs', name), name);
+    git('init', '--quiet');
+    git('add', 'docs');
+    git('commit', '--quiet', '-m', 'docs');
+    return git('rev-parse', 'HEAD').trim();
+  };
+
+  it('fails std.exec.assertClean in a changed checkout, unless it is told not to look (#929)', async () => {
+    const checked = `async run(ctx, input) {
+      await assertClean(ctx, 'clean', { allowUntracked: true, ...(input.live ? {} : { live: false }) });
+      return null;
+    },`;
+    const changed = async (root: string) => {
+      await commitDocs(root);
+      await writeFile(join(root, 'docs', 'b.md'), 'edited');
+    };
+    await expect(rehearse(true, checked, undefined, changed)).rejects.toThrow(
+      'Expected a clean working tree (clean): 1 changed path: M docs/b.md. Commit or discard it',
+    );
+    const status = [
+      'git',
+      '--no-optional-locks',
+      'status',
+      '--porcelain=v1',
+      '--untracked-files=no',
+    ];
+    const entry = { stepId: 'clean', parentStepId: 'clean', command: status };
+    const clean = await rehearse(true, checked, undefined, async (root) => {
+      await commitDocs(root);
+    });
+    expect(clean.result.run.status).toBe('completed');
+    expect(clean.commands).toEqual([status]);
+    expect(clean.rehearsal.commands).toMatchObject([{ ...entry, outputSource: 'live' }]);
+    const unread = await rehearse(false, checked, undefined, changed);
+    expect(unread.result.run.status).toBe('completed');
+    expect(unread.commands).toEqual([]);
+    expect(unread.rehearsal.commands).toMatchObject([{ ...entry, outputSource: 'synthesized' }]);
+  });
+
   it('runs a body command with live: true for real, so the fan-out has the real size (#793)', async () => {
     let head = '';
     const inRepository = async (root: string) => {
-      const git = (...args: string[]) =>
-        childProcess.execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
-          cwd: root,
-          encoding: 'utf8',
-        });
-      await mkdir(join(root, 'docs'));
-      for (const name of ['a.md', 'b.md', 'c.md']) await writeFile(join(root, 'docs', name), name);
-      git('init', '--quiet');
-      git('add', 'docs');
-      git('commit', '--quiet', '-m', 'docs');
-      head = git('rev-parse', 'HEAD').trim();
+      head = await commitDocs(root);
     };
     const { result, rehearsal, commands, spawned } = await rehearse(
       true,

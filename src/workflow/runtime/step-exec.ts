@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { CheckpointError } from './checkpoint.js';
 import { ConfigurationError } from './configuration-error.js';
-import { executeCommand, prepareExec, processRequest } from './exec.js';
+import { executeCommand, liveIsolationMessage, prepareExec, processRequest } from './exec.js';
 import { commandStarted } from './exec-error.js';
-import { execResultSchema } from './exec-schema.js';
+import { execResultSchema, stepExecOptionsSchema } from './exec-schema.js';
 import { InnerCommandRecorder, type InnerCommands } from './inner-commands.js';
 import type {
   Command,
@@ -30,11 +30,11 @@ export interface StepExecDependencies {
   readonly attempt: number;
   /** The parent's signal; a child is stopped when it aborts or when the handle closes. */
   readonly signal: AbortSignal;
-  /** Strict option schema: the step variant rejects `live`, the poll variant accepts it. */
-  readonly options: z.ZodType;
+  /** Whether the step has a `worktree`, whose commands cannot be live. */
+  readonly isolated: boolean;
   /** Ownership of the child under the parent's ID and attempt, cancelled by `signal`. */
   readonly invocation: (signal: AbortSignal) => HarnessInvocation;
-  /** The runner for a call; `live` is true only for an observer's `live: true`. */
+  /** The runner for a call; `live` says that it was declared `live: true`. */
   readonly runner: (live: boolean) => ProcessRunner | undefined;
   /** Whether the callback or observation is still running. */
   readonly active: () => boolean;
@@ -180,9 +180,9 @@ async function execute(
     schema !== null && raw !== null && typeof raw === 'object'
       ? Object.fromEntries(Object.entries(raw).filter(([key]) => key !== 'schema'))
       : raw;
-  let parsed: StepExecOptions & { readonly live?: boolean };
+  let parsed: StepExecOptions;
   try {
-    parsed = dependencies.options.parse(fields) as typeof parsed;
+    parsed = stepExecOptionsSchema.parse(fields) as StepExecOptions;
   } catch (cause) {
     throw new Error(
       `${label(dependencies)}: invalid context.exec options: ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -190,6 +190,8 @@ async function execute(
     );
   }
   const { live = false, onError, ...settings } = parsed;
+  if (live && dependencies.isolated)
+    throw new Error(`${label(dependencies)}: ${liveIsolationMessage}`);
   const prepared = await prepareExec(command, settings, dependencies.cwd, schema !== null);
   const outputSchema = schema ?? execResultSchema;
   if (schema !== null) dependencies.onSchema?.(schema);

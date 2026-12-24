@@ -358,7 +358,6 @@ export type {
   ExecFunction,
   StepExecFunction,
   StepExecOptions,
-  PollExecOptions,
   ProcessRunRequest,
   ProcessRunner,
   ExecSummary,

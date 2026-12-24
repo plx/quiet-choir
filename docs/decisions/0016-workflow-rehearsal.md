@@ -7,7 +7,8 @@ worktree isolation; since #217 the accepted-replay probe synthesizes every workt
 by #507 (exported command failures), #512 (a merge that recorded its preparation is previewed from
 it), #673 (virtual time for the GitHub waits), #772 (commands and local steps with a fresh
 checkout), #681 (`ctx.worktree` handles, so a dry run refuses no worktree effect any more), #759
-(untracked files in the way of a merge) and #793 (a body command may be declared live).
+(untracked files in the way of a merge), #793 (a body command may be declared live) and #929 (so may
+a step callback's command, and `std.exec.assertClean` reads the real tree).
 
 ## Context
 
@@ -679,9 +680,29 @@ author declares `live: true`. Choices:
 - **It is not identity, policy or a record field.** It chooses only the runner of a rehearsal, so
   adding it to a saved step changes nothing.
 - **A step callback still refuses it.** `--stub-steps` replaces a callback, and its commands would
-  not run then. Read in the body and pass the value as `input`.
+  not run then. Read in the body and pass the value as `input`. (Superseded by the
+  [#929 amendment](#amendment-live-commands-in-a-step-callback-929).)
 - **The preflight of an accepted code change stays process-free.** It has no real process runner.
 
 The request of a live command carries `live: true`, and the CLI's runner lists a command by that
 mark, not by whether it came from `context.exec`. An effect on a `ctx.worktree` handle is still
 refused in a dry run, live or not, because there is no checkout.
+
+## Amendment: live commands in a step callback (#929)
+
+Date: 2026-12-24.
+
+`std.exec.assertClean` is a local step whose callback runs `git status` through `context.exec`
+([ADR 0022](0022-runtime-owned-worktree-isolation.md#amendment-untracked-files-in-the-target-checkout-759-2026-12-24)).
+A dry run gave that command empty output, so the check passed on a changed checkout and only the
+real run stopped. That is the kind of rehearsal this record rules out.
+
+- **A step callback's command may be declared live,** like an observer's. The callback itself runs
+  for real in a dry run and can spawn any process, so refusing this protected nothing. With
+  `--stub-steps` the callback does not run, and then none of its commands do, live or not.
+- **A step with a `worktree` refuses it,** as `ctx.exec` does, because a dry run has no checkout for
+  the command. It is refused in a real run too, so that the two agree.
+- **`assertClean` is live by default,** the one helper that is. Its command is fixed, only reads and
+  takes no optional lock, and an empty answer is never the right one. An exec fixture does not
+  answer it in a dry run, as for every live command. `live: false` or `--stub-steps` is the way to
+  rehearse from a changed checkout. With a `worktree` it is not live.

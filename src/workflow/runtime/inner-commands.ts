@@ -46,7 +46,7 @@ export interface InnerCommand {
   readonly inputSha256: string;
   /** Whether the command was an `exec.json` call. */
   readonly structured: boolean;
-  /** Present and true for a poll observer's `live: true` command. */
+  /** Present and true for a command declared `live: true`. */
   readonly live?: true;
   /** The raw process result, when the process runner returned one. */
   readonly result?: InnerCommandResult;

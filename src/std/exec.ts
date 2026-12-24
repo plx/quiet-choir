@@ -8,7 +8,8 @@
  * - {@link git} returns complete Git output; {@link head}, {@link status}, {@link diff},
  *   {@link diffStat}, {@link changedFiles}, {@link commits} and {@link log} build on it for common
  *   queries.
- * - {@link assertClean} refuses a changed working tree, and checks again on a resume.
+ * - {@link assertClean} refuses a changed working tree, also in a dry run, and checks again on a
+ *   resume.
  * - {@link repositoryPrefix} maps paths between the repository root and the directory a command runs
  *   in, for a run started in a subdirectory.
  * - {@link committedArtifact} publishes a file through a managed checkout, as a commit.
@@ -356,13 +357,19 @@ export async function status(
 /** Options of {@link assertClean}: `ctx.exec` options, and what counts as a change. */
 export interface AssertCleanOptions extends Omit<
   ExecOptions,
-  'onError' | 'overflow' | 'okExitCodes' | 'live'
+  'onError' | 'overflow' | 'okExitCodes'
 > {
   /**
    * Accept untracked files; false by default. A `ctx.merge` into the checkout accepts them too, so
    * true checks early what such a merge will require.
    */
   readonly allowUntracked?: boolean | undefined;
+  /**
+   * Read the real working tree also under a `--dry-run` rehearsal, as every live command does. True
+   * by default, except with a `worktree`, where it is refused. False lets a rehearsal pass in a
+   * changed checkout: the command then gets empty output, or the answer of an exec fixture.
+   */
+  readonly live?: boolean;
 }
 
 /**
@@ -380,13 +387,14 @@ export interface AssertCleanOptions extends Omit<
  *
  * The step's identity is a versioned constant with the Git arguments, `cwd` and the environment
  * options (`env`, `inheritEnv`, `passEnv` and `scrubEnv`, each only when set), not the callback
- * text. A `--dry-run` rehearsal synthesizes empty output for the command, so the check passes there
- * unless an exec fixture answers `id`.
+ * text. The command only reads and takes no optional locks, so a `--dry-run` rehearsal runs it for
+ * real and stops where the real run would. Pass `live: false`, or stub the step with
+ * `--stub-steps`, to rehearse from a changed checkout.
  *
  * @param ctx - The workflow context.
  * @param id - The step ID.
- * @param options - `allowUntracked`, and `ctx.exec` options, such as `worktree` or `cwd`; failures
- * always throw.
+ * @param options - `allowUntracked`, `live`, and `ctx.exec` options, such as `worktree` or `cwd`;
+ * failures always throw.
  * @returns Nothing, when the tree is clean.
  * @throws Error - `Expected a clean working tree (<id>): ...`, listing the first changed paths.
  * @throws ExecError - When Git fails or its output passes `maxOutputBytes`.
@@ -397,6 +405,7 @@ export async function assertClean(
   options: AssertCleanOptions = {},
 ): Promise<void> {
   const { allowUntracked = false, worktree, retry, meta, ...command } = options;
+  const { live = worktree === undefined } = command;
   const args = statusArgs(allowUntracked ? 'no' : 'all');
   await ctx.step(id, {
     input: { args, cwd: command.cwd ?? null, ...environmentIdentity(command) },
@@ -410,7 +419,7 @@ export async function assertClean(
       // A caller can still widen `options` to `ExecOptions`. A failed or cut read must not pass.
       const forced = { okExitCodes: [0], onError: 'throw', overflow: 'fail' } as const;
       const labels = meta === undefined ? {} : { meta };
-      const { stdout } = await exec(['git', ...args], { ...command, ...labels, ...forced });
+      const { stdout } = await exec(['git', ...args], { ...command, live, ...labels, ...forced });
       const lines = stdout.split('\n').filter((line) => line !== '');
       if (lines.length > 0) throw new Error(dirtyTree(id, lines, allowUntracked));
       return null;

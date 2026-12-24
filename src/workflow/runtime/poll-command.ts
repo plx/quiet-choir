@@ -24,12 +24,13 @@ export type PollObservation = ReturnType<PollSource<unknown>['observe']>;
 export type PollCommandIdentity = NonNullable<PollRequest['command']>;
 
 // A command poll's command options: no timeoutMs (observeTimeoutMs bounds a check), no onError
-// (the poll's onError applies) and no overflow (its JSON output always fails past the cap). Strict,
-// so a misspelled option fails when the wait opens.
+// (the poll's onError applies), no overflow (its JSON output always fails past the cap) and no live
+// (the poll has its own). Strict, so a misspelled option fails when the wait opens.
 const commandOptionsSchema = stepExecOptionsSchema.omit({
   timeoutMs: true,
   onError: true,
   overflow: true,
+  live: true,
 });
 
 /** Whether a poll source is the command form: it names a command. @internal */
