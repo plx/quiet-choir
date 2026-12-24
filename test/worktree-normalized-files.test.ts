@@ -1,13 +1,11 @@
 // A committed file that Git stores in another form when it is staged again, such as one with CRLF
 // that .gitattributes now declares as text, is not the agent's change (#890).
-import { chmod, mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import {
   defineWorkflow,
   NodeProcessRunner,
-  runWorkflow,
   z,
   type Harness,
   type WorkflowContext,
@@ -15,6 +13,7 @@ import {
 import * as std from '../src/std/index.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
 import { testInvocation } from './harness-invocation.js';
+import { it, type RunScope } from './setup/state-dir.js';
 
 // Every test drives real Git processes. measured: 0.5-1.5 s per case at a load average of 15 on 4 cores.
 vi.setConfig({ testTimeout: 15_000 });
@@ -22,15 +21,16 @@ vi.setConfig({ testTimeout: 15_000 });
 const crlf = 'a\r\nb\r\n';
 const raw = 'raw\n';
 const later = new Date(Date.now() + 60_000);
-let directory: string, repo: string, base: string;
+let directory: string, repo: string, base: string, runs: RunScope;
 const git = new WorktreeGit(new NodeProcessRunner());
 const command = (...args: string[]) => git.text(repo, args, testInvocation());
 /** The bytes of a file as a commit stores them. */
 const stored = async (commit: string, path: string) =>
   (await git.run(repo, ['cat-file', 'blob', `${commit}:${path}`], testInvocation())).stdout;
 
-beforeEach(async () => {
-  directory = await realpath(await mkdtemp(join(tmpdir(), 'choir-normalized-')));
+it.beforeEach(async ({ stateDir, runs: scope }) => {
+  runs = scope;
+  directory = await realpath(stateDir);
   repo = join(directory, 'repo');
   await mkdir(repo);
   await command('init', '-q', '-b', 'main');
@@ -48,9 +48,6 @@ beforeEach(async () => {
   await command('add', '.gitattributes');
   await command('commit', '-qm', 'attributes');
   base = await command('rev-parse', 'HEAD');
-});
-afterEach(async () => {
-  await rm(directory, { recursive: true, force: true });
 });
 
 /**
@@ -80,7 +77,7 @@ async function run(
     output: z.unknown(),
     run: body,
   });
-  const { output } = await runWorkflow(definition, {
+  const { output } = await runs.run(definition, {
     runId: 'normalized',
     cwd: repo,
     stateDir: join(directory, 'runs'),
@@ -104,7 +101,7 @@ const edit =
     ctx.claude.text('edit', { prompt: 'x', worktree: { access } }).then(({ worktree }) => worktree);
 const unchanged = () => ({ base, commit: null, ref: null, files: [] });
 
-it.each(['read', 'write'] as const)(
+it.for(['read', 'write'] as const)(
   'returns the unchanged receipt of a %s call that wrote nothing',
   async (access) => {
     expect(await run(edit(access), () => Promise.resolve())).toEqual(unchanged());
@@ -120,10 +117,10 @@ it('does not count a file that the agent staged or wrote with the same bytes', a
 });
 
 // Both change the size, which Git sees even though the index looks newer than the file.
-it.each([
+it.for([
   ['edit', 'a\r\nb\r\nc\r\n', 'a\nb\nc\n'],
   ['LF conversion', 'a\nb\n', 'a\nb\n'],
-])('captures an %s of such a file, and only that file', async (_name, written, content) => {
+] as const)('captures an %s of such a file, and only that file', async ([, written, content]) => {
   const receipt = await run(edit(), (cwd) => writeFile(join(cwd, 'win.txt'), written));
   expect(receipt).toMatchObject({ base, files: [{ path: 'win.txt', status: 'modified' }] });
   const { commit } = z.object({ commit: z.string() }).parse(receipt);
