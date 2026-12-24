@@ -40,7 +40,7 @@ import { agentIdentity, type StepIdentity } from '../src/workflow/runtime/identi
 import type { HarnessDeclaration } from '../src/workflow/runtime/harness-model.js';
 import { legacyAgentIdentity } from '../src/workflow/runtime/legacy-agent.js';
 import { claudeDefinition } from '../src/harnesses/builtins/definitions.js';
-import { assertClean } from '../src/std/exec.js';
+import { assertClean, type AssertCleanOptions } from '../src/std/exec.js';
 
 // The golden fingerprints include the cwd digest, so the cwd is fixed and never a temp directory.
 const cwd = '/golden-cwd';
@@ -164,13 +164,30 @@ describe('built-in step identity', () => {
           durationMs: 1,
         }),
     };
+    // Limits, retries, labels and options that change nothing.
+    const same: Readonly<Record<string, AssertCleanOptions>> = {
+      policy: { timeoutMs: 1_000, retry: { maxAttempts: 2 }, meta: { op: 'preflight' } },
+      defaults: { allowUntracked: false, env: {}, inheritEnv: true, scrubEnv: false },
+    };
+    // Each of these can check another tree, or see it another way.
+    const other: Readonly<Record<string, AssertCleanOptions>> = {
+      tracked: { allowUntracked: true },
+      nested: { cwd: 'pkg' },
+      env: { env: { GIT_DIR: '/one/.git' } },
+      'other-env': { env: { GIT_DIR: '/two/.git' } },
+      isolated: { inheritEnv: false },
+      passed: { inheritEnv: false, passEnv: ['PATH', 'GIT_DIR'] },
+      scrubbed: { scrubEnv: true },
+      'scrubbed-more': { scrubEnv: ['GIT_DIR'] },
+    };
     const definition = workflow(async (ctx) => {
       await assertClean(ctx, 'clean');
-      // Limits, retries and labels are policy.
-      const policy = { timeoutMs: 1_000, retry: { maxAttempts: 2 }, meta: { op: 'preflight' } };
-      await assertClean(ctx, 'policy', policy);
-      await assertClean(ctx, 'tracked', { allowUntracked: true });
-      await assertClean(ctx, 'nested', { cwd: 'pkg' });
+      for (const [id, given] of Object.entries({ ...same, ...other }))
+        await assertClean(ctx, id, given);
+      await assertClean(ctx, 'reordered', {
+        inheritEnv: false,
+        passEnv: ['GIT_DIR', 'PATH', 'PATH'],
+      });
     });
     await runWorkflow(definition, options({ processRunner }));
     const steps = await recorded();
@@ -183,9 +200,10 @@ describe('built-in step identity', () => {
       },
       fingerprint: '33829aaf07fb22c120af38c420caa260e17d79bdd470754ae63f852636b3d932',
     });
-    expect(steps['policy']).toEqual(steps['clean']);
-    const fingerprints = ['clean', 'tracked', 'nested'].map((id) => steps[id]?.fingerprint);
-    expect(new Set(fingerprints).size).toBe(3);
+    for (const id of Object.keys(same)) expect(steps[id], id).toEqual(steps['clean']);
+    expect(steps['reordered']).toEqual(steps['passed']);
+    const distinct = ['clean', ...Object.keys(other)];
+    expect(new Set(distinct.map((id) => steps[id]?.fingerprint)).size).toBe(distinct.length);
   });
 
   it('keeps the identity of a plain user step, captured before the change', async () => {

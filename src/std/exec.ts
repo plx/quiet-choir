@@ -48,6 +48,7 @@ import {
   type EffectResult,
   type ErrorMode,
   type ExecOptions,
+  type JsonValue,
   type Settled,
   type WorkflowContext,
   type WriteFileResult,
@@ -63,9 +64,9 @@ import { Commit, Sha, Sha256, isRepoPath, type CheckOutcome } from './types.js';
 const COMMITTED_ARTIFACT_VERSION = 'committed-artifact/1';
 
 /**
- * The revision that identifies the step of {@link assertClean}, with the Git arguments and the
- * directory. Bump it only when a check accepts or refuses another tree than before; a bump makes
- * passed checks refuse to replay.
+ * The revision that identifies the step of {@link assertClean}, with the Git arguments, the
+ * directory and the environment options. Bump it only when a check accepts or refuses another tree
+ * than before; a bump makes passed checks refuse to replay.
  */
 const ASSERT_CLEAN_VERSION = 'assert-clean/1';
 
@@ -375,7 +376,8 @@ export interface AssertCleanOptions extends Omit<
  * await std.exec.assertClean(ctx, 'clean', { allowUntracked: true });
  * ```
  *
- * The step's identity is a versioned constant with the Git arguments and `cwd`, not the callback
+ * The step's identity is a versioned constant with the Git arguments, `cwd` and the environment
+ * options (`env`, `inheritEnv`, `passEnv` and `scrubEnv`, each only when set), not the callback
  * text. A `--dry-run` rehearsal synthesizes empty output for the command, so the check passes there
  * unless an exec fixture answers `id`.
  *
@@ -395,7 +397,7 @@ export async function assertClean(
   const { allowUntracked = false, worktree, retry, meta, ...command } = options;
   const args = statusArgs(allowUntracked ? 'no' : 'all');
   await ctx.step(id, {
-    input: { args, cwd: command.cwd ?? null },
+    input: { args, cwd: command.cwd ?? null, ...environmentIdentity(command) },
     schema: z.null(),
     version: ASSERT_CLEAN_VERSION,
     identity: 'version',
@@ -412,6 +414,22 @@ export async function assertClean(
       return null;
     },
   });
+}
+
+/**
+ * The environment options of a command that runs inside a step, for the step's input. They can name
+ * another repository, as `GIT_DIR` does. As in the identity of a `ctx.exec` command, an option that
+ * changes nothing is left out, and names are sorted without duplicates.
+ */
+function environmentIdentity(command: ExecOptions): Readonly<Record<string, JsonValue>> {
+  const { env = {}, inheritEnv = true, passEnv = [], scrubEnv = false } = command;
+  const names = (list: readonly string[]): string[] => [...new Set(list)].sort();
+  return {
+    ...(Object.keys(env).length === 0 ? {} : { env }),
+    ...(inheritEnv ? {} : { inheritEnv }),
+    ...(passEnv.length === 0 ? {} : { passEnv: names(passEnv) }),
+    ...(scrubEnv === false ? {} : { scrubEnv: scrubEnv === true ? [] : names(scrubEnv) }),
+  };
 }
 
 /** What {@link assertClean} says about the `git status` lines of a tree that is not clean. */

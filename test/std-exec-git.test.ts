@@ -549,6 +549,30 @@ describe('Git queries', () => {
     expect(runner.commands).toHaveLength(3);
   });
 
+  it('assertClean refuses to replay a passed check for another repository', async () => {
+    const other = join(root, 'other');
+    await mkdir(other);
+    await execute('git', ['init', '--quiet'], { cwd: other });
+    await writeFile(join(other, 'new.md'), 'x\n');
+    const check = (checked: string) =>
+      workflow(z.null(), async (ctx) => {
+        const env = { GIT_DIR: join(checked, '.git'), GIT_WORK_TREE: checked };
+        await exec.assertClean(ctx, 'clean', { env });
+        await ctx.step('tail', {
+          input: null,
+          schema: z.null(),
+          run: () => {
+            throw new Error('stop');
+          },
+        });
+        return null;
+      });
+    await expect(runWorkflow(check(repo), options('env'))).rejects.toThrow('stop');
+    await expect(runWorkflow(check(other), { ...options('env'), resume: true })).rejects.toThrow(
+      'input changed on a completed step',
+    );
+  });
+
   it('assertClean accepts untracked files, but no other change, with allowUntracked', async () => {
     await writeFile(join(repo, 'untracked.md'), 'x\n');
     const check = (ctx: WorkflowContext) =>

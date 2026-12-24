@@ -1,6 +1,6 @@
 // A settled ctx.merge failure says why the merge was refused (#796), the same way in a real run, on
 // replay and in a dry run.
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -19,6 +19,7 @@ import {
   type Settled,
   type WorktreeChange,
 } from '../src/index.js';
+import { assertClean } from '../src/std/exec.js';
 import { digest } from '../src/workflow/runtime/json.js';
 import { mergeRefusalSchema } from '../src/workflow/runtime/worktree-schema.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
@@ -476,6 +477,56 @@ describe('a checkout with untracked files', () => {
       expect(await readFile(join(repo, adds), 'utf8')).toBe('theirs\n');
     },
   );
+});
+
+/** It asks Git by itself, because std builds only on the public entry point (#759). */
+describe('std.exec.assertClean with allowUntracked', () => {
+  it.each([
+    { state: 'a clean tree', arrange: [], clean: true },
+    { state: 'an untracked file', arrange: ['write new.txt'], clean: true },
+    { state: 'an ignored file', arrange: ['write local'], clean: true },
+    { state: 'an edited file', arrange: ['write a.txt'], clean: false },
+    { state: 'a staged edit', arrange: ['write a.txt', 'add a.txt'], clean: false },
+    { state: 'a staged new file', arrange: ['write new.txt', 'add new.txt'], clean: false },
+    {
+      state: 'a new file that Git was only told of',
+      arrange: ['write new.txt', 'add -N new.txt'],
+      clean: false,
+    },
+    { state: 'a deleted file', arrange: ['delete a.txt'], clean: false },
+    { state: 'a renamed file', arrange: ['mv a.txt c.txt'], clean: false },
+    { state: 'a file that Git no longer tracks', arrange: ['rm --cached a.txt'], clean: false },
+  ])('accepts exactly what a checkout merge accepts: $state', async ({ arrange, clean }) => {
+    for (const action of arrange) {
+      const [verb = '', ...rest] = action.split(' ');
+      if (verb === 'write') await writeFile(join(repo, String(rest[0])), 'mine\n');
+      else if (verb === 'delete') await rm(join(repo, String(rest[0])));
+      else await command(verb, ...rest);
+    }
+    const workflow = defineWorkflow({
+      name: 'preflight',
+      version: '1',
+      input: z.null(),
+      output: z.object({ checked: z.boolean(), merge: z.string() }),
+      run: async (ctx) => {
+        const checked = await assertClean(ctx, 'clean', { allowUntracked: true }).then(
+          () => true,
+          () => false,
+        );
+        const merge = await ctx.merge('publish', [], { target: 'checkout', onError: 'return' });
+        return { checked, merge: merge.ok ? 'published' : String(merge.error.reason) };
+      },
+    });
+    const { output } = await runWorkflow(workflow, {
+      runId: 'preflight',
+      cwd: repo,
+      stateDir,
+      worktrees: { root: join(directory, 'c') },
+      processRunner: real,
+      input: null,
+    });
+    expect(output).toEqual({ checked: clean, merge: clean ? 'published' : 'dirty-target' });
+  });
 });
 
 it('validates exactly the declared refusals', () => {

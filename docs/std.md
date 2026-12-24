@@ -615,8 +615,9 @@ unless an exec fixture answers its `id`, and `repositoryPrefix` describes the re
 and it checks again. A check that passed is saved and still passes after later steps change the
 tree. Before a run that ends in a merge into the checkout, use `allowUntracked: true`, which is the
 rule of `ctx.merge` ([publish to the checkout](worktrees.md#publish-to-the-checkout)). Its step is
-identified by the constant `assert-clean/1`, the Git arguments and `cwd`. A dry run gives the
-command empty output, so the check passes there unless an exec fixture answers its `id`.
+identified by the constant `assert-clean/1`, the Git arguments, `cwd` and the environment options
+that are set (`env`, `inheritEnv`, `passEnv` and `scrubEnv`). A dry run gives the command empty
+output, so the check passes there unless an exec fixture answers its `id`.
 
 `toRoot` turns a path relative to the directory into a repository-relative one, resolving `.` and
 `..`. `toCwd` does the reverse, and returns null for a path outside the directory. Both compare

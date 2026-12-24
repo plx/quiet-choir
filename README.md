@@ -715,6 +715,10 @@ const result = await std.patterns.hunt(ctx, {
 });
 ```
 
+`std.exec` holds command and Git helpers. When a workflow ends in a merge into the checkout, call
+`std.exec.assertClean(ctx, 'clean', { allowUntracked: true })` before the first agent call. It stops
+the run while tracked files have uncommitted changes, and a resume checks again.
+
 See [the standard library](docs/std.md) and
 [standard library entries](docs/roster.md#standard-library-entries).
 
