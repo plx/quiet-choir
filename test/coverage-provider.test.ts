@@ -1,88 +1,62 @@
-import v8 from '@vitest/coverage-v8';
-import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { register } from 'tsx/esm/api';
+import { execFile } from 'node:child_process';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { describe, expect } from 'vitest';
-import type { CoverageProvider, CoverageProviderModule, Vitest } from 'vitest/node';
 
 import vitestConfig from '../vitest.config.js';
-import coverageProvider, { sharedUrl } from './setup/coverage-provider.js';
+import { transferCounts, type FileCounts } from './setup/coverage-provider.js';
 import { it } from './setup/state-dir.js';
 
-// The coverage provider that converts repeated loads of a module once (#909).
+// The coverage provider that counts what ran in the modules that workflow loads import (#909, #911).
 
-const source = 'export const twice = (value) => (value > 1 ? value * 2 : 0);\n';
-const body = source.indexOf('(value)');
-const branch = source.indexOf('value * 2');
-
-/** What V8 reports for one copy of `source` after `calls` calls, all of them with 0. */
-function script(url: string, calls: number, startOffset = 0) {
-  const range = (start: number, end: number, count: number) => ({
-    startOffset: start,
-    endOffset: end,
-    count,
-  });
-  const end = source.length;
-  return {
-    scriptId: '1',
-    url,
-    startOffset,
-    functions: [
-      { functionName: '', isBlockCoverage: true, ranges: [range(0, end, 1)] },
-      {
-        functionName: 'twice',
-        isBlockCoverage: true,
-        ranges: [range(body, end - 2, calls), range(branch, branch + 9, 0)],
-      },
-    ],
-  };
+const engine = `/** The compilers drop types and comments, so their offsets differ from this text's. */
+export interface Limits {
+  readonly high: number;
 }
 
-/** Report the scripts of each test file through a provider; `transformed` are the URLs it converted. */
-async function report(
-  module: CoverageProviderModule,
-  root: string,
-  testFiles: readonly ReturnType<typeof script>[][],
-) {
-  const transformed: string[] = [];
-  const project = {
-    config: { root, experimental: {} },
-    isBrowserEnabled: () => false,
-    vite: {
-      environments: {
-        ssr: {
-          transformRequest: (url: string) => {
-            transformed.push(url);
-            return Promise.resolve({ code: source, map: null });
-          },
-        },
-      },
-    },
-  };
-  const provider: CoverageProvider = await module.getProvider();
-  await provider.initialize({
-    version: (provider as CoverageProvider & { version: string }).version,
-    _coverageOptions: { include: ['src/**/*.ts'], processingConcurrency: 1 },
-    config: { root },
-    projects: [project],
-    getProjectByName: () => project,
-    getRootProject: () => project,
-  } as unknown as Vitest);
-  for (const result of testFiles) {
-    const coverage = join(root, `${randomUUID()}.json`);
-    await writeFile(coverage, JSON.stringify({ result }));
-    await provider.onAfterSuiteRun({
-      coverage,
-      environment: 'ssr',
-      projectName: '',
-      testFiles: [coverage],
-    });
+export function neverCalled(limits: Limits): number {
+  return limits.high * 2;
+}
+
+const level = (value: number, limits: Limits): string => {
+  if (value > limits.high) {
+    return 'above';
+  } else if (value === limits.high) return 'equal';
+  return 'below';
+};
+
+export function calledInCopies(value: number): string {
+  return level(value, { high: 3 });
+}
+
+export function calledHere(): string {
+  return value(1);
+}
+
+function value(number: number): string {
+  return \`plain \${String(number)}\`;
+}
+`;
+
+const loadTest = `import { register as registerCommonJs } from 'tsx/cjs/api';
+import { register } from 'tsx/esm/api';
+import { expect, it } from 'vitest';
+import { calledHere } from '../src/engine.js';
+
+it('loads the engine again, as a workflow does', async () => {
+  expect(calledHere()).toBe('plain 1');
+  const path = '../src/engine.ts';
+  for (const [namespace, value, level] of [['a', 3, 'equal'], ['b', 1, 'below'], ['c', 1, 'below']]) {
+    const copy = await register({ namespace }).import(path, import.meta.url);
+    expect(copy.calledInCopies(value)).toBe(level);
   }
-  const map = await provider.generateCoverage({ allTestsRun: false });
-  return { transformed, report: JSON.parse(JSON.stringify(map)) as Record<string, unknown> };
-}
+  const copy = registerCommonJs({ namespace: 'd' }).require(path, import.meta.url);
+  expect(copy.calledInCopies(1)).toBe('below');
+});
+`;
 
 describe('coverage provider', () => {
   it('is the provider that the Vitest configuration uses', () => {
@@ -98,54 +72,91 @@ describe('coverage provider', () => {
     expect(external.some((pattern) => pattern instanceof RegExp && pattern.test(path))).toBe(true);
   });
 
-  it('gives the report of the V8 provider, but converts the copies of a module once', async ({
-    cwd,
-  }) => {
-    const file = join(cwd, 'src/twice.ts');
+  it('reports what ran in the modules that tsx loaded', async ({ cwd, runs }) => {
+    const modules = dirname(dirname(createRequire(import.meta.url).resolve('vitest/package.json')));
+    await symlink(modules, join(cwd, 'node_modules'));
+    await writeFile(join(cwd, 'package.json'), '{"type":"module"}');
     await mkdir(join(cwd, 'src'));
-    await writeFile(file, source);
-    const url = pathToFileURL(file).href;
-    const copy = () => `${url}?tsx-namespace=${randomUUID()}`;
-    const testFiles = () => [
-      [script(url, 1), script(copy(), 2), script(copy(), 0)],
-      [script(copy(), 4), script(copy(), 8)],
-    ];
+    await writeFile(join(cwd, 'src/engine.ts'), engine);
+    await mkdir(join(cwd, 'test'));
+    await writeFile(join(cwd, 'test/load.test.ts'), loadTest);
+    const provider = fileURLToPath(new URL('setup/coverage-provider.ts', import.meta.url));
 
-    const expected = await report(v8, cwd, testFiles());
-    const actual = await report(coverageProvider, cwd, testFiles());
+    const { stderr } = await runs.track(
+      promisify(execFile)(
+        process.execPath,
+        [
+          join(modules, 'vitest/vitest.mjs'),
+          'run',
+          '--coverage.enabled',
+          '--coverage.provider=custom',
+          `--coverage.customProviderModule=${provider}`,
+          '--coverage.include=src/**/*.ts',
+          '--coverage.reporter=json',
+        ],
+        { cwd, env: { ...process.env, DEBUG: 'vitest:coverage' }, signal: runs.signal },
+      ),
+    );
 
-    expect(actual.report).toEqual(expected.report);
-    expect(Object.keys(actual.report)).toEqual([file]);
-    expect(actual.report[file]).toMatchObject({ f: { 0: 15 } });
-    expect(expected.transformed).toHaveLength(5);
-    expect(actual.transformed).toEqual([file, `${file}?tsx-namespace=shared-0`]);
+    const report = JSON.parse(
+      await readFile(join(cwd, 'coverage/coverage-final.json'), 'utf8'),
+    ) as Record<string, FileCounts>;
+    const [file, ...others] = Object.values(report);
+    expect([file?.path, others]).toEqual([join(cwd, 'src/engine.ts'), []]);
+    const { statementMap, fnMap, s, f, b } = file ?? ({} as FileCounts);
+    const lines = engine.split('\n');
+    const byLine = (map: Record<string, { start: { line: number } }>, hits: typeof s) =>
+      Object.entries(map).map(([id, { start }]) => [lines[start.line - 1]?.trim(), hits[id]]);
+    const starts = Object.entries(fnMap).map(([id, { decl }]) => [id, decl] as const);
+    expect(byLine(Object.fromEntries(starts), f)).toEqual([
+      ['export function neverCalled(limits: Limits): number {', 0],
+      ['const level = (value: number, limits: Limits): string => {', 4],
+      ['export function calledInCopies(value: number): string {', 4],
+      ['export function calledHere(): string {', 1],
+      ['function value(number: number): string {', 1],
+    ]);
+    expect(byLine(statementMap, s)).toEqual([
+      ['return limits.high * 2;', 0],
+      ['const level = (value: number, limits: Limits): string => {', 5],
+      ['if (value > limits.high) {', 4],
+      ["return 'above';", 0],
+      ["} else if (value === limits.high) return 'equal';", 4],
+      ["} else if (value === limits.high) return 'equal';", 1],
+      ["return 'below';", 3],
+      ['return level(value, { high: 3 });', 4],
+      ['return value(1);', 1],
+      ['return `plain ${String(number)}`;', 1],
+    ]);
+    // Taken and not taken, for the `if` and the `else if`.
+    expect(Object.values(b)).toEqual([
+      [0, 4],
+      [1, 3],
+    ]);
+    // Vite's text, and tsx's as an ES module and as CommonJS: the three ES module copies count once.
+    expect(stderr).toContain('Converting 3/3');
   });
 });
 
-describe('sharedUrl', () => {
-  it('is the same for each load of a module through tsx', async ({ cwd }) => {
-    const file = join(cwd, 'module.mts');
-    await writeFile(file, 'export const url: string = import.meta.url;\n');
-    const load = async () => {
-      const loader = register({ namespace: randomUUID() });
-      const module = (await loader.import(file, import.meta.url)) as { url: string };
-      return module.url;
-    };
-    const first = await load();
-    const second = await load();
-    expect(first).not.toBe(second);
-    expect(sharedUrl({ url: first, startOffset: 0 })).toBe(
-      sharedUrl({ url: second, startOffset: 0 }),
-    );
+describe('transferCounts', () => {
+  const at = (line: number, column: number) => ({ start: { line, column } });
+  /** The coverage of a file whose statements start at these places, with their counts. */
+  const statements = (...entries: [start: ReturnType<typeof at>, count: number][]): FileCounts => ({
+    ...{ path: '/src/a.ts', fnMap: {}, branchMap: {}, f: {}, b: {} },
+    statementMap: Object.fromEntries(entries.map(([start], id) => [id, start])),
+    s: Object.fromEntries(entries.map(([, count], id) => [id, count])),
   });
 
-  it('keeps apart scripts whose offsets differ, and scripts without a namespace', () => {
-    const url = 'file:///src/a.ts';
-    const copy = `${url}?tsx-namespace=${randomUUID()}`;
-    expect(sharedUrl({ url, startOffset: 209 })).toBe(url);
-    expect(sharedUrl({ url: copy, startOffset: 0 })).not.toBe(url);
-    expect(sharedUrl({ url: copy, startOffset: 0 })).not.toBe(
-      sharedUrl({ url: copy, startOffset: 209 }),
-    );
+  it('pairs entries with the same start, and as many others between two of these', () => {
+    const target = statements([at(1, 0), 0], [at(4, 7), 0], [at(5, 0), 0], [at(9, 2), 0]);
+    const source = statements([at(9, 8), 6], [at(5, 0), 7], [at(1, 0), 8], [at(4, 2), 9]);
+    transferCounts(target, source);
+    expect(target.s).toEqual({ 0: 8, 1: 9, 2: 7, 3: 6 });
+  });
+
+  it('keeps the count of an entry that only the target has', () => {
+    const target = statements([at(1, 0), 0], [at(3, 0), 0], [at(5, 0), 0], [at(7, 4), 0]);
+    const source = statements([at(1, 0), 1], [at(5, 0), 2], [at(7, 8), 3]);
+    transferCounts(target, source);
+    expect(target.s).toEqual({ 0: 1, 1: 0, 2: 2, 3: 3 });
   });
 });
