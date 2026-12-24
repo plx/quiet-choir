@@ -2690,7 +2690,7 @@ export async function runWorkflow<
               );
               if (later.length) {
                 healed.add(id);
-                const warning = `Healed step ${id} now succeeded; later recorded steps (${later.join(', ')}) may depend on its earlier failure. Use onError: return for durable fallback decisions.`;
+                const warning = `Healed step ${id} now succeeded; later recorded steps (${later.join(', ')}) may depend on its earlier failure. If one was a fallback for it, save such a failure with onError: 'return' and leave its kind out of throwOn; otherwise nothing is wrong.`;
                 replayWarnings.push(warning);
                 // Not recorded as a divergence yet: a body that starts no later live effect goes on.
                 if (options.strictReplay)

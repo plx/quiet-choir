@@ -266,6 +266,49 @@ describe('a settled map', () => {
     expect(calls).toEqual(['a', 'b', 'c', 'c', 'd', 'e']);
   });
 
+  it('warns on the resume about steps a started sibling launched after the failure', async ({
+    stateDir,
+    runs,
+  }) => {
+    let limited = true;
+    let failed: () => void = () => undefined;
+    const hasFailed = new Promise<void>((resolve) => {
+      failed = resolve;
+    });
+    const step = (ctx: WorkflowContext, id: string, run: () => string | Promise<string>) =>
+      ctx.step(id, { input: null, schema: z.string(), run });
+    const definition = workflow(async (ctx) =>
+      settled(
+        await ctx.map(
+          'read',
+          ['limited', 'slow'],
+          { concurrency: 2, onError: 'return', throwOn: notNow },
+          async (item) => {
+            if (item === 'limited')
+              try {
+                return await step(ctx, 'one', () => {
+                  if (limited) throw failure('rate-limit');
+                  return 'read';
+                });
+              } finally {
+                failed();
+              }
+            await step(ctx, 'one', () => hasFailed.then(() => 'read'));
+            return step(ctx, 'two', () => 'read twice');
+          },
+        ),
+      ),
+    );
+    await ended(runs.run(definition, run(stateDir)));
+    limited = false;
+    const resumed = await runs.run(definition, { ...run(stateDir), resume: true });
+    expect(resumed.output).toEqual(['read', 'read twice']);
+    // The author already uses onError: 'return', so the advice must not stop there.
+    expect(resumed.warnings).toEqual([
+      "Healed step read/0/one now succeeded; later recorded steps (read/1/two) may depend on its earlier failure. If one was a fallback for it, save such a failure with onError: 'return' and leave its kind out of throwOn; otherwise nothing is wrong.",
+    ]);
+  });
+
   it('lets started siblings finish and saves their outcomes', async ({ stateDir, runs }) => {
     let limited = true;
     const calls: string[] = [];

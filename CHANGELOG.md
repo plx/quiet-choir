@@ -40,7 +40,9 @@
   no longer reports such a failure as a missing vote, and `route` no longer takes its `fallback` for
   it: resume the failed run once the provider answers again. Your own workflows must add the option.
   It is policy, so adding it keeps every saved step and map item, but a failure that is already
-  saved still replays. No record shape or identity changes.
+  saved still replays. `guardFile` does not set it: the outcome of its body stays final. After such
+  a failure the resume can warn that a healed step has possible dependents, and the warning now says
+  that this matters only for a fallback. No record shape or identity changes.
 - Classify a used-up Codex plan window as `rate-limit`, as for Claude (#906; amends ADR 0007). A
   Codex call that failed with `You’ve hit your usage limit. ...` had the kind `unknown`, so
   `retry: { on: ['transient'] }` did not retry it, and a workflow could not tell it from other

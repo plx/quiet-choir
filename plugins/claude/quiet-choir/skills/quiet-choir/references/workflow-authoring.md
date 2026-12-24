@@ -351,7 +351,11 @@ would end the work early or lose it.
   `--invalidate` to make that call again.
 - Leave it out when the fallback asks another provider. A used-up window is then a reason to take
   the fallback, as in the [latch recipe](patterns.md#latch-an-outcome).
-- The patterns of `quiet-choir/std` always set `['rate-limit', 'overloaded']`.
+- The patterns of `quiet-choir/std` always set `['rate-limit', 'overloaded']`. `guardFile` does not:
+  it saves the outcome of its body, whatever the kind of the failure.
+- The resume can warn `Healed step ... now succeeded` and list steps that other map items or
+  branches started after the failure. Nothing is wrong unless one of them was a fallback for it.
+  `--strict-replay` turns this warning into a stop, so leave that flag out here.
 
 ## Data constraints
 

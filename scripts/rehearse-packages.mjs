@@ -12,8 +12,9 @@
 // send those agent calls a prompt and launch arguments that hold every `includes` text and no
 // `excludes` text, and a case with `logs` must log each of those lines. A case that differs from
 // another one only in its input names that case in `fixtures` instead of copying its fixture file.
-// A case with `fails: { step, kind }` fails that agent call with an error of this kind instead of
-// answering it: the run must then fail there, without a result, so that a resume makes the call again.
+// A case with `fails: { step, kind }` first fails that agent call with an error of this kind, in a
+// durable run: the run must fail there, without a result. Then a rehearsed resume with the unchanged
+// fixtures must make the call again and end as the case named in `fixtures` expects.
 // Run after `npm run build`; the CLI runs from dist.
 //
 //   node scripts/rehearse-packages.mjs [case | package/case ...]
@@ -250,18 +251,10 @@ async function rehearse(pkg, name) {
   try {
     const inputFile = join(root, 'input.json');
     await writeFile(inputFile, JSON.stringify(pkg.input(input, root)));
-    let fixtureFile = join(pkg.caseDir, `${fixtures}.fixtures.json`);
+    const fixtureFile = join(pkg.caseDir, `${fixtures}.fixtures.json`);
     if (fails) {
-      const rules = JSON.parse(await readFile(fixtureFile, 'utf8'));
-      const failure = { step: fails.step, error: `Simulated ${fails.kind}`, kind: fails.kind };
-      fixtureFile = join(root, 'fixtures.json');
-      await writeFile(
-        fixtureFile,
-        JSON.stringify({
-          ...rules,
-          calls: [failure, ...rules.calls.filter((call) => call.step !== fails.step)],
-        }),
-      );
+      await rehearseFailure(pkg, name, { root, inputFile, fixtureFile, fixtures, fails });
+      return;
     }
     const report = await quietChoir([
       'workflow',
@@ -275,16 +268,6 @@ async function rehearse(pkg, name) {
       '--json',
     ]);
     const where = `rehearsal ${pkg.cases}/${name}`;
-    if (fails) {
-      // The rules of the steps after the failure stay unused.
-      const { stepId, errorKind } = report.run?.rootCause ?? {};
-      if (report.run?.status !== 'failed' || stepId !== fails.step || errorKind !== fails.kind)
-        fail(
-          `${where}: expected a run that failed at ${fails.step} with ${fails.kind}, got ${String(report.run?.status)} ${JSON.stringify(report.run?.output ?? report.run?.rootCause ?? report.error)}`,
-        );
-      else console.log(`Rehearsed ${pkg.cases}/${name}: failed at ${stepId} (${errorKind}).`);
-      return;
-    }
     if (report.ok !== true || report.run?.status !== 'completed') {
       fail(
         `${where}: ${report.run?.status ?? 'failed'}: ${JSON.stringify(report.error ?? report.run?.error).slice(0, 2000)}`,
@@ -342,6 +325,64 @@ async function rehearse(pkg, name) {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+}
+
+/**
+ * A run whose agent call `fails.step` fails with `fails.kind` must fail there, and its resume must
+ * end like the case whose fixtures it uses. The first run is durable, because a rehearsal keeps no
+ * state to resume. `commands: 'fixture'` keeps it from running a command that no rule answers.
+ */
+async function rehearseFailure(pkg, name, { root, inputFile, fixtureFile, fixtures, fails }) {
+  const where = `rehearsal ${pkg.cases}/${name}`;
+  const rules = JSON.parse(await readFile(fixtureFile, 'utf8'));
+  const failure = { step: fails.step, error: `Simulated ${fails.kind}`, kind: fails.kind };
+  const failing = join(root, 'fixtures.json');
+  await writeFile(
+    failing,
+    JSON.stringify({
+      ...rules,
+      commands: 'fixture',
+      calls: [failure, ...rules.calls.filter((call) => call.step !== fails.step)],
+    }),
+  );
+  const execute = (fixtureFile, ...args) =>
+    quietChoir([
+      'workflow',
+      'execute',
+      pkg.root,
+      '--state-dir',
+      join(root, 'state'),
+      '--run-id',
+      'fails',
+      '--harness',
+      `fixture:${fixtureFile}`,
+      '--json',
+      ...args,
+    ]);
+  const failed = await execute(failing, '--input', `@${inputFile}`);
+  const { stepId, errorKind } = failed.summary?.rootCause ?? {};
+  if (failed.status !== 'failed' || stepId !== fails.step || errorKind !== fails.kind) {
+    fail(
+      `${where}: expected a run that failed at ${fails.step} with ${fails.kind}, got ${String(failed.status)} ${JSON.stringify(failed.output ?? failed.error ?? null).slice(0, 2000)}`,
+    );
+    return;
+  }
+  const resumed = await execute(fixtureFile, '--resume', '--dry-run');
+  if (resumed.run?.status !== 'completed') {
+    fail(
+      `${where}: resume ${resumed.run?.status ?? 'failed'}: ${JSON.stringify(resumed.error ?? resumed.run?.error).slice(0, 2000)}`,
+    );
+    return;
+  }
+  const { expect } = JSON.parse(await readFile(join(pkg.caseDir, `${fixtures}.json`), 'utf8'));
+  const mismatches = [];
+  subset(resumed.run.output, expect, 'output', mismatches);
+  for (const mismatch of mismatches) fail(`${where}: resume ${mismatch}`);
+  if (!resumed.calls?.some((call) => call.stepId === fails.step))
+    fail(`${where}: the resume did not make agent call ${fails.step} again`);
+  console.log(
+    `Rehearsed ${pkg.cases}/${name}: failed at ${stepId} (${errorKind}), then resumed to ${resumed.run.output.status}.`,
+  );
 }
 
 /** The inline child frame `child` names must have completed, as the report's run summary shows it. */

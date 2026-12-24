@@ -531,6 +531,11 @@ alone keeps its meaning, that every failure comes back as data.
   revision changes.
 - **Only with `onError: 'return'`.** Without it, the option is refused before the effect starts. It
   could be read as "return every other kind", which it does not do.
+- **The healed-step warning.** Work that had started can record steps after the failure. When the
+  resumed call succeeds, those steps are reported as possible dependents, as after any thrown
+  failure, and strict replay stops there. The warning now says that it matters only for a fallback.
+- **`guardFile` has no `throwOn`.** It must restore the file before it fails, and the completed
+  restore replays. Its body must therefore not run again, so its outcome stays final.
 - **Not a policy rule.** `--policy` cannot set it: a rule matches steps, not maps or children, so
   the settled map around a call would still save the failure.
 

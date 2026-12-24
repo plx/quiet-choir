@@ -345,11 +345,11 @@ CI was not consulted), `ci-ignore-codex-limit` (the same PR with `maxCodexRounds
 finding from the last Codex round is noted as gated on the local check suite only), `toolchain`
 (`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its shell rules and
 guidance and no npm ones), and `rate-limited-review` (the reviewer's usage window is used up: the
-run fails at `review` instead of ending `blocked`). Every agent call and command is answered by its
-fixtures (`"commands": "fixture"`), no rule may go unused, no command may fail except the
-simulations a case lists in `failures`, and a case's `order` lists steps that must start in that
-order (the retarget before the push). It runs in `npm run check` and in the Package rehearsals CI
-job.
+run fails at `review` instead of ending `blocked`, and its resume ends as `stop-at-fix` does). Every
+agent call and command is answered by its fixtures (`"commands": "fixture"`), no rule may go unused,
+no command may fail except the simulations a case lists in `failures`, and a case's `order` lists
+steps that must start in that order (the retarget before the push). It runs in `npm run check` and
+in the Package rehearsals CI job.
 
 ## Measurements
 

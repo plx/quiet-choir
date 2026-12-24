@@ -1481,8 +1481,9 @@ export interface MapOptions<T> {
   readonly throwOn?: readonly ErrorKindFilter[] | undefined;
   /**
    * Cancel this map's own subtree after the first item failure instead of draining started mappers
-   * (the default). Scheduling policy, outside the map journal's fingerprint. When that first failure
-   * is of a kind in `throwOn`, no other item failure is journaled either.
+   * (the default). Scheduling policy, outside the map journal's fingerprint. That first failure also
+   * decides for the other items: when `throwOn` names its kind, no item failure is journaled, and
+   * when it was journaled, theirs are too, whatever their kind.
    */
   readonly cancelSiblings?: boolean | undefined;
   /** With `onError: 'return'`, a revision for dependencies not shown by items, keys or mapper source. */
