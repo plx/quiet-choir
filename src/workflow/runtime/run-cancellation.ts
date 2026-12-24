@@ -7,6 +7,7 @@ import { hasRecordedWork, hasTerminalOutcomes, SUPPORTED_SCHEMA_REVISION } from 
 import { chooseRecoveryHint, type RecoveryCause, type RecoveryHintInput } from './recovery-hint.js';
 import { RunInterruptedError, RunRefusedError } from './run-errors.js';
 import { openFileOwnedRun, type OwnedRunStore } from './run-store.js';
+import { savedReports } from './saved-report.js';
 import type { RunRecord } from './store.js';
 
 function message(error: unknown): string {
@@ -118,6 +119,7 @@ export function cancelRecord(
     sourceChanged: options.sourceChanged,
     runId: record.id,
     launchable: record.launch !== undefined,
+    reports: savedReports(record),
   });
   // The lifecycle record the body's catch would add: an execution entry that ends with the
   // cancellation, and its run event.

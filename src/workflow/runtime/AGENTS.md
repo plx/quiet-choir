@@ -283,5 +283,7 @@ it refused; a session without an accepted report always fails, and never falls b
 text. `answerBy` is policy: it is removed before the request is hashed. A resume can finish an
 unfinished step with the last report of its last session. `saved-report.ts` is the single place that
 says when: nothing but the schema may have changed, and the checkout must be as the session left it.
-It completes the old attempt and adds none, so no admission, limit or cap applies. See
+It completes the old attempt and adds none, so no admission, limit or cap applies. That attempt goes
+last in `attemptHistory`, because readers take the last one for the one that says how the step
+ended. An attempt that fails for good spends its accepted report (`spendReport`). See
 [ADR 0071](../../../docs/decisions/0071-answer-through-a-report-tool.md).

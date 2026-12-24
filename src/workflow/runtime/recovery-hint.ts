@@ -25,12 +25,17 @@
  * - An effect failure or a cancellation gets a plain resume. An agent step whose failure will not
  *   pass by itself, or which may start no further session (`step-sessions.ts`), gets what to change
  *   first, and the flag that starts a session without a change.
+ * - Advice to resume that is not about one step names the steps with a saved report, as `next` does.
  *
  * ESLint keeps this module free of runtime imports other than the pure access classes and the text
  * about a saved report.
  */
 import { runWideGrantsFor } from './access-class.js';
-import { refusedReportAdvice } from './saved-report.js';
+import {
+  describeSavedReports,
+  refusedReportAdvice,
+  type SavedReportNotice,
+} from './saved-report.js';
 import type { StepAdvice } from './step-sessions.js';
 
 /**
@@ -127,6 +132,8 @@ export interface RecoveryHintInput {
   readonly launchable: boolean;
   /** What to do about the agent step that ended the run, when a plain resume is not enough. */
   readonly step?: StepAdvice;
+  /** The unfinished steps that a resume may finish with a saved report. */
+  readonly reports?: readonly SavedReportNotice[];
 }
 
 /**
@@ -153,6 +160,7 @@ export function spellingAdvice(tools: readonly string[] | undefined): string {
 export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined {
   const { cause, step } = input;
   const report = step?.refusedReport ? refusedReportAdvice : '';
+  const reports = describeSavedReports(input.reports ?? []);
   if (input.rehearsal || !(input.recordedWork || resumableWhenEmpty(cause))) return undefined;
   switch (cause.kind) {
     case 'grant': {
@@ -197,7 +205,7 @@ export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined
     case 'authoring':
       return input.allTerminal
         ? 'All recorded work has terminal outcomes, including settled map items. Fix the workflow tail, output or configuration and use --resume --accept-code-change to re-finalize; unchanged identities reuse their results.'
-        : 'Fix the workflow or its configuration, then resume; add --accept-code-change if the fix edits workflow code or schemas. Completed steps are reused.';
+        : `Fix the workflow or its configuration, then resume; add --accept-code-change if the fix edits workflow code or schemas. Completed steps are reused.${reports}`;
     case 'effect':
       if (step?.nextLimit !== undefined)
         return step.newCount
@@ -209,8 +217,8 @@ export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined
             ? ', and --accept-code-change if you edited the workflow: a new session would probably fail the same way'
             : ''
         }.${report} Completed steps are reused.`;
-      return 'Resume with --resume once the cause is fixed or has passed; completed steps are reused and the failed step runs again.';
+      return `Resume with --resume once the cause is fixed or has passed; completed steps are reused and the failed step runs again.${reports}`;
     case 'cancelled':
-      return 'Resume with --resume to continue; completed steps are reused.';
+      return `Resume with --resume to continue; completed steps are reused.${reports}`;
   }
 }

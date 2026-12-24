@@ -91,6 +91,8 @@ export interface AttemptReport {
     readonly at: string;
     /** The answer, until the step's own output holds it. */
     value?: JsonValue;
+    /** The attempt then failed for good, so the answer stays as evidence and no resume uses it. */
+    spent?: true;
   };
   /** The agent's own refusal, bounded to 4,096 characters. */
   declined?: {
@@ -341,7 +343,10 @@ export interface StepRecord {
   identity?: StepIdentity;
   /** Prior identities of unfinished effects. */
   redefinitions?: StepRedefinition[];
-  /** Per-attempt execution limits, provenance, and outcome. */
+  /**
+   * Per-attempt execution limits, provenance, and outcome, in the order of their start. One whose
+   * saved report finishes the step goes last, behind later attempts that started no session.
+   */
   attemptHistory?: AttemptRecord[];
   /** First-use ordering within this run; present from format 3. */
   seq?: number;
@@ -893,7 +898,12 @@ const stepSchema = z
               .object({
                 rejected: z.number().int().nonnegative(),
                 accepted: z
-                  .object({ at: z.iso.datetime(), value: jsonSchema.optional() })
+                  .object({
+                    at: z.iso.datetime(),
+                    value: jsonSchema.optional(),
+                    // Revision 37 (#23).
+                    spent: z.literal(true).optional(),
+                  })
                   .optional(),
                 declined: z.object({ at: z.iso.datetime(), reason: z.string() }).optional(),
               })
@@ -1579,8 +1589,8 @@ export function withProjectInstructions(
  * Revision 35 (#939) changed only nested shapes: the optional `launchItems` in `steps`, `maps` and
  * `children`.
  * Revision 36 (#773) changed only a nested shape: the optional `skipConfig` of `launch.policy`.
- * Revision 37 (#23) changed only a nested shape: the optional `readTree` of a checkout in
- * `worktrees.caches`.
+ * Revision 37 (#23) changed only nested shapes: the optional `readTree` of a checkout in
+ * `worktrees.caches`, and the optional `spent` of an attempt's accepted report in `steps`.
  * @internal
  */
 export const SUPPORTED_SCHEMA_REVISION = 37;

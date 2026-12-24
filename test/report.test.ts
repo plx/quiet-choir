@@ -1053,7 +1053,7 @@ describe('the helper', () => {
     expect(text(await ask('tools/call', { name: 'may_stop' }))).toContain('"decision":"block"');
     const answer = await ask('tools/call', { name: 'report', arguments: { result: ['a'] } });
     expect(answer).not.toHaveProperty('result.isError');
-    expect(text(answer)).toBe('Saved. It will be checked later. End your turn now.');
+    expect(text(answer)).toBe('Saved, but nobody has checked it yet. End your turn now.');
     expect(JSON.parse(await readFile(join(cwd, 'report-1.json'), 'utf8'))).toEqual({
       tool: 'report',
       arguments: { result: ['a'] },

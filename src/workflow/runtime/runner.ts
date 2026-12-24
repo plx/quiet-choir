@@ -243,6 +243,8 @@ import {
   reportObstacle,
   sameButForSchema,
   savedReport,
+  savedReports,
+  spendReport,
   takeUpReport,
   type SavedReport,
 } from './saved-report.js';
@@ -2026,7 +2028,7 @@ export async function runWorkflow<
         execution: observations.execution.n,
         runId: record.id,
         stepId: id,
-        attempt: step.attempts,
+        attempt: step.attemptHistory?.at(-1)?.attempt ?? step.attempts,
         phase: step.phase ?? null,
         frame: step.frame ?? children.frame,
         ...details,
@@ -2492,7 +2494,11 @@ export async function runWorkflow<
         // Before anything else waits: another step on the same handle would reset the checkout.
         reopened = await worktrees.reopen(id, isolation.value, isolation.cwd, attempt, signal);
         if (!reopened) {
-          noteUnusedReport(id, reported.report, 'its checkout is gone or was used again');
+          noteUnusedReport(
+            id,
+            reported.report,
+            'its checkout is gone, was used again or cannot be checked',
+          );
           reported = undefined;
         }
       }
@@ -2632,7 +2638,8 @@ export async function runWorkflow<
           }
           // An agent that ended in an earlier execution keeps the times it had.
           const end = (): void => {
-            step.finishedAt = attemptRecord.finishedAt ??= new Date().toISOString();
+            step.finishedAt = new Date().toISOString();
+            attemptRecord.finishedAt ??= step.finishedAt;
             step.durationMs = attemptRecord.durationMs ??= finishing
               ? null
               : Math.max(0, Math.round(performance.now() - attemptStarted));
@@ -2698,7 +2705,7 @@ export async function runWorkflow<
                   signal: stop.signal,
                   cwd,
                   idempotencyKey: `${record.id}/${id}`,
-                  attempt: step.attempts,
+                  attempt: attemptRecord.attempt,
                 };
                 if (isolation && rehearsalWorktrees) {
                   const synthesized = await rehearsalWorktrees.isolate(
@@ -2928,7 +2935,7 @@ export async function runWorkflow<
               }
               if (agent) {
                 (step.failedAttempts ??= []).push({
-                  attempt: step.attempts,
+                  attempt: attemptRecord.attempt,
                   sessionId: attemptRecord.sessionId ?? null,
                   usage: attemptRecord.usage ?? null,
                 });
@@ -2942,6 +2949,8 @@ export async function runWorkflow<
                   ...promptTemplateField(attemptRecord.request),
                 });
               }
+              // After a cancellation or a failed write, a resume can still finish the step with it.
+              if (!classification.scoped && !checkpointProblem) spendReport(attemptRecord);
               if (classification.markFatal) origins.markFatal(error);
               if (settledError) {
                 step.status = 'settled-failed';
@@ -5186,6 +5195,7 @@ export async function runWorkflow<
       const advice = failedStepAdvice(record, cause);
       saveRecovery(record, {
         cause,
+        reports: savedReports(record),
         ...(advice === undefined ? {} : { step: advice }),
         rehearsal: options.rehearsal !== undefined,
         recordedWork: hasRecordedWork(record),

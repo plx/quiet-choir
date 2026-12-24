@@ -4,9 +4,11 @@
  *
  * A resume, `workflow inspect`, `check-resume` and the advice after a failure all ask here:
  *
- * - Only the step's last attempt counts, and only when its agent did not decline.
- * - An accepted report counts unless the attempt failed after it: its files could not be captured, or
- *   the agent had a tool refused that it must not need.
+ * - Only the step's last session counts, and only when its agent did not decline. A later attempt that
+ *   started no session says nothing about it.
+ * - An accepted report counts until it is used or spent. An attempt that fails after its report spends
+ *   it, because its files could not be captured, say, or the agent had a tool refused that it must not
+ *   need. A record or transcript that quiet-choir could not write does not.
  * - A refused report is offered to the current schema, which may have become less strict.
  * - With `onPermissionDenied: 'fail'`, a report counts only when the program had said that it refused
  *   no tool. An unknown number is not none.
@@ -33,16 +35,14 @@ export interface SavedReport {
 
 /** The last report of an unfinished step, or undefined when its last session left none. @internal */
 export function savedReport(step: StepRecord): SavedReport | undefined {
-  const attempt = step.attemptHistory?.at(-1);
+  const attempt = step.attemptHistory?.findLast(({ endedBy }) => endedBy !== 'no-session');
   const report = attempt?.report;
   if (!attempt || !report || report.declined) return undefined;
   // Also a step that a completed run no longer reached: it is over.
   if (['completed', 'settled-failed', 'superseded'].includes(step.status)) return undefined;
   if (report.accepted) {
-    const { value } = report.accepted;
-    return value === undefined || attempt.status === 'failed'
-      ? undefined
-      : { attempt, value, accepted: true };
+    const { value, spent } = report.accepted;
+    return value === undefined || spent ? undefined : { attempt, value, accepted: true };
   }
   // The response of an attempt whose last report was refused is that report.
   if (report.rejected === 0 || attempt.responseTruncated || !attempt.response) return undefined;
@@ -81,7 +81,7 @@ export function reportObstacle(
     steps[stepId]?.identity?.['onPermissionDenied'] !== undefined &&
     attempt.diagnostics?.['permissionDenials'] !== 0
   )
-    return "onPermissionDenied is 'fail', and nobody knows that its program refused no tool";
+    return "onPermissionDenied is 'fail', and its program had not said that it refused no tool";
   return attempt.worktree && !keptCheckout(worktrees, stepId, attempt)
     ? 'its checkout is gone or was used again'
     : undefined;
@@ -109,9 +109,16 @@ export function sameButForSchema(
   );
 }
 
+/** The attempt failed for good, so an accepted report of it cannot finish the step. @internal */
+export function spendReport({ report }: AttemptRecord): void {
+  if (report?.accepted) report.accepted.spent = true;
+}
+
 /**
  * Take up the attempt of a report again, to finish the step with it: what it recorded about its end
- * goes, and its times stay. Returns the warning that tells how the step was finished. @internal
+ * goes, and its times stay. It moves behind any later attempt, none of which started a session,
+ * because the last attempt says how its step ended. Returns the warning that tells how the step was
+ * finished. @internal
  */
 export function takeUpReport(step: StepRecord, { attempt, value, accepted }: SavedReport): string {
   const { error, report } = attempt;
@@ -124,10 +131,13 @@ export function takeUpReport(step: StepRecord, { attempt, value, accepted }: Sav
   attempt.errorStack = null;
   delete attempt.errorKind;
   delete attempt.failureOrigin;
+  delete attempt.validationIssues;
+  delete attempt.endedBy;
   attempt.report = {
     rejected: report?.rejected ?? 0,
     accepted: { at: report?.accepted?.at ?? new Date().toISOString(), value },
   };
+  step.attemptHistory = [...(step.attemptHistory ?? []).filter((one) => one !== attempt), attempt];
   // It counts there again if its files cannot be captured.
   if (step.failedAttempts)
     step.failedAttempts = step.failedAttempts.filter((entry) => entry.attempt !== attempt.attempt);
@@ -189,7 +199,7 @@ export function describeSavedReports(reports: readonly SavedReportNotice[]): str
     ...(refused === undefined
       ? []
       : [
-          ` The last report of ${refused} was refused: if only the schema of such a step changes and accepts it, a resume finishes the step without a new session.`,
+          ` The last report of ${refused} was refused: if only the schema of such a step changes and accepts it, a resume with --accept-code-change finishes the step without a new session.`,
         ]),
   ].join('');
 }

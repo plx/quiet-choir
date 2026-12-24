@@ -132,7 +132,9 @@ session, although the answer was on disk.
 **The rule.** A resume finishes an unfinished agent step with the last report of its last session,
 without an agent, when that report was accepted, or when the current schema accepts a report that
 was refused. The value is always parsed by the current schema. `saved-report.ts` is the only place
-that knows when a report counts, and `inspect`, `check-resume`, the hint and `next` ask it too.
+that knows when a report counts, and `inspect`, `check-resume`, the hint and `next` ask it too. The
+last session need not be the last attempt: one that failed before its session, such as while the
+program was missing, says nothing about the answer.
 
 **Only the schema may have changed.** The identity components of the attempt must be those of the
 call, except `schema`, and so must the requested model and effort, as for the count of sessions
@@ -143,9 +145,17 @@ resume, and not only after a redefinition. The check costs nothing.
 **The old attempt is completed.** An attempt is our record of one session, and no session starts. So
 no attempt is added: the one that handed the report in becomes `completed`, with its own times and
 usage, and its error moves to a step warning. Its cost counts once, and stays unknown when a crash
-hid it. Session limits, cost caps and the usage window (0025, 0053) do not apply. An attempt that
-fails after this, because its files cannot be captured, has failed for good: the next resume starts
-a session. Otherwise a report whose capture always fails would stop every resume.
+hid it. Session limits, cost caps and the usage window (0025, 0053) do not apply. It moves behind
+any later attempt that started no session, because every reader takes the last attempt for the one
+that says how the step ended.
+
+**A report is spent once.** An attempt that fails after its report was accepted has failed for good,
+in its own session or in a resume that uses the report: its files could not be captured, or a tool
+was refused under `onPermissionDenied: 'fail'`. The answer stays in the record as evidence, marked
+as `spent` (record schema revision 36), and the next resume starts a session. Otherwise a report
+whose capture always fails would stop every resume. Two ends do not spend it, because they say
+nothing about the answer: a cancellation, and a transcript or record that quiet-choir could not
+write.
 
 **The files count with the report.** A call with a `worktree` is captured from the checkout that the
 session left, with the same rules as after a normal end (0022). It must be on disk, and no other
@@ -153,7 +163,8 @@ effect may have used it since. For a handle the resume takes the lock before any
 step waits, because another step on the handle would reset the checkout. Two facts about a checkout
 were only in memory: what its preparation had put there, and the tree that a read-only call must
 leave. They are now in the ledger for a call that reports, until its files are captured
-(`preparedPaths` and `readTree`, record schema revision 37).
+(`preparedPaths` and `readTree`, record schema revision 37). A read-only call from an older record
+has no `readTree`, so its report is not used: its check must not be skipped.
 
 **The refused report is saved with its verdict,** as the attempt's `response`, and stays there
 however the session ends. Before, a session that ended at a limit kept its last message instead. No
@@ -164,9 +175,11 @@ new field holds it. A report over 256 KiB is cut like any other response and can
 - An accepted report under `onPermissionDenied: 'fail'`, unless the program had said that it refused
   no tool. That is the rule above, and a crash never tells the number.
 - A report before a `decline` of the same session. The refusal was the agent's last word.
-- A report that nobody judged. When the engine is gone, the server still saves a report, but on
-  Claude Code only the printed events say whether a subagent made it, and nobody read them. Such a
-  session is a case for continuing it, which is still to come under #23.
+- A report that nobody judged. When the engine is gone, the server still saves a report. On Claude
+  Code only the printed events say whether a subagent made it, and nobody read them. Codex names the
+  calling agent in the call, but it stops when nobody reads its output, so it hardly ever gets to
+  report then. This is still to come under #23, by checking the file where the caller is known or by
+  continuing the session. Until then the server does not promise the agent a later check.
 - A report in a source run, by a fork. A fork copies finished steps. The checkout and the session
   belong to the source run, which can still be resumed.
 - A report of a failure that `onError: 'return'` saved. That is an outcome that the workflow has

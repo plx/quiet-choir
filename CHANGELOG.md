@@ -14,6 +14,16 @@
   last report was refused now keeps that report as its `response` however the session ended; before,
   a session that ended at a limit kept its last message. A fork never uses such a report. Run
   records use schema revision 37.
+  `answerBy: 'report'`. A resume uses an accepted report when quiet-choir died, or could not write
+  its own files, before the step was saved. After `--accept-code-change` it also uses a refused
+  report that the current schema accepts, so a rule that was too strict costs nothing. Nothing else
+  in the definition of the step may have changed. The files of a `worktree` call are captured from
+  the checkout that the session left. The old attempt is completed, no session limit or cost cap
+  applies, and a step warning says what happened. When an accepted report cannot be used, a run
+  warning says why. `inspect`, `check-resume` and `next` name the steps with a saved report
+  (`savedReports`). An attempt whose last report was refused now keeps that report as its `response`
+  however the session ended; before, a session that ended at a limit kept its last message. A fork
+  never uses such a report. Run records use schema revision 36.
 - Claim all completed work of an item that a `cancelSiblings` map with `onError: 'return'` cancels
   on a resume (#939; amends ADR 0008). Two kinds were still missed, and every resume of such a run
   failed with `Replay skipped`: work that the item ran through a `ctx.within` view bound outside the

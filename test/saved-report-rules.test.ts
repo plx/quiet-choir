@@ -5,11 +5,14 @@ import { describe, expect, it } from 'vitest';
 import type { AttemptRecord, RunRecord, StepRecord } from '../src/index.js';
 import { recordEventLines } from '../src/workflow/loader/event-follow.js';
 import { runNextCommands } from '../src/workflow/loader/next-commands.js';
-import { chooseRecoveryHint } from '../src/workflow/runtime/recovery-hint.js';
+import { chooseRecoveryHint, type RecoveryCause } from '../src/workflow/runtime/recovery-hint.js';
 import {
   describeSavedReports,
   sameButForSchema,
+  savedReport,
   savedReports,
+  takeUpReport,
+  usableReport,
 } from '../src/workflow/runtime/saved-report.js';
 import { failedStepAdvice, resumeAdvice } from '../src/workflow/runtime/step-sessions.js';
 
@@ -63,13 +66,19 @@ const run = (call: StepRecord, changes: Partial<RunRecord> = {}): RunRecord =>
 const answerOf = (changes: Partial<AttemptRecord>, call: Partial<StepRecord> = {}) =>
   savedReports(run(step([attempt(changes)], call)))[0]?.accepted;
 
+const response = '{"id":"A"}';
+
 describe('a report counts', () => {
-  const response = '{"id":"A"}';
   it.each<[string, Partial<AttemptRecord>, boolean | undefined]>([
     ['accepted, then the engine died', { report: accepted }, true],
     ['accepted, then cut off again', { report: accepted, status: 'cancelled' }, true],
-    ['accepted, but its files were refused', { report: accepted, status: 'failed' }, undefined],
+    ['accepted, then a write of the run failed', { report: accepted, status: 'failed' }, true],
     ['accepted and used', { report: { rejected: 0, accepted: { at } } }, undefined],
+    [
+      'accepted, but its files were refused',
+      { report: { rejected: 0, accepted: { ...accepted.accepted, spent: true } } },
+      undefined,
+    ],
     ['refused, and the session failed', { report: refused, response, status: 'failed' }, false],
     ['refused, then the engine died', { report: refused, response }, false],
     [
@@ -98,9 +107,48 @@ describe('a report counts', () => {
     expect(answerOf({ report: accepted }, call)).toBeUndefined();
   });
 
-  it('only from the last attempt', () => {
-    const history = [attempt({ report: accepted }), attempt({ attempt: 2 })];
-    expect(savedReports(run(step(history)))).toEqual([]);
+  it.each<[string, Partial<AttemptRecord>[], number | undefined]>([
+    ['a session', [{}], undefined],
+    ['a session that Ctrl-C stopped', [{ endedBy: 'interruption' }], undefined],
+    ['an attempt that started none', [{ endedBy: 'no-session' }], 1],
+    ['two such attempts', [{ endedBy: 'no-session' }, { endedBy: 'no-session' }], 1],
+    ['one of each', [{}, { endedBy: 'no-session' }], undefined],
+  ])('only from the last session: before %s', (_name, later, expected) => {
+    for (const report of [accepted, refused]) {
+      const history = [{ report, response }, ...later].map((changes, index) =>
+        attempt({ attempt: index + 1, ...changes }),
+      );
+      expect(usableReport(run(step(history)), 'call')?.attempt.attempt).toBe(expected);
+    }
+  });
+
+  it('and its attempt becomes the last one, without what it recorded about its end', () => {
+    const call = step([
+      attempt({
+        report: refused,
+        response,
+        status: 'failed',
+        error: 'no',
+        errorStack: 'no',
+        errorKind: 'schema',
+        failureOrigin: 'other',
+        validationIssues: [{ message: 'no' }],
+        endedBy: 'cancellation',
+      }),
+      attempt({ attempt: 2, endedBy: 'no-session' }),
+    ]);
+    const report = savedReport(call);
+    if (!report) throw new Error('There is no report.');
+    takeUpReport(call, report);
+    expect(call.attemptHistory?.map((one) => one.attempt)).toEqual([2, 1]);
+    const [, taken] = call.attemptHistory ?? [];
+    expect(taken).toEqual({
+      ...attempt({ response, status: 'running', errorStack: null }),
+      report: {
+        rejected: 1,
+        accepted: { at: expect.any(String) as string, value: { id: 'A' } },
+      },
+    });
   });
 
   it('with onPermissionDenied fail only when no tool was refused', () => {
@@ -171,6 +219,8 @@ describe('a report counts', () => {
 describe('the readers of a run', () => {
   const finishes =
     ' An accepted report is saved for step call: a resume finishes such a step with it, without a new session, unless its definition changed.';
+  const loosen =
+    ' The last report of step call was refused: if only the schema of such a step changes and accepts it, a resume with --accept-code-change finishes the step without a new session.';
   const failed = (count = 1) =>
     step(
       Array.from({ length: count }, (_, index) =>
@@ -180,7 +230,7 @@ describe('the readers of a run', () => {
           errorKind: 'schema',
           error: `refused ${'x'.repeat(index)}`,
           report: refused,
-          response: '{"id":"A"}',
+          response,
         }),
       ),
       { status: 'failed' },
@@ -209,6 +259,21 @@ describe('the readers of a run', () => {
     ]);
   });
 
+  const hintFor = (record: RunRecord, cause: RecoveryCause) => {
+    const advice = failedStepAdvice(record, cause);
+    return chooseRecoveryHint({
+      cause,
+      rehearsal: false,
+      recordedWork: true,
+      allTerminal: false,
+      sourceChanged: false,
+      runId: 'r1',
+      launchable: true,
+      reports: savedReports(record),
+      ...(advice ? { step: advice } : {}),
+    });
+  };
+
   it('say what a looser schema does for a refused report', () => {
     const note =
       ' If only its schema changes and accepts the last report, the step finishes without a new session.';
@@ -222,19 +287,29 @@ describe('the readers of a run', () => {
       const [change, ...more] = next(record, 'failed');
       expect(change).toContain(`${note} Completed steps are reused.`);
       expect(more.join('')).not.toContain(note);
-      const advice = failedStepAdvice(record, cause);
-      const hint = chooseRecoveryHint({
-        cause,
-        rehearsal: false,
-        recordedWork: true,
-        allTerminal: false,
-        sourceChanged: false,
-        runId: 'r1',
-        launchable: true,
-        ...(advice ? { step: advice } : {}),
-      });
+      const hint = hintFor(record, cause);
       expect(hint).toContain(`${note} Completed steps are reused.`);
+      expect(hint).not.toContain(loosen);
     }
+  });
+
+  it('say it also where nothing has to change first', () => {
+    const late = attempt({ status: 'failed', errorKind: 'timeout', report: refused, response });
+    for (const kind of ['effect', 'cancelled', 'configuration', 'authoring'] as const) {
+      const cause = { kind };
+      const record = run(step([late], { status: 'failed' }), {
+        status: 'failed',
+        rootCause: { stepId: 'call' } as never,
+        recoveryCause: cause,
+      });
+      expect(next(record, 'failed')).toEqual([
+        `Resume the failed run; completed steps are reused and failed ones run again.${loosen}`,
+      ]);
+      expect(hintFor(record, cause)?.endsWith(loosen), kind).toBe(true);
+    }
+    const unfinished = run(step([late]));
+    expect(next(unfinished, 'stale')[0]?.endsWith(loosen)).toBe(true);
+    expect(next(unfinished, 'suspended')[0]?.endsWith(loosen)).toBe(true);
   });
 
   it('name at most five steps', () => {
@@ -243,7 +318,7 @@ describe('the readers of a run', () => {
       accepted: false,
     }));
     expect(describeSavedReports(reports)).toBe(
-      ' The last report of steps a, b, c, d, e and 2 more was refused: if only the schema of such a step changes and accepts it, a resume finishes the step without a new session.',
+      ' The last report of steps a, b, c, d, e and 2 more was refused: if only the schema of such a step changes and accepts it, a resume with --accept-code-change finishes the step without a new session.',
     );
     expect(describeSavedReports([])).toBe('');
   });
@@ -254,19 +329,24 @@ describe('the readers of a run', () => {
       { n: 1, startedAt: at, endedAt: null },
       { n: 2, startedAt: '2026-12-24T01:00:00.000Z', endedAt: later },
     ] as unknown as NonNullable<RunRecord['executions']>;
-    const lines = (changes: Partial<AttemptRecord>) => {
-      const call = step([attempt({ status: 'completed', ...changes })], { status: 'completed' });
+    const report = { rejected: 0, accepted: { at } };
+    const lines = (finishedAt: string, changes: Partial<AttemptRecord> = {}) => {
+      const ended = attempt({ status: 'completed', report, ...changes });
+      // An attempt that started no session comes before the one that finished the step.
+      const empty = attempt({ attempt: 2, status: 'failed', endedBy: 'no-session' });
+      const call = step([empty, ended], { status: 'completed', finishedAt, warnings: ['How.'] });
       const record = run(call, { status: 'completed', executions });
-      return recordEventLines(record, null, { afterExecution: 1 }).lines.map(
-        (line) => (JSON.parse(line) as { t: string }).t,
-      );
+      return recordEventLines(record, null, { afterExecution: 1 }).lines.map((line) => {
+        const { t, ev, msg } = JSON.parse(line) as Record<string, string>;
+        return [t, ev, msg];
+      });
     };
-    const report = (accepted: string) => ({ rejected: 0, accepted: { at: accepted } });
+    const finished = [later, 'step.completed', 'How.'];
     // The engine had died, so the attempt ended when its report was used.
-    expect(lines({ report: report(at), finishedAt: later })).toEqual([later]);
-    // The session had ended, and a later schema accepted its report.
-    expect(lines({ report: report(later) })).toEqual([later]);
-    expect(lines({ report: report(at) })).toEqual([]);
-    expect(lines({})).toEqual([]);
+    expect(lines(later, { finishedAt: later })).toEqual([finished]);
+    // The session had ended, and the attempt keeps that time.
+    expect(lines(later)).toEqual([finished]);
+    expect(lines(at)).toEqual([]);
+    expect(lines(at, { report: { rejected: 0 } })).toEqual([]);
   });
 });

@@ -140,7 +140,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '35': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
   // Revision 36 (#773) changed only a nested shape (launch.policy.skipConfig), so it repeats 35.
   '36': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
-  // Revision 37 (#23) changed only the nested worktree cache shape (readTree), so it repeats 36.
+  // Revision 37 (#23) changed only nested shapes (the readTree of a checkout, and the spent of an
+  // accepted report), so it repeats 36.
   '37': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
@@ -351,7 +352,7 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   '37': {
     zod: '4.6.7',
     run: '5ad622bf64379d53db8591b85ca49f9c4fdea322e461479430ef74fd94a0f5f0',
-    steps: '1564414c985f8b847f5f8279e8ae3a484b1b72f250f7f927e4104a675ea9095a',
+    steps: '6202e64ce7a5f9fdc263bb0fb5c27ba33806615750d315d3319a581a778f46e9',
   },
 };
 const FIRST_SHAPE_PIN = 17;

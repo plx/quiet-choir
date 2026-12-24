@@ -105,7 +105,10 @@ stalled write) is an infrastructure failure, so the run fails instead of holding
 successful transcript only after the validated outcome commits, flushing the deletion to the
 containing directory before the receipt is marked unretained. A cleanup failure, including a discard
 that does not settle within that bound, preserves the completed outcome and reports a warning; it
-never reruns paid work. `off` creates no transcript.
+never reruns paid work. The transcript of a session whose
+[saved report](harness-controls.md#what-a-resume-does-with-a-saved-report) finishes the step in a
+later execution stays, as the evidence of a session that did not end well. `off` creates no
+transcript.
 
 ## Diagnostics, failures, and compatibility
 
@@ -137,9 +140,11 @@ not the message after it. Every retry appends a new attempt; later success prese
 evidence. A resume that
 [finishes a step with a saved report](harness-controls.md#what-a-resume-does-with-a-saved-report)
 appends none: it completes the attempt that handed the report in, keeps its times and usage, and
-moves its error to a step warning. `failedAttempts` remains a compatibility usage view.
-Missing/interrupted usage stays unknown. See [usage and budgets](usage-and-budgets.md) for
-normalized categories, run totals and admission gates; these are not a billing ledger.
+moves its error to a step warning. That attempt goes last in the history, behind any later one that
+started no session, so the last attempt still says how the step ended. `failedAttempts` remains a
+compatibility usage view. Missing/interrupted usage stays unknown. See
+[usage and budgets](usage-and-budgets.md) for normalized categories, run totals and admission gates;
+these are not a billing ledger.
 
 Claude `onPermissionDenied: 'fail'` rejects a successful envelope that reports denied tools and
 lists their names. The default `warn` records them and prints a CLI warning. A raw call's selection

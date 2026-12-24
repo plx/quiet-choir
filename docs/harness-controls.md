@@ -268,8 +268,9 @@ and costs money (see [CONTRIBUTING.md](../CONTRIBUTING.md#paid-experiments)).
 A resume finishes an unfinished step with the last report of its last session, without starting an
 agent, in two cases:
 
-- **The report was accepted, and then quiet-choir died.** The original program must be dead first; a
-  resume refuses while it runs, unless you pass `--kill-orphans`.
+- **The report was accepted, and then quiet-choir died,** or could not write its own files, such as
+  on a full disk. The original program must be dead first; a resume refuses while it runs, unless
+  you pass `--kill-orphans`.
 - **The report was refused, and the schema accepts it now.** This is how a rule that was too strict
   ends: the work was fine. Loosen the schema and resume with `--accept-code-change`. It does not
   matter how that session ended, such as with kind `schema`, at a time limit or by an interruption.
@@ -292,11 +293,13 @@ warning says why:
 
 These never finish a step:
 
-- a report of an earlier session, once a later one has started;
+- a report of an earlier session, once a later one has started. An attempt that failed before its
+  session, such as one that did not find the program, does not count as one;
 - a report whose agent declined afterwards;
-- an accepted report whose files could not be captured: that attempt has failed;
-- a report that the agent saved after quiet-choir had died, because nobody can say whether the main
-  agent or a subagent made it;
+- an accepted report whose attempt failed for good, such as because its files could not be captured.
+  The attempt keeps it as evidence, with `spent: true`;
+- a report that the agent saved after quiet-choir had died. Nobody has checked it, and on Claude
+  Code nobody can say whether the main agent or a subagent made it;
 - a refused report of more than 256 KiB;
 - any report in a [fork](#forks-and-saved-reports), or of a failure that `onError: 'return'` saved.
 

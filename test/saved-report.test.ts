@@ -11,6 +11,7 @@ import { describe, expect, vi } from 'vitest';
 
 import {
   checkResume,
+  ConfigurationError,
   defineWorkflow,
   HarnessError,
   NodeProcessRunner,
@@ -25,7 +26,9 @@ import {
   type JsonValue,
   type RunOptions,
   type RunRecord,
+  type WorkflowEvent,
 } from '../src/index.js';
+import { AttemptTranscript } from '../src/workflow/runtime/agent-transcript.js';
 import { writeRun } from '../src/workflow/runtime/store.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
@@ -302,6 +305,11 @@ const declining = (): Harness => ({
   },
 });
 const nobody = { invoke: vi.fn(() => Promise.reject(new Error('A session was started.'))) };
+/** A program that is not installed, so that an attempt fails before its session. */
+const missing: Harness = {
+  metadata: () => Promise.reject(new ConfigurationError('claude is not installed')),
+  invoke: nobody.invoke,
+};
 const failure = (kind: ErrorKind) => () =>
   Promise.reject(
     new HarnessError({
@@ -403,6 +411,87 @@ describe('after a change of only the schema', () => {
     }
   });
 
+  // The agent of the read-only call changes its checkout, so its report cannot be used in the end.
+  it.for(['write', 'read'] as const)(
+    'an attempt that started no session does not hide the report before it: %s access',
+    async (access, { cwd, runs }) => {
+      const repo = await repository(cwd);
+      const isolated = { worktree: access === 'read' ? { access } : true } as const;
+      const invoke = vi.fn(async (request: { cwd: string }, { report }: HarnessInvocation) => {
+        await writeFile(join(request.cwd, 'answer.txt'), 'x');
+        await report?.submit({ id: 'A' });
+        return ended();
+      });
+      const events: WorkflowEvent[] = [];
+      const options = {
+        input: null,
+        runId: 'plan',
+        stateDir: join(cwd, 'state'),
+        cwd: repo,
+        processRunner: new NodeProcessRunner(),
+        worktrees: { root: join(cwd, 'worktrees') },
+      };
+      const loose = {
+        ...options,
+        fingerprint: 'second',
+        resume: true,
+        acceptCodeChange: true,
+        onEvent: (event: WorkflowEvent) => void events.push(event),
+      };
+      const first = { ...options, fingerprint: 'first', harness: { invoke } };
+      const definition = plan({ ...strict, options: isolated });
+      await expect(runs.run(definition, first)).rejects.toThrow('id: not T');
+      await expect(
+        runs.run(definition, { ...first, harness: missing, resume: true }),
+      ).rejects.toThrow('claude is not installed');
+      const before = await readRun(options);
+      expect(attempts(before)).toMatchObject([{ status: 'failed' }, { endedBy: 'no-session' }]);
+      expect(before.recoveryHint).toContain(' The last report of step call was refused: ');
+
+      const running = runs.run(plan({ options: isolated }), { ...loose, harness: nobody });
+      if (access === 'write') {
+        const done = await running;
+        expect(done.output).toEqual({ id: 'A' });
+        expect(done.steps['call']).toMatchObject({
+          status: 'completed',
+          attempts: 2,
+          failedAttempts: [{ attempt: 2 }],
+          worktree: { files: [{ path: 'answer.txt', status: 'added' }] },
+        });
+      } else {
+        const refused =
+          'Step call declared read access but changed its checkout: added answer.txt.';
+        await expect(running).rejects.toThrow(refused);
+        const failed = await readRun(options);
+        // The last attempt still says how the step failed.
+        expect(attempts(failed)[1]).toMatchObject({ status: 'failed', error: refused });
+        expect(failed.steps['call']?.failedAttempts).toMatchObject([
+          { attempt: 2 },
+          { attempt: 1 },
+        ]);
+      }
+      expect(nobody.invoke).not.toHaveBeenCalled();
+      const saved = await readRun(options);
+      expect(attempts(saved).map(({ attempt }) => attempt)).toEqual([2, 1]);
+      // The answer stays with a failed attempt as evidence, and leaves a completed one.
+      expect(attempts(saved)[1]?.report?.accepted).toEqual({
+        at: expect.any(String) as string,
+        ...(access === 'read' ? { value: { id: 'A' }, spent: true } : {}),
+      });
+      const last = events.findLast(({ type }) => type.startsWith('step.'));
+      expect([last?.type, last?.attempt]).toEqual([
+        access === 'write' ? 'step.completed' : 'step.failed',
+        1,
+      ]);
+      if (access === 'read') {
+        // Its report is spent, so now a session starts.
+        const live = reporting(['B']);
+        const done = await runs.run(plan({ options: isolated }), { ...loose, harness: live });
+        expect([done.output, done.steps['call']?.attempts]).toEqual([{ id: 'B' }, 3]);
+      }
+    },
+  );
+
   it('a call that must not have refused tools needs to know the number', async ({
     stateDir,
     runs,
@@ -496,7 +585,7 @@ describe('after a change of only the schema', () => {
       compatible: true,
       savedReports: [{ stepId: 'call', accepted: false }],
       message: expect.stringContaining(
-        ' The last report of step call was refused: if only the schema of such a step changes and accepts it, a resume finishes the step without a new session.',
+        ' The last report of step call was refused: if only the schema of such a step changes and accepts it, a resume with --accept-code-change finishes the step without a new session.',
       ) as string,
     });
     expect(await checkResume(plan(settled), { ...options, runId: 'settled' })).not.toHaveProperty(
@@ -555,6 +644,46 @@ describe('after a change of only the schema', () => {
       );
     }
   });
+
+  it('never skips the check of a read-only call whose record is too old for it', async ({
+    cwd,
+    runs,
+  }) => {
+    const isolated: Definition = { options: { worktree: { access: 'read' } } };
+    const options = {
+      input: null,
+      runId: 'plan',
+      stateDir: join(cwd, 'state'),
+      cwd: await repository(cwd),
+      processRunner: new NodeProcessRunner(),
+      worktrees: { root: join(cwd, 'worktrees') },
+    };
+    const writing: Harness = {
+      invoke: async (request, { report }) => {
+        await writeFile(join(request.cwd, 'tracked.txt'), 'agent');
+        await report?.submit({ id: 'A' });
+        return ended();
+      },
+    };
+    const failed = { ...options, fingerprint: 'first', harness: writing };
+    await expect(runs.run(plan({ ...strict, ...isolated }), failed)).rejects.toThrow('id: not T');
+    const record = await readRun(options);
+    for (const cache of Object.values(record.worktrees?.caches ?? {})) {
+      expect(cache).toHaveProperty('readTree');
+      delete cache.readTree;
+    }
+    await writeRun(options.stateDir, record);
+    const live = reporting(['B']);
+    const done = await runs.run(plan(isolated), {
+      ...options,
+      fingerprint: 'second',
+      harness: live,
+      resume: true,
+      acceptCodeChange: true,
+    });
+    expect([done.output, live.invoke.mock.calls.length]).toEqual([{ id: 'B' }, 1]);
+    expect(done.steps['call']?.worktree?.files).toEqual([]);
+  });
 });
 
 describe('an accepted report', () => {
@@ -602,6 +731,41 @@ describe('an accepted report', () => {
     expect(summarizeUsage(done)).toMatchObject({ attempts: 1, unknownCostAttempts: 1 });
   });
 
+  it('survives a transcript that could not be written', async ({ stateDir, runs }) => {
+    const options = { input: null, runId: 'plan', stateDir, cwd: stateDir, fingerprint: 'x' };
+    const write = vi
+      .spyOn(AttemptTranscript.prototype, 'write')
+      .mockRejectedValue(new Error('ENOSPC: no space left on device'));
+    const invoke = vi.fn(async (_request: unknown, invocation: HarnessInvocation) => {
+      await invocation.report?.submit({ id: 'T1' });
+      await invocation.onOutput?.('stdout', Buffer.from('Bye.'));
+      return ended();
+    });
+    try {
+      await expect(runs.run(plan(), { ...options, harness: { invoke } })).rejects.toThrow(
+        'no space left on device',
+      );
+    } finally {
+      write.mockRestore();
+    }
+    const { run, summary } = await inspectRun(options);
+    expect(attempts(run)).toMatchObject([
+      { status: 'failed', report: { accepted: { value: { id: 'T1' } } } },
+    ]);
+    expect(summary.savedReports).toEqual([{ stepId: 'call', accepted: true }]);
+    expect(run.recoveryHint).toContain(' An accepted report is saved for step call: ');
+    const done = await runs.run(plan(), { ...options, harness: nobody, resume: true });
+    expect(done.output).toEqual({ id: 'T1' });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(done.steps['call']).toMatchObject({ attempts: 1, status: 'completed' });
+    // The attempt keeps the time when its session ended, and the step has the time of its own end.
+    const sessionEnd = attempts(run)[0]?.finishedAt ?? '';
+    expect(attempts(done)[0]?.finishedAt).toBe(sessionEnd);
+    expect(Date.parse(done.steps['call']?.finishedAt ?? '')).toBeGreaterThan(
+      Date.parse(sessionEnd),
+    );
+  });
+
   it('counts whatever answerBy says now', async ({ stateDir, runs }) => {
     const native = { options: { answerBy: 'native' } } as const;
     const { done, sessions } = await crashed({ stateDir, runs }, {}, native);
@@ -613,7 +777,7 @@ describe('an accepted report', () => {
     ['its definition has changed', {}, { prompt: 'Plan again.' }],
     ['its definition has changed', {}, { options: { model: 'opus' } }],
     [
-      "onPermissionDenied is 'fail', and nobody knows that its program refused no tool",
+      "onPermissionDenied is 'fail', and its program had not said that it refused no tool",
       { options: { onPermissionDenied: 'fail' } },
       { options: { onPermissionDenied: 'fail' } },
     ],

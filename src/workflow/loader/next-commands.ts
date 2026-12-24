@@ -129,9 +129,9 @@ function stepNext(
       ];
 }
 
-/** The sentence about the steps that a resume finishes with an accepted report, or nothing. */
-function accepted(run: RunRecord): string {
-  return describeSavedReports(savedReports(run).filter((report) => report.accepted));
+/** What a resume does with the reports that the last sessions left, or nothing. */
+function reports(run: RunRecord): string {
+  return describeSavedReports(savedReports(run));
 }
 
 /**
@@ -206,7 +206,7 @@ function failedNext(
     default:
       return [
         {
-          why: `Resume the failed run; completed steps are reused and failed ones run again.${accepted(run)}`,
+          why: `Resume the failed run; completed steps are reused and failed ones run again.${reports(run)}`,
           argv: resume(launcher, run, run.id, stateDir),
         },
       ];
@@ -245,7 +245,7 @@ export function runNextCommands(
     return (
       spentNext ?? [
         {
-          why: `The run is marked running but its owner is gone; resume recovers it.${accepted(run)}`,
+          why: `The run is marked running but its owner is gone; resume recovers it.${reports(run)}`,
           argv: resume(launcher, run, run.id, stateDir),
         },
       ]
@@ -268,11 +268,14 @@ export function runNextCommands(
     ...answers,
     ...(spentNext ?? [
       {
-        why: run.interruptedBy
-          ? `The run was interrupted into a resumable suspension; resume it.${accepted(run)}`
-          : run.budgetStop?.metric === 'maxWindowUtilization' && typeof run.nextWakeAt === 'number'
-            ? `The --max-window-utilization gate suspended the run until ${new Date(run.nextWakeAt).toISOString()}; workflow tick resumes it after then, and an earlier resume suspends it again.`
-            : 'Resume once its waits are answered or due; an unanswered wait suspends it again.',
+        why: `${
+          run.interruptedBy
+            ? 'The run was interrupted into a resumable suspension; resume it.'
+            : run.budgetStop?.metric === 'maxWindowUtilization' &&
+                typeof run.nextWakeAt === 'number'
+              ? `The --max-window-utilization gate suspended the run until ${new Date(run.nextWakeAt).toISOString()}; workflow tick resumes it after then, and an earlier resume suspends it again.`
+              : 'Resume once its waits are answered or due; an unanswered wait suspends it again.'
+        }${reports(run)}`,
         argv: resume(launcher, run, run.id, stateDir),
       },
     ]),

@@ -950,9 +950,10 @@ Every failure document has a top-level `next` array, and `inspect --json --summa
 `list --full`) summaries carry one too; compact `list` rows do not. Each entry is
 `{why: string, argv: string[]}`: run `argv` directly, without a shell, after substituting its
 placeholders. Text inspect and human failure messages print each entry as
-`Next: <shell-quoted argv>  (why)`. The `why` of a resume entry also names the steps that a
-[saved report](harness-controls.md#what-a-resume-does-with-a-saved-report) finishes without a new
-session, or says what a changed schema does for a refused one.
+`Next: <shell-quoted argv>  (why)`. The `why` of a plain resume also names the steps with a
+[saved report](harness-controls.md#what-a-resume-does-with-a-saved-report): an accepted one finishes
+its step without a new session, and a refused one does if the schema changes and accepts it. An
+entry about one agent step says the latter for that step. `recoveryHint` says the same.
 
 | Source                                                | Entries                                                                                                                   |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |

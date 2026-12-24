@@ -88,10 +88,9 @@ export function reportHelper(
     });
     const answer = await verdict(number);
     if (answer === undefined) {
-      // The engine is gone. The file stays, but no resume uses it yet: nobody can say any more
-      // whether a subagent made the report (ADR 0071).
+      // The engine is gone, or very slow. The file stays, but no resume reads it yet (ADR 0071).
       over = true;
-      return text('Saved. It will be checked later. End your turn now.');
+      return text('Saved, but nobody has checked it yet. End your turn now.');
     }
     if (answer['final'] === true) over = true;
     reminders = 0;

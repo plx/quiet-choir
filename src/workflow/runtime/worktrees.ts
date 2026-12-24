@@ -1441,7 +1441,7 @@ export class RunWorktrees {
   /**
    * Take up the checkout of an attempt whose report finishes its step (`saved-report.ts`), exactly as
    * the session left it, so that its files can still be captured. Undefined when it is gone or was
-   * used again.
+   * used again, or when a read-only call cannot be checked, because its record is older than that.
    */
   public async reopen(
     id: string,
@@ -1457,8 +1457,10 @@ export class RunWorktrees {
       const invocation = this.invocation(id, { signal, attempt: attempt.attempt });
       const ledger = await this.ledger(invocation);
       const cache = keptCheckout(ledger, id, attempt);
-      if (!cache || !attempt.worktree || !(await this.standing(ledger, cache.path, invocation)))
-        return undefined;
+      if (!cache || !attempt.worktree) return undefined;
+      const reads = !('id' in parsed) && parsed.access === 'read';
+      if (reads && cache.readTree === undefined) return undefined;
+      if (!(await this.standing(ledger, cache.path, invocation))) return undefined;
       const saved = 'id' in parsed ? this.handle(parsed, ledger) : undefined;
       const { base, path, handleId } = attempt.worktree;
       attempt.worktree = { base, path, handleId, commit: null, ref: null, files: [] };

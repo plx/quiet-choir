@@ -73,11 +73,12 @@ unknown/reordered oversized headers fail naming `maxRetainedBytes`. Stderr retai
 separately. Transcript truncation does not fail a valid answer.
 
 `on-failure` removes a transcript only after local validation and durable success, syncing the
-directory before marking it unretained; failed, cancelled and schema-rejected attempts keep it.
-Cleanup failure warns without repeating successful work. `off` creates no file. A transcript/session
-write failure is infrastructure, never a retry or a settled fallback. Transcript close/discard is
-bounded to 2 seconds: a close that never settles is infrastructure too, while a stalled discard only
-warns.
+directory before marking it unretained; failed, cancelled and schema-rejected attempts keep it, also
+when a later resume finishes the step with their
+[saved report](agent-calls.md#what-a-resume-does-with-a-saved-report). Cleanup failure warns without
+repeating successful work. `off` creates no file. A transcript/session write failure is
+infrastructure, never a retry or a settled fallback. Transcript close/discard is bounded to 2
+seconds: a close that never settles is infrastructure too, while a stalled discard only warns.
 
 ## Failed attempts and diagnostics
 
