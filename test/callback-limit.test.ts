@@ -19,6 +19,11 @@ const LIMIT = 40;
 const options = (stateDir: string) => ({ stateDir, runId: 'run', input: null });
 const workflow = <T>(run: (ctx: WorkflowContext) => Promise<T>, output: z.ZodType<T>) =>
   defineWorkflow({ name: 'limit', version: '1', input: z.null(), output, run: run as never });
+/** Keep the event loop from running anything, as `execFileSync` does. */
+const block = (ms: number): void => {
+  const end = performance.now() + ms;
+  while (performance.now() < end);
+};
 const step = (run: (context: StepContext) => Promise<string> | string) => ({
   input: null,
   schema: z.string(),
@@ -53,6 +58,15 @@ describe('the time limit of a callback', () => {
     },
     'returns a value all the same': (context) => untilStopped(context).catch(() => 'cut short'),
     'ignores its signal': () => delay(LIMIT * 3).then(() => 'late'),
+    'blocks the event loop past the limit': () => {
+      block(LIMIT * 2);
+      return Promise.resolve('late');
+    },
+    'blocks the event loop after it has waited': async () => {
+      await delay(1);
+      block(LIMIT * 2);
+      return 'late';
+    },
   };
   it.for(Object.entries(endings))(
     'fails the attempt with kind timeout when the callback %s',

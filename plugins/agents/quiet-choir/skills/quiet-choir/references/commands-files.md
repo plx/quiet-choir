@@ -224,9 +224,10 @@ identity: a step is still identified by its callback source, or only by its `ver
 its commands. Without it there is no limit; each command still has its own. When it passes,
 `context.signal` aborts, which also stops the running commands, and the attempt fails with kind
 `timeout` once the callback has ended, also when it returned a value. The runtime waits for a
-callback that ignores its signal. The limit is policy: not part of the step's identity, and no
-`policy` rule sets it. `workflow tick` lets a callback with a limit finish after its `--timeout`,
-and stops one without. So give a check suite or another long callback a limit.
+callback that ignores its signal or blocks the event loop, and fails the attempt then. The limit is
+policy: not part of the step's identity, and no `policy` rule sets it. `workflow tick` lets a
+callback with a limit finish after its `--timeout`, and stops one without. So give a check suite or
+another long callback a limit.
 
 When a poll's check is one command, use the [command form of `ctx.poll`](waits.md#command-polls)
 (`{ command, output, done }`) instead of an observer. Each check runs the command through this same

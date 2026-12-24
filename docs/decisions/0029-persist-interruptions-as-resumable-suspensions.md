@@ -208,7 +208,8 @@ still starts. One without a limit is stopped as before.
   part of the work, and the runtime cannot tell. A command that is killed gives no result either.
 - The runtime waits for a callback that ignores its signal, as it does after a cancellation. An
   abandoned callback could still write while its retry, or another owner of the run, works. So the
-  limit bounds only a callback that heeds its signal.
+  limit bounds only a callback that heeds its signal. Synchronous work cannot be stopped at all; its
+  attempt fails with `timeout` once the work has ended.
 - The limit is policy, like `retry`, and no part of the step's identity. Only the call sets it. A
   policy rule for every kind of step has always left local steps alone, and would otherwise put a
   limit on callbacks that never had one.

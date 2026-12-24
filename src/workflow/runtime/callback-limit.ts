@@ -20,7 +20,8 @@ export function callbackLimit(
   return {
     signal: AbortSignal.any([signal, limit.signal]),
     run: async (callback) => {
-      const timer = setTimeout(() => {
+      const started = performance.now();
+      const expire = (): void => {
         // An attempt that is being cancelled stays cancelled.
         if (signal.aborted) return;
         limit.abort(
@@ -28,11 +29,14 @@ export function callbackLimit(
             code: 'ETIMEDOUT',
           }),
         );
-      }, timeoutMs);
+      };
+      const timer = setTimeout(expire, timeoutMs);
       try {
         return await callback();
       } finally {
         clearTimeout(timer);
+        // The timer cannot fire while the callback blocks the event loop.
+        if (performance.now() - started >= timeoutMs) expire();
         // It replaces what the callback returned or threw, which may only reflect the abort.
         limit.signal.throwIfAborted();
       }

@@ -184,8 +184,8 @@ export class WorkflowInputError extends Error {
  * checkpoint with `nextWakeAt` set to now and an `interruptedBy` note, then still rejects with
  * {@link WorkflowRunError}. Any other abort reason saves `cancelled`. Both also hold when the body
  * catches the interruption and throws an error of its own; a step that had failed by itself still
- * saves `failed`. `RunOptions.drainSignal` takes the same reason, and lets running agent calls and
- * commands finish first.
+ * saves `failed`. `RunOptions.drainSignal` takes the same reason, and lets running agent calls,
+ * commands and `ctx.step` callbacks with a `timeoutMs` finish first.
  *
  * @example
  * ```ts
