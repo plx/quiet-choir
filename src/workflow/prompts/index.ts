@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
 import type { Prompt, PromptEntries, PromptEntry, PromptSet } from '../runtime/model.js';
-import { createPromptEnvironment, engineFailure, type PromptEnvironment } from './engine.js';
+import { createPromptEnvironment, type EngineFailure, type PromptEnvironment } from './engine.js';
 import { PromptError, promptLabel } from './error.js';
 import { templateNameProblem } from './paths.js';
 import {
@@ -115,9 +115,12 @@ function checkedEntry(name: string, value: unknown): PromptEntryDescriptor {
 }
 
 /** Turn a render failure into the fatal authoring error it is. */
-function renderError(name: string, file: string, error: unknown): PromptError {
-  if (error instanceof PromptError) return error;
-  const failure = engineFailure(error);
+function renderError(
+  name: string,
+  file: string,
+  error: unknown,
+  failure: EngineFailure,
+): PromptError {
   // Engine messages end with "(in <file>:<line>)"; loader failures name their file here.
   const located =
     failure.message.includes('(in ') ||
@@ -187,11 +190,12 @@ export function definePrompts<const E extends PromptEntries>(
         );
       const values = parsed.data as Readonly<Record<string, unknown>>;
       let text: string;
+      environment ??= createPromptEnvironment(directory);
       try {
-        environment ??= createPromptEnvironment(directory);
         text = environment.render(entry.file, values);
       } catch (error) {
-        throw renderError(name, entry.file, error);
+        if (error instanceof PromptError) throw error;
+        throw renderError(name, entry.file, error, environment.failure(error, entry.file, values));
       }
       return createPrompt(text, name, values);
     };

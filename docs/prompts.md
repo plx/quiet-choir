@@ -396,7 +396,7 @@ shadows the global, so reading it counts as reading the key. Variables read insi
 count: MiniJinja gives a macro the render's context whatever the `import` or `from` tag's context
 clause says. Fragments are not held to the schema, because a fragment may read its includer's loop
 variables. A misspelled variable in a fragment is therefore caught only at render, where strict
-undefined still makes it a fatal `PromptError`.
+undefined still makes it a fatal `PromptError` that [names the fragment](#errors).
 
 A block tag or comment that ends a line of text, in the entry or anywhere in its closure, is also a
 warning when the newline it eats changes the render ([Whitespace](#whitespace)): the next line joins
@@ -539,6 +539,18 @@ passed through: `SyntaxError`, `UndefinedError`, `TemplateNotFound`, `OutOfFuel`
 `UnknownFunction` and others. quiet-choir adds its own kinds: `InvalidDefinition` for a
 `definePrompts` argument, `InvalidParams`, `InvalidFrontMatter`, `TemplateRefused` for a path
 outside the root, and `PrintedNull` for a [printed null](#null-values).
+
+For a failure inside a fragment, the engine reports only the outermost `include`, with the kind
+`BadInclude`. `file` and `line` are those of that `include`. To find the reason, quiet-choir renders
+the fragment again on its own, with the variables it had, and adds that error to the message:
+
+```text
+Prompt Review (Review.md): could not render include: error in "_fragments/threads.md" (in Review.md:4): undefined value (in _fragments/thread.md:2)
+```
+
+When the second render does not show the reason, the message gives the most likely one. That is so,
+for example, for a fragment that calls an imported macro or `loop.cycle`, which cannot be copied to
+the second render. The second render happens only after a failure and never changes a rendered text.
 
 A render is not an effect. A `PromptError` is a fatal authoring error, recognized across module
 instances like the other public errors

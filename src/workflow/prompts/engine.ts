@@ -79,6 +79,11 @@ export interface EngineFailure {
 export interface PromptEnvironment {
   /** Render the root-relative template `name` with `context`. Throws engine errors as is. */
   render(name: string, context: Readonly<Record<string, unknown>>): string;
+  /**
+   * Unwrap what `render(name, context)` threw, as {@link engineFailure} does, and add to a failed
+   * include why its fragment failed.
+   */
+  failure(error: unknown, name: string, context: Readonly<Record<string, unknown>>): EngineFailure;
   /** The template's undeclared variables, as MiniJinja reports them; `nested` gives dotted paths. */
   undeclared(name: string, nested: boolean): string[];
   /** Whether the identifier `name` is an engine global (`range`, `dict`, `namespace`, ...). */
@@ -222,6 +227,11 @@ function configuredEnvironment(
   return env;
 }
 
+/** Whether the identifier `name` is a global of `env`. */
+function isGlobalIn(env: InstanceType<typeof Minijinja.Environment>, name: string): boolean {
+  return env.evalExpr(`${name} is defined`, {}) === true;
+}
+
 /**
  * The confined, caching template reader over `root` (an absolute path). It lives in its own scope,
  * apart from the engine: the loader closure the engine keeps reaches only this reader, so it never
@@ -292,11 +302,127 @@ function confinedReader(root: string): (name: string) => TemplateSource | null {
   };
 }
 
-/** The engine's loader over `read`, built outside any scope that holds the engine. */
+/**
+ * The engine's loader over `read`, built outside any scope that holds the engine. It adds the name
+ * of every template it finds to `loaded`.
+ */
 function templateLoader(
   read: (name: string) => TemplateSource | null,
+  loaded: Set<string>,
 ): (name: string) => string | null {
-  return (name) => read(name)?.text ?? null;
+  return (name) => {
+    const source = read(name);
+    if (source === null) return null;
+    loaded.add(name);
+    return source.text;
+  };
+}
+
+/** A render that failed: what it threw, and the template and context it was given. */
+interface FailedRender {
+  readonly error: unknown;
+  readonly name: string;
+  readonly context: Readonly<Record<string, unknown>>;
+}
+
+/** The global that {@link fragmentRender} calls just before the include that failed. */
+const PROBE = '__quiet_choir_probe';
+
+/** How many nested includes {@link includeReason} follows. */
+const INCLUDE_DEPTH = 10;
+
+/**
+ * The failures that a copied variable can cause by itself: a macro, the methods of `loop` and a
+ * `namespace` do not survive the copy that {@link fragmentRender} makes.
+ */
+const lostInCopy =
+  /\b(?:is not callable|no method named (?:cycle|changed)|assign to namespaces)\b/u;
+
+/** What `call` throws, or undefined when it returns. */
+function thrownBy(call: () => unknown): unknown {
+  try {
+    call();
+    return undefined;
+  } catch (error) {
+    return error;
+  }
+}
+
+/** Whether the engine reports only that an include failed, and not why. */
+function isBareInclude(error: unknown): boolean {
+  return field(error, 'kind') === 'BadInclude' && field(error, 'cause') === undefined;
+}
+
+/**
+ * Repeat a render that failed at an include, and then render the included fragment on its own with
+ * the variables it was given there. Returns that second failure, or null when the fragment does not
+ * fail on its own. This runs in an environment of its own, and only after a failure, so it cannot
+ * change what a template renders to.
+ */
+function fragmentRender(
+  load: (name: string) => string | null,
+  loaded: ReadonlySet<string>,
+  failed: FailedRender,
+): FailedRender | null {
+  const includer = field(failed.error, 'templateName');
+  // A byte offset, just past the `{%` of the include tag.
+  const offset = field(field(failed.error, 'range'), 'start');
+  if (typeof includer !== 'string' || typeof offset !== 'number') return null;
+  const env = configuredEnvironment((name) => {
+    const text = load(name);
+    if (name !== includer || text === null) return text;
+    const tag = text.lastIndexOf('{%', Buffer.from(text).subarray(0, offset).toString().length);
+    return `${text.slice(0, tag)}{{ ${PROBE}() }}${text.slice(tag)}`;
+  });
+  try {
+    const names = new Set<string>();
+    for (const name of loaded)
+      thrownBy(() => {
+        for (const variable of env.undeclaredVariablesInTemplate(name)) names.add(variable);
+      });
+    let context: Readonly<Record<string, unknown>> | undefined;
+    let fragment: string | undefined;
+    env.addFunction(
+      PROBE,
+      minijinja().passState((state: Minijinja.State) => {
+        fragment = undefined;
+        context = Object.fromEntries(
+          [...names]
+            .filter((name) => Object.hasOwn(failed.context, name) || !isGlobalIn(env, name))
+            .map((name) => [name, state.lookup(name) as unknown] as const)
+            .filter(([, value]) => value !== undefined),
+        );
+        return '';
+      }),
+    );
+    // The first target after a probe is the one of the include it stands before.
+    env.setPathJoinCallback((target, parent) => {
+      const joined = joinTemplateName(target, parent);
+      if (context !== undefined) fragment ??= joined;
+      return joined;
+    });
+    thrownBy(() => env.renderTemplate(failed.name, failed.context));
+    if (context === undefined || fragment === undefined) return null;
+    const inner = { name: fragment, context };
+    const error = thrownBy(() => env.renderTemplate(inner.name, inner.context));
+    return error === undefined ? null : { error, ...inner };
+  } finally {
+    env.free();
+  }
+}
+
+/** Why the fragment of a failed include failed, or null when rendering it again does not tell. */
+function includeReason(
+  load: (name: string) => string | null,
+  loaded: ReadonlySet<string>,
+  failed: FailedRender,
+  depth = INCLUDE_DEPTH,
+): string | null {
+  const inner = depth === 0 ? null : fragmentRender(load, loaded, failed);
+  if (inner === null) return null;
+  if (isBareInclude(inner.error)) return includeReason(load, loaded, inner, depth - 1);
+  const { message } = engineFailure(inner.error);
+  return lostInCopy.test(message) ? null : message;
 }
 
 /**
@@ -309,7 +435,8 @@ function templateLoader(
  */
 export function createPromptEnvironment(root: string): PromptEnvironment {
   const read = confinedReader(root);
-  const load = templateLoader(read);
+  const loaded = new Set<string>();
+  const load = templateLoader(read, loaded);
   let env: InstanceType<typeof Minijinja.Environment> | undefined;
   const globals = new Map<string, boolean>();
   const engineEnv = (): InstanceType<typeof Minijinja.Environment> => {
@@ -318,12 +445,24 @@ export function createPromptEnvironment(root: string): PromptEnvironment {
   };
   return {
     render: (name, context) => engineEnv().renderTemplate(name, context),
+    failure: (error, name, context) => {
+      const failure = engineFailure(error);
+      if (!isBareInclude(error)) return failure;
+      const reason = includeReason(load, loaded, { error, name, context });
+      return {
+        ...failure,
+        message:
+          reason === null
+            ? `${failure.message}. The engine does not say why. Most often the fragment, or one that it includes, reads a variable or a key that its includer does not have`
+            : `${failure.message}: ${reason}`,
+      };
+    },
     undeclared: (name, nested) => engineEnv().undeclaredVariablesInTemplate(name, nested),
     isGlobal: (name) => {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/u.test(name)) return false;
       let known = globals.get(name);
       if (known === undefined) {
-        known = engineEnv().evalExpr(`${name} is defined`, {}) === true;
+        known = isGlobalIn(engineEnv(), name);
         globals.set(name, known);
       }
       return known;

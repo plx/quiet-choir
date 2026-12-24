@@ -338,6 +338,92 @@ describe('whitespace recipes (docs/prompts.md)', () => {
   });
 });
 
+// The engine reports a failure inside a fragment only as a failed include of the outermost one (#914).
+describe('a failed include (#914)', () => {
+  const params = z.object({
+    threads: z.array(z.object({ body: z.string(), reply: z.string().optional() })),
+    note: z.string().nullable(),
+  });
+  const values = { threads: [{ body: 'a', reply: 'b' }, { body: 'c' }], note: null };
+
+  it.for([
+    [
+      'a missing variable',
+      { 'Main.md': 'one\n{% include "_fragments/f.md" %}', '_fragments/f.md': '\n{{ missing }}' },
+      'error in "_fragments/f.md" (in Main.md:2): undefined value (in _fragments/f.md:2)',
+    ],
+    [
+      'a missing variable in a nested include',
+      {
+        'Main.md': 'one\n{% include "_fragments/outer.md" %}',
+        '_fragments/outer.md': '---\ndescription: x\n---\n\n{% include "inner.md" %}',
+        '_fragments/inner.md': '\n\n{{ missing }}',
+      },
+      'error in "_fragments/outer.md" (in Main.md:2): undefined value (in _fragments/inner.md:3)',
+    ],
+    [
+      // The fragment does not fail on its first line, or in the first pass of the loop.
+      'a missing key of a loop variable',
+      {
+        'Main.md': 'é {% for t in threads %}{%- include "f.md" -%}{% endfor %}',
+        'f.md': '{{ loop.index }} {{ t.body }} {{ note is none }} {{ range(2) }}\n{{ t.reply }}',
+      },
+      'error in "f.md" (in Main.md:1): undefined value (in f.md:2)',
+    ],
+    [
+      'a missing variable in an include of a child block',
+      {
+        'Main.md': '{% extends "base.md" %}\n{% block b %}{% include "f.md" %}{% endblock %}',
+        'base.md': '{% block b %}{% endblock %}',
+        'f.md': '{{ missing }}',
+      },
+      'error in "f.md" (in Main.md:2): undefined value (in f.md:1)',
+    ],
+    [
+      'a method the engine does not have',
+      { 'Main.md': '{% include "f.md" %}', 'f.md': '{{ threads.items() }}' },
+      'error in "f.md" (in Main.md:1): unknown method: sequence has no method named items (in f.md:1)',
+    ],
+  ] as const)('says why the fragment failed for %s', async ([, files, expected]) => {
+    const error = await renderError(files, 'Main.md', params, values);
+    expect(error).toMatchObject({ kind: 'BadInclude', prompt: 'Main', file: 'Main.md' });
+    expect(error.message).toBe(`Prompt Main (Main.md): could not render include: ${expected}`);
+  });
+
+  it.for([
+    [
+      'an imported macro, which cannot be copied to a second render',
+      {
+        'Main.md': '{% import "m.md" as m %}{% include "f.md" %}',
+        'm.md': '{% macro show() %}m{% endmacro %}',
+        'f.md': '{{ m.show() }}{{ missing }}',
+      },
+      'f.md',
+    ],
+    ['endless recursion', { 'Main.md': '{% include "Main.md" %}' }, 'Main.md'],
+  ] as const)('gives only the likely reason with %s', async ([, files, fragment]) => {
+    const error = await renderError(files);
+    expect(error.message).toBe(
+      `Prompt Main (Main.md): could not render include: error in "${fragment}" (in Main.md:1). The engine does not say why. Most often the fragment, or one that it includes, reads a variable or a key that its includer does not have`,
+    );
+  });
+
+  it('renders the same text before and after a failure', async () => {
+    const prompts = definePrompts(
+      await root({
+        'Main.md': '{% for t in threads %}{% include "f.md" +%}\n{% endfor %}',
+        'f.md': '{{ loop.index }}: {{ t.reply }}',
+      }),
+      { Main: { file: 'Main.md', params } },
+    );
+    const complete = { ...values, threads: values.threads.slice(0, 1) };
+    const before = prompts.Main(complete).text;
+    expect(before).toBe('1: b\n');
+    expect(() => prompts.Main(values)).toThrow(/undefined value \(in f\.md:1\)$/u);
+    expect(prompts.Main(complete).text).toBe(before);
+  });
+});
+
 // Printing a null fails, and the or_none filter allows it (#777). Text that rendered before the
 // finalizer existed must not move, so the engine's own forms are pinned here too.
 describe('null values (#777)', () => {

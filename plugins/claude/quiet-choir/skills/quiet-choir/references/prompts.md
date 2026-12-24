@@ -113,7 +113,9 @@ validation with exit 4 and name the prompt, file and line, for example
 `Prompt Review (Review.md): reads variable autor, which its params schema does not declare`.
 Warnings print as `[warn]` lines on stderr and appear in the JSON; `list-defs` reports the same
 section and revalidates when a template changes. Fragments are not held to the schema (they may read
-their includer's loop variables), so a misspelling there fails at render.
+their includer's loop variables), so a misspelling there fails at render, with kind `BadInclude`.
+The end of that message gives the fragment's own error and line, such as
+`undefined value (in _fragments/thread.md:2)`; `file` and `line` are the outermost `include`'s.
 
 The comparison check covers `==`, `!=`, `in [...]` and `not in [...]` against string literals, for a
 `z.enum` or `z.literal` parameter or a dotted path to one: `{% if lens == 'user_needs' %}` fails

@@ -4,14 +4,18 @@ import { brandError, isBranded } from '../runtime/error-brand.js';
 export interface PromptErrorDetails {
   /** The prompt's name in its `definePrompts` index, or null for an error in the index itself. */
   readonly prompt: string | null;
-  /** The template file, relative to the prompt root, or null when no file is involved. */
+  /**
+   * The template file, relative to the prompt root, or null when no file is involved. For a
+   * `BadInclude` this is the template with the outermost `include`.
+   */
   readonly file: string | null;
   /**
    * What failed: a MiniJinja error kind passed through (`SyntaxError`, `UndefinedError`,
    * `TemplateNotFound`, `OutOfFuel`, `UnknownFilter`, `UnknownFunction`, ...), or one of
    * `InvalidDefinition` (a `definePrompts` argument), `InvalidParams` (the parameters failed their
    * schema), `InvalidFrontMatter`, `TemplateRefused` (a template path outside the root) or
-   * `PrintedNull` (a template printed a null value without the `or_none` filter).
+   * `PrintedNull` (a template printed a null value without the `or_none` filter). A failure inside a
+   * fragment has the kind `BadInclude`, and the message says why the fragment failed.
    */
   readonly kind: string;
   /** The 1-based line of the error in `file`, when the engine reports one. */
