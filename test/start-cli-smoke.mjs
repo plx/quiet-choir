@@ -132,14 +132,16 @@ export default defineWorkflow({ name: 'hanging', version: '1', input: z.object({
 
 try {
   // 1. A named run: start returns its ID only once inspect can read the record.
-  const began = Date.now();
   const first = documentOf(
     start(join(repository, 'examples/local.workflow.ts'), '--run-id', 'x'),
     0,
   );
-  const elapsed = Date.now() - began;
-  console.log(`workflow start returned in ${String(elapsed)} ms (status ${first.status})`);
-  assert.ok(elapsed < 20_000, `start took ${String(elapsed)} ms`);
+  // Counted from the record, not from the command: before it, the runner type-checks the engine's
+  // whole source, which this example imports. measured: 0.2 s of about 10 s on an idle machine.
+  const { createdAt } = JSON.parse(readFileSync(join(stateDir, 'x', 'run.json'), 'utf8'));
+  const elapsed = Date.now() - Date.parse(createdAt);
+  console.log(`workflow start returned ${String(elapsed)} ms after its record (${first.status})`);
+  assert.ok(elapsed < 10_000, `start returned ${String(elapsed)} ms after its record`);
   assert.equal(first.kind, 'workflow.start.result');
   assert.equal(first.ok, true);
   assert.equal(first.exitCode, 0);
