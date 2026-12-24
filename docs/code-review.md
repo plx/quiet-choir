@@ -99,9 +99,9 @@ depends on the level and the version: on 2.1.358 at most 10 at effort `low`, 25 
 A failed review has the kind of any call of its harness, for Codex
 [these](harness-controls.md#failure-kinds-of-codex-calls). A used-up usage window is `rate-limit`,
 unless the account pays for extra usage: the requests are served then, and the review goes on. With
-`throwOn: ['rate-limit', 'overloaded', 'authentication']` it stops the run, and a resume runs the
-review again. A reply that cannot be read as a review is `schema`, so
-`retry: { maxAttempts: 2, on: ['schema'] }` asks once more. It is never a clean review.
+`throwOn: std.patterns.throwOn` it stops the run, and a resume runs the review again. A reply that
+cannot be read as a review is `schema`, so `retry: { maxAttempts: 2, on: ['schema'] }` asks once
+more. It is never a clean review.
 
 ## Step identity
 

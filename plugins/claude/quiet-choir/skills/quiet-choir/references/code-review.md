@@ -25,7 +25,7 @@ export default defineWorkflow({
       target: { base: 'origin/main' },
       worktree: { base: head, access: 'read' },
       onError: 'return',
-      throwOn: ['rate-limit', 'overloaded', 'authentication'],
+      throwOn: std.patterns.throwOn,
     });
     return review.ok && review.value.output.verdict === 'pass' && review.value.output.complete;
   },
