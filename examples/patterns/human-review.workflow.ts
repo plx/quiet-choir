@@ -1,4 +1,5 @@
 import { defineWorkflow, z } from '../../src/index.js';
+import * as std from '../../src/std/index.js';
 
 export default defineWorkflow({
   name: 'human-review',
@@ -12,7 +13,7 @@ export default defineWorkflow({
     const decision = await ctx.approve(ctx.id('approve', input.revision), {
       prompt: 'Accept this plan?',
       title: 'Plan review',
-      details: Buffer.from(plan).subarray(0, 16_000).toString('utf8'),
+      details: std.text.clip(plan, 16_000),
       subject: { revision: input.revision, plan },
       audience: 'human',
     });

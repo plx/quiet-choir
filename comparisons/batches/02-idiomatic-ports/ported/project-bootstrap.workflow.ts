@@ -1,5 +1,6 @@
 // Idiomatic rewrite of the pinned MIT upstream; see ../LICENSE and ../notes.json.
 import { defineWorkflow, z } from 'quiet-choir';
+import { text } from 'quiet-choir/std';
 import { roster } from './roster.js';
 import { Argv, Digest, Path, Sha, assertClean, canonical, digest, git, json } from './support.js';
 
@@ -71,7 +72,7 @@ export default defineWorkflow({
       title: 'Bootstrap',
       prompt: 'Apply this exact plan and run its verification commands?',
       subject: { plan, digest: approvedDigest, base },
-      details: Buffer.from(json(plan)).subarray(0, 15_000).toString('utf8'),
+      details: text.clip(json(plan), 15_000),
     });
     if (!approval.approved)
       return {

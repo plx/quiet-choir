@@ -63,6 +63,15 @@ when it settles; a failure that is awaited and caught may be handled in the work
 detached async tasks are not owned by the runner, so this protection does not replace awaiting
 operations.
 
+### Key order
+
+The key order of a saved object depends on how the value reached the workflow body, not on the data.
+The runtime saves every value with its keys sorted. A `z.object` schema gives them back in the
+schema's own order. A value of a `z.record` or `z.json()` schema keeps the sorted order, and so does
+every outcome of a settled map (`onError: 'return'`), even when the step inside it has a `z.object`
+schema. A first run and a resume always agree. To compare or approve a value, use
+`std.data.digest(value)` from `quiet-choir/std`, never a hash of its `JSON.stringify` text.
+
 ## Compatibility gates
 
 | Scope                  | Compatibility rule                                                                                                                                                                                            |

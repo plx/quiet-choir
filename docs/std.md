@@ -385,6 +385,13 @@ result with such a `status`, as every pattern result has; no part gives `'comple
 or a status that is neither value. `canonicalJson` and `digest` take any JSON value, read-only
 arrays and interface-typed results included (the parameter is `unknown`), and check it at run time.
 
+Use `digest` wherever two copies of a workflow value are compared or one is approved, never a hash
+of `JSON.stringify`. The key order of a value depends on how it reached the workflow body: the
+runtime saves values with sorted keys, a `z.object` schema gives them back in the schema's own
+order, and a `z.record` or `z.json()` value and every outcome of a settled map (`onError: 'return'`)
+keep the sorted order. The same agent reply can therefore print its keys in two orders, while its
+digest is one.
+
 `tally` decides with `need = threshold(rule, seats)`: `confirmed` when `upheld >= need`, `refuted`
 when `upheld + missing < need`, else `undecided`, where `missing = seats - upheld - against`. A
 missing seat, such as a failed agent call, never counts for either side. The types `Health`,

@@ -289,6 +289,12 @@
   `config: { 'skills.config': [{ path, enabled: false }] }`. Under `'none'`, `config` no longer
   accepts `skills.include_instructions` or a whole `skills` table. The step identity is unchanged:
   completed `'none'` steps keep replaying, and only new live calls differ.
+- Document how to approve exact data and pair settled results with their items (#785, #753). The
+  human-review recipe and two Workflow Lab ports cut `details` at a byte offset, which could break a
+  character and did not say that text was missing; they now use `std.text.clip`. `docs/questions.md`
+  shows an approval bound to `std.data.digest`. `docs/std.md` and the durability reference state
+  when the key order of a workflow value changes, and so why a hash of `JSON.stringify` is not
+  stable. The failure-tolerant panel recipe points to `std.flow.each`.
 - Keep runs of the `std.patterns` helpers resumable across quiet-choir releases that only reformat a
   pattern (#663; amends ADRs 0008 and 0068). A pattern's settled map hashed its mapper's compiled
   text, so any change to that text refused a run with completed items. Each mapper now has a version

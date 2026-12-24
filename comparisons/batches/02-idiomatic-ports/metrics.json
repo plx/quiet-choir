@@ -522,7 +522,7 @@
           }
         },
         "2": {
-          "formattedLines": 172,
+          "formattedLines": 173,
           "agentCalls": 5,
           "writeToolCalls": 0,
           "strictErrors": 0,
