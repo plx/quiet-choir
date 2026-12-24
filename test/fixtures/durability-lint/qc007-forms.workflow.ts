@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-base-to-string, @typescript-eslint/restrict-plus-operands, @typescript-eslint/restrict-template-expressions --
    These rules see the same hazard, but workflow authors do not run them. */
 import { defineWorkflow, type CapturedOutput, z } from '../../../src/index.js';
-import * as std from '../../../src/std/index.js';
+import * as text from '../../../src/std/text.js';
 
 // A helper is judged by the type of its own parameter.
 function shown(label: string, stream: CapturedOutput): string {
@@ -10,7 +10,7 @@ function shown(label: string, stream: CapturedOutput): string {
 
 // A tag function gets the stream itself.
 function lengths(parts: TemplateStringsArray, ...streams: CapturedOutput[]): string {
-  return streams.map((stream) => std.text.excerpt(stream)).join(parts[0]);
+  return streams.map((stream) => text.excerpt(stream)).join(parts[0]);
 }
 
 export default defineWorkflow({
@@ -39,7 +39,7 @@ export default defineWorkflow({
     // Clean: a call that fails instead of cutting, and streams that were rendered or checked.
     const whole = await ctx.exec('whole', ['git', 'diff'], { overflow: 'fail' });
     report += `Diff:\n${whole.stdout}` + whole.stderr;
-    report += `Diff:\n${std.text.excerpt(big.stdout)}` + std.text.excerpt(stderr);
+    report += `Diff:\n${text.excerpt(big.stdout)}` + text.excerpt(stderr);
     if (typeof stdout === 'string') report += `Diff:\n${stdout}`;
     report += lengths`${stdout}${stderr}`;
     report += `Omitted: ${String(typeof big.stdout === 'string' ? 0 : big.stdout.omittedBytes)}`;
