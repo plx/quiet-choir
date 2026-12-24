@@ -89,6 +89,11 @@ export interface PromptEnvironment {
   /** Whether the identifier `name` is an engine global (`range`, `dict`, `namespace`, ...). */
   isGlobal(name: string): boolean;
   /**
+   * Whether the engine has the filter or test `name`, an identifier that may contain dots. MiniJinja
+   * looks a name up only when it renders the expression, so parsing a template does not tell.
+   */
+  has(kind: 'filter' | 'test', name: string): boolean;
+  /**
    * Read a template through the confined loader: null when it does not exist, a
    * {@link TemplateFileError} when its path is refused or its front matter is invalid.
    */
@@ -439,6 +444,7 @@ export function createPromptEnvironment(root: string): PromptEnvironment {
   const load = templateLoader(read, loaded);
   let env: InstanceType<typeof Minijinja.Environment> | undefined;
   const globals = new Map<string, boolean>();
+  const operations = new Map<string, boolean>();
   const engineEnv = (): InstanceType<typeof Minijinja.Environment> => {
     env ??= configuredEnvironment(load);
     return env;
@@ -464,6 +470,17 @@ export function createPromptEnvironment(root: string): PromptEnvironment {
       if (known === undefined) {
         known = isGlobalIn(engineEnv(), name);
         globals.set(name, known);
+      }
+      return known;
+    },
+    has: (kind, name) => {
+      const expression = kind === 'filter' ? `1|${name}` : `1 is ${name}`;
+      let known = operations.get(expression);
+      if (known === undefined) {
+        // A known name gives a value or another kind of error, such as a missing argument.
+        const error = thrownBy(() => engineEnv().evalExpr(expression, {}) as unknown);
+        known = field(error, 'kind') !== (kind === 'filter' ? 'UnknownFilter' : 'UnknownTest');
+        operations.set(expression, known);
       }
       return known;
     },

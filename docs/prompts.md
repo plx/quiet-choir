@@ -370,6 +370,9 @@ known, the file and line of the problem. Checks fail when:
   string literal, uses `ignore missing`, resolves outside the root, or does not exist;
 - a tag in the entry or its closure names `random` as a filter, `randrange` or `lipsum`. The scan
   skips prose, `{# #}` comments, `{% raw %}` blocks and quoted strings;
+- a tag in the entry or its closure uses a filter or a test that does not exist, such as
+  `{{ commit | or_nome }}` or `{% if n is evne %}`, also in a branch that a rehearsal does not take.
+  A name given as a string, as in `map("uper")`, and the number of arguments are not checked;
 - the entry reads a top-level variable that is not a key of its `params`;
 - a dotted path such as `issue.titel` names a key missing from a plain `z.object` (best effort). The
   walk unwraps `optional`, `nullable`, `default` and `readonly`. It stops at arrays, records,

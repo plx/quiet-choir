@@ -31,6 +31,10 @@
   and a settled child frame keep their saved outcomes, and the resume warns with the map or frame
   and the changed files. [0008](0008-scoped-fan-out.md) has the rule, the edits that give no
   warning, and the reasons.
+- Amended by #915 (§3, 2026-12-24): a filter or test that does not exist is an error, in an entry or
+  its closure. MiniJinja looks these names up only when it renders the expression, so such a name in
+  a branch that no rehearsal took failed after paid calls. The scan finds the names, and the
+  configured engine says whether it has each one, so no list of the built-ins is kept here.
 
 ## Context
 

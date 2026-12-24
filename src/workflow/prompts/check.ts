@@ -189,6 +189,9 @@ function checkEntry(
     }
     const scan = scanTemplate(source.text);
     for (const problem of scan.problems) error(`${at(current, problem.line)}: ${problem.message}`);
+    for (const { kind, name: operation, line, tag } of scan.operations)
+      if (!environment.has(kind, operation))
+        error(`${at(current, line)}: ${tag} uses the ${kind} ${operation}, which does not exist`);
     if (current === entry.file) comparisons.push(...scan.comparisons);
     for (const bind of scan.bound) bound.add(bind);
     if (!joinsReported.has(current)) {
@@ -297,14 +300,14 @@ function checkEntry(
  * Run the load-time checks of ADR 0064 section 3 on prompt set descriptors: each entry's file
  * exists and parses; every include, extends, import and from target in its closure is one string
  * literal without `ignore missing` that resolves inside the root and exists; no template names
- * `random`, `randrange` or `lipsum`; the entry's undeclared variables are schema keys, and dotted
- * paths match plain object schemas (best effort); and a string literal the entry compares with an
- * enum or literal parameter is one of its values, in this entry or in another entry of the set with
- * the same file. A schema key that neither the entry nor its include/extends/import closure reads is
- * a warning. So is a tag or comment that ends a line of output anywhere in the closure and joins the
- * next line to it, reported once per file of a set, under the first entry that reaches the file.
- * Fragments are parsed but not held to the schema, since they may read the loop variables of the
- * template that includes them. @internal
+ * `random`, `randrange` or `lipsum`, or a filter or test that the engine does not have; the entry's
+ * undeclared variables are schema keys, and dotted paths match plain object schemas (best effort);
+ * and a string literal the entry compares with an enum or literal parameter is one of its values,
+ * in this entry or in another entry of the set with the same file. A schema key that neither the
+ * entry nor its include/extends/import closure reads is a warning. So is a tag or comment that ends
+ * a line of output anywhere in the closure and joins the next line to it, reported once per file of
+ * a set, under the first entry that reaches the file. Fragments are parsed but not held to the
+ * schema, since they may read the loop variables of the template that includes them. @internal
  */
 export function checkPromptSets(descriptors: readonly PromptSetDescriptor[]): PromptChecks {
   const errors: string[] = [];

@@ -72,6 +72,12 @@
   message that is already saved replays as it was. Code that parsed the JSON out of `error.message`
   has to change. An agent attempt and a decision keep the raw issues in `validationIssues`. A local
   step, `ctx.exec.json` and the input or output of a child keep only the lines.
+- Fail `workflow validate` on a prompt template that uses a filter or test that does not exist
+  (#915; amends ADR 0064). `{{ commit | or_nome }}` or `{% if n is evne %}` in a branch that a
+  rehearsal did not take failed only in a real run, after paid calls. Every load-time check now
+  reports the name with the file and line, in included fragments too. A name given as a string, as
+  in `map("uper")`, still fails only at render. A run whose template has such a name stops before
+  its next effect: fix the template and resume with `--accept-code-change`.
 - Say why an included prompt fragment failed (#914). A misspelled variable in a fragment gave only
   `could not render include: error in "_fragments/f.md" (in Review.md:2)`, because the engine does
   not pass the reason on. The message now ends with the fragment's own error and line, such as

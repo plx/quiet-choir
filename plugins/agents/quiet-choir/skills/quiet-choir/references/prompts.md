@@ -101,6 +101,7 @@ description: Review a diff against the issue it claims to close.
 | Dependency target computed, a list, `ignore missing`             | Error   |
 | Dependency target outside the root or missing                    | Error   |
 | `\| random`, `randrange`, `lipsum` in a tag                      | Error   |
+| A filter or test that does not exist, such as `x \| or_nome`     | Error   |
 | Entry reads a variable `params` does not declare                 | Error   |
 | Dotted path missing from a plain `z.object` (best effort)        | Error   |
 | Entry compares an enum or literal with a string it cannot hold   | Error   |

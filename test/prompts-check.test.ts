@@ -385,6 +385,90 @@ describe('checkPromptSets results', () => {
   });
 });
 
+// MiniJinja looks up a filter or test only when it renders the expression, so a misspelled one in a
+// branch that a rehearsal does not take would fail after paid calls (#915).
+describe('checkPromptSets filters and tests (#915)', () => {
+  const params = z.object({ a: z.boolean(), x: z.string(), xs: z.array(z.string()) });
+
+  it.for([
+    ['a filter', '{% if a %}{{ x | or_nome }}{% endif %}', 'filter or_nome'],
+    ['a filter behind another', '{{ x | default("|") | trimm }}', 'filter trimm'],
+    ['a filter block', '{% filter uper %}a{% endfilter %}', 'filter uper'],
+    ['a second filter of a block', '{% filter upper | trimm %}a{% endfilter %}', 'filter trimm'],
+    ['a filter in a block set', '{% set y | trimm %}a{% endset %}{{ y }}', 'filter trimm'],
+    ['a dotted filter', '{{ x | upper.first }}', 'filter upper.first'],
+    ['a date-time filter', '{{ x | dateformat }}', 'filter dateformat'],
+    ['a test', '{% if x is evne %}b{% endif %}', 'test evne'],
+    ['a negated test', '{{ (a) is not evne }}', 'test evne'],
+    ['a test of a string', '{{ "a" is strng }}', 'test strng'],
+    ['a test of a list item', '{{ xs[0] is strng }}', 'test strng'],
+    ['a Python constant', '{{ x is None }}', 'test None'],
+    ['a test after another', '{{ x is defined and x is evne }}', 'test evne'],
+  ] as const)('refuses %s that does not exist', async ([, tag, what]) => {
+    const { errors } = await check({ 'Main.md': `one\n${tag}` }, params);
+    expect(errors).toEqual([
+      expect.stringMatching(
+        new RegExp(
+          `^Prompt Main \\(Main\\.md\\): Main\\.md:2: \\{.*\\} uses the ${what}, which does not exist$`,
+          'u',
+        ),
+      ),
+    ]);
+  });
+
+  it('names the file and line in a fragment', async () => {
+    const { errors } = await check({
+      'Main.md': '{% include "_fragments/a.md" %}',
+      '_fragments/a.md': '\n{% for t in [1] %}{{ t | or_nome }}{% endfor %}',
+    });
+    expect(errors).toEqual([
+      'Prompt Main (Main.md): _fragments/a.md:2: {{ t | or_nome }} uses the filter or_nome, which does not exist',
+    ]);
+  });
+
+  it('reports the random filter once, as nondeterministic', async () => {
+    const { errors } = await check(
+      { 'Main.md': '{{ xs | random }}{% filter random %}{% endfilter %}' },
+      params,
+    );
+    expect(errors).toHaveLength(2);
+    for (const error of errors) expect(error).toContain('uses the random filter');
+  });
+
+  it('accepts every built-in filter and test, and or_none', async () => {
+    const filters =
+      'abs attr batch bool capitalize chain count d default dictsort e escape first float format groupby indent int items join last length lines list lower map max min or_none pprint reject rejectattr replace reverse round safe select selectattr slice sort split string sum title tojson trim unique upper urlencode zip';
+    const tests =
+      'boolean defined divisibleby endingwith eq equalto escaped even false filter float ge greaterthan gt in integer iterable le lessthan lower lt mapping ne none number odd safe sameas sequence startingwith string test true undefined upper';
+    const { errors } = await check(
+      {
+        'Main.md': [
+          ...filters.split(' ').map((name) => `{{ x | ${name} }}`),
+          ...tests.split(' ').map((name) => `{{ x is ${name} }}{{ x is not ${name} }}`),
+        ].join('\n'),
+      },
+      params,
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it.for([
+    ['a comment', '{# {{ x | nope }} {{ x is nope }} #}'],
+    ['a raw block', '{% raw %}{{ x | nope }} {{ x is nope }}{% endraw %}'],
+    ['a string', '{{ "x | nope, x is nope" }}'],
+    ['prose', 'x | nope, x is nope'],
+    ['a variable named is', '{{ is }}{% if is and x %}{% endif %}{{ [is or x, not is and x] }}'],
+    ['a loop over a variable named is', '{% for is in xs %}{{ is is defined }}{% endfor %}'],
+    ['a key named is', '{% set o = dict(is=1) %}{{ o.is and x }}{{ o["is"] }}'],
+  ] as const)('ignores names in %s', async ([, source]) => {
+    const { errors } = await check(
+      { 'Main.md': source },
+      z.object({ is: z.string(), x: z.string(), xs: z.array(z.string()) }),
+    );
+    expect(errors).toEqual([]);
+  });
+});
+
 describe('checkPromptSets line joins (#765)', () => {
   const params = z.object({
     a: z.string(),
@@ -762,6 +846,7 @@ describe('scanTemplate', () => {
       ],
       problems: [],
       joins: [],
+      operations: [],
       comparisons: [],
       bound: new Set(['s']),
     });
