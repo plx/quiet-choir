@@ -63,10 +63,15 @@ function createRunScope(testSignal: AbortSignal): ManagedRunScope {
     definition: Parameters<typeof runWorkflow>[0],
     options: Parameters<typeof runWorkflow>[1],
   ) => {
-    if (signal.aborted)
-      return Promise.reject(
+    if (signal.aborted) {
+      const refused = Promise.reject(
         new Error('runs.run called after its test ended (a timed-out test body is still running)'),
       );
+      // The body may await it later or never. Vitest would report the unhandled rejection against
+      // whichever test runs by then.
+      refused.catch(noop);
+      return refused;
+    }
     return track(
       runWorkflow(definition, {
         ...options,

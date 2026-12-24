@@ -188,7 +188,10 @@ it.fails(
     const start = (runId: string) =>
       runs.run(writer(), { stateDir, runId, input: join(stateDir, 'out.txt') });
     await start('first').catch(() => undefined);
-    lateRun.error = await start('second').catch((error: unknown) => error);
+    const second = start('second');
+    // Awaited late on purpose: an unhandled refusal would fail the whole Vitest run by now.
+    await runs.track(delay(20));
+    lateRun.error = await second.catch((error: unknown) => error);
   },
   500,
 );
