@@ -1123,8 +1123,9 @@ function latestChecks(contexts: readonly RawCheckContext[]): RawCheckContext[] {
  * Actions check share a workflow name and a check name. A cancelled run counts only when every run
  * of the check was cancelled. Of the others, the newest run for each event counts, so a pull
  * request's passing run never hides a failing push run; an unfinished run is newer than any
- * finished one, and runs that started at the same time all count. The newest commit status of each
- * context counts. A check without a workflow (from another GitHub App) always counts. Two jobs of
+ * finished one, and runs that started at the same time all count. A newer run that skipped the job
+ * replaces an earlier failure, because `SKIPPED` passes. The newest commit status of each context
+ * counts. A check without a workflow (from another GitHub App) always counts. Two jobs of
  * one workflow with the same name cannot be told from two runs of one job: the newest counts.
  *
  * A commit status passes when `SUCCESS`, is pending when `PENDING` or `EXPECTED`, and fails

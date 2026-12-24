@@ -85,6 +85,9 @@ duplicate is ignored. The rules, for the runs that share a workflow name and a c
 - Of the others, the newest run for each event counts, so a passing `pull_request` run never hides a
   failing `push` run.
 - An unfinished run is newer than any finished one, so a queued rerun makes the check pending.
+- A newer run that skipped the job counts too, and `SKIPPED` passes. A second workflow run of the
+  same event whose `if:` skips the job, such as one for a `labeled` pull request, therefore hides an
+  earlier failure on the same head.
 
 The newest commit status of each context counts. A check without a workflow, from another GitHub
 App, always counts, because two apps can use one check name. Two jobs of one workflow with the same
@@ -606,8 +609,8 @@ wait has its own version: `waitChecks` and `waitReview` are at 2 since they judg
 each check, and `waitPr` is at 1. A reviewer without `identity` contributes the SHA-256 of its
 `observe` source instead. Policy stays out: `tolerate`, `observeTimeoutMs`, `maxOutputBytes` and the
 time bound's policy fields may change on resume. A later quiet-choir version that changes a wait's
-meaning bumps its version, which makes waits of that kind in flight refuse to resume with "wait
-changed"; start a new wait ID.
+meaning bumps its version, which makes every recorded wait of that kind, open or completed, refuse
+to resume with "wait changed"; start a new run or use a new wait ID.
 
 Observers have no run clock, so the grace, the stale grace and the CodeQL settle are measured with
 the wall clock from the wait's first check, kept in its note; `RunOptions.clock` does not move them.

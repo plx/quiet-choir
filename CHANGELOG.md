@@ -183,9 +183,10 @@
   fail a passing commit in `pr.view`, `waitChecks`, `waitReview` and the exported `summarizeChecks`,
   nor in the merge-down package. `checks.items` holds only the runs that count. A failing `push` run
   still fails beside a passing `pull_request` run, and a check that has only cancelled runs still
-  fails. The identities of `pr.view`, `waitChecks` and `waitReview` changed, so a run that completed
-  a `pr.view`, or has one of those waits open, refuses to resume: start a new run. `waitPr` is
-  unaffected.
+  fails. A newer run of the same event that skipped the job also replaces an earlier failure. The
+  identities of `pr.view`, `waitChecks` and `waitReview` changed, so a run that has a completed
+  `pr.view`, or a `waitChecks` or `waitReview` in any state, open or completed, refuses to resume:
+  start a new run. `waitPr` is unaffected.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

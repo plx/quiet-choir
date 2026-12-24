@@ -254,6 +254,9 @@ invalid input fails before the run starts.
 
 ## Known limitations
 
+- CI is judged on the latest run of each check. A second workflow run of the same event that skips a
+  job with `if:` hides an earlier failure of that job on the same head, from the gate and from the
+  land guards; see the [`checks` rules](../../docs/github.md#reads).
 - Claude Code runs headless with the roster's `allowedTools` shell patterns (or a `toolchain`'s); a
   command a prompt does not anticipate is denied rather than prompted. The roster limits (for
   example `Surgeon` at 200 turns, USD 25 and two hours) can be raised on resume with

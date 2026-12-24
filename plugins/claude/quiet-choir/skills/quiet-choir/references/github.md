@@ -73,12 +73,13 @@ otherwise. Only the latest run of each check counts, and `checks.items` holds on
 rerun replaces the attempt before it, and a run that a concurrency group cancelled for a newer
 duplicate is ignored. A cancelled run counts only when every run of the check was cancelled; of the
 others, the newest run for each event counts, and an unfinished one is newer than any finished one.
-Runs of one check share a workflow name and a check name, so give the jobs of a workflow distinct
-names; a check without a workflow, from another GitHub App, always counts. `checks.state` is `none`,
-`pending` (any pending), `failure` (any failed) or `success`, and each item keeps GitHub's state
-string and, for an Actions check, the workflow run ID for `gh run`. A deleted account is reported as
-`ghost`. A pull request number passed to `issue.view` makes gh exit 1, so the read rejects; ask
-`issue.kind` first when a number may name either. The response schemas
+A newer run of the same event that skipped the job (`if:`) also replaces an earlier failure, because
+`SKIPPED` passes. Runs of one check share a workflow name and a check name, so give the jobs of a
+workflow distinct names; a check without a workflow, from another GitHub App, always counts.
+`checks.state` is `none`, `pending` (any pending), `failure` (any failed) or `success`, and each
+item keeps GitHub's state string and, for an Actions check, the workflow run ID for `gh run`. A
+deleted account is reported as `ghost`. A pull request number passed to `issue.view` makes gh exit
+1, so the read rejects; ask `issue.kind` first when a number may name either. The response schemas
 (`pullRequestViewResponseSchema`, `reviewThreadsResponseSchema` and so on) and their `Raw*` types
 are exported for fixtures.
 
@@ -496,7 +497,8 @@ source text, so the helper's code formatting or loader cannot strand a waiting r
 without `identity` contributes the SHA-256 of its `observe` source instead. Policy stays out:
 `tolerate`, `observeTimeoutMs`, `maxOutputBytes` and the time bound's policy fields may change on
 resume. A later quiet-choir version that changes a wait's meaning bumps the version of that kind of
-wait, which makes its waits in flight refuse to resume with "wait changed"; start a new wait ID.
+wait, which makes every recorded wait of that kind, open or completed, refuse to resume with "wait
+changed"; start a new run or use a new wait ID.
 
 Observers have no run clock, so the grace, the stale grace and the CodeQL settle are measured with
 the wall clock from the wait's first check, kept in its note; `RunOptions.clock` does not move them.

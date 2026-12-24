@@ -1065,6 +1065,11 @@ describe('pure mappers', () => {
         { state: 'failure', passed: 0, failed: ['test (26)'] },
       ],
       [
+        'replaces a failed run by a newer one of the same event that skipped the job',
+        [job('FAILURE', 1), job('SKIPPED', 9)],
+        { state: 'success', passed: 1, failed: [] },
+      ],
+      [
         'waits for a queued rerun, which has no start time',
         [job('FAILURE', 1), job(null, null)],
         { state: 'pending', failed: [], pending: ['test (26)'] },
