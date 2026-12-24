@@ -84,9 +84,10 @@ records nothing (one opt-in for added directories is below). An `inherit` call l
 own, and the run records them in `projectInstructions` by path and digest, never contents.
 `CliHarness` detects them once per distinct `cwd`, isolation mode, env edits and `addDirs`, before
 the first live call. Inherit is an explicit trust decision, so the run adds no warning for them;
-`configuration doctor` names the first five that an inherit call would load in its `cwd` and counts
-the rest. They stay outside step identity and replay. The rules were measured on Claude 2.1.283 and
-2.1.357:
+`configuration doctor` names the first five `CLAUDE.md`, rule, import and memory files that an
+inherit call would load in its `cwd`, and counts the rest and the skills, commands and agent
+definitions. They stay outside step identity and replay. The rules were measured on Claude 2.1.283
+and 2.1.357:
 
 - **User files** (`scope: 'user'`): `CLAUDE.md` (kind `claude-md`) and every `.md` file below
   `rules/` (kind `rule`) in Claude's configuration directory. That is `CLAUDE_CONFIG_DIR` when set
@@ -117,8 +118,8 @@ the rest. They stay outside step identity and replay. The rules were measured on
   directory adds the ones in its own `.claude` (`scope: 'project'`).
 
 At most 64 files each of rules, skills, commands, agent definitions and imports are listed per scope
-and detection; a run warning counts the rest. For these files detection errs toward recording, so it
-also lists some that Claude skips:
+and detection; a run warning counts the rest, and names the `cwd` only for project files. For these
+files detection errs toward recording, so it also lists some that Claude skips:
 
 - a file named by an `@path` in code, in an HTML comment or in other text that Claude does not read
   as an import, because detection does not parse Markdown;

@@ -750,3 +750,39 @@ it('names inherit-only Claude instruction files in the inherited-defaults check 
   expect(many).not.toContain(join('.claude', 'rules', 'e.md'));
   expect(many).toContain('), 1 more; restricted calls skip them.');
 });
+
+it('names CLAUDE.md files and only counts skills, commands and agent definitions of Claude', async () => {
+  const config = join(directory, 'claude-config');
+  vi.stubEnv('CLAUDE_CONFIG_DIR', config);
+  vi.stubEnv('HOME', join(directory, 'user-home'));
+  const cwd = join(directory, 'claude-project');
+  await mkdir(cwd);
+  const options = { harness: 'claude', claudeBinary: await binary('claude'), cwd } as const;
+  const message = async () =>
+    (await probeHarnessContracts(options)).checks.find(
+      (entry) => entry.check === 'inherited-defaults',
+    )?.message ?? '';
+  const skill = async (name: string) => {
+    await mkdir(join(config, 'skills', name), { recursive: true });
+    await writeFile(join(config, 'skills', name, 'SKILL.md'), name);
+  };
+
+  await skill('one');
+  expect(await message()).toContain(
+    'Inherit-mode calls also load 1 skill, command or agent definition file; restricted calls skip it.',
+  );
+  for (const name of ['two', 'three', 'four', 'five']) await skill(name);
+  await mkdir(join(config, 'commands'));
+  await writeFile(join(config, 'commands', 'run.md'), '');
+  await mkdir(join(config, 'agents'));
+  await writeFile(join(config, 'agents', 'helper.md'), '');
+  await writeFile(join(config, 'CLAUDE.md'), '');
+  await writeFile(join(cwd, 'CLAUDE.md'), '');
+  const many = await message();
+  expect(many).toContain(`the instruction files ${join(config, 'CLAUDE.md')} (sha256 `);
+  expect(many).toContain(`${join('claude-project', 'CLAUDE.md')} (sha256 `);
+  expect(many).toContain(
+    ') and 7 skill, command or agent definition files; restricted calls skip them.',
+  );
+  expect(many).not.toContain('SKILL.md');
+});

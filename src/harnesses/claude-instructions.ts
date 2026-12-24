@@ -362,11 +362,14 @@ class ClaudeScan {
 
   /** Warn about everything that was counted or skipped rather than listed. */
   public finish(): void {
-    for (const [sort, count] of this.#counts)
-      if (count > maxListed)
-        this.found.warnings.push(
-          `Claude may load ${String(count - maxListed)} more ${sort} file${count - maxListed === 1 ? '' : 's'} for ${this.#cwd} than the ${String(maxListed)} recorded.`,
-        );
+    for (const [sort, count] of this.#counts) {
+      if (count <= maxListed) continue;
+      // The user's files are the same for every cwd. Without the cwd, a run keeps one such warning.
+      const where = sort.startsWith('project ') ? ` for ${this.#cwd}` : '';
+      this.found.warnings.push(
+        `Claude may load ${String(count - maxListed)} more ${sort} file${count - maxListed === 1 ? '' : 's'}${where} than the ${String(maxListed)} recorded.`,
+      );
+    }
     if (this.#lookups > maxImportLookups)
       this.found.warnings.push(
         `Stopped following Claude @imports for ${this.#cwd} after ${String(maxImportLookups)} paths; more imported files may load.`,

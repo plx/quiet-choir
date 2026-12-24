@@ -71,7 +71,9 @@
   lists those of the user and of the project, from the Git root down to `cwd`, and the agent
   definitions of all three. For a linked worktree without such a directory it lists the ones of the
   main checkout, as Claude reads them. The 64-file limit now counts user and project files apart, so
-  a large set of user skills does not push out the project's. The public `InstructionSource.kind`
+  a large set of user skills does not push out the project's, and a warning about more than 64 user
+  files no longer names the `cwd`, so a run saves it once. `configuration doctor` counts the skills,
+  commands and agent definitions after the files that it names. The public `InstructionSource.kind`
   gains `agent-definition`. That is record schema revision 28: older records read and resume
   unchanged, and an older build refuses a record that holds the new kind. The run still reads no
   Claude settings, so an output style that they select has no record. Step identity does not change.

@@ -668,13 +668,17 @@ describe('limits', () => {
     expect(names(found)).toHaveLength(64 * 3 + 3);
     expect(names(found)).toContain('project:claude-md:repo/notes.md');
     expect(names(found)).toContain('project:skill:repo/.claude/skills/own/SKILL.md');
-    const warning = (more: string): string =>
-      `Claude may load ${more} for ${at('repo')} than the 64 recorded.`;
+    // Only a warning about project files names the cwd, so a run keeps one for the user's files.
+    const user = [
+      'Claude may load 1 more user skill file than the 64 recorded.',
+      'Claude may load 3 more user agent definition files than the 64 recorded.',
+    ];
     expect(found.warnings).toEqual([
-      warning('1 more user skill file'),
-      warning('3 more user agent definition files'),
-      warning('2 more project rule files'),
+      ...user,
+      `Claude may load 2 more project rule files for ${at('repo')} than the 64 recorded.`,
     ]);
+    await files({ 'other/file': '' });
+    expect((await detect({ cwd: at('other') })).warnings).toEqual(user);
   });
 
   it('stops looking up imports after 1000 paths', async () => {

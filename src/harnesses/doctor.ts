@@ -579,13 +579,28 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
           ...(options.signal ? { signal: options.signal } : {}),
         });
         const total = detection.sources.length;
-        const named = detection.sources
+        // Only counted, because a user can have many of them and they load on demand.
+        const found = detection.sources.filter(
+          ({ kind }) => kind !== 'skill' && kind !== 'command' && kind !== 'agent-definition',
+        );
+        const extensions = total - found.length;
+        const named = found
           .slice(0, maxNamedSources)
           .map((source) => `${source.path} (sha256 ${source.sha256.slice(0, 12)})`);
-        if (total > named.length) named.push(`${String(total - named.length)} more`);
+        if (found.length > named.length) named.push(`${String(found.length - named.length)} more`);
+        const loaded = [
+          ...(named.length
+            ? [`the instruction file${found.length === 1 ? '' : 's'} ${named.join(', ')}`]
+            : []),
+          ...(extensions
+            ? [
+                `${String(extensions)} skill, command or agent definition file${extensions === 1 ? '' : 's'}`,
+              ]
+            : []),
+        ].join(' and ');
         return {
           ok: true,
-          message: `Restricted mode skips user/project settings; omitted model/effort use remaining native defaults. Doctor does not read Claude authentication/settings secrets. ${total ? `Inherit-mode calls also load the instruction file${total === 1 ? '' : 's'} ${named.join(', ')}; restricted calls skip ${total === 1 ? 'it' : 'them'}. ` : ''}Inherit-mode calls also load skills, commands and agent definitions from their addDirs directories, which each run records.${detection.warnings.length ? ` ${detection.warnings.join(' ')}` : ''}`,
+          message: `Restricted mode skips user/project settings; omitted model/effort use remaining native defaults. Doctor does not read Claude authentication/settings secrets. ${total ? `Inherit-mode calls also load ${loaded}; restricted calls skip ${total === 1 ? 'it' : 'them'}. ` : ''}Inherit-mode calls also load skills, commands and agent definitions from their addDirs directories, which each run records.${detection.warnings.length ? ` ${detection.warnings.join(' ')}` : ''}`,
         };
       }
       const home = codexHome(options);
