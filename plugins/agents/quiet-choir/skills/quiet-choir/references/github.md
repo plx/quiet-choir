@@ -680,11 +680,14 @@ takes no `expectBody`. This is how to append a line once:
 const line = `- [ ] #${String(filed)} ${title}`;
 for (let round = 1; round <= 3; round++) {
   const { body } = await gh.issue.view(ctx.id('epic', round), { number: epic });
-  if (body.split('\n').includes(line)) break;
+  if (body.split(/\r?\n/).includes(line)) break;
   const next = { number: epic, body: `${body}\n${line}`, expectBody: body };
   if ((await gh.issue.edit(ctx.id('list', round), next)).reason === null) break;
 }
 ```
+
+When someone else edits the body in all three rounds, the loop ends and the line is not added. Check
+for that if the line matters.
 
 `issue.addLabels` and `issue.removeLabels` compare names without case, as GitHub does, and their
 result lists the labels this attempt changed. Make sure a label exists before adding it:
