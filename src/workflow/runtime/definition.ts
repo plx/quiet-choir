@@ -1,7 +1,6 @@
 import { harnessDefinitions } from './harness-registry.js';
 import { z } from 'zod';
 import type { WorkflowDeclaration, WorkflowDescription } from './child-model.js';
-import type { HarnessDeclaration } from './harness-model.js';
 import { jsonValue } from './json.js';
 import type { JsonValue } from './model.js';
 import { capabilityManifest } from './profiles.js';
@@ -97,21 +96,26 @@ function describable(schema: z.ZodType): boolean {
   }
 }
 
-/** The JSON Schema of a harness's options. A refusal names the workflow, harness and options. */
-function harnessOptionsJson(workflow: string, harness: HarnessDeclaration): JsonValue {
+/**
+ * The JSON Schema of `schema`. A refusal starts with `owner` and names the refused top-level keys
+ * of an object schema, or else `whole`; `advice` ends it.
+ */
+function describedSchema(
+  schema: z.ZodType,
+  owner: string,
+  whole: string,
+  advice: string,
+): JsonValue {
   try {
-    return schemaJson(harness.options);
+    return schemaJson(schema);
   } catch (error) {
-    const shape =
-      harness.options instanceof z.ZodObject
-        ? (harness.options.shape as Record<string, z.ZodType>)
-        : {};
+    const shape = schema instanceof z.ZodObject ? (schema.shape as Record<string, z.ZodType>) : {};
     const refused = Object.entries(shape)
-      .filter(([, option]) => !describable(option))
+      .filter(([, value]) => !describable(value))
       .map(([name]) => name);
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `Workflow ${workflow} harness ${harness.name}: JSON Schema cannot describe ${refused.join(', ') || 'its options'} (${reason}). End such an option in .pipe(<output schema>), for example z.string().transform(fn).pipe(z.string()).`,
+      `${owner}: JSON Schema cannot describe ${refused.join(', ') || whole} (${reason}).${advice}`,
       { cause: error },
     );
   }
@@ -158,7 +162,12 @@ export function describeWorkflow(
         harnesses: [...harnessDefinitions(definition).values()].map((item) => ({
           name: item.name,
           revision: item.revision,
-          options: harnessOptionsJson(definition.name, item),
+          options: describedSchema(
+            item.options,
+            `Workflow ${definition.name} harness ${item.name}`,
+            'its options',
+            ' End such an option in .pipe(<output schema>), for example z.string().transform(fn).pipe(z.string()).',
+          ),
           capabilities: item.capabilities,
           factory: item.createAdapter !== undefined,
           probe: item.probe !== undefined,
@@ -168,8 +177,12 @@ export function describeWorkflow(
         description: definition.description ?? null,
         whenToUse: definition.whenToUse ?? null,
         phases: definition.phases ?? [],
-        inputSchema: jsonValue(schemaJson(definition.input)),
-        outputSchema: jsonValue(schemaJson(definition.output)),
+        inputSchema: jsonValue(
+          describedSchema(definition.input, `Workflow ${definition.name} input`, 'it', ''),
+        ),
+        outputSchema: jsonValue(
+          describedSchema(definition.output, `Workflow ${definition.name} output`, 'it', ''),
+        ),
         capabilities,
         deciders: compileRoster(definition).deciders,
         prompts: promptSets(definition),

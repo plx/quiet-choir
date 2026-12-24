@@ -480,6 +480,25 @@ it('names the workflow, the harness and the option that JSON Schema cannot descr
   });
 });
 
+it('names the workflow and the fields of an input or output that JSON Schema cannot describe', () => {
+  const describeWith = (schemas: { input?: z.ZodType; output?: z.ZodType }) => () =>
+    describeWorkflow(
+      defineWorkflow({
+        name: 'dates',
+        version: '1',
+        input: schemas.input ?? z.null(),
+        output: schemas.output ?? z.null(),
+        run: () => Promise.resolve(null),
+      }),
+    );
+  expect(
+    describeWith({ input: z.object({ from: z.date(), to: z.date(), name: z.string() }) }),
+  ).toThrow('Workflow dates input: JSON Schema cannot describe from, to (Date cannot be');
+  expect(describeWith({ output: z.array(z.date()) })).toThrow(
+    'Workflow dates output: JSON Schema cannot describe it (Date cannot be',
+  );
+});
+
 it('rejects a failing adapter factory as configuration instead of settling it', async () => {
   let factories = 0;
   const broken = defineHarness({

@@ -159,7 +159,8 @@ export const invalid: number = 'wrong';`);
     const result = await executor().execute(plan(file));
     expect(result).toMatchObject({
       ok: false,
-      message: 'Date cannot be represented in JSON Schema',
+      message:
+        'Workflow date input: JSON Schema cannot describe it (Date cannot be represented in JSON Schema).',
     });
   });
 
