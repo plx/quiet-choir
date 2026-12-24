@@ -16,10 +16,9 @@ import {
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
 import {
   defineWorkflow,
-  runWorkflow,
   readRun,
   z,
   NodeProcessRunner,
@@ -41,19 +40,11 @@ import { FileEffectError, fileFailure } from '../src/workflow/runtime/file-error
 import { fileDigest } from '../src/workflow/runtime/files.js';
 import { enableRealStorageSync } from './setup/durable-sync.js';
 import { cappedHang } from './setup/hang.js';
+import { it } from './setup/state-dir.js';
 
-let cwd: string;
-let stateDir: string;
-beforeEach(async () => {
-  cwd = await realpath(await mkdtemp(join(tmpdir(), 'choir-exec-files-')));
-  stateDir = join(cwd, 'state');
-});
-afterEach(async () => {
-  await rm(cwd, { recursive: true, force: true });
-});
 const definition = (run: (ctx: WorkflowContext) => Promise<unknown>) =>
   defineWorkflow({ name: 'exec-files', version: '1', input: z.null(), output: z.unknown(), run });
-const setup = () => ({ cwd, stateDir, runId: 'test', input: null });
+const setup = (cwd: string) => ({ cwd, stateDir: join(cwd, 'state'), runId: 'test', input: null });
 const native = new NodeProcessRunner();
 const reply = {
   code: 0,
@@ -65,11 +56,14 @@ const reply = {
 };
 const node = (code: string): Command => [process.execPath, '-e', code];
 
-it('runs argv with literal metacharacters and supplies cwd, stdin, attempt, and engine environment', async () => {
+it('runs argv with literal metacharacters and supplies cwd, stdin, attempt, and engine environment', async ({
+  cwd,
+  runs,
+}) => {
   const command = node(
     `let data='';process.stdin.on('data',c=>data+=c);process.stdin.on('end',()=>console.log(JSON.stringify({cwd:process.cwd(),env:process.env,input:data,args:process.argv.slice(1)})));`,
   );
-  const run = await runWorkflow(
+  const run = await runs.run(
     definition(async (ctx) => {
       expect(ctx.cwd).toBe(cwd);
       await ctx.step('context', {
@@ -94,7 +88,7 @@ it('runs argv with literal metacharacters and supplies cwd, stdin, attempt, and 
           input: 'private stdin',
         });
     }),
-    { ...setup(), processRunner: native },
+    { ...setup(cwd), processRunner: native },
   );
   expect(run.output).toMatchObject({
     cwd,
@@ -112,15 +106,18 @@ it('runs argv with literal metacharacters and supplies cwd, stdin, attempt, and 
   expect(run.steps['scope/argv']?.identity).not.toHaveProperty('timeoutMs');
 });
 
-it('keeps explicit env and stdin out of records when command output does not echo them', async () => {
-  const run = await runWorkflow(
+it('keeps explicit env and stdin out of records when command output does not echo them', async ({
+  cwd,
+  runs,
+}) => {
+  const run = await runs.run(
     definition((ctx) =>
       ctx.exec('quiet', node(''), {
         env: { SECRET: 'env-secret-value' },
         input: 'stdin-secret-value',
       }),
     ),
-    { ...setup(), processRunner: native },
+    { ...setup(cwd), processRunner: native },
   );
   const record = JSON.stringify(run);
   expect(record).not.toContain('env-secret-value');
@@ -128,7 +125,10 @@ it('keeps explicit env and stdin out of records when command output does not ech
   expect(run.steps['quiet']?.exec).toMatchObject({ structured: false, inheritEnv: true });
 });
 
-it('saves failed exits and stderr tails, then resumes with raised execution policy', async () => {
+it('saves failed exits and stderr tails, then resumes with raised execution policy', async ({
+  cwd,
+  runs,
+}) => {
   let limits: ExecOptions = { timeoutMs: 3000, maxOutputBytes: 2048 };
   const workflow = definition((ctx) =>
     ctx.exec(
@@ -139,10 +139,10 @@ it('saves failed exits and stderr tails, then resumes with raised execution poli
       limits,
     ),
   );
-  await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+  await expect(runs.run(workflow, { ...setup(cwd), processRunner: native })).rejects.toThrow(
     'Command exited with 7',
   );
-  const before = await readRun(setup());
+  const before = await readRun(setup(cwd));
   expect(before.steps['red']).toMatchObject({
     status: 'failed',
     execError: { code: 7, truncated: true, stderrTail: 'x'.repeat(1020) + 'TAIL' },
@@ -152,13 +152,16 @@ it('saves failed exits and stderr tails, then resumes with raised execution poli
     execError: { code: 7 },
   });
   limits = { timeoutMs: 6000, maxOutputBytes: 8192, retry: { maxAttempts: 2 } };
-  const after = await runWorkflow(workflow, { ...setup(), processRunner: native, resume: true });
+  const after = await runs.run(workflow, { ...setup(cwd), processRunner: native, resume: true });
   expect(after.steps['red']?.fingerprint).toBe(before.steps['red']?.fingerprint);
   expect(after.steps['red']?.attemptHistory?.[1]?.policy).toMatchObject(limits);
   expect(after.steps['red']?.execError).toBeUndefined();
 });
 
-it('replays red-as-data and plain/json scoped results without a process adapter', async () => {
+it('replays red-as-data and plain/json scoped results without a process adapter', async ({
+  cwd,
+  runs,
+}) => {
   let fail = true;
   const invoke = vi.fn<ProcessRunner['run']>((request) =>
     Promise.resolve({
@@ -177,16 +180,16 @@ it('replays red-as-data and plain/json scoped results without a process adapter'
     return { red, json };
   });
   await expect(
-    runWorkflow(workflow, { ...setup(), processRunner: { run: invoke } }),
+    runs.run(workflow, { ...setup(cwd), processRunner: { run: invoke } }),
   ).rejects.toThrow('later');
   fail = false;
-  const run = await runWorkflow(workflow, { ...setup(), resume: true });
+  const run = await runs.run(workflow, { ...setup(cwd), resume: true });
   expect(run.output).toMatchObject({ red: { code: 9 }, json: { answer: 42 } });
   expect(run.steps['s/json']?.output).toEqual({ answer: 42 });
   expect(invoke).toHaveBeenCalledTimes(2);
 });
 
-it.each([
+it.for([
   'command',
   'cwd',
   'env',
@@ -195,7 +198,7 @@ it.each([
   'scrubEnv',
   'passEnv',
   'okExitCodes',
-] as const)('rejects completed %s drift before executing', async (field) => {
+] as const)('rejects completed %s drift before executing', async (field, { cwd, runs }) => {
   let command: Command = ['fake'];
   let settings: ExecOptions = field === 'passEnv' ? { inheritEnv: false } : {};
   const invoke = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
@@ -204,7 +207,7 @@ it.each([
     throw new Error('later');
   });
   await expect(
-    runWorkflow(workflow, { ...setup(), processRunner: { run: invoke } }),
+    runs.run(workflow, { ...setup(cwd), processRunner: { run: invoke } }),
   ).rejects.toThrow('later');
   if (field === 'command') command = ['other'];
   else if (field === 'cwd') settings = { cwd: '..' };
@@ -215,12 +218,15 @@ it.each([
   else if (field === 'passEnv') settings = { inheritEnv: false, passEnv: ['PATH'] };
   else settings = { okExitCodes: 'any' };
   await expect(
-    runWorkflow(workflow, { ...setup(), resume: true, processRunner: { run: invoke } }),
+    runs.run(workflow, { ...setup(cwd), resume: true, processRunner: { run: invoke } }),
   ).rejects.toThrow('changed on a completed step');
   expect(invoke).toHaveBeenCalledTimes(1);
 });
 
-it('replays a completed command under larger policy and retries unfinished schema failures selectively', async () => {
+it('replays a completed command under larger policy and retries unfinished schema failures selectively', async ({
+  cwd,
+  runs,
+}) => {
   let fail = true;
   let limits: ExecOptions = { timeoutMs: 1000, maxOutputBytes: 100 };
   const invoke = vi.fn<ProcessRunner['run']>((_request, call) =>
@@ -239,21 +245,24 @@ it('replays a completed command under larger policy and retries unfinished schem
     return result;
   });
   await expect(
-    runWorkflow(workflow, { ...setup(), processRunner: { run: invoke } }),
+    runs.run(workflow, { ...setup(cwd), processRunner: { run: invoke } }),
   ).rejects.toThrow('later');
-  const before = await readRun(setup());
+  const before = await readRun(setup(cwd));
   expect(before.steps['json']?.attemptHistory?.[0]).toMatchObject({
     errorKind: 'schema',
     execError: { stdoutTail: 'invalid' },
   });
   limits = { timeoutMs: 9000, maxOutputBytes: 1000 };
   fail = false;
-  expect((await runWorkflow(workflow, { ...setup(), resume: true })).output).toEqual({ ok: true });
+  expect((await runs.run(workflow, { ...setup(cwd), resume: true })).output).toEqual({ ok: true });
   expect(invoke).toHaveBeenCalledTimes(2);
 });
 
-it('retains each stream head and tail without killing the command on overflow', async () => {
-  const run = await runWorkflow(
+it('retains each stream head and tail without killing the command on overflow', async ({
+  cwd,
+  runs,
+}) => {
+  const run = await runs.run(
     definition((ctx) =>
       ctx.exec(
         'large',
@@ -263,7 +272,7 @@ it('retains each stream head and tail without killing the command on overflow', 
         { maxOutputBytes: 8 },
       ),
     ),
-    { ...setup(), processRunner: native },
+    { ...setup(cwd), processRunner: native },
   );
   expect(run.output).toMatchObject({
     code: 0,
@@ -273,7 +282,10 @@ it('retains each stream head and tail without killing the command on overflow', 
   });
 });
 
-it("fails a plain command past its cap under overflow: 'fail', and a larger cap reruns it (#790)", async () => {
+it("fails a plain command past its cap under overflow: 'fail', and a larger cap reruns it (#790)", async ({
+  cwd,
+  runs,
+}) => {
   const listing = node("process.stdout.write('S'+'x'.repeat(5000))");
   const chunk = { overflow: 'fail', maxOutputBytes: 400 } as const;
   let settings: Omit<ExecOptions, 'onError'> = chunk;
@@ -288,18 +300,18 @@ it("fails a plain command past its cap under overflow: 'fail', and a larger cap 
     return { settled, inner, listed: listed.stdout.length };
   });
   const limited = `${process.execPath} exceeded its 400-byte output limit.`;
-  await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+  await expect(runs.run(workflow, { ...setup(cwd), processRunner: native })).rejects.toThrow(
     `Step listed (exec) failed: ${limited}`,
   );
-  expect((await readRun(setup())).steps['listed']).toMatchObject({
+  expect((await readRun(setup(cwd))).steps['listed']).toMatchObject({
     status: 'failed',
     output: null,
     execError: { truncated: true, started: true },
   });
   // The cap and the mode are policy: neither is recorded, and neither refuses a resume.
   settings = { overflow: 'fail', maxOutputBytes: 8192 };
-  const resumed = await runWorkflow(workflow, {
-    ...setup(),
+  const resumed = await runs.run(workflow, {
+    ...setup(cwd),
     resume: true,
     processRunner: native,
   });
@@ -309,7 +321,10 @@ it("fails a plain command past its cap under overflow: 'fail', and a larger cap 
   expect(resumed.steps['listed']?.identity).not.toHaveProperty('overflow');
 });
 
-it('keeps truncating by default, retries an overflow, and replays a truncated result under fail (#790)', async () => {
+it('keeps truncating by default, retries an overflow, and replays a truncated result under fail (#790)', async ({
+  cwd,
+  runs,
+}) => {
   const captures: string[] = [];
   let complete = false;
   // A custom runner can also return an incomplete capture instead of failing.
@@ -326,10 +341,10 @@ it('keeps truncating by default, retries an overflow, and replays a truncated re
     if (tail) throw new Error('tail');
     return truncated;
   });
-  await expect(runWorkflow(workflow, { ...setup(), processRunner })).rejects.toThrow('tail');
+  await expect(runs.run(workflow, { ...setup(cwd), processRunner })).rejects.toThrow('tail');
   tail = false;
   mode = { overflow: 'fail' };
-  const resumed = await runWorkflow(workflow, { ...setup(), processRunner, resume: true });
+  const resumed = await runs.run(workflow, { ...setup(cwd), processRunner, resume: true });
   expect(resumed.output).toBe(true);
   expect(captures).toEqual(['truncate']);
 
@@ -339,8 +354,8 @@ it('keeps truncating by default, retries an overflow, and replays a truncated re
       retry: { maxAttempts: 2, delayMs: 0, on: ['output-limit'] },
     }),
   );
-  const run = { ...setup(), runId: 'retried', processRunner };
-  await expect(runWorkflow(failing, run)).rejects.toThrow('Command output is incomplete.');
+  const run = { ...setup(cwd), runId: 'retried', processRunner };
+  await expect(runs.run(failing, run)).rejects.toThrow('Command output is incomplete.');
   expect(captures).toEqual(['truncate', 'error', 'error']);
   const step = (await readRun(run)).steps['retried'];
   expect(step?.attemptHistory).toMatchObject([
@@ -348,33 +363,36 @@ it('keeps truncating by default, retries an overflow, and replays a truncated re
     { errorKind: 'output-limit', failureOrigin: 'other' },
   ]);
   complete = true;
-  expect((await runWorkflow(failing, { ...run, resume: true })).status).toBe('completed');
+  expect((await runs.run(failing, { ...run, resume: true })).status).toBe('completed');
 
   const json = definition((ctx) =>
     ctx.exec.json('json', ['fake'], { schema: z.string(), overflow: 'truncate' }),
   );
-  await expect(runWorkflow(json, { ...run, runId: 'json' })).rejects.toThrow(
+  await expect(runs.run(json, { ...run, runId: 'json' })).rejects.toThrow(
     'exec.json never truncates',
   );
   expect(captures).toHaveLength(4);
 });
 
-it('rejects json output overflow and truncated fixture output with output-limit diagnostics', async () => {
+it('rejects json output overflow and truncated fixture output with output-limit diagnostics', async ({
+  cwd,
+  runs,
+}) => {
   const workflow = definition((ctx) =>
     ctx.exec.json('large', node(`console.log(JSON.stringify({large:'x'.repeat(20000)}));`), {
       maxOutputBytes: 80,
       schema: z.object({ large: z.string() }),
     }),
   );
-  await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+  await expect(runs.run(workflow, { ...setup(cwd), processRunner: native })).rejects.toThrow(
     'output limit',
   );
-  expect((await readRun(setup())).steps['large']?.attemptHistory?.[0]?.errorKind).toBe(
+  expect((await readRun(setup(cwd))).steps['large']?.attemptHistory?.[0]?.errorKind).toBe(
     'output-limit',
   );
   await expect(
-    runWorkflow(workflow, {
-      ...setup(),
+    runs.run(workflow, {
+      ...setup(cwd),
       runId: 'fixture',
       processRunner: {
         run: () => Promise.resolve({ ...reply, truncated: true, stdout: '{"large":"valid"}' }),
@@ -383,7 +401,10 @@ it('rejects json output overflow and truncated fixture output with output-limit 
   ).rejects.toThrow('truncated');
 });
 
-it('records ExecOptions.meta on the step, outside identity and policy, and rejects non-JSON labels', async () => {
+it('records ExecOptions.meta on the step, outside identity and policy, and rejects non-JSON labels', async ({
+  cwd,
+  runs,
+}) => {
   const runner: ProcessRunner = {
     run: () => Promise.resolve({ ...reply, stdout: '{"ok":true}' }),
   };
@@ -397,18 +418,18 @@ it('records ExecOptions.meta on the step, outside identity and policy, and rejec
       return value;
     });
   const github = { integration: 'github', op: 'pr.view' };
-  const labelledRun = await runWorkflow(labelled(github), {
-    ...setup(),
+  const labelledRun = await runs.run(labelled(github), {
+    ...setup(cwd),
     runId: 'labelled',
     processRunner: runner,
   });
-  const other = await runWorkflow(labelled({ integration: 'other', nested: [1, null] }), {
-    ...setup(),
+  const other = await runs.run(labelled({ integration: 'other', nested: [1, null] }), {
+    ...setup(cwd),
     runId: 'other',
     processRunner: runner,
   });
-  const plain = await runWorkflow(labelled(undefined), {
-    ...setup(),
+  const plain = await runs.run(labelled(undefined), {
+    ...setup(cwd),
     runId: 'plain',
     processRunner: runner,
   });
@@ -420,7 +441,7 @@ it('records ExecOptions.meta on the step, outside identity and policy, and rejec
     expect(run.steps['read']?.identity).toEqual(labelledRun.steps['read']?.identity);
   }
   expect(JSON.stringify(labelledRun.steps['read']?.attemptHistory)).not.toContain('github');
-  const inspected = await inspectRun({ ...setup(), runId: 'labelled' });
+  const inspected = await inspectRun({ ...setup(cwd), runId: 'labelled' });
   expect(formatRunSummary(inspected.summary)).toContain('completed read  github.pr.view');
   // A changed label never refuses a resume: the completed command replays.
   let calls = 0;
@@ -431,11 +452,11 @@ it('records ExecOptions.meta on the step, outside identity and policy, and rejec
     },
   };
   await expect(
-    runWorkflow(labelled(github, true), { ...setup(), runId: 'relabel', processRunner: counting }),
+    runs.run(labelled(github, true), { ...setup(cwd), runId: 'relabel', processRunner: counting }),
   ).rejects.toThrow('Injected tail failure');
   await expect(
-    runWorkflow(labelled({ integration: 'renamed' }, true), {
-      ...setup(),
+    runs.run(labelled({ integration: 'renamed' }, true), {
+      ...setup(cwd),
       runId: 'relabel',
       processRunner: counting,
       resume: true,
@@ -449,8 +470,8 @@ it('records ExecOptions.meta on the step, outside identity and policy, and rejec
     { nested: { value: undefined } },
   ].entries())
     await expect(
-      runWorkflow(labelled(meta as unknown as ExecOptions['meta']), {
-        ...setup(),
+      runs.run(labelled(meta as unknown as ExecOptions['meta']), {
+        ...setup(cwd),
         runId: `bad-${String(index)}`,
         processRunner: counting,
       }),
@@ -458,14 +479,17 @@ it('records ExecOptions.meta on the step, outside identity and policy, and rejec
   expect(calls).toBe(1);
 });
 
-it('flags an explicit shell and its diagnostics in inspect without counting it as agent usage', async () => {
+it('flags an explicit shell and its diagnostics in inspect without counting it as agent usage', async ({
+  cwd,
+  runs,
+}) => {
   await expect(
-    runWorkflow(
+    runs.run(
       definition((ctx) => ctx.exec('shell', { shell: 'echo diagnostic >&2; exit 3' })),
-      { ...setup(), processRunner: native },
+      { ...setup(cwd), processRunner: native },
     ),
   ).rejects.toThrow('Command exited');
-  const inspected = await inspectRun(setup());
+  const inspected = await inspectRun(setup(cwd));
   expect(formatRunSummary(inspected.summary)).toContain('[SHELL]');
   expect(formatRunSummary(inspected.summary)).toContain('diagnostic');
   expect(inspected.summary.usage.attempts).toBe(0);
@@ -474,49 +498,66 @@ it('flags an explicit shell and its diagnostics in inspect without counting it a
   });
 });
 
-it('requires an adapter only for live work and does not hide ignored structured failures', async () => {
-  const missingAdapter: unknown = await runWorkflow(
-    definition((ctx) => ctx.exec('one', ['fake'])),
-    setup(),
-  ).catch((error: unknown) => error);
+it('requires an adapter only for live work and does not hide ignored structured failures', async ({
+  cwd,
+  runs,
+}) => {
+  const missingAdapter: unknown = await runs
+    .run(
+      definition((ctx) => ctx.exec('one', ['fake'])),
+      setup(cwd),
+    )
+    .catch((error: unknown) => error);
   expect(missingAdapter).toBeInstanceOf(WorkflowRunError);
   if (!(missingAdapter instanceof WorkflowRunError)) throw missingAdapter;
   expect(missingAdapter.cause).toBeInstanceOf(ConfigurationError);
   expect((missingAdapter.cause as Error).message).toContain('No process adapter');
   const run = vi.fn<ProcessRunner['run']>(() => Promise.resolve({ ...reply, stdout: 'not json' }));
   await expect(
-    runWorkflow(
+    runs.run(
       definition((ctx) => {
         void ctx.exec.json('ignored', ['fake'], { schema: z.number() });
         return Promise.resolve(1);
       }),
-      { ...setup(), runId: 'ignored', processRunner: { run } },
+      { ...setup(cwd), runId: 'ignored', processRunner: { run } },
     ),
   ).rejects.toThrow();
-  expect((await readRun({ ...setup(), runId: 'ignored' })).steps['ignored']?.status).toBe('failed');
+  expect((await readRun({ ...setup(cwd), runId: 'ignored' })).steps['ignored']?.status).toBe(
+    'failed',
+  );
 });
 
-it('treats a missing process adapter as fatal inside a settled map instead of settling fallback data', async () => {
+it('treats a missing process adapter as fatal inside a settled map instead of settling fallback data', async ({
+  cwd,
+  runs,
+}) => {
   // Mirrors the settled-map hazard from the review thread: ctx.exec must reject the whole run
   // instead of letting the map journal a fallback item and complete.
-  const mapError: unknown = await runWorkflow(
-    definition((ctx) =>
-      ctx.map('items', [0], { concurrency: 1, onError: 'return' }, () => ctx.exec('cmd', ['fake'])),
-    ),
-    { ...setup(), runId: 'settled-map' },
-  ).catch((error: unknown) => error);
+  const mapError: unknown = await runs
+    .run(
+      definition((ctx) =>
+        ctx.map('items', [0], { concurrency: 1, onError: 'return' }, () =>
+          ctx.exec('cmd', ['fake']),
+        ),
+      ),
+      { ...setup(cwd), runId: 'settled-map' },
+    )
+    .catch((error: unknown) => error);
   expect(mapError).toBeInstanceOf(WorkflowRunError);
   if (!(mapError instanceof WorkflowRunError)) throw mapError;
   expect(mapError.cause).toBeInstanceOf(ConfigurationError);
   expect(
-    (await readRun({ ...setup(), runId: 'settled-map' })).maps?.['items']?.items[0]?.status,
+    (await readRun({ ...setup(cwd), runId: 'settled-map' })).maps?.['items']?.items[0]?.status,
   ).toBe('running');
 });
 
-it('rejects nested commands and reserved environment keys before spawning', async () => {
+it('rejects nested commands and reserved environment keys before spawning', async ({
+  cwd,
+  runs,
+}) => {
   const run = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
   await expect(
-    runWorkflow(
+    runs.run(
       definition((ctx) =>
         ctx.step('outer', {
           input: null,
@@ -524,13 +565,13 @@ it('rejects nested commands and reserved environment keys before spawning', asyn
           run: () => ctx.exec('nested', ['fake']),
         }),
       ),
-      { ...setup(), processRunner: { run } },
+      { ...setup(cwd), processRunner: { run } },
     ),
   ).rejects.toThrow('Nested durable');
   await expect(
-    runWorkflow(
+    runs.run(
       definition((ctx) => ctx.exec('invalid', ['fake'], { env: { QUIET_CHOIR_ATTEMPT: 'spoof' } })),
-      { ...setup(), runId: 'reserved', processRunner: { run } },
+      { ...setup(cwd), runId: 'reserved', processRunner: { run } },
     ),
   ).rejects.toThrow('reserved');
   expect(run).not.toHaveBeenCalled();
@@ -555,9 +596,12 @@ describe('host agent-session scrub (scrubEnv)', () => {
   const printEnv = node('process.stdout.write(JSON.stringify(process.env))');
   const envSchema = z.record(z.string(), z.string());
 
-  it('removes host session variables, keeps the rest, applies env last and delivers run metadata', async () => {
+  it('removes host session variables, keeps the rest, applies env last and delivers run metadata', async ({
+    cwd,
+    runs,
+  }) => {
     for (const [name, value] of Object.entries(host)) vi.stubEnv(name, value);
-    const run = await runWorkflow(
+    const run = await runs.run(
       definition(async (ctx) => ({
         scrubbed: await ctx.exec.json('scrubbed', printEnv, {
           schema: envSchema,
@@ -567,7 +611,7 @@ describe('host agent-session scrub (scrubEnv)', () => {
         builtin: await ctx.exec.json('builtin', printEnv, { schema: envSchema, scrubEnv: true }),
         inherited: await ctx.exec.json('inherited', printEnv, { schema: envSchema }),
       })),
-      { ...setup(), processRunner: native },
+      { ...setup(cwd), processRunner: native },
     );
     const output = run.output as Record<
       'scrubbed' | 'builtin' | 'inherited',
@@ -607,12 +651,12 @@ describe('host agent-session scrub (scrubEnv)', () => {
     expect(run.steps['scrubbed']?.exec?.scrubEnv).toEqual(['EXTRA_SESSION_MARKER']);
     expect(run.steps['builtin']?.exec?.scrubEnv).toEqual([]);
     expect(run.steps['inherited']?.exec).not.toHaveProperty('scrubEnv');
-    const saved = JSON.stringify((await readRun(setup())).steps['scrubbed']);
+    const saved = JSON.stringify((await readRun(setup(cwd))).steps['scrubbed']);
     expect(saved).not.toContain('CODEX_THREAD_ID');
     expect(saved).not.toContain('thread-1');
   });
 
-  it('replays a completed scrubbed command without a process runner', async () => {
+  it('replays a completed scrubbed command without a process runner', async ({ cwd, runs }) => {
     const invoke = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
     let fail = true;
     const workflow = definition(async (ctx) => {
@@ -621,16 +665,19 @@ describe('host agent-session scrub (scrubEnv)', () => {
       return result.stdout;
     });
     await expect(
-      runWorkflow(workflow, { ...setup(), processRunner: { run: invoke } }),
+      runs.run(workflow, { ...setup(cwd), processRunner: { run: invoke } }),
     ).rejects.toThrow('later');
     expect(invoke.mock.calls[0]?.[0].scrubEnv).toEqual(['A_NAME', 'B_NAME']);
     fail = false;
-    const run = await runWorkflow(workflow, { ...setup(), resume: true });
+    const run = await runs.run(workflow, { ...setup(cwd), resume: true });
     expect(run.output).toBe('hello');
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects scrubEnv with inheritEnv: false and malformed names before spawning', async () => {
+  it('rejects scrubEnv with inheritEnv: false and malformed names before spawning', async ({
+    cwd,
+    runs,
+  }) => {
     const run = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
     for (const [index, [settings, message]] of (
       [
@@ -641,9 +688,9 @@ describe('host agent-session scrub (scrubEnv)', () => {
       ] as const
     ).entries())
       await expect(
-        runWorkflow(
+        runs.run(
           definition((ctx) => ctx.exec('invalid', ['fake'], settings as ExecOptions)),
-          { ...setup(), runId: `invalid-${String(index)}`, processRunner: { run } },
+          { ...setup(cwd), runId: `invalid-${String(index)}`, processRunner: { run } },
         ),
       ).rejects.toThrow(message);
     expect(run).not.toHaveBeenCalled();
@@ -665,9 +712,12 @@ describe('host variables passed by name (passEnv, #792)', () => {
     vi.stubEnv('QC_MISSING', undefined);
   };
 
-  it('delivers exactly the named host variables, the overlay on top and the run metadata', async () => {
+  it('delivers exactly the named host variables, the overlay on top and the run metadata', async ({
+    cwd,
+    runs,
+  }) => {
     stubHost('host-value');
-    const run = await runWorkflow(
+    const run = await runs.run(
       definition((ctx) =>
         ctx.exec.json('env', printEnv, {
           ...minimal,
@@ -675,7 +725,7 @@ describe('host variables passed by name (passEnv, #792)', () => {
           env: { QC_OVERLAID: 'overlay', QC_ADDED: 'added' },
         }),
       ),
-      { ...setup(), processRunner: native },
+      { ...setup(cwd), processRunner: native },
     );
     const output = run.output as Record<string, string>;
     // macOS adds this one to every child.
@@ -692,7 +742,10 @@ describe('host variables passed by name (passEnv, #792)', () => {
     });
   });
 
-  it('reuses a completed command after a passed value changed, refuses a changed list, and records no value', async () => {
+  it('reuses a completed command after a passed value changed, refuses a changed list, and records no value', async ({
+    cwd,
+    runs,
+  }) => {
     stubHost('secret-host-value');
     let settings: ExecOptions = minimal;
     const workflow = definition(async (ctx) => {
@@ -701,19 +754,21 @@ describe('host variables passed by name (passEnv, #792)', () => {
       return 'done';
     });
     let tail = true;
-    await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+    await expect(runs.run(workflow, { ...setup(cwd), processRunner: native })).rejects.toThrow(
       'later',
     );
-    const saved = await readRun(setup());
+    const saved = await readRun(setup(cwd));
     expect(saved.steps['one']?.exec?.passEnv).toEqual([...names].sort());
     expect(JSON.stringify(saved)).not.toContain('secret-host-value');
-    expect(JSON.stringify((await inspectRun(setup())).summary)).not.toContain('secret-host-value');
+    expect(JSON.stringify((await inspectRun(setup(cwd))).summary)).not.toContain(
+      'secret-host-value',
+    );
 
     tail = false;
     vi.stubEnv('QC_PASSED', 'another-value');
     const spawned = vi.fn<ProcessRunner['run']>();
     const resume = () =>
-      runWorkflow(workflow, { ...setup(), resume: true, processRunner: { run: spawned } });
+      runs.run(workflow, { ...setup(cwd), resume: true, processRunner: { run: spawned } });
     for (const passEnv of [['PATH'], [...names, 'HOME'], []]) {
       settings = { ...minimal, passEnv };
       await expect(resume()).rejects.toThrow('passEnv changed on a completed step');
@@ -723,7 +778,10 @@ describe('host variables passed by name (passEnv, #792)', () => {
     expect(spawned).not.toHaveBeenCalled();
   });
 
-  it('rejects passEnv with the inherited environment, malformed names and reserved names before spawning', async () => {
+  it('rejects passEnv with the inherited environment, malformed names and reserved names before spawning', async ({
+    cwd,
+    runs,
+  }) => {
     const run = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
     const invalid = 'Invalid or reserved environment variable name to pass';
     for (const [index, [settings, message]] of (
@@ -736,30 +794,33 @@ describe('host variables passed by name (passEnv, #792)', () => {
       ] as const
     ).entries())
       await expect(
-        runWorkflow(
+        runs.run(
           definition((ctx) => ctx.exec('invalid', ['fake'], settings)),
-          { ...setup(), runId: `invalid-${String(index)}`, processRunner: { run } },
+          { ...setup(cwd), runId: `invalid-${String(index)}`, processRunner: { run } },
         ),
       ).rejects.toThrow(message);
     expect(run).not.toHaveBeenCalled();
     // An empty list asks for nothing, so it is allowed anywhere and is not part of the request.
-    await runWorkflow(
+    await runs.run(
       definition((ctx) => ctx.exec('none', ['fake'], { passEnv: [] })),
-      { ...setup(), runId: 'none', processRunner: { run } },
+      { ...setup(cwd), runId: 'none', processRunner: { run } },
     );
     expect(run.mock.calls[0]?.[0]).not.toHaveProperty('passEnv');
   });
 });
 
-it('dry-run synthesizes commands and reports them without creating command output files', async () => {
+it('dry-run synthesizes commands and reports them without creating command output files', async ({
+  cwd,
+  runs,
+}) => {
   const rehearsal = new RehearsalHarness({ kind: 'cli', config: {} });
-  const run = await runWorkflow(
+  const run = await runs.run(
     definition(async (ctx) => {
       await ctx.exec('plain', node(`require('node:fs').writeFileSync('unsafe','x')`));
       return ctx.exec.json('json', ['fake'], { schema: z.object({ ok: z.literal(true) }) });
     }),
     {
-      ...setup(),
+      ...setup(cwd),
       harness: rehearsal,
       rehearsal: rehearsal.hooks,
       processRunner: rehearsal.processRunner,
@@ -770,14 +831,17 @@ it('dry-run synthesizes commands and reports them without creating command outpu
   await expect(readFile(join(cwd, 'unsafe'))).rejects.toThrow();
 });
 
-it('dry-run synthesizes a guardFile baseline without spawning a child process', async () => {
+it('dry-run synthesizes a guardFile baseline without spawning a child process', async ({
+  cwd,
+  runs,
+}) => {
   const rehearsal = new RehearsalHarness({ kind: 'cli', config: {} });
-  const run = await runWorkflow(
+  const run = await runs.run(
     definition((ctx) =>
       guardFile(ctx, 'guard', 'guarded.txt', () => Promise.resolve('body result')),
     ),
     {
-      ...setup(),
+      ...setup(cwd),
       harness: rehearsal,
       rehearsal: rehearsal.hooks,
       processRunner: rehearsal.processRunner,
@@ -791,7 +855,10 @@ it('dry-run synthesizes a guardFile baseline without spawning a child process', 
   await expect(readFile(join(cwd, 'guarded.txt'))).rejects.toThrow();
 });
 
-it('atomically writes private files and replays read snapshots and hash-only receipts', async () => {
+it('atomically writes private files and replays read snapshots and hash-only receipts', async ({
+  cwd,
+  runs,
+}) => {
   let fail = true;
   const workflow = definition(async (ctx) => {
     const created = await ctx
@@ -801,8 +868,8 @@ it('atomically writes private files and replays read snapshots and hash-only rec
     if (fail) throw new Error('later');
     return { created, snapshot };
   });
-  await expect(runWorkflow(workflow, setup())).rejects.toThrow('later');
-  const before = await readRun(setup());
+  await expect(runs.run(workflow, setup(cwd))).rejects.toThrow('later');
+  const before = await readRun(setup(cwd));
   expect(JSON.stringify(before.steps['f/write'])).not.toContain('private content');
   expect(before.steps['f/write']?.output).toEqual({
     path: join(cwd, 'nested/out.txt'),
@@ -813,16 +880,19 @@ it('atomically writes private files and replays read snapshots and hash-only rec
   expect((await stat(join(cwd, 'nested/out.txt'))).mode & 0o777).toBe(0o600);
   await writeFile(join(cwd, 'nested/out.txt'), 'external change');
   fail = false;
-  const after = await runWorkflow(workflow, { ...setup(), resume: true });
+  const after = await runs.run(workflow, { ...setup(cwd), resume: true });
   expect(after.output).toMatchObject({ snapshot: { content: 'private content' } });
   expect(await readFile(join(cwd, 'nested/out.txt'), 'utf8')).toBe('external change');
   expect(await readdir(join(cwd, 'nested'))).toEqual(['out.txt']);
 });
 
-it('supports expected hashes, create-only conflicts, and desired-content idempotency', async () => {
+it('supports expected hashes, create-only conflicts, and desired-content idempotency', async ({
+  cwd,
+  runs,
+}) => {
   const file = join(cwd, 'file');
   await writeFile(file, 'old');
-  const run = await runWorkflow(
+  const run = await runs.run(
     definition(async (ctx) => {
       const old = await ctx.readFile('old', 'file');
       const replaced = await ctx.writeFile('replace', 'file', 'new', { ifMatch: old.sha256 });
@@ -830,7 +900,7 @@ it('supports expected hashes, create-only conflicts, and desired-content idempot
       const createNoop = await ctx.writeFile('create-noop', 'file', 'new', { ifMatch: null });
       return { replaced, noop, createNoop };
     }),
-    setup(),
+    setup(cwd),
   );
   expect(run.output).toMatchObject({
     replaced: { previousSha256: fileDigest('old') },
@@ -838,17 +908,17 @@ it('supports expected hashes, create-only conflicts, and desired-content idempot
     createNoop: { previousSha256: fileDigest('new') },
   });
   await expect(
-    runWorkflow(
+    runs.run(
       definition((ctx) => ctx.writeFile('conflict', 'file', 'bad', { ifMatch: null })),
-      { ...setup(), runId: 'conflict' },
+      { ...setup(cwd), runId: 'conflict' },
     ),
   ).rejects.toThrow('ifMatch');
   expect(await readFile(file, 'utf8')).toBe('new');
 });
 
-it.each(['read', 'write'] as const)(
+it.for(['read', 'write'] as const)(
   'requires explicit outside-cwd permission for %s and symlink targets',
-  async (operation) => {
+  async (operation, { cwd, runs }) => {
     const outside = await realpath(await mkdtemp(join(tmpdir(), 'choir-outside-')));
     try {
       await writeFile(join(outside, 'file'), 'outside');
@@ -858,20 +928,20 @@ it.each(['read', 'write'] as const)(
           ? ctx.readFile('file', 'link/file')
           : ctx.writeFile('file', 'link/file', 'changed'),
       );
-      await expect(runWorkflow(workflow, setup())).rejects.toThrow('escapes cwd');
+      await expect(runs.run(workflow, setup(cwd))).rejects.toThrow('escapes cwd');
       await expect(
-        runWorkflow(
+        runs.run(
           definition((ctx) => ctx.readFile('direct', join(outside, 'file'))),
-          { ...setup(), runId: 'absolute' },
+          { ...setup(cwd), runId: 'absolute' },
         ),
       ).rejects.toThrow('escapes cwd');
-      const allowed = await runWorkflow(
+      const allowed = await runs.run(
         definition((ctx) =>
           operation === 'read'
             ? ctx.readFile('file', 'link/file', { allowOutsideCwd: true })
             : ctx.writeFile('file', 'link/file', 'changed', { allowOutsideCwd: true }),
         ),
-        { ...setup(), runId: 'allowed' },
+        { ...setup(cwd), runId: 'allowed' },
       );
       expect(allowed.status).toBe('completed');
     } finally {
@@ -880,79 +950,88 @@ it.each(['read', 'write'] as const)(
   },
 );
 
-it('rejects oversized snapshots, directories, and dangling links; size increases permit resume', async () => {
+it('rejects oversized snapshots, directories, and dangling links; size increases permit resume', async ({
+  cwd,
+  runs,
+}) => {
   await writeFile(join(cwd, 'file'), '12345');
   let maxBytes = 4;
   const workflow = definition((ctx) => ctx.readFile('read', 'file', { maxBytes }));
-  await expect(runWorkflow(workflow, setup())).rejects.toThrow('snapshot limit');
+  await expect(runs.run(workflow, setup(cwd))).rejects.toThrow('snapshot limit');
   maxBytes = 5;
-  expect((await runWorkflow(workflow, { ...setup(), resume: true })).output).toEqual({
+  expect((await runs.run(workflow, { ...setup(cwd), resume: true })).output).toEqual({
     content: '12345',
     sha256: fileDigest('12345'),
   });
   await expect(
-    runWorkflow(
+    runs.run(
       definition((ctx) => ctx.readFile('dir', '.')),
-      { ...setup(), runId: 'dir' },
+      { ...setup(cwd), runId: 'dir' },
     ),
   ).rejects.toThrow('regular file');
   await symlink('missing', join(cwd, 'dangling'));
   await expect(
-    runWorkflow(
+    runs.run(
       definition((ctx) => ctx.writeFile('dangling', 'dangling', 'bad')),
-      { ...setup(), runId: 'dangling' },
+      { ...setup(cwd), runId: 'dangling' },
     ),
   ).rejects.toThrow('Dangling');
 });
 
-it('rejects invalid UTF-8 instead of saving a lossy snapshot', async () => {
+it('rejects invalid UTF-8 instead of saving a lossy snapshot', async ({ cwd, runs }) => {
   await writeFile(join(cwd, 'binary'), Buffer.from([0xff, 0xfe, 0x00, 0x80]));
   const workflow = definition((ctx) => ctx.readFile('read', 'binary'));
-  await expect(runWorkflow(workflow, setup())).rejects.toThrow(
+  await expect(runs.run(workflow, setup(cwd))).rejects.toThrow(
     'File is not valid UTF-8; use a local callback for binary content.',
   );
-  expect((await readRun(setup())).steps['read']?.status).toBe('failed');
+  expect((await readRun(setup(cwd))).steps['read']?.status).toBe('failed');
 });
 
-it('round-trips a BOM-prefixed file with the BOM intact and a matching sha256', async () => {
+it('round-trips a BOM-prefixed file with the BOM intact and a matching sha256', async ({
+  cwd,
+  runs,
+}) => {
   const bytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('hello', 'utf8')]);
   await writeFile(join(cwd, 'bom.txt'), bytes);
-  const run = await runWorkflow(
+  const run = await runs.run(
     definition((ctx) => ctx.readFile('read', 'bom.txt')),
-    setup(),
+    setup(cwd),
   );
   expect(run.output).toEqual({ content: '﻿hello', sha256: fileDigest(bytes) });
-  const written = await runWorkflow(
+  const written = await runs.run(
     definition((ctx) => ctx.writeFile('write', 'bom-out.txt', '﻿hello', { ifMatch: null })),
-    { ...setup(), runId: 'write' },
+    { ...setup(cwd), runId: 'write' },
   );
   expect(written.output).toMatchObject({ sha256: fileDigest(bytes) });
   expect(await readFile(join(cwd, 'bom-out.txt'))).toEqual(bytes);
 });
 
-it('refuses write content drift and permits retry after an ifMatch conflict', async () => {
+it('refuses write content drift and permits retry after an ifMatch conflict', async ({
+  cwd,
+  runs,
+}) => {
   await writeFile(join(cwd, 'file'), 'external');
   const workflow = definition((ctx) =>
     ctx.writeFile('replace', 'file', 'desired', { ifMatch: fileDigest('expected') }),
   );
-  await expect(runWorkflow(workflow, setup())).rejects.toThrow('ifMatch');
+  await expect(runs.run(workflow, setup(cwd))).rejects.toThrow('ifMatch');
   await writeFile(join(cwd, 'file'), 'expected');
-  expect((await runWorkflow(workflow, { ...setup(), resume: true })).status).toBe('completed');
+  expect((await runs.run(workflow, { ...setup(cwd), resume: true })).status).toBe('completed');
   let content = 'one';
   const failed = definition(async (ctx) => {
     await ctx.writeFile('write', 'other', content);
     throw new Error('later');
   });
-  await expect(runWorkflow(failed, { ...setup(), runId: 'drift' })).rejects.toThrow('later');
+  await expect(runs.run(failed, { ...setup(cwd), runId: 'drift' })).rejects.toThrow('later');
   content = 'two';
-  await expect(runWorkflow(failed, { ...setup(), runId: 'drift', resume: true })).rejects.toThrow(
+  await expect(runs.run(failed, { ...setup(cwd), runId: 'drift', resume: true })).rejects.toThrow(
     'changed on a completed',
   );
 });
 
-it.each(['restore', 'error'] as const)(
+it.for(['restore', 'error'] as const)(
   'guardFile restores uncommitted CRLF through raw Git blobs (%s)',
-  async (onChange) => {
+  async (onChange, { cwd, runs }) => {
     await native.run(
       {
         command: ['git', 'init', '-q'],
@@ -990,26 +1069,26 @@ it.each(['restore', 'error'] as const)(
       ),
     );
     if (onChange === 'error')
-      await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+      await expect(runs.run(workflow, { ...setup(cwd), processRunner: native })).rejects.toThrow(
         'changed and was restored',
       );
     else
-      expect((await runWorkflow(workflow, { ...setup(), processRunner: native })).output).toEqual({
+      expect((await runs.run(workflow, { ...setup(cwd), processRunner: native })).output).toEqual({
         done: true,
       });
     expect(await readFile(join(cwd, 'file'), 'utf8')).toBe(original);
-    expect(JSON.stringify(await readRun(setup()))).not.toContain(original);
+    expect(JSON.stringify(await readRun(setup(cwd)))).not.toContain(original);
     if (onChange === 'error')
       await expect(
-        runWorkflow(workflow, { ...setup(), resume: true, processRunner: native }),
+        runs.run(workflow, { ...setup(cwd), resume: true, processRunner: native }),
       ).rejects.toThrow('changed and was restored');
     expect(calls).toBe(1);
   },
 );
 
-it.each(['restore', 'error'] as const)(
+it.for(['restore', 'error'] as const)(
   'guardFile restores a chmod-only permission change (%s)',
-  async (onChange) => {
+  async (onChange, { cwd, runs }) => {
     const workflow = definition(async (ctx) => {
       await ctx.exec('init', ['git', 'init', '-q']);
       await ctx.writeFile('original', 'file', 'same bytes');
@@ -1026,11 +1105,11 @@ it.each(['restore', 'error'] as const)(
       );
     });
     if (onChange === 'error')
-      await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+      await expect(runs.run(workflow, { ...setup(cwd), processRunner: native })).rejects.toThrow(
         'Guarded file changed and was restored',
       );
     else
-      expect((await runWorkflow(workflow, { ...setup(), processRunner: native })).output).toBe(
+      expect((await runs.run(workflow, { ...setup(cwd), processRunner: native })).output).toBe(
         'done',
       );
     expect((await stat(join(cwd, 'file'))).mode & 0o777).toBe(0o644);
@@ -1041,7 +1120,7 @@ it.each(['restore', 'error'] as const)(
 // Root bypasses file permission checks, so it never sees the EACCES this case exercises.
 it.skipIf(process.getuid?.() === 0)(
   'guardFile restores a file whose read permission the body removed',
-  async () => {
+  async ({ cwd, runs }) => {
     const workflow = definition(async (ctx) => {
       await ctx.exec('init', ['git', 'init', '-q']);
       await ctx.writeFile('original', 'file', 'readable baseline');
@@ -1052,7 +1131,7 @@ it.skipIf(process.getuid?.() === 0)(
         return 'done';
       });
     });
-    expect((await runWorkflow(workflow, { ...setup(), processRunner: native })).output).toBe(
+    expect((await runs.run(workflow, { ...setup(cwd), processRunner: native })).output).toBe(
       'done',
     );
     expect((await stat(join(cwd, 'file'))).mode & 0o777).toBe(0o644);
@@ -1060,7 +1139,10 @@ it.skipIf(process.getuid?.() === 0)(
   },
 );
 
-it('guardFile pins its baseline blob so git gc cannot prune it before restore', async () => {
+it('guardFile pins its baseline blob so git gc cannot prune it before restore', async ({
+  cwd,
+  runs,
+}) => {
   const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' });
   const workflow = definition(async (ctx) => {
     await ctx.exec('init', ['git', 'init', '-q']);
@@ -1075,12 +1157,15 @@ it('guardFile pins its baseline blob so git gc cannot prune it before restore', 
       return 'done';
     });
   });
-  expect((await runWorkflow(workflow, { ...setup(), processRunner: native })).output).toBe('done');
+  expect((await runs.run(workflow, { ...setup(cwd), processRunner: native })).output).toBe('done');
   expect(await readFile(join(cwd, 'file'), 'utf8')).toBe('uncommitted baseline');
   expect(git('for-each-ref', 'refs/quiet-choir/')).toBe('');
 });
 
-it('guardFile restores after an ordinary body failure and replays that terminal failure', async () => {
+it('guardFile restores after an ordinary body failure and replays that terminal failure', async ({
+  cwd,
+  runs,
+}) => {
   const workflow = definition(async (ctx) => {
     await ctx.exec('init', ['git', 'init', '-q']);
     await ctx.writeFile('original', 'file', 'preserved');
@@ -1089,18 +1174,18 @@ it('guardFile restores after an ordinary body failure and replays that terminal 
       throw new Error('body failed');
     });
   });
-  await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+  await expect(runs.run(workflow, { ...setup(cwd), processRunner: native })).rejects.toThrow(
     'Guarded body failed',
   );
   expect(await readFile(join(cwd, 'file'), 'utf8')).toBe('preserved');
-  await expect(runWorkflow(workflow, { ...setup(), resume: true })).rejects.toThrow(
+  await expect(runs.run(workflow, { ...setup(cwd), resume: true })).rejects.toThrow(
     'Guarded body failed',
   );
   expect(await readFile(join(cwd, 'file'), 'utf8')).toBe('preserved');
 });
 
 describe('head/tail byte capture', () => {
-  it.each([1, 2, 7, 16])('bounds arbitrary chunk boundaries at %i bytes', (limit) => {
+  it.for([1, 2, 7, 16])('bounds arbitrary chunk boundaries at %i bytes', (limit) => {
     const capture = new OutputCapture(limit);
     const content = 'abcdefghijklmnopqrstuvwxyz';
     for (const chunk of ['abc', 'defgh', 'ijklmnop', 'qrstuvwxyz'])
@@ -1111,11 +1196,11 @@ describe('head/tail byte capture', () => {
     );
     expect(capture.truncated).toBe(true);
   });
-  it.each([
+  it.for([
     [64, [1]],
     [65, [3, 7, 1]],
     [1000, [5, 64, 1, 700, 2, 1500]],
-  ])('keeps head and tail across many chunks past a %i-byte cap', (limit, sizes) => {
+  ] as const)('keeps head and tail across many chunks past a %i-byte cap', ([limit, sizes]) => {
     const capture = new OutputCapture(limit);
     let reference = '';
     for (let index = 0; reference.length < limit * 20; index++) {
@@ -1163,9 +1248,10 @@ it('classifies ExecError while preserving only a bounded head and tail of each s
   }
 });
 
-it.each(['timeout', 'cancel'] as const)(
+it.for(['timeout', 'cancel'] as const)(
   'reaps shell descendants on %s',
-  async (mode) => {
+  { timeout: 10000 },
+  async (mode, { cwd, runs }) => {
     const { processIdentity, groupState } = await import('../src/processes/identity.js');
     const { setTimeout: delay } = await import('node:timers/promises');
     const controller = new AbortController();
@@ -1185,14 +1271,14 @@ it.each(['timeout', 'cancel'] as const)(
       '-c',
       '(sleep 30) & child=$!; printf "%s" "$child" > "$CHILD_FILE"; wait',
     ];
-    const work = runWorkflow(
+    const work = runs.run(
       definition((ctx) =>
         ctx.exec('children', command, {
           env: { CHILD_FILE: join(cwd, 'child') },
           timeoutMs: mode === 'timeout' ? 1500 : 5000,
         }),
       ),
-      { ...setup(), processRunner: runner, signal: controller.signal },
+      { ...setup(cwd), processRunner: runner, signal: controller.signal },
     );
     const assertion = expect(work).rejects.toThrow();
     let child = 0;
@@ -1209,16 +1295,19 @@ it.each(['timeout', 'cancel'] as const)(
     expect(
       processIdentity(child)?.zombie ?? groupState({ pid: child, pgid: null }) === 'dead',
     ).toBe(true);
-    expect((await readRun(setup())).steps['children']?.attemptHistory?.[0]?.errorKind).toBe(
+    expect((await readRun(setup(cwd))).steps['children']?.attemptHistory?.[0]?.errorKind).toBe(
       mode === 'cancel' ? 'cancelled' : 'timeout',
     );
   },
-  10000,
 );
 
-it('does not retry failed process registration or deliver stdin before its durable ownership', async () => {
+it('does not retry failed process registration or deliver stdin before its durable ownership', async ({
+  cwd,
+  runs,
+}) => {
   const { FileRunStore } = await import('../src/index.js');
   const { groupState } = await import('../src/processes/identity.js');
+  const { stateDir } = setup(cwd);
   const fileStore = new FileRunStore(stateDir);
   let pid = 0;
   let attempts = 0;
@@ -1243,7 +1332,7 @@ it('does not retry failed process registration or deliver stdin before its durab
     },
   };
   await expect(
-    runWorkflow(
+    runs.run(
       definition((ctx) =>
         ctx.exec(
           'registration',
@@ -1253,7 +1342,7 @@ it('does not retry failed process registration or deliver stdin before its durab
           { input: 'task', retry: { maxAttempts: 3, delayMs: 0 } },
         ),
       ),
-      { ...setup(), processRunner: native, store },
+      { ...setup(cwd), processRunner: native, store },
     ),
   ).rejects.toThrow('Could not record process');
   expect(attempts).toBe(1);
@@ -1261,12 +1350,15 @@ it('does not retry failed process registration or deliver stdin before its durab
   await expect(readFile(join(cwd, 'received'))).rejects.toThrow();
 });
 
-it('applies sticky exec output/timeout policy and keeps agent-only controls out of commands', async () => {
+it('applies sticky exec output/timeout policy and keeps agent-only controls out of commands', async ({
+  cwd,
+  runs,
+}) => {
   const calls: unknown[] = [];
-  const run = await runWorkflow(
+  const run = await runs.run(
     definition((ctx) => ctx.exec('one', ['fake'])),
     {
-      ...setup(),
+      ...setup(cwd),
       policy: [{ kind: 'exec', timeoutMs: 2000, maxOutputBytes: 4000 }],
       processRunner: {
         run: (request) => {
@@ -1282,16 +1374,16 @@ it('applies sticky exec output/timeout policy and keeps agent-only controls out 
     maxOutputBytes: 'override:0',
   });
   await expect(
-    runWorkflow(
+    runs.run(
       definition((ctx) => ctx.exec('one', ['fake'])),
-      { ...setup(), runId: 'invalid-policy', policy: [{ kind: 'exec', maxTurns: 5 }] },
+      { ...setup(cwd), runId: 'invalid-policy', policy: [{ kind: 'exec', maxTurns: 5 }] },
     ),
   ).rejects.toThrow('Does not apply');
 });
 
-it.each(['fsync', 'conflict'] as const)(
+it.for(['fsync', 'conflict'] as const)(
   'preserves the target and removes temporary files after publication %s failure',
-  async (failure) => {
+  async (failure, { cwd }) => {
     enableRealStorageSync();
     const fs = (await import('node:fs/promises')).default;
     const { syncBuiltinESMExports } = await import('node:module');
@@ -1342,7 +1434,7 @@ it.each(['fsync', 'conflict'] as const)(
   },
 );
 
-it('names a racing creator when an exclusive publication finds the file', async () => {
+it('names a racing creator when an exclusive publication finds the file', async ({ cwd }) => {
   const fs = (await import('node:fs/promises')).default;
   const { syncBuiltinESMExports } = await import('node:module');
   const { replaceFile } = await import('../src/workflow/runtime/files.js');
@@ -1395,7 +1487,7 @@ it('names a filesystem failure by its code and the workflow path, and leaves an 
   expect(fileFailure('read', 'a.md', aborted, AbortSignal.abort(aborted))).toBe(aborted);
 });
 
-it('resumes a failed guard restore without rerunning its journaled body', async () => {
+it('resumes a failed guard restore without rerunning its journaled body', async ({ cwd, runs }) => {
   let bodies = 0;
   const processRunner: ProcessRunner = {
     run: (request, invocation) =>
@@ -1412,11 +1504,11 @@ it('resumes a failed guard restore without rerunning its journaled body', async 
       return 'done';
     });
   });
-  await expect(runWorkflow(workflow, { ...setup(), processRunner })).rejects.toThrow(
+  await expect(runs.run(workflow, { ...setup(cwd), processRunner })).rejects.toThrow(
     'restore unavailable',
   );
   expect(await readFile(join(cwd, 'file'), 'utf8')).toBe('changed');
-  expect((await runWorkflow(workflow, { ...setup(), processRunner, resume: true })).output).toBe(
+  expect((await runs.run(workflow, { ...setup(cwd), processRunner, resume: true })).output).toBe(
     'done',
   );
   expect(await readFile(join(cwd, 'file'), 'utf8')).toBe('baseline');
@@ -1425,7 +1517,7 @@ it('resumes a failed guard restore without rerunning its journaled body', async 
 
 describe('failures that say whether and how long the process ran (#760, #761)', () => {
   interface Case {
-    readonly command: () => Command;
+    readonly command: (cwd: string) => Command;
     readonly options?: ExecOptions;
     readonly expected: Record<string, unknown>;
   }
@@ -1433,9 +1525,9 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
   const cases: Record<string, Case> = {
     missing: { command: () => ['qc-test-missing-binary'], expected: launch },
     directory: { command: () => node(''), options: { cwd: 'absent' }, expected: launch },
-    unreadable: { command: () => [join(cwd, 'plain.txt')], expected: launch },
+    unreadable: { command: (cwd) => [join(cwd, 'plain.txt')], expected: launch },
     // Node throws these two from spawn() instead of emitting an 'error' event.
-    'not-a-directory': { command: () => [join(cwd, 'plain.txt', 'tool')], expected: launch },
+    'not-a-directory': { command: (cwd) => [join(cwd, 'plain.txt', 'tool')], expected: launch },
     'too-big': {
       command: () => node(''),
       options: { env: { BIG: 'x'.repeat(3 * 1024 * 1024) } },
@@ -1461,34 +1553,37 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
     },
   };
 
-  it.each(Object.entries(cases))(
+  it.for(Object.entries(cases))(
     'settles a failure (%s) with the same fields in every form, live and on replay',
-    async (name, { command, options, expected }) => {
+    async ([name, { command, options, expected }], { cwd, runs }) => {
       await writeFile(join(cwd, 'plain.txt'), 'not executable', { mode: 0o600 });
       const settings = { ...options, onError: 'return' } as const;
       const json = { ...settings, schema: z.null() };
       let tail = true;
       const workflow = definition(async (ctx) => {
         const [plain, parsed, [inner, innerJson]] = await Promise.all([
-          ctx.exec('plain', command(), settings),
-          ctx.exec.json('json', command(), json),
+          ctx.exec('plain', command(cwd), settings),
+          ctx.exec.json('json', command(cwd), json),
           ctx.step('inner', {
             input: null,
             schema: z.tuple([z.json(), z.json()]),
             run: async ({ exec }) =>
-              (await Promise.all([exec(command(), settings), exec.json(command(), json)])) as never,
+              (await Promise.all([
+                exec(command(cwd), settings),
+                exec.json(command(cwd), json),
+              ])) as never,
           }),
         ]);
         if (tail) throw new Error('tail');
         return { plain, json: parsed, inner, 'inner-json': innerJson };
       });
-      await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+      await expect(runs.run(workflow, { ...setup(cwd), processRunner: native })).rejects.toThrow(
         'tail',
       );
       tail = false;
       const spawned = vi.fn<ProcessRunner['run']>();
-      const resumed = await runWorkflow(workflow, {
-        ...setup(),
+      const resumed = await runs.run(workflow, {
+        ...setup(cwd),
         processRunner: { run: spawned },
         resume: true,
       });
@@ -1510,7 +1605,7 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
         expect(step?.execError?.durationMs).toBe(error['durationMs']);
         expect(step?.execError?.started).toBe(error['started']);
       }
-      const text = formatRunSummary((await inspectRun(setup())).summary);
+      const text = formatRunSummary((await inspectRun(setup(cwd))).summary);
       const { started, signal, code } = output['plain']?.error ?? {};
       expect(text).toContain(
         started === false ? 'Command did not start' : `Command exit: ${String(signal ?? code)}`,
@@ -1518,7 +1613,10 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
     },
   );
 
-  it('keeps the first line of a long stderr after an exit and a timeout, live, on replay and in inspect (#762)', async () => {
+  it('keeps the first line of a long stderr after an exit and a timeout, live, on replay and in inspect (#762)', async ({
+    cwd,
+    runs,
+  }) => {
     const print =
       "printf 'Error: Cannot find module dep\\n' >&2; head -c 5000 /dev/zero | tr '\\0' x >&2; printf SUMMARY >&2";
     const shell = (end: string): Command => ['sh', '-c', `${print}; ${end}`];
@@ -1532,11 +1630,11 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
       if (tail) throw new Error('tail');
       return [exit, hung];
     });
-    await expect(runWorkflow(workflow, { ...setup(), processRunner: native })).rejects.toThrow(
+    await expect(runs.run(workflow, { ...setup(cwd), processRunner: native })).rejects.toThrow(
       'tail',
     );
     tail = false;
-    const resumed = await runWorkflow(workflow, { ...setup(), resume: true });
+    const resumed = await runs.run(workflow, { ...setup(cwd), resume: true });
     const [exit, hung] = resumed.output as { error: Record<string, string> }[];
     expect(exit?.error).toMatchObject({ kind: 'process', code: 1 });
     expect(hung?.error).toMatchObject({ kind: 'timeout', signal: 'SIGTERM' });
@@ -1549,12 +1647,15 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
     expect(resumed.steps['exit']?.attemptHistory?.[0]?.execError?.stderrHead).toBe(
       exit?.error['stderrHead'],
     );
-    const text = formatRunSummary((await inspectRun(setup())).summary);
+    const text = formatRunSummary((await inspectRun(setup(cwd))).summary);
     expect(text).toContain('Command exit: 1; stderr head: "Error: Cannot find module dep');
     expect(text).toContain('Command exit: SIGTERM; stderr head: "Error: Cannot find module dep');
   });
 
-  it('reads the launch marker of a custom runner, on its error or the cause, and guesses nothing', async () => {
+  it('reads the launch marker of a custom runner, on its error or the cause, and guesses nothing', async ({
+    cwd,
+    runs,
+  }) => {
     const marked = () =>
       Object.assign(new Error('no such container'), { code: 'EFAULT', phase: 'spawn' });
     const errors: Record<string, () => Error> = {
@@ -1569,7 +1670,7 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
       unknown: () => new ExecError('Cannot start tool.', 'process', reply, { started: null }),
       ran: () => new ExecError('lost', 'process', reply),
     };
-    const run = await runWorkflow(
+    const run = await runs.run(
       definition(async (ctx) => {
         const started: Record<string, unknown> = {};
         for (const id of Object.keys(errors)) {
@@ -1588,7 +1689,7 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
         return started;
       }),
       {
-        ...setup(),
+        ...setup(cwd),
         processRunner: {
           run: (_request, { stepId }) =>
             Promise.reject(errors[stepId.replace('/inner', '')]?.() ?? new Error('unexpected')),
@@ -1610,11 +1711,11 @@ describe('failures that say whether and how long the process ran (#760, #761)', 
 
 describe('file paths that do not resolve (#756)', () => {
   /** `README.md` is a file, `loop` links to itself, and both dangling links lead outside cwd. */
-  const outside = () => `${cwd}-outside`;
-  beforeEach(async () => {
+  const outside = (cwd: string) => `${cwd}-outside`;
+  it.beforeEach(async ({ cwd }) => {
     await writeFile(join(cwd, 'README.md'), 'readme');
     await symlink('loop', join(cwd, 'loop'));
-    await symlink(outside(), join(cwd, 'dangling'));
+    await symlink(outside(cwd), join(cwd, 'dangling'));
   });
   const cases = [
     ['README.md/x.md', 'io', 'ENOTDIR'],
@@ -1624,9 +1725,9 @@ describe('file paths that do not resolve (#756)', () => {
     ['dangling/x.md', 'not-regular', null],
   ] as const;
 
-  it.each(['read', 'write'] as const)(
+  it.for(['read', 'write'] as const)(
     'settle a %s with its reason and replay it on resume',
-    async (verb) => {
+    async (verb, { cwd, runs }) => {
       let broken = true;
       const workflow = definition(async (ctx) => {
         const results = [];
@@ -1650,40 +1751,43 @@ describe('file paths that do not resolve (#756)', () => {
         reason,
         path,
       }));
-      await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
-      const saved = await readRun(setup());
+      await expect(runs.run(workflow, setup(cwd))).rejects.toThrow('tail');
+      const saved = await readRun(setup(cwd));
       expect(cases.map(([path]) => saved.steps[path]?.settledError)).toEqual(failures);
       // Nothing was opened or created through the links, and none was replaced.
-      await expect(stat(outside())).rejects.toThrow('ENOENT');
-      expect(await readlink(join(cwd, 'dangling'))).toBe(outside());
+      await expect(stat(outside(cwd))).rejects.toThrow('ENOENT');
+      expect(await readlink(join(cwd, 'dangling'))).toBe(outside(cwd));
       expect(await readFile(join(cwd, 'README.md'), 'utf8')).toBe('readme');
       // A repaired path without a link has the same identity, so its failure still replays.
       await rm(join(cwd, 'README.md'));
       await mkdir(join(cwd, 'README.md'));
       await writeFile(join(cwd, 'README.md/x.md'), 'now readable');
       broken = false;
-      const resumed = await runWorkflow(workflow, { ...setup(), resume: true });
+      const resumed = await runs.run(workflow, { ...setup(cwd), resume: true });
       expect(resumed.output).toEqual(failures);
     },
   );
 
   // Root bypasses directory permission checks.
-  it.skipIf(process.getuid?.() === 0)('settle a path under an unreadable directory', async () => {
-    await mkdir(join(cwd, 'locked'), { mode: 0o000 });
-    const run = await runWorkflow(
-      definition((ctx) => ctx.readFile('read', 'locked/x.md', { onError: 'return' })),
-      setup(),
-    );
-    expect(run.output).toMatchObject({
-      error: { reason: 'io', message: 'EACCES: cannot read locked/x.md.' },
-    });
-  });
+  it.skipIf(process.getuid?.() === 0)(
+    'settle a path under an unreadable directory',
+    async ({ cwd, runs }) => {
+      await mkdir(join(cwd, 'locked'), { mode: 0o000 });
+      const run = await runs.run(
+        definition((ctx) => ctx.readFile('read', 'locked/x.md', { onError: 'return' })),
+        setup(cwd),
+      );
+      expect(run.output).toMatchObject({
+        error: { reason: 'io', message: 'EACCES: cannot read locked/x.md.' },
+      });
+    },
+  );
 
-  it.each([
+  it.for([
     [
       'a file parent',
       'README.md/x.md',
-      async () => {
+      async (cwd: string) => {
         await rm(join(cwd, 'README.md'));
         await mkdir(join(cwd, 'README.md'));
         await writeFile(join(cwd, 'README.md/x.md'), 'repaired');
@@ -1693,7 +1797,7 @@ describe('file paths that do not resolve (#756)', () => {
     [
       'a dangling symlink',
       'dangling',
-      async () => {
+      async (cwd: string) => {
         await rm(join(cwd, 'dangling'));
         await writeFile(join(cwd, 'target.md'), 'repaired');
         await symlink('target.md', join(cwd, 'dangling'));
@@ -1702,23 +1806,23 @@ describe('file paths that do not resolve (#756)', () => {
     ],
   ] as const)(
     'fail the step, not the workflow, for %s, and a plain resume runs the repaired path',
-    async (_, path, repair, redefined) => {
+    async ([, path, repair, redefined], { cwd, runs }) => {
       const workflow = definition(async (ctx) => {
         await ctx.now('before');
         return (await ctx.readFile('read', path)).content;
       });
-      await expect(runWorkflow(workflow, setup())).rejects.toThrow(
+      await expect(runs.run(workflow, setup(cwd))).rejects.toThrow(
         path === 'dangling' ? 'Dangling' : 'ENOTDIR',
       );
-      const failed = await readRun(setup());
+      const failed = await readRun(setup(cwd));
       expect(failed.steps['read']).toMatchObject({ status: 'failed', attempts: 1 });
       expect(failed.rootCause).toMatchObject({ stepId: 'read', errorKind: 'unknown' });
       expect(failed.recoveryCause).toEqual({ kind: 'effect' });
       expect(failed.recoveryHint).toContain('Resume with --resume once the cause is fixed');
-      await repair();
+      await repair(cwd);
       const events: string[] = [];
-      const resumed = await runWorkflow(workflow, {
-        ...setup(),
+      const resumed = await runs.run(workflow, {
+        ...setup(cwd),
         resume: true,
         onEvent: ({ type, stepId }) => {
           if (stepId === 'read') events.push(type);
@@ -1730,7 +1834,7 @@ describe('file paths that do not resolve (#756)', () => {
     },
   );
 
-  it('reject invalid options and paths outside cwd before the effect', async () => {
+  it('reject invalid options and paths outside cwd before the effect', async ({ cwd, runs }) => {
     await symlink(tmpdir(), join(cwd, 'outside-link'));
     const back = { onError: 'return' } as const;
     const calls: Record<string, (ctx: WorkflowContext) => Promise<unknown>> = {
@@ -1740,33 +1844,36 @@ describe('file paths that do not resolve (#756)', () => {
       options: (ctx) => ctx.readFile('step', 'README.md', { ...back, maxBytes: 0 }),
     };
     for (const [runId, call] of Object.entries(calls)) {
-      await expect(runWorkflow(definition(call), { ...setup(), runId }), runId).rejects.toThrow();
-      const record = await readRun({ ...setup(), runId });
+      await expect(runs.run(definition(call), { ...setup(cwd), runId }), runId).rejects.toThrow();
+      const record = await readRun({ ...setup(cwd), runId });
       expect(record.steps, runId).toEqual({});
       expect(record.recoveryCause, runId).toEqual({ kind: 'authoring' });
     }
   });
 
-  it('do not hide that a sibling in the same map needs a code change', async () => {
+  it('do not hide that a sibling in the same map needs a code change', async ({ cwd, runs }) => {
     const workflow = definition((ctx) =>
       ctx.map('items', ['../x', 'none.md'], { concurrency: 2 }, (path) =>
         ctx.readFile('read', path),
       ),
     );
-    await expect(runWorkflow(workflow, setup())).rejects.toThrow('File path escapes cwd');
-    const record = await readRun(setup());
+    await expect(runs.run(workflow, setup(cwd))).rejects.toThrow('File path escapes cwd');
+    const record = await readRun(setup(cwd));
     expect(record.steps['items/1/read']).toMatchObject({ status: 'failed' });
     expect(record.rootCause?.stepId).toBe('items/0/read');
     expect(record.recoveryCause).toEqual({ kind: 'authoring' });
     expect(record.recoveryHint).toContain('--accept-code-change');
   });
 
-  it('resolve the path again on a retry, and use it only when it is the one in the identity', async () => {
+  it('resolve the path again on a retry, and use it only when it is the one in the identity', async ({
+    cwd,
+    runs,
+  }) => {
     const retry = async (runId: string, path: string, repair: () => void) => {
-      const run = runWorkflow(
+      const run = runs.run(
         definition((ctx) => ctx.readFile('read', path, { onError: 'return' })),
         {
-          ...setup(),
+          ...setup(cwd),
           runId,
           policy: [{ kind: 'step', match: 'read', retry: { maxAttempts: 2, delayMs: 0 } }],
           onEvent: ({ type }) => {
@@ -1793,11 +1900,11 @@ describe('file paths that do not resolve (#756)', () => {
     ).toMatchObject({ ok: false, error: { reason: 'not-regular', attempts: 2 } });
     // The target that appeared is outside cwd. The failure still says what kept the path from use.
     await rm(join(cwd, 'dangling'));
-    await symlink(outside(), join(cwd, 'dangling'));
+    await symlink(outside(cwd), join(cwd, 'dangling'));
     try {
       expect(
         await retry('outside', 'dangling', () => {
-          writeFileSync(outside(), 'secret');
+          writeFileSync(outside(cwd), 'secret');
         }),
       ).toEqual({
         ok: false,
@@ -1810,11 +1917,14 @@ describe('file paths that do not resolve (#756)', () => {
         },
       });
     } finally {
-      await rm(outside());
+      await rm(outside(cwd));
     }
   });
 
-  it('replay a completed read, or say that its path is broken, never that the step changed', async () => {
+  it('replay a completed read, or say that its path is broken, never that the step changed', async ({
+    cwd,
+    runs,
+  }) => {
     await mkdir(join(cwd, 'docs'));
     await writeFile(join(cwd, 'docs/a.md'), 'saved');
     await symlink('docs', join(cwd, 'link'));
@@ -1825,23 +1935,26 @@ describe('file paths that do not resolve (#756)', () => {
       if (broken) throw new Error('tail');
       return [direct.content, linked.content];
     });
-    await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
+    await expect(runs.run(workflow, setup(cwd))).rejects.toThrow('tail');
     broken = false;
     await rm(join(cwd, 'docs'), { recursive: true });
     // `docs/a.md` still has the path it recorded; `link/a.md` recorded the one behind the link.
-    await expect(runWorkflow(workflow, { ...setup(), resume: true })).rejects.toThrow(
+    await expect(runs.run(workflow, { ...setup(cwd), resume: true })).rejects.toThrow(
       'Step linked (read-file) failed: Dangling file symlinks are unsupported.',
     );
-    const refused = await readRun(setup());
+    const refused = await readRun(setup(cwd));
     expect(refused.steps['linked']?.status).toBe('completed');
     expect(refused.recoveryCause).toEqual({ kind: 'effect' });
     expect(refused.recoveryHint).not.toContain('--accept-code-change');
     await mkdir(join(cwd, 'docs'));
-    const resumed = await runWorkflow(workflow, { ...setup(), resume: true });
+    const resumed = await runs.run(workflow, { ...setup(cwd), resume: true });
     expect(resumed.output).toEqual(['saved', 'saved']);
   });
 
-  it('stay the cause when the mapper wraps the broken path of a completed read', async () => {
+  it('stay the cause when the mapper wraps the broken path of a completed read', async ({
+    cwd,
+    runs,
+  }) => {
     await mkdir(join(cwd, 'docs'));
     await writeFile(join(cwd, 'docs/a.md'), 'saved');
     await symlink('docs', join(cwd, 'link'));
@@ -1855,11 +1968,11 @@ describe('file paths that do not resolve (#756)', () => {
         return file.content;
       }),
     );
-    await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
+    await expect(runs.run(workflow, setup(cwd))).rejects.toThrow('tail');
     broken = false;
     await rm(join(cwd, 'docs'), { recursive: true });
-    await expect(runWorkflow(workflow, { ...setup(), resume: true })).rejects.toThrow('mapper');
-    const refused = await readRun(setup());
+    await expect(runs.run(workflow, { ...setup(cwd), resume: true })).rejects.toThrow('mapper');
+    const refused = await readRun(setup(cwd));
     expect(refused.steps['items/0/read']?.status).toBe('completed');
     expect(refused.rootCause).toMatchObject({ stepId: 'items/0/read', error: 'mapper' });
     expect(refused.recoveryCause).toEqual({ kind: 'effect' });
@@ -1867,7 +1980,10 @@ describe('file paths that do not resolve (#756)', () => {
 });
 
 describe("settled commands and files (onError: 'return')", () => {
-  it('replays a settled red test on resume without invoking the process runner', async () => {
+  it('replays a settled red test on resume without invoking the process runner', async ({
+    cwd,
+    runs,
+  }) => {
     // The m21 scenario: a caught failure used to re-run live on resume and take another branch.
     let broken = true;
     const run = vi.fn<ProcessRunner['run']>(() =>
@@ -1885,10 +2001,10 @@ describe("settled commands and files (onError: 'return')", () => {
       });
       return tested.ok ? 'passed' : { code: tested.error.code, kind: tested.error.kind };
     });
-    await expect(runWorkflow(workflow, { ...setup(), processRunner: { run } })).rejects.toThrow(
+    await expect(runs.run(workflow, { ...setup(cwd), processRunner: { run } })).rejects.toThrow(
       'tail',
     );
-    const saved = await readRun(setup());
+    const saved = await readRun(setup(cwd));
     expect(saved.steps['test']).toMatchObject({
       status: 'settled-failed',
       settledError: {
@@ -1902,8 +2018,8 @@ describe("settled commands and files (onError: 'return')", () => {
     });
     expect(saved.steps['test']?.settledError).not.toHaveProperty('parsed');
     broken = false;
-    const resumed = await runWorkflow(workflow, {
-      ...setup(),
+    const resumed = await runs.run(workflow, {
+      ...setup(cwd),
       processRunner: { run },
       resume: true,
     });
@@ -1912,7 +2028,10 @@ describe("settled commands and files (onError: 'return')", () => {
     expect(resumed.output).toEqual({ code: 1, kind: 'process' });
   });
 
-  it('keeps the exit code, bounded tails and bounded parsed JSON of a settled exec.json', async () => {
+  it('keeps the exit code, bounded tails and bounded parsed JSON of a settled exec.json', async ({
+    cwd,
+    runs,
+  }) => {
     const outputs: Record<string, { code: number; stdout: string }> = {
       exit: { code: 1, stdout: JSON.stringify({ failed: ['a'], pad: 'x'.repeat(3000) }) },
       mismatch: { code: 0, stdout: '{"failed":["b"]}' },
@@ -1934,8 +2053,8 @@ describe("settled commands and files (onError: 'return')", () => {
       expect((await ctx.exec('plain', ['fake'], { onError: 'return' })).ok).toBe(false);
       return null;
     });
-    await runWorkflow(workflow, { ...setup(), processRunner: { run } });
-    const steps = (await readRun(setup())).steps;
+    await runs.run(workflow, { ...setup(cwd), processRunner: { run } });
+    const steps = (await readRun(setup(cwd))).steps;
     const settled = (id: string) => steps[id]?.settledError as Record<string, unknown>;
     for (const id of Object.keys(outputs)) {
       expect(steps[id]?.status).toBe('settled-failed');
@@ -1961,7 +2080,10 @@ describe("settled commands and files (onError: 'return')", () => {
     }
   });
 
-  it('settles a failed exec.json without a parsed value that a record cannot hold', async () => {
+  it('settles a failed exec.json without a parsed value that a record cannot hold', async ({
+    cwd,
+    runs,
+  }) => {
     let broken = true;
     const run = vi.fn<ProcessRunner['run']>((_request, invocation) =>
       Promise.resolve({
@@ -1978,10 +2100,10 @@ describe("settled commands and files (onError: 'return')", () => {
       if (broken) throw new Error('tail');
       return results;
     });
-    await expect(runWorkflow(workflow, { ...setup(), processRunner: { run } })).rejects.toThrow(
+    await expect(runs.run(workflow, { ...setup(cwd), processRunner: { run } })).rejects.toThrow(
       'tail',
     );
-    const { steps } = await readRun(setup());
+    const { steps } = await readRun(setup(cwd));
     for (const [id, stdoutTail] of [
       ['exit', '{"delta":-0.0}'],
       ['mismatch', '{"delta":-0.0}'],
@@ -1991,8 +2113,8 @@ describe("settled commands and files (onError: 'return')", () => {
       expect(steps[id]?.settledError).not.toHaveProperty('parsed');
     }
     broken = false;
-    const { output } = await runWorkflow(workflow, {
-      ...setup(),
+    const { output } = await runs.run(workflow, {
+      ...setup(cwd),
       processRunner: { run },
       resume: true,
     });
@@ -2000,7 +2122,10 @@ describe("settled commands and files (onError: 'return')", () => {
     expect(run).toHaveBeenCalledTimes(3);
   });
 
-  it('keeps the run resumable when a failure to settle holds a value that a record cannot', async () => {
+  it('keeps the run resumable when a failure to settle holds a value that a record cannot', async ({
+    cwd,
+    runs,
+  }) => {
     let parsed = -0;
     const runner: ProcessRunner = {
       run: () => Promise.reject(new ExecError('custom', 'process', undefined, { parsed })),
@@ -2008,20 +2133,23 @@ describe("settled commands and files (onError: 'return')", () => {
     const workflow = definition((ctx) =>
       ctx.exec.json('call', ['fake'], { schema: z.null(), onError: 'return' }),
     );
-    await expect(runWorkflow(workflow, { ...setup(), processRunner: runner })).rejects.toThrow(
+    await expect(runs.run(workflow, { ...setup(cwd), processRunner: runner })).rejects.toThrow(
       'Step "call" settled error is not JSON at $.parsed: -0',
     );
-    expect((await readRun(setup())).steps['call']).toMatchObject({ status: 'running' });
+    expect((await readRun(setup(cwd))).steps['call']).toMatchObject({ status: 'running' });
     parsed = 1;
-    const { output } = await runWorkflow(workflow, {
-      ...setup(),
+    const { output } = await runs.run(workflow, {
+      ...setup(cwd),
       processRunner: runner,
       resume: true,
     });
     expect(output).toMatchObject({ ok: false, error: { attempts: 2, parsed: 1 } });
   });
 
-  it('classifies an accepted nonzero exit without JSON on stdout as process, never schema', async () => {
+  it('classifies an accepted nonzero exit without JSON on stdout as process, never schema', async ({
+    cwd,
+    runs,
+  }) => {
     const outputs: Record<
       string,
       { code: number; stdout: string; okExitCodes: NonNullable<ExecOptions['okExitCodes']> }
@@ -2049,8 +2177,8 @@ describe("settled commands and files (onError: 'return')", () => {
       }
       return null;
     });
-    await runWorkflow(workflow, { ...setup(), processRunner: { run } });
-    const steps = (await readRun(setup())).steps;
+    await runs.run(workflow, { ...setup(cwd), processRunner: { run } });
+    const steps = (await readRun(setup(cwd))).steps;
     const settled = (id: string) => steps[id]?.settledError as Record<string, unknown>;
     for (const id of ['empty', 'unclosed', 'any']) {
       expect(settled(id)).toMatchObject({ kind: 'process', code: 1, signal: null });
@@ -2070,7 +2198,10 @@ describe("settled commands and files (onError: 'return')", () => {
     expect(settled('clean')).not.toHaveProperty('parsed');
   });
 
-  it('ends the message of a rejected command with what it printed on stderr (#763)', async () => {
+  it('ends the message of a rejected command with what it printed on stderr (#763)', async ({
+    cwd,
+    runs,
+  }) => {
     const reports: Record<string, Partial<ExecResult> & { json?: true; message: string }> = {
       silent: { code: 2, message: 'Command exited with 2.' },
       blank: { code: 2, stderr: ' \n\n', message: 'Command exited with 2.' },
@@ -2117,7 +2248,7 @@ describe("settled commands and files (onError: 'return')", () => {
         });
       },
     };
-    const run = await runWorkflow(
+    const run = await runs.run(
       definition(async (ctx) => {
         const messages: Record<string, unknown> = {};
         for (const [id, { json }] of Object.entries(reports)) {
@@ -2132,7 +2263,7 @@ describe("settled commands and files (onError: 'return')", () => {
         }
         return messages;
       }),
-      { ...setup(), processRunner },
+      { ...setup(cwd), processRunner },
     );
     expect(run.output).toEqual(
       Object.fromEntries(
@@ -2141,7 +2272,10 @@ describe("settled commands and files (onError: 'return')", () => {
     );
   });
 
-  it('throws the no-JSON process failure with its SyntaxError cause and retries it on process', async () => {
+  it('throws the no-JSON process failure with its SyntaxError cause and retries it on process', async ({
+    cwd,
+    runs,
+  }) => {
     let calls = 0;
     const run = vi.fn<ProcessRunner['run']>(() => {
       calls += 1;
@@ -2149,7 +2283,7 @@ describe("settled commands and files (onError: 'return')", () => {
     });
     let thrown: unknown;
     await expect(
-      runWorkflow(
+      runs.run(
         definition(async (ctx) => {
           try {
             return await ctx.exec.json('read', ['fake'], {
@@ -2162,7 +2296,7 @@ describe("settled commands and files (onError: 'return')", () => {
             throw error;
           }
         }),
-        { ...setup(), processRunner: { run } },
+        { ...setup(cwd), processRunner: { run } },
       ),
     ).rejects.toThrow();
     expect(run).toHaveBeenCalledTimes(2);
@@ -2175,11 +2309,11 @@ describe("settled commands and files (onError: 'return')", () => {
     expect(error.message).toBe(
       `Command exited with 1 without JSON on stdout: ${(error.cause as SyntaxError).message}`,
     );
-    const history = (await readRun(setup())).steps['read']?.attemptHistory ?? [];
+    const history = (await readRun(setup(cwd))).steps['read']?.attemptHistory ?? [];
     expect(history.map((attempt) => attempt.errorKind)).toEqual(['process', 'process']);
   });
 
-  it('settles a command timeout with kind timeout and replays it', async () => {
+  it('settles a command timeout with kind timeout and replays it', async ({ cwd, runs }) => {
     const workflow = definition(async (ctx) => {
       const result = await ctx.exec('slow', node('setTimeout(() => {}, 30000)'), {
         timeoutMs: 200,
@@ -2187,17 +2321,17 @@ describe("settled commands and files (onError: 'return')", () => {
       });
       return result.ok ? 'finished' : result.error.kind;
     });
-    expect((await runWorkflow(workflow, { ...setup(), processRunner: native })).output).toBe(
+    expect((await runs.run(workflow, { ...setup(cwd), processRunner: native })).output).toBe(
       'timeout',
     );
-    const saved = (await readRun(setup())).steps['slow'];
+    const saved = (await readRun(setup(cwd))).steps['slow'];
     expect(saved).toMatchObject({
       status: 'settled-failed',
       settledError: { kind: 'timeout', code: null },
     });
     const run = vi.fn<ProcessRunner['run']>();
-    const resumed = await runWorkflow(workflow, {
-      ...setup(),
+    const resumed = await runs.run(workflow, {
+      ...setup(cwd),
       processRunner: { run },
       resume: true,
     });
@@ -2205,7 +2339,10 @@ describe("settled commands and files (onError: 'return')", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it('rejects a missing process adapter without settling, then runs the command live on resume', async () => {
+  it('rejects a missing process adapter without settling, then runs the command live on resume', async ({
+    cwd,
+    runs,
+  }) => {
     const workflow = definition(async (ctx) => {
       const result = await ctx.exec('one', ['fake'], {
         onError: 'return',
@@ -2214,18 +2351,18 @@ describe("settled commands and files (onError: 'return')", () => {
       });
       return result.ok ? result.value.stdout : 'settled';
     });
-    const error: unknown = await runWorkflow(workflow, setup()).catch((cause: unknown) => cause);
+    const error: unknown = await runs.run(workflow, setup(cwd)).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(WorkflowRunError);
     expect((error as WorkflowRunError).cause).toBeInstanceOf(ConfigurationError);
-    const failed = await readRun(setup());
+    const failed = await readRun(setup(cwd));
     const step = failed.steps['one'];
     expect(step?.status).toBe('failed');
     expect(step?.settledError).toBeUndefined();
     expect(step?.attemptHistory?.map((attempt) => attempt.errorKind)).toEqual(['configuration']);
     expect(failed.rootCause).toMatchObject({ stepId: 'one', errorKind: 'configuration' });
     const run = vi.fn<ProcessRunner['run']>(() => Promise.resolve(reply));
-    const resumed = await runWorkflow(workflow, {
-      ...setup(),
+    const resumed = await runs.run(workflow, {
+      ...setup(cwd),
       processRunner: { run },
       resume: true,
     });
@@ -2233,7 +2370,7 @@ describe("settled commands and files (onError: 'return')", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects a cancelled command instead of settling it', async () => {
+  it('rejects a cancelled command instead of settling it', async ({ cwd, runs }) => {
     const controller = new AbortController();
     const run: ProcessRunner['run'] = (_request, invocation) =>
       new Promise((_resolve, reject) => {
@@ -2243,17 +2380,20 @@ describe("settled commands and files (onError: 'return')", () => {
         controller.abort(new Error('interrupt'));
       });
     await expect(
-      runWorkflow(
+      runs.run(
         definition((ctx) => ctx.exec('cancel', ['fake'], { onError: 'return' })),
-        { ...setup(), processRunner: { run }, signal: controller.signal },
+        { ...setup(cwd), processRunner: { run }, signal: controller.signal },
       ),
     ).rejects.toThrow();
-    const step = (await readRun(setup())).steps['cancel'];
+    const step = (await readRun(setup(cwd))).steps['cancel'];
     expect(step?.status).toBe('cancelled');
     expect(step?.settledError).toBeUndefined();
   });
 
-  it('settles an oversized read and an ifMatch conflict and replays them after the files change', async () => {
+  it('settles an oversized read and an ifMatch conflict and replays them after the files change', async ({
+    cwd,
+    runs,
+  }) => {
     await writeFile(join(cwd, 'big'), '12345');
     await writeFile(join(cwd, 'target'), 'external');
     let broken = true;
@@ -2269,8 +2409,8 @@ describe("settled commands and files (onError: 'return')", () => {
         write: write.ok ? write.value.sha256 : write.error.kind,
       };
     });
-    await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
-    const steps = (await readRun(setup())).steps;
+    await expect(runs.run(workflow, setup(cwd))).rejects.toThrow('tail');
+    const steps = (await readRun(setup(cwd))).steps;
     expect(steps['read']).toMatchObject({
       status: 'settled-failed',
       settledError: { attempts: 1 },
@@ -2286,13 +2426,16 @@ describe("settled commands and files (onError: 'return')", () => {
     await writeFile(join(cwd, 'big'), '1234');
     await writeFile(join(cwd, 'target'), 'expected');
     broken = false;
-    const resumed = await runWorkflow(workflow, { ...setup(), resume: true });
+    const resumed = await runs.run(workflow, { ...setup(cwd), resume: true });
     expect(resumed.output).toMatchObject({ write: 'unknown' });
     expect((resumed.output as { read: string }).read).toContain('snapshot limit');
     expect(await readFile(join(cwd, 'target'), 'utf8')).toBe('expected');
   });
 
-  it('settles each file failure with its own reason and replays it after the files change (#755)', async () => {
+  it('settles each file failure with its own reason and replays it after the files change (#755)', async ({
+    cwd,
+    runs,
+  }) => {
     await writeFile(join(cwd, 'big'), '12345');
     await writeFile(join(cwd, 'binary'), Buffer.from([0xff, 0xfe]));
     await writeFile(join(cwd, 'target'), 'present');
@@ -2357,8 +2500,8 @@ describe("settled commands and files (onError: 'return')", () => {
       ),
       over: failure('not-regular', '.', 'File effects require a regular file.'),
     };
-    await expect(runWorkflow(workflow, setup())).rejects.toThrow('tail');
-    const saved = (await readRun(setup())).steps;
+    await expect(runs.run(workflow, setup(cwd))).rejects.toThrow('tail');
+    const saved = (await readRun(setup(cwd))).steps;
     for (const [id, error] of Object.entries(failures))
       expect(saved[id], id).toMatchObject({ status: 'settled-failed', settledError: error });
     await expect(stat(join(cwd, 'docs'))).rejects.toThrow('ENOENT');
@@ -2369,22 +2512,22 @@ describe("settled commands and files (onError: 'return')", () => {
     await writeFile(join(cwd, 'binary'), 'text');
     await rm(join(cwd, 'target'));
     broken = false;
-    expect((await runWorkflow(workflow, { ...setup(), resume: true })).output).toEqual(failures);
+    expect((await runs.run(workflow, { ...setup(cwd), resume: true })).output).toEqual(failures);
   });
 
   // Windows has no socket files.
   it.skipIf(process.platform === 'win32')(
     'settles a socket, which cannot even be opened, as not-regular (#755)',
-    async () => {
+    async ({ cwd, runs }) => {
       const server = createServer();
       await new Promise<void>((resolve) => server.listen(join(cwd, 's.sock'), resolve));
       try {
-        const run = await runWorkflow(
+        const run = await runs.run(
           definition(async (ctx) => [
             await ctx.readFile('read', 's.sock', { onError: 'return' }),
             await ctx.writeFile('write', 's.sock', 'new', { ifMatch: null, onError: 'return' }),
           ]),
-          setup(),
+          setup(cwd),
         );
         const failure = {
           ok: false,
@@ -2403,7 +2546,10 @@ describe("settled commands and files (onError: 'return')", () => {
     },
   );
 
-  it('does not retry a missing file as a failed command, and rethrows its reason (#755)', async () => {
+  it('does not retry a missing file as a failed command, and rethrows its reason (#755)', async ({
+    cwd,
+    runs,
+  }) => {
     let caught: unknown;
     const workflow = definition(async (ctx) => {
       await ctx.readFile('read', 'none.md').catch((error: unknown) => {
@@ -2411,21 +2557,21 @@ describe("settled commands and files (onError: 'return')", () => {
       });
       return null;
     });
-    await runWorkflow(workflow, {
-      ...setup(),
+    await runs.run(workflow, {
+      ...setup(cwd),
       policy: [
         { kind: 'step', match: 'read', retry: { maxAttempts: 3, delayMs: 0, on: ['process'] } },
       ],
     });
     expect(caught).toMatchObject({ reason: 'missing', path: 'none.md', code: 'ENOENT' });
-    const step = (await readRun(setup())).steps['read'];
+    const step = (await readRun(setup(cwd))).steps['read'];
     expect(step?.attemptHistory?.map((attempt) => attempt.errorKind)).toEqual(['unknown']);
     expect(step?.error).not.toContain(cwd);
   });
 
-  it.each(['exec', 'readFile', 'writeFile'] as const)(
+  it.for(['exec', 'readFile', 'writeFile'] as const)(
     'refuses to drop onError from a settled %s on resume',
-    async (effect) => {
+    async (effect, { cwd, runs }) => {
       await writeFile(join(cwd, 'big'), '12345');
       await writeFile(join(cwd, 'target'), 'external');
       let onError: { readonly onError?: 'return' } = { onError: 'return' };
@@ -2441,13 +2587,13 @@ describe("settled commands and files (onError: 'return')", () => {
           });
         throw new Error('tail');
       });
-      await expect(runWorkflow(workflow, { ...setup(), processRunner: { run } })).rejects.toThrow(
+      await expect(runs.run(workflow, { ...setup(cwd), processRunner: { run } })).rejects.toThrow(
         'tail',
       );
-      expect((await readRun(setup())).steps['one']?.status).toBe('settled-failed');
+      expect((await readRun(setup(cwd))).steps['one']?.status).toBe('settled-failed');
       onError = {};
       await expect(
-        runWorkflow(workflow, { ...setup(), processRunner: { run }, resume: true }),
+        runs.run(workflow, { ...setup(cwd), processRunner: { run }, resume: true }),
       ).rejects.toThrow('onError changed');
       expect(run.mock.calls.length).toBeLessThanOrEqual(1);
     },
