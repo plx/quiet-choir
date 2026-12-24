@@ -34,7 +34,15 @@ that reaches `ctx.merge` with captured commits (a replayed or reused isolated st
 (and an `onConflict: 'fail'` error) match a real merge. Its objects go to a temporary object
 directory, with the repository's objects as a read-only alternate, that is removed when the
 rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves only
-during the rehearsal and differs from a later real run's. A preview into the checkout also fails when an untracked or ignored file is in its way. A merge that already recorded its preparation is previewed from the recorded base, inputs, date, identity and result, as a resume continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it fails with a configuration error. The rehearsal report marks synthesized calls with `worktree.synthesized` and lists the merges under `merges`, with `merged` and `conflicts`; no refs, worktrees, cache directories or repository objects are created. To see real captures or run a local step's callback, rehearse with a fixture harness in a temporary repository: Git, commands, and local callbacks remain real, while agent responses incur no model calls.
+during the rehearsal and differs from a later real run's. A preview into the checkout also fails
+when an untracked or ignored file is in its way. A merge that already recorded its preparation is
+previewed from the recorded base, inputs, date, identity and result, as a resume continues it,
+whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it fails with a
+configuration error. The rehearsal report marks synthesized calls with `worktree.synthesized` and
+lists the merges under `merges`, with `merged` and `conflicts`; no refs, worktrees, cache
+directories or repository objects are created. To see real captures or run a local step's callback,
+rehearse with a fixture harness in a temporary repository: Git, commands, and local callbacks remain
+real, while agent responses incur no model calls.
 
 The source directory must belong to a Git working tree with committed history. Isolated calls and
 handles start from a commit, so [commit or stash first](#commit-or-stash-before-the-run). Unmet
@@ -203,9 +211,9 @@ const probe = await ctx.step('probe', {
 default `keep` holds a failed attempt's checkout until the run completes. `access` is for agent
 calls only.
 
-Each such command or step also leaves its own ref to the base under `refs/quiet-choir/<run>/`, as an
-agent call does, so a hundred probes of one commit leave a hundred refs. They stay until
-`workflow clean RUN --refs` or `workflow rm RUN --refs`.
+A run keeps one ref to each base commit under `refs/quiet-choir/<run>/`, however many commands,
+steps and agent calls start from it. It stays until `workflow clean RUN --refs` or
+`workflow rm RUN --refs`.
 
 ## Runs started in a subdirectory
 
