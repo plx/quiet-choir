@@ -2,6 +2,12 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Never save a step callback's own `AbortError` as a `cancelled` item of an `onError: 'return'` map
+  (#878; amends ADR 0008). When a nested map reported it, the outer item settled as `cancelled`; the
+  outer map now rejects, as it does without the nested map and as a settled child does. When the
+  mapper wrapped it in its own error, the item now settles with that error's message and kind. In a
+  `cancelSiblings` map, a resume did not see such an item as failed and ran the items that it should
+  have cancelled. Outcomes that are already saved replay as they are.
 - Check the declared options of a registered harness whose schema accepts any key, such as
   `z.looseObject` (#872). On `ctx.agent(name)`, in `bind` and in a roster entry, a missing or wrong
   option compiled and failed only at run time, and a call on the bound agent did not compile. A key

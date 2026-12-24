@@ -16,9 +16,13 @@ import {
   type MapItemScope,
 } from './replay-decision.js';
 import type { OperationTracker } from './tracking.js';
-import { errorKind } from './step-error.js';
 import { SettledMapChangedError, isMapperOnlyChange } from './run-errors.js';
-import { ownedRecords, settledFailure, settlesFailure } from './settled-outcome.js';
+import {
+  ownedRecords,
+  settledFailure,
+  settledItemOrigin,
+  settlesFailure,
+} from './settled-outcome.js';
 import type { JsonValue, Settled, MapOptions, WorkflowContext } from './model.js';
 import type { MapComponents, MapRecord, RunRecord, StepRecord } from './store.js';
 
@@ -451,23 +455,18 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                         results[index] = structuredClone(item.outcome) as Settled<U, MapStepError>;
                       } else results[index] = output as U;
                     } catch (error) {
-                      if (
-                        saved &&
-                        item?.status === 'running' &&
-                        settlesFailure(error, {
-                          parentAborted: parentSignal.aborted,
-                          // Only this map's own cancelSiblings cancellation becomes item data.
-                          ownCancellation: controller.signal.aborted,
-                          checkpointFailure: isCheckpointFailure(error),
-                          origins,
-                        })
-                      ) {
-                        // A cancelled leaf keeps its own step: the cause chain leads to the
-                        // initiating failure, which must not be attributed to this item.
-                        const origin =
-                          errorKind(error) === 'cancelled'
-                            ? { error, stepId: origins.exact(error) }
-                            : origins.find(error);
+                      const facts = {
+                        parentAborted: parentSignal.aborted,
+                        // Only this map's own cancelSiblings cancellation becomes item data.
+                        ownCancellation: controller.signal.aborted,
+                        checkpointFailure: isCheckpointFailure(error),
+                        origins,
+                      };
+                      const origin =
+                        mode === 'return' && settlesFailure(error, facts)
+                          ? settledItemOrigin(error, facts)
+                          : null;
+                      if (saved && item?.status === 'running' && origin !== null) {
                         item.outcome = settledFailure(origin, record);
                         item.status = 'completed';
                         Object.assign(item, ownedRecords(itemScope, record));

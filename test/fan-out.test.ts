@@ -1,5 +1,5 @@
 import { ReplaySkippedError, RunInterruptedError, WorkflowRunError } from '../src/index.js';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
@@ -816,8 +816,8 @@ it.each([
   // Wrapped inside a nested map, only the message is the wrapper's (#599).
   ['nested', 'timeout', true, { message: 'wrapper', kind: 'timeout' }],
   // A callback's own AbortError, wrapped, is a failure of the item, not a cancellation by the map.
+  ['direct', 'abort', true, { message: 'wrapper', kind: 'unknown' }],
   ['nested', 'abort', true, { message: 'wrapper', kind: 'unknown' }],
-  ['nested', 'abort', false, { message: 'slow', kind: 'cancelled' }],
 ] as const)(
   'settles a %s %s failure (wrapped: %s) with the kind of its attempt',
   async (shape, failure, wrap, expected) => {
@@ -857,6 +857,82 @@ it.each([
     ]);
   },
 );
+
+it.each([
+  ['direct', false],
+  ['nested', false],
+  ['nested', true],
+] as const)(
+  "rejects on a callback's own AbortError in a %s step instead of settling it (cancelSiblings: %s, #878)",
+  async (shape, cancelSiblings) => {
+    let broken = true;
+    const mapped: number[] = [];
+    const definition = workflow((ctx) =>
+      ctx.map('outer', [0, 1], { concurrency: 1, onError: 'return', cancelSiblings }, (index) => {
+        mapped.push(index);
+        const step = () =>
+          ctx.step('run', {
+            input: null,
+            schema: z.number(),
+            run() {
+              if (broken) throw Object.assign(new Error('stopped'), { name: 'AbortError' });
+              return index;
+            },
+          });
+        return shape === 'direct'
+          ? step().then((value) => [value])
+          : ctx.map('inner', [0], { concurrency: 1 }, step);
+      }),
+    );
+    await expect(runWorkflow(definition, options())).rejects.toThrow('stopped');
+    const saved = await readRun(options());
+    const stepId = shape === 'direct' ? 'outer/0/run' : 'outer/0/inner/0/run';
+    expect(saved.rootCause).toMatchObject({ stepId, errorKind: 'cancelled' });
+    // Neither the item nor, in a cancelSiblings map, its sibling is saved as cancelled.
+    expect(saved.maps?.['outer']?.items).toEqual([
+      expect.objectContaining({ status: 'running', outcome: null }),
+      expect.objectContaining({ status: 'running', outcome: null }),
+    ]);
+    broken = false;
+    expect((await runWorkflow(definition, { ...options(), resume: true })).output).toEqual([
+      { ok: true, value: [0] },
+      { ok: true, value: [1] },
+    ]);
+    expect(mapped).toEqual([0, 0, 1]);
+  },
+);
+
+it("replays the cancelled outcome that an older build saved for a callback's own AbortError", async () => {
+  let broken = true;
+  const mapper = vi.fn();
+  const definition = workflow(async (ctx) => {
+    const settled = await ctx.map('outer', [0], { concurrency: 1, onError: 'return' }, () => {
+      mapper();
+      return ctx.map('inner', [0], { concurrency: 1 }, () =>
+        ctx.step('run', {
+          input: null,
+          schema: z.null(),
+          run() {
+            throw new Error('stopped');
+          },
+        }),
+      );
+    });
+    if (broken) throw new Error('tail');
+    return settled;
+  });
+  await expect(runWorkflow(definition, options())).rejects.toThrow('tail');
+  const outcome = {
+    ok: false,
+    error: { message: 'stopped', kind: 'cancelled', attempts: 1, stepId: 'outer/0/inner/0/run' },
+  };
+  const saved = await readRun(options());
+  Object.assign(saved.maps?.['outer']?.items[0] ?? {}, { outcome });
+  await writeFile(join(stateDir, 'fanout', 'run.json'), JSON.stringify(saved));
+  broken = false;
+  expect((await runWorkflow(definition, { ...options(), resume: true })).output).toEqual([outcome]);
+  expect(mapper).toHaveBeenCalledTimes(1);
+});
 
 it('rejects non-JSON mapper outputs instead of committing a fallback', async () => {
   const definition = workflow((ctx) =>
@@ -1510,53 +1586,73 @@ it("journals 'settle' and 'return' identically, so a 'settle' journal replays af
   expect(called).not.toHaveBeenCalled();
 });
 
-it('aborts a resumed return + cancelSiblings map before scheduling after a committed failure', async () => {
-  const interrupt = new AbortController();
-  let first = true;
-  const calls: number[] = [];
-  const definition = workflow((ctx) =>
-    ctx.map(
-      'x',
-      [0, 1],
-      { concurrency: 2, onError: 'return', cancelSiblings: true },
-      async (index) => {
-        calls.push(index);
-        if (index === 0) throw new Error('item 0 failed');
-        // The map's own abort follows item 0's committed failure; then interrupt the run.
-        await new Promise<void>((resolve) => {
-          ctx.signal.addEventListener(
-            'abort',
-            () => {
-              resolve();
-            },
-            { once: true },
-          );
-        });
-        if (first) interrupt.abort(new Error('Workflow interrupted.'));
-        // Ignore the cancellation and resolve: parent cancellation never journals the item.
-        return 'late';
-      },
-    ),
-  );
-  await expect(runWorkflow(definition, { ...options(), signal: interrupt.signal })).rejects.toThrow(
-    'Workflow interrupted.',
-  );
-  const interrupted = await readRun(options());
-  expect(interrupted.status).toBe('cancelled');
-  expect(interrupted.maps?.['x']?.items.map((item) => item.status)).toEqual([
-    'completed',
-    'running',
-  ]);
-  expect(calls).toEqual([0, 1]);
-  first = false;
-  const resumed = await runWorkflow(definition, { ...options(), resume: true });
-  expect(resumed.status).toBe('completed');
-  expect(resumed.output).toEqual([
-    { ok: false, error: { message: 'item 0 failed', kind: 'unknown', attempts: 1, stepId: null } },
-    cancelledBy(null, 0, null),
-  ]);
-  expect(calls).toEqual([0, 1]);
-});
+it.each([
+  ['the mapper body', null],
+  // Saved as `cancelled`, this failure would not be seen as the one that cancelled the rest (#878).
+  ["a mapper that wrapped a step's own AbortError", 'x/0/stop'],
+] as const)(
+  'aborts a resumed return + cancelSiblings map before scheduling after a committed failure of %s',
+  async (_name, stepId) => {
+    const interrupt = new AbortController();
+    let first = true;
+    const calls: number[] = [];
+    const definition = workflow((ctx) =>
+      ctx.map(
+        'x',
+        [0, 1],
+        { concurrency: 2, onError: 'return', cancelSiblings: true },
+        async (index) => {
+          calls.push(index);
+          if (index === 0) {
+            const stopped = Object.assign(new Error('stopped'), { name: 'AbortError' });
+            const cause: unknown =
+              stepId === null
+                ? undefined
+                : await ctx
+                    .step('stop', {
+                      input: null,
+                      schema: z.null(),
+                      run: () => Promise.reject(stopped),
+                    })
+                    .catch((error: unknown) => error);
+            throw new Error('item 0 failed', { cause });
+          }
+          // The map's own abort follows item 0's committed failure; then interrupt the run.
+          await new Promise<void>((resolve) => {
+            ctx.signal.addEventListener(
+              'abort',
+              () => {
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          if (first) interrupt.abort(new Error('Workflow interrupted.'));
+          // Ignore the cancellation and resolve: parent cancellation never journals the item.
+          return 'late';
+        },
+      ),
+    );
+    await expect(
+      runWorkflow(definition, { ...options(), signal: interrupt.signal }),
+    ).rejects.toThrow('Workflow interrupted.');
+    const interrupted = await readRun(options());
+    expect(interrupted.status).toBe('cancelled');
+    expect(interrupted.maps?.['x']?.items.map((item) => item.status)).toEqual([
+      'completed',
+      'running',
+    ]);
+    expect(calls).toEqual([0, 1]);
+    first = false;
+    const resumed = await runWorkflow(definition, { ...options(), resume: true });
+    expect(resumed.status).toBe('completed');
+    expect(resumed.output).toEqual([
+      { ok: false, error: { message: 'item 0 failed', kind: 'unknown', attempts: 1, stepId } },
+      cancelledBy(null, 0, stepId),
+    ]);
+    expect(calls).toEqual([0, 1]);
+  },
+);
 
 describe('FailureOrigins root-cause kinds (#311)', () => {
   const refusal = () =>
