@@ -547,7 +547,7 @@ alone keeps its meaning, that every failure comes back as data.
   (Since #922, steps of sibling items of the same map are not reported.)
 - **`guardFile` has no `throwOn`.** It must restore the file before it fails, and the completed
   restore replays, so its body must not run again under the same IDs. (Since #921 a resume starts a
-  new guard with new IDs after `rate-limit` or `overloaded`; see
+  new guard with new IDs after `rate-limit`, `overloaded` or (#791) `authentication`; see
   [ADR 0021](0021-durable-commands-and-files.md#amendment-a-guard-body-that-fails-for-now-921-2026-12-24).)
 - **Not a policy rule.** `--policy` cannot set it: a rule matches steps, not maps or children, so
   the settled map around a call would still save the failure.

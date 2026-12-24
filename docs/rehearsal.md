@@ -190,9 +190,10 @@ the same step's prefix is exported without it, so export, replay and export agai
 file. It does not modify the source checkpoint.
 
 A [`guardFile`](command-effects.md#guarding-a-mutation) that ran its body again after a used-up
-usage window or an overloaded provider exports the rules of every round. The failed call of an ended
-round is an error rule, so a fresh rehearsal stops there. Before you rehearse, delete the rules of
-the ended rounds and remove `round-<n>/` from the step IDs of the last one.
+usage window, an overloaded provider or an expired login exports the rules of every round. The
+failed call of an ended round is an error rule, so a fresh rehearsal stops there. Before you
+rehearse, delete the rules of the ended rounds and remove `round-<n>/` from the step IDs of the last
+one.
 
 Steps inside a child frame invoked with `onError: 'return'` export like any absorbed failure. The
 frame settles its error but leaves each failed step `failed`, so its agent and command rules appear

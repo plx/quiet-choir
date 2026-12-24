@@ -34,7 +34,7 @@ export interface GuardFileOptions {
 }
 
 /** The kinds that say "not now", as every pattern of `quiet-choir/std` lists them in `throwOn`. */
-const notNow: readonly ErrorKind[] = ['rate-limit', 'overloaded'];
+const notNow: readonly ErrorKind[] = ['rate-limit', 'overloaded', 'authentication'];
 
 /** Save the file, run the body once and restore the file, under the current scope. */
 async function guardOnce<T>(

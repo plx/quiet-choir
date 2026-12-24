@@ -218,8 +218,9 @@ fork starts at zero.
 
 - An attempt in which no agent ran: the program did not start, its checkout could not be prepared,
   or the attempt still waited for its turn when it was stopped or the runner died.
-- A rate limit or an overload before the agent did any work, so before any reported cost. Codex
-  reports none, so there it is before the first finished item (`diagnostics.finishedItems`).
+- A rate limit, an overload or a refused login before the agent did any work, so before any reported
+  cost. Codex reports none, so there it is before the first finished item
+  (`diagnostics.finishedItems`).
 - A session that ended because another step failed, or because the run was cancelled with
   `workflow cancel` or by the embedding application.
 
@@ -242,9 +243,9 @@ Step plan failed twice in the same way (items.*.id: should be numbered). 2 sessi
 Two `schema` failures are equal when the same rules are broken at the same places, whatever the list
 positions and numbers are. A `no-report` equals another `no-report`, and a `declined` another
 `declined`, because an agent words those differently each time. Other failures are equal when their
-kind and message are, without numbers, IDs and paths. Rate limits, overloads and stopped sessions
-are passed over. This rule is off while the limit is above 3 or `off`, because that asks for more
-sessions than a step normally gets.
+kind and message are, without numbers, IDs and paths. Rate limits, overloads, refused logins and
+stopped sessions are passed over. This rule is off while the limit is above 3 or `off`, because that
+asks for more sessions than a step normally gets.
 
 After a failure that does not pass by itself, `recoveryHint` and `next` say what to change or fix
 first ([next commands](cli-contract.md#next-commands)). When the step has no session left, they give

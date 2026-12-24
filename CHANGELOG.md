@@ -172,7 +172,8 @@
   panel, the missing answers were saved, and the run completed without them. Now sign in again and
   resume the run. This also stops a run when only one of two providers is logged out. The list is
   public as `std.patterns.throwOn`. Use it in your own workflows, or add `'authentication'` to the
-  lists you wrote.
+  lists you wrote. `guardFile` runs its body again on a resume after such a failure too, and a call
+  that the login refused does not count toward the sessions of its step.
 - Classify an expired or missing Codex login as `authentication` (#791; amends ADR 0007). When Codex
   cannot renew a ChatGPT login, it prints `Your access token could not be refreshed ...` or
   `Your authentication session could not be refreshed automatically. ...` without an HTTP status,
@@ -218,9 +219,9 @@
   no longer reports such a failure as a missing vote, and `route` no longer takes its `fallback` for
   it: resume the failed run once the provider answers again. Your own workflows must add the option.
   It is policy, so adding it keeps every saved step and map item, but a failure that is already
-  saved still replays. `guardFile` does not set it: the outcome of its body stays final. After such
-  a failure the resume can warn that a healed step has possible dependents, and the warning now says
-  that this matters only for a fallback. No record shape or identity changes.
+  saved still replays. `guardFile` runs its body again instead (#921). After such a failure the
+  resume can warn that a healed step has possible dependents, and the warning now says that this
+  matters only for a fallback. No record shape or identity changes.
 - Classify a used-up Codex plan window as `rate-limit`, as for Claude (#906; amends ADR 0007). A
   Codex call that failed with `You’ve hit your usage limit. ...` had the kind `unknown`, so
   `retry: { on: ['transient'] }` did not retry it, and a workflow could not tell it from other
