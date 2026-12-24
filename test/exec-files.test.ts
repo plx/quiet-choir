@@ -13,6 +13,7 @@ import {
   writeFile,
   stat,
 } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -2251,6 +2252,37 @@ describe("settled commands and files (onError: 'return')", () => {
     broken = false;
     expect((await runWorkflow(workflow, { ...setup(), resume: true })).output).toEqual(failures);
   });
+
+  // Windows has no socket files.
+  it.skipIf(process.platform === 'win32')(
+    'settles a socket, which cannot even be opened, as not-regular (#755)',
+    async () => {
+      const server = createServer();
+      await new Promise<void>((resolve) => server.listen(join(cwd, 's.sock'), resolve));
+      try {
+        const run = await runWorkflow(
+          definition(async (ctx) => [
+            await ctx.readFile('read', 's.sock', { onError: 'return' }),
+            await ctx.writeFile('write', 's.sock', 'new', { ifMatch: null, onError: 'return' }),
+          ]),
+          setup(),
+        );
+        const failure = {
+          ok: false,
+          error: {
+            message: 'File effects require a regular file.',
+            kind: 'unknown',
+            attempts: 1,
+            reason: 'not-regular',
+            path: 's.sock',
+          },
+        };
+        expect(run.output).toEqual([failure, failure]);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    },
+  );
 
   it('does not retry a missing file as a failed command, and rethrows its reason (#755)', async () => {
     let caught: unknown;

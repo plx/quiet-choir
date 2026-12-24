@@ -382,7 +382,8 @@ optional `reason`, `path` and `foundSha256`. Choices:
 - **Set where the fact is known.** The code that refuses the file names the reason. Only a failed
   filesystem call is read by its errno code: `ENOENT` of a read is `missing`, everything else is
   `io`. The message is built from that code and the path as the workflow passed it. Node's message,
-  with the absolute path, stays in the recorded stack as the cause.
+  with the absolute path, stays in the recorded stack as the cause. A file that cannot be opened is
+  `not-regular` when its type says so: a socket never opens, and its code differs by platform.
 - **`missing` means that the path is free.** A write that fails with `ENOENT` lost its directory, so
   it is `io`.
 - **`process` needs a process.** `ENOENT` and `EPIPE` are that kind only when Node says that the

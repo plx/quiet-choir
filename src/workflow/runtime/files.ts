@@ -136,11 +136,20 @@ export async function fileTarget(
   };
 }
 async function regular(path: string, label: string) {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  const notRegular = (options?: ErrorOptions): FileEffectError =>
+    new FileEffectError('not-regular', label, 'File effects require a regular file.', options);
+  const handle = await open(
+    path,
+    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+  ).catch(async (error: unknown) => {
+    // A socket cannot be opened at all, and a directory perhaps not by this user.
+    const info = await lstat(path).catch(() => null);
+    if (info !== null && !info.isFile()) throw notRegular({ cause: error });
+    throw error;
+  });
   try {
     const info = await handle.stat();
-    if (!info.isFile())
-      throw new FileEffectError('not-regular', label, 'File effects require a regular file.');
+    if (!info.isFile()) throw notRegular();
     return { handle, info };
   } catch (error) {
     await handle.close();
