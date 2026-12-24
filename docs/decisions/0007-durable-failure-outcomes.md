@@ -20,7 +20,7 @@ effect's failure). Amended by #514 (an attempt that failed with a `Configuration
 a wrapped error; see
 [ADR 0008](0008-scoped-fan-out.md#amendment-the-kind-behind-a-wrapped-error-599)). Amended by #796
 (a settled merge says why it was refused). Amended by #900 (the Codex adapter reads the HTTP status
-that Codex prints).
+that Codex prints). Amended by #906 on 2026-12-24 (a used-up Codex plan window is `rate-limit`).
 
 ## Context
 
@@ -486,4 +486,20 @@ messages without a prefix of its own, such as one with the code `invalid_prompt`
 itself starts with one of these prefixes, it is read the same way, and so is a server message that
 is exactly one of the two sentences, also in JSON. Everything else stays `unknown`. That includes
 the 404 for an unknown model on 0.170.0 and 0.180.0, which print the server's sentence alone, and
-the messages for a spent quota and an exhausted plan window. Settling does not change.
+the messages for a spent quota and an exhausted plan window. Settling does not change. (Since #906
+an exhausted plan window is `rate-limit`; see the next amendment.)
+
+## Amendment: a used-up Codex plan window (#906)
+
+Codex answers two kinds of HTTP 429 with a sentence of its own and no status, so both were
+`unknown`. They now differ:
+
+- A message that starts with `You’ve hit your usage limit` is `rate-limit`, as the same failure of a
+  Claude call is. The rest of the sentence depends on the plan and names the reset time. The start
+  was the same on codex-cli 0.157.1, 0.160.0 and 0.180.0.
+- `Quota exceeded. Check your plan and billing details.` stays `unknown`, and so do the messages for
+  a workspace without credits or at its spend cap. Waiting does not fix them, so
+  `retry.on: ['transient']` must not repeat them.
+
+A retry in the same run cannot bridge a window that stays closed for hours. Like any `rate-limit`,
+the failure is worth trying again later, not at once.

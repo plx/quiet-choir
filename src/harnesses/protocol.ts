@@ -108,6 +108,9 @@ function apiError(value: unknown, depth = 0): ApiError {
 // change its classification. Codex prints a few server messages without a prefix of its own; one that
 // itself starts with such a prefix is read the same way.
 const codexRateLimit = /^rate limit exceeded/iu;
+// A closed plan window. The rest of the message depends on the plan and names the reset time. A spent
+// quota or workspace budget has other sentences and stays `unknown`, because waiting does not fix it.
+const codexUsageLimit = /^You’ve hit your usage limit\b/u;
 const codexRateLimitReconnect = /^Reconnecting\.\.\. \d+\/\d+ \(rate limit exceeded/iu;
 const codexStatus = /^(?:unexpected status|exceeded retry limit, last status:) (\d{3}) /u;
 // These two carry no status. In the source of those versions, only HTTP 500 gives the first one, and
@@ -134,7 +137,9 @@ function codexKind(error: ApiError | undefined, notices: readonly string[]): Err
     return codexRateLimitReconnect.test(notices.at(-1) ?? '') ? 'rate-limit' : undefined;
   if (error.type === 'invalid_request_error') return 'invalid-request';
   if (codexOverloaded.has(error.reason)) return 'overloaded';
-  return codexRateLimit.test(error.reason) ? 'rate-limit' : undefined;
+  return codexRateLimit.test(error.reason) || codexUsageLimit.test(error.reason)
+    ? 'rate-limit'
+    : undefined;
 }
 
 /**

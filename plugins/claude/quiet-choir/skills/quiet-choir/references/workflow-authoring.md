@@ -290,15 +290,15 @@ matches nothing. HTTP 400/404/422 is `invalid-request` (an unknown model, an inv
 option) and 500/502/503/529 is `overloaded`. Classification uses structured protocol metadata,
 process codes, or error types. Codex prints an HTTP failure only as text. Its adapter reads the
 status from the start of Codex's own messages (`unexpected status 401 ...`,
-`exceeded retry limit, last status: 429 ...`), and classifies `rate limit exceeded` errors and
-reconnect notices as `rate-limit`, and the fixed sentences for HTTP 500 and for a model at capacity
-as `overloaded`. Other messages are never guessed: a dropped stream, a spent quota, an exhausted
-plan window and, on newer Codex versions, an unknown model are `unknown`. Custom adapters can set
-`HarnessErrorDetails.kind`, or `ProtocolFailure.kind` from their protocol parser; the first wins
-over the second, which wins over the HTTP status; an adapter kind of `configuration` is classified
-`unknown`, since that kind is reserved for a `ConfigurationError`. Broadly typed options with a
-dynamic `onError` produce a union result; preserve the literal mode (or explicitly use
-`onError: 'throw'`) to narrow it.
+`exceeded retry limit, last status: 429 ...`), and classifies `rate limit exceeded` errors,
+reconnect notices and a used-up plan window (`You’ve hit your usage limit ...`) as `rate-limit`, and
+the fixed sentences for HTTP 500 and for a model at capacity as `overloaded`. Other messages are
+never guessed: a dropped stream, a spent quota and, on newer Codex versions, an unknown model are
+`unknown`. Custom adapters can set `HarnessErrorDetails.kind`, or `ProtocolFailure.kind` from their
+protocol parser; the first wins over the second, which wins over the HTTP status; an adapter kind of
+`configuration` is classified `unknown`, since that kind is reserved for a `ConfigurationError`.
+Broadly typed options with a dynamic `onError` produce a union result; preserve the literal mode (or
+explicitly use `onError: 'throw'`) to narrow it.
 
 Do not use `Promise.race` or `Promise.any` over durable operations. Replay timing can pick a
 different winner, and the runner drains losing work instead of cancelling it. Use an agent's

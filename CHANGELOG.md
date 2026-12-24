@@ -28,6 +28,11 @@
   with a `worktree` unless `--stub-steps` matches it, because the callback would have no directory.
   An embedder's rehearsal refuses a command with a `worktree` when no `RunOptions.execRunner` is
   given. The new type is `CommandWorktree`.
+- Classify a used-up Codex plan window as `rate-limit`, as for Claude (#906; amends ADR 0007). A
+  Codex call that failed with `You’ve hit your usage limit. ...` had the kind `unknown`, so
+  `retry: { on: ['transient'] }` did not retry it, and a workflow could not tell it from other
+  failures. A spent API quota (`Quota exceeded. ...`) and a workspace without credits or at its
+  spend cap stay `unknown`, because waiting does not fix them.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished
