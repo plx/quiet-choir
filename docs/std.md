@@ -397,6 +397,13 @@ order, and a `z.record` or `z.json()` value and every outcome of a settled map (
 keep the sorted order. The same agent reply can therefore print its keys in two orders, while its
 digest is one.
 
+Use `canonicalJson`, not `JSON.stringify`, to print a value in a prompt when its key order can
+differ between a first run and a resume. A first run returns three values as they were built, and a
+resume returns them with sorted keys: the value of a child workflow called with `onError: 'return'`,
+a poll value with a `z.record` or `z.json()` schema, and the `error` of a single effect (a step,
+command or agent call) made with `onError: 'return'`. With `JSON.stringify`, the prompt of a
+completed call would change and the resume would be refused.
+
 `tally` decides with `need = threshold(rule, seats)`: `confirmed` when `upheld >= need`, `refuted`
 when `upheld + missing < need`, else `undecided`, where `missing = seats - upheld - against`. A
 missing seat, such as a failed agent call, never counts for either side. The types `Health`,
