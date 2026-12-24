@@ -537,3 +537,13 @@ isolated settings/MCP, three turns, and a $0.05 budget per shape; **it makes pai
 budgets may overshoot by the final turn. Pass comma-separated case names as a second argument to
 retry selected cases. Set `QUIET_CHOIR_CONTRACT_REPORT` to save a JSON report. Authentication,
 transport, or budget failures are inconclusive and must not be recorded as schema rejections.
+
+## Paid experiments
+
+`npm run experiment:report` (after `npm run build`) asks real models whether they use the report
+tool of `answerBy: 'report'` (#24). It uses the logins of the Claude Code and Codex installed on
+your machine, so it costs money or plan usage. It is never part of `npm test`, `npm run check` or
+CI, and no agent may run it for you. It says what it can cost at most and waits for you to type
+`yes`; without a terminal it stops. `-- --claude` or `-- --codex` runs one program only, and
+`-- --dry-run` prints the plan and calls nobody. At the end it prints a short block to paste into
+the issue.

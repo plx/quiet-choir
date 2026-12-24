@@ -236,7 +236,8 @@ themselves.
 
 `npm run build && npm run test:contract:report` runs the installed Claude Code and Codex through
 these cases against a scripted model on this machine, with fake keys and at no cost. Run it before
-you widen the tested range of either program.
+you widen the tested range of either program. `npm run experiment:report` asks real models instead,
+and costs money (see [CONTRIBUTING.md](../CONTRIBUTING.md#paid-experiments)).
 
 ## Failure kinds of Codex calls
 

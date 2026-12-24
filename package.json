@@ -115,6 +115,7 @@
     "test:contract:doctor": "node ./test/doctor-contract.mjs",
     "test:contract:decision": "node ./test/decision-live-contract.mjs",
     "test:contract:report": "node ./test/report-contract.mjs",
+    "experiment:report": "node ./scripts/report-experiment.mjs",
     "skills:check": "node scripts/check-skills.mjs && node --test test/skills-check.test.mjs",
     "test:storage-benchmark": "node ./test/storage-benchmark.mjs"
   },
