@@ -44,6 +44,13 @@ const untestedPatch = (provider: 'claude' | 'codex'): string => {
   const [major = '', minor = '', patch = ''] = testedHarnessVersions[provider].maximum.split('.');
   return `${major}.${minor}.${String(Number(patch) + 1)}`;
 };
+/** What codex-cli 0.180.0 and 0.160.0 print on stderr in the argv probe of a working installation. */
+const codexNotices = [
+  'WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to "/tmp/probe/codex-home" under the system temporary directory "/tmp". Set CODEX_HOME to an existing writable directory outside the system temporary directory.',
+  'WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary dir "/tmp" (codex_home: AbsolutePathBuf("/tmp/probe/codex-home"))',
+  'Warning: -c/--config for web_search is deprecated. Use --web-search <MODE>.',
+  'Warning: -c/--config for model_reasoning_effort is deprecated. Use --effort <LEVEL>.',
+].join('\n');
 async function binary(provider: 'claude' | 'codex', mode = 'ok'): Promise<string> {
   const fixture = JSON.parse(
     await readFile(
@@ -82,18 +89,20 @@ if(mode==='cost') out=out.replace('"total_cost_usd":0','"total_cost_usd":0.25');
 if(mode==='tokens') out=out.replace('"input_tokens":0','"input_tokens":1');
 if(mode==='cache') out=out.replace('"cache_read_input_tokens":0','"cache_read_input_tokens":1');
 if(has('warning')) console.error('Warning: unknown value ignored');
+if(has('notices')) console.error(${JSON.stringify(codexNotices)});
 if(mode==='enums'&&provider==='codex') out=out.replaceAll("'xhigh'", "'ultra'");
 if(provider==='codex'&&model){
   // The server rejects the unknown model before the effort. model-first and model-other mirror
   // codex-cli 0.160.0 against the local fake API (test/doctor-contract.mjs), which prints a 404 as
-  // prose without a parsed status; model-envelope is a synthetic JSON envelope carrying status 404.
-  const q=String.fromCharCode(96), sent=a[a.indexOf('--model')+1], named=model==='model-other'?'quiet-choir-nonexistent-other':sent;
-  const text=model==='model-echo'||model==='model-echo-code'?'Invalid image for model '+q+named+q:model==='model-code'?'Unknown model: '+named:'The model '+q+named+q+' does not exist or you do not have access to it.';
+  // prose without a parsed status, and the model-bare modes mirror 0.180.0, which prints only the
+  // server's sentence; model-envelope is a synthetic JSON envelope carrying status 404.
+  const q=String.fromCharCode(96), sent=a[a.indexOf('--model')+1], named=model==='model-other'||model==='model-bare-other'?'quiet-choir-nonexistent-other':sent;
+  const text=model==='model-echo'||model==='model-echo-code'||model==='model-bare-echo'?'Invalid image for model '+q+named+q:model==='model-code'?'Unknown model: '+named:'The model '+q+named+q+' does not exist or you do not have access to it.';
   // model-chatgpt modes mirror how codex-cli 0.160.0 prints the ChatGPT-account refusal: the bare
   // server body has no status, an error envelope keeps its own.
   const account="The '"+(model==='model-chatgpt-other'?'quiet-choir-nonexistent-other':sent)+"' model is not supported when using Codex with a ChatGPT account.";
   const refusal=model==='model-chatgpt-envelope'||model==='model-chatgpt-401'?{type:'error',status:model==='model-chatgpt-401'?401:400,error:{type:'invalid_request_error',message:account}}:{detail:account};
-  const error=model.startsWith('model-chatgpt')?JSON.stringify(refusal):model==='model-envelope'||model==='model-code'||model==='model-echo-code'?JSON.stringify({type:'error',error:{type:'invalid_request_error',code:model==='model-echo-code'?'invalid_image':'model_not_found',message:text,param:null},status:404}):'unexpected status 404 Not Found: '+text+', url: http://127.0.0.1:12345/v1/responses';
+  const error=model.startsWith('model-chatgpt')?JSON.stringify(refusal):model==='model-envelope'||model==='model-code'||model==='model-echo-code'?JSON.stringify({type:'error',error:{type:'invalid_request_error',code:model==='model-echo-code'?'invalid_image':'model_not_found',message:text,param:null},status:404}):model.startsWith('model-bare')?text:'unexpected status 404 Not Found: '+text+', url: http://127.0.0.1:12345/v1/responses';
   out=[{type:'thread.started',thread_id:'00000000-0000-4000-8000-000000000000'},{type:'item.completed',item:{id:'item_0',type:'error',message:'Model metadata for '+q+sent+q+' not found. Defaulting to fallback metadata; this can degrade performance and cause issues.'}},{type:'turn.started'},{type:'error',message:error},{type:'turn.failed',error:{message:error}}].map((line)=>JSON.stringify(line)).join('\\n')+'\\n';
 }
 if(provider==='codex'&&(has('tokens')||has('output'))) out=out.replace('{"type":"turn.failed",','{"type":"turn.failed","usage":{"input_tokens":'+(has('tokens')?1:0)+',"cached_input_tokens":0,"output_tokens":'+(has('output')?1:0)+'},');
@@ -271,7 +280,7 @@ it('passes the Codex invalid-effort rejection and compares the reported effort v
   expect(enums(report)).toMatchObject({ status: 'pass', ok: true });
   expect(report).toMatchObject({ ok: true, zeroInference: true, verdict: 'ok' });
 });
-it.each(['model-first', 'model-envelope', 'model-code'])(
+it.each(['model-first', 'model-bare', 'model-envelope', 'model-code'])(
   'accepts a %s rejection of the sentinel model and warns that effort values are unverified',
   async (mode) => {
     const report = await probeHarnessContracts(await probeOptions('codex', mode));
@@ -322,22 +331,28 @@ it('fails unverified Codex effort values under strict', async () => {
   expect(enums(report)?.message).toContain('--strict treats unverified effort values');
   expect(report).toMatchObject({ ok: false, zeroInference: true, verdict: 'blocked' });
 });
-it('fails a Codex model rejection that names a different model', async () => {
-  const report = await probeHarnessContracts(await probeOptions('codex', 'model-other'));
-  expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
-  expect(argv(report)?.message).toContain(
-    'Expected zero-cost 400 invalid effort or 400/404 unknown sentinel model',
-  );
-  expect(enums(report)?.status).toBe('fail');
-  expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
-});
-it('fails a Codex 400 that merely echoes the sentinel model without not-found wording', async () => {
-  const report = await probeHarnessContracts(await probeOptions('codex', 'model-echo'));
-  expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
-  expect(enums(report)?.status).toBe('fail');
-  expect(report.warnings).toEqual([]);
-  expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
-});
+it.each(['model-other', 'model-bare-other'])(
+  'fails a Codex model rejection that names a different model (%s)',
+  async (mode) => {
+    const report = await probeHarnessContracts(await probeOptions('codex', mode));
+    expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
+    expect(argv(report)?.message).toContain(
+      'Expected zero-cost 400 invalid effort or 400/404 unknown sentinel model',
+    );
+    expect(enums(report)?.status).toBe('fail');
+    expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
+  },
+);
+it.each(['model-echo', 'model-bare-echo'])(
+  'fails a Codex rejection that only echoes the sentinel model (%s)',
+  async (mode) => {
+    const report = await probeHarnessContracts(await probeOptions('codex', mode));
+    expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
+    expect(enums(report)?.status).toBe('fail');
+    expect(report.warnings).toEqual([]);
+    expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
+  },
+);
 it('fails a Codex envelope that echoes the sentinel model under a different error code', async () => {
   const report = await probeHarnessContracts(await probeOptions('codex', 'model-echo-code'));
   expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
@@ -406,6 +421,15 @@ it('fails the Codex argv check on a stderr warning but keeps zero inference', as
   const report = await probeHarnessContracts(await probeOptions('codex', 'model-first+warning'));
   expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
   expect(report.zeroInference).toBe(true);
+});
+it('passes the Codex argv check despite the stderr notices of a working installation', async () => {
+  const report = await probeHarnessContracts(await probeOptions('codex', 'model-bare+notices'));
+  expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
+  expect(argv(report)?.message).not.toMatch(/warning/iu);
+  const other = await probeHarnessContracts(await probeOptions('codex', 'ok+notices+warning'));
+  expect(argv(other)).toMatchObject({ status: 'fail', ok: false });
+  expect(argv(other)?.message).toContain('process/stderr warning: Warning: unknown value ignored');
+  expect(argv(other)?.message).not.toContain('deprecated');
 });
 it('passes the Codex argv check when disabling plugins leaves no process group member', async () => {
   // plugin-sync emulates codex-cli 0.160.0: a detached-in-group curated-plugin sync outlives the

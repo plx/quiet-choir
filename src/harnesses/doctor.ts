@@ -128,6 +128,13 @@ const codexHome = (options: DoctorOptions): string =>
   options.codexHome ?? process.env['CODEX_HOME'] ?? join(homedir(), '.codex');
 const warning = (result: ProcessResult): boolean =>
   result.warnings.length > 0 || /\bwarn(?:ing)?\b/iu.test(result.stderr);
+/**
+ * Lines that Codex prints on stderr in every argv probe and that say nothing about the contract:
+ * 0.180.0 deprecates the `--config` keys that the adapter keeps for older versions, and any version
+ * can refuse to put helper binaries below the temporary directory, which holds the probe's home.
+ */
+const codexProbeNotices =
+  /^(?:Warning: -c\/--config for (?:model_reasoning_effort|web_search) is deprecated\.|WARNING: proceeding, even though we could not create PATH aliases: .*\btemporary dir).*(?:\n|$)/gmu;
 const same = (actual: readonly string[], expected: readonly string[]): boolean =>
   JSON.stringify([...new Set(actual)].sort()) === JSON.stringify([...expected].sort());
 function choices(help: string, flag: string): string[] {
@@ -412,7 +419,11 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
             ...childEnvironment(request.options.env, undefined).env,
             ...(harness === 'codex' ? { CODEX_HOME: probeHome } : {}),
           };
-          exact = await probe(invocation.args, directory, env);
+          const result = await probe(invocation.args, directory, env);
+          exact =
+            harness === 'claude'
+              ? result
+              : { ...result, stderr: result.stderr.replace(codexProbeNotices, '') };
           const parsed =
             harness === 'claude' ? parseClaude(exact.stdout, true) : parseCodex(exact.stdout);
           rejection = parsed.kind === 'failure' ? parsed.failure.reason : '';
@@ -427,8 +438,14 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
             const unknownModel =
               (status === 400 ||
                 status === 404 ||
-                // Codex prints non-400 HTTP rejections as prose with no parsed status.
-                /^unexpected status (?:400|404) /u.test(rejection)) &&
+                // Codex prints a 404 as prose with no parsed status: up to 0.160.0 after this
+                // prefix, and 0.180.0 as the bare server sentence. Only that whole sentence about
+                // the fresh sentinel counts.
+                /^unexpected status (?:400|404) /u.test(rejection) ||
+                (status === null &&
+                  rejection.startsWith(
+                    `The model \`${codexSentinel}\` does not exist or you do not have access to it.`,
+                  ))) &&
               rejection.includes(codexSentinel) &&
               // Echoing the sentinel is not enough: an unrelated 400 can name the model too.
               // Accept the structured not-found code or the prose Codex prints without one.
@@ -588,7 +605,7 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
       ];
       return {
         ok: true,
-        message: `User/profile configuration: model=${inherited.model ?? 'inherited CLI default'}, effort=${inherited.effort ?? 'inherited CLI default'}, profile=${inherited.profile ?? 'none'}. These are inherit-mode diagnostics; restricted calls skip config.toml (model, provider, profiles) and execpolicy rules, but Codex still loads CODEX_HOME/AGENTS.md (or AGENTS.override.md), skill descriptions under CODEX_HOME/skills and $HOME/.agents/skills, and project AGENTS.md files and .agents/skills from the Git root to the working directory, plus .codex/skills in the working directory. ${named.length ? `User-level instruction sources found: ${named.join(', ')}.` : 'No user-level instruction files were found.'}${detection.warnings.length ? ` ${detection.warnings.join(' ')}` : ''} Project/managed layers may further override native defaults.`,
+        message: `User/profile configuration: model=${inherited.model ?? 'inherited CLI default'}, effort=${inherited.effort ?? 'inherited CLI default'}, profile=${inherited.profile ?? 'none'}. These are inherit-mode diagnostics; restricted calls skip config.toml (model, provider, profiles) and execpolicy rules, but Codex still loads CODEX_HOME/AGENTS.md (or AGENTS.override.md), the skills under CODEX_HOME/skills and $HOME/.agents/skills, and project AGENTS.md files and .agents/skills from the Git root to the working directory, plus .codex/skills in the working directory. ${named.length ? `User-level instruction sources found: ${named.join(', ')}.` : 'No user-level instruction files were found.'}${detection.warnings.length ? ` ${detection.warnings.join(' ')}` : ''} Project/managed layers may further override native defaults.`,
       };
     });
   }

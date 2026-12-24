@@ -270,9 +270,9 @@ permission-kind failures while retaining usage.
 resume as the error suggests (`--profile Name.idleTimeoutMs=N`). Size it above the longest silent
 tool run or reasoning stretch: a too-small deadline fails the same way on every retry, including
 `'transient'` ones. Each attempt counts its tool calls in `diagnostics.toolUses` (Claude `tool_use`
-blocks without the `StructuredOutput` carrier, Codex command/file/MCP/web-search items). When the
-entry's `expectsToolUse` is true (default: any Claude tool or a Codex sandbox beyond read-only) and
-a completed attempt used none, the step gets a warning
+blocks without the `StructuredOutput` carrier, Codex command/file/MCP/web-search items, and other
+tools that Codex 0.180.0 names). When the entry's `expectsToolUse` is true (default: any Claude tool
+or a Codex sandbox beyond read-only) and a completed attempt used none, the step gets a warning
 `no-tool-use: Role <name> expects tool use, ...`, shown on `agent.finished` and in `inspect`; it
 never fails the call. Custom adapters opt in by passing `idleTimeoutMs` to `runProcess` and
 reporting `toolUses`.

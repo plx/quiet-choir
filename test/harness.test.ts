@@ -28,9 +28,10 @@ const parseClaude = (stdout: string, structured: boolean) =>
   response(classifyClaude(stdout, structured));
 const parseCodex = (stdout: string) => response(classifyCodex(stdout));
 
-/** Captured `codex exec --json` streams of the MCP and web search tool items (harness-tools/). */
+/** Captured `codex exec --json` streams of the MCP, generic and web search tool items (harness-tools/). */
 const codexToolCaptures = [
   { name: 'codex-mcp-tool-success', itemType: 'mcp_tool_call' },
+  { name: 'codex-tool-call-success', itemType: 'tool_call' },
   { name: 'codex-web-search-success', itemType: 'web_search' },
 ] as const;
 function codexToolCapture(name: string): { version: string; stdout: string } {
@@ -598,6 +599,22 @@ describe('HarnessStream tool-use count', () => {
     expect(await count('codex', [...search, ...pair('mcp_tool_call', 'i2')])).toBe(1);
     expect(await count('codex', search)).toBe(0);
   });
+
+  it('counts a Codex tool that a generic tool_call item names, except tool_search', async () => {
+    const call = (event: string, id: string, tool?: string) => ({
+      type: event,
+      item: { id, type: 'tool_call', ...(tool === undefined ? {} : { tool }) },
+    });
+    expect(await count('codex', [call('item.completed', 'i0', 'tool_search')])).toBe(0);
+    expect(
+      await count('codex', [
+        call('item.started', 'i1', 'view_image'),
+        call('item.completed', 'i1', 'view_image'),
+        call('item.completed', 'i2', 'list_agent_models'),
+        call('item.completed', 'i3'),
+      ]),
+    ).toBe(3);
+  });
 });
 
 describe('captured Codex tool items', () => {
@@ -653,8 +670,16 @@ describe('captured Codex tool items', () => {
         [
           'codex-mcp-tool-success',
           [
+            'Codex tool_call: item.completed tool_search',
             'Codex mcp_tool_call: item.started fixture/echo',
             'Codex mcp_tool_call: item.completed fixture/echo',
+          ],
+        ],
+        [
+          'codex-tool-call-success',
+          [
+            'Codex tool_call: item.started view_image',
+            'Codex tool_call: item.completed view_image',
           ],
         ],
         [
@@ -676,7 +701,7 @@ describe('captured Codex tool items', () => {
         }
         await stream.finish();
         expect(
-          seen.filter((summary) => /^Codex (mcp_tool_call|web_search):/u.test(summary)),
+          seen.filter((summary) => /^Codex (?:tool_call|mcp_tool_call|web_search):/u.test(summary)),
         ).toEqual(expected);
       }
     } finally {
@@ -800,7 +825,7 @@ describe('HarnessStream progress summaries', () => {
     expect(await claude(tool('Bash', { command: ' \n ' }))).toBe('Claude tool: Bash');
   });
 
-  it('names Codex command, file, MCP and search targets', async () => {
+  it('names Codex command, file, MCP, generic tool and search targets', async () => {
     const item = (type: string, fields: object) => ({
       type: 'item.started',
       item: { id: type, type, ...fields },
@@ -815,6 +840,7 @@ describe('HarnessStream progress summaries', () => {
         }),
         item('file_change', { changes: [{ path: 'only.ts', diff: 'SECRET' }] }),
         item('mcp_tool_call', { server: 'github', tool: 'get_issue', arguments: { t: 'SECRET' } }),
+        item('tool_call', { tool: 'view_image' }),
         item('web_search', { query: 'vitest fake performance' }),
         item('reasoning', { text: 'SECRET' }),
       ]),
@@ -825,6 +851,7 @@ describe('HarnessStream progress summaries', () => {
       'Codex file_change: item.started src/a.ts (+2 more)',
       'Codex file_change: item.started only.ts',
       'Codex mcp_tool_call: item.started github/get_issue',
+      'Codex tool_call: item.started view_image',
       'Codex web_search: item.started vitest fake performance',
       'Codex reasoning: item.started',
     ]);

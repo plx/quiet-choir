@@ -66,6 +66,15 @@
 - Settle a failed `ctx.exec.json` call whose output holds a number that a record cannot keep, such
   as `-0.0` or `1e999` (#884). With `onError: 'return'`, the run stopped with a checkpoint problem.
   The call now settles without `parsed`; the start and end of the output stay in the error.
+- Accept codex-cli 0.180.0: the tested Codex range is now 0.157.1..0.180.0 (#882; amends ADRs 0040
+  and 0042). `configuration doctor` accepts the bare sentence that 0.180.0 prints for an unknown
+  model. Its Codex argv check ignores three stderr notices that say nothing about the contract: the
+  deprecation of the `model_reasoning_effort` and `web_search` config keys, and the refusal to put
+  helper binaries below the temporary directory. The last one failed the check on Linux with every
+  Codex version. The adapter keeps the two config keys, because older versions lack the new flags.
+  `diagnostics.toolUses` counts the new `tool_call` items, such as `view_image`, but not
+  `tool_search`. Codex 0.180.0 still offers every recorded skill, now by name and path without its
+  description.
 - Never save a step callback's own `AbortError` as a `cancelled` item of an `onError: 'return'` map
   (#878; amends ADR 0008). When a nested map reported it, the outer item settled as `cancelled`; the
   outer map now rejects, as it does without the nested map and as a settled child does. When the

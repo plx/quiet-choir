@@ -65,7 +65,7 @@ edits. See [worktrees](worktrees.md) for snapshots and explicit integration.
 `features.plugins=false` stops Codex's background plugin sync, which contacts github.com; `inherit`
 calls keep the user's setting and usually report a harmless `Reaping leftover process group`
 warning. Restricted mode skips `config.toml` and execpolicy rules, but Codex still loads the user's
-`CODEX_HOME/AGENTS.md` (or `AGENTS.override.md`), skill descriptions under `CODEX_HOME/skills` and
+`CODEX_HOME/AGENTS.md` (or `AGENTS.override.md`), the skills under `CODEX_HOME/skills` and
 `$HOME/.agents/skills`, project `AGENTS.md` or `AGENTS.override.md` and `.agents/skills` from the
 Git root down to `cwd`, and `<cwd>/.codex/skills`, plus managed layers. Memories load only with
 `features.memories`. The run records these files as paths and digests, warns about user-level ones,

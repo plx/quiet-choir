@@ -10,6 +10,13 @@
   server sends it as a bare body, which codex-cli 0.160.0 prints without a status, so a missing
   status or 400 is accepted, but only with the whole sentence around the fresh sentinel. The enums
   check warns as after any other model rejection.
+- Amended by #882: codex-cli 0.180.0 prints a 404 for the sentinel as the bare server sentence, so
+  that whole sentence is accepted without a status too. The argv check ignores three stderr notices
+  that say nothing about the contract: the deprecation of the `model_reasoning_effort` and
+  `web_search` config keys, and the refusal to put helper binaries below the temporary directory,
+  which holds the probe's `CODEX_HOME`. The adapter keeps the two keys instead of the new `--effort`
+  and `--web-search` flags, because the older versions in the tested range reject the flags and the
+  argv plan does not depend on the installed version.
 - Amended by #456: the run-time warning names `configuration doctor --harness <name>`, without a
   program word. Runs save the text and drop exact duplicates, so a launcher in it would add a second
   warning after a resume through another launcher and would save a machine path. Adapters therefore

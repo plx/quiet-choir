@@ -24,13 +24,18 @@ function names(value: unknown): string[] {
 /**
  * Codex item types that are tool calls (live 0.157.1 evidence in #109). The `mcp_tool_call` and
  * `web_search` shapes are pinned by the captures in `test/fixtures/harness-tools/` (codex-cli
- * 0.160.0, also reproduced on 0.157.1), which `npm run test:contract -- --tools` re-checks.
- *
- * `tool_search` is left out on purpose. Codex 0.160 looks up a deferred MCP tool with it, which only
- * discovers the tool; the call itself is the `mcp_tool_call` that follows. The JSONL stream of
- * 0.160.0 shows no such item, and the contract run fails if one appears.
+ * 0.180.0, also checked on 0.157.1 and 0.160.0), which `npm run test:contract -- --tools` re-checks.
  */
 const codexToolItems = new Set(['command_execution', 'file_change', 'mcp_tool_call', 'web_search']);
+/**
+ * Whether a Codex item is a tool call. Codex 0.180.0 reports each tool that has no item type of its
+ * own, such as `view_image`, as a `tool_call` item that only names the tool (also captured); older
+ * versions show nothing for them. `tool_search` is left out on purpose: it only finds a deferred MCP tool, and the
+ * call itself is the `mcp_tool_call` that follows.
+ */
+function isCodexTool(type: string, item: Record<string, unknown> | undefined): boolean {
+  return codexToolItems.has(type) || (type === 'tool_call' && item?.['tool'] !== 'tool_search');
+}
 /** Bound for deduplication sets; a protocol that exceeds it can only overcount, never warn. */
 const maxTrackedIds = 4096;
 
@@ -379,7 +384,7 @@ export class HarnessStream {
       return { kind: 'init', summary: 'Codex thread initialized' };
     const item = object(data['item']);
     const type = short(item?.['type']);
-    if (type !== null && codexToolItems.has(type)) this.#countCodexTool(data['type'], item);
+    if (type !== null && isCodexTool(type, item)) this.#countCodexTool(data['type'], item);
     if (type !== null)
       return {
         kind: type === 'agent_message' ? 'message' : 'tool',
@@ -412,7 +417,7 @@ export class HarnessStream {
     return null;
   }
 
-  /** A Codex tool item's target: a command, the first changed path, `server/tool` or a query. */
+  /** A Codex tool item's target: a command, the first changed path, `server/tool`, a tool or a query. */
   #codexTarget(type: string, item: Record<string, unknown> | undefined, summary: string): string {
     if (type === 'command_execution') return withTarget(summary, codexCommand(item?.['command']));
     if (type === 'file_change') {
@@ -429,6 +434,7 @@ export class HarnessStream {
         server === null || tool === null ? (server ?? tool) : target(`${server}/${tool}`),
       );
     }
+    if (type === 'tool_call') return withTarget(summary, target(item?.['tool']));
     if (type === 'web_search') return withTarget(summary, target(item?.['query']));
     return summary;
   }

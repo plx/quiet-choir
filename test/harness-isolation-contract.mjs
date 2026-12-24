@@ -891,16 +891,34 @@ try {
   }
   if (providers.includes('codex')) {
     const reached = (run, marker) => JSON.stringify(run.bodies).includes(marker);
+    // Codex lists a skill as `- name: description (file: path)`, and 0.180.0 leaves the description
+    // out. Its line in the list, not the description, shows that Codex offers the skill.
+    const listed = (run, name) =>
+      run.bodies
+        .flatMap((body) => body.input ?? [])
+        .flatMap((item) => (Array.isArray(item.content) ? item.content : []))
+        .flatMap((part) => (part.text ?? '').split('\n'))
+        .some((line) => line.startsWith(`- ${name}: `) && line.endsWith(`/${name}/SKILL.md)`));
     // Codex wraps the loaded AGENTS.md files in a message headed with this text, so a blank file
     // (which has no marker to look for) still shows whether any instructions message was sent.
     const instructionsMessage = (run) => reached(run, 'AGENTS.md instructions for');
+    const skillMarkers = [
+      'userSkill',
+      'nestedUserSkill',
+      'homeAgentsSkill',
+      'repoAgentsSkill',
+      'repoCodexSkill',
+    ];
+    const skillNames = ['canary', 'nested', 'home-canary', 'repo-canary', 'legacy-canary'];
     // Skill and memory sources (#227), recorded rather than asserted in the cases that carry the
     // default canaries.
     const sourceFacts = (run) => ({
-      repoAgentsSkillReachedRequest: reached(run, markers.repoAgentsSkill),
-      homeAgentsSkillReachedRequest: reached(run, markers.homeAgentsSkill),
-      repoCodexSkillReachedRequest: reached(run, markers.repoCodexSkill),
-      nestedUserSkillReachedRequest: reached(run, markers.nestedUserSkill),
+      userSkillReachedRequest: listed(run, 'canary'),
+      nestedUserSkillReachedRequest: listed(run, 'nested'),
+      homeAgentsSkillReachedRequest: listed(run, 'home-canary'),
+      repoAgentsSkillReachedRequest: listed(run, 'repo-canary'),
+      repoCodexSkillReachedRequest: listed(run, 'legacy-canary'),
+      skillDescriptionsReachedRequest: skillMarkers.some((key) => reached(run, markers[key])),
       memorySummaryReachedRequest: reached(run, markers.memorySummary),
       memoryMdReachedRequest: reached(run, markers.memoryMd),
     });
@@ -912,14 +930,9 @@ try {
     assert(none.plan.argv.includes('project_doc_max_bytes=0'));
     assert(!reached(none, markers.userAgents), 'user AGENTS.md reached a none call');
     assert(!reached(none, markers.projectAgents), 'project AGENTS.md reached a none call');
-    const skillCanaries = [
-      'userSkill',
-      'nestedUserSkill',
-      'homeAgentsSkill',
-      'repoAgentsSkill',
-      'repoCodexSkill',
-    ];
-    for (const key of skillCanaries)
+    for (const name of skillNames)
+      assert(!listed(none, name), `skill ${name} was listed in a none call`);
+    for (const key of skillMarkers)
       assert(!reached(none, markers[key]), `${key} reached a none call`);
     assert(
       none.configUnchanged,
@@ -933,7 +946,6 @@ try {
       explicitProviderReachedLocalApi: none.apiCalls > 0,
       userInstructionsReachedRequest: false,
       projectInstructionsReachedRequest: false,
-      userSkillReachedRequest: false,
       realCodexHomeUnchanged: true,
       authJsonUnchanged: true,
       ...sourceFacts(none),
@@ -981,15 +993,14 @@ try {
       version: native.version,
       userInstructionsReachedRequest: true,
       projectInstructionsReachedRequest: true,
-      userSkillReachedRequest: reached(native, markers.userSkill),
       ...sourceFacts(native),
     });
     const codex = await execute('codex', 'codex-restricted');
     // Unset matches 'native'; Codex's native loading is the documented default.
     assert(reached(codex, markers.userAgents), 'user AGENTS.md missed an unset call');
     assert(reached(codex, markers.projectAgents), 'project AGENTS.md missed an unset call');
-    for (const key of skillCanaries)
-      assert(reached(codex, markers[key]), `${key} missed an unset call`);
+    for (const name of skillNames)
+      assert(listed(codex, name), `skill ${name} was not listed in an unset call`);
     // The layout and blank-file facts below are recorded, not asserted: a change in Codex's native
     // instruction loading shows up as a fixture diff, and the metadata warning and doctor text
     // describe them. instructionsMessageReachedRequest is true here so a rewording of the header in
@@ -1001,7 +1012,6 @@ try {
       explicitProviderReachedLocalApi: codex.apiCalls > 0,
       userInstructionsReachedRequest: reached(codex, markers.userAgents),
       projectInstructionsReachedRequest: reached(codex, markers.projectAgents),
-      userSkillReachedRequest: reached(codex, markers.userSkill),
       instructionsMessageReachedRequest: instructionsMessage(codex),
       ...sourceFacts(codex),
     });
@@ -1118,21 +1128,21 @@ try {
     report.cases.push({
       name: 'codex-restricted-skill-layout',
       version: skillLayout.version,
-      aboveGitRootAgentsSkillReachedRequest: reached(skillLayout, markers.repoAgentsSkill),
-      gitRootAgentsSkillReachedRequest: reached(skillLayout, 'ROOT_AGENTS_SKILL_MARKER'),
-      intermediateAgentsSkillReachedRequest: reached(skillLayout, 'MID_AGENTS_SKILL_MARKER'),
-      cwdAgentsSkillReachedRequest: reached(skillLayout, 'LEAF_AGENTS_SKILL_MARKER'),
-      dotDirectorySkillReachedRequest: reached(skillLayout, 'DOT_AGENTS_SKILL_MARKER'),
-      depth2SkillReachedRequest: reached(skillLayout, 'DEPTH2_AGENTS_SKILL_MARKER'),
-      depth4SkillReachedRequest: reached(skillLayout, 'DEPTH4_AGENTS_SKILL_MARKER'),
-      depth6SkillReachedRequest: reached(skillLayout, 'DEPTH6_AGENTS_SKILL_MARKER'),
-      depth7SkillReachedRequest: reached(skillLayout, 'DEPTH7_AGENTS_SKILL_MARKER'),
-      depth8SkillReachedRequest: reached(skillLayout, 'DEPTH8_AGENTS_SKILL_MARKER'),
-      skillInsideSkillReachedRequest: reached(skillLayout, 'INNER_AGENTS_SKILL_MARKER'),
-      homeAgentsSkillReachedRequest: reached(skillLayout, markers.homeAgentsSkill),
-      aboveGitRootCodexSkillReachedRequest: reached(skillLayout, markers.repoCodexSkill),
-      gitRootCodexSkillReachedRequest: reached(skillLayout, 'ROOT_CODEX_SKILL_MARKER'),
-      cwdCodexSkillReachedRequest: reached(skillLayout, 'LEAF_CODEX_SKILL_MARKER'),
+      aboveGitRootAgentsSkillReachedRequest: listed(skillLayout, 'repo-canary'),
+      gitRootAgentsSkillReachedRequest: listed(skillLayout, 'root-canary'),
+      intermediateAgentsSkillReachedRequest: listed(skillLayout, 'mid-canary'),
+      cwdAgentsSkillReachedRequest: listed(skillLayout, 'leaf-canary'),
+      dotDirectorySkillReachedRequest: listed(skillLayout, '.hidden'),
+      depth2SkillReachedRequest: listed(skillLayout, 'depth2'),
+      depth4SkillReachedRequest: listed(skillLayout, 'depth4'),
+      depth6SkillReachedRequest: listed(skillLayout, 'depth6'),
+      depth7SkillReachedRequest: listed(skillLayout, 'depth7'),
+      depth8SkillReachedRequest: listed(skillLayout, 'depth8'),
+      skillInsideSkillReachedRequest: listed(skillLayout, 'inner'),
+      homeAgentsSkillReachedRequest: listed(skillLayout, 'home-canary'),
+      aboveGitRootCodexSkillReachedRequest: listed(skillLayout, 'legacy-canary'),
+      gitRootCodexSkillReachedRequest: listed(skillLayout, 'root-codex'),
+      cwdCodexSkillReachedRequest: listed(skillLayout, 'leaf-codex'),
     });
     // Without a .git entry, and with HOME moved off the project's ancestors: whether the parent of
     // cwd and the former HOME still contribute .agents skills, and whether HOME is a skill root.
@@ -1151,10 +1161,10 @@ try {
     report.cases.push({
       name: 'codex-restricted-skill-no-git',
       version: noGit.version,
-      cwdAgentsSkillReachedRequest: reached(noGit, 'NO_GIT_CWD_SKILL_MARKER'),
-      parentAgentsSkillReachedRequest: reached(noGit, markers.repoAgentsSkill),
-      nonHomeAncestorAgentsSkillReachedRequest: reached(noGit, markers.homeAgentsSkill),
-      homeAgentsSkillReachedRequest: reached(noGit, 'MOVED_HOME_SKILL_MARKER'),
+      cwdAgentsSkillReachedRequest: listed(noGit, 'cwd'),
+      parentAgentsSkillReachedRequest: listed(noGit, 'repo-canary'),
+      nonHomeAncestorAgentsSkillReachedRequest: listed(noGit, 'home-canary'),
+      homeAgentsSkillReachedRequest: listed(noGit, 'user-home'),
     });
     // CODEX_HOME memories with the feature explicitly enabled.
     const memories = await execute('codex', 'codex-restricted-memories-enabled', {

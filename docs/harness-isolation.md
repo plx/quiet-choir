@@ -45,28 +45,30 @@ mode rejects it; select `inherit` or configure the equivalent settings through `
 
 Codex instruction boundary. Unlike restricted Claude, restricted Codex still loads instruction
 files. `--ignore-user-config` skips `config.toml` and `--ignore-rules` skips execpolicy rules, but
-Codex 0.160.0 still reads the user's `CODEX_HOME/AGENTS.md` (or `AGENTS.override.md`, which replaces
-it unless empty or whitespace-only; blank files contribute nothing), the descriptions of skills
-under `CODEX_HOME/skills` and `$HOME/.agents/skills`, project `AGENTS.md` or `AGENTS.override.md`
-and the skills under `.agents/skills` in each directory from the nearest Git root down to `cwd`
-(only `cwd` when no `.git` entry exists), and the skills under `cwd`'s own `.codex/skills` (not
-those of its parents), as well as managed layers. A skill is a `SKILL.md` file anywhere up to six
-directory levels below a skill root, skipping names that start with a dot, including one nested
-inside another skill's directory. Results can therefore depend on who runs the workflow. The run
-records these files as paths and SHA-256 digests, never contents. User-level files, including
-`$HOME/.agents/skills` (`HOME` from the child environment), are detected once per run invocation and
-recorded under `harnesses.<name>.instructionSources`; the run warns once about them and again if
-they change on resume. Project files are detected once per distinct resolved `cwd`, isolation mode,
-env edits and `addDirs` (including each runtime-owned worktree), before the first live call there,
-and recorded in the run's `projectInstructions` list (at most 128 entries, oldest dropped; the first
-detection for a harness and `cwd` in a run invocation replaces its entry, so a resume refreshes it,
-and later detections there add their files to it). Up to 64 skill files are listed per detection;
-the rest are counted, in the user-level warning or in a run warning for project skills.
-`configuration doctor` names the user-level files. None of it enters step identity or replay. Codex
-memories (`CODEX_HOME/memories/memory_summary.md`) do not load by default; they load only when
-`features.memories` is enabled through explicit `config` or an inherited `config.toml`, so they are
-not detected. That key, like other inherit-mode config keys such as `project_doc_max_bytes`, is not
-modelled.
+Codex 0.180.0 still reads the user's `CODEX_HOME/AGENTS.md` (or `AGENTS.override.md`, which replaces
+it unless empty or whitespace-only; blank files contribute nothing), the skills under
+`CODEX_HOME/skills` and `$HOME/.agents/skills`, project `AGENTS.md` or `AGENTS.override.md` and the
+skills under `.agents/skills` in each directory from the nearest Git root down to `cwd` (only `cwd`
+when no `.git` entry exists), and the skills under `cwd`'s own `.codex/skills` (not those of its
+parents), as well as managed layers. A skill is a `SKILL.md` file anywhere up to six directory
+levels below a skill root, skipping names that start with a dot, including one nested inside another
+skill's directory. Codex lists each skill to the model by name and path; the model reads the file
+when it uses the skill. Codex 0.172.0 and older also list its description; 0.180.0 does so only when
+`config` sets `features.omit_skill_descriptions` to `false`. Results can therefore depend on who
+runs the workflow. The run records these files as paths and SHA-256 digests, never contents.
+User-level files, including `$HOME/.agents/skills` (`HOME` from the child environment), are detected
+once per run invocation and recorded under `harnesses.<name>.instructionSources`; the run warns once
+about them and again if they change on resume. Project files are detected once per distinct resolved
+`cwd`, isolation mode, env edits and `addDirs` (including each runtime-owned worktree), before the
+first live call there, and recorded in the run's `projectInstructions` list (at most 128 entries,
+oldest dropped; the first detection for a harness and `cwd` in a run invocation replaces its entry,
+so a resume refreshes it, and later detections there add their files to it). Up to 64 skill files
+are listed per detection; the rest are counted, in the user-level warning or in a run warning for
+project skills. `configuration doctor` names the user-level files. None of it enters step identity
+or replay. Codex memories (`CODEX_HOME/memories/memory_summary.md`) do not load by default; they
+load only when `features.memories` is enabled through explicit `config` or an inherited
+`config.toml`, so they are not detected. That key, like other inherit-mode config keys such as
+`project_doc_max_bytes`, is not modelled.
 
 Codex plugin sync. `codex exec` normally starts a background Git sync of OpenAI's curated plugins:
 it contacts github.com, clones into `CODEX_HOME/.tmp` and outlives the Codex process. Restricted
@@ -173,9 +175,9 @@ as `developer_instructions`.
 
 One path stays open. A prompt that contains `$skill-name` still loads that skill's `SKILL.md` body
 from `$HOME/.agents/skills`, the project's `.agents/skills` or `<cwd>/.codex/skills` (measured on
-Codex 0.157.1 and 0.160.0). So `'none'` does not make results independent of who runs the workflow
-when a prompt can contain such a name, for example through text it quotes. To close it for a file
-you know, disable the file by its absolute path:
+Codex 0.157.1, 0.160.0 and 0.180.0). So `'none'` does not make results independent of who runs the
+workflow when a prompt can contain such a name, for example through text it quotes. To close it for
+a file you know, disable the file by its absolute path:
 `config: { 'skills.config': [{ path: '/abs/path/SKILL.md', enabled: false }] }`.
 
 `'none'` requires restricted isolation and is rejected with `inherit`: inherit loads `config.toml`,
@@ -252,33 +254,35 @@ inherited mode if a CLI rejects the flags.
 
 `npm run test:contract:isolation` after a build is an opt-in local fake-API regression for the
 installed CLIs. It last passed on Linux with Claude 2.1.283, 2.1.290, 2.1.293, 2.1.314, 2.1.335 and
-2.1.357 and with Codex 0.157.1 and 0.160.0. It uses fresh homes and dummy keys. Keep `TMPDIR`
-outside `/tmp/claude-<uid>`, where Claude 2.1.335 and later load no `CLAUDE.md`; the script refuses
-to run there. It confirms hook and project-instruction suppression, explicit
+2.1.357 and with Codex 0.157.1, 0.160.0, 0.165.0, 0.172.0 and 0.180.0. It uses fresh homes and dummy
+keys. Keep `TMPDIR` outside `/tmp/claude-<uid>`, where Claude 2.1.335 and later load no `CLAUDE.md`;
+the script refuses to run there. It confirms hook and project-instruction suppression, explicit
 settings/MCP/plugin/prompt/tool opt-ins, outside-read denial and `addDirs` restoration, protected
 settings-write denial, and Codex's explicit provider override. For restricted Codex it also records,
-without asserting, whether canaries in a user `AGENTS.md`, a user skill description and a project
-`AGENTS.md` reach the request body (`userInstructionsReachedRequest`,
-`projectInstructionsReachedRequest` and `userSkillReachedRequest`, all true on 0.157.1, and the same
-with an explicit `instructions: 'native'`), how `AGENTS.override.md` replaces `AGENTS.md`, that
-discovery runs from the Git root down to `cwd`, and that an empty user-level override falls back to
-`AGENTS.md` while an empty project-level one does not. Whitespace-only files (spaces, tabs,
-newlines) behave the same on 0.157.1: a whitespace-only user override falls back to `AGENTS.md`, a
-whitespace-only project override still replaces `AGENTS.md`, and a blank `AGENTS.md` at either level
-sends no instructions message (`instructionsMessageReachedRequest`, recorded true on the plain
-restricted case so a reworded header shows as a diff). Instruction detection treats blank files
-accordingly, following Rust's `trim` (Unicode White_Space). A change in Codex then shows as a
+without asserting, whether canaries in a user and a project `AGENTS.md` reach the request body and
+whether the request lists a user skill (`userInstructionsReachedRequest`,
+`projectInstructionsReachedRequest` and `userSkillReachedRequest`, all true on every version above,
+and the same with an explicit `instructions: 'native'`), how `AGENTS.override.md` replaces
+`AGENTS.md`, that discovery runs from the Git root down to `cwd`, and that an empty user-level
+override falls back to `AGENTS.md` while an empty project-level one does not. Whitespace-only files
+(spaces, tabs, newlines) behave the same on 0.157.1: a whitespace-only user override falls back to
+`AGENTS.md`, a whitespace-only project override still replaces `AGENTS.md`, and a blank `AGENTS.md`
+at either level sends no instructions message (`instructionsMessageReachedRequest`, recorded true on
+the plain restricted case so a reworded header shows as a diff). Instruction detection treats blank
+files accordingly, following Rust's `trim` (Unicode White_Space). A change in Codex then shows as a
 fixture diff. It asserts that with `instructions: 'none'` none of these canaries and none of the
 skill canaries below reaches the request, the call still reaches the explicit provider, and the real
 `CODEX_HOME` listing and `auth.json` stay unchanged. A probe on 0.157.1 showed that
 `project_doc_max_bytes=0` (spelled `--config` or `-c`) removes only the project canary; the private
 home removes the user file and skill.
 
-On Codex 0.160.0 the probe also records skill roots and memories. In the plain restricted call, a
-skill under the project's `.agents/skills`, one under `$HOME/.agents/skills`, one under the
-project's `.codex/skills` and a nested `CODEX_HOME/skills/group/nested` skill all reach the request,
-and neither `CODEX_HOME/memories/memory_summary.md` nor `MEMORY.md` does. With
-`instructions: 'none'` none of those skills reaches the request.
+The probe also records skill roots and memories, with the same result on every version above. A
+skill counts as reaching the request when the request lists it by name and path. In the plain
+restricted call, a skill under the project's `.agents/skills`, one under `$HOME/.agents/skills`, one
+under the project's `.codex/skills` and a nested `CODEX_HOME/skills/group/nested` skill all reach
+the request. `skillDescriptionsReachedRequest` records whether their descriptions do: true up to
+0.172.0, false on 0.180.0. Neither `CODEX_HOME/memories/memory_summary.md` nor `MEMORY.md` reaches
+it. With `instructions: 'none'` none of those skills reaches the request.
 `codex-instructions-none-skill-mention` records that a prompt naming the three skills outside
 `CODEX_HOME` as `$skill-name` still loads their bodies, and `codex-instructions-none-skill-disabled`
 that `skills.config` entries with `enabled: false` stop that. `codex-restricted-skill-layout` (Git
