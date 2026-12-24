@@ -90,6 +90,9 @@ a new version of a program are:
 
 - Codex shortens the input schema of a tool above 5,000 bytes and drops some of its rules at any
   size, so the whole JSON Schema is in the description. Claude Code shortens descriptions instead.
+- Codex leaves out a tool whose schema has a tuple as JSON Schema draft 7 writes it, and says
+  nothing. A tuple is therefore written with `prefixItems`, and with `items` for a program that does
+  not read that key.
 - Codex skips a hook that it does not trust, and says nothing. It is given the checksum of our hook.
   The flag that switches the check off would also run hooks of a repository that nobody reviewed.
 - Both programs can hide a tool behind a tool search, and both run a tool without asking only when

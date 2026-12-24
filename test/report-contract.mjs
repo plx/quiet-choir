@@ -306,6 +306,20 @@ const cases = {
     });
     assert.deepEqual(result.output, { ok: true, value: tree });
   },
+  /** Shapes that native output refuses, and that a program may refuse in a tool's schema too. */
+  async 'loose-shapes'(program, { report }) {
+    const answer = ['a', { any: [1, null] }, { x: 1 }, { known: 'b', other: 2 }];
+    const { run: result } = await run(program, 'loose-shapes', {
+      schema: z.tuple([
+        z.string(),
+        z.unknown(),
+        z.record(z.string(), z.number()),
+        z.looseObject({ known: z.string() }),
+      ]),
+      script: [report(answer), { text: 'Bye.' }],
+    });
+    assert.deepEqual(result.output, { ok: true, value: answer });
+  },
   /**
    * Claude Code counts the tools it refused in its last event only. So nobody knows the number when
    * the deadline ends it, and `onPermissionDenied: 'fail'` must not read that as none.

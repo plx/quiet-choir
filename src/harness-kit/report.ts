@@ -68,6 +68,28 @@ const annotations = {
 const pollMs = 100;
 
 /**
+ * A schema node with a tuple written so that every program takes it. Draft 7 lists the members of a
+ * tuple in `items`. Codex silently leaves out a tool with such a schema, and newer drafts call it
+ * invalid. They list the members in `prefixItems`; `items` then allows the same members for a
+ * program that ignores that key. The runtime checks the order.
+ */
+function portableTuple(node: JsonValue): JsonValue {
+  if (node === null || typeof node !== 'object' || Array.isArray(node)) return node;
+  const { items, additionalItems, ...rest } = node;
+  if (!Array.isArray(items)) return node;
+  const members = [
+    ...items,
+    ...(additionalItems === undefined || additionalItems === false ? [] : [additionalItems]),
+  ];
+  const distinct = [...new Map(members.map((item) => [JSON.stringify(item), item])).values()];
+  return {
+    ...rest,
+    ...(items.length === 0 ? {} : { prefixItems: items }),
+    items: distinct.length > 1 ? { anyOf: distinct } : (distinct[0] ?? {}),
+  };
+}
+
+/**
  * Wrap a call's JSON Schema as `{ result }`, so that an answer may also be a list or a plain value.
  * Definitions move to the root, where programs look for them, and a reference to the root follows
  * the schema to its new place.
@@ -88,16 +110,18 @@ function wrappedSchema(schema: JsonValue): JsonValue {
   const move = (value: JsonValue): JsonValue =>
     Array.isArray(value)
       ? value.map(move)
-      : map(value, (key, child) =>
-          verbatim.has(key)
-            ? child
-            : byName.has(key)
-              ? map(child, (_name, item) => move(item))
-              : key === '$ref' &&
-                  typeof child === 'string' &&
-                  !/^#\/(?:\$defs|definitions)\//u.test(child)
-                ? child.replace(/^#/u, '#/properties/result')
-                : move(child),
+      : portableTuple(
+          map(value, (key, child) =>
+            verbatim.has(key)
+              ? child
+              : byName.has(key)
+                ? map(child, (_name, item) => move(item))
+                : key === '$ref' &&
+                    typeof child === 'string' &&
+                    !/^#\/(?:\$defs|definitions)\//u.test(child)
+                  ? child.replace(/^#/u, '#/properties/result')
+                  : move(child),
+          ),
         );
   const moved = move(schema);
   const { $schema, $defs, definitions, ...result } =

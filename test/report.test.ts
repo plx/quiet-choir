@@ -1156,6 +1156,29 @@ describe('the helper', () => {
     });
   });
 
+  it('writes a tuple so that Codex keeps the tool', () => {
+    const shown = (schema: z.ZodType) =>
+      (
+        reportTools(z.toJSONSchema(schema, { target: 'draft-7' }) as JsonValue) as {
+          tools: { inputSchema: { properties: { result: unknown } } }[];
+        }
+      ).tools[0]?.inputSchema.properties.result;
+    const [text, number] = [{ type: 'string' }, { type: 'number' }];
+    expect(shown(z.tuple([z.string(), z.number(), z.string()]))).toEqual({
+      type: 'array',
+      prefixItems: [text, number, text],
+      items: { anyOf: [text, number] },
+      minItems: 3,
+      maxItems: 3,
+    });
+    expect(shown(z.object({ items: z.tuple([z.string()]).rest(z.number()) }))).toMatchObject({
+      properties: { items: { prefixItems: [text], items: { anyOf: [text, number] }, minItems: 1 } },
+    });
+    expect(shown(z.tuple([z.string()]))).toMatchObject({ prefixItems: [text], items: text });
+    expect(shown(z.tuple([]))).toEqual({ type: 'array', items: {}, maxItems: 0 });
+    expect(shown(z.literal([1, 2]))).toEqual({ type: 'number', enum: [1, 2] });
+  });
+
   it('starts from the file next to it, with an empty NODE_OPTIONS', () => {
     const { command, args, env } = reportServer('/attempt');
     expect(command).toBe(process.execPath);
