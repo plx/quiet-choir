@@ -11,6 +11,9 @@ export default defineConfig({
     globalSetup: ['test/setup/state-guard.ts'],
     setupFiles: ['test/setup/storage-sync.ts'],
     sequence: { sequencer: DurationSequencer },
+    // Node loads the coverage provider itself. `--merge-reports` restores every module that Vitest
+    // transformed in the shards without its code, so there the provider would have no exports.
+    server: { deps: { external: [/\/test\/setup\/coverage-provider\.ts$/u] } },
     coverage: {
       exclude: ['src/**/*.d.ts'],
       include: ['src/**/*.ts'],

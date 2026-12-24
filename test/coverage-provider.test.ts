@@ -2,7 +2,7 @@ import v8 from '@vitest/coverage-v8';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { register } from 'tsx/esm/api';
 import { describe, expect } from 'vitest';
 import type { CoverageProvider, CoverageProviderModule, Vitest } from 'vitest/node';
@@ -90,6 +90,12 @@ describe('coverage provider', () => {
       provider: 'custom',
       customProviderModule: 'test/setup/coverage-provider.ts',
     });
+  });
+
+  it('is loaded by Node, because --merge-reports restores transformed modules without their code', () => {
+    const external = vitestConfig.test?.server?.deps?.external ?? [];
+    const path = fileURLToPath(new URL('./setup/coverage-provider.ts', import.meta.url));
+    expect(external.some((pattern) => pattern instanceof RegExp && pattern.test(path))).toBe(true);
   });
 
   it('gives the report of the V8 provider, but converts the copies of a module once', async ({
