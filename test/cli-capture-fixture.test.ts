@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { describe, expect, type TestContext } from 'vitest';
+import { describe, expect, vi, type TestContext } from 'vitest';
 import {
   it,
   type CapturedCommand,
@@ -27,6 +27,12 @@ function captureErrors(onTestFailed: TestContext['onTestFailed'], into: string[]
     into.push(...(task.result?.errors ?? []).map((error) => error.message));
   });
 }
+
+/** Whether a spy still replaces `write` on either standard stream. */
+const streamsAreCaptured = (): boolean =>
+  [process.stdout, process.stderr].some((stream) =>
+    vi.isMockFunction(Reflect.get(stream, 'write')),
+  );
 
 /** A command that logs `stdout`, errors `stderr` and sets `exitCode`, after `before` settles. */
 function fake(
@@ -74,7 +80,9 @@ it('captures the stdout, stderr and exit code of one call and resets process.exi
   expect(output).toEqual({
     error: undefined,
     stdout: 'out\n{ value: 1 }',
+    stdoutWrites: ['out\n', '{ value: 1 }\n'],
     stderr: 'err',
+    stderrWrites: ['err\n'],
     exitCode: 3,
   });
   expect(process.exitCode).toBeUndefined();
@@ -89,6 +97,34 @@ it('returns a thrown error and restores the console', async ({ cli }) => {
   expect(output.error).toBe(failure);
   expect(output.stdout).toBe('');
   expect(console.log).toBe(originalLog);
+});
+
+it('with streams, captures raw writes in order with console lines and restores both streams', async ({
+  cli,
+}) => {
+  const command: RunnableCommand = {
+    run() {
+      process.stdout.write('{"raw":1}\n');
+      console.log('line');
+      process.stdout.write(Buffer.from('é\n'));
+      console.error('warning');
+      process.stderr.write('raw error\n');
+      return Promise.reject(new Error('boom'));
+    },
+  };
+  const output = await cli.run(command, [], { streams: true });
+  expect(output).toMatchObject({
+    stdout: 'line',
+    stdoutWrites: ['{"raw":1}\n', 'line\n', 'é\n'],
+    stderr: 'warning',
+    stderrWrites: ['warning\n', 'raw error\n'],
+  });
+  expect(streamsAreCaptured()).toBe(false);
+
+  // Without the option the streams are left alone, so nothing else that writes to them is lost.
+  let captured: boolean | undefined;
+  await cli.run(fake({ onStart: () => (captured = streamsAreCaptured()) }));
+  expect(captured).toBe(false);
 });
 
 it('refuses a second call while one is in flight', async ({ cli }) => {
@@ -127,6 +163,8 @@ it.fails(
             stale.settled = true;
           },
         }),
+        [],
+        { streams: true },
       );
       // This continuation runs after the test has timed out, as cli.test.ts bodies did.
       await cli.run(fake({ stdout: ['stale-follow-up'], exitCode: 76 }));
@@ -141,6 +179,7 @@ it.fails(
 
 it('drained that command before this test and refuses the stale handle', async ({ cli }) => {
   expect(stale.settled).toBe(true);
+  expect(streamsAreCaptured()).toBe(false);
   expect(process.exitCode).toBeUndefined();
   expect(stale.errors).toHaveLength(1);
   expect(stale.errors[0]).toMatch(/^Test timed out in 50ms/u);
