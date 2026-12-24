@@ -164,11 +164,12 @@ export const local = defineDecisionProvider({
 
 The transport gets `request` (`model`, `state`, `questions` and the ready-made wire `body`) and a
 context with the step's `signal` and `idempotencyKey` (null unless the provider declares
-`idempotencyKey`). It returns `{ body, rawText? }` in wire shape, where each answer carries its
-question's `type`. Throw a `DecisionError` for a provider failure and a `ConfigurationError` for
-missing configuration. A declaration is plain frozen data, checked structurally, so a CLI workflow
-that loads its own copy of the subpath still works. Bump `revision` when the provider's answers
-change meaning: it is part of every decision's identity.
+`idempotencyKey`). Every attempt gets its own copy of `request`, so what a transport changes in it
+does not reach a retry. The transport returns `{ body, rawText? }` in wire shape, where each answer
+carries its question's `type`. Throw a `DecisionError` for a provider failure and a
+`ConfigurationError` for missing configuration. A declaration is plain frozen data, checked
+structurally, so a CLI workflow that loads its own copy of the subpath still works. Bump `revision`
+when the provider's answers change meaning: it is part of every decision's identity.
 
 ## Configuration
 

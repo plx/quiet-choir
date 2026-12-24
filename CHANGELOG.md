@@ -2,6 +2,10 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Send the original request again when a decision transport changed its own (#937). Every attempt of
+  `ctx.decide` got the same `state`, `questions` and `body.state` objects, so what a custom provider
+  changed in them reached the next attempt, and a change of the questions reached the check of the
+  answer. Each attempt now gets its own copy. `jevCompatible` does not change its request.
 - Repeat a GitHub write under the recommended retry when a retry helps (#935; amends ADR 0046). With
   `retry: { maxAttempts: 3, on: ['process', 'timeout'] }`, `pr.merge` and `pr.close` failed at once
   on errors that say "a retry finds the merge" or "a retry reads it again", because these had kind
