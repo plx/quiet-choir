@@ -481,6 +481,9 @@ Two more messages are `overloaded`, only as whole messages, because they carry n
   `server_is_overloaded` alone, from an HTTP 503 or a failed stream.
 
 The rule above still holds: only the start of Codex's own text counts. A message in JSON is the
-server's body, and a status inside it is not read. Everything else stays `unknown`. That includes
+server's body, and a status inside it is not read. One limit remains: Codex prints a few server
+messages without a prefix of its own, such as one with the code `invalid_prompt`. If such a message
+itself starts with one of these prefixes, it is read the same way, and so is a server message that
+is exactly one of the two sentences, also in JSON. Everything else stays `unknown`. That includes
 the 404 for an unknown model on 0.170.0 and 0.180.0, which print the server's sentence alone, and
 the messages for a spent quota and an exhausted plan window. Settling does not change.

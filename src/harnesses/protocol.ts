@@ -105,7 +105,8 @@ function apiError(value: unknown, depth = 0): ApiError {
 
 // Fixed codex-cli phrasings, the same on 0.157.1, 0.160.0, 0.170.0 and 0.180.0. Match prefixes or
 // whole messages only, never arbitrary substrings, so text quoted inside an unrelated error cannot
-// change its classification.
+// change its classification. Codex prints a few server messages without a prefix of its own; one that
+// itself starts with such a prefix is read the same way.
 const codexRateLimit = /^rate limit exceeded/iu;
 const codexRateLimitReconnect = /^Reconnecting\.\.\. \d+\/\d+ \(rate limit exceeded/iu;
 const codexStatus = /^(?:unexpected status|exceeded retry limit, last status:) (\d{3}) /u;

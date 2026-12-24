@@ -202,9 +202,10 @@ Subdirectory review files are not read under `test/` or `examples/`, so their ch
 - Tests make no network requests and no paid model calls (only the opt-in contract scripts may), and
   never write into the real `${XDG_STATE_HOME:-~/.local/state}/quiet-choir`.
 - Captures under `test/fixtures/harness*/` change only through `npm run test:contract -- --refresh`
-  (the synthetic overloaded-500 and overloaded-529 captures are never refreshed), and are sanitized:
-  session, UUID and tool IDs and local paths replaced, and no credentials or private prompt content.
-  A credential, a decision-host URL or a token in any checked-in file is Important.
+  (it never rewrites the captures that `test/fixtures/harness/README.md` names, such as the
+  synthetic `claude-overloaded-*` and the `codex-*-0-157-1` ones), and are sanitized: session, UUID
+  and tool IDs and local paths replaced, and no credentials or private prompt content. A credential,
+  a decision-host URL or a token in any checked-in file is Important.
 - `*-contract.mjs` scripts are opt-in, run against installed CLIs, and some make paid calls. They
   must never be wired into `npm run check`, `npm test` or CI.
 - A behavior change that deletes, skips or loosens the assertion that covered the old behavior,
