@@ -618,7 +618,8 @@ exits 130; the next tick or `resume` continues from completed steps. Tick's own 
 same suspension, but it lets running agent calls and commands finish first. An embedder opts in by
 aborting `RunOptions.signal` (or, to let them finish, `RunOptions.drainSignal`) with
 `RunInterruptedError`; any other abort reason, or a workflow-scoped `CancelledError`, saves
-`cancelled`. To end a live run on purpose use `workflow cancel RUN`, which signals only its
+`cancelled`. A body that throws an error of its own in place of the interruption does not change
+that. To end a live run on purpose use `workflow cancel RUN`, which signals only its
 identity-verified local owner and makes it save `cancelled` (see
 [operating runs](operating-runs.md)). stderr prints “Send again to force.” Cancelled steps record
 `cancelledBy`; inspect `rootCause` to identify an initiating failure instead of reading cancellation

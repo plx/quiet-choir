@@ -48,6 +48,12 @@
   Such a link is now removed, with any version of Git; newer ones refused to reset the checkout. In
   a repository with submodules, the setting `submodule.recurse` no longer makes the steps on a
   handle fail.
+- Keep a run resumable after Ctrl-C or SIGTERM when its body replaces the interruption by an error
+  of its own (#956; amends ADR 0029). Such a run was saved `failed`, and tick never resumed it. It
+  is now `suspended` and due at once, and `cancelled` after `workflow cancel` or another abort of
+  `RunOptions.signal`. This is the rule of tick's deadline. A step that had failed by itself still
+  fails the run. A body that listens to `ctx.signal` and throws its own error on the abort no longer
+  ends `failed` either.
 - Run a map item or a child again when it was refused more work because the run had already failed
   (#954; amends ADR 0008 and 0029). An item of an `onError: 'return'` map that caught
   `Workflow is closed` and returned a fallback was saved with the fallback, and a resume never ran

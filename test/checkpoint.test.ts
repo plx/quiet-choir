@@ -8,6 +8,7 @@ import {
   CheckpointError,
   defineWorkflow,
   readRun,
+  RunInterruptedError,
   RunRefusedError,
   runWorkflow,
   writeAnswer,
@@ -161,6 +162,36 @@ it('recovers the ordered queue for a later save, aborts new work, and retains a 
   expect(resumed.output).toBe('next');
   expect(action).toHaveBeenCalledTimes(1);
   expect(next).toHaveBeenCalledTimes(1);
+});
+
+it('fails a run whose checkpoint write failed, also when a signal had left work out', async () => {
+  let failures = 0;
+  vi.mocked(store.writeRun).mockImplementation((directory, record) => {
+    if (record.steps['effect']?.status === 'completed' && failures++ < 3)
+      return Promise.reject(ioError('EIO'));
+    return actualStore.writeRun(directory, record);
+  });
+  const signal = new AbortController();
+  const definition = workflow(async (ctx) => {
+    const effect = ctx.step('effect', {
+      input: null,
+      schema: z.string(),
+      run: () => {
+        signal.abort(new RunInterruptedError());
+        return 'done';
+      },
+    });
+    await ctx
+      .step('refused', { input: null, schema: z.string(), run: () => 'no' })
+      .catch(() => undefined);
+    return effect;
+  });
+  await expect(
+    runWorkflow(definition, { ...options(), signal: signal.signal }),
+  ).rejects.toMatchObject({ cause: { name: 'CheckpointError' } });
+  const saved = await readRun({ stateDir, runId: 'run' });
+  expect(saved).toMatchObject({ status: 'failed', steps: { effect: { status: 'completed' } } });
+  expect(saved.interruptedBy).toBeUndefined();
 });
 
 it('keeps the domain error first when failure saves and lock release all fail', async () => {

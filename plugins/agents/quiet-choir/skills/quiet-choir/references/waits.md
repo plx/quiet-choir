@@ -243,16 +243,17 @@ them: use `workflow start --resume --run-id RUN`, which returns at once, and fol
 the others.
 
 A first SIGINT/SIGTERM/SIGHUP to execute, resume or tick stops running calls and commands too and
-saves the same resumable suspension (and execute/resume still exit 130). Explicit or workflow-scoped
-cancellation still saves `cancelled`, which tick never retries. `--claim-margin` (same syntax;
-default 10% of --timeout; `0ms` disables; must be smaller than --timeout) stops new claims once less
-than the margin remains: ready runs are left untouched and reported as skipped `deadline`, and
---watch ends there. Inside the margin tick still reads records (terminal runs observed, not-due runs
-not due) but checks no locks, orphans or sources, so a due run is `deadline` with its nextWakeAt;
-after the timeout it reads no more, and each unreported run is `deadline` with a message and no
-nextWakeAt. Size --timeout for the longest `ctx.step` callback and worktree setup: a longer one is
-started again by each tick. No process runs after tick exits. For periodic operation, install a
-user-authorized cron or launchd task using absolute paths and a working PATH, for example:
+saves the same resumable suspension (and execute/resume still exit 130), also when the body caught
+the interruption and threw an error of its own. Explicit or workflow-scoped cancellation still saves
+`cancelled`, which tick never retries. `--claim-margin` (same syntax; default 10% of --timeout;
+`0ms` disables; must be smaller than --timeout) stops new claims once less than the margin remains:
+ready runs are left untouched and reported as skipped `deadline`, and --watch ends there. Inside the
+margin tick still reads records (terminal runs observed, not-due runs not due) but checks no locks,
+orphans or sources, so a due run is `deadline` with its nextWakeAt; after the timeout it reads no
+more, and each unreported run is `deadline` with a message and no nextWakeAt. Size --timeout for the
+longest `ctx.step` callback and worktree setup: a longer one is started again by each tick. No
+process runs after tick exits. For periodic operation, install a user-authorized cron or launchd
+task using absolute paths and a working PATH, for example:
 
 ```cron
 * * * * * cd /absolute/project && /absolute/node /absolute/quiet-choir/bin/run.js workflow tick --state-dir /absolute/state --json >> /absolute/tick.log 2>&1

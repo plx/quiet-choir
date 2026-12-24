@@ -2,8 +2,9 @@
 
 - Status: accepted
 - Issue: #199; amended by #288 (`workflow cancel`, ADR 0039), by #23 on 2026-12-24 (tick's deadline
-  lets running agent calls and commands finish) and by #954 on 2026-12-24 (a refused step also
-  counts for an item that only waits for it)
+  lets running agent calls and commands finish), by #954 on 2026-12-24 (a refused step also counts
+  for an item that only waits for it) and by #956 on 2026-12-24 (a body that replaces a signal's
+  interruption by its own error)
 
 ## Context
 
@@ -37,9 +38,10 @@ signal's reason is the marker does it save, after the drain:
 The runner still rejects with `WorkflowRunError`, and the executor maps a saved `suspended` run with
 `interruptedBy` to `workflow.interrupted` (exit 130), so `execute`, `resume` and embedders see the
 same rejection and exit as before. A workflow-scoped `CancelledError`, an unmarked abort and an
-explicit failure still save `cancelled` or `failed`, even when a marked signal also fired. The
-forced second signal is unchanged; the `running` record it can leave is covered by tick's stale
-recovery.
+explicit failure still save `cancelled` or `failed`, even when a marked signal also fired. (Narrowed
+for an explicit failure by the
+[#956 amendment](#amendment-a-signal-follows-the-same-rule-for-the-bodys-own-error-956).) The forced
+second signal is unchanged; the `running` record it can leave is covered by tick's stale recovery.
 
 The interrupted suspension keeps `staleRecovery`. A clean suspension or completion removes it
 because they show the run can progress; an interruption shows nothing. The counter only grows on a
@@ -113,7 +115,8 @@ commands whose process has started finish within their own time limits and are s
   run, an item and a frame. If the error was the body's own after all, the next tick meets it again,
   and then the run fails. A step that failed by itself still fails the run. After a signal, the run
   keeps the narrower test above: a body that throws its own error instead of a refusal ends
-  `failed`.
+  `failed`. (Superseded by the
+  [#956 amendment](#amendment-a-signal-follows-the-same-rule-for-the-bodys-own-error-956).)
 - An item or a child with `onError: 'return'` whose session ended after the deadline is settled as
   usual, whether it succeeded or failed. A refused item of a `cancelSiblings` map does not stop its
   siblings' sessions. An operation that comes after the body has ended, because another branch was
@@ -161,3 +164,26 @@ run has failed
 The runtime does not see a promise that the workflow makes itself. When the items share the result
 of an async helper that calls the step, only the item that called the helper is marked. Run such
 shared work before the map.
+
+## Amendment: a signal follows the same rule for the body's own error (#956)
+
+Accepted 2026-12-24.
+
+**Problem.** After a signal, a run was saved as interrupted only when the error that ended it was a
+cancellation, or led to one through its `cause`. A body that caught the refusal of its next step and
+threw an error of its own ended `failed`, so tick never resumed the run, although Ctrl-C or SIGTERM
+was the reason. After `workflow cancel` it was `failed` and not `cancelled`.
+
+**Decision.** `RunOptions.signal` gets the rule of the deadline (`failedByStop`): when work was left
+out, a failure that names no step counts as the stop's. The abort reason then decides as before:
+`suspended` and due now for a `RunInterruptedError`, `cancelled` for any other reason.
+
+- A step that failed by itself before the signal still fails the run, and so does a body that throws
+  when nothing was left out. A step that fails after the signal counts as stopped, as before.
+- A body that read `ctx.signal` counts as one whose work was left out, as at the deadline. So a body
+  that turns the abort of `ctx.signal` into an error of its own no longer ends `failed`.
+- A failed checkpoint write also stops the run, and is still saved as a failure.
+
+**Consequences.** If the error was the body's own after all, the next execution meets it again and
+then the run fails, at the cost of one more start. After `workflow cancel` nothing starts the run
+again, and the error is not saved: the run reports the cancel.

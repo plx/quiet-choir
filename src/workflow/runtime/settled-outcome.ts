@@ -1,6 +1,7 @@
 /**
  * The settle rules a settled map item and an `onError: 'return'` child frame share, so the two
- * cannot drift (ADR 0007, ADR 0008). The run shares {@link failedByDrain} with them (ADR 0029).
+ * cannot drift (ADR 0007, ADR 0008). {@link failedByStop} is their rule and the run's for a failure
+ * that a stop may have caused (ADR 0029).
  */
 import {
   CancelledError,
@@ -63,18 +64,26 @@ export function cancelledOrigin(origin: {
 }
 
 /**
- * Whether a drain (`RunOptions.drainSignal`), and not the run, item or frame itself, may have caused
- * this failure: the drain left work of `scope` out, and the failure is a cancellation or names no
- * step. The body can have caught a refusal and thrown an error of its own. Such a failure is never
- * saved as the outcome; the next execution runs the item or the frame again, or goes on with the
- * run. @internal
+ * Whether a stop of the run (`RunOptions.signal` or `drainSignal`), and not the run, item or frame
+ * itself, may have caused this failure: the stop left work of `scope` out, and the failure is a
+ * cancellation or names no step. The body can have caught a refusal and thrown an error of its own.
+ * Such a failure is never saved as the outcome; the next execution runs the item or the frame again,
+ * or goes on with the run. @internal
  */
-export function failedByDrain(error: unknown, scope: ScopeState, origins: FailureOrigins): boolean {
-  if (scope.running.aborted || !scope.signal.aborted) return false;
+export function failedByStop(error: unknown, scope: ScopeState, origins: FailureOrigins): boolean {
+  if (!scope.signal.aborted) return false;
   const origin = origins.find(error);
   // An item can wait for an operation that another item started: then only the other is unfinished.
   if (rememberedError(origin) instanceof CancelledError) return true;
   return scope.unfinished && (origin.stepId === null || cancelledOrigin(origin));
+}
+
+/**
+ * {@link failedByStop} for a drain alone. No item or frame settles after a cancellation, so only a
+ * drain needs the question there. @internal
+ */
+export function failedByDrain(error: unknown, scope: ScopeState, origins: FailureOrigins): boolean {
+  return !scope.running.aborted && failedByStop(error, scope, origins);
 }
 
 /** The origin a settled failure is saved with. @internal */

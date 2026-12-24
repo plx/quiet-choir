@@ -513,8 +513,11 @@ run that a signal interrupted while it was parking a long sleep or a question-on
 at once: the next tick imports it and it parks again, at the cost of one extra import. A new
 execution clears `interruptedBy`. Explicit or workflow-scoped cancellation (a `CancelledError`, or
 an embedder abort with any other reason) still saves `cancelled`, and a failure saves `failed`; tick
-never retries either. A signal differs from the deadline in one case: a body that throws an error of
-its own instead of the refusal of its next step ends `failed`. Embedders opt in by aborting
+never retries either. A body that catches the interruption and throws an error of its own changes
+none of this, with or without the interruption as its `cause`: the run is `suspended`, or
+`cancelled` after a cancel. If that error was the body's own after all, the next execution meets it
+again and the run fails. A step that had failed by itself before the signal, and a body that fails
+when the signal kept it from nothing, still save `failed`. Embedders opt in by aborting
 `RunOptions.signal` with a `RunInterruptedError`, or `RunOptions.drainSignal` to stop as tick does
 at its deadline. See [ADR 0029](decisions/0029-persist-interruptions-as-resumable-suspensions.md).
 

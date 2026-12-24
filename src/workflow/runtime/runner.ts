@@ -253,7 +253,7 @@ import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
 import { CancelledError, FailureOrigins, errorMessage, rememberedError } from './fan-out.js';
 import { createMap, settledMapChange } from './map.js';
-import { failedByDrain } from './settled-outcome.js';
+import { failedByStop } from './settled-outcome.js';
 import { settledTemplateWarnings } from './settled-templates.js';
 import { attemptSignal, ExecutionScopes } from './scopes.js';
 import { NameScopes } from './names.js';
@@ -5108,9 +5108,12 @@ export async function runWorkflow<
       closed = true;
       const cancelled =
         errorKind(caught) === 'cancelled' || errorKind(origins.find(caught).error) === 'cancelled';
-      // After a drain, a body can also have replaced a refusal by an error of its own.
+      // The body can also have replaced a refusal by an error of its own. A failed checkpoint write
+      // stops the run too, and is never the caller's stop.
       let interruption =
-        cancelled || failedByDrain(caught, scopes.root, origins) ? callerStop() : undefined;
+        cancelled || (checkpointProblems.length === 0 && failedByStop(caught, scopes.root, origins))
+          ? callerStop()
+          : undefined;
       record.rootCause = interruption
         ? { stepId: null, error: message(interruption.reason), errorKind: null, effect: null }
         : origins.root(caught, rootCauseKind);

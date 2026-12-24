@@ -9,6 +9,7 @@ import {
   WorkflowRunError,
   z,
   type WorkflowClock,
+  type WorkflowContext,
 } from '../src/index.js';
 import { it, type RunScope } from './setup/state-dir.js';
 
@@ -182,7 +183,7 @@ describe('marked run interruptions', () => {
   });
 });
 
-describe('unmarked aborts and explicit failures', () => {
+describe('unmarked aborts', () => {
   it('save cancelled for an abort whose reason is a plain Error', async ({ stateDir, runs }) => {
     const error = await interrupt(stateDir, runs, interruptible(), new Error('Embedder stop.'));
     expect(error).toBeInstanceOf(WorkflowRunError);
@@ -212,40 +213,133 @@ describe('unmarked aborts and explicit failures', () => {
     expect(saved.status).toBe('cancelled');
     expect(saved.interruptedBy).toBeUndefined();
   });
+});
 
-  it('save failed for an explicit failure even when a marked signal also fired', async ({
-    stateDir,
-    runs,
-  }) => {
-    const waiting = deferred();
+// Issue #956: the body may hide the stop behind an error of its own.
+describe('a body that replaces the stop by its own error', () => {
+  /** What the body does while the signal comes, and how it learns of the stop. */
+  const hides = {
+    'the refusal of its next step': async (ctx: WorkflowContext, stop: () => void) => {
+      await ctx.step('first', { input: null, schema: z.null(), run: () => (stop(), null) });
+      await ctx.step('second', { input: null, schema: z.null(), run: () => null });
+    },
+    'a step that the signal stopped': async (ctx: WorkflowContext, stop: () => void) => {
+      await ctx.step('first', {
+        input: null,
+        schema: z.null(),
+        run: async ({ signal }) => {
+          stop();
+          signal.throwIfAborted();
+          await Promise.resolve();
+          return null;
+        },
+      });
+    },
+    'the abort of ctx.signal': async (ctx: WorkflowContext, stop: () => void) => {
+      const { signal } = ctx;
+      stop();
+      await Promise.resolve();
+      signal.throwIfAborted();
+    },
+  };
+  const cases = Object.entries(hides).flatMap(([what, body]) =>
+    (
+      [
+        ['suspended', new RunInterruptedError('Shutting down.')],
+        ['cancelled', new Error('Cancelled by the operator.')],
+      ] as const
+    ).flatMap(([status, reason]) =>
+      [true, false].map((withCause) => ({ what, body, status, reason, withCause })),
+    ),
+  );
+  it.for(cases)(
+    'saves $status after $what (cause: $withCause)',
+    async ({ body, status, reason, withCause }, { stateDir, runs }) => {
+      let controller: AbortController | undefined = new AbortController();
+      const definition = defineWorkflow({
+        name: 'hides',
+        version: '1',
+        input: z.null(),
+        output: z.string(),
+        async run(ctx) {
+          try {
+            await body(ctx, () => controller?.abort(reason));
+          } catch (cause) {
+            throw new Error('it went wrong', withCause ? { cause } : undefined);
+          }
+          return 'done';
+        },
+      });
+      const { signal } = controller;
+      await expect(runs.run(definition, { ...options(stateDir), signal })).rejects.toMatchObject({
+        name: 'WorkflowRunError',
+        message: reason.message,
+      });
+      const saved = await readRun(options(stateDir));
+      expect(saved.status).toBe(status);
+      if (status === 'suspended') {
+        expect(saved).toMatchObject({
+          error: null,
+          rootCause: null,
+          interruptedBy: { reason: 'Shutting down.' },
+        });
+        expect(saved.nextWakeAt).toBeLessThanOrEqual(Date.now());
+      } else
+        expect(saved).toMatchObject({
+          error: reason.message,
+          rootCause: { stepId: null, error: reason.message },
+        });
+      controller = undefined;
+      expect(await runs.run(definition, { ...options(stateDir), resume: true })).toMatchObject({
+        status: 'completed',
+        output: 'done',
+      });
+    },
+  );
+
+  it.for([
+    [
+      'a step had failed by itself, although the signal then stopped another one',
+      async (ctx: WorkflowContext, stop: () => void) => {
+        const failure: unknown = await ctx
+          .step('own', {
+            input: null,
+            schema: z.null(),
+            run: () => Promise.reject(new Error('own failure')),
+          })
+          .catch((error: unknown) => error);
+        await hides['a step that the signal stopped'](ctx, stop).catch(() => undefined);
+        throw failure;
+      },
+      { error: 'own failure', rootCause: { stepId: 'own' } },
+    ],
+    [
+      'its own error came when nothing was left out',
+      async (ctx: WorkflowContext, stop: () => void) => {
+        await ctx.step('last', { input: null, schema: z.null(), run: () => (stop(), null) });
+        throw new Error('bad plan');
+      },
+      { error: 'bad plan', rootCause: { stepId: null } },
+    ],
+  ] as const)('saves failed when %s', async ([, body, expected], { stateDir, runs }) => {
+    const controller = new AbortController();
     const definition = defineWorkflow({
-      name: 'explicit-failure',
+      name: 'fails',
       version: '1',
       input: z.null(),
       output: z.null(),
-      // Application code that turns the abort into its own ordinary error.
-      run: (ctx) =>
-        new Promise<null>((_resolve, reject) => {
-          ctx.signal.addEventListener(
-            'abort',
-            () => {
-              reject(new Error('application failure'));
-            },
-            { once: true },
-          );
-          waiting.resolve();
-        }),
+      async run(ctx) {
+        await body(ctx, () => {
+          controller.abort(new RunInterruptedError());
+        });
+        return null;
+      },
     });
-    const controller = new AbortController();
-    const pending = runs
-      .run(definition, { ...options(stateDir), signal: controller.signal })
-      .catch((error: unknown) => error);
-    await waiting.promise;
-    controller.abort(new RunInterruptedError());
-    const error = await pending;
-    expect(error).toBeInstanceOf(WorkflowRunError);
+    await expect(
+      runs.run(definition, { ...options(stateDir), signal: controller.signal }),
+    ).rejects.toBeInstanceOf(WorkflowRunError);
     const saved = await readRun(options(stateDir));
-    expect(saved).toMatchObject({ status: 'failed', error: 'application failure' });
+    expect(saved).toMatchObject({ status: 'failed', ...expected });
     expect(saved.interruptedBy).toBeUndefined();
   });
 });
