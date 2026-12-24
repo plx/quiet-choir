@@ -216,17 +216,22 @@ function stepCandidates(
   history.forEach((attempt, index) => {
     if (attempt.finishedAt === null) return;
     const latest = index === history.length - 1;
+    // A later execution may have ended the step with this attempt's report, and the attempt keeps the
+    // time when its session ended.
+    const reported = attempt.report?.accepted !== undefined;
+    const at = (reported && latest ? step.finishedAt : null) ?? attempt.finishedAt;
+    const execution = reported ? executionAt(record, at) : attempt.execution;
     if (attempt.status === 'completed') {
       // Produced on a later read, under the same key, once its cleanup warning is final.
       if (latest && step.status === 'completed' && cleanupPending(record, step, attempt, stale))
         return;
       result.push({
         key: `attempt\u0000${id}\u0000${String(attempt.attempt)}\u0000completed`,
-        execution: attempt.execution,
+        execution,
         rank: 1,
         fields: {
           ...common,
-          t: attempt.finishedAt,
+          t: at,
           ev: 'step.completed',
           ms: attempt.durationMs ?? undefined,
           costUsd: attempt.usage?.costUsd,
@@ -247,11 +252,11 @@ function stepCandidates(
       const settled = step.status === 'settled-failed' && latest;
       result.push({
         key: `attempt\u0000${id}\u0000${String(attempt.attempt)}\u0000${settled ? 'settled' : 'failed'}`,
-        execution: attempt.execution,
+        execution,
         rank: 1,
         fields: {
           ...common,
-          t: attempt.finishedAt,
+          t: at,
           ev: settled ? 'step.settled' : 'step.failed',
           attempt: attempt.attempt,
           // The kind this attempt recorded, which can differ from the step's last one.

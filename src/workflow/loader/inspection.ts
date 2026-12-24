@@ -28,6 +28,7 @@ import { summarizeUsage } from '../runtime/usage-summary.js';
 import { latestRateLimits, type RateLimitSummary } from '../runtime/rate-limit.js';
 import type { RunBudgetStop } from '../runtime/run-budget.js';
 import { recordWarnings } from '../runtime/record-warnings.js';
+import { savedReports, type SavedReportNotice } from '../runtime/saved-report.js';
 import { classifyRecovery } from '../runtime/recovery-decision.js';
 import { summarizeDecisionStep, type DecisionStepSummary } from '../runtime/decision-summary.js';
 import { brandError, isBranded } from '../runtime/error-brand.js';
@@ -233,6 +234,12 @@ export interface RunSummary {
   readonly configuration?: readonly ConfigurationEntry[];
   /** The configuration layers that `--skip-config` leaves out. The key is absent without any. */
   readonly skipConfig?: readonly 'project'[];
+  /**
+   * The unfinished agent steps that a resume may finish with a report of their last session, without
+   * a new one: an `accepted` report as it is, a refused one if only the step's schema changes and
+   * accepts it. The key is absent when there is none, and while the run is running.
+   */
+  readonly savedReports?: readonly SavedReportNotice[];
   /** The last 5 `log`, `phase` and `wait.tolerated` (tolerated poll error) entries, as stored. */
   readonly recent: readonly RunEvent[];
   /** The latest accepted code changes, at most 5, as stored; a map entry names its settled map. */
@@ -566,6 +573,9 @@ export function summarizeRun(
       .sort()
       .at(-1) ?? run.updatedAt;
   const rateLimits = latestRateLimits(entries);
+  const status = stale(run, ownership) ? 'stale' : run.status;
+  // While a run is running, its owner still finishes the step itself.
+  const reports = status === 'running' ? [] : savedReports(run);
   const drift = recordSchemaDrift(run);
   return {
     children: summarizeChildren(run),
@@ -574,7 +584,7 @@ export function summarizeRun(
     id: run.id,
     workflow: { name: run.workflow.name, version: run.workflow.version },
     ...(run.launch?.package === undefined ? {} : { package: { ...run.launch.package } }),
-    status: stale(run, ownership) ? 'stale' : run.status,
+    status,
     recordedStatus: run.status,
     nextWakeAt: run.nextWakeAt ?? null,
     interruptedBy: run.interruptedBy ?? null,
@@ -647,6 +657,7 @@ export function summarizeRun(
     ...(run.budgetStop ? { budgetStop: run.budgetStop } : {}),
     ...(run.configuration ? { configuration: run.configuration } : {}),
     ...(run.launch?.policy?.skipConfig ? { skipConfig: run.launch.policy.skipConfig } : {}),
+    ...(reports.length ? { savedReports: reports } : {}),
     recent,
     codeChanges: (run.codeChanges ?? []).slice(-5),
     warnings: [

@@ -244,8 +244,8 @@ The agent's last message is not in the result of a call that reports, not even o
 transcript has it.
 
 The verdict is in the run record before the agent reads "Accepted": see `report` in the attempt's
-history. A resume does not use it yet. After a crash between the report and the end of the step, the
-step runs again.
+history. So a report can outlive its session: see
+[what a resume does with a saved report](#what-a-resume-does-with-a-saved-report).
 
 A subagent sees the tools too, but its report is refused and does not count. Claude Code ends right
 after an accepted report. Codex asks its model once more, so each of its report calls costs one
@@ -262,6 +262,56 @@ themselves.
 these cases against a scripted model on this machine, with fake keys and at no cost. Run it before
 you widen the tested range of either program. `npm run experiment:report` asks real models instead,
 and costs money (see [CONTRIBUTING.md](../CONTRIBUTING.md#paid-experiments)).
+
+### What a resume does with a saved report
+
+A resume finishes an unfinished step with the last report of its last session, without starting an
+agent, in two cases:
+
+- **The report was accepted, and then quiet-choir died,** or could not write its own files, such as
+  on a full disk. The original program must be dead first; a resume refuses while it runs, unless
+  you pass `--kill-orphans`.
+- **The report was refused, and the schema accepts it now.** This is how a rule that was too strict
+  ends: the work was fine. Loosen the schema and resume with `--accept-code-change`. It does not
+  matter how that session ended, such as with kind `schema`, at a time limit or by an interruption.
+
+The value is always parsed by the current schema. Apart from the schema, the step must be defined as
+it was: the same prompt, options, directory, requested model and effort. Limits such as `maxTurns`
+may change. The step then has no new attempt: the old one is completed, and a step warning says so.
+No session starts, so no limit on sessions or cost applies. The cost of a session that a crash cut
+off stays unknown.
+
+For a call with a `worktree`, the files count with the report. The resume captures them from the
+checkout that the session left, as after a normal end. Without its checkout a report does not count.
+
+A session starts as usual when the report cannot finish the step. If it had been accepted, a run
+warning says why:
+
+- the current schema refuses it, or the step is defined differently now;
+- its checkout was removed, or another step has used the handle since;
+- `onPermissionDenied` is `'fail'`, and the program had not said that it refused no tool.
+
+These never finish a step:
+
+- a report of an earlier session, once a later one has started. An attempt that failed before its
+  session, such as one that did not find the program, does not count as one;
+- a report whose agent declined afterwards;
+- an accepted report whose attempt failed for good, such as because its files could not be captured.
+  The attempt keeps it as evidence, with `spent: true`;
+- a report that the agent saved after quiet-choir had died. Nobody has checked it, and on Claude
+  Code nobody can say whether the main agent or a subagent made it;
+- a refused report of more than 256 KiB;
+- any report in a [fork](#forks-and-saved-reports), or of a failure that `onError: 'return'` saved.
+
+`workflow inspect`, `workflow check-resume` and the `next` commands name the steps with such a
+report. They read only the record, so they cannot tell whether the schema or the step has changed.
+`--dry-run --resume` uses the reports as the resume would, but captures no files.
+
+#### Forks and saved reports
+
+A fork copies finished steps only. An unfinished step runs live there, also when its report was
+accepted, because its checkout and its session belong to the source run. To use the report, resume
+the source run, and fork it after that if you still need to.
 
 ## Failure kinds of Codex calls
 

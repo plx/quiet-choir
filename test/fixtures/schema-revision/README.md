@@ -840,6 +840,20 @@ It carries `schemaRevision: 32` and has two running map items. The journal was e
 Prettier; nothing else was edited. Its read-view digest was computed on the same unmodified base
 from this file.
 
+`saved-reports-checkpoint.json` was generated the same way at the base `9861072` of its change,
+before a resume used saved reports and a checkout had `readTree` (#23) in revision 37. Its run ID is
+`saved-reports`. It ran the definition that the tests of saved reports in
+`test/record-schema-revision.test.ts` still run, with a refinement on the schema: item 1 had to be
+`T1`. The body caught the failure of `refused`. The in-process harness reported `T9` for `refused`
+and ended, then reported `T1` for `accepted` and killed its own process with SIGKILL.
+
+It carries `schemaRevision: 35`, the completed `ctx.now` effect `prepare`, the failed Claude step
+`refused`, whose `response` is the refused report, and the Codex step `accepted`, still running,
+with the accepted answer. The killed process had left a journal. The same source read the record and
+wrote it back as one snapshot, so only `run.json` is checked in. Stack paths and the state directory
+are scrubbed to `/fixture/...` and the file was formatted with Prettier; nothing else was edited.
+Its read-view digest was computed on the same unmodified base from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

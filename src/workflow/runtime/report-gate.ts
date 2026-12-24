@@ -26,15 +26,17 @@ export interface ReportGateOptions {
   readonly record: AttemptReport;
   /** Save the run record. A verdict is returned only after this resolved. */
   readonly save: () => Promise<void>;
+  /**
+   * Keep a refused report with the attempt, bounded like any other rejected response. Called before
+   * the save, so that a later schema can still accept the last one, however the session ends.
+   */
+  readonly onRefused: (report: ReturnType<typeof boundedResponse>) => void;
   /** Told about each refusal and the outcome, for progress. */
   readonly onVerdict?: (summary: string) => void;
 }
 
-/** The last refused report: its raw JSON text and the rules it broke. */
-interface Rejection {
-  readonly text: string;
-  readonly issues: readonly z.core.$ZodIssue[];
-}
+/** The rules that a report broke. */
+type Issues = readonly z.core.$ZodIssue[];
 
 function cut(line: string): string {
   if (line.length <= maxLineLength) return line;
@@ -43,7 +45,7 @@ function cut(line: string): string {
 }
 
 /** The broken rules as the agent reads them: at most 20 lines of at most 300 characters. */
-function brokenRules(issues: Rejection['issues']): string {
+function brokenRules(issues: Issues): string {
   const lines = issueLines(issues);
   return [
     ...lines.slice(0, maxLines).map((line) => `- ${cut(line)}`),
@@ -56,7 +58,7 @@ function brokenRules(issues: Rejection['issues']): string {
  * way: numbers in a rule's text are left out, because such a text often quotes the wrong value.
  * @internal
  */
-export function rejectionFingerprint(issues: Rejection['issues']): string {
+export function rejectionFingerprint(issues: Issues): string {
   return JSON.stringify(
     issues
       .map((issue) => [
@@ -90,7 +92,8 @@ export class ReportGate implements ReportPort {
   #queue: Promise<unknown> = Promise.resolve();
   #state: 'open' | 'accepted' | 'declined' | 'spent' = 'open';
   #answer: JsonValue = null;
-  #rejection: Rejection | undefined;
+  /** What the last refused report broke. */
+  #issues: Issues | undefined;
   #fingerprint: string | undefined;
   #equal = 0;
   /** What the schema threw instead of judging, such as an asynchronous refinement. */
@@ -150,9 +153,9 @@ export class ReportGate implements ReportPort {
     if (this.#broken) throw this.#broken.error;
     const { declined } = this.#options.record;
     if (declined) throw this.#failure(harness, 'declined', declined.reason, response);
-    if (this.#rejection) {
+    if (this.#issues) {
       // What `schema.parse` throws: an `Error`, which a plain `ZodError` is not, with its frames.
-      const error = new z.ZodRealError([...this.#rejection.issues]);
+      const error = new z.ZodRealError([...this.#issues]);
       Error.captureStackTrace(error);
       throw error;
     }
@@ -162,13 +165,6 @@ export class ReportGate implements ReportPort {
       `${harness} ended its session without a report. Its last message is saved as the attempt's response.`,
       response,
     );
-  }
-
-  /** The last refused report, bounded like any other rejected response, or undefined. */
-  public rejected(): ReturnType<typeof boundedResponse> | undefined {
-    return this.#state === 'accepted' || this.#state === 'declined' || !this.#rejection
-      ? undefined
-      : boundedResponse(this.#rejection.text);
   }
 
   #failure(
@@ -232,12 +228,13 @@ export class ReportGate implements ReportPort {
     return this.#finish('accepted', 'Accepted. Your task is finished. End your turn now.');
   }
 
-  async #reject(text: string, issues: Rejection['issues']): Promise<ReportVerdict> {
+  async #reject(text: string, issues: Issues): Promise<ReportVerdict> {
     const { record } = this.#options;
     const fingerprint = rejectionFingerprint(issues);
     this.#equal = fingerprint === this.#fingerprint ? this.#equal + 1 : 1;
     this.#fingerprint = fingerprint;
-    this.#rejection = { text, issues };
+    this.#issues = issues;
+    this.#options.onRefused(boundedResponse(text));
     record.rejected++;
     const count = `Rejected (${String(record.rejected)} of ${String(maxRejectedReports)}).`;
     const rules = brokenRules(issues);

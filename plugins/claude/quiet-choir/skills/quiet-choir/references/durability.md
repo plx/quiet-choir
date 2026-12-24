@@ -50,8 +50,10 @@ provided. See the [task-shaped operating loop](operating-runs.md#answer-a-suspen
 The run checkpoint stores input/output, workflow identity, working directory, step records, and
 errors as JSON. It stores neither closures nor a call stack. A resume runs the workflow body from
 the beginning: terminal outcomes replay saved results or settled failures; unfinished/failed effects
-execute again. A completed compatible strict resume returns saved final output without running the
-workflow body or a harness. The CLI still typechecks and imports the module first.
+execute again, except an agent step that a
+[saved report](agent-calls.md#what-a-resume-does-with-a-saved-report) finishes. A completed
+compatible strict resume returns saved final output without running the workflow body or a harness.
+The CLI still typechecks and imports the module first.
 
 Use `ctx.now` for recorded time; keep randomness, filesystem/network reads, and writes inside
 durable effects. Branch on input and saved results. Local effects hash explicit `input`, callback
@@ -213,11 +215,13 @@ node "$QC_CHECKOUT/bin/run.js" workflow execute review.workflow.ts \
 the checkpoint. It still typechecks/imports trusted module top-level code. Its JSON `check` (or
 `error.details` for incompatibility) reports `compatible`, changed/unchanged components, file
 differences, whether code acceptance is possible, and whether a failed run has only terminal
-outcomes. Exit 0 means the run-level gates pass; exit 3 means incompatibility or a read refusal;
-exit 4 means a loading failure. Add `--accept-code-change` to check that mode. It does not predict
-dynamically constructed steps, step compatibility, or replay order, and a concurrent writer can
-change state after the check. For a completed run its message lists the fork first; preview step
-checks with `execute --dry-run --resume --accept-code-change`.
+outcomes. `savedReports` names the unfinished agent steps that a resume may finish
+[with a report of their last session](agent-calls.md#what-a-resume-does-with-a-saved-report). Exit 0
+means the run-level gates pass; exit 3 means incompatibility or a read refusal; exit 4 means a
+loading failure. Add `--accept-code-change` to check that mode. It does not predict dynamically
+constructed steps, step compatibility, or replay order, and a concurrent writer can change state
+after the check. For a completed run its message lists the fork first; preview step checks with
+`execute --dry-run --resume --accept-code-change`.
 
 A fork never modifies its source checkpoint. `--fork-state-dir` selects alternate source storage;
 omitting `--input` inherits source input ([if the schema can restore it](#restoring-saved-input)),
@@ -226,12 +230,12 @@ target's rules are independent. `--invalidate` accepts repeatable step-ID globs 
 `*`/`**` rules as policy. Invalidating a prefix effect runs it live and closes prefix reuse for the
 steps launched after it settled, outside sibling named-map items. `forkedFrom` records source
 identity/differences, mode, and globs; copied steps carry `reusedFrom` and emit `step.reused`.
-Failed/running/superseded source records are never copied. Resume the target with `--resume` alone
-after interruption. Reuse progress survives, because it is the copied steps themselves; if the
-source snapshot changed or disappeared, existing copied results remain and remaining work runs live
-with a warning instead of borrowing new source results. In `forkedFrom`, `reuseClosed` is true only
-in that case (or for a target an older build closed on a prefix miss), and `cursor` counts the steps
-prefix reuse copied.
+Failed/running/superseded source records are never copied, also when a report is saved for them.
+Resume the target with `--resume` alone after interruption. Reuse progress survives, because it is
+the copied steps themselves; if the source snapshot changed or disappeared, existing copied results
+remain and remaining work runs live with a warning instead of borrowing new source results. In
+`forkedFrom`, `reuseClosed` is true only in that case (or for a target an older build closed on a
+prefix miss), and `cursor` counts the steps prefix reuse copied.
 
 Each use of `--accept-code-change` that actually changes code, schemas, or files records
 `codeChanges` with old/new fingerprints, changed files, components, and time, even if execution

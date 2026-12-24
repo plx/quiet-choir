@@ -4,7 +4,10 @@
 
 Accepted. Amended by #24 on 2026-12-24 ([ADR 0071](0071-answer-through-a-report-tool.md)): an
 attempt with `answerBy: 'report'` also keeps its `report`, saved before the agent is answered, and
-`HarnessInvocation` carries the port through which an adapter hands reports in.
+`HarnessInvocation` carries the port through which an adapter hands reports in. Amended by #23 on
+2026-12-24
+([ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)): an
+attempt whose last report was refused keeps that report as its `response`, however it ended.
 
 ## Context
 

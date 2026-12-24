@@ -31,7 +31,9 @@ schema failure is one `path: message` line per broken rule instead of Zod's JSON
 that is already saved replays as it was). Amended by #23 on 2026-12-24 (an agent call does not retry
 what a new session would repeat, and Claude's structured-output failure is `schema`). Amended by
 #791 on 2026-12-24 (an expired or missing Codex login is `authentication`, which std and the
-packages do not save either).
+packages do not save either). Amended by #23 on 2026-12-24 (a resume can complete a failed or
+interrupted agent attempt with the report that it saved; a settled failure stays as it is; see
+[ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)).
 
 ## Context
 

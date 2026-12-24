@@ -140,6 +140,9 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '35': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
   // Revision 36 (#773) changed only a nested shape (launch.policy.skipConfig), so it repeats 35.
   '36': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
+  // Revision 37 (#23) changed only nested shapes (the readTree of a checkout, and the spent of an
+  // accepted report), so it repeats 36.
+  '37': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -238,6 +241,8 @@ const networkRolesReadDigest = '4913a4d0f9d32c661d1791901ef66d2f32d3b41eb8d57f9c
 const typedAnswersReadDigest = '15cb3f2f503eb8a68957d48bc0d849cc0a387ac80ac62011f7b3ffd226d58baf';
 // digest(readRun(...)) of the installed cancelled-item fixture, computed on unmodified base 855379f.
 const cancelledItemReadDigest = '5b96816ee0975ae55ad34151b8a205929037fcc243ae7a160cfe0fef315d8613';
+// digest(readRun(...)) of the installed saved-reports fixture, computed on unmodified base 9861072.
+const savedReportsReadDigest = 'dad793868d9952062c20f6fdec8c3a9b7d279c919537fedcddc9cd53c39b0f6c';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -343,6 +348,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.6.7',
     run: '7fd5639b4837c94fb85b160870a1f47ab6323eb6f8610aa294fce4073566851f',
     steps: '1564414c985f8b847f5f8279e8ae3a484b1b72f250f7f927e4104a675ea9095a',
+  },
+  '37': {
+    zod: '4.6.7',
+    run: '10cd75151ddb80c0e8871901e3c50fc34fcbd7e794e75aa41320510cc070821b',
+    steps: '6202e64ce7a5f9fdc263bb0fb5c27ba33806615750d315d3319a581a778f46e9',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -2012,7 +2022,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(36);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(37);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -4913,5 +4923,93 @@ describe('records of an interrupted map item before launch items (#939)', () => 
         await writeFile(path, JSON.stringify(raw));
         await expect(readRun({ stateDir, runId }), area).rejects.toThrow();
       }
+  });
+});
+
+describe('records of saved reports before a resume used them (#23)', () => {
+  const runId = 'saved-reports';
+  async function install(directory: string): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/saved-reports-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(directory, runId));
+    await writeFile(join(directory, runId, 'run.json'), fixture);
+    await writeFile(join(directory, runId, 'journal.jsonl'), '');
+  }
+  // The definition that wrote the fixture, whose rule was a refinement: item 1 had to be `T1`. Its
+  // process was killed right after the report of `accepted` was accepted.
+  const definition = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.null(),
+    async run(ctx) {
+      await ctx.now('prepare');
+      const call = {
+        prompt: 'x',
+        schema: z.object({ items: z.array(z.object({ id: z.string() })) }),
+        answerBy: 'report',
+      } as const;
+      expect(await ctx.claude.value('refused', call)).toEqual({ items: [{ id: 'T9' }] });
+      expect(await ctx.codex.value('accepted', call)).toEqual({ items: [{ id: 'T1' }] });
+      return null;
+    },
+  });
+
+  tracked('read exactly as before', async ({ stateDir }) => {
+    await install(stateDir);
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(35);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(savedReportsReadDigest);
+  });
+
+  tracked('finish both steps without a session', async ({ stateDir, runs }) => {
+    await install(stateDir);
+    const run = await runs.run(definition, {
+      ...options,
+      stateDir,
+      runId,
+      resume: true,
+      harness: { invoke: () => Promise.reject(new Error('both reports are saved')) },
+    });
+    expect(run.status).toBe('completed');
+    expect(run.schemaRevision).toBe(SUPPORTED_SCHEMA_REVISION);
+  });
+
+  tracked('refuse a tree of a checkout that is no object ID', async ({ stateDir }) => {
+    await install(stateDir);
+    const path = join(stateDir, runId, 'run.json');
+    const raw = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+    const edit = (readTree: unknown) =>
+      writeFile(
+        path,
+        JSON.stringify({
+          ...raw,
+          worktrees: {
+            namespace: randomUUID(),
+            repo: '/',
+            root: '/worktrees',
+            caches: {
+              cache: {
+                path: '/worktrees/x',
+                stepId: 'accepted',
+                attempt: 1,
+                state: 'ready',
+                outcome: 'running',
+                readTree,
+              },
+            },
+            handles: {},
+            refs: {},
+          },
+        }),
+      );
+    await edit('a'.repeat(40));
+    const { worktrees } = await readRun({ stateDir, runId });
+    expect(worktrees?.caches['cache']?.readTree).toBe('a'.repeat(40));
+    await edit('HEAD');
+    await expect(readRun({ stateDir, runId })).rejects.toThrow();
   });
 });

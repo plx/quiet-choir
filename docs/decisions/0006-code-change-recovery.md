@@ -27,7 +27,9 @@ creating a run ([ADR 0017](0017-schema-first-values.md)). Amended by #479: `work
 recorded nothing gets both. Amended by #422: a strict accepted resume also refuses a stop of strict
 replay (`ReplayDivergenceError`). Amended by #604: the CLI's `--dry-run` preview of an accepted
 resume also refuses a divergence its body caught. Amended by #23 on 2026-12-24: advice for an agent
-step says what to change first.
+step says what to change first. An accepted change of only a schema can finish an agent step with
+the report that the earlier schema refused, and a fork never uses such a report
+([ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)).
 
 ## Context
 

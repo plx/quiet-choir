@@ -105,6 +105,8 @@ export const worktreeLedgerSchema = z.object({
       outcome: z.enum(['running', 'completed', 'failed']),
       setupPaths: z.array(text).optional(),
       preparedPaths: z.array(text).optional(),
+      // Revision 37 (#23).
+      readTree: oid.optional(),
       created: z
         .object({ steps: z.array(z.enum(['files', 'hook'])), paths: z.array(text) })
         .optional(),
@@ -155,11 +157,18 @@ export interface WorktreeLedger {
       /**
        * Everything Git ignores or does not track that preparation put in this shared checkout,
        * named as `git status --ignored=matching` does, relative to the checkout root. A snapshot
-       * never contains it. Absent for a per-call checkout, and while a preparation runs: after one
-       * that did not finish, the next preparation counts everything it finds, even if nothing
-       * prepares checkouts any more. So a handle that was never prepared has an empty list.
+       * never contains it. Absent while a preparation runs: after one that did not finish, the next
+       * preparation counts everything it finds, even if nothing prepares checkouts any more. So a
+       * handle that was never prepared has an empty list. A per-call checkout has the list only if its
+       * agent answers with a report, and only until its files are captured, because a resume may have
+       * to do that.
        */
       preparedPaths?: readonly string[];
+      /**
+       * The tree of a read-only call's checkout before its agent started, which the call must leave
+       * as it is. Saved like the `preparedPaths` of a per-call checkout, and for the same reason.
+       */
+      readTree?: string;
       /**
        * Which of the steps that run once in a checkout have finished in this shared one, and every
        * path they left there, named as in `preparedPaths`. The reset before an effect keeps these

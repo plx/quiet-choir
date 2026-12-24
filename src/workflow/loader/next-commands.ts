@@ -16,6 +16,11 @@ import {
   spellingAdvice,
   type RecoveryCause,
 } from '../runtime/recovery-hint.js';
+import {
+  describeSavedReports,
+  refusedReportAdvice,
+  savedReports,
+} from '../runtime/saved-report.js';
 import { failedStepAdvice, resumeAdvice, type StepAdvice } from '../runtime/step-sessions.js';
 import type { RunRecord } from '../runtime/store.js';
 
@@ -93,6 +98,7 @@ function stepNext(
 ): NextCommand[] {
   const { change, errorKind, newCount, nextLimit, stepId } = advice;
   const failed = errorKind === null ? '' : ` It failed with kind ${errorKind}.`;
+  const report = advice.refusedReport ? refusedReportAdvice : '';
   const command = (why: string, ...flags: string[]): NextCommand => ({
     why: `${why} Completed steps are reused.`,
     argv: resume(launcher, run, run.id, stateDir, ...flags),
@@ -101,7 +107,7 @@ function stepNext(
     return [
       newCount
         ? command(
-            `${change} first, then resume.${failed} A new session would probably fail the same way.`,
+            `${change} first, then resume.${failed} A new session would probably fail the same way.${report}`,
             '--accept-code-change',
           )
         : command(`${change} first, then resume.${failed}`),
@@ -110,7 +116,7 @@ function stepNext(
   return newCount
     ? [
         command(
-          `${change} first, then resume.${failed} Without a change this resume is refused.`,
+          `${change} first, then resume.${failed} Without a change this resume is refused.${report}`,
           '--accept-code-change',
         ),
         command(`Start another session of ${stepId} without a change.`, ...higher),
@@ -121,6 +127,11 @@ function stepNext(
           ...higher,
         ),
       ];
+}
+
+/** What a resume does with the reports that the last sessions left, or nothing. */
+function reports(run: RunRecord): string {
+  return describeSavedReports(savedReports(run));
 }
 
 /**
@@ -195,7 +206,7 @@ function failedNext(
     default:
       return [
         {
-          why: 'Resume the failed run; completed steps are reused and failed ones run again.',
+          why: `Resume the failed run; completed steps are reused and failed ones run again.${reports(run)}`,
           argv: resume(launcher, run, run.id, stateDir),
         },
       ];
@@ -234,7 +245,7 @@ export function runNextCommands(
     return (
       spentNext ?? [
         {
-          why: 'The run is marked running but its owner is gone; resume recovers it.',
+          why: `The run is marked running but its owner is gone; resume recovers it.${reports(run)}`,
           argv: resume(launcher, run, run.id, stateDir),
         },
       ]
@@ -257,11 +268,14 @@ export function runNextCommands(
     ...answers,
     ...(spentNext ?? [
       {
-        why: run.interruptedBy
-          ? 'The run was interrupted into a resumable suspension; resume it.'
-          : run.budgetStop?.metric === 'maxWindowUtilization' && typeof run.nextWakeAt === 'number'
-            ? `The --max-window-utilization gate suspended the run until ${new Date(run.nextWakeAt).toISOString()}; workflow tick resumes it after then, and an earlier resume suspends it again.`
-            : 'Resume once its waits are answered or due; an unanswered wait suspends it again.',
+        why: `${
+          run.interruptedBy
+            ? 'The run was interrupted into a resumable suspension; resume it.'
+            : run.budgetStop?.metric === 'maxWindowUtilization' &&
+                typeof run.nextWakeAt === 'number'
+              ? `The --max-window-utilization gate suspended the run until ${new Date(run.nextWakeAt).toISOString()}; workflow tick resumes it after then, and an earlier resume suspends it again.`
+              : 'Resume once its waits are answered or due; an unanswered wait suspends it again.'
+        }${reports(run)}`,
         argv: resume(launcher, run, run.id, stateDir),
       },
     ]),

@@ -104,7 +104,9 @@ For a call with `answerBy: 'report'` a rule plays the agent, and its answer goes
 checks as a real one. `output` is its one report. `reports` lists several, so
 `"reports": [{ "items": [] }, { "items": [{ "id": "T1" }] }]` rehearses a correction; on any other
 call it is a configuration error. `"error": "No access.", "kind": "declined"` is an agent that
-declines, and `text` is one that only writes a message, which fails with kind `no-report`.
+declines, and `text` is one that only writes a message, which fails with kind `no-report`. A dry-run
+resume needs no rule for a step that a
+[saved report](agent-calls.md#what-a-resume-does-with-a-saved-report) finishes.
 
 Fixture execution writes ordinary durable records. Use `--dry-run --harness fixture:./fixtures.json`
 for temporary state, immediate sleeps, and synthesis of unmatched calls regardless of the file's
