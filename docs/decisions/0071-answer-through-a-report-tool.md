@@ -152,7 +152,7 @@ that says how the step ended.
 **A report is spent once.** An attempt that fails after its report was accepted has failed for good,
 in its own session or in a resume that uses the report: its files could not be captured, or a tool
 was refused under `onPermissionDenied: 'fail'`. The answer stays in the record as evidence, marked
-as `spent` (record schema revision 36), and the next resume starts a session. Otherwise a report
+as `spent` (record schema revision 37), and the next resume starts a session. Otherwise a report
 whose capture always fails would stop every resume. Two ends do not spend it, because they say
 nothing about the answer: a cancellation, and a transcript or record that quiet-choir could not
 write.

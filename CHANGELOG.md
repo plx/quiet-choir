@@ -191,15 +191,11 @@
   cloud sessions pass the command with `--hook`. A workflow file, `RunOptions` and a flag replace
   the file's values, and the run says when that happens. `--skip-config project` leaves the file
   out, for the run and its resumes. A wrong file, or a missing one that the run used, is the new
-  error `usage.project_config` (exit 2). `tick` leaves a run waiting whose file is wrong or whose
-  command is not approved (`configuration` in `skipped`), and `workflow start --json` has a new list
-  `notices`. `runWorkflow` never reads the file, and neither does a run with a fixture harness. **If
-  your repository already has a file of this name, a run now reads it.** The new field is record
-  schema revision 36. error `usage.project_config` (exit 2). `tick` leaves a run waiting whose file
-  is wrong, and one that already has checkouts and whose command is not approved (`configuration` in
-  `skipped`). `workflow start --json` has a new list `notices`. `runWorkflow` never reads the file,
-  and neither does a run with a fixture harness. **If your repository already has a file of this
-  name, a run now reads it.** The new field is record schema revision 33.
+  error `usage.project_config` (exit 2). `tick` leaves a run waiting whose file is wrong, and one
+  that already has checkouts and whose command is not approved (`configuration` in `skipped`).
+  `workflow start --json` has a new list `notices`. `runWorkflow` never reads the file, and neither
+  does a run with a fixture harness. **If your repository already has a file of this name, a run now
+  reads it.** The new field is record schema revision 36.
 - Prepare every new checkout once, before its agent or command starts (#773; amends ADR 0022 and ADR
   0035). First, ignored files are copied: if the repository's main worktree has a
   `.worktreeinclude`, quiet-choir now runs [waft](https://github.com/plx/waft) without being asked.
