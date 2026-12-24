@@ -47,6 +47,9 @@
   their order after the process was killed. A wait whose schema refuses its own output now fails at
   once; it was saved as completed, and no resume could read it. A run from an earlier release that
   already completed a call with the old order in its prompt is refused on resume, as before.
+- Settle a failed `ctx.exec.json` call whose output holds a number that a record cannot keep, such
+  as `-0.0` or `1e999` (#884). With `onError: 'return'`, the run stopped with a checkpoint problem.
+  The call now settles without `parsed`; the start and end of the output stay in the error.
 - Never save a step callback's own `AbortError` as a `cancelled` item of an `onError: 'return'` map
   (#878; amends ADR 0008). When a nested map reported it, the outer item settled as `cancelled`; the
   outer map now rejects, as it does without the nested map and as a settled child does. When the

@@ -2459,6 +2459,22 @@ export async function runWorkflow<
               const error = classification.scoped ? cancellationError(signal, cause) : cause;
               origins.remember(error, id, effectLabel);
               const outcome = stepError(error, step.attempts);
+              // A settled command also keeps its process fields and parsed JSON, a settled file
+              // effect its reason, and a settled merge why it was refused. It is the saved copy, so
+              // that this run and a resume return the same key order. A value that cannot be saved
+              // throws here, before the step changes: no reader accepts a settled step without it.
+              const settledError = classification.settle
+                ? (jsonValue(
+                    kind === 'exec'
+                      ? execStepError(error, step.attempts, around.ran)
+                      : kind === 'read-file' || kind === 'write-file'
+                        ? fileStepError(error, step.attempts)
+                        : kind === 'merge'
+                          ? { ...outcome, ...mergeRefusalFields(error) }
+                          : outcome,
+                    `Step "${id}" settled error`,
+                  ) as unknown as StepRecord['settledError'])
+                : undefined;
               step.status = classification.status;
               if (error instanceof CancelledError) step.cancelledBy = error.cancelledBy;
               step.error = outcome.message;
@@ -2522,20 +2538,9 @@ export async function runWorkflow<
                 });
               }
               if (classification.markFatal) origins.markFatal(error);
-              if (classification.settle) {
+              if (settledError) {
                 step.status = 'settled-failed';
-                // A settled command also keeps its process fields and parsed JSON, a settled file
-                // effect its reason, and a settled merge why it was refused.
-                const settledError =
-                  kind === 'exec'
-                    ? execStepError(error, step.attempts, around.ran)
-                    : kind === 'read-file' || kind === 'write-file'
-                      ? fileStepError(error, step.attempts)
-                      : kind === 'merge'
-                        ? { ...outcome, ...mergeRefusalFields(error) }
-                        : outcome;
-                // As it is saved, so that this run and a resume return the same key order.
-                step.settledError = jsonValue(settledError) as unknown as typeof settledError;
+                step.settledError = settledError;
                 settle(step);
                 if (!(await trySave())) throw error;
                 outcomeSaved = true;

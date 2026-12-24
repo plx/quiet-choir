@@ -1961,6 +1961,66 @@ describe("settled commands and files (onError: 'return')", () => {
     }
   });
 
+  it('settles a failed exec.json without a parsed value that a record cannot hold', async () => {
+    let broken = true;
+    const run = vi.fn<ProcessRunner['run']>((_request, invocation) =>
+      Promise.resolve({
+        ...reply,
+        code: invocation.stepId === 'mismatch' ? 0 : 3,
+        stdout: invocation.stepId === 'overflow' ? '{"delta":1e999}' : '{"delta":-0.0}',
+      }),
+    );
+    const schema = z.object({ passed: z.boolean() });
+    const workflow = definition(async (ctx) => {
+      const results = [];
+      for (const id of ['exit', 'mismatch', 'overflow'])
+        results.push(await ctx.exec.json(id, ['fake'], { schema, onError: 'return' }));
+      if (broken) throw new Error('tail');
+      return results;
+    });
+    await expect(runWorkflow(workflow, { ...setup(), processRunner: { run } })).rejects.toThrow(
+      'tail',
+    );
+    const { steps } = await readRun(setup());
+    for (const [id, stdoutTail] of [
+      ['exit', '{"delta":-0.0}'],
+      ['mismatch', '{"delta":-0.0}'],
+      ['overflow', '{"delta":1e999}'],
+    ] as const) {
+      expect(steps[id]).toMatchObject({ status: 'settled-failed', settledError: { stdoutTail } });
+      expect(steps[id]?.settledError).not.toHaveProperty('parsed');
+    }
+    broken = false;
+    const { output } = await runWorkflow(workflow, {
+      ...setup(),
+      processRunner: { run },
+      resume: true,
+    });
+    expect(output).toMatchObject([{ ok: false }, { ok: false }, { ok: false }]);
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the run resumable when a failure to settle holds a value that a record cannot', async () => {
+    let parsed = -0;
+    const runner: ProcessRunner = {
+      run: () => Promise.reject(new ExecError('custom', 'process', undefined, { parsed })),
+    };
+    const workflow = definition((ctx) =>
+      ctx.exec.json('call', ['fake'], { schema: z.null(), onError: 'return' }),
+    );
+    await expect(runWorkflow(workflow, { ...setup(), processRunner: runner })).rejects.toThrow(
+      'Step "call" settled error is not JSON at $.parsed: -0',
+    );
+    expect((await readRun(setup())).steps['call']).toMatchObject({ status: 'running' });
+    parsed = 1;
+    const { output } = await runWorkflow(workflow, {
+      ...setup(),
+      processRunner: runner,
+      resume: true,
+    });
+    expect(output).toMatchObject({ ok: false, error: { attempts: 2, parsed: 1 } });
+  });
+
   it('classifies an accepted nonzero exit without JSON on stdout as process, never schema', async () => {
     const outputs: Record<
       string,

@@ -172,13 +172,13 @@ keep their current kinds (an oversized snapshot or an `ifMatch` conflict is `unk
 `Settled<T, ExecStepError>`. The public `ExecStepError` extends `StepError` with optional `code`,
 `signal`, `stdoutTail` and `stderrTail` (1024 characters each), copied from the `ExecError`
 diagnostics when the failure is an `ExecError`. For `ctx.exec.json` it also has `parsed`: stdout as
-raw JSON, when the output was not truncated, at most 16384 UTF-8 bytes and valid JSON. It is not
-validated against the success schema, because failure output rarely matches it, and a parse failure
-never replaces the original error. `ExecError` carries the same optional `parsed`. The fields are
-optional because a custom runner's plain error carries no process result and older records lack
-them. Only the runner's settle branch adds them, for exec steps; settled map items keep plain
-`StepError` values. `stepErrorSchema` stays non-strict and validates the new fields, so the record
-format does not change.
+raw JSON, when the output was not truncated, at most 16384 UTF-8 bytes and valid JSON whose numbers
+can be saved without loss. It is not validated against the success schema, because failure output
+rarely matches it, and a parse failure never replaces the original error. `ExecError` carries the
+same optional `parsed`. The fields are optional because a custom runner's plain error carries no
+process result and older records lack them. Only the runner's settle branch adds them, for exec
+steps; settled map items keep plain `StepError` values. `stepErrorSchema` stays non-strict and
+validates the new fields, so the record format does not change.
 
 `onError` enters the exec, read-file and write-file identities only when it is `'return'`. Omitting
 it and passing `'throw'` keep the identities and fingerprints of existing calls, which
