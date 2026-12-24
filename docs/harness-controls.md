@@ -19,10 +19,10 @@ attempt records `requested.model` and `requested.effort`, using `"inherited"` fo
 contain letters, numbers, underscores or hyphens and start with a letter or number. `networkAccess`
 requires `workspace-write`, even when false. `addDirs` resolves against the effect's cwd; Codex
 makes those directories **writable**. Codex `instructions: 'none'` runs the child against a private
-temporary `CODEX_HOME` holding only a copy of `auth.json`, adds `--config project_doc_max_bytes=0`,
-and writes a refreshed `auth.json` back under a lock; it requires restricted isolation and owns the
-`project_doc_max_bytes` config key. It removes context and grants nothing, so it is not a capability
-control. See [harness isolation](harness-isolation.md).
+temporary `CODEX_HOME` holding only a copy of `auth.json`, adds `--config project_doc_max_bytes=0`
+and `--config skills.include_instructions=false`, and writes a refreshed `auth.json` back under a
+lock; it requires restricted isolation and owns those two config keys. It removes context and grants
+nothing, so it is not a capability control. See [harness isolation](harness-isolation.md).
 
 Declare capability controls on [roster entries](roster.md), including tools, permissions,
 MCP/settings, native agents, Codex `harnessProfile` and config, additional directories, environment

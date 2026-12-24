@@ -214,6 +214,7 @@ export function tomlLiteral(value: JsonValue): string {
 /** Config keys a Codex `instructions: 'none'` call sets itself. @internal */
 export const instructionConfig: Readonly<Record<string, string>> = {
   project_doc_max_bytes: "instructions 'none'",
+  'skills.include_instructions': "instructions 'none'",
 };
 /** Restrict config aliases of owned settings, including parent tables and nested keys. @internal */
 export function validateConfig(

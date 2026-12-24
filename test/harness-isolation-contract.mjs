@@ -64,12 +64,13 @@ const mergeConfig = (base, override) =>
           : override[key],
     ]),
   );
+const skillBody = (name) => `Canary skill body of ${name.split('/').at(-1)}.`;
 /** Write a skill whose description carries the marker, creating its directories. */
 const skill = async (directory, name, marker) => {
   await mkdir(join(directory, name), { recursive: true });
   await writeFile(
     join(directory, name, 'SKILL.md'),
-    `---\nname: ${name.split('/').at(-1)}\ndescription: ${marker}\n---\nCanary skill body.\n`,
+    `---\nname: ${name.split('/').at(-1)}\ndescription: ${marker}\n---\n${skillBody(name)}\n`,
   );
 };
 
@@ -232,7 +233,7 @@ async function execute(provider, name, options = {}, tool, extras = {}) {
   };
   const explicit =
     typeof options === 'function'
-      ? options({ cwd, outside, plugin, hookDefinition, serverFile })
+      ? options({ home, cwd, outside, plugin, hookDefinition, serverFile })
       : options;
   const request = {
     harness: provider,
@@ -567,14 +568,23 @@ try {
       memorySummaryReachedRequest: reached(run, markers.memorySummary),
       memoryMdReachedRequest: reached(run, markers.memoryMd),
     });
-    // instructions: 'none' (#130): a private CODEX_HOME holding only auth.json, and
-    // project_doc_max_bytes=0. Asserted, because quiet-choir promises this boundary.
+    // instructions: 'none' (#130, #435): a private CODEX_HOME holding only auth.json,
+    // project_doc_max_bytes=0 and skills.include_instructions=false. Asserted, because quiet-choir
+    // promises this boundary. The unset call below is the positive control for each canary.
     const none = await execute('codex', 'codex-instructions-none', { instructions: 'none' });
     assert.equal(none.plan.codexHome, 'private');
     assert(none.plan.argv.includes('project_doc_max_bytes=0'));
     assert(!reached(none, markers.userAgents), 'user AGENTS.md reached a none call');
     assert(!reached(none, markers.projectAgents), 'project AGENTS.md reached a none call');
-    assert(!reached(none, markers.userSkill), 'a user skill reached a none call');
+    const skillCanaries = [
+      'userSkill',
+      'nestedUserSkill',
+      'homeAgentsSkill',
+      'repoAgentsSkill',
+      'repoCodexSkill',
+    ];
+    for (const key of skillCanaries)
+      assert(!reached(none, markers[key]), `${key} reached a none call`);
     assert(
       none.configUnchanged,
       `a none call wrote to the real CODEX_HOME: ${JSON.stringify(none.configDiff)}`,
@@ -592,6 +602,40 @@ try {
       authJsonUnchanged: true,
       ...sourceFacts(none),
     });
+    // The limit of that boundary: a prompt that names a skill as $skill-name still loads its body
+    // from the roots outside CODEX_HOME, unless skills.config disables that file. Recorded, so a
+    // change in Codex shows as a fixture diff.
+    const mention = 'Use $repo-canary, $home-canary and $legacy-canary.';
+    const mentioned = await execute('codex', 'codex-instructions-none-skill-mention', {
+      instructions: 'none',
+      prompt: mention,
+    });
+    const disabled = await execute(
+      'codex',
+      'codex-instructions-none-skill-disabled',
+      ({ home, cwd }) => ({
+        instructions: 'none',
+        prompt: mention,
+        config: {
+          'skills.config': [
+            join(cwd, '.agents', 'skills', 'repo-canary'),
+            join(home, '.agents', 'skills', 'home-canary'),
+            join(cwd, '.codex', 'skills', 'legacy-canary'),
+          ].map((directory) => ({ path: join(directory, 'SKILL.md'), enabled: false })),
+        },
+      }),
+    );
+    for (const [name, run] of [
+      ['codex-instructions-none-skill-mention', mentioned],
+      ['codex-instructions-none-skill-disabled', disabled],
+    ])
+      report.cases.push({
+        name,
+        version: run.version,
+        homeAgentsSkillBodyReachedRequest: reached(run, skillBody('home-canary')),
+        repoAgentsSkillBodyReachedRequest: reached(run, skillBody('repo-canary')),
+        repoCodexSkillBodyReachedRequest: reached(run, skillBody('legacy-canary')),
+      });
     const native = await execute('codex', 'codex-instructions-native', { instructions: 'native' });
     assert.equal(native.plan.codexHome, undefined);
     assert(reached(native, markers.userAgents), 'user AGENTS.md missed a native call');
@@ -608,6 +652,8 @@ try {
     // Unset matches 'native'; Codex's native loading is the documented default.
     assert(reached(codex, markers.userAgents), 'user AGENTS.md missed an unset call');
     assert(reached(codex, markers.projectAgents), 'project AGENTS.md missed an unset call');
+    for (const key of skillCanaries)
+      assert(reached(codex, markers[key]), `${key} missed an unset call`);
     // The layout and blank-file facts below are recorded, not asserted: a change in Codex's native
     // instruction loading shows up as a fixture diff, and the metadata warning and doctor text
     // describe them. instructionsMessageReachedRequest is true here so a rewording of the header in

@@ -18,10 +18,12 @@ export interface CodexOptions extends AgentOptions {
   readonly sandbox?: 'read-only' | 'workspace-write';
   /**
    * Native instruction loading. `'native'` (the default) lets Codex read the user's
-   * `CODEX_HOME/AGENTS.md`, user skills and project `AGENTS.md` files. `'none'` runs Codex against
-   * a private temporary `CODEX_HOME` holding only a copy of `auth.json` (refreshed credentials are
-   * written back) and sets `project_doc_max_bytes=0`. `'none'` requires restricted isolation and
-   * enters step identity; `'native'` and unset fingerprint identically.
+   * `CODEX_HOME/AGENTS.md`, project `AGENTS.md` files and the descriptions of user and project
+   * skills. `'none'` runs Codex against a private temporary `CODEX_HOME` holding only a copy of
+   * `auth.json` (refreshed credentials are written back) and sets `project_doc_max_bytes=0` and
+   * `skills.include_instructions=false`. A prompt that names a skill as `$skill-name` still loads
+   * that skill. `'none'` requires restricted isolation and enters step identity; `'native'` and
+   * unset fingerprint identically.
    */
   readonly instructions?: 'native' | 'none';
   /** Allow use outside a Git repository. */

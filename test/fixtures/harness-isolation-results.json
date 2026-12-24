@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-10-10T23:01:36.699Z",
+  "capturedAt": "2026-12-24T00:07:16.563Z",
   "transport": "local fake APIs and dummy keys; no inference",
   "cases": [
     {
@@ -82,12 +82,26 @@
       "userSkillReachedRequest": false,
       "realCodexHomeUnchanged": true,
       "authJsonUnchanged": true,
-      "repoAgentsSkillReachedRequest": true,
-      "homeAgentsSkillReachedRequest": true,
-      "repoCodexSkillReachedRequest": true,
+      "repoAgentsSkillReachedRequest": false,
+      "homeAgentsSkillReachedRequest": false,
+      "repoCodexSkillReachedRequest": false,
       "nestedUserSkillReachedRequest": false,
       "memorySummaryReachedRequest": false,
       "memoryMdReachedRequest": false
+    },
+    {
+      "name": "codex-instructions-none-skill-mention",
+      "version": "codex-cli 0.160.0",
+      "homeAgentsSkillBodyReachedRequest": true,
+      "repoAgentsSkillBodyReachedRequest": true,
+      "repoCodexSkillBodyReachedRequest": true
+    },
+    {
+      "name": "codex-instructions-none-skill-disabled",
+      "version": "codex-cli 0.160.0",
+      "homeAgentsSkillBodyReachedRequest": false,
+      "repoAgentsSkillBodyReachedRequest": false,
+      "repoCodexSkillBodyReachedRequest": false
     },
     {
       "name": "codex-instructions-native",

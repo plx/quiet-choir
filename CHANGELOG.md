@@ -244,6 +244,15 @@
   before, the merge stopped at the first one and kept its paths only in the message. Messages and
   kinds are unchanged, except that a refused fast-forward reads `Git merge failed`, not
   `Git -c failed`. Run records are now schema revision 25; older records replay without the fields.
+  `Git -c failed`. Run records are now schema revision 23; older records replay without the fields.
+- Keep skills out of a Codex call with `instructions: 'none'` (#435; amends ADR 0031). The
+  descriptions of skills under `$HOME/.agents/skills`, the project's `.agents/skills` and
+  `<cwd>/.codex/skills` still reached such a call. It now also passes
+  `--config skills.include_instructions=false`, which removes the skill listing of every root. A
+  prompt that contains `$skill-name` still loads that skill's body; disable a known file with
+  `config: { 'skills.config': [{ path, enabled: false }] }`. Under `'none'`, `config` no longer
+  accepts `skills.include_instructions` or a whole `skills` table. The step identity is unchanged:
+  completed `'none'` steps keep replaying, and only new live calls differ.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

@@ -16,10 +16,10 @@ configuration mode from the selected entry; for example, a trusted inherited rol
 
 ## Native boundary
 
-| Provider | Restricted invocation                 | Remaining dependencies                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| -------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Claude   | `--restricted --strict-mcp-config`    | Authentication, managed settings/policy, built-ins, and explicit opt-ins                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Codex    | `--ignore-user-config --ignore-rules` | Authentication through `CODEX_HOME`, managed/system layers, user `CODEX_HOME/AGENTS.md` or `AGENTS.override.md`, skills under `CODEX_HOME/skills` and `$HOME/.agents/skills`, project `AGENTS.md`/`AGENTS.override.md` and `.agents/skills` from the Git root to `cwd`, skills under `<cwd>/.codex/skills`, and explicit config. With `instructions: 'none'`: authentication (a private copy of `auth.json`), managed/system layers, explicit config, and the `$HOME/.agents/skills`, project `.agents/skills` and `<cwd>/.codex/skills` skill roots, which it does not remove |
+| Provider | Restricted invocation                 | Remaining dependencies                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| -------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude   | `--restricted --strict-mcp-config`    | Authentication, managed settings/policy, built-ins, and explicit opt-ins                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Codex    | `--ignore-user-config --ignore-rules` | Authentication through `CODEX_HOME`, managed/system layers, user `CODEX_HOME/AGENTS.md` or `AGENTS.override.md`, skills under `CODEX_HOME/skills` and `$HOME/.agents/skills`, project `AGENTS.md`/`AGENTS.override.md` and `.agents/skills` from the Git root to `cwd`, skills under `<cwd>/.codex/skills`, and explicit config. With `instructions: 'none'`: authentication (a private copy of `auth.json`), managed/system layers, explicit config, and any skill outside `CODEX_HOME` that the prompt names as `$skill-name` |
 
 Claude suppresses user/project/local settings, their hooks, discovered MCP servers, project
 instructions, user plugins/skills, and auto-memory. Built-in components can remain. Explicit
@@ -97,23 +97,26 @@ step fingerprint. Files loaded that way are not detected or recorded.
 Set Codex `instructions: 'none'` (on a Codex call, on a Codex roster entry
 `{ harness: 'codex', instructions: 'none', ... }` or in `defaults.codex`) to run without these
 files. The adapter adds `--config project_doc_max_bytes=0`, which stops project `AGENTS.md` loading,
-and runs the child against a private temporary `CODEX_HOME` holding only a 0600 copy of the real
-`auth.json`, removed after every outcome. A token refreshed during the call is written back to the
-real `auth.json` atomically under a lock, and only if the real file is unchanged; when another
+and `--config skills.include_instructions=false`, which removes the skill listing of every skill
+root. It runs the child against a private temporary `CODEX_HOME` holding only a 0600 copy of the
+real `auth.json`, removed after every outcome. A token refreshed during the call is written back to
+the real `auth.json` atomically under a lock, and only if the real file is unchanged; when another
 process changed it meanwhile, the later `last_refresh` wins and the call warns (paths, never
-contents). Skill roots outside `CODEX_HOME` are not affected: Codex 0.160.0 still loads
-`$HOME/.agents/skills`, the project's `.agents/skills` and `<cwd>/.codex/skills`, so results can
-still depend on who runs the workflow. The trade-off: calls lose guidance users may expect from
-their own or the project's `AGENTS.md` and their `CODEX_HOME` skills. Supply instructions
-deliberately through the prompt or explicit `config` such as `developer_instructions`. `'none'`
-requires restricted isolation and is rejected with `inherit`, whose `config.toml` can carry
-instructions of its own; it also owns the `project_doc_max_bytes` config key. Custom providers still
-need explicit `config`. It grants nothing, so call sites may set it under `strictProfiles`. `'none'`
-enters step identity; `'native'` (the default) and unset fingerprint identically. Steps record
-`request.instructions`, inspect shows `no native instructions`, and dry-run plans show
-`codexHome: 'private'`. The restricted default is unchanged; making `'none'` the default is a
-separate decision. The lock covers quiet-choir processes sharing a temporary directory, not a
-concurrent plain `codex` run, and keyring-stored credentials are not copied.
+contents). One path stays open: a prompt that contains `$skill-name` still loads that skill's body
+from `$HOME/.agents/skills`, the project's `.agents/skills` or `<cwd>/.codex/skills`, so results can
+still depend on who runs the workflow when a prompt quotes such text. Disable a file you know with
+`config: { 'skills.config': [{ path: '/abs/path/SKILL.md', enabled: false }] }`. The trade-off:
+calls lose guidance users may expect from their own or the project's `AGENTS.md` and skills. Supply
+instructions deliberately through the prompt or explicit `config` such as `developer_instructions`.
+`'none'` requires restricted isolation and is rejected with `inherit`, whose `config.toml` can carry
+instructions of its own; it also owns the `project_doc_max_bytes` and `skills.include_instructions`
+config keys, so a whole `skills` table is refused: write dotted keys such as `skills.config`. Custom
+providers still need explicit `config`. It grants nothing, so call sites may set it under
+`strictProfiles`. `'none'` enters step identity; `'native'` (the default) and unset fingerprint
+identically. Steps record `request.instructions`, inspect shows `no native instructions`, and
+dry-run plans show `codexHome: 'private'`. The restricted default is unchanged; making `'none'` the
+default is a separate decision. The lock covers quiet-choir processes sharing a temporary directory,
+not a concurrent plain `codex` run, and keyring-stored credentials are not copied.
 
 Neither mode confines the workflow's TypeScript, local callbacks, or `ctx.exec`. OS sandbox
 selection and tool grants remain separate controls. Custom harnesses must enforce the resolved mode
@@ -167,13 +170,13 @@ APIs, and re-checked on Claude 2.1.293 and Codex 0.160.0. The tests verified inh
 suppression, explicit opt-ins, file boundaries, and Codex provider configuration. For restricted
 Codex they also recorded that user and project `AGENTS.md` and user skill descriptions reach the
 request, how `AGENTS.override.md` takes precedence, and that discovery runs from the Git root down
-to `cwd`. With `instructions: 'none'` none of those reached the request and the real `CODEX_HOME`
-stayed unchanged. On 0.160.0 they recorded the skill roots above (including that the `.agents` and
-`.codex` skills still reach a `'none'` call) and that memories load only with `features.memories`.
-For Claude they confirmed that only inherit loads `<CLAUDE_CONFIG_DIR or ~/.claude>/CLAUDE.md`, and
-that restricted Claude loads no instruction file, rule, skill or command from an `addDirs`
-directory. Two asserted positive controls keep that from passing vacuously: the native opt-in loads
-the added `CLAUDE.md`, and inherit lists the added skill. Earlier zero-cost invalid-model probes
-support retained Claude subscription authentication; they are not successful inference or fresh
-account-availability checks. Managed policy and future native versions can change the effective
-boundary.
+to `cwd`. With `instructions: 'none'` none of those, and no skill description from any root, reached
+the request, and the real `CODEX_HOME` stayed unchanged; a prompt that names a skill as
+`$skill-name` still loaded its body until `skills.config` disabled the file. On 0.160.0 they
+recorded the skill roots above and that memories load only with `features.memories`. For Claude they
+confirmed that only inherit loads `<CLAUDE_CONFIG_DIR or ~/.claude>/CLAUDE.md`, and that restricted
+Claude loads no instruction file, rule, skill or command from an `addDirs` directory. Two asserted
+positive controls keep that from passing vacuously: the native opt-in loads the added `CLAUDE.md`,
+and inherit lists the added skill. Earlier zero-cost invalid-model probes support retained Claude
+subscription authentication; they are not successful inference or fresh account-availability checks.
+Managed policy and future native versions can change the effective boundary.

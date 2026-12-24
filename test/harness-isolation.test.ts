@@ -879,11 +879,29 @@ it('accepts Codex instructions only where they can mean none', () => {
   expect(codex({ instructions: 'none', isolation: 'inherit' }, false)).toThrow(
     'requires restricted',
   );
-  // project_doc_max_bytes belongs to the mode only under none.
-  for (const config of [{ project_doc_max_bytes: 1 }, { 'project_doc_max_bytes.x': 1 }])
+  // project_doc_max_bytes and the skill listing belong to the mode only under none.
+  for (const config of [
+    { project_doc_max_bytes: 1 },
+    { 'project_doc_max_bytes.x': 1 },
+    { 'skills.include_instructions': true },
+    { skills: { include_instructions: true } },
+  ])
     expect(codex({ instructions: 'none', config })).toThrow("owned by instructions 'none'");
-  expect(codex({ config: { project_doc_max_bytes: 1 } })).not.toThrow();
-  expect(codex({ instructions: 'native', config: { project_doc_max_bytes: 1 } })).not.toThrow();
+  for (const config of [
+    { project_doc_max_bytes: 1 },
+    { 'skills.include_instructions': false },
+    { skills: { include_instructions: false } },
+  ]) {
+    expect(codex({ config })).not.toThrow();
+    expect(codex({ instructions: 'native', config })).not.toThrow();
+  }
+  // Other skill settings stay available, so one skill can be disabled by path.
+  expect(
+    codex({
+      instructions: 'none',
+      config: { 'skills.config': [{ path: '/skills/x/SKILL.md', enabled: false }] },
+    }),
+  ).not.toThrow();
   expect(codex({ instructions: 'none', config: { developer_instructions: 'x' } })).not.toThrow();
 
   expect(() => {
@@ -912,7 +930,7 @@ it('accepts Codex instructions only where they can mean none', () => {
   ).toBe('read');
 });
 
-it('plans none as a private CODEX_HOME plus project_doc_max_bytes=0', () => {
+it('plans none as a private CODEX_HOME without project documents or a skill listing', () => {
   const harness = new CliHarness();
   const plan = (instructions?: 'native' | 'none') =>
     harness.plan({
@@ -923,7 +941,7 @@ it('plans none as a private CODEX_HOME plus project_doc_max_bytes=0', () => {
     });
   const none = plan('none');
   expect(none.codexHome).toBe('private');
-  expect(none.argv.slice(0, 12)).toEqual([
+  expect(none.argv.slice(0, 15)).toEqual([
     'exec',
     '--json',
     '--sandbox',
@@ -936,12 +954,14 @@ it('plans none as a private CODEX_HOME plus project_doc_max_bytes=0', () => {
     '--ignore-user-config',
     '--ignore-rules',
     '--config',
+    'project_doc_max_bytes=0',
+    '--config',
+    'skills.include_instructions=false',
   ]);
-  expect(none.argv[12]).toBe('project_doc_max_bytes=0');
   for (const other of [plan(), plan('native')]) {
     expect(other).not.toHaveProperty('codexHome');
     expect(other.argv).toEqual(plan().argv);
-    expect(other.argv.join(' ')).not.toContain('project_doc_max_bytes');
+    expect(other.argv.join(' ')).not.toMatch(/project_doc_max_bytes|skills\./u);
   }
 });
 
@@ -1000,7 +1020,7 @@ it('points the user-level instruction warning at the opt-out', () => {
   });
   expect(warning).toContain('every isolation mode, including restricted');
   expect(warning).toContain(
-    "Set codex instructions: 'none' to run a call without the CODEX_HOME files; skills under $HOME/.agents/skills still load.",
+    "Set codex instructions: 'none' to run a call without them.",
   );
 });
 

@@ -16,10 +16,10 @@ use `worktree: true`. See [worktree isolation](worktrees.md).
 
 ## Native boundary
 
-| Provider | Restricted invocation                 | Remaining dependencies                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| -------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Claude   | `--restricted --strict-mcp-config`    | Authentication, managed settings/policy, built-ins, and explicit opt-ins                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Codex    | `--ignore-user-config --ignore-rules` | Authentication through `CODEX_HOME`, managed/system layers, user `CODEX_HOME/AGENTS.md` or `AGENTS.override.md`, skills under `CODEX_HOME/skills` and `$HOME/.agents/skills`, project `AGENTS.md`/`AGENTS.override.md` and `.agents/skills` from the Git root to `cwd`, skills under `<cwd>/.codex/skills`, and explicit config. With `instructions: 'none'`: authentication (a private copy of `auth.json`), managed/system layers, explicit config, and the `$HOME/.agents/skills`, project `.agents/skills` and `<cwd>/.codex/skills` skill roots, which it does not remove |
+| Provider | Restricted invocation                 | Remaining dependencies                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| -------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude   | `--restricted --strict-mcp-config`    | Authentication, managed settings/policy, built-ins, and explicit opt-ins                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Codex    | `--ignore-user-config --ignore-rules` | Authentication through `CODEX_HOME`, managed/system layers, user `CODEX_HOME/AGENTS.md` or `AGENTS.override.md`, skills under `CODEX_HOME/skills` and `$HOME/.agents/skills`, project `AGENTS.md`/`AGENTS.override.md` and `.agents/skills` from the Git root to `cwd`, skills under `<cwd>/.codex/skills`, and explicit config. With `instructions: 'none'`: authentication (a private copy of `auth.json`), managed/system layers, explicit config, and any skill outside `CODEX_HOME` that the prompt names as `$skill-name` |
 
 Claude suppresses user/project/local settings, their hooks, discovered MCP servers, project
 instructions, user plugins/skills, and auto-memory. Built-in components can remain. Explicit
@@ -97,36 +97,42 @@ step fingerprint. Files loaded that way are not detected or recorded.
 Instruction-free Codex calls. Set `instructions: 'none'` on a Codex call, on a Codex roster entry
 (`{ harness: 'codex', instructions: 'none', ... }`) or in `defaults.codex` to run without these
 files. The adapter adds `--config project_doc_max_bytes=0`, which stops project
-`AGENTS.md`/`AGENTS.override.md` loading, and runs the child against a private temporary
+`AGENTS.md`/`AGENTS.override.md` loading, and `--config skills.include_instructions=false`, which
+removes the skill listing of every skill root. It runs the child against a private temporary
 `CODEX_HOME` (mode 0700) that holds only a 0600 copy of the real `auth.json`. Nothing else is
-copied: no `AGENTS.md`, skills, plugins, memories or `config.toml`. Skill roots outside `CODEX_HOME`
-are not affected: Codex 0.160.0 still loads the skills under `$HOME/.agents/skills`, the project's
-`.agents/skills` from the Git root to `cwd` and `<cwd>/.codex/skills` in a `'none'` call. The
-directory is removed after success, failure and cancellation. The real home is the one the child
-would otherwise use, so `env.set.CODEX_HOME` still selects where authentication comes from. When
-Codex refreshes its token during the call, the refreshed `auth.json` is written back to the real
-home atomically (temporary file in the same directory, fsync, rename, original mode) under a lock
-file in `os.tmpdir()`, and only while the real file still equals the copy. If another process
-changed it meanwhile, the file with the later `last_refresh` wins and the call records a warning
-that names the path, never the contents. A missing `auth.json` (API-key or `env_key` providers)
-gives an empty private home and nothing is written back; a torn copy left by a killed child is never
-written back.
+copied: no `AGENTS.md`, skills, plugins, memories or `config.toml`. The directory is removed after
+success, failure and cancellation. The real home is the one the child would otherwise use, so
+`env.set.CODEX_HOME` still selects where authentication comes from. When Codex refreshes its token
+during the call, the refreshed `auth.json` is written back to the real home atomically (temporary
+file in the same directory, fsync, rename, original mode) under a lock file in `os.tmpdir()`, and
+only while the real file still equals the copy. If another process changed it meanwhile, the file
+with the later `last_refresh` wins and the call records a warning that names the path, never the
+contents. A missing `auth.json` (API-key or `env_key` providers) gives an empty private home and
+nothing is written back; a torn copy left by a killed child is never written back.
 
 The trade-off: calls lose guidance users may expect from their own or the project's `AGENTS.md` and
-their `CODEX_HOME` skills, but `'none'` removes only the `AGENTS` files and `CODEX_HOME` skills. It
-no longer guarantees that results are independent of who runs the workflow, because
-`$HOME/.agents/skills` and the project skill roots still load. Supply instructions deliberately
-through the prompt or explicit, fingerprinted `config` such as `developer_instructions`. `'none'`
-requires restricted isolation and is rejected with `inherit`: inherit loads `config.toml`, which can
-carry instructions of its own and which the private home deliberately omits. The mode also owns the
-`project_doc_max_bytes` config key. Custom providers still need explicit `config`, as in any
-restricted call. `instructions` is not a capability control: it removes context and grants nothing,
-so call sites may set it under `strictProfiles`. `'none'` enters step identity, while `'native'`
-(the default) and unset fingerprint identically, so existing runs keep their identities. Codex steps
-record the resolved value as `request.instructions`, `workflow inspect` lists
-`no native instructions` among a step's limits, and dry-run call plans carry `codexHome: 'private'`
-next to the argv. The restricted default is unchanged; making `'none'` the default is a separate
-decision. See [ADR 0031](decisions/0031-private-codex-home-for-instruction-free-calls.md).
+skills. Supply instructions deliberately through the prompt or explicit, fingerprinted `config` such
+as `developer_instructions`.
+
+One path stays open. A prompt that contains `$skill-name` still loads that skill's `SKILL.md` body
+from `$HOME/.agents/skills`, the project's `.agents/skills` or `<cwd>/.codex/skills` (measured on
+Codex 0.157.1 and 0.160.0). So `'none'` does not make results independent of who runs the workflow
+when a prompt can contain such a name, for example through text it quotes. To close it for a file
+you know, disable the file by its absolute path:
+`config: { 'skills.config': [{ path: '/abs/path/SKILL.md', enabled: false }] }`.
+
+`'none'` requires restricted isolation and is rejected with `inherit`: inherit loads `config.toml`,
+which can carry instructions of its own and which the private home deliberately omits. The mode also
+owns the `project_doc_max_bytes` and `skills.include_instructions` config keys. A whole `skills`
+table is refused for the same reason, so write other skill settings as dotted keys such as
+`skills.config`. Custom providers still need explicit `config`, as in any restricted call.
+`instructions` is not a capability control: it removes context and grants nothing, so call sites may
+set it under `strictProfiles`. `'none'` enters step identity, while `'native'` (the default) and
+unset fingerprint identically, so existing runs keep their identities. Codex steps record the
+resolved value as `request.instructions`, `workflow inspect` lists `no native instructions` among a
+step's limits, and dry-run call plans carry `codexHome: 'private'` next to the argv. The restricted
+default is unchanged; making `'none'` the default is a separate decision. See
+[ADR 0031](decisions/0031-private-codex-home-for-instruction-free-calls.md).
 
 Limitations: the lock coordinates quiet-choir processes that share a temporary directory. A plain
 `codex` run refreshing the same `auth.json` at the same moment is covered only by the
@@ -203,44 +209,47 @@ whitespace-only project override still replaces `AGENTS.md`, and a blank `AGENTS
 sends no instructions message (`instructionsMessageReachedRequest`, recorded true on the plain
 restricted case so a reworded header shows as a diff). Instruction detection treats blank files
 accordingly, following Rust's `trim` (Unicode White_Space). A change in Codex then shows as a
-fixture diff. It asserts that with `instructions: 'none'` none of the three canaries reaches the
-request, the call still reaches the explicit provider, and the real `CODEX_HOME` listing and
-`auth.json` stay unchanged. A probe on 0.157.1 showed that `project_doc_max_bytes=0` (spelled
-`--config` or `-c`) removes only the project canary; the private home removes the user file and
-skill.
+fixture diff. It asserts that with `instructions: 'none'` none of these canaries and none of the
+skill canaries below reaches the request, the call still reaches the explicit provider, and the real
+`CODEX_HOME` listing and `auth.json` stay unchanged. A probe on 0.157.1 showed that
+`project_doc_max_bytes=0` (spelled `--config` or `-c`) removes only the project canary; the private
+home removes the user file and skill.
 
 On Codex 0.160.0 the probe also records skill roots and memories. In the plain restricted call, a
 skill under the project's `.agents/skills`, one under `$HOME/.agents/skills`, one under the
 project's `.codex/skills` and a nested `CODEX_HOME/skills/group/nested` skill all reach the request,
 and neither `CODEX_HOME/memories/memory_summary.md` nor `MEMORY.md` does. With
-`instructions: 'none'` the three skills outside `CODEX_HOME` still reach the request; the nested
-`CODEX_HOME` skill does not. `codex-restricted-skill-layout` (Git root `project/pkg`, `cwd`
-`project/pkg/mid/leaf`) shows `.agents/skills` loading at the root, an intermediate directory and
-`cwd` but not above the root, `.codex/skills` loading only in `cwd`, `$HOME/.agents/skills` loading,
-dot-directories skipped, skills six levels below a root loading but not seven, and a skill nested
-inside another loading. `codex-restricted-skill-no-git` shows only `cwd` contributing without a
-`.git` entry, and `$HOME/.agents/skills` loading when `HOME` is not an ancestor of `cwd`.
-`codex-restricted-memories-enabled` shows `memory_summary.md` (not `MEMORY.md`) loading with
-`features.memories` set. For Claude 2.1.293, `claude-user-instructions` asserts that an inherit call
-loads `<CLAUDE_CONFIG_DIR>/CLAUDE.md` and a restricted one does not, that `HOME/.claude/CLAUDE.md`
-does not load when `CLAUDE_CONFIG_DIR` is set and `HOME` is not an ancestor of `cwd`, and that it
-loads when `CLAUDE_CONFIG_DIR` is unset; it also records that `HOME/.claude/CLAUDE.md` loads as an
-ancestor's file when `HOME` is an ancestor of `cwd`. Canaries in an added directory (`CLAUDE.md`,
-`.claude/CLAUDE.md`, `CLAUDE.local.md`, a `.claude/rules` file, a `.claude/skills` skill and a
-`.claude/commands` command) cover three runs. `claude-added-dir-restricted` (tools `Read` and
-`Skill`, and the existing `outside-allowed` run) asserts that none reaches the request and that the
-skill and command names are absent from the init `skills` and `slash_commands` lists; it looks for
-the canary names because those lists still carry the CLI's bundled entries. Two positive controls
-are asserted so that this cannot pass vacuously, and a failure there is a native change, not a
-quiet-choir regression: `claude-added-dir-restricted-claude-md-opt-in` (the opt-in variable set
-through the contract's `extras.env`) must reach the `CLAUDE.md` canary, and
-`claude-added-dir-inherit` must list the skill. Their other facts are recorded only: the opt-in also
-reaches `.claude/CLAUDE.md` and the rule but not `CLAUDE.local.md`, the skill or the command, and
-inherit reaches the skill and the command (in the request and the listings) but none of the
-instruction files. The scrub of the opt-in variable is pinned by `test/harness-kit-helpers.test.ts`.
-Every case asserts that the native CLI reached the local fake API; an explicit Codex `config` is
-merged over the fixture provider, and a negative case confirms that a call steered away from it
-fails the contract. No upstream inference occurs. The sanitized report is in
+`instructions: 'none'` none of those skills reaches the request.
+`codex-instructions-none-skill-mention` records that a prompt naming the three skills outside
+`CODEX_HOME` as `$skill-name` still loads their bodies, and `codex-instructions-none-skill-disabled`
+that `skills.config` entries with `enabled: false` stop that. `codex-restricted-skill-layout` (Git
+root `project/pkg`, `cwd` `project/pkg/mid/leaf`) shows `.agents/skills` loading at the root, an
+intermediate directory and `cwd` but not above the root, `.codex/skills` loading only in `cwd`,
+`$HOME/.agents/skills` loading, dot-directories skipped, skills six levels below a root loading but
+not seven, and a skill nested inside another loading. `codex-restricted-skill-no-git` shows only
+`cwd` contributing without a `.git` entry, and `$HOME/.agents/skills` loading when `HOME` is not an
+ancestor of `cwd`. `codex-restricted-memories-enabled` shows `memory_summary.md` (not `MEMORY.md`)
+loading with `features.memories` set. For Claude 2.1.293, `claude-user-instructions` asserts that an
+inherit call loads `<CLAUDE_CONFIG_DIR>/CLAUDE.md` and a restricted one does not, that
+`HOME/.claude/CLAUDE.md` does not load when `CLAUDE_CONFIG_DIR` is set and `HOME` is not an ancestor
+of `cwd`, and that it loads when `CLAUDE_CONFIG_DIR` is unset; it also records that
+`HOME/.claude/CLAUDE.md` loads as an ancestor's file when `HOME` is an ancestor of `cwd`. Canaries
+in an added directory (`CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, a `.claude/rules` file,
+a `.claude/skills` skill and a `.claude/commands` command) cover three runs.
+`claude-added-dir-restricted` (tools `Read` and `Skill`, and the existing `outside-allowed` run)
+asserts that none reaches the request and that the skill and command names are absent from the init
+`skills` and `slash_commands` lists; it looks for the canary names because those lists still carry
+the CLI's bundled entries. Two positive controls are asserted so that this cannot pass vacuously,
+and a failure there is a native change, not a quiet-choir regression:
+`claude-added-dir-restricted-claude-md-opt-in` (the opt-in variable set through the contract's
+`extras.env`) must reach the `CLAUDE.md` canary, and `claude-added-dir-inherit` must list the skill.
+Their other facts are recorded only: the opt-in also reaches `.claude/CLAUDE.md` and the rule but
+not `CLAUDE.local.md`, the skill or the command, and inherit reaches the skill and the command (in
+the request and the listings) but none of the instruction files. The scrub of the opt-in variable is
+pinned by `test/harness-kit-helpers.test.ts`. Every case asserts that the native CLI reached the
+local fake API; an explicit Codex `config` is merged over the fixture provider, and a negative case
+confirms that a call steered away from it fails the contract. No upstream inference occurs. The
+sanitized report is in
 [`test/fixtures/harness-isolation-results.json`](../test/fixtures/harness-isolation-results.json).
 
 Earlier zero-cost OAuth probes on the same Claude version reached invalid-model responses with

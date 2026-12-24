@@ -15,13 +15,13 @@ is sent as `model_reasoning_effort`. `sandbox` is read-only or workspace-write.
 `skipGitRepoCheck: true` permits calls outside Git. These are resolved through the shared
 roster/grant rules.
 
-| Additional option | Meaning                                                                                                                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `networkAccess`   | Explicit boolean under workspace-write; requires that sandbox even when false                                                                                                         |
-| `harnessProfile`  | Native Codex profile (`--profile`), unrelated to roster entries; requires an inherited role, since restricted isolation skips the `config.toml` that defines profiles                 |
-| `config`          | JSON values rendered as TOML per dotted key; rejects null and aliases of owned controls                                                                                               |
-| `images`          | Regular files resolved against effect cwd; contents fingerprinted, snapshotted before launch and re-hashed on resume (keep readable)                                                  |
-| `instructions`    | `'native'` (default) or `'none'`: a private `CODEX_HOME` with only `auth.json` plus `project_doc_max_bytes=0`, so no user or project `AGENTS.md`, skills or memories; restricted only |
+| Additional option | Meaning                                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `networkAccess`   | Explicit boolean under workspace-write; requires that sandbox even when false                                                                                                                     |
+| `harnessProfile`  | Native Codex profile (`--profile`), unrelated to roster entries; requires an inherited role, since restricted isolation skips the `config.toml` that defines profiles                             |
+| `config`          | JSON values rendered as TOML per dotted key; rejects null and aliases of owned controls                                                                                                           |
+| `images`          | Regular files resolved against effect cwd; contents fingerprinted, snapshotted before launch and re-hashed on resume (keep readable)                                                              |
+| `instructions`    | `'native'` (default) or `'none'`: a private `CODEX_HOME` with only `auth.json`, no project documents and no skill listing, so no user or project `AGENTS.md`, skills or memories; restricted only |
 
 Effort omission uses native defaults under the selected configuration mode. Set it explicitly for
 repeatable cost expectations. Model-specific support remains native CLI behavior. Capability
@@ -63,13 +63,14 @@ edits. See [worktrees](worktrees.md) for snapshots and explicit integration. Res
 project `AGENTS.md` or `AGENTS.override.md` and `.agents/skills` from the Git root down to `cwd`,
 and `<cwd>/.codex/skills`, plus managed layers. Memories load only with `features.memories`. The run
 records these files as paths and digests, warns about user-level ones, and `workflow doctor` names
-them. Set `instructions: 'none'` to run a call without the `AGENTS` files and `CODEX_HOME` skills:
-the child gets a private temporary `CODEX_HOME` holding only a copy of `auth.json` (a refreshed
-token is written back under a lock) and `--config project_doc_max_bytes=0`. The
-`$HOME/.agents/skills`, project `.agents/skills` and `<cwd>/.codex/skills` roots still load. It is
-rejected with `inherit`, enters identity only as `'none'`, and drops guidance users may expect; pass
-needed instructions in the prompt or explicit `config`. Custom providers need explicit `config` or
-an inherited role. Authentication still uses `CODEX_HOME`. See
+them. Set `instructions: 'none'` to run a call without the `AGENTS` files and the skill listing: the
+child gets a private temporary `CODEX_HOME` holding only a copy of `auth.json` (a refreshed token is
+written back under a lock), `--config project_doc_max_bytes=0` and
+`--config skills.include_instructions=false`. A prompt that contains `$skill-name` still loads that
+skill from `$HOME/.agents/skills`, project `.agents/skills` or `<cwd>/.codex/skills`. It is rejected
+with `inherit`, enters identity only as `'none'`, and drops guidance users may expect; pass needed
+instructions in the prompt or explicit `config`. Custom providers need explicit `config` or an
+inherited role. Authentication still uses `CODEX_HOME`. See
 [harness isolation](harness-isolation.md); the workflow's own TypeScript remains outside this
 boundary.
 

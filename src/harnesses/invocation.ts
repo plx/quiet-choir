@@ -159,8 +159,15 @@ export function planInvocation(
       'never',
     );
     if (isolation === 'restricted') args.push('--ignore-user-config', '--ignore-rules');
-    // The private CODEX_HOME removes user instructions; this removes project AGENTS.md files.
-    if (options.instructions === 'none') args.push('--config', 'project_doc_max_bytes=0');
+    // The private CODEX_HOME removes user instructions; the first key removes project AGENTS.md
+    // files, and the second the skill listing, which also covers the roots outside CODEX_HOME.
+    if (options.instructions === 'none')
+      args.push(
+        '--config',
+        'project_doc_max_bytes=0',
+        '--config',
+        'skills.include_instructions=false',
+      );
     if (options.harnessProfile !== undefined) args.push('--profile', options.harnessProfile);
     if (options.effort !== undefined)
       args.push('--config', `model_reasoning_effort=${JSON.stringify(options.effort)}`);

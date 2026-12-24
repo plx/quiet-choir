@@ -8,6 +8,15 @@
   `.agents/skills` from the Git root to `cwd` and `<cwd>/.codex/skills`. The private home does not
   remove them, so `'none'` no longer makes results independent of who runs a workflow; it removes
   the `AGENTS` files and `CODEX_HOME` skills only. See [harness isolation](../harness-isolation.md).
+- Amended by #435: `'none'` also passes `--config skills.include_instructions=false`, which removes
+  the skill listing of every root from the request, including the three roots of the #227 amendment
+  (measured on codex-cli 0.157.1 and 0.160.0). The mode owns that config key as it owns
+  `project_doc_max_bytes`, so a whole `skills` table is refused too; `skills.config` stays usable. A
+  private `HOME` was rejected: it would reach only `$HOME/.agents/skills`, not the project roots,
+  and it would change Git and SSH behavior inside the call. One path stays open, so `'none'` is
+  still not a guarantee that results are independent of who runs a workflow: a prompt that contains
+  `$skill-name` loads that skill's body from any of the three roots unless `skills.config` disables
+  the file. The step identity is unchanged.
 - Amended by #229: a lock file that is not a valid owner record (corrupt, or another user's file) is
   reclaimed once it is older than 60 s, instead of making every call wait out the timeout.
 
