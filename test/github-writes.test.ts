@@ -905,7 +905,8 @@ describe('conditional ops', () => {
         )
       ).output;
 
-    // Five runs and 13 fake gh processes: past the default 5 s on a loaded machine.
+    // measured: 1.6-2.0 s alone, 2.2 s in a coverage run of this file, both on a loaded 4-core machine
+    // (five runs and 13 fake gh processes)
     it(
       'returns the open issue an earlier run filed, and files a closed one again',
       {
@@ -965,7 +966,15 @@ describe('conditional ops', () => {
       expect(after.issues['10']?.parent).toBe(5);
     });
 
-    it('prefers the issue of its own step, and ignores a pull request and another account', () => {
+    it('files its own issue when the one with the key was opened by another account', async () => {
+      const { runner, state } = await fake({
+        issues: issue(10, { body: 'Notes.\n\n<!-- quiet-choir-key:notes/1.4 -->' }),
+      });
+      expect(await run(runner, 'stranger')).toMatchObject({ number: 11, created: true });
+      expect((await state()).issues['11']?.creator).toBe(VIEWER);
+    });
+
+    it('prefers the issue of its own step, and ignores a pull request', () => {
       const row = (number: number, body: string, extra: object = {}) => ({
         number,
         body,

@@ -326,7 +326,7 @@ function main() {
       const perPage = Number(params.get('per_page') ?? 30);
       const page = Number(params.get('page') ?? 1);
       const rows = Object.values(state.issues)
-        .filter((issue) => issue.creator === params.get('creator'))
+        .filter((issue) => !params.has('creator') || issue.creator === params.get('creator'))
         .sort((left, right) => right.number - left.number)
         .slice((page - 1) * perPage, page * perPage)
         .map((issue) => ({
