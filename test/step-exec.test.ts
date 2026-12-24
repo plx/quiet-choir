@@ -33,6 +33,7 @@ import {
 } from '../src/index.js';
 import { FixtureProcessRunner } from '../src/harnesses/fixture-exec.js';
 import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
+import * as std from '../src/std/index.js';
 import { retainedBytes } from '../src/workflow/runtime/exec-output.js';
 import { prepareExec } from '../src/workflow/runtime/exec.js';
 import {
@@ -108,9 +109,9 @@ describe('types', () => {
           expectTypeOf(context.exec(['gh'], { onError: 'return' })).toEqualTypeOf<
             Promise<Settled<ExecResult, ExecStepError>>
           >();
-          // @ts-expect-error live is accepted only by poll observers.
+          // @ts-expect-error a callback's commands cannot be live: only the body's and an observer's.
           void context.exec(['gh'], { live: true });
-          // @ts-expect-error live is accepted only by poll observers.
+          // @ts-expect-error a callback's commands cannot be live.
           void context.exec.json(['gh'], { schema, live: true });
           // @ts-expect-error inner commands cannot select a worktree.
           void context.exec(['gh'], { worktree: handle });
@@ -992,6 +993,118 @@ describe('poll observers', () => {
         outputSource: 'synthesized',
       }),
     ]);
+  });
+});
+
+describe('a body command declared live (#793)', () => {
+  const listing = (live: boolean | undefined) =>
+    definition(async (ctx) => {
+      const settings = live === undefined ? {} : { live };
+      return (await ctx.exec('list', ['git', 'ls-files'], settings)).stdout;
+    });
+  const rules = (stdout: string) =>
+    new RehearsalHarness({
+      kind: 'fixture',
+      config: {},
+      fixtures: { version: 1, calls: [], exec: [{ step: 'list', stdout }] },
+    });
+
+  it('changes nothing outside a rehearsal: neither the runner nor the saved step', async ({
+    cwd,
+    runs,
+  }) => {
+    const process = recorder(() => reply('from processRunner'));
+    const exec = recorder(() => reply('from execRunner'));
+    const saved = [];
+    for (const live of [undefined, true, false]) {
+      const base = { ...setup(cwd, `live-${String(live)}`), processRunner: process.runner };
+      const run = await runs.run(listing(live), { ...base, execRunner: exec.runner });
+      expect(run.output).toBe('from execRunner');
+      const {
+        identity,
+        fingerprint,
+        exec: summary,
+        output,
+        attemptHistory,
+      } = run.steps['list'] ?? {};
+      saved.push({ identity, fingerprint, summary, output, policy: attemptHistory?.[0]?.policy });
+    }
+    expect(process.seen).toEqual([]);
+    expect(saved[1]).toEqual(saved[0]);
+    expect(saved[2]).toEqual(saved[0]);
+    expect(JSON.stringify(saved)).not.toContain('live');
+  });
+
+  it('runs for real in a rehearsal, also when an exec rule matches it', async ({ cwd, runs }) => {
+    const process = recorder(() => reply('real'));
+    for (const live of [true, false]) {
+      const rehearsal = rules('from a rule');
+      const run = await runs.run(listing(live), {
+        ...setup(cwd, `rehearsed-${String(live)}`),
+        harness: rehearsal,
+        rehearsal: rehearsal.hooks,
+        processRunner: rehearsal.recordLive(process.runner),
+        execRunner: rehearsal.processRunner,
+      });
+      expect(run.output).toBe(live ? 'real' : 'from a rule');
+      const report = rehearsal.report(run);
+      expect(report.commands).toEqual([
+        expect.objectContaining({
+          stepId: 'list',
+          parentStepId: null,
+          outputSource: live ? 'live' : 'fixture',
+        }),
+      ]);
+      // Like an observer's, it is not counted: the rule went unused.
+      expect(report.staleExecFixtures).toEqual(live ? [0] : []);
+    }
+    expect(process.seen).toHaveLength(1);
+  });
+
+  it('spawns nothing in the preflight of an accepted code change', async ({ cwd, runs }) => {
+    const process = recorder(() => reply('real'));
+    let fail = true;
+    let bodies = 0;
+    const workflow = definition(async (ctx) => {
+      bodies++;
+      await ctx.now('first');
+      if (fail) throw new Error('tail');
+      return (await ctx.exec('list', ['git', 'ls-files'], { live: true })).stdout;
+    });
+    const run = { ...setup(cwd), processRunner: process.runner };
+    await expect(runs.run(workflow, run)).rejects.toThrow('tail');
+    fail = false;
+    const resumed = await runs.run(workflow, {
+      ...run,
+      fingerprint: 'changed',
+      acceptCodeChange: true,
+      resume: true,
+    });
+    expect(resumed.output).toBe('real');
+    // The failed run, the preflight and the resume; only the last one ran the command.
+    expect(bodies).toBe(3);
+    expect(process.seen).toHaveLength(1);
+  });
+
+  it('is a boolean, and std.exec forwards it', async ({ cwd, runs }) => {
+    const process = recorder(() => reply(`${'a'.repeat(40)}\n`));
+    const bad = definition((ctx) => ctx.exec('list', ['git'], { live: 'yes' as unknown as true }));
+    await expect(
+      runs.run(bad, { ...setup(cwd, 'bad'), processRunner: process.runner }),
+    ).rejects.toThrow('live');
+    const rehearsal = rules('');
+    const head = await runs.run(
+      definition((ctx) => std.exec.head(ctx, 'base', { live: true })),
+      {
+        ...setup(cwd, 'head'),
+        harness: rehearsal,
+        rehearsal: rehearsal.hooks,
+        processRunner: rehearsal.recordLive(process.runner),
+        execRunner: rehearsal.processRunner,
+      },
+    );
+    expect(head.output).toBe('a'.repeat(40));
+    expect(process.seen).toHaveLength(1);
   });
 });
 

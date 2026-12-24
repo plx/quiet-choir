@@ -624,17 +624,19 @@ it: install the tool or raise `timeoutMs` (default 300000), then resume.
 `diff`, `diffStat` and `changedFiles` without a range cover the unstaged changes; pass `HEAD` for
 every uncommitted change to tracked files, or a range such as `main...HEAD`. Untracked files are
 never included. `status` shows a path with unusual characters quoted as Git quotes it; use
-`changedFiles` for exact paths. Under `--dry-run`, a command's stdout is empty, so `head` throws
-unless an exec fixture answers its `id`, and `repositoryPrefix` describes the repository root.
+`changedFiles` for exact paths. Under `--dry-run`, a command's stdout is empty, so `head` throws,
+and `repositoryPrefix` describes the repository root. Pass `live: true` to read the real repository
+there too ([live commands](rehearsal.md#live-commands)), or answer the `id` with an exec fixture.
 
 `assertClean` is a precondition, so it does not save a refusal: clean the tree, resume the same run,
 and it checks again. A check that passed is saved and still passes after later steps change the
 tree. Before a run that ends in a merge into the checkout, use `allowUntracked: true`, which is the
 rule of `ctx.merge` ([publish to the checkout](worktrees.md#publish-to-the-checkout)). Its step is
 identified by the constant `assert-clean/1`, the Git arguments, `cwd` and the environment options
-that are set (`env`, `inheritEnv`, `passEnv` and `scrubEnv`). A dry run gives the command empty
-output, so the check passes there unless an exec fixture answers its `id`. With a `worktree`, it is
-a local step in a checkout that a dry run does not make, so `--stub-steps` has to match it.
+that are set (`env`, `inheritEnv`, `passEnv` and `scrubEnv`). It takes no `live`: a dry run gives
+the command empty output, so the check passes there unless an exec fixture answers its `id`. With a
+`worktree`, it is a local step in a checkout that a dry run does not make, so `--stub-steps` has to
+match it.
 
 `toRoot` turns a path relative to the directory into a repository-relative one, resolving `.` and
 `..`. `toCwd` does the reverse, and returns null for a path outside the directory. Both compare

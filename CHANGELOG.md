@@ -121,6 +121,14 @@
   A run that already called such a child is refused at that call on its next resume. Declaring the
   child is a source edit, so that resume also needs `--accept-code-change`. An undeclared child
   without templates still runs.
+- Let a dry run read the real repository (#793; amends ADR 0016). `ctx.exec` and `ctx.exec.json`
+  take `live: true`, as poll observers and command polls already did, and so do the `std.exec`
+  helpers, as in `std.exec.head(ctx, 'base', { live: true })`. Such a command runs for real under
+  `--dry-run`, so a workflow that pins `HEAD` or fans out over a Git listing can be rehearsed.
+  Declare it only for commands that change nothing: quiet-choir does not check. The report lists it
+  with `outputSource: 'live'`, and the summary line now says `live commands` instead of
+  `live observer commands`. Outside a dry run it has no effect, and no step identity changes. A step
+  callback still refuses it.
 - Keep the two ends of a cut command stream apart (#764; amends ADR 0021). A stream longer than
   `maxOutputBytes` was one string, its start joined to its end without a mark. `stdout` and `stderr`
   of an `ExecResult` are now a string when complete, and `{ head, tail, omittedBytes }` when cut.

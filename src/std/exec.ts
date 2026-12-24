@@ -15,9 +15,9 @@
  *
  * Each command helper except {@link assertClean} records one `ctx.exec` step under the `id` it is
  * given, so a resume replays the saved result instead of running the command again. The Git helpers
- * take the same options as `ctx.exec` (without `onError` and `overflow`), such as `worktree` or
- * `cwd`, and never return partial output: a read past `maxOutputBytes` fails its step, and a resume
- * with a larger cap reads again.
+ * take the same options as `ctx.exec` (without `onError` and `overflow`), such as `worktree`, `cwd`
+ * or `live`, and never return partial output: a read past `maxOutputBytes` fails its step, and a
+ * resume with a larger cap reads again.
  *
  * Every helper that takes a revision range ({@link diff}, {@link diffStat}, {@link changedFiles},
  * {@link commits} and {@link log}) follows one rule: a range that is empty, starts with `-` or
@@ -214,7 +214,8 @@ function checkSha(id: string, value: string): string {
 /**
  * The commit `HEAD` names, from `git rev-parse HEAD` as the durable command `id`. Record it before
  * work that commits, to diff or list the work's commits afterwards. A `--dry-run` rehearsal
- * synthesizes empty stdout for a command, so there it throws unless an exec fixture answers `id`.
+ * synthesizes empty stdout for a command, so there it throws unless you pass `live: true`, which
+ * reads the real repository, or an exec fixture answers `id`.
  *
  * @param ctx - The workflow context.
  * @param id - The command's step ID.
@@ -291,7 +292,8 @@ function segments(path: string, from: readonly string[] = []): string[] {
  * The saved output rebuilds the same result on a resume, without Git. `options.cwd` names another
  * directory, which the result then describes instead of `ctx.cwd`. A `--dry-run` rehearsal
  * synthesizes empty stdout for a command, which reads as a run at the root: to rehearse one from a
- * subdirectory, answer `id` with an exec fixture such as `pkg/app/` and a line feed.
+ * subdirectory, pass `live: true`, or answer `id` with an exec fixture such as `pkg/app/` and a line
+ * feed.
  *
  * @param ctx - The workflow context.
  * @param id - The command's step ID.
@@ -354,7 +356,7 @@ export async function status(
 /** Options of {@link assertClean}: `ctx.exec` options, and what counts as a change. */
 export interface AssertCleanOptions extends Omit<
   ExecOptions,
-  'onError' | 'overflow' | 'okExitCodes'
+  'onError' | 'overflow' | 'okExitCodes' | 'live'
 > {
   /**
    * Accept untracked files; false by default. A `ctx.merge` into the checkout accepts them too, so

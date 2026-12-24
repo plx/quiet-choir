@@ -1261,7 +1261,7 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         // Under --dry-run, commands go to the rehearsal's synthesizing execRunner, as fixture exec
         // rules do under --harness fixture, while the real runner serves worktree Git (#148, #308).
         // Rehearsal Git is read-only: the runtime refuses every command except rev-parse. The real
-        // runner also serves a poll observer's live: true command, which the rehearsal lists.
+        // runner also serves a command declared live: true, which the rehearsal lists.
         processRunner:
           rehearsal === undefined
             ? (this.#options.processRunner ?? new NodeProcessRunner())

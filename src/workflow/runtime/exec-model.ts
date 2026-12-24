@@ -104,6 +104,15 @@ export interface ExecOptions {
    * rule can match a command by its `op`.
    */
   readonly meta?: Readonly<Record<string, JsonValue>>;
+  /**
+   * Run the real process even under a `--dry-run` rehearsal, which otherwise synthesizes the
+   * command or answers it from an exec fixture rule. Declare it only for a read-only command, such
+   * as `git rev-parse HEAD` or a listing that the workflow fans out over: nothing checks that the
+   * command changes nothing. Outside a rehearsal it has no effect, and exec fixture rules still
+   * apply. Refused with `worktree`, because a rehearsal makes no checkout. Neither identity nor
+   * policy, and not recorded.
+   */
+  readonly live?: boolean;
 }
 
 /**
@@ -249,13 +258,13 @@ export interface ExecFunction {
 
 /**
  * Options for a command a local step callback issues through `context.exec`: the options of
- * {@link ExecOptions} without `worktree` and `retry`. The command is not a durable effect:
+ * {@link ExecOptions} without `worktree`, `retry` and `live`. The command is not a durable effect:
  * it is never replayed or reused, so `onError: 'return'` resolves to a failure value that a rerun
  * of the parent produces again. The runtime does keep the command and its raw result on the
  * parent's step record for fixture export; see {@link StepExecFunction}. `meta` is not recorded: it
  * only labels the command for exec fixture rules, which can match its `op`.
  */
-export type StepExecOptions = Omit<ExecOptions, 'worktree' | 'retry'>;
+export type StepExecOptions = Omit<ExecOptions, 'worktree' | 'retry' | 'live'>;
 
 /** Options for a command a poll observer issues through `context.exec`. */
 export interface PollExecOptions extends StepExecOptions {
@@ -364,6 +373,11 @@ export interface ProcessRunRequest {
    * `ctx.exec` effect.
    */
   readonly nested?: boolean;
+  /**
+   * True for a command declared `live: true`. Under a rehearsal such a command comes to
+   * `RunOptions.processRunner`, to run for real; otherwise it says nothing. Omitted without it.
+   */
+  readonly live?: boolean;
   /**
    * The command's {@link ExecOptions.meta} labels, omitted without any. They say what the command is
    * for, so that exec fixture rules can match its `op`; a runner needs none of them to run it.

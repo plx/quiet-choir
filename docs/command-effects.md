@@ -317,21 +317,24 @@ automatic restore-before-retry or concurrent-writer protection.
 
 ## Rehearsal
 
-CLI `--dry-run` never spawns commands, records them in `commands`, and uses temporary state. A
-command is answered by the first matching `exec` rule of the fixture file, if any, and otherwise
-synthesized: plain stdout is empty and JSON follows the schema, so the exercised branch may differ
-from reality. `--harness fixture` answers agents from `calls` and commands from `exec` rules without
-spawning; unmatched commands run for real there, and worktree Git always does. A file with
-`"commands": "fixture"` fails an unmatched command at its step in both modes. `workflow fixtures`
-exports completed command results as exec rules keyed by argv and environment/stdin digests, and
-settled or absorbed command failures as rules with their exit `code` and recorded output when a
-command result reproduces them (an exit code outside `okExitCodes`, an `exec.json` accepted nonzero
-exit without JSON, or an `exec.json` schema failure). Any other failure, such as a command that
-could not start, a timeout, a signal or an output-limit failure, becomes an `exec` rule with
-`error`: the command rejects with an `ExecError` of that message, of `kind` (default `process`),
-with the exit code, signal, output and `started` in `diagnostics`. Such a rule can be written by
-hand too. File effects, local callbacks, and top-level workflow code still run for real unless
-selected by `--stub-steps`.
+CLI `--dry-run` spawns no command, except one that you declare `live: true`, records them in
+`commands`, and uses temporary state. A command is answered by the first matching `exec` rule of the
+fixture file, if any, and otherwise synthesized: plain stdout is empty and JSON follows the schema,
+so the exercised branch may differ from reality. For a read-only command whose real output the plan
+needs, such as `git rev-parse HEAD` or a listing, pass `live: true`: it then runs for real, also
+when a rule matches it, and is listed with `outputSource: 'live'`. See
+[live commands](rehearsal.md#live-commands) before you do. `--harness fixture` answers agents from
+`calls` and commands from `exec` rules without spawning; unmatched commands run for real there, and
+worktree Git always does. A file with `"commands": "fixture"` fails an unmatched command at its step
+in both modes. `workflow fixtures` exports completed command results as exec rules keyed by argv and
+environment/stdin digests, and settled or absorbed command failures as rules with their exit `code`
+and recorded output when a command result reproduces them (an exit code outside `okExitCodes`, an
+`exec.json` accepted nonzero exit without JSON, or an `exec.json` schema failure). Any other
+failure, such as a command that could not start, a timeout, a signal or an output-limit failure,
+becomes an `exec` rule with `error`: the command rejects with an `ExecError` of that message, of
+`kind` (default `process`), with the exit code, signal, output and `started` in `diagnostics`. Such
+a rule can be written by hand too. File effects, local callbacks, and top-level workflow code still
+run for real unless selected by `--stub-steps`.
 
 Commands a callback or observer runs through `context.exec` are rehearsed the same way: synthesized
 or answered by an `exec` rule, and listed in `commands` with `parentStepId` set to the step or wait
@@ -339,13 +342,12 @@ or answered by an `exec` rule, and listed in `commands` with `parentStepId` set 
 IDs, so all of one parent's commands share an occurrence. `call` tells them apart: it selects the
 nth command of that parent, counted per attempt, so two identical `gh pr checks` commands in one
 callback can get different answers (`argvPrefix` also works when their argv differs). Each check of
-a command poll counts as a call. A poll observer may pass `live: true` to run a read-only command
-for real under `--dry-run`; it is listed with `outputSource: 'live'`. Each check of a command poll
-is rehearsed the same way, with `stepId` and `parentStepId` set to the wait ID, and a command poll's
-own `live: true` keeps it real. A dry run makes up to five checks of a poll in one process, each
-rehearsed this way; see [repeated poll checks](rehearsal.md#repeated-poll-checks). `live` is refused
-in a step callback, and outside `--dry-run` it changes nothing. `workflow fixtures` exports these
-commands as `exec` rules keyed by the parent's ID, argv and digests: a step's latest attempt, or a
-poll's terminal check, with `call` only where the parent ran more than one matching command. See
-[command fixtures](rehearsal.md#command-fixtures) and the
+a command poll counts as a call. A poll observer may pass `live: true` too. Each check of a command
+poll is rehearsed the same way, with `stepId` and `parentStepId` set to the wait ID, and a command
+poll's own `live: true` keeps it real. A dry run makes up to five checks of a poll in one process,
+each rehearsed this way; see [repeated poll checks](rehearsal.md#repeated-poll-checks). `live` is
+refused in a step callback, and outside `--dry-run` it changes nothing. `workflow fixtures` exports
+these commands as `exec` rules keyed by the parent's ID, argv and digests: a step's latest attempt,
+or a poll's terminal check, with `call` only where the parent ran more than one matching command.
+See [command fixtures](rehearsal.md#command-fixtures) and the
 [verified cookbook](../plugins/agents/quiet-choir/skills/quiet-choir/references/patterns.md#commands-and-test-verdicts).

@@ -535,8 +535,8 @@ when the resume was refused before the body ran; it is not the compact `summary`
 documents carry), calls (each with `worktree`, `{synthesized: true, base, baseSource}` for a call
 with a `worktree` or null), commands (each with `stepId`, `parentStepId` (the step or wait whose
 callback issued it through `context.exec`, or null for `ctx.exec`), `outputSource` (`synthesized`,
-`fixture`, or `live` for an observer's `live: true` command), the matched exec `fixtureIndex` or
-null, and `error`, which also carries a matched exec error rule's message), `merges` (synthesized
+`fixture`, or `live` for a command declared `live: true`), the matched exec `fixtureIndex` or null,
+and `error`, which also carries a matched exec error rule's message), `merges` (synthesized
 `ctx.merge` effects with `stepId`, `synthesized`, `commit`, `inputs`, `target`, `baseSource`
 (`resolved`, `recorded` or `placeholder`), `merged` and `conflicts`), replays, provider counts,
 nominal Claude ceiling, `staleExecFixtures`, `staleCallFixtures` (agent rules that matched no call,

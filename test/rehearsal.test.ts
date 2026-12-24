@@ -2110,8 +2110,14 @@ export default defineWorkflow({
     return { root, marker, file };
   }
 
-  async function rehearse(live: boolean, run = innerRun, harness?: HarnessSelection) {
+  async function rehearse(
+    live: boolean,
+    run = innerRun,
+    harness?: HarnessSelection,
+    prepare?: (root: string) => Promise<void>,
+  ) {
     const { root, marker, file } = await project(run);
+    await prepare?.(root);
     vi.stubEnv('PATH', `${join(root, 'bin')}:${process.env['PATH'] ?? ''}`);
     const analysis = analyzeTypecheckEntrypoint(file, root);
     if (!analysis.ok) throw new Error('invalid workflow fixture');
@@ -2172,7 +2178,9 @@ export default defineWorkflow({
         command: ['gh', 'pr', 'comment', '1', '--body', 'ok'],
       }),
     ]);
-    expect(rehearsal.warnings).toContainEqual(expect.stringContaining('except a poll observer'));
+    expect(rehearsal.warnings).toContainEqual(
+      expect.stringContaining('except a command declared live: true, which runs for real'),
+    );
   });
 
   it('runs an observer command with live: true for real and reports it as live', async () => {
@@ -2196,6 +2204,63 @@ export default defineWorkflow({
     expect(result.run.output).toMatchObject({
       ci: { value: { state: expect.stringMatching(/^LIVE\+/u) as unknown } },
     });
+  });
+
+  // The body pins the commit and fans out over a Git listing, which a synthesized stdout cannot do.
+  const pinnedRun = `async run(ctx, input) {
+    const read = { overflow: 'fail', live: input.live } as const;
+    const base = await ctx.exec('base', ['git', 'rev-parse', 'HEAD'], read);
+    const sha = z.string().regex(/^[a-f0-9]{40}$/u).parse(base.stdout.trim());
+    const listed = await ctx.exec('files', ['git', 'ls-files', '--', 'docs'], read);
+    const files = listed.stdout.split('\\n').filter(Boolean);
+    for (const [index, file] of files.entries())
+      await ctx.exec(ctx.id('audit', index), ['gh', 'audit', file]);
+    return { sha, files };
+  },`;
+
+  it('runs a body command with live: true for real, so the fan-out has the real size (#793)', async () => {
+    let head = '';
+    const inRepository = async (root: string) => {
+      const git = (...args: string[]) =>
+        childProcess.execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+          cwd: root,
+          encoding: 'utf8',
+        });
+      await mkdir(join(root, 'docs'));
+      for (const name of ['a.md', 'b.md', 'c.md']) await writeFile(join(root, 'docs', name), name);
+      git('init', '--quiet');
+      git('add', 'docs');
+      git('commit', '--quiet', '-m', 'docs');
+      head = git('rev-parse', 'HEAD').trim();
+    };
+    const { result, rehearsal, commands, spawned } = await rehearse(
+      true,
+      pinnedRun,
+      undefined,
+      inRepository,
+    );
+    expect(result.run.output).toEqual({
+      sha: head,
+      files: ['docs/a.md', 'docs/b.md', 'docs/c.md'],
+    });
+    expect(commands).toEqual([
+      ['git', 'rev-parse', 'HEAD'],
+      ['git', 'ls-files', '--', 'docs'],
+    ]);
+    expect(spawned).toBeNull();
+    expect(
+      rehearsal.commands.map((entry) => [entry.stepId, entry.parentStepId, entry.outputSource]),
+    ).toEqual([
+      ['base', null, 'live'],
+      ['files', null, 'live'],
+      ['audit/0', null, 'synthesized'],
+      ['audit/1', null, 'synthesized'],
+      ['audit/2', null, 'synthesized'],
+    ]);
+    // Without the declaration nothing runs, and the empty stdout is not a commit ID.
+    await expect(rehearse(false, pinnedRun, undefined, inRepository)).rejects.toThrow(
+      'invalid_format',
+    );
   });
 
   it('rehearses a command poll without spawning gh and lists each check under the wait', async () => {

@@ -73,13 +73,14 @@ export type PreparedExec = Awaited<ReturnType<typeof prepareExec>>;
 /**
  * The live request for a prepared command, shared by the `ctx.exec` effect and a callback's
  * `context.exec`. `schema` is the output's JSON Schema for `exec.json`, or null for plain exec.
+ * `nested` says that the command came from `context.exec`, and `live` that it was declared so.
  * @internal
  */
 export function processRequest(
   prepared: PreparedExec,
   limits: { readonly cwd: string; readonly timeoutMs: number; readonly maxOutputBytes: number },
   schema: JsonValue | null,
-  nested = false,
+  { nested = false, live = false }: { readonly nested?: boolean; readonly live?: boolean } = {},
 ): ProcessRunRequest {
   const { overflow = 'truncate' } = prepared.settings;
   return {
@@ -95,6 +96,7 @@ export function processRequest(
     capture: schema !== null || overflow === 'fail' ? 'error' : overflow,
     schema,
     ...(nested ? { nested: true } : {}),
+    ...(live ? { live: true } : {}),
     ...(prepared.settings.meta === undefined ? {} : { meta: prepared.settings.meta }),
   };
 }

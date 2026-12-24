@@ -6,8 +6,8 @@ Accepted. Amended by #147 (command fixtures and typed fixture failures) and #148
 worktree isolation; since #217 the accepted-replay probe synthesizes every worktree effect). Amended
 by #507 (exported command failures), #512 (a merge that recorded its preparation is previewed from
 it), #673 (virtual time for the GitHub waits), #772 (commands and local steps with a fresh
-checkout), #681 (`ctx.worktree` handles, so a dry run refuses no worktree effect any more) and #759
-(untracked files in the way of a merge).
+checkout), #681 (`ctx.worktree` handles, so a dry run refuses no worktree effect any more), #759
+(untracked files in the way of a merge) and #793 (a body command may be declared live).
 
 ## Context
 
@@ -151,14 +151,15 @@ synthesized trees are unchanged.
 Routing (#308): the CLI now passes the real process runner as `RunOptions.processRunner` and the
 rehearsal's synthesizing runner as `RunOptions.execRunner`, the same split `--harness fixture` uses.
 `ctx.exec`, including `guardFile` helpers, still never spawns under dry-run; the only process a
-dry-run may start is that read-only `git rev-parse`. Later command routes (`StepContext.exec`,
-command polls) should follow `execRunner`. Amended by #150: a callback's or observer's
-`context.exec` follows `execRunner`, and the report lists those commands with `parentStepId`. A poll
-observer's `live: true` command is the one other process a dry-run starts: it goes to the real
-`processRunner`, which the CLI wraps to list it with `outputSource: 'live'`. Outside a rehearsal
-`live` is ignored, so fixture rules still answer it. An embedder that passes `rehearsal` hooks with
-a synthesizing `processRunner`, as the CLI did before, now gets placeholder bases instead of a
-refusal.
+dry-run may start is that read-only `git rev-parse`. (Since
+[#793](#amendment-body-commands-declared-live-793), `ctx.exec` spawns a command that the author
+declares `live: true`.) Later command routes (`StepContext.exec`, command polls) should follow
+`execRunner`. Amended by #150: a callback's or observer's `context.exec` follows `execRunner`, and
+the report lists those commands with `parentStepId`. A poll observer's `live: true` command is the
+one other process a dry-run starts: it goes to the real `processRunner`, which the CLI wraps to list
+it with `outputSource: 'live'`. Outside a rehearsal `live` is ignored, so fixture rules still answer
+it. An embedder that passes `rehearsal` hooks with a synthesizing `processRunner`, as the CLI did
+before, now gets placeholder bases instead of a refusal.
 
 (Superseded by the [#681 amendment](#amendment-placeholder-handles-for-ctxworktree-681-2026-12-24):
 both are synthesized now.) Still refused, with a message that names what dry-run synthesizes:
@@ -654,3 +655,33 @@ With this, a dry run synthesizes every worktree effect. So the replay decision n
 `rehearsal-git` refusal, or the `rehearsalSynthesized` fact that exempted some effects from it. The
 driver of `RunWorktrees` still refuses every Git command under rehearsal, as a guard against a
 future effect that nobody synthesizes.
+
+## Amendment: body commands declared live (#793)
+
+Date: 2026-12-24.
+
+A dry run answered every `ctx.exec` with empty stdout. A workflow that starts with
+`git rev-parse HEAD` failed its rehearsal at the first parse, and one that fans out over a Git
+listing rehearsed no items, so the dry run could not show the plan. A poll observer and a command
+poll could keep a read real with `live: true`; the body could not.
+
+This record said that `ctx.exec` never spawns under a dry run. It now does for a command whose
+author declares `live: true`. Choices:
+
+- **The author declares it, as for a poll.** The runtime does not check that the command only reads.
+  A list of allowed Git subcommands would not be a guarantee: `git diff --output` writes a file and
+  `git grep -O` starts a program. It would be a second policy to maintain. A dry run already runs
+  local callbacks, file effects and live polls for real, so no real guarantee is lost.
+- **Never by default, and one command at a time.** There is no flag that makes every command live.
+- **It always runs for real, as an observer's does.** An exec rule that matches does not answer it
+  and does not count it, so replaying exported fixtures under `--dry-run` reports that rule as
+  stale. Without `--dry-run`, rules answer it like any other command.
+- **It is not identity, policy or a record field.** It chooses only the runner of a rehearsal, so
+  adding it to a saved step changes nothing.
+- **A step callback still refuses it.** `--stub-steps` replaces a callback, and its commands would
+  not run then. Read in the body and pass the value as `input`.
+- **The preflight of an accepted code change stays process-free.** It has no real process runner.
+
+The request of a live command carries `live: true`, and the CLI's runner lists a command by that
+mark, not by whether it came from `context.exec`. An effect on a `ctx.worktree` handle is still
+refused in a dry run, live or not, because there is no checkout.
