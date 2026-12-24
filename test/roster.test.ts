@@ -904,6 +904,70 @@ describe('registered harness option transforms (#620)', () => {
     ]);
   });
 
+  it('keeps a limit that the schema defaults in the fingerprint, as on a bound call', async ({
+    runs,
+  }) => {
+    const options: z.ZodType<{
+      readonly prompt: string;
+      readonly maxTurns?: number;
+      readonly maxBudgetUsd?: number;
+    }> = z.object({
+      prompt: z.string(),
+      maxTurns: z.number().int().positive().default(5),
+      maxBudgetUsd: z.number().positive().default(2),
+    });
+    const limited = defineHarness({
+      name: 'limited',
+      revision: 1,
+      options,
+      capabilities: { structuredOutput: 'native' },
+      access: () => 'read',
+    });
+    const parts = { ...base, name: 'limited-options', harnesses: [limited] } as const;
+    const definitions = {
+      bound: defineWorkflow({
+        ...parts,
+        run: async (ctx) => (await ctx.agent('limited').bind({}).text('call', { prompt })).output,
+      }),
+      defaults: defineWorkflow({
+        ...parts,
+        defaults: { harnesses: { limited: {} } },
+        run: async (ctx) => (await ctx.agent('limited').text('call', { prompt })).output,
+      }),
+      roster: defineWorkflow({
+        ...parts,
+        roster: defineRoster({ Limited: { harness: 'limited' } }, { harnesses: [limited] }),
+        run: async (ctx) => (await ctx.roster.Limited.text('call', { prompt })).output,
+      }),
+      // The entry's own limits are launch policy: they are sent, but are no part of the fingerprint.
+      set: defineWorkflow({
+        ...parts,
+        roster: defineRoster(
+          { Limited: { harness: 'limited', maxTurns: 3, maxBudgetUsd: 1 } },
+          { harnesses: [limited] },
+        ),
+        run: async (ctx) => (await ctx.roster.Limited.text('call', { prompt })).output,
+      }),
+    };
+    const fingerprints = new Set<string | undefined>();
+    for (const [path, definition] of Object.entries(definitions)) {
+      const fake = capture('ok');
+      const stateDir = await tempDir();
+      await runs.run(definition, {
+        stateDir,
+        runId: 'limited',
+        input: null,
+        adapters: { limited: fake.adapter },
+      });
+      expect(fake.requests[0]?.options, path).toMatchObject(
+        path === 'set' ? { maxTurns: 3, maxBudgetUsd: 1 } : { maxTurns: 10, maxBudgetUsd: 0.5 },
+      );
+      const record = await readRun({ stateDir, runId: 'limited' });
+      fingerprints.add(record.steps['call']?.fingerprint);
+    }
+    expect(fingerprints.size).toBe(1);
+  });
+
   it('checks a limit from launch policy against the schema without parsing its output', async ({
     stateDir,
     runs,

@@ -541,7 +541,8 @@ export function resolveProfileCall(
     Reflect.deleteProperty(merged, 'profile');
     // A roster entry's limits are role limits, not block options, so a schema that requires
     // one sees the entry's value here; policy supplies it to the request, and a filled key is
-    // dropped after parsing so step identity is unchanged (ADR 0005).
+    // dropped after parsing so step identity is unchanged (ADR 0005). A limit with a schema
+    // default is not filled: the default enters identity, as on a bound call.
     const shape =
       definition.options instanceof z.ZodObject
         ? (definition.options.shape as Record<string, unknown>)
@@ -553,6 +554,7 @@ export function resolveProfileCall(
             (key) =>
               Object.hasOwn(shape, key) &&
               !Object.hasOwn(merged, key) &&
+              !Object.hasOwn(profile.harnesses?.[harness] ?? {}, key) &&
               profile[key] !== undefined,
           );
     const options = definition.options.parse({
