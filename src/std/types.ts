@@ -10,9 +10,10 @@
  *   {@link Refutation}, for structured agent calls.
  * - Builders for shapes known only at runtime: {@link oneOf}, {@link listOf} and {@link rubric}.
  *
- * Every record but {@link Receipt} (typed as the runtime's `WriteFileResult`) is a plain `z.object`
- * annotated with its exact Zod type, so `.shape`, `.extend()` and `.pick()` keep working, and each
- * schema exports its inferred type under the same name.
+ * Every record but {@link Receipt} and {@link WorktreeChange} (typed as the runtime's
+ * `WriteFileResult` and `WorktreeChange`) is a plain `z.object` annotated with its exact Zod type, so
+ * `.shape`, `.extend()` and `.pick()` keep working, and each schema exports its inferred type under
+ * the same name.
  *
  * The agent-output schemas follow rules that both harnesses' structured output accepts: an object
  * root, every property required (`.nullable()` where absence means something), no records, tuples
@@ -20,8 +21,8 @@
  * important first ({@link Size} runs from smallest to largest). A schema's `.describe()` text is what the agent reads, and it is part of the
  * identity of every call that sends the schema, so released text does not change. The input-side
  * {@link Sha}, {@link ShortSha}, {@link Sha256}, {@link Key}, {@link Argv}, {@link Receipt},
- * {@link Commit} and {@link Criteria} use patterns, formats, tuples, unions or an array root:
- * validate data with them, but do not request them from an agent.
+ * {@link WorktreeChange}, {@link Commit} and {@link Criteria} use patterns, formats, tuples, unions
+ * or an array root: validate data with them, but do not request them from an agent.
  *
  * ```ts
  * import { z } from 'quiet-choir';
@@ -38,7 +39,7 @@
  * @module
  */
 import { isAbsolute, win32 } from 'node:path';
-import { z, type WriteFileResult } from '../index.js';
+import { z, type WorktreeChange as RuntimeWorktreeChange, type WriteFileResult } from '../index.js';
 
 // ---------------------------------------------------------------------------------------------
 // Input-side primitives
@@ -977,6 +978,24 @@ export const Receipt: z.ZodType<WriteFileResult> = z.object({
 export type Receipt = z.infer<typeof Receipt>;
 
 /**
+ * Input-side: the change an isolated agent call returns as `result.worktree` and `ctx.merge` takes,
+ * for workflow inputs, step inputs and outputs that carry one.
+ */
+export const WorktreeChange: z.ZodType<RuntimeWorktreeChange> = z.object({
+  base: Sha,
+  commit: Sha.nullable(),
+  ref: z.string().min(1).nullable(),
+  files: z.array(
+    z.object({
+      path: z.string().min(1),
+      status: z.enum(['added', 'modified', 'deleted', 'renamed']),
+    }),
+  ),
+});
+/** A {@link WorktreeChange} value, the same type as the runtime's `WorktreeChange`. */
+export type WorktreeChange = z.infer<typeof WorktreeChange>;
+
+/**
  * Input-side: one commit as `log` in `std.exec` returns it, for workflow data and outputs. Its IDs
  * use patterns and its date a format, so do not request it from an agent.
  */
@@ -1015,22 +1034,25 @@ export type Commit = z.infer<typeof Commit>;
 
 /**
  * An enum of runtime keys, typed by the keys, such as `oneOf(items.map((item) => item.key))` to
- * constrain an agent's answer to known items. `z.enum` would accept the list too; this refuses an
- * empty or repeated one up front.
+ * constrain an agent's answer to known items. `z.enum` would accept an empty list too, and no reply
+ * can satisfy that schema, so the call would be paid for and fail; this refuses an empty or repeated
+ * list up front.
  *
- * @typeParam K - The keys, as a non-empty tuple.
+ * @typeParam K - The keys: literal types for a list written in place, `string` for a runtime list.
  * @param keys - The allowed values, in order.
+ * @param what - What a key names, in the singular, for the error message; default `key`.
  * @returns `z.enum(keys)`.
  * @throws TypeError - When `keys` is empty or repeats a key.
  */
-export function oneOf<const K extends readonly [string, ...string[]]>(
+export function oneOf<const K extends readonly string[]>(
   keys: K,
+  what = 'key',
 ): z.ZodEnum<z.util.ToEnum<K[number]>> {
-  if (keys.length === 0) throw new TypeError('oneOf needs at least one key');
+  if (keys.length === 0) throw new TypeError(`oneOf needs at least one ${what}`);
   const seen = new Set<string>();
   for (const key of keys) {
     if (seen.has(key))
-      throw new TypeError(`oneOf keys must be unique; ${JSON.stringify(key)} repeats`);
+      throw new TypeError(`oneOf ${what}s must be unique; ${JSON.stringify(key)} repeats`);
     seen.add(key);
   }
   return z.enum(keys);

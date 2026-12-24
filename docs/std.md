@@ -159,8 +159,8 @@ export const roster = defineRoster({
 
 `std.types` holds Zod schemas for recurring agent outputs and workflow data. Each schema exports its
 inferred type under the same name (`std.types.Finding` is both). Every record is a plain `z.object`,
-so `.shape`, `.extend()` and `.pick()` work; `Receipt` is the exception, typed as
-`z.ZodType<WriteFileResult>`.
+so `.shape`, `.extend()` and `.pick()` work; `Receipt` and `WorktreeChange` are the exceptions,
+typed as `z.ZodType<WriteFileResult>` and `z.ZodType` of the runtime's `WorktreeChange`.
 
 ```ts
 const { findings } = await ctx.roster.Reviewer.value('review', {
@@ -183,9 +183,9 @@ The agent-output schemas follow rules that both harnesses' structured output acc
   tables give. A list without a bound in the tables is unbounded.
 - Each field's `.describe()` text is what the agent reads, and it is part of call identity.
 
-The input-side `Sha`, `ShortSha`, `Sha256`, `Key`, `Argv`, `Receipt`, `Commit` and `Criteria` use
-patterns, formats, tuples, unions or an array root: validate data with them, but do not request them
-from an agent.
+The input-side `Sha`, `ShortSha`, `Sha256`, `Key`, `Argv`, `Receipt`, `WorktreeChange`, `Commit` and
+`Criteria` use patterns, formats, tuples, unions or an array root: validate data with them, but do
+not request them from an agent.
 
 ### Primitives and input helpers
 
@@ -200,6 +200,7 @@ from an agent.
 | `Argv`                          | Input-side: `[program, ...args]`, a `Command` for `ctx.exec`                                      |
 | `limit(defaultValue, max, min)` | A bounded integer input with a default (see below)                                                |
 | `Receipt`                       | Input-side: the `WriteFileResult` of `ctx.writeFile` or `std.exec.committedArtifact`              |
+| `WorktreeChange`                | Input-side: the change of an isolated agent call (`result.worktree`), as `ctx.merge` takes it     |
 | `Commit`                        | Input-side: one commit as `std.exec.log` returns it (see below)                                   |
 | `Criteria`                      | Input-side: a non-empty list of nonblank strings or `Criterion`s, as `checklist` takes them       |
 | `CheckOutcome`                  | What `std.exec.check` returns: `passed`, the exit `code`, `output` (may be empty) and `truncated` |
@@ -281,13 +282,16 @@ Each enum lists its values in this order.
 
 | Export                            | What it builds                                                                   |
 | --------------------------------- | -------------------------------------------------------------------------------- |
-| `oneOf(keys)`                     | `z.enum(keys)` typed by the keys, such as item keys known only at run time       |
+| `oneOf(keys, what?)`              | `z.enum(keys)` typed by the keys, such as item keys known only at run time       |
 | `listOf(item, max, description?)` | `z.object({ items: z.array(item).max(max) })`, an object-rooted list             |
 | `rubric(criteria)`                | `z.object({ scores, rationale })`: one `Score` per criterion, then a `Rationale` |
 
 Each throws a `TypeError` for an invalid argument: an empty or repeated key list, a `max` that is
-not a positive integer, or an empty criteria record. `listOf` sets `description` on `items` when
-given. `rubric` describes each score with its criterion's text and keeps the record's order.
+not a positive integer, or an empty criteria record. `oneOf` takes any list, such as
+`items.map((item) => item.key)`, and `what` names its keys in the message
+(`oneOf needs at least one ticket`). `z.enum([])` would compile to a schema no reply can satisfy, so
+the call would be paid for and then fail. `listOf` sets `description` on `items` when given.
+`rubric` describes each score with its criterion's text and keeps the record's order.
 
 ```ts
 const Scores = std.types.rubric({

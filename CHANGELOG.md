@@ -289,6 +289,10 @@
   `config: { 'skills.config': [{ path, enabled: false }] }`. Under `'none'`, `config` no longer
   accepts `skills.include_instructions` or a whole `skills` table. The step identity is unchanged:
   completed `'none'` steps keep replaying, and only new live calls differ.
+- Let `std.types.oneOf` take a list known only at run time, such as `items.map((item) => item.key)`
+  (#787). Its parameter type demanded a non-empty tuple, so that call needed a cast. An empty or
+  repeated list still throws, and the new second argument names the keys in the message. Add
+  `std.types.WorktreeChange`, the schema of the change an isolated agent call returns.
 - Document how to approve exact data and pair settled results with their items (#785, #753). The
   human-review recipe and two Workflow Lab ports cut `details` at a byte offset, which could break a
   character and did not say that text was missing; they now use `std.text.clip`. `docs/questions.md`
