@@ -162,7 +162,13 @@ async function run(
     });
     assert.deepEqual(model.problems, [], `${program} ${name}: the scripted model failed`);
     if (result.output?.ok) {
-      assert.deepEqual(result.steps['call'].warnings ?? [], []);
+      // With the user's own configuration, Codex can leave a sync of its plugins behind when it ends.
+      const reaped = 'Reaping leftover process group after leader exit.';
+      const expected = program === 'codex' && options?.isolation === 'inherit' ? reaped : undefined;
+      assert.deepEqual(
+        (result.steps['call'].warnings ?? []).filter((warning) => warning !== expected),
+        [],
+      );
       assert.deepEqual(await mentions(home, 'Do the task.'), [], 'the conversation is still there');
     }
     return { run: result, requests: model.requests, cwd, directory, home };
