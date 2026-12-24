@@ -798,13 +798,19 @@ it('names inherit-only Claude instruction files in the inherited-defaults check 
   expect(many).toContain('), 1 more; restricted calls skip them.');
 });
 
-it('names CLAUDE.md files and only counts skills, commands and agent definitions of Claude', async () => {
+it('names CLAUDE.md files and only counts skills, commands and agent definitions of Claude', async ({
+  directory,
+}) => {
   const config = join(directory, 'claude-config');
   vi.stubEnv('CLAUDE_CONFIG_DIR', config);
   vi.stubEnv('HOME', join(directory, 'user-home'));
   const cwd = join(directory, 'claude-project');
   await mkdir(cwd);
-  const options = { harness: 'claude', claudeBinary: await binary('claude'), cwd } as const;
+  const options = {
+    harness: 'claude',
+    claudeBinary: await binary(directory, 'claude'),
+    cwd,
+  } as const;
   const message = async () =>
     (await probeHarnessContracts(options)).checks.find(
       (entry) => entry.check === 'inherited-defaults',
