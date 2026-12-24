@@ -2,6 +2,11 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Check the declared options of a registered harness whose schema accepts any key, such as
+  `z.looseObject` (#872). On `ctx.agent(name)`, in `bind` and in a roster entry, a missing or wrong
+  option compiled and failed only at run time, and a call on the bound agent did not compile. A key
+  that the schema does not declare now fails typecheck too; registration always made the schema
+  strict, so such a call failed before. Declare the key in the schema.
 - Refuse `workflow rm` and `workflow prune` while a live process owns a lock that was moved aside in
   the run's directory (#864; amends ADR 0049). They deleted that lock and its child records with the
   run, without a word. `rm` now fails with `run.locked`, also with `--force`, `--unreadable` or for

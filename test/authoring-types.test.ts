@@ -842,10 +842,16 @@ it('infers literal and generic defaults through one defineWorkflow signature', (
 const quiet = defineHarness({ ...tool, name: 'quiet', capabilities: { structuredOutput: 'none' } });
 // A schema that accepts any key gives its options type an index signature.
 const open = defineHarness({
-  ...tool,
   name: 'open',
-  options: z.looseObject({ prompt: z.string() }),
-  capabilityKeys: [],
+  revision: 1,
+  options: z.looseObject({
+    prompt: z.string(),
+    mode: z.enum(['a', 'b']),
+    tools: z.array(z.string()).optional(),
+  }),
+  capabilities: { structuredOutput: 'native' },
+  capabilityKeys: ['tools'],
+  access: () => 'read',
 });
 const flag: boolean = Date.now() > 0;
 const provider = flag ? 'claude' : 'codex';
@@ -936,12 +942,12 @@ const isolatedResults = defineWorkflow({
     // @ts-expect-error -- a fixed option on a roster call.
     await ctx.roster.Editor.text('t', { prompt, worktree: true, model: 'x' });
     expectTypeOf(
-      await ctx.agent('open').text('t', { prompt, extra: 1, worktree: true }),
+      await ctx.agent('open').text('t', { prompt, mode: 'a', worktree: true }),
     ).toEqualTypeOf<Text>();
     // @ts-expect-error -- an open option schema still requires the prompt.
-    await ctx.agent('open').text('t', { promt: prompt });
+    await ctx.agent('open').text('t', { promt: prompt, mode: 'a' });
     // @ts-expect-error -- also on a structured call.
-    await ctx.agent('open').object('o', { schema: Report });
+    await ctx.agent('open').object('o', { mode: 'a', schema: Report });
     return null;
   },
 });
@@ -956,4 +962,79 @@ it('types the captured change as present on a call that passes worktree (#769)',
   type Forwarded = Promise<AgentResult<string> | Settled<AgentResult<string>>>;
   expectTypeOf<ReturnType<(typeof forward)[number]>>().toEqualTypeOf<Forwarded>();
   expect([isolatedResults.name, forward.length]).toEqual(['isolated-results', 2]);
+});
+
+// Registration makes an open option schema strict, so its clients take exactly its declared keys.
+const openOptions = defineWorkflow({
+  ...base,
+  name: 'open-options',
+  harnesses: [open],
+  roster: defineRoster({ S: { harness: 'open', mode: 'a' } }, { harnesses: [open] }),
+  async run(ctx) {
+    const agent = ctx.agent('open');
+    await agent.value('v', { prompt, mode: 'a', tools: ['read'], cwd: 'docs' });
+    // @ts-expect-error -- mode is required.
+    await agent.value('v', { prompt });
+    // @ts-expect-error -- mode takes only its declared values.
+    await agent.value('v', { prompt, mode: 'nope' });
+    // @ts-expect-error -- the schema does not declare extra.
+    await agent.value('v', { prompt, mode: 'a', extra: 1 });
+    // @ts-expect-error -- mode is required.
+    await agent.text('t', { prompt });
+    // @ts-expect-error -- mode takes only its declared values.
+    await agent.text('t', { prompt, mode: 'nope' });
+    // @ts-expect-error -- the schema does not declare extra.
+    await agent.object('o', { prompt, mode: 'a', schema: Report, extra: 1 });
+
+    await agent.bind({ mode: 'a' }).value('v', { prompt, cwd: 'docs' });
+    // @ts-expect-error -- mode is required.
+    agent.bind({ tools: ['read'] });
+    // @ts-expect-error -- mode takes only its declared values.
+    agent.bind({ mode: 'nope' });
+    // @ts-expect-error -- the schema does not declare extra.
+    agent.bind({ mode: 'a', extra: 1 });
+    // @ts-expect-error -- the bound agent has fixed mode.
+    await agent.bind({ mode: 'a' }).value('v', { prompt, mode: 'b' });
+
+    await ctx.roster.S.value('v', { prompt, cwd: 'docs' });
+    // @ts-expect-error -- the entry has fixed mode.
+    await ctx.roster.S.value('v', { prompt, mode: 'b' });
+    return null;
+  },
+});
+const openStrict = defineWorkflow({
+  ...base,
+  name: 'open-strict',
+  strictProfiles: true,
+  harnesses: [open],
+  async run(ctx) {
+    await ctx.agent('open').value('v', { prompt, mode: 'a' });
+    // @ts-expect-error -- mode takes only its declared values.
+    await ctx.agent('open').value('v', { prompt, mode: 'nope' });
+    // @ts-expect-error -- strict: tools belong to a roster entry.
+    await ctx.agent('open').value('v', { prompt, mode: 'a', tools: ['read'] });
+    return null;
+  },
+});
+
+it('types the declared options of a harness whose schema accepts any key (#872)', () => {
+  expectTypeOf<keyof CallOptions<'open', typeof open, false>>().toEqualTypeOf<
+    'prompt' | 'mode' | 'tools' | keyof Omit<CallOptions<'tool', typeof tool, false>, 'depth'>
+  >();
+  // Never called.
+  const refused = [
+    // @ts-expect-error -- mode takes only its declared values.
+    () => defineRoster({ S: { harness: 'open', mode: 'nope' } }, { harnesses: [open] }),
+    // @ts-expect-error -- mode is required.
+    () => defineRoster({ S: { harness: 'open' } }, { harnesses: [open] }),
+    // @ts-expect-error -- the schema does not declare extra.
+    () => defineRoster({ S: { harness: 'open', mode: 'a', extra: 1 } }, { harnesses: [open] }),
+  ];
+  expect(open.options.safeParse({ prompt, mode: 'a' }).success).toBe(true);
+  expect(open.options.safeParse({ prompt, mode: 'a', extra: 1 }).success).toBe(false);
+  expect([openOptions.name, openStrict.name, refused.length]).toEqual([
+    'open-options',
+    'open-strict',
+    3,
+  ]);
 });
