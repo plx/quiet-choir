@@ -185,6 +185,8 @@ export type {
   Roster,
   RosterAgentOf,
   RosterAgents,
+  RosterClaudeAgent,
+  RosterClaudeBindOptions,
   RosterDecideOptions,
   RosterDecider,
   RosterDeciderEntry,

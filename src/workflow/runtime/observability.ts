@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { digest, jsonValue } from './json.js';
 import { environmentSummary } from './agent-environment.js';
 import { resolveIsolation } from './agent-isolation.js';
@@ -27,6 +28,15 @@ export function errorStack(error: unknown): string | null {
     error = error.cause;
   }
   return stacks.length ? stacks.join('\nCaused by: ').slice(0, 65_536) : null;
+}
+
+/** The allowed rules of a Claude request, unless they only repeat its tools. */
+function allowedRules(request: HarnessRequestInput): Pick<RequestSummary, 'allowedTools'> {
+  if (request.harness !== 'claude') return {};
+  const { tools = [], allowedTools } = request.options as ClaudeOptions;
+  return allowedTools === undefined || isDeepStrictEqual(allowedTools, tools)
+    ? {}
+    : { allowedTools: [...allowedTools] };
 }
 
 /**
@@ -63,6 +73,7 @@ export function requestSummary(
       request.harness === 'claude' && (request.options as ClaudeOptions).tools
         ? [...((request.options as ClaudeOptions).tools ?? [])]
         : null,
+    ...allowedRules(request),
     ...(options.addDirs?.length ? { addDirs: [...options.addDirs] } : {}),
     cwd: request.cwd,
     structured: request.outputSchema !== null,

@@ -15,8 +15,19 @@ import { perCallOnlyKeys } from './per-call-keys.js';
 
 /** Keys only a call may set; `bind` rejects them. */
 const perCallOnly: ReadonlySet<string> = new Set(perCallOnlyKeys);
-/** Keys both `bind` and a call may set; the only keys a bound agent binds again. */
+/** Keys both `bind` and a call may set; the only keys an agent bound over a client binds again. */
 const bothSides: ReadonlySet<string> = new Set(['addDirs', 'timeoutMs', 'idleTimeoutMs']);
+
+/** The roster entry a role-bound agent runs as. */
+interface Role {
+  /** The entry's name. */
+  readonly name: string;
+  /**
+   * Whether `bind` may add `allowedTools` rules to the entry's (#745): on Claude, which has them.
+   * A call still cannot, so an agent's rules are all fixed when it is bound.
+   */
+  readonly addsRules: boolean;
+}
 
 /** What the runtime that owns a client passes to the agents bound over it. @internal */
 export interface BindHooks {
@@ -92,19 +103,20 @@ function entries(options: Options, where: Where): (readonly [string, unknown])[]
 }
 
 /**
- * A fresh copy of an `addDirs` list, refusing what `frozen` refuses in a bound array (a hole, a
- * getter, a non-enumerable entry or an extra key) and an array that is not a plain `Array`, so
- * appending never runs a custom iterator or evaluates a getter.
+ * A fresh copy of a list that appends (`addDirs`, or a role's `allowedTools`), refusing what
+ * `frozen` refuses in a bound array (a hole, a getter, a non-enumerable entry or an extra key) and
+ * an array that is not a plain `Array`, so appending never runs a custom iterator or evaluates a
+ * getter.
  */
-function directories(value: unknown, where: Where): unknown[] {
-  if (!Array.isArray(value)) throw new TypeError(`${where} addDirs must be an array.`);
+function list(value: unknown, where: Where, key: string): unknown[] {
+  if (!Array.isArray(value)) throw new TypeError(`${where} ${key} must be an array.`);
   if (Object.getPrototypeOf(value) !== Array.prototype)
-    return notJson(where, 'addDirs', 'it must be a plain array');
+    return notJson(where, key, 'it must be a plain array');
   const copy: unknown[] = [];
   for (let index = 0; index < value.length; index++)
-    copy.push(dataValue(value, String(index), where, 'addDirs'));
+    copy.push(dataValue(value, String(index), where, key));
   if (Reflect.ownKeys(value).length !== value.length + 1)
-    return notJson(where, 'addDirs', 'arrays cannot have extra keys');
+    return notJson(where, key, 'arrays cannot have extra keys');
   return copy;
 }
 
@@ -140,10 +152,9 @@ function frozen(value: unknown, key: string, ancestors: readonly unknown[] = [])
 
 /**
  * Deep-copy and freeze the defined bound options, rejecting per-call-only keys and the removed
- * `profile` option. A re-bind (`again`) may set only the both-sides keys: the first bind fixed every
- * other one.
+ * `profile` option.
  */
-function snapshot(bound: unknown, again: boolean): Options {
+function snapshot(bound: unknown): Options {
   if (!isOptions(bound)) throw new TypeError('bind options must be an object.');
   const copy: Record<string, unknown> = {};
   for (const [key, value] of entries(bound, 'bind')) {
@@ -152,13 +163,33 @@ function snapshot(bound: unknown, again: boolean): Options {
     if (key === 'profile') throw removedProfileSurface('bind');
     if (perCallOnly.has(key))
       throw new TypeError(`bind cannot set ${key}; it is a per-call option (ADR 0063).`);
-    if (again && !bothSides.has(key))
-      throw new TypeError(
-        `A bound agent cannot bind ${key} again; the first bind fixed it (ADR 0063).`,
-      );
-    define(copy, key, frozen(key === 'addDirs' ? directories(value, 'bind') : value, key));
+    define(copy, key, frozen(key === 'addDirs' ? list(value, 'bind', key) : value, key));
   }
   return Object.freeze(copy);
+}
+
+/**
+ * The bound options after `more` is bound over them. The first bind, or the roster entry, fixed
+ * every key but the both-sides ones and, for a role that adds rules, `allowedTools`. Lists append.
+ */
+function rebound(bound: Options, more: unknown, role: Role | undefined): Options {
+  const added = snapshot(more);
+  for (const key of Object.keys(added)) {
+    if (bothSides.has(key) || (key === 'allowedTools' && role?.addsRules === true)) continue;
+    throw new TypeError(
+      role === undefined
+        ? `A bound agent cannot bind ${key} again; the first bind fixed it (ADR 0063).`
+        : `A roster agent cannot bind ${key}; roster entry ${role.name} fixed it (ADR 0063).`,
+    );
+  }
+  const combined: Record<string, unknown> = { ...bound, ...added };
+  for (const key of ['addDirs', 'allowedTools'])
+    if (Object.hasOwn(added, key))
+      combined[key] = Object.freeze([
+        ...((bound[key] as readonly unknown[] | undefined) ?? []),
+        ...list(added[key], 'bind', key),
+      ]);
+  return Object.freeze(combined);
 }
 
 /**
@@ -183,7 +214,7 @@ function merge(bound: Options, call: unknown): Options {
       key === 'addDirs'
         ? [
             ...((bound['addDirs'] as readonly unknown[] | undefined) ?? []),
-            ...directories(value, 'A bound agent call'),
+            ...list(value, 'A bound agent call', key),
           ]
         : value,
     );
@@ -197,20 +228,17 @@ function merge(bound: Options, call: unknown): Options {
  */
 const roles = new WeakMap<object, string>();
 
-function layer(
-  client: Methods,
-  options: unknown,
-  hooks: BindHooks,
-  again: boolean,
-  role?: string,
-): Methods {
-  let bound: Options;
+/** Run a bind's validation, marking its error as an authoring error. */
+function checked(hooks: BindHooks, options: () => Options): Options {
   try {
-    bound = snapshot(options, again);
+    return options();
   } catch (error) {
     hooks.markFatal?.(error);
     throw error;
   }
+}
+
+function layer(client: Methods, bound: Options, hooks: BindHooks, role?: Role): Methods {
   const forward =
     (method: keyof Methods): Call =>
     (id, call) => {
@@ -222,14 +250,20 @@ function layer(
         hooks.markFatal?.(failure);
         return hooks.reject ? hooks.reject(id, failure) : Promise.reject(failure);
       }
-      if (role !== undefined) roles.set(merged, role);
+      if (role !== undefined) roles.set(merged, role.name);
       return client[method](id, merged);
     };
   const agent: Methods & { readonly bind: (more: unknown) => Methods } = {
     value: forward('value'),
     text: forward('text'),
     object: forward('object'),
-    bind: (more) => layer(agent, more, hooks, true),
+    bind: (more) =>
+      layer(
+        client,
+        checked(hooks, () => rebound(bound, more, role)),
+        hooks,
+        role,
+      ),
   };
   return agent;
 }
@@ -245,20 +279,28 @@ export function bindAgent<TOptions extends AgentOptions, const B extends BindOpt
   options: B & BindExcess<B, TOptions>,
   hooks: BindHooks = {},
 ): AgentClient<BoundOptionsOf<SelectBranch<TOptions, B>, B>> {
-  return layer(client as unknown as Methods, options, hooks, false) as unknown as AgentClient<
-    BoundOptionsOf<SelectBranch<TOptions, B>, B>
-  >;
+  return layer(
+    client as unknown as Methods,
+    checked(hooks, () => snapshot(options)),
+    hooks,
+  ) as unknown as AgentClient<BoundOptionsOf<SelectBranch<TOptions, B>, B>>;
 }
 
 /**
  * Bind `client` to the roster entry `role` (ADR 0063 section 4) with no bound options. Each call
  * passes its options to `client` as a fresh object that {@link roleOf} maps to `role`, so the
- * runtime resolves the entry without a public `profile` key; a re-bind's calls reach this layer and
- * are marked the same way. Calls and re-binds are checked as a `bindAgent(client, {})` agent's are.
- * @internal
+ * runtime resolves the entry without a public `profile` key; a re-bind's calls are marked the same
+ * way. Calls and re-binds are checked as a `bindAgent(client, {})` agent's are, except that the
+ * `bind` of a Claude entry's agent also takes `allowedTools` rules, which `resolveProfileCall`
+ * appends to the entry's (#745). @internal
  */
-export function bindRole(client: unknown, role: string, hooks: BindHooks = {}): unknown {
-  return layer(client as Methods, {}, hooks, false, role);
+export function bindRole(
+  client: unknown,
+  entry: { readonly name: string; readonly harness: string },
+  hooks: BindHooks = {},
+): unknown {
+  const role: Role = { name: entry.name, addsRules: entry.harness === 'claude' };
+  return layer(client as Methods, Object.freeze({}), hooks, role);
 }
 
 /**

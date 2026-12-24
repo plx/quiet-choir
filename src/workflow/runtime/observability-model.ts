@@ -50,6 +50,11 @@ export interface RequestSummary {
   /** Declared Claude tools, or null for inherited/non-Claude tool configuration. */
   readonly tools: readonly string[] | null;
   /**
+   * Claude's allowed rules, with those that `bind` added to a roster entry's. Absent when they only
+   * repeat `tools`, for other harnesses, and in records before schema revision 30 (#745).
+   */
+  readonly allowedTools?: readonly string[];
+  /**
    * Additional directories as passed to the harness: the role's declared entries, replaced by a raw
    * call's `addDirs` or extended by a roster call's (they resolve against the call's working
    * directory). Absent when there are none, and in records before schema revision 4 (#171). Records

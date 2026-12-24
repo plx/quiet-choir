@@ -162,7 +162,8 @@ order:
 1. the text baseline,
 2. workflow `defaults`,
 3. the entry,
-4. the call's own options (its deadlines win and its `addDirs` append),
+4. the call's own options (its deadlines win and its `addDirs` append, as do the `allowedTools`
+   rules that [`bind` added](#rules-for-one-run)),
 5. ordered `--profile Name.limit=` overrides,
 6. step-targeted `--policy` rules.
 
@@ -354,11 +355,14 @@ keys its option schema declares, so a text-only registration (`structuredOutput:
 text-only agent without `object` or a schema-bearing `value`, and a both-sides key that schema
 requires (such as `addDirs`) stays required on each call unless the entry sets it. A call takes only
 the prompt, the schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`onError`, `throwOn`,
-`retry`, `timeoutMs`, `idleTimeoutMs`); everything else is fixed by the entry. See
-[bound agents](#bound-agents) for the merge rules and errors.
+`retry`, `timeoutMs`, `idleTimeoutMs`); everything else is fixed by the entry, except that a Claude
+entry's `bind` can [add shell rules](#rules-for-one-run). See [bound agents](#bound-agents) for the
+merge rules and errors.
 
 - **Placement.** A call's `addDirs` are appended to the entry's, so a call cannot drop a declared
   directory; its `timeoutMs` and `idleTimeoutMs` replace the entry's.
+- **More shell rules for one run.** `ctx.roster.Mechanic.bind({ allowedTools: […] })` adds rules to
+  a Claude entry's; see [rules for one run](#rules-for-one-run).
 - **The pin.** An entry runs only on its harness. An untyped call that selects it on another one
   fails with `Roster entry Reviewer is pinned to harness claude; it cannot run on codex.`
 - **Prefixes.** Each read of `ctx.roster` gives agents bound over that context, so
@@ -373,6 +377,50 @@ the prompt, the schema, placement (`cwd`, `addDirs`, `worktree`) and policy (`on
 - **Helpers.** A helper typed with a bare `WorkflowContext` sees every name as a possibly text-only
   `Agent<HarnessCapabilities>`. Pass the agent instead (`reviewWith(ctx.roster.Reviewer)` with a
   parameter typed `Agent`), which is also how a [team](#teams) slot (ADR 0067) is filled.
+
+### Rules for one run
+
+An entry's `allowedTools` are the same in every run. A workflow that works in repositories with
+different toolchains can add the shell rules of the one at hand to a Claude entry with `bind`:
+
+```ts
+import { defineRoster, defineWorkflow, z } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
+
+export default defineWorkflow({
+  name: 'fix-tests',
+  version: '1',
+  input: z.object({ failure: z.string(), rules: z.array(z.string()) }),
+  output: z.string(),
+  roster: defineRoster({
+    Mechanic: std.claude.editShell([...std.bash.gitRead, ...std.bash.gitCommit]),
+  }),
+  async run(ctx, { failure, rules }) {
+    // For a Swift repository: ['Bash(swift build:*)', 'Bash(swift test:*)'].
+    const mechanic = ctx.roster.Mechanic.bind({ allowedTools: rules });
+    return mechanic.value('fix', { prompt: `Fix this failure:\n${failure}` });
+  },
+});
+```
+
+The result is a `RosterClaudeAgent`, an `Agent` like the entry's own, so it can fill a
+[team](#teams) slot:
+
+- **It is still the entry.** Its calls record the entry's name, take its limits and `--profile`
+  overrides, and keep its `disallowedTools`, which win over an added rule.
+- **Rules only append.** They follow the entry's, and a further `bind` adds more. Each must name or
+  narrow a tool that the entry exposes, so an entry without Bash cannot get a `Bash(...)` rule: the
+  call fails with `allowedTools rule … does not narrow an exposed tool`. Nothing can be taken away,
+  so declare on the entry only what every run needs.
+- **Only `bind` adds them**, and only for a Claude entry. A call cannot set `allowedTools`.
+- **Where they show.** The manifest and `workflow validate` list the entry as declared. The request
+  summary of the step and its attempts (`request.allowedTools` in the run record and in
+  `inspect --json`) lists the entry's rules and the added ones.
+- **Identity.** The call fingerprints as a raw call that spells the whole list. Another list is
+  other work, so take the rules from the workflow's input.
+- **Authorization.** An added rule is a [call-site capability](#raw-call-site-capabilities). Under
+  `requireGrants` the call needs a run-wide grant, such as `--grant exec`, because a named grant
+  covers the entry as declared. `strictProfiles` refuses the call.
 
 ## Decider entries
 
@@ -541,7 +589,8 @@ each call, and once `bind` sets it to a value whose type is always defined (not 
 property), the agent's calls and re-binds may omit it. An agent binds again over the both-sides keys
 only: `reviewer.bind({ addDirs: ['docs'] })` appends to its directories, while
 `reviewer.bind({ model: 'haiku' })` fails typecheck and, untyped, throws a `TypeError` naming the
-key, which the first bind fixed.
+key, which the first bind fixed. The agent of a Claude roster entry also takes `allowedTools` rules
+there ([rules for one run](#rules-for-one-run)).
 
 Under `strictProfiles: true`, `bind` takes the same keys as a raw call site, so it cannot set
 strict-owned controls such as `tools`: put those on a roster entry (see

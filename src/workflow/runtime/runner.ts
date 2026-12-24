@@ -3849,7 +3849,7 @@ export async function runWorkflow<
             : harness === 'codex'
               ? context.codex
               : (context.agent as (name: string) => AgentClient<AgentOptions>)(harness),
-          entry,
+          { name: entry, harness },
           bindHooks(harness),
         ),
       (binding) => (leaf, settings) => decideCall(leaf, settings, binding),

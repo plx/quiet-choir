@@ -499,9 +499,10 @@ export function requireGrant(
 /**
  * Resolve a call's role and semantics. Under `requireGrants` an elevated call needs a grant, and
  * raw capability calls need class grants; otherwise no grant is checked. A roster entry (a role
- * with a `harness` pin) runs only on that harness, and a call's `addDirs` are appended to the
- * entry's own (ADR 0063 §1). A registered harness's schema parses the merged call once; `authored`
- * is that input, for a later check that adds policy values. @internal
+ * with a `harness` pin) runs only on that harness, and a call's `addDirs`, as well as the
+ * `allowedTools` rules that `bind` added, are appended to the entry's own (ADR 0063 §1). A
+ * registered harness's schema parses the merged call once; `authored` is that input, for a later
+ * check that adds policy values. @internal
  */
 export function resolveProfileCall(
   manifest: CapabilityManifest,
@@ -587,6 +588,10 @@ export function resolveProfileCall(
   Reflect.deleteProperty(overrides, 'profile');
   const resolved = { ...profile[harness], ...overrides, ...appended(profile[harness].addDirs) };
   if (harness === 'claude') {
+    // Rules that `bind` added to a roster agent are appended too, so they cannot drop one (#745).
+    const rules = (call as RoleRequest<ClaudeOptions>).allowedTools;
+    if (profile.harness !== undefined && rules !== undefined)
+      Object.assign(resolved, { allowedTools: [...profile.claude.allowedTools, ...rules] });
     const claude = resolved as ClaudeOptions;
     const tools = claude.tools ?? [];
     const allowedTools =

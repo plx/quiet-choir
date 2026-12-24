@@ -8,7 +8,7 @@ const complexity = z.enum(['mechanical', 'subtle']);
 const rule = z.string().trim().min(1);
 
 /**
- * The repository's toolchain as the agents see it (#735). Absent, the roster's npm rules and the
+ * The repository's toolchain as the agents see it (#735). Absent, npm's shell rules and the
  * prompts' npm instructions apply; present, `read` and `edit` replace the npm shell rules (the git,
  * gh, `ls` and `wc` rules stay) and `guidance` replaces the npm formatting, focused-check and
  * lockfile instructions.

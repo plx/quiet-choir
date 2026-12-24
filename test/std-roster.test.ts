@@ -50,11 +50,19 @@ function entryRow(roster: AnyRoster): CapabilityManifest['defaults'] {
   return resolved;
 }
 
-/** A package roster module, loaded through the mocks above. */
-async function packageRoster(name: string): Promise<Readonly<Record<string, unknown>>> {
+/** A package roster module, loaded through the mocks above, and the rules a run binds onto it. */
+async function packageRoster(name: string): Promise<{
+  readonly roster: Readonly<Record<string, unknown>>;
+  /** What a run without a toolchain binds onto each entry. */
+  readonly bound: Readonly<Record<string, unknown>>;
+}> {
   const url = new URL(`../packages/${name}.quiet-choir/roster.ts`, import.meta.url);
-  const module = (await import(url.href)) as { roster: Readonly<Record<string, unknown>> };
-  return module.roster;
+  const { roster, staff } = (await import(url.href)) as {
+    roster: Readonly<Record<string, unknown>>;
+    staff: (ctx: object, toolchain: undefined) => Readonly<Record<string, unknown>>;
+  };
+  const agents = Object.keys(roster).map((entry) => [entry, { bind: (added: unknown) => added }]);
+  return { roster, bound: staff({ roster: Object.fromEntries(agents) as object }, undefined) };
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -331,9 +339,11 @@ describe('std.claude shells and Web', () => {
   });
 });
 
-// An entry's tools and rules are step identity (ADR 0005): a change of a value below re-runs, or
-// refuses on resume, every agent call the package's unfinished runs have completed. So these are
-// literals, not std fragments, and changing one is a decision to state.
+// An entry's tools and rules, with the ones a run binds onto it, are step identity (ADR 0005): a
+// change of a value below re-runs, or refuses on resume, every agent call the package's unfinished
+// runs have completed. So these are literals, not std fragments, and changing one is a decision to
+// state. #745 moved the npm rules from the entries to the bind, after the commit rules, which
+// changed the identity of the editing roles' calls once.
 describe('the rosters of the bundled packages', () => {
   const gitRead = [
     'Bash(git log:*)',
@@ -402,7 +412,6 @@ describe('the rosters of the bundled packages', () => {
       'Bash(gh run view:*)',
       'Bash(ls:*)',
       'Bash(wc:*)',
-      ...checks,
     ];
     const editing = [
       ...reading,
@@ -414,10 +423,17 @@ describe('the rosters of the bundled packages', () => {
       'Bash(git checkout --ours:*)',
       'Bash(git checkout --theirs:*)',
       'Bash(git -c core.editor=true rebase --continue:*)',
-      'Bash(npm install:*)',
-      'Bash(npm ci:*)',
     ];
-    expect(await packageRoster('merge-down')).toEqual({
+    const { roster, bound } = await packageRoster('merge-down');
+    const edits = { allowedTools: [...checks, 'Bash(npm install:*)', 'Bash(npm ci:*)'] };
+    expect(bound).toEqual({
+      Reviewer: { allowedTools: checks },
+      Judge: { allowedTools: checks },
+      Mechanic: edits,
+      Surgeon: edits,
+      Scribe: { allowedTools: checks },
+    });
+    expect(roster).toEqual({
       Reviewer: {
         ...reader(reading),
         model: 'opus',
@@ -452,7 +468,6 @@ describe('the rosters of the bundled packages', () => {
       'Bash(gh run view:*)',
       'Bash(ls:*)',
       'Bash(wc:*)',
-      ...checks,
     ];
     const editing = [
       ...reading,
@@ -461,14 +476,27 @@ describe('the rosters of the bundled packages', () => {
       'Bash(git commit:*)',
       'Bash(git rm:*)',
       'Bash(git mv:*)',
-      'Bash(npm ci:*)',
-      'Bash(npm install:*)',
-      'Bash(npm run build:*)',
-      'Bash(npm run typecheck:*)',
-      'Bash(npm run lint:*)',
-      'Bash(npm run packages:rehearse:*)',
     ];
-    expect(await packageRoster('execute-epic-ticket')).toEqual({
+    const { roster, bound } = await packageRoster('execute-epic-ticket');
+    const edits = {
+      allowedTools: [
+        ...checks,
+        'Bash(npm ci:*)',
+        'Bash(npm install:*)',
+        'Bash(npm run build:*)',
+        'Bash(npm run typecheck:*)',
+        'Bash(npm run lint:*)',
+        'Bash(npm run packages:rehearse:*)',
+      ],
+    };
+    expect(bound).toEqual({
+      Planner: { allowedTools: checks },
+      Skeptic: { allowedTools: checks },
+      Mechanic: edits,
+      Surgeon: edits,
+      Scribe: { allowedTools: checks },
+    });
+    expect(roster).toEqual({
       Planner: {
         ...reader(reading),
         model: 'opus',

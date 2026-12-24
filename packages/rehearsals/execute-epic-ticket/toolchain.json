@@ -22,11 +22,13 @@
   "agents": [
     {
       "step": "ticket/9/plan/first",
+      "role": "Planner",
       "includes": ["Bash(swift package describe:*)", "swift test --filter <Suite>"],
       "excludes": ["Bash(npx", "Bash(npm", "Bash(swift test:*)"]
     },
     {
       "step": "ticket/9/impl/1",
+      "role": "Mechanic",
       "includes": [
         "Bash(swift package describe:*)",
         "Bash(swift test:*)",
@@ -36,6 +38,7 @@
     },
     {
       "step": "land/review",
+      "role": "Reviewer",
       "includes": ["Bash(swift package describe:*)", "swift test --filter <Suite>"],
       "excludes": ["Bash(npx", "Bash(npm", "Bash(swift test:*)"]
     }

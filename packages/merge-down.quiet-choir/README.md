@@ -217,13 +217,14 @@ to format and check with them. For another repository pass `toolchain` (#735):
 ```
 
 `read` rules go to every role and `edit` rules to the editing ones (`Mechanic`, `Surgeon`), in place
-of the npm rules; the git, `gh`, `ls` and `wc` rules and the no-push rule stay. `guidance` replaces
-the npm formatting, focused-check and lockfile instructions, and the prompts list the commands
-actually allowed. Only `Bash(<command>)` rules are listed: a bare `Bash` rule allows every command,
-so say so in `guidance`. The roles keep their entries' models, efforts and limits, but they are
-bound from the entries rather than called as roster entries (a roster call cannot widen its entry's
-`allowedTools`), so `--profile` limit overrides reach them only as `*`. Without `toolchain` the
-roster entries are called as before, with the same fingerprints and prompts.
+of the npm rules; the git, `gh`, `ls` and `wc` rules and the no-push rule stay. The roster declares
+those, and the workflow adds the npm rules or the toolchain's to its roles for the run
+([rules for one run](../../docs/roster.md#rules-for-one-run)). So `workflow validate` does not list
+them, and `request.allowedTools` of each agent step does. `guidance` replaces the npm formatting,
+focused-check and lockfile instructions, and the prompts list the commands actually allowed. Only
+`Bash(<command>)` rules are listed: a bare `Bash` rule allows every command, so say so in
+`guidance`. The roles keep their names, models, efforts and limits either way, so
+`--profile Surgeon.maxTurns=…` works in a run with a toolchain too.
 
 ## Result
 
@@ -294,7 +295,7 @@ invalid input fails before the run starts.
 - Claude Code runs headless with the roster's `allowedTools` shell patterns (or a `toolchain`'s); a
   command a prompt does not anticipate is denied rather than prompted. The roster limits (for
   example `Surgeon` at 200 turns, USD 25 and two hours) can be raised on resume with
-  `--profile Surgeon.maxTurns=…`, or with `'*.maxTurns=…'` when the run has a `toolchain`.
+  `--profile Surgeon.maxTurns=…`.
 - `HOST/OWNER/REPO` (GitHub Enterprise) is not supported by the remaining raw `gh` calls: the head
   repository check before the sync, and the polls that wait for a pushed head, a closing link and a
   closed issue.
@@ -343,13 +344,13 @@ any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed and whose
 that does not exist: no CI wait or rollup read, merged without a linked issue and with the note that
 CI was not consulted), `ci-ignore-codex-limit` (the same PR with `maxCodexRounds: 1`: the fix of a
 finding from the last Codex round is noted as gated on the local check suite only), `toolchain`
-(`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its shell rules and
-guidance and no npm ones), and `rate-limited-review` (the reviewer's usage window is used up: the
-run fails at `review` instead of ending `blocked`, and its resume ends as `stop-at-fix` does). Every
-agent call and command is answered by its fixtures (`"commands": "fixture"`), no rule may go unused,
-no command may fail except the simulations a case lists in `failures`, and a case's `order` lists
-steps that must start in that order (the retarget before the push). It runs in `npm run check` and
-in the Package rehearsals CI job.
+(`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer run as `Reviewer` and
+`Mechanic` and get its shell rules and guidance and no npm ones), and `rate-limited-review` (the
+reviewer's usage window is used up: the run fails at `review` instead of ending `blocked`, and its
+resume ends as `stop-at-fix` does). Every agent call and command is answered by its fixtures
+(`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case
+lists in `failures`, and a case's `order` lists steps that must start in that order (the retarget
+before the push). It runs in `npm run check` and in the Package rehearsals CI job.
 
 ## Measurements
 

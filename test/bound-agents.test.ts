@@ -692,7 +692,7 @@ it('takes per-call-only keys on a call alone and the both-sides keys on bind, re
 
 it('names a role-bound call through the role channel, never a profile key', async () => {
   const { calls, client } = stubClient();
-  const agent = bindRole(client, 'Reviewer') as StubAgent;
+  const agent = bindRole(client, { name: 'Reviewer', harness: 'claude' }) as StubAgent;
   await agent.value('review', { prompt, schema: Review });
   await agent.text('notes', { prompt, addDirs: ['a'] });
   await agent.object('summary', { prompt });

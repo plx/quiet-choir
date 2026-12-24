@@ -730,7 +730,8 @@ export interface AgentClient<TOptions extends AgentOptions> {
    * defaults, and a call value that is `undefined` counts as absent and keeps the default. The
    * merged options fingerprint, resolve policy and roles, and record exactly as if they had been
    * spelled at the call site. A bound agent binds again the same way over the both-sides keys only,
-   * layering its defaults; the first bind fixed every other key.
+   * layering its defaults; the first bind fixed every other key. Only the agent of a Claude roster
+   * entry also takes `allowedTools` rules there (`RosterClaudeAgent`).
    *
    * `bind` throws a `TypeError` for a {@link PerCallOnlyKey}, and a `ConfigurationError` for the
    * removed `profile` option (#726; declare a roster entry instead), and a bound call rejects

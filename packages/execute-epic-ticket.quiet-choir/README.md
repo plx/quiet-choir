@@ -259,9 +259,8 @@ without a `ticket` or an unknown `until` fails before the run starts.
   local one), and that tip stays the lease the push forces over. A ticket branch deleted on `origin`
   is pruned from the scoped fetch, so it is pushed afresh with no lease.
 - Claude Code runs headless with the roster's `allowedTools` shell patterns (or a `toolchain`'s); a
-  command a prompt does not anticipate is denied. The Situation fragment lists exactly what the
-  roster allows. The roster limits can be raised on resume with `--profile Surgeon.maxTurns=…`, or
-  with `'*.maxTurns=…'` when the run has a `toolchain`.
+  command a prompt does not anticipate is denied. The Situation fragment lists exactly what the run
+  allows. The roster limits can be raised on resume with `--profile Surgeon.maxTurns=…`.
 - The landing child keeps merge-down's own limitations; its README lists them.
 - Under `--require-grants`, pass `--grant exec`. It also covers the landing child. A grant of a
   roster entry, such as `--grant Planner`, is not enough: every agent has a shell and gets its state
@@ -294,14 +293,15 @@ and a pull request), `unreadable-outside` (a dependency that 404s counts as open
 ready ticket is still picked), `conventions` (with `branchPrefix` and `holdLabels`, a PR named by
 the prefix puts its ticket in flight, and the given label and `needs-decision` hold theirs),
 `toolchain` (`ready-landed`'s fixtures with a `toolchain` input: the planner, the implementer and
-the landing child's reviewer get its shell rules and guidance and no npm ones), `rate-limited-plan`
-(the planner's usage window is used up: the run fails at the plan instead of ending `blocked`, and
-its resume ends as `needs-decision` does) and `overloaded-landing` (the same for the landing child's
-reviewer; its resume lands as `ready-landed` does). Every agent call and command is answered by the
-fixtures (`"commands": "fixture"`) and no rule may go unused. For `ready-landed` and `toolchain` the
-script also requires the `land` frame of `merge-down-pr` to be completed in the dry-run report's
-`summary`, which has the shape of `workflow inspect --json --summary`. It runs in `npm run check`
-and in the Package rehearsals CI job.
+the landing child's reviewer run as `Planner`, `Mechanic` and `Reviewer` and get its shell rules and
+guidance and no npm ones), `rate-limited-plan` (the planner's usage window is used up: the run fails
+at the plan instead of ending `blocked`, and its resume ends as `needs-decision` does) and
+`overloaded-landing` (the same for the landing child's reviewer; its resume lands as `ready-landed`
+does). Every agent call and command is answered by the fixtures (`"commands": "fixture"`) and no
+rule may go unused. For `ready-landed` and `toolchain` the script also requires the `land` frame of
+`merge-down-pr` to be completed in the dry-run report's `summary`, which has the shape of
+`workflow inspect --json --summary`. It runs in `npm run check` and in the Package rehearsals CI
+job.
 
 ## Measurements
 

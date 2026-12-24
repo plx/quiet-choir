@@ -56,6 +56,17 @@
   longer fails when the agent only commits such a file. This does not stop an agent that pushes a
   commit itself. If setup generates a file that a step should start to track, generate it in a step
   instead. The saved names of a handle are record schema revision 29.
+- Add shell rules to a named role for one run (#745; amends ADR 0063).
+  `ctx.roster.Name.bind({ allowedTools: [...] })` appends rules to a Claude entry's. The agent keeps
+  the entry's name, limits, `--profile` overrides and deny rules, and a rule cannot give it a new
+  tool. The step's request summary lists all its rules as `allowedTools`; `workflow validate` lists
+  the entry as declared. Under `requireGrants` such a call needs a run-wide grant, and
+  `strictProfiles` refuses it. `ctx.roster.Name` is now a `RosterClaudeAgent` for a Claude entry,
+  which is still an `Agent`. The merge-down and execute-epic-ticket packages use it: a run with a
+  `toolchain` shows its roles by name and takes `--profile Surgeon.maxTurns=…`. Their entries no
+  longer list the npm rules, which a run without a `toolchain` adds. This reorders the rules of
+  `Mechanic` and `Surgeon`, so an unfinished run of either package with a completed call of theirs
+  must finish on the older build, or be forked.
 - Give network access its own access class (#779; amends ADRs 0010, 0011 and 0068). A role that can
   contact any host now has `read+network` or `write+network` access: Claude's WebFetch, which was
   `read` and needed no grant, and Codex `networkAccess: true` and `webSearch: 'live'`, which were

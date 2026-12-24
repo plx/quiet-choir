@@ -125,7 +125,7 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '28': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 29 (#913) changed only the nested worktree cache shape (preparedPaths), so it repeats 28.
   '29': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
-  // Revision 30 (#779) changed only the nested access classes of a role, so it repeats 29.
+  // Revision 30 (#779, #745) changed only the nested role and request summary shapes, so it repeats 29.
   '30': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
@@ -281,7 +281,7 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   '30': {
     zod: '4.6.7',
     run: 'c058f4678dcde6c275f1c3155ca3e44dd4251412389a0a92ace48a0a2f6c72ac',
-    steps: '4835f00d26b405594a308bbb3b6c6486f60e27886b301a48dbedcefe73660a66',
+    steps: '325af08736b4ead0d76e816e7c7eba4f5a012fd663001027245a20be6e1078af',
   },
 };
 const FIRST_SHAPE_PIN = 17;

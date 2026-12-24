@@ -13,6 +13,8 @@
 - Amended by #799 (§1) on 2026-12-24: `throwOn` ([ADR 0007](0007-durable-failure-outcomes.md)) is a
   per-call-only key, like `onError` and `retry`
 - Amended by #873 (§5): run-wide grants hold in every child (see the amendment below)
+- Amended by #745 (§1, §2, §4): `bind` can add allowed rules to a Claude entry (see the last
+  section)
 - Builds on: [0011](0011-harness-controls-and-contracts.md) (typed harness controls),
   [0027](0027-typed-harness-registry-and-integration-helpers.md) (registered harnesses) and
   [0062](0062-type-call-site-adddirs-by-profile-roots.md) (literal inference in `defineWorkflow`)
@@ -271,3 +273,32 @@ call already ran outside a child. In detail:
 
 Considered and not chosen: keeping children stricter and saying so in the refusal. An operator would
 have had to run each child package on its own.
+
+## Amendment: bind adds allowed rules to a Claude entry (#745, 2026-12-24)
+
+Section 1 fixes an entry's tools and permissions by construction. A package that works in
+repositories with different toolchains needs other shell rules in each, so merge-down and
+execute-epic-ticket rebuilt their roles as raw bound agents. Those calls lost the role's name, its
+`--profile` overrides and its place in the manifest.
+
+`ctx.roster.Name.bind({ allowedTools: [...] })` now appends rules to the entry of a Claude role:
+
+- The agent is still the entry, with its name, limits, overrides and `disallowedTools`.
+- A rule must name or narrow a tool that the entry exposes, so no tool is added. Rules cannot be
+  removed. A role therefore declares the rules that every run needs, and the run adds the rest. The
+  two packages declare their Git and `gh` rules and bind the rules of npm or of the run's toolchain.
+- Only `bind` takes the rules, not a call, so an agent's permissions are complete where it is made.
+- A widened call is a call with a call-site capability. It fingerprints as a raw call that spells
+  the whole list, needs a run-wide grant under `requireGrants`, and is refused by `strictProfiles`.
+  A named grant covers what an operator could review, which is the entry as declared.
+- The manifest does not show the added rules, because it is computed without the input. The request
+  summary of each step does.
+
+Considered and not chosen:
+
+- **A separate method, `.with({ … })`.** It would show the change of permissions more clearly, but
+  it is a second way to derive an agent.
+- **A roster built from the input.** The manifest would be exact for each run, but `validate` could
+  not list a package's roles without an input.
+- **A role label on a raw bound agent.** The label could name a role whose permissions the agent
+  does not have.

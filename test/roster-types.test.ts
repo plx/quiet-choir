@@ -22,6 +22,7 @@ import {
   type Roster,
   type RosterAgentOf,
   type RosterAgents,
+  type RosterClaudeAgent,
   type RosterDecider,
   type RosterDeciderEntry,
   type RosterEntries,
@@ -175,7 +176,8 @@ it('keeps typed definitions assignable to unparameterized definition parameters'
 it('types ctx.roster from the entry names and harnesses', () => {
   type Agents = RosterAgents<typeof roster>;
   expectTypeOf<keyof Agents>().toEqualTypeOf<'Reviewer' | 'Mechanic' | 'Scout' | 'Summarizer'>();
-  expectTypeOf<Agents['Reviewer']>().toEqualTypeOf<Agent>();
+  expectTypeOf<Agents['Reviewer']>().toEqualTypeOf<RosterClaudeAgent>();
+  expectTypeOf<RosterClaudeAgent>().toExtend<Agent>();
   // A registered entry gives what bind gives: the harness's own bound call options.
   type Summarizer = RegisteredAgentClient<
     { readonly prompt: string; addDirs?: string[] | undefined },
@@ -196,6 +198,38 @@ it('types ctx.roster from the entry names and harnesses', () => {
   expectTypeOf<WorkflowContext['roster']>().toEqualTypeOf<
     RosterAgents<any> // eslint-disable-line @typescript-eslint/no-explicit-any
   >();
+});
+
+it('lets only the bind of a Claude entry add allowed rules (#745)', () => {
+  const definition = defineWorkflow({
+    ...base,
+    name: 'roster-rules',
+    harnesses: [fake],
+    roster,
+    async run(ctx) {
+      const { Reviewer, Mechanic, Scout } = ctx.roster;
+      const wider = Reviewer.bind({ allowedTools: ['Bash(swift test:*)'], addDirs: ['docs'] });
+      expectTypeOf(wider).toEqualTypeOf<RosterClaudeAgent>();
+      expectTypeOf(wider.bind({ timeoutMs: 1 })).toEqualTypeOf<RosterClaudeAgent>();
+      // It still fills a slot typed as an agent, whose own bind takes no rules.
+      const agent: Agent = wider;
+      // @ts-expect-error -- an Agent may run on a harness without allowed rules.
+      agent.bind({ allowedTools: ['Bash(ls:*)'] });
+      // @ts-expect-error -- a call cannot add rules; bind them.
+      await wider.text('t', { prompt, allowedTools: ['Bash(ls:*)'] });
+      // @ts-expect-error -- the entry fixes its tools.
+      Reviewer.bind({ tools: ['Bash'], allowedTools: ['Bash'] });
+      const denied = { addDirs: ['docs'], disallowedTools: [] };
+      // @ts-expect-error -- nor can a variable drop its deny rules.
+      Reviewer.bind(denied);
+      // @ts-expect-error -- Codex has no allowed rules.
+      Mechanic.bind({ allowedTools: ['Bash(ls:*)'] });
+      // @ts-expect-error -- nor has this registered harness.
+      Scout.bind({ allowedTools: ['Bash(ls:*)'] });
+      return null;
+    },
+  });
+  expect(definition.name).toBe('roster-rules');
 });
 
 it('keeps a call option the registered schema requires unless the entry binds it', () => {
@@ -465,7 +499,7 @@ it('types ctx.roster from the entries a roster copy keeps (#794)', () => {
     roster: rest,
     run(ctx) {
       expectTypeOf<keyof typeof ctx.roster>().toEqualTypeOf<'Reviewer' | 'Scout' | 'Triage'>();
-      expectTypeOf(ctx.roster.Reviewer).toEqualTypeOf<Agent>();
+      expectTypeOf(ctx.roster.Reviewer).toEqualTypeOf<RosterClaudeAgent>();
       expectTypeOf(ctx.roster.Triage).toEqualTypeOf<RosterDecider>();
       // @ts-expect-error -- the copy left Writer out.
       expectTypeOf(ctx.roster).toHaveProperty('Writer');
@@ -488,7 +522,7 @@ it('types ctx.roster from the entries a roster copy keeps (#794)', () => {
     roster: defineRoster({ Reviewer: shared.Reviewer }),
     run(ctx) {
       expectTypeOf<keyof typeof ctx.roster>().toEqualTypeOf<'Reviewer'>();
-      expectTypeOf(ctx.roster.Reviewer).toEqualTypeOf<Agent>();
+      expectTypeOf(ctx.roster.Reviewer).toEqualTypeOf<RosterClaudeAgent>();
       return Promise.resolve(null);
     },
   });
@@ -661,7 +695,7 @@ it('takes inline definitions as children and package workflows (#642)', () => {
         roster: defineRoster({ Reader }),
         run(ctx) {
           expectTypeOf<keyof typeof ctx.roster>().toEqualTypeOf<'Reader'>();
-          expectTypeOf(ctx.roster.Reader).toEqualTypeOf<Agent>();
+          expectTypeOf(ctx.roster.Reader).toEqualTypeOf<RosterClaudeAgent>();
           return Promise.resolve(null);
         },
       }),
@@ -803,7 +837,7 @@ it('types a decider entry as ctx.decide with the provider and model fixed', () =
   expect(definition.name).toBe('roster-deciders');
   type Entries = RosterAgents<typeof deciders>;
   expectTypeOf<Entries['Default']>().toEqualTypeOf<RosterDecider>();
-  expectTypeOf<Entries['Writer']>().toEqualTypeOf<Agent>();
+  expectTypeOf<Entries['Writer']>().toEqualTypeOf<RosterClaudeAgent>();
   expectTypeOf<RosterAgentOf<RosterDeciderEntry, readonly []>>().toEqualTypeOf<RosterDecider>();
   expectTypeOf<RosterDeciderEntry>().toExtend<RosterEntry>();
 });

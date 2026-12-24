@@ -211,6 +211,13 @@ export default defineWorkflow({
   `NativeHarnessCapabilities`.
 - A bound agent binds again over `addDirs`, `timeoutMs` and `idleTimeoutMs` only; any other key
   fails typecheck and throws a `TypeError` at runtime, since the first bind fixed it.
+- A Claude roster entry's `bind` also takes `allowedTools` rules, which append to the entry's for
+  this run, for example the shell rules of the repository's toolchain:
+  `ctx.roster.Mechanic.bind({ allowedTools: input.rules })`. The agent keeps the entry's name,
+  limits, `--profile` overrides and `disallowedTools`. A rule must name or narrow a tool that the
+  entry exposes. The added rules show in the step's `request.allowedTools`, not in
+  `workflow validate`. Under `requireGrants` such a call needs a run-wide grant (`--grant exec`),
+  and `strictProfiles` refuses it.
 - Under `strictProfiles: true`, `bind` takes the same keys as a raw call site, so strict-owned
   controls such as `tools` belong on a roster entry (see [strict call sites](#strict-call-sites)).
 

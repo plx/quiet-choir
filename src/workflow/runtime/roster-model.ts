@@ -8,6 +8,7 @@ import type {
 import type {
   Agent,
   AgentClient,
+  AgentOptions,
   BindOptions,
   BoundOptionsOf,
   ClaudeOptions,
@@ -233,10 +234,40 @@ export interface RosterDecider {
   ): Promise<EffectResult<DecisionAnswers<Q>, TMode>>;
 }
 
+/** What the `bind` of a Claude entry's agent takes ({@link RosterClaudeAgent}). */
+export interface RosterClaudeBindOptions extends Pick<
+  AgentOptions,
+  'addDirs' | 'timeoutMs' | 'idleTimeoutMs'
+> {
+  /**
+   * Rules to append to the entry's `allowedTools`, such as `Bash(swift test:*)` for the toolchain
+   * that a run works with. Each must name, or narrow, a tool that the entry exposes, so a rule adds
+   * no tool. The entry's `disallowedTools` still win.
+   */
+  readonly allowedTools?: readonly string[];
+}
+
+/**
+ * What `ctx.roster.Name` gives for a Claude entry: an {@link Agent} whose `bind` also appends
+ * `allowedTools` rules to the entry's (#745). The bound agent keeps the entry's name, limits,
+ * `--profile` overrides and deny rules. Its calls have a call-site capability override: under
+ * `requireGrants` they need a run-wide grant, because a named grant covers the entry as declared,
+ * and `strictProfiles` refuses them. An agent's own call cannot set `allowedTools`.
+ */
+export type RosterClaudeAgent = {
+  /**
+   * Bind again: `addDirs` and `allowedTools` append to what is already bound, and a deadline
+   * replaces it. Any other key fails typecheck and throws a `TypeError`, as the entry fixed it.
+   */
+  bind<const B extends RosterClaudeBindOptions>(
+    options: B & Readonly<Record<Exclude<keyof B, keyof RosterClaudeBindOptions>, never>>,
+  ): RosterClaudeAgent;
+} & Agent;
+
 /**
  * What `ctx.roster.Name` gives for entry `E`, typed against the registered harnesses `H`. A decider
  * entry gives a {@link RosterDecider}. An agent entry gives the type `bind` gives for the entry's
- * options ({@link RosterEntryBindOptions}). That is an {@link Agent} for Claude, the Codex bound
+ * options ({@link RosterEntryBindOptions}). That is a {@link RosterClaudeAgent} for Claude, the Codex bound
  * client (an `Agent` that also takes per-call `images`) for Codex, and for a registered harness `D` a
  * `RegisteredAgentClient` over `D`'s own bound call options and capabilities. A both-sides key the
  * schema requires stays required on calls unless the entry sets it, and a text-only registration
@@ -253,7 +284,7 @@ export type RosterAgentOf<E, H extends readonly HarnessDeclaration[]> = E extend
         readonly harness: infer N;
       }
     ? N extends 'claude'
-      ? Agent
+      ? RosterClaudeAgent
       : N extends 'codex'
         ? AgentClient<
             BoundOptionsOf<

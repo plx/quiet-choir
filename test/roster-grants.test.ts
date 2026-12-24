@@ -617,6 +617,51 @@ describe('launch grants on named entries', () => {
     expect(resumed.status).toBe('completed');
   });
 
+  it('needs a run-wide grant for a call with rules that bind added, also in a child (#745)', async ({
+    stateDir,
+    runs,
+  }) => {
+    const { invoke, harness } = fake();
+    const roster = defineRoster({
+      Tester: { harness: 'claude', tools: ['Bash'], allowedTools: ['Bash(git log:*)'] },
+    });
+    const child = defineWorkflow({
+      ...base,
+      name: 'child',
+      roster,
+      async run(ctx) {
+        const tester = ctx.roster.Tester.bind({ allowedTools: ['Bash(swift test:*)'] });
+        return (await tester.text('check', { prompt })).output;
+      },
+    });
+    const parent = defineWorkflow({
+      ...base,
+      requireGrants: true,
+      roster,
+      async run(ctx) {
+        await ctx.roster.Tester.text('declared', { prompt });
+        const tester = ctx.roster.Tester.bind({ allowedTools: ['Bash(swift test:*)'] });
+        await tester.text('check', { prompt });
+        return ctx.workflow('child', child, null);
+      },
+    });
+    const options = { stateDir, runId, input: null, harness };
+    // The named grant covers the entry as declared, not the rules added to it.
+    await expect(runs.run(parent, { ...options, grants: ['Tester'] })).rejects.toThrow(
+      'Role Tester requires exec access for call-site capability overrides, which roster entry grants do not cover. Retry with --grant exec or --grant all.',
+    );
+    expect(invoke.mock.calls.map(([request]) => request.stepId)).toEqual(['declared']);
+    await runs.run(parent, { ...options, resume: true, grants: ['exec'] });
+    expect(invoke.mock.calls.map(([request]) => request.stepId)).toEqual([
+      'declared',
+      'check',
+      'child/check',
+    ]);
+    expect(invoke.mock.calls[2]?.[0].options).toMatchObject({
+      allowedTools: ['Bash(git log:*)', 'Bash(swift test:*)'],
+    });
+  });
+
   // Refused at launch: the registered harness reports exec for the entry's tools.
   it('uses registered harness access for an entry grant (harness-registry.test.ts:232)', async ({
     stateDir,

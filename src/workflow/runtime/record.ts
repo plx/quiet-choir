@@ -648,6 +648,7 @@ const requestSummarySchema = z
       killGraceMs: z.number().positive().nullable(),
     }),
     tools: z.array(z.string()).nullable(),
+    allowedTools: z.array(z.string()).optional(),
     addDirs: z.array(z.string()).optional(),
     cwd: z.string(),
     structured: z.boolean(),
@@ -1433,8 +1434,9 @@ export function withProjectInstructions(
  * in `harnesses` and `projectInstructions`.
  * Revision 29 (#913) changed only a nested shape: the optional `preparedPaths` of a shared
  * checkout in `worktrees.caches`.
- * Revision 30 (#779) changed only a nested shape: the access classes `read+network` and
- * `write+network` of a role in `capabilities`.
+ * Revision 30 changed only nested shapes: the access classes `read+network` and `write+network`
+ * of a role in `capabilities` (#779), and the optional `allowedTools` of a request summary in
+ * `steps` (#745).
  * @internal
  */
 export const SUPPORTED_SCHEMA_REVISION = 30;
