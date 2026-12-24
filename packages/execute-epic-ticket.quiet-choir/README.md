@@ -264,7 +264,8 @@ without a `ticket` or an unknown `until` fails before the run starts.
   [merge-down package](../merge-down.quiet-choir/README.md) under the same flags. Parent roster
   entries for the child's roles would not be enough: under `--require-grants` a child's agent with a
   shell may not be given a directory at the call (`addDirs`), and every merge-down agent gets its
-  state directory that way.
+  state directory that way. The `package-grants` CLI smoke rehearses the refusal and the way around
+  it.
 
 ## Rehearsal
 
