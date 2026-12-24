@@ -18,7 +18,7 @@
 // request). `pushAfterAsync` moves the head to that SHA right after the request, and `asyncResult` is
 // the answer to every poll instead of a merge. A read shows the stack only at the API version that
 // has it.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 // Writing and then calling process.exit can truncate stdout on a pipe, so every answer throws a
 // Done, and the top level writes it and sets the exit code.
@@ -40,7 +40,13 @@ function main() {
   const statePath = process.env.FAKE_GH_STATE;
   if (!statePath) throw new Done(2, '', 'fake gh: FAKE_GH_STATE is not set\n');
   const state = JSON.parse(readFileSync(statePath, 'utf8'));
-  const save = () => writeFileSync(statePath, JSON.stringify(state, null, 2));
+  // A poll's deadline can kill this process at any point. The rename keeps the state file whole for
+  // the next command.
+  const save = () => {
+    const next = `${statePath}.${process.pid}`;
+    writeFileSync(next, JSON.stringify(state, null, 2));
+    renameSync(next, statePath);
+  };
 
   let args = process.argv.slice(2);
   const stdin = args.includes('--input') ? readFileSync(0, 'utf8') : null;
