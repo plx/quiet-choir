@@ -19,7 +19,8 @@ effect's failure). Amended by #514 (an attempt that failed with a `Configuration
 `configuration`). Amended by #599 (a settled map item or child frame keeps the attempt's kind behind
 a wrapped error; see
 [ADR 0008](0008-scoped-fan-out.md#amendment-the-kind-behind-a-wrapped-error-599)). Amended by #796
-(a settled merge says why it was refused).
+(a settled merge says why it was refused). Amended by #900 (the Codex adapter reads the HTTP status
+that Codex prints).
 
 ## Context
 
@@ -463,3 +464,23 @@ The fields are optional, because other failures have none and older records lack
 `stepErrorSchema` validates them, which is schema revision 25; `reason` is shared with a settled
 file failure (#755), whose values differ. A dry run previews through the same checks, so it settles
 with the same fields.
+
+## Amendment: the HTTP status in a Codex message (#900)
+
+Codex prints a failed HTTP call as text without a status field, so a 429, 401 or 5xx was `unknown`
+and `retry.on: ['transient']` did not retry it. The Codex protocol layer now reads the status from
+the two prefixes that Codex itself writes, `unexpected status <n>` and
+`exceeded retry limit, last status: <n>`. It becomes the failure's `apiStatus`, and the mapping
+above applies to it unchanged.
+
+Two more messages are `overloaded`, only as whole messages, because they carry no status:
+
+- `We’re currently experiencing high demand, which may cause temporary errors.` In the source of
+  codex-cli 0.157.1, 0.160.0, 0.170.0 and 0.180.0, one place produces it, and only for HTTP 500.
+- `Selected model is at capacity. Please try a different model.` It stands for the API error code
+  `server_is_overloaded` alone, from an HTTP 503 or a failed stream.
+
+The rule above still holds: only the start of Codex's own text counts. A message in JSON is the
+server's body, and a status inside it is not read. Everything else stays `unknown`. That includes
+the 404 for an unknown model on 0.170.0 and 0.180.0, which print the server's sentence alone, and
+the messages for a spent quota and an exhausted plan window. Settling does not change.

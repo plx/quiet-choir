@@ -1,0 +1,15 @@
+{
+  "provider": "codex",
+  "version": "0.180.0",
+  "code": 1,
+  "signal": null,
+  "structured": false,
+  "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"error\",\"message\":\"Selected model is at capacity. Please try a different model.\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"Selected model is at capacity. Please try a different model.\"}}\n",
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"/fixture/codex-overloaded-503/configuration\" under the system temporary directory \"/fixture/codex-overloaded-503\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\n",
+  "expected": {
+    "reason": "Selected model is at capacity. Please try a different model.",
+    "terminalReason": null,
+    "apiStatus": null,
+    "kind": "overloaded"
+  }
+}

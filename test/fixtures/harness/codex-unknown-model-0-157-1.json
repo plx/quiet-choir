@@ -1,0 +1,15 @@
+{
+  "provider": "codex",
+  "version": "0.157.1",
+  "code": 1,
+  "signal": null,
+  "structured": false,
+  "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"error\",\"message\":\"Reconnecting... 1/2 (unexpected status 404 Not Found: The model `gpt-5.5` does not exist or you do not have access to it., url: http://127.0.0.1:12345/v1/responses)\"}\n{\"type\":\"error\",\"message\":\"Reconnecting... 2/2 (unexpected status 404 Not Found: The model `gpt-5.5` does not exist or you do not have access to it., url: http://127.0.0.1:12345/v1/responses)\"}\n{\"type\":\"error\",\"message\":\"unexpected status 404 Not Found: The model `gpt-5.5` does not exist or you do not have access to it., url: http://127.0.0.1:12345/v1/responses\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"unexpected status 404 Not Found: The model `gpt-5.5` does not exist or you do not have access to it., url: http://127.0.0.1:12345/v1/responses\"}}\n",
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary dir \"/fixture/codex-unknown-model\" (codex_home: AbsolutePathBuf(\"/fixture/codex-unknown-model/configuration\"))\n",
+  "expected": {
+    "reason": "unexpected status 404 Not Found: The model `gpt-5.5` does not exist or you do not have access to it.",
+    "terminalReason": null,
+    "apiStatus": 404,
+    "kind": "invalid-request"
+  }
+}

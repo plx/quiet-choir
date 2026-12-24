@@ -1,0 +1,15 @@
+{
+  "provider": "codex",
+  "version": "0.180.0",
+  "code": 1,
+  "signal": null,
+  "structured": false,
+  "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"error\",\"message\":\"Reconnecting... 1/2 (unexpected status 401 Unauthorized: Incorrect API key provided (fake), url: http://127.0.0.1:12345/v1/responses)\"}\n{\"type\":\"error\",\"message\":\"Reconnecting... 2/2 (unexpected status 401 Unauthorized: Incorrect API key provided (fake), url: http://127.0.0.1:12345/v1/responses)\"}\n{\"type\":\"error\",\"message\":\"unexpected status 401 Unauthorized: Incorrect API key provided (fake), url: http://127.0.0.1:12345/v1/responses\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"unexpected status 401 Unauthorized: Incorrect API key provided (fake), url: http://127.0.0.1:12345/v1/responses\"}}\n",
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"/fixture/codex-auth/configuration\" under the system temporary directory \"/fixture/codex-auth\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\n",
+  "expected": {
+    "reason": "unexpected status 401 Unauthorized: ",
+    "terminalReason": null,
+    "apiStatus": 401,
+    "kind": "authentication"
+  }
+}

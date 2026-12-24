@@ -24,6 +24,29 @@ const selected = process.argv
   .split(',');
 /** Asserts the web-search tool that each `webSearch` mode offers; it has no capture to refresh. */
 const webSearchModes = 'codex-web-search-modes';
+/**
+ * The start of the message that Codex must print for a failed HTTP call, and the kind it must get.
+ * From 0.170.0 on, the message for an unknown model is the server's own sentence without a status.
+ */
+const codexHttpFailures = {
+  'codex-auth': ['unexpected status 401 Unauthorized: ', 'authentication'],
+  'codex-rate-limit-429': [
+    'exceeded retry limit, last status: 429 Too Many Requests',
+    'rate-limit',
+  ],
+  'codex-overloaded-500': [
+    'We’re currently experiencing high demand, which may cause temporary errors.',
+    'overloaded',
+  ],
+  'codex-overloaded-503': [
+    'Selected model is at capacity. Please try a different model.',
+    'overloaded',
+  ],
+  'codex-unknown-model': [
+    'The model `gpt-5.5` does not exist or you do not have access to it.',
+    'unknown',
+  ],
+};
 const scenarios = tools
   ? [
       'codex-mcp-tool-success',
@@ -42,6 +65,8 @@ const scenarios = tools
         'codex-structured-success',
         'codex-invalid-schema',
         'codex-reconnect-success',
+        // A stream capture of them would hold the same bytes.
+        ...(stream ? [] : Object.keys(codexHttpFailures)),
       ];
 assert(
   process.argv
@@ -389,6 +414,30 @@ try {
       );
       if (name === 'claude-turn-limit') assert.equal(parsed.failure.subtype, 'error_max_turns');
       if (name === 'codex-invalid-schema') assert.match(result.stdout, /invalid_json_schema/u);
+      const kind = success
+        ? undefined
+        : new HarnessError({
+            harness: provider,
+            exit: { code: result.code, signal: result.signal },
+            failure: parsed.failure,
+            reason: parsed.failure.reason,
+            stderr: result.stderr,
+            stdout: '',
+          }).kind;
+      let failureText;
+      if (Object.hasOwn(codexHttpFailures, name)) {
+        let expectedKind;
+        [failureText, expectedKind] = codexHttpFailures[name];
+        if (name === 'codex-unknown-model' && result.stdout.includes('unexpected status')) {
+          failureText = `unexpected status 404 Not Found: ${failureText}`;
+          expectedKind = 'invalid-request';
+        }
+        assert(
+          parsed.failure.reason.startsWith(failureText),
+          `${name}: Codex prints another message: ${parsed.failure.reason}`,
+        );
+        assert.equal(kind, expectedKind, `${name}: ${parsed.failure.reason}`);
+      }
       if (name === 'codex-reconnect-success')
         assert(parsed.response.warnings.some((warning) => /Reconnecting/u.test(warning)));
       if (name === 'codex-usage-success') {
@@ -424,21 +473,15 @@ try {
           : {
               expected: {
                 reason:
-                  name === 'claude-turn-limit'
+                  failureText ??
+                  (name === 'claude-turn-limit'
                     ? 'Reached maximum number of turns'
                     : name === 'claude-api-error'
                       ? 'Contract fixture API error'
-                      : 'Invalid schema for response_format',
+                      : 'Invalid schema for response_format'),
                 terminalReason: parsed.failure.terminalReason,
                 apiStatus: parsed.failure.apiStatus,
-                kind: new HarnessError({
-                  harness: provider,
-                  exit: { code: result.code, signal: result.signal },
-                  failure: parsed.failure,
-                  reason: parsed.failure.reason,
-                  stderr: result.stderr,
-                  stdout: '',
-                }).kind,
+                kind,
               },
             }),
       };

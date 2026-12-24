@@ -103,18 +103,36 @@ function apiError(value: unknown, depth = 0): ApiError {
   return { reason: message(value), status: null, type: null, code: null };
 }
 
-// Fixed codex-cli phrasings (recorded on 0.157.1). Match prefixes only, never arbitrary substrings,
-// so text quoted inside an unrelated error cannot change its classification.
+// Fixed codex-cli phrasings, the same on 0.157.1, 0.160.0, 0.170.0 and 0.180.0. Match prefixes or
+// whole messages only, never arbitrary substrings, so text quoted inside an unrelated error cannot
+// change its classification.
 const codexRateLimit = /^rate limit exceeded/iu;
 const codexRateLimitReconnect = /^Reconnecting\.\.\. \d+\/\d+ \(rate limit exceeded/iu;
+const codexStatus = /^(?:unexpected status|exceeded retry limit, last status:) (\d{3}) /u;
+// These two carry no status. In the source of those versions, only HTTP 500 gives the first one, and
+// only the error code `server_is_overloaded` (HTTP 503, or inside the stream) gives the second.
+const codexOverloaded: ReadonlySet<string> = new Set([
+  'We’re currently experiencing high demand, which may cause temporary errors.',
+  'Selected model is at capacity. Please try a different model.',
+]);
 // Claude Code tags an unknown model on its own stderr line.
 const claudeUnknownModel = /^\[claude-code:unrecognized_model\]/mu;
 
-/** Adapter-owned failure kind for Codex prose that carries no status metadata. */
+/** Unwrap a Codex error, with the HTTP status that Codex writes before the server's own text. */
+function codexError(value: unknown): ApiError {
+  const error = apiError(value);
+  // A message in JSON is the server's body, so text inside it is never read for a status.
+  const text = record(value)?.['message'] ?? value;
+  const status = typeof text === 'string' ? codexStatus.exec(text)?.[1] : undefined;
+  return status === undefined ? error : { ...error, status: Number(status) };
+}
+
+/** Adapter-owned failure kind for Codex prose that carries no status. */
 function codexKind(error: ApiError | undefined, notices: readonly string[]): ErrorKind | undefined {
   if (error === undefined)
     return codexRateLimitReconnect.test(notices.at(-1) ?? '') ? 'rate-limit' : undefined;
   if (error.type === 'invalid_request_error') return 'invalid-request';
+  if (codexOverloaded.has(error.reason)) return 'overloaded';
   return codexRateLimit.test(error.reason) ? 'rate-limit' : undefined;
 }
 
@@ -301,11 +319,11 @@ export class CodexProtocol {
         this.#tokens = codexUsage(data['usage'], this.#requested);
         break;
       case 'turn.failed':
-        this.#failed = apiError(data['error'] ?? 'agent failure');
+        this.#failed = codexError(data['error'] ?? 'agent failure');
         if (data['usage'] !== undefined) this.#tokens = codexUsage(data['usage'], this.#requested);
         break;
       case 'error': {
-        const error = apiError(data['message'] ?? data['error'] ?? 'agent failure');
+        const error = codexError(data['message'] ?? data['error'] ?? 'agent failure');
         this.#notices.push(error.reason);
         if (this.#notices.length > 32) this.#notices.shift();
         if (!error.reason.startsWith('Reconnecting...')) this.#lastError = error;

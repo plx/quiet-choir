@@ -438,10 +438,8 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
             const unknownModel =
               (status === 400 ||
                 status === 404 ||
-                // Codex prints a 404 as prose with no parsed status: up to 0.160.0 after this
-                // prefix, and 0.180.0 as the bare server sentence. Only that whole sentence about
-                // the fresh sentinel counts.
-                /^unexpected status (?:400|404) /u.test(rejection) ||
+                // Codex 0.180.0 prints a 404 as the bare server sentence, without a status. Only
+                // that whole sentence about the fresh sentinel counts.
                 (status === null &&
                   rejection.startsWith(
                     `The model \`${codexSentinel}\` does not exist or you do not have access to it.`,

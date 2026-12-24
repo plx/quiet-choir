@@ -13,9 +13,16 @@ are replaced with fixture values. Protocol fields and error text are otherwise p
 - `codex-rate-limit`: real Codex CLI against a local fake Responses API, reconnecting three times
   before emitting a terminal failure.
 
-All seven captures above exited 1. See
+All seven captures in this list exited 1. See
 [CONTRIBUTING](../../../CONTRIBUTING.md#harness-protocol-captures) for refresh instructions. Tests
 replay them locally through fake executables.
+
+`codex-auth`, `codex-rate-limit-429`, `codex-overloaded-500`, `codex-overloaded-503` and
+`codex-unknown-model` hold what codex-cli 0.180.0 prints when the local fake API answers with HTTP
+401, 429, 500, 503 (error code `server_is_overloaded`) and 404 (#900).
+`codex-rate-limit-429-0-157-1` and `codex-unknown-model-0-157-1` are the same two cases on 0.157.1,
+whose text differs; `--refresh` never rewrites these two. The other three messages are the same on
+0.157.1. All seven exited 1.
 
 `claude-overloaded-500.json` and `claude-overloaded-529.json` are synthetic, not CLI captures: each
 copies the `claude-api-error` envelope below and changes only `api_error_status` (500 or 529) and
