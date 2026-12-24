@@ -19,7 +19,6 @@ import {
   type OutputExcerpt,
   type PollCommandExecOptions,
   type PollErrorPolicy,
-  type PollExecOptions,
   type PollOptions,
   type PollOutcome,
   type PollSource,
@@ -89,7 +88,7 @@ function poll<T>(
 }
 
 describe('types', () => {
-  it('types exec and exec.json in step callbacks and poll observers, with live only for observers', () => {
+  it('types exec and exec.json in step callbacks and poll observers', () => {
     const schema = z.object({ number: z.number() });
     interface Pr {
       number: number;
@@ -109,9 +108,7 @@ describe('types', () => {
           expectTypeOf(context.exec(['gh'], { onError: 'return' })).toEqualTypeOf<
             Promise<Settled<ExecResult, ExecStepError>>
           >();
-          // @ts-expect-error a callback's commands cannot be live: only the body's and an observer's.
           void context.exec(['gh'], { live: true });
-          // @ts-expect-error a callback's commands cannot be live.
           void context.exec.json(['gh'], { schema, live: true });
           // @ts-expect-error inner commands cannot select a worktree.
           void context.exec(['gh'], { worktree: handle });
@@ -224,6 +221,7 @@ describe('command poll types', () => {
     expectTypeOf<PollSource<null>['command']>().toEqualTypeOf<undefined>();
     expectTypeOf<PollCommandExecOptions>().not.toHaveProperty('timeoutMs');
     expectTypeOf<PollCommandExecOptions>().not.toHaveProperty('onError');
+    expectTypeOf<PollCommandExecOptions>().not.toHaveProperty('live');
     expectTypeOf<PollCommandExecOptions>().toHaveProperty('maxOutputBytes');
     expectTypeOf<{
       input: null;
@@ -386,13 +384,13 @@ describe('command poll types', () => {
 });
 
 describe('step callbacks', () => {
-  it('rejects live, worktree, retry and a non-JSON label at runtime before reaching the runner', async ({
+  it('rejects worktree, retry, a bad live and a non-JSON label at runtime before reaching the runner', async ({
     cwd,
     runs,
   }) => {
     const { seen, runner } = recorder();
     for (const [index, options] of [
-      { live: true },
+      { live: 'yes' },
       { worktree: true },
       { retry: { maxAttempts: 2 } },
       { meta: { op: () => undefined } },
@@ -996,12 +994,21 @@ describe('poll observers', () => {
   });
 });
 
-describe('a body command declared live (#793)', () => {
-  const listing = (live: boolean | undefined) =>
-    definition(async (ctx) => {
-      const settings = live === undefined ? {} : { live };
-      return (await ctx.exec('list', ['git', 'ls-files'], settings)).stdout;
+describe.for([
+  ['a body command', false],
+  ["a step callback's command (#929)", true],
+] as const)('%s declared live (#793)', ([, inStep]) => {
+  const list = (ctx: WorkflowContext, live: boolean | undefined) => {
+    const settings = live === undefined ? {} : { live };
+    if (!inStep)
+      return ctx.exec('list', ['git', 'ls-files'], settings).then(({ stdout }) => stdout);
+    return ctx.step('list', {
+      input: null,
+      schema: z.unknown(),
+      run: async ({ exec }) => (await exec(['git', 'ls-files'], settings)).stdout,
     });
+  };
+  const listing = (live: boolean | undefined) => definition((ctx) => list(ctx, live));
   const rules = (stdout: string) =>
     new RehearsalHarness({
       kind: 'fixture',
@@ -1051,7 +1058,7 @@ describe('a body command declared live (#793)', () => {
       expect(report.commands).toEqual([
         expect.objectContaining({
           stepId: 'list',
-          parentStepId: null,
+          parentStepId: inStep ? 'list' : null,
           outputSource: live ? 'live' : 'fixture',
         }),
       ]);
@@ -1069,7 +1076,7 @@ describe('a body command declared live (#793)', () => {
       bodies++;
       await ctx.now('first');
       if (fail) throw new Error('tail');
-      return (await ctx.exec('list', ['git', 'ls-files'], { live: true })).stdout;
+      return list(ctx, true);
     });
     const run = { ...setup(cwd), processRunner: process.runner };
     await expect(runs.run(workflow, run)).rejects.toThrow('tail');
@@ -1086,13 +1093,22 @@ describe('a body command declared live (#793)', () => {
     expect(process.seen).toHaveLength(1);
   });
 
-  it('is a boolean, and std.exec forwards it', async ({ cwd, runs }) => {
-    const process = recorder(() => reply(`${'a'.repeat(40)}\n`));
-    const bad = definition((ctx) => ctx.exec('list', ['git'], { live: 'yes' as unknown as true }));
+  it('is a boolean', async ({ cwd, runs }) => {
+    const process = recorder();
     await expect(
-      runs.run(bad, { ...setup(cwd, 'bad'), processRunner: process.runner }),
+      runs.run(listing('yes' as unknown as true), {
+        ...setup(cwd),
+        processRunner: process.runner,
+      }),
     ).rejects.toThrow('live');
-    const rehearsal = rules('');
+    expect(process.seen).toEqual([]);
+  });
+});
+
+describe('std.exec and live commands', () => {
+  it('forwards live to the command (#793)', async ({ cwd, runs }) => {
+    const process = recorder(() => reply(`${'a'.repeat(40)}\n`));
+    const rehearsal = new RehearsalHarness({ kind: 'cli', config: {} });
     const head = await runs.run(
       definition((ctx) => std.exec.head(ctx, 'base', { live: true })),
       {
@@ -1574,7 +1590,6 @@ describe('host agent-session scrub (scrubEnv, #337)', () => {
   it('accepts scrubEnv on every exec option type', () => {
     expectTypeOf<{ scrubEnv: true }>().toExtend<ExecOptions>();
     expectTypeOf<{ scrubEnv: readonly ['EXTRA'] }>().toExtend<StepExecOptions>();
-    expectTypeOf<{ scrubEnv: false }>().toExtend<PollExecOptions>();
     expectTypeOf<{ scrubEnv: string[] }>().toExtend<PollCommandExecOptions>();
     expectTypeOf<{ scrubEnv: 'yes' }>().not.toExtend<ExecOptions>();
   });
@@ -1716,7 +1731,6 @@ it('takes overflow in context.exec but not in a command poll, whose JSON never t
   runs,
 }) => {
   expectTypeOf<{ overflow: 'fail' }>().toExtend<StepExecOptions>();
-  expectTypeOf<PollExecOptions>().toHaveProperty('overflow');
   expectTypeOf<PollCommandExecOptions>().not.toHaveProperty('overflow');
   const { seen, runner } = recorder();
   await expect(
@@ -1743,7 +1757,6 @@ describe('host variables passed by name (passEnv, #792)', () => {
   it('accepts passEnv on every exec option type', () => {
     expectTypeOf<{ passEnv: readonly ['PATH'] }>().toExtend<ExecOptions>();
     expectTypeOf<{ passEnv: string[] }>().toExtend<StepExecOptions>();
-    expectTypeOf<{ passEnv: string[] }>().toExtend<PollExecOptions>();
     expectTypeOf<{ passEnv: string[] }>().toExtend<PollCommandExecOptions>();
     expectTypeOf<{ passEnv: 'PATH' }>().not.toExtend<ExecOptions>();
   });

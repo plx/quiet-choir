@@ -1,6 +1,16 @@
 // What `worktrees.setup` puts in a checkout stays out of the captured snapshot, also when an agent
-// commits it, forces it in or changes the ignore rules (#913).
-import { access, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+// commits it, forces it in or changes the ignore rules (#913, #924). So does a file that matches
+// `worktrees.captureExclude` (#925).
+import {
+  access,
+  appendFile,
+  mkdir,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, vi } from 'vitest';
 import {
@@ -161,6 +171,78 @@ describe.for([
     ).toBe('mine');
     expect(warnings).toEqual([warning(name)]);
   });
+});
+
+it.for([
+  ['a per-call checkout', call, ['.gitignore', 'a.txt']],
+  ['the next step on a handle', onHandle('edit', 'next'), ['.gitignore', 'a.txt', 'next.txt']],
+] as const)(
+  'captures the change when the agent ignores what setup created, in %s',
+  async ([, body, changed]) => {
+    const { output, warnings } = await start(
+      body,
+      {
+        async edit(cwd) {
+          await edit(cwd);
+          await appendFile(join(cwd, '.gitignore'), 'node_modules\nlib/\né\n');
+        },
+        next: (cwd) => writeFile(join(cwd, 'next.txt'), 'next\n'),
+      },
+      {
+        async setup(context) {
+          await link(context);
+          await mkdir(join(context.path, 'lib'), { recursive: true });
+          await writeFile(join(context.path, 'lib', 'built.js'), 'built\n');
+          // The agent ignores all but the last one, which must not count as the agent's file.
+          for (const name of ['é', 'dist.js']) await writeFile(join(context.path, name), 'built\n');
+        },
+      },
+    ).run();
+    expect(output).toMatchObject({ files: changed.map((path) => ({ path })) });
+    expect(warnings).toBeUndefined();
+  },
+);
+
+it('captures the change when captureExclude names what Git ignores', async () => {
+  const { output } = await start(
+    call,
+    {
+      async edit(cwd) {
+        await edit(cwd);
+        await writeFile(join(cwd, '.env'), secret);
+        await mkdir(join(cwd, 'node_modules'));
+        await writeFile(join(cwd, 'node_modules', 'x.js'), 'x\n');
+      },
+    },
+    { captureExclude: ['node_modules/**', '.env'] },
+  ).run();
+  expect(output).toMatchObject({ files: [{ path: 'a.txt', status: 'modified' }] });
+});
+
+it('captures the change when the agent links the directory where setup created a file', async () => {
+  const { output, warnings } = await start(
+    call,
+    {
+      async edit(cwd) {
+        await rename(join(cwd, 'dist'), join(cwd, 'out'));
+        await symlink('out', join(cwd, 'dist'));
+      },
+    },
+    {
+      async setup({ path }) {
+        await writeFile(join(path, '.gitignore'), '');
+        await writeFile(join(path, 'dist', 'built.js'), 'built\n');
+      },
+    },
+  ).run();
+  expect(await snapshot(output)).toEqual([
+    '.gitignore',
+    'a.txt',
+    'dist',
+    'out/built.js',
+    'out/kept.js',
+  ]);
+  expect(warnings).toBeUndefined();
 });
 
 it('captures tracked edits as before, also beside prepared files', async () => {
@@ -482,4 +564,95 @@ it('forgets the names with the checkout, and saves none for a per-call one', asy
     expect(cache.state).toBe('removed');
     expect(cache).not.toHaveProperty('preparedPaths');
   }
+});
+
+describe('a file that matches captureExclude', () => {
+  const captureExclude = ['**/*.log', 'dist/**', 'tmp'];
+  const makeAll: Work = async (cwd) => {
+    await mkdir(join(cwd, 'tmp'));
+    for (const file of ['debug.log', 'dist/x.log', 'dist/built.js', 'dist/kept.js', 'tmp/x'])
+      await writeFile(join(cwd, file), 'mine\n');
+  };
+  const forced = inGit(['add', '-f', '--all', '.', 'dist']);
+
+  it.for([
+    ['a per-call checkout, staged', call, forced],
+    [
+      'a per-call checkout, committed',
+      call,
+      (cwd: string) => forced(cwd).then(() => commitAll(cwd)),
+    ],
+    [
+      'a handle, committed',
+      onHandle('edit'),
+      (cwd: string) => forced(cwd).then(() => commitAll(cwd)),
+    ],
+  ] as const)('stays out of the snapshot of %s', async ([, body, act]) => {
+    const { output, warnings } = await start(
+      body,
+      {
+        async edit(cwd) {
+          await edit(cwd);
+          await makeAll(cwd);
+          await act(cwd);
+        },
+      },
+      { captureExclude },
+    ).run();
+    // Among them, the tracked dist/kept.js keeps its content.
+    expect(output).toMatchObject({ files: [{ path: 'a.txt', status: 'modified' }] });
+    expect(warnings).toBeUndefined();
+  });
+
+  it('keeps a tracked file whose deletion or rename the agent commits', async () => {
+    const { output } = await start(
+      call,
+      {
+        edit: inGit(
+          ['mv', 'a.txt', 'b.txt'],
+          ['rm', '-q', 'dist/kept.js'],
+          ['commit', '-qm', 'mine'],
+        ),
+      },
+      { captureExclude: ['a.txt', 'dist/**'] },
+    ).run();
+    expect(output).toMatchObject({ files: [{ path: 'b.txt', status: 'added' }] });
+  });
+
+  it.for([
+    ['a per-call checkout', call],
+    ['a handle', onHandle('edit')],
+  ] as const)(
+    'does not hide a link that takes the place of its directory, in %s',
+    async ([, body]) => {
+      const { output } = await start(
+        body,
+        {
+          async edit(cwd) {
+            await inGit(['mv', 'dist', 'out'])(cwd);
+            await symlink('out', join(cwd, 'dist'));
+            await writeFile(join(cwd, '.gitignore'), '');
+            await commitAll(cwd);
+          },
+        },
+        { captureExclude: ['dist/**'] },
+      ).run();
+      expect(await snapshot(output)).toEqual(['.gitignore', 'a.txt', 'dist', 'out/kept.js']);
+    },
+  );
+
+  it('is not a change of a read-only call that commits it', async () => {
+    const { output } = await start(
+      async (ctx) =>
+        (await ctx.claude.text('edit', { prompt: 'x', worktree: { access: 'read' } })).worktree,
+      {
+        edit: (cwd) =>
+          makeAll(cwd)
+            .then(() => forced(cwd))
+            .then(() => commitAll(cwd)),
+      },
+      { captureExclude },
+    ).run();
+    expect(output).toEqual({ base, commit: null, ref: null, files: [] });
+  });
 });

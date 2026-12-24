@@ -15,6 +15,7 @@ import {
 } from '../src/index.js';
 import { formatRunSummary } from '../src/cli/inspection-view.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
+import { assertClean } from '../src/std/exec.js';
 import { digest } from '../src/workflow/runtime/json.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
 import { testInvocation } from './harness-invocation.js';
@@ -374,19 +375,29 @@ it('refuses a dry-run of an isolated step that no stub replaces, without running
   expect(await command('for-each-ref', 'refs/quiet-choir')).toBe('');
 });
 
-it.for(['exec', 'exec.json'] as const)(
+const isolatedLive = { worktree: true, live: true } as const;
+it.for<[string, (ctx: WorkflowContext) => Promise<unknown>]>([
+  ['ctx.exec', (ctx) => ctx.exec('probe', ['git', 'rev-parse', 'HEAD'], isolatedLive)],
+  [
+    'ctx.exec.json',
+    (ctx) => ctx.exec.json('probe', ['echo', '1'], { ...isolatedLive, schema: z.number() }),
+  ],
+  [
+    'context.exec',
+    (ctx) =>
+      ctx.step('probe', {
+        worktree: true,
+        input: null,
+        schema: z.unknown(),
+        run: ({ exec }) => exec(['git', 'rev-parse', 'HEAD'], { live: true }),
+      }),
+  ],
+  ['std.exec.assertClean', (ctx) => assertClean(ctx, 'probe', isolatedLive)],
+])(
   'refuses live: true on a fresh checkout, which a dry run would not have: %s',
-  async (form, { runs }) => {
-    const settings = { worktree: true, live: true } as const;
-    await expect(
-      runs.run(
-        workflow((ctx) =>
-          form === 'exec'
-            ? ctx.exec('probe', ['git', 'rev-parse', 'HEAD'], settings)
-            : ctx.exec.json('probe', ['echo', '1'], { ...settings, schema: z.number() }),
-        ),
-        { ...options(), input: null },
-      ),
-    ).rejects.toThrow('live: true cannot be combined with worktree');
+  async ([, probe], { runs }) => {
+    await expect(runs.run(workflow(probe), { ...options(), input: null })).rejects.toThrow(
+      'live: true cannot be combined with worktree',
+    );
   },
 );

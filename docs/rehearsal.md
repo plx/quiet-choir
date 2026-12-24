@@ -25,10 +25,11 @@ effects. Stub named local effects when needed: `--stub-steps 'publish/**' --stub
 These patterns match fully qualified IDs; `*` stays within a segment and `**` crosses segments.
 Matched callbacks, file reads/writes and poll observers receive synthesized results through their
 original Zod validation (a matched poll completes without calling its observer); unmatched callbacks
-run normally. Commands (`ctx.exec`) never spawn unless they are declared
-[`live: true`](#live-commands): they are synthesized from their schema unless the fixture file has a
-matching exec rule (see [command fixtures](#command-fixtures)). The same holds for commands a local
-callback or poll observer runs through `context.exec`, and for each check of a
+run normally. To give the output of a step yourself, use [step outputs](#step-outputs) in a fixture
+file. Commands (`ctx.exec`) never spawn unless they are declared [`live: true`](#live-commands):
+they are synthesized from their schema unless the fixture file has a matching exec rule (see
+[command fixtures](#command-fixtures)). The same holds for commands a local callback or poll
+observer runs through `context.exec`, and for each check of a
 [command poll](waits.md#command-polls), whose output is synthesized from its `output` schema.
 Decisions (`ctx.decide`) never call their provider (see [decision fixtures](#decision-fixtures)).
 Durable sleeps complete immediately. Rehearsal preserves capability/roster validation and, under
@@ -45,15 +46,22 @@ const base = await std.exec.head(ctx, 'base', { live: true });
 const files = await std.exec.changedFiles(ctx, 'files', `main...${base}`, { live: true });
 ```
 
-`ctx.exec`, `ctx.exec.json`, the `std.exec` helpers, a poll observer's `context.exec` and a command
-poll accept it. A step callback refuses it, and so does a command with a `worktree`, because a dry
-run makes no checkout to run it in. You declare that the command only reads: nothing checks it. A
-Git subcommand is not read-only by its name. `git diff` and `git log` write a file with `--output`,
-`git grep -O` starts a program, and `git diff` and `git show` run the text converters that the
-repository's configuration names. Never build a live command's argv from data you have not checked.
-A live command always runs for real in a dry run: a matching exec rule does not answer it, is not
-counted for it, and is reported as stale. Without `--dry-run`, `live` changes nothing, so an exec
-rule answers the command as usual. It is not part of the step's identity and is not recorded.
+`ctx.exec`, `ctx.exec.json`, the `std.exec` helpers, the `context.exec` of a step callback or a poll
+observer, and a command poll accept it. A command with a `worktree` refuses it, also inside a step
+that has one, because a dry run makes no checkout to run it in. You declare that the command only
+reads: nothing checks it. A Git subcommand is not read-only by its name. `git diff` and `git log`
+write a file with `--output`, `git grep -O` starts a program, and `git diff` and `git show` run the
+text converters that the repository's configuration names. In a partial clone, any command that
+needs file contents Git has not fetched, such as `git diff`, fetches and stores them. Never build a
+live command's argv from data you have not checked. A live command always runs for real in a dry
+run: a matching exec rule does not answer it, is not counted for it, and is reported as stale.
+Without `--dry-run`, `live` changes nothing, so an exec rule answers the command as usual. It is not
+part of the step's identity. A step or poll that `--stub-steps` or a [`steps` entry](#step-outputs)
+replaces runs no command, live or not.
+
+`std.exec.assertClean` is live by default, so a dry run stops at a changed checkout as the real run
+does. It turns rename detection off, because in a partial clone that makes `git status` fetch file
+contents. To rehearse from one, pass `live: false`, or stub the step: `--stub-steps clean`.
 
 ## Fixtures
 
@@ -466,13 +474,44 @@ naming the step, provider and attempt. It is never retried or settled, even unde
 it is synthesized instead. Under `--dry-run` every decision without an entry is synthesized,
 whatever the file says: the step schema's one-hot defaults pick the first option and the lowest
 level with confidence 1, a noul answer is 0 and the model is null, and a warning notes that a branch
-on the answers can differ from a real run. A `--stub-steps` match on a decision step still wins: the
-step is listed in `stubbedSteps`, not in `decisions`, and its entry is reported stale. Decisions are
-keyed by step, not by harness, so a named `--harness NAME=fixture:FILE` file with `decisions` is
-refused; put them in the global `--harness fixture:FILE`. A fixture run records harness kind
-`fixture`, so a live resume still needs `--allow-harness-change` before it reuses fixture-answered
-decisions. A decision's identity (`decision/2`) is the same whether a fixture or the provider
-answered it.
+on the answers can differ from a real run. A `--stub-steps` match or a
+[`steps` entry](#step-outputs) on a decision step still wins: the step is listed in `stubbedSteps`,
+not in `decisions`, and its entry is reported stale. Decisions are keyed by step, not by harness, so
+a named `--harness NAME=fixture:FILE` file with `decisions` is refused; put them in the global
+`--harness fixture:FILE`. A fixture run records harness kind `fixture`, so a live resume still needs
+`--allow-harness-change` before it reuses fixture-answered decisions. A decision's identity
+(`decision/2`) is the same whether a fixture or the provider answered it.
+
+## Step outputs
+
+`--stub-steps` synthesizes the output of a local step from its schema. For a schema with a pattern,
+such as `std.types.Sha256`, there is nothing to synthesize, and the output also decides which branch
+the rehearsal takes. The global fixture file can give the output instead, in an optional `steps`
+object keyed by exact, fully qualified ID (not a glob):
+
+```json
+{
+  "version": 1,
+  "calls": [],
+  "steps": {
+    "publish/write": {
+      "output": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    },
+    "ci": { "output": "green" }
+  }
+}
+```
+
+An entry also stubs its step, so it needs no `--stub-steps`, and it wins over a pattern that
+matches. It covers what `--stub-steps` covers: a local step (also one with a `worktree`), a file
+read or write, a decision step, and a poll or wait with a poll, whose `output` is the final value.
+The callback or observer does not run. The step's own schema validates the output, so a stale entry
+fails the step with kind `schema`. Every attempt gets the same output.
+
+`steps` works only with `--dry-run`, as `--stub-steps` does. A real run would save the canned output
+and skip the effect, so it refuses a file that has entries. A named `--harness NAME=fixture:FILE`
+file with `steps` is refused too. `workflow fixtures` exports no `steps`, because the callbacks of
+local steps run for real in a rehearsal.
 
 ## Repeated poll checks
 
@@ -525,7 +564,7 @@ the real run's error.
 A command with a `worktree` is answered by a fixture rule or from its schema, like any command, and
 its `cwd` in `commands` is the placeholder directory. A local step's callback would find no
 directory there. So a step with a `worktree` fails with a configuration error, before its callback
-runs, unless `--stub-steps` matches it.
+runs, unless `--stub-steps` matches it or a [`steps` entry](#step-outputs) has its output.
 
 A dry-run resume or fork reaches `ctx.merge` with real inputs when it replays or reuses a completed
 isolated step that captured a commit, or replays a `ctx.worktree` handle (resolved from the copied
@@ -585,12 +624,13 @@ populated submodule on Git older than 2.44; a merge target's `git check-ref-form
 and the `git ls-files --stage -z` index listing that finds submodules; and a merge preview's
 merge-driver and filter configuration reads, its `git merge-base --is-ancestor`, and the
 `git diff-tree` and `git ls-files --others` that find untracked files in its way) and a merge
-preview's quarantined commands, so a dry-run never creates refs, worktrees, cache directories,
-repository objects or lock files. An unresolvable base, a repository with no committed `HEAD`, or an
-isolated `cwd` outside the repository fails with the configuration error a real run reports. Outside
-a Git working tree, or when Git cannot run, a placeholder of forty zeros stands in for the base,
-with a warning that the real run fails. A dry-run resume of an interrupted real attempt reuses its
-recorded base.
+preview's quarantined commands, so in a dry-run the runtime never creates refs, worktrees, cache
+directories, repository objects or lock files. A [live command](#live-commands) is the exception: it
+reaches the real runner, and what it writes or fetches is up to you. An unresolvable base, a
+repository with no committed `HEAD`, or an isolated `cwd` outside the repository fails with the
+configuration error a real run reports. Outside a Git working tree, or when Git cannot run, a
+placeholder of forty zeros stands in for the base, with a warning that the real run fails. A dry-run
+resume of an interrupted real attempt reuses its recorded base.
 
 Before the run has a worktree ledger, the first effect with a `worktree`, `ctx.worktree` or merge
 makes the checks a real run makes when it creates one: Git older than 2.38 and a cache root inside
@@ -623,12 +663,13 @@ references and object intersections are supported. Samples are bounded to avoid 
 schemas or oversized allocations.
 
 Unsatisfied constraints, including patterns/formats, fail with a step ID, output JSON pointer, and
-fixture guidance. This is a deterministic sampler, not a solver for every schema. Original Zod
-validation remains authoritative. Custom refinements warn because JSON Schema cannot represent their
-code: a workflow's refinements produce one warning listing the affected step IDs (the first ten,
-then a count), while the built-in `quiet-choir/github` completeness checks and the `ctx.decide`
-answer checks, which synthesized answers satisfy, raise none (a decision is synthesized when
-`--stub-steps` matches it, or without an entry under `--dry-run`; see
+the section of the fixture file that can hold the output: `calls`, `exec`, `decisions` or `steps`.
+This is a deterministic sampler, not a solver for every schema. Original Zod validation remains
+authoritative. Custom refinements warn because JSON Schema cannot represent their code: a workflow's
+refinements produce one warning listing the affected step IDs (the first ten, then a count), while
+the built-in `quiet-choir/github` completeness checks and the `ctx.decide` answer checks, which
+synthesized answers satisfy, raise none (a decision is synthesized when `--stub-steps` matches it
+and no `steps` entry does, or without an entry under `--dry-run`; see
 [decision fixtures](#decision-fixtures)); a choice or score answer's default is a one-hot
 distribution on its first option or level, with confidence 1. Transforms and non-JSON schema types
 still fail at their call site.
@@ -674,8 +715,9 @@ report contains:
   attempt, provider, requested model, output source (`fixture` or `synthesized`) and `error` (a
   matched error entry's message, or null).
 - `staleDecisionFixtures`: step IDs of `decisions` entries that answered no attempt, with a warning
-  when any exist. Entries for steps replayed from a checkpoint or stubbed with `--stub-steps` are
-  always stale.
+  when any exist. Entries for steps replayed from a checkpoint or stubbed with `--stub-steps` or a
+  `steps` entry are always stale.
+- `staleStepFixtures`: IDs of `steps` entries that stubbed no step, with a warning when any exist.
 - `harnessCounts` (`providerCounts` retains built-in compatibility counts),
   `nominalClaudeCeilingUsd`, `stubbedSteps`, `skippedSleeps`, and `warnings`.
 
@@ -756,7 +798,7 @@ belongs under `harnesses.<name>` in the same JSON config.
 ## Embedding and native protocol tests
 
 The root entry point exports `FixtureHarness`, `parseHarnessFixtures`, `HarnessFixtures`,
-`FixtureCall`, `FixtureExecCall`, `FixtureDecision`, and `synthesizeOutput`. Supply
+`FixtureCall`, `FixtureExecCall`, `FixtureDecision`, `FixtureStep`, and `synthesizeOutput`. Supply
 `new FixtureHarness(fixtures)` to `runWorkflow` for durable fixture execution; `FixtureHarness`
 answers agent calls only. Its `decisions` apply under the CLI, which connects them to `ctx.decide`;
 an embedder tests decisions with a provider whose transport returns canned response bodies. To

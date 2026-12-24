@@ -235,7 +235,8 @@ checkout with uncommitted changes to tracked files back as a saved `Settled` res
 `std.exec.assertClean(ctx, id, { allowUntracked })` stops a run whose working tree has uncommitted
 changes. It fails its step, so clean the tree and resume the same run to check again. Call it before
 the first agent call when the run ends in a merge into the checkout; `allowUntracked: true` is the
-rule of [that merge](worktrees.md#publish-to-the-checkout).
+rule of [that merge](worktrees.md#publish-to-the-checkout). A dry run checks the real tree too; pass
+`live: false` or stub the step to rehearse from a changed checkout.
 
 The Git range helpers refuse a range that is empty, starts with `-` or contains NUL before running
 anything. A Git read never returns partial output: past `maxOutputBytes` (default 1 MiB) its step

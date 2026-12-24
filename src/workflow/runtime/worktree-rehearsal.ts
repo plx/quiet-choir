@@ -114,7 +114,7 @@ export const placeholderCommit = '0'.repeat(40);
 
 /** The refusal of an isolated local step whose callback would run in a dry-run. @internal */
 export function unstubbedStepMessage(id: string): string {
-  return `Step ${id} runs its callback in a worktree, and dry-run never creates one. Stub the step with --stub-steps, or rehearse it with a fixture harness in a temporary repository, where the callback runs for real.`;
+  return `Step ${id} runs its callback in a worktree, and dry-run never creates one. Stub the step with --stub-steps, give its output under "steps" in the fixture file, or rehearse it with a fixture harness in a temporary repository, where the callback runs for real.`;
 }
 
 /** The refusal of a command with a `worktree` that a rehearsal would start for real. @internal */

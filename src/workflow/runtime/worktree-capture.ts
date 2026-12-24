@@ -52,10 +52,25 @@ export function stepNames(left: readonly string[], prior: readonly string[]): st
 }
 
 /**
+ * The pathspecs that leave a capture pattern out of `git add`. Their first path segment gets a
+ * wildcard that changes nothing, as in `[t]mp/**` for `tmp/**`. Without one, Git exits with 1 when
+ * the text before the first wildcard names an ignored path or something in one, and exits with 128
+ * when it names something behind a symbolic link. Both hold for an exclusion too. The brackets need
+ * an ASCII letter or digit, `_` or `-`; a segment that has none stays as it is.
+ */
+function patternExclusions(pattern: string): string[] {
+  const glob = pattern.replace(/^([^/*?[\\]*?)([\w-])/u, '$1[$2]');
+  // As in Git, a pattern without a wildcard also covers what is below it.
+  const globs = /[*?[\\]/u.test(pattern) ? [glob] : [glob, `${glob.replace(/\/$/u, '')}/**`];
+  return globs.map((spec) => `:(exclude,glob,top)${spec}`);
+}
+
+/**
  * The NUL-separated pathspec list for `git add --all --pathspec-from-file=- --pathspec-file-nul`:
  * everything (`.`), minus each setup path taken literally and each capture pattern as a glob, all
- * relative to the repository root. Passed on stdin, so the list never meets the argument limit.
- * @internal
+ * relative to the repository root. Passed on stdin, so the list never meets the argument limit. The
+ * setup paths have no wildcard, because Git compares thousands of globs too slowly, so Git can
+ * refuse one. @internal
  */
 export function capturePathspecs(
   setupPaths: readonly string[],
@@ -64,7 +79,7 @@ export function capturePathspecs(
   return [
     '.',
     ...setupPaths.map((path) => `:(exclude,literal,top)${path}`),
-    ...captureExclude.map((pattern) => `:(exclude,glob,top)${pattern}`),
+    ...captureExclude.flatMap(patternExclusions),
   ]
     .map((spec) => `${spec}\0`)
     .join('');

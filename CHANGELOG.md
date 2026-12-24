@@ -23,6 +23,36 @@
   now claims the steps, settled maps and child frames that the item had completed, and has
   `attempts: 1`. The mapper does not run again. A run that already failed this way must be forked.
   ADR 0008 names two rare kinds of work that are still not claimed.
+- Give the output of a local step in the fixture file (#917; amends ADR 0016). A step whose schema
+  has a pattern, such as `std.types.Sha256`, could not be stubbed, so a dry run of
+  `std.exec.committedArtifact` with `ifMatch` always failed, and the error told you to add a fixture
+  that did not exist. `"steps": { "write": { "output": ... } }` now holds such outputs, by exact
+  step ID. An entry stubs its step without `--stub-steps`, and also works for a file effect or a
+  poll. It needs `--dry-run`; a real run refuses the file. The report lists unused entries as
+  `staleStepFixtures`. The error of a failed synthesis now names the section of the fixture file
+  that can hold the output, and `synthesizeOutput` takes that section as an optional third argument.
+- Check the real working tree with `std.exec.assertClean` in a dry run (#929; amends ADR 0016). The
+  check passed on a changed checkout there, because its `git status` got empty output, and only the
+  real run stopped. A dry run now fails at the step and names the paths. The check runs without
+  rename detection, which can fetch file contents in a partial clone, so it lists a staged rename as
+  a deletion and an addition. An exec fixture for the step no longer answers it in a dry run. To
+  rehearse from a changed checkout, pass `live: false` or add `--stub-steps clean`. The
+  `context.exec` of a step callback takes `live: true` too, as a poll observer's does, except in a
+  step with a `worktree`. `PollExecOptions` is gone: use `StepExecOptions`, which now has the same
+  fields.
+- Keep a file that matches `worktrees.captureExclude` out of the snapshot also when the agent staged
+  or committed it (#925; amends ADR 0022). The patterns applied only to what the runtime staged, so
+  an agent that ran `git add -A && git commit` put its `debug.log` into the change. Such a file now
+  goes back to its state before the call, without a warning, and an `access: 'read'` call no longer
+  fails over it. A file or link that the agent puts in the place of a directory is still captured,
+  also when the directory held a match.
+- Keep an isolated step's work when the agent ignores what `worktrees.setup` created (#924; amends
+  ADR 0022). If setup linked `node_modules` and the agent added that name to `.gitignore`, the
+  capture failed with Git's `The following paths are ignored`, and the step failed after the agent
+  had done its work. The same happened with a `worktrees.captureExclude` pattern that starts with an
+  ignored name, such as `tmp/**` in a repository that ignores `tmp/`, and when the agent replaced a
+  directory that holds a file from setup with a symbolic link. Such a step now succeeds, and its
+  snapshot holds the agent's change without the files that setup created.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that

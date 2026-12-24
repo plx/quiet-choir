@@ -523,6 +523,7 @@ describe('direct and inherited selections of the same fixture files', () => {
   it.each([
     ['exec', '"exec":[{"step":"x","stdout":""}]', 'has exec rules or a commands mode'],
     ['decisions', '"decisions":{"ask":{"answers":{"ok":{"noul":1}}}}', 'has decisions'],
+    ['steps', '"steps":{"write":{"output":null}}', 'has steps'],
   ])('refuses a recorded named file that has gained %s', async (_label, member, reason) => {
     const { cwd, third } = await fixtureDirectory();
     const path = join(cwd, 'third.json');

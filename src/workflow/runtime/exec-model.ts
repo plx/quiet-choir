@@ -257,24 +257,16 @@ export interface ExecFunction {
 }
 
 /**
- * Options for a command a local step callback issues through `context.exec`: the options of
- * {@link ExecOptions} without `worktree`, `retry` and `live`. The command is not a durable effect:
- * it is never replayed or reused, so `onError: 'return'` resolves to a failure value that a rerun
- * of the parent produces again. The runtime does keep the command and its raw result on the
- * parent's step record for fixture export; see {@link StepExecFunction}. `meta` is not recorded: it
- * only labels the command for exec fixture rules, which can match its `op`.
+ * Options for a command that a local step callback or a poll observer issues through
+ * `context.exec`: the options of {@link ExecOptions} without `worktree` and `retry`. The command is
+ * not a durable effect: it is never replayed or reused, so `onError: 'return'` resolves to a
+ * failure value that a rerun of the parent produces again. The runtime does keep the command and
+ * its raw result on the parent's step record for fixture export; see {@link StepExecFunction}.
+ * `meta` is not recorded: it only labels the command for exec fixture rules, which can match its
+ * `op`. `live: true` is refused in a step with a `worktree`, as in `ctx.exec`. A step or poll that
+ * `--stub-steps` replaces runs no command, live or not.
  */
-export type StepExecOptions = Omit<ExecOptions, 'worktree' | 'retry' | 'live'>;
-
-/** Options for a command a poll observer issues through `context.exec`. */
-export interface PollExecOptions extends StepExecOptions {
-  /**
-   * Run the real process even under a `--dry-run` rehearsal, which otherwise synthesizes the
-   * command or answers it from an exec fixture rule. Keep it to read-only observations, such as the
-   * initial check of a wait. Outside a rehearsal it changes nothing: exec fixture rules still apply.
-   */
-  readonly live?: boolean;
-}
+export type StepExecOptions = Omit<ExecOptions, 'worktree' | 'retry'>;
 
 /**
  * Non-durable command API of a local step callback or poll observer (`context.exec`). A call takes
@@ -282,8 +274,8 @@ export interface PollExecOptions extends StepExecOptions {
  * runs it again, so commands run at least once. Its child is owned by the parent step or wait and
  * attempt, so orphan recovery covers it, and it carries the parent's run metadata, including
  * `QUIET_CHOIR_IDEMPOTENCY_KEY`. Under a rehearsal they are synthesized or answered by exec fixture
- * rules, like `ctx.exec`. A command still running when the callback or observation settles is
- * terminated.
+ * rules, like `ctx.exec`, unless they are declared `live: true`. A command still running when the
+ * callback or observation settles is terminated.
  *
  * The commands are still recorded, for `workflow fixtures` only. The parent's step or wait record
  * keeps `innerCommands`: each command's argv or shell source, the `envSha256` and `inputSha256`
@@ -292,16 +284,16 @@ export interface PollExecOptions extends StepExecOptions {
  * fails or is schema-parsed by `json`. A secret a command prints is therefore stored in the
  * checkpoint and journal, and a schema does not filter it out. Keep secrets out of command output.
  */
-export interface StepExecFunction<TOptions extends StepExecOptions = StepExecOptions> {
+export interface StepExecFunction {
   /** Return complete output only, and a failure, which output past the cap is, as a value. */
   (
     command: Command,
-    options: TOptions & { readonly overflow: 'fail'; readonly onError: 'return' },
+    options: StepExecOptions & { readonly overflow: 'fail'; readonly onError: 'return' },
   ): Promise<Settled<ExecResult<string>, ExecStepError>>;
   /** Return complete output only; output past the cap throws an `ExecError`. */
   <TMode extends ErrorMode = 'throw'>(
     command: Command,
-    options: TOptions & {
+    options: StepExecOptions & {
       readonly overflow: 'fail';
       readonly onError?: TMode | undefined;
     },
@@ -309,22 +301,25 @@ export interface StepExecFunction<TOptions extends StepExecOptions = StepExecOpt
   /** Run a command and return a failure as a value instead of throwing it. It is not replayed. */
   (
     command: Command,
-    options: TOptions & { readonly onError: 'return' },
+    options: StepExecOptions & { readonly onError: 'return' },
   ): Promise<Settled<ExecResult, ExecStepError>>;
   /** Run a command; a failure throws an `ExecError` into the parent attempt. */
   <TMode extends ErrorMode = 'throw'>(
     command: Command,
-    options?: TOptions & { readonly onError?: TMode | undefined },
+    options?: StepExecOptions & { readonly onError?: TMode | undefined },
   ): Promise<EffectResult<ExecResult, TMode, ExecStepError>>;
   /** Parse and validate stdout, returning a failure as a value. The raw stdout is still recorded. */
   json<T>(
     command: Command,
-    options: TOptions & { readonly schema: z.ZodType<T>; readonly onError: 'return' },
+    options: StepExecOptions & { readonly schema: z.ZodType<T>; readonly onError: 'return' },
   ): Promise<Settled<T, ExecStepError>>;
   /** Parse stdout as JSON and validate it with the schema. */
   json<T, TMode extends ErrorMode = 'throw'>(
     command: Command,
-    options: TOptions & { readonly schema: z.ZodType<T>; readonly onError?: TMode | undefined },
+    options: StepExecOptions & {
+      readonly schema: z.ZodType<T>;
+      readonly onError?: TMode | undefined;
+    },
   ): Promise<EffectResult<T, TMode, ExecStepError>>;
 }
 

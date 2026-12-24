@@ -398,3 +398,38 @@ need it. The price is the guarantee of #770: in a shared checkout, nobody can te
 overlapping readers wrote a file. So one stray write would fail all of them, or leave verdicts about
 a tree that was not the pinned commit. A pool behind `access: 'read'` can still follow without an
 API change, which is why the guide does not promise readers a checkout of their own.
+
+## Amendment: exclusions that hold, and that Git accepts (#924, #925, 2026-12-24)
+
+Capture passed each setup path and each `captureExclude` pattern to `git add` as an exclusion. Git
+exits with 1 when the text of a pathspec before its first wildcard names an ignored path, or
+something in one, and it makes no exception for an exclusion. So a step failed after the agent's
+work when the agent added a linked `node_modules` to `.gitignore`. With `captureExclude: ['tmp/**']`
+in a repository that ignores `tmp/`, a step that wrote there failed too. Git also refuses an
+exclusion that names something behind a symbolic link.
+
+- **Setup paths are still passed as literal names.** If Git refuses one, `git status` lists what is
+  still untracked and not ignored, and a second `git add` excludes only the setup paths in that
+  list. Git accepts all of these, and it does not take the others anyway. The second round runs only
+  after a refusal, and no name is special.
+- Passing every setup path as a glob that changes nothing, such as `[n]ode_modules`, needed no
+  second round. But Git compares each file with each glob, and 3,000 generated files beside 20,000
+  tracked ones took 13 seconds instead of 1.5.
+- `git check-ignore` was the other alternative. It refuses a path behind a symbolic link itself.
+- **`captureExclude` patterns do get such a wildcard,** as in `[t]mp/**`. They are few, and an
+  ignored name in one is normal, so a refusal would come with every capture. The wildcard needs an
+  ASCII letter or digit, `_` or `-` in the first segment. A backslash would work for every name, but
+  Git on Windows reads it as a separator. A pattern without such a character is passed as before.
+
+An exclusion says only what `git add` passes over. A file that the agent had staged or committed
+stayed in the snapshot, although it matched a `captureExclude` pattern. Before `git add`, the
+runtime now puts the index entries that match a pattern back to their state at the start of the
+effect. Prepared files need the opposite order (#913): the exclusions do not cover those that Git
+ignored when setup returned, so they are taken out after `git add`.
+
+- A matching tracked file keeps its content. An `access: 'read'` call does not fail over a match.
+- If the agent put a file or a link in the place of a directory that held a match, the new file or
+  link is captured and the match is not. With the reset after `git add`, the snapshot would have
+  lost the new one without a word.
+- There is no warning. A prepared file in a commit is an accident, while the patterns are the
+  author's own choice.

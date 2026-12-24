@@ -17,32 +17,32 @@ planned in an absolute placeholder directory under the cache root that is never 
 tree never changes, so a `ctx.merge` of it integrates nothing and a branch that needs a captured
 change is not reached. A handle that a dry-run resume replays keeps its recorded snapshot. A local
 step's callback would find no directory there, so a step with a `worktree` fails with a
-configuration error unless `--stub-steps` matches it. The base is resolved with a read-only
-`git rev-parse`, so an unresolvable base or an isolated `cwd` outside the repository fails with the
-same configuration error as a real run. A rehearsal runs only read-only Git: `rev-parse`,
-`--version`, `git status` of the source checkout, a merge target's `check-ref-format`,
-`worktree list` and `symbolic-ref -q`, configuration reads, and a merge preview's quarantined
-commands (below). Git older than 2.38, an invalid branch name, a `branch` target that is checked out
-in any worktree (the current checkout included) or is a symbolic ref, and a dirty `checkout` target
-fail as in a real run, and a dirty source checkout records the real uncommitted-changes warning.
-Outside a Git working tree a placeholder of forty zeros stands in, with a warning that the real run
-would fail. `ctx.merge` over unchanged changes returns the real no-op result
-`{ base, commit, merged: [], conflicts: [] }`, where `base` and `commit` are the existing target
-branch or `HEAD`. `onto` and `from` refuse a moved target as in a real run. A dry-run resume or fork
-that reaches `ctx.merge` with captured commits (a replayed or reused isolated step) or a replayed
-`ctx.worktree` handle previews the merge with the real integration code, so `merged` and `conflicts`
-(and an `onConflict: 'fail'` error) match a real merge. Its objects go to a temporary object
-directory, with the repository's objects as a read-only alternate, that is removed when the
-rehearsal ends, so the preview `commit` (dated at the rehearsal attempt's start) resolves only
-during the rehearsal and differs from a later real run's. A preview into the checkout also fails
-when an untracked or ignored file is in its way. A merge that already recorded its preparation is
-previewed from the recorded base, inputs, date, identity and result, as a resume continues it,
-whatever `HEAD` is now. A preview needs the repository: outside a Git working tree it fails with a
-configuration error. The rehearsal report marks synthesized calls with `worktree.synthesized` and
-lists the merges under `merges`, with `merged` and `conflicts`; no refs, worktrees, cache
-directories or repository objects are created. To see real captures or run a local step's callback,
-rehearse with a fixture harness in a temporary repository: Git, commands, and local callbacks remain
-real, while agent responses incur no model calls.
+configuration error unless `--stub-steps` matches it or a [`steps` entry](rehearsal.md#step-outputs)
+of the fixture file has its output. The base is resolved with a read-only `git rev-parse`, so an
+unresolvable base or an isolated `cwd` outside the repository fails with the same configuration
+error as a real run. A rehearsal runs only read-only Git: `rev-parse`, `--version`, `git status` of
+the source checkout, a merge target's `check-ref-format`, `worktree list` and `symbolic-ref -q`,
+configuration reads, and a merge preview's quarantined commands (below). Git older than 2.38, an
+invalid branch name, a `branch` target that is checked out in any worktree (the current checkout
+included) or is a symbolic ref, and a dirty `checkout` target fail as in a real run, and a dirty
+source checkout records the real uncommitted-changes warning. Outside a Git working tree a
+placeholder of forty zeros stands in, with a warning that the real run would fail. `ctx.merge` over
+unchanged changes returns the real no-op result `{ base, commit, merged: [], conflicts: [] }`, where
+`base` and `commit` are the existing target branch or `HEAD`. `onto` and `from` refuse a moved
+target as in a real run. A dry-run resume or fork that reaches `ctx.merge` with captured commits (a
+replayed or reused isolated step) or a replayed `ctx.worktree` handle previews the merge with the
+real integration code, so `merged` and `conflicts` (and an `onConflict: 'fail'` error) match a real
+merge. Its objects go to a temporary object directory, with the repository's objects as a read-only
+alternate, that is removed when the rehearsal ends, so the preview `commit` (dated at the rehearsal
+attempt's start) resolves only during the rehearsal and differs from a later real run's. A preview
+into the checkout also fails when an untracked or ignored file is in its way. A merge that already
+recorded its preparation is previewed from the recorded base, inputs, date, identity and result, as
+a resume continues it, whatever `HEAD` is now. A preview needs the repository: outside a Git working
+tree it fails with a configuration error. The rehearsal report marks synthesized calls with
+`worktree.synthesized` and lists the merges under `merges`, with `merged` and `conflicts`; no refs,
+worktrees, cache directories or repository objects are created. To see real captures or run a local
+step's callback, rehearse with a fixture harness in a temporary repository: Git, commands, and local
+callbacks remain real, while agent responses incur no model calls.
 
 The source directory must belong to a Git working tree with committed history. Isolated calls and
 handles start from a commit, so [commit or stash first](#commit-or-stash-before-the-run). Unmet
@@ -312,8 +312,7 @@ const change = {
 const merged = await ctx.merge('integrate', [change]);
 ```
 
-`worktrees.captureExclude` keeps known by-products out of the snapshots instead, unless the agent
-stages or commits them itself.
+`worktrees.captureExclude` keeps known by-products out of the snapshots instead.
 
 Handles belong to one run. Forks create new handles; immutable `WorktreeChange` results can be
 reused from the source run. Cleaning a fork never removes source-owned caches or pins.
@@ -428,7 +427,7 @@ paid for in vain:
 await std.exec.assertClean(ctx, 'clean', { allowUntracked: true });
 ```
 
-It fails while tracked files have uncommitted changes, and a resume checks again.
+It fails while tracked files have uncommitted changes, also in a dry run, and a resume checks again.
 
 ### Publish exactly what was verified
 
@@ -606,8 +605,9 @@ modifies are captured like agent edits; setup should only add untracked or ignor
 
 This also holds when the agent commits everything, runs `git add --force .env`, or removes the rule
 that ignores `.env`. The snapshot then has the starting commit's state for these names, usually no
-file, and the run warns with the names. An `access: 'read'` call does not fail over them. The limits
-are:
+file, and the run warns with the names. An `access: 'read'` call does not fail over them. An agent
+may also add a prepared name such as `node_modules` to `.gitignore`, and that edit is captured like
+any other. The limits are:
 
 - **Only the snapshot is protected.** The agent can read the file. An agent that pushes a commit
   itself, or makes a branch, can still publish it.
@@ -627,12 +627,15 @@ changes that file, or anything in an ignored directory that a step made, the fil
 directory counts as prepared from then on. If setup fails or is interrupted on a handle, the runtime
 cannot tell the two apart, and every ignored file in the checkout then counts as prepared.
 
-`captureExclude` lists Git glob pathspecs, relative to the repository root, that capture never
-stages. `*` stays within one directory and `**` spans directories: `tmp/**` is everything under
-`tmp`, `*.log` is top-level logs, and `**/*.log` is logs at any depth. A matching tracked file keeps
-its previous content in the snapshot. Files that match neither list are still captured. The patterns
-apply only to what the runtime stages: a matching file that the agent itself staged or committed is
-captured.
+`captureExclude` lists Git glob pathspecs, relative to the repository root, for files that stay out
+of the snapshot. `*` stays within one directory and `**` spans directories: `tmp/**` is everything
+under `tmp`, `*.log` is top-level logs, and `**/*.log` is logs at any depth. This also holds for a
+file that the agent stages or commits itself. A matching tracked file keeps its previous content in
+the snapshot, unless the agent put a file or a link in the place of its directory: the snapshot
+cannot hold both, and it takes the new one. The patterns are your own choice, so the run does not
+warn about what they leave out. If the first segment of a pattern has no ASCII letter, digit, `_` or
+`-`, as in `é/**`, and Git ignores what it names, the step fails: leave the pattern out, or write
+`**/é/**`. Files that match neither list are still captured.
 
 A captured symlink whose target is absolute, or climbs out of the repository from the link's
 directory (judged lexically, without following other links), adds a worktree warning naming the

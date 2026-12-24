@@ -49,16 +49,8 @@ export const execOptionsSchema = z.strictObject({
   meta: z.record(z.string(), z.json()).optional(),
   live: z.boolean().optional(),
 });
-/** Options of a step callback's `context.exec`: no worktree, retry or live run. @internal */
-export const stepExecOptionsSchema = execOptionsSchema.omit({
-  worktree: true,
-  retry: true,
-  live: true,
-});
-/** Options of a poll observer's `context.exec`, which may also ask for a live run. @internal */
-export const pollExecOptionsSchema = stepExecOptionsSchema.extend({
-  live: z.boolean().optional(),
-});
+/** Options of a callback's or observer's `context.exec`: no worktree and no retry. @internal */
+export const stepExecOptionsSchema = execOptionsSchema.omit({ worktree: true, retry: true });
 /** A stream's text, or its separate ends when it was longer than its cap. @internal */
 export const capturedOutputSchema = z.union([
   z.string(),

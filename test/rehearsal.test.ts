@@ -10,7 +10,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import childProcess from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -933,7 +933,8 @@ describe('deterministic synthesis', () => {
   it.each([z.string().regex(/^ok$/u), z.email(), z.string().regex(/^ok$/u).nullable()])(
     'requires a fixture for unsatisfied pattern/format at its exact pointer',
     (value) => {
-      expect(() => synthesizeOutput(json(z.object({ nested: z.array(value) })), 'call')).toThrow(
+      const schema = json(z.object({ nested: z.array(value) }));
+      expect(() => synthesizeOutput(schema, 'call', 'calls')).toThrow(
         /Step call at JSON pointer "\/nested\/0".*fixture/su,
       );
     },
@@ -949,7 +950,9 @@ describe('deterministic synthesis', () => {
     { type: 'string', minLength: 100001 },
     { type: 'array', maxItems: 0 },
   ])('fails boundedly with fixture guidance for %j', (schema) => {
-    expect(() => synthesizeOutput(schema, 'bounded')).toThrow(/Step bounded.*fixture/su);
+    expect(() => synthesizeOutput(schema, 'bounded', 'calls')).toThrow(/Step bounded.*fixture/su);
+    // A caller without a fixture file gets no advice to write one.
+    expect(() => synthesizeOutput(schema, 'bounded')).toThrow(/Step bounded.*explicit output/su);
   });
 });
 
@@ -1812,6 +1815,7 @@ describe('rehearsed worktrees through the executor', { timeout: 50_000 }, () => 
     await writeFile(
       file,
       `import { defineWorkflow, z } from ${JSON.stringify(join(repository, 'src/index.js'))};
+import { committedArtifact } from ${JSON.stringify(join(repository, 'src/std/exec.js'))};
 export default defineWorkflow({
   name: 'dry-worktrees', version: '1', input: z.null(), output: z.string(),
   async run(ctx) {
@@ -2014,6 +2018,40 @@ ${body}
     expect(worktrees()).toHaveLength(1);
   });
 
+  const replaced = 'a'.repeat(64);
+  const replace = `const receipt = await committedArtifact(ctx, 'docs/a.md', 'new', {
+      ifMatch: '${replaced}',
+    });
+    return receipt.previousSha256 ?? 'none';`;
+  const written = { version: 1, calls: [], steps: { write: { output: replaced } } };
+
+  it('rehearses a step whose output no synthesis can make from a steps entry (#917)', async () => {
+    const select = (root: string) => readHarnessSelection('fixture:f.json', undefined, root);
+    const { result, git } = await execute(replace, select, written, { dryRun: true });
+    expect(result.run).toMatchObject({ status: 'completed', output: replaced });
+    expect(result.rehearsal).toMatchObject({ stubbedSteps: ['write'], staleStepFixtures: [] });
+    expect(git('status', '--porcelain')).toBe('');
+    // Without the entry the error names the place for it, and so does the refusal of the step.
+    const bare = { version: 1, calls: [] };
+    await expect(
+      execute(replace, select, bare, { dryRun: true, stubSteps: ['write'] }),
+    ).rejects.toThrow(
+      'must match pattern /^[0-9a-f]{64}$/. Supply its output under \\"steps\\" in',
+    );
+    await expect(execute(replace, select, bare, { dryRun: true })).rejects.toThrow(
+      'give its output under \\"steps\\" in the fixture file',
+    );
+  });
+
+  it('refuses steps entries without --dry-run, before anything runs (#917)', async () => {
+    const select = (root: string) => readHarnessSelection('fixture:f.json', undefined, root);
+    await expect(
+      execute(replace, select, written, { worktrees: { root: '/nowhere' } }),
+    ).rejects.toThrow(
+      'The fixture file has steps entries (write), which stub local steps and so require --dry-run.',
+    );
+  });
+
   it('answers a command on a real worktree from its fixture without --dry-run', async () => {
     const cache = await realpath(await mkdtemp(join(tmpdir(), 'choir-rehearsal-cache-')));
     roots.push(cache);
@@ -2100,6 +2138,7 @@ describe('dry-run commands from callbacks and observers', { timeout: 40_000 }, (
     await writeFile(
       file,
       `import { defineWorkflow, z } from ${JSON.stringify(join(repository, 'src/index.js'))};
+import { assertClean } from ${JSON.stringify(join(repository, 'src/std/exec.js'))};
 const state = z.object({ state: z.string() });
 export default defineWorkflow({
   name: 'dry-inner', version: '1', input: z.object({ live: z.boolean() }), output: z.unknown(),
@@ -2218,20 +2257,102 @@ export default defineWorkflow({
     return { sha, files };
   },`;
 
+  /** Make `root` a repository whose one commit holds `docs`, and return the commit. */
+  const commitDocs = async (root: string) => {
+    const git = (...args: string[]) =>
+      childProcess.execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+        cwd: root,
+        encoding: 'utf8',
+      });
+    await mkdir(join(root, 'docs'));
+    for (const name of ['a.md', 'b.md', 'c.md']) await writeFile(join(root, 'docs', name), name);
+    git('init', '--quiet');
+    git('add', 'docs');
+    git('commit', '--quiet', '-m', 'docs');
+    return git('rev-parse', 'HEAD').trim();
+  };
+
+  it('fails std.exec.assertClean in a changed checkout, unless it is told not to look (#929)', async () => {
+    const checked = `async run(ctx, input) {
+      await assertClean(ctx, 'clean', { allowUntracked: true, ...(input.live ? {} : { live: false }) });
+      return null;
+    },`;
+    const changed = async (root: string) => {
+      await commitDocs(root);
+      await writeFile(join(root, 'docs', 'b.md'), 'edited');
+    };
+    await expect(rehearse(true, checked, undefined, changed)).rejects.toThrow(
+      'Expected a clean working tree (clean): 1 changed path: M docs/b.md. Commit or discard it',
+    );
+    const status = [
+      'git',
+      '-c',
+      'status.renames=false',
+      '--no-optional-locks',
+      'status',
+      '--porcelain=v1',
+      '--untracked-files=no',
+    ];
+    const entry = { stepId: 'clean', parentStepId: 'clean', command: status };
+    const clean = await rehearse(true, checked, undefined, async (root) => {
+      await commitDocs(root);
+    });
+    expect(clean.result.run.status).toBe('completed');
+    expect(clean.commands).toEqual([status]);
+    expect(clean.rehearsal.commands).toMatchObject([{ ...entry, outputSource: 'live' }]);
+    const unread = await rehearse(false, checked, undefined, changed);
+    expect(unread.result.run.status).toBe('completed');
+    expect(unread.commands).toEqual([]);
+    expect(unread.rehearsal.commands).toMatchObject([{ ...entry, outputSource: 'synthesized' }]);
+  });
+
+  it('fetches nothing for std.exec.assertClean in a partial clone, or in a submodule that is one', async () => {
+    const git = (cwd: string, ...args: string[]) =>
+      childProcess.execFileSync(
+        'git',
+        ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'protocol.file.allow=always', ...args],
+        { cwd, stdio: 'pipe' },
+      );
+    const objects = async (repository: string) =>
+      (await readdir(join(repository, '.git', 'objects'), { recursive: true })).sort();
+    const before = new Map<string, string[]>();
+    const checked = `async run(ctx) {
+      await assertClean(ctx, 'clean', { allowUntracked: true, cwd: 'clone' });
+      return null;
+    },`;
+    const partial = async (root: string) => {
+      const [upstream, clone] = [join(root, 'upstream'), join(root, 'clone')];
+      const url = pathToFileURL(upstream).href;
+      await mkdir(join(upstream, 'docs'), { recursive: true });
+      const text = Array.from({ length: 40 }, (_, line) => `line ${String(line)}\n`).join('');
+      await writeFile(join(upstream, 'docs', 'a.md'), text);
+      git(upstream, 'init', '--quiet');
+      git(upstream, 'config', 'uploadpack.allowFilter', 'true');
+      git(upstream, 'add', 'docs');
+      git(upstream, 'commit', '--quiet', '-m', 'one');
+      git(upstream, 'mv', 'docs', 'pages');
+      await writeFile(join(upstream, 'pages', 'a.md'), `${text}more\n`);
+      git(upstream, 'commit', '--quiet', '-am', 'two');
+      git(root, 'clone', '--quiet', '--filter=blob:none', url, clone);
+      git(clone, 'clone', '--quiet', '--filter=blob:none', url, 'sub');
+      git(clone, 'submodule', '--quiet', 'add', url, './sub');
+      // The index now renames a file whose old content was never fetched.
+      for (const repository of [clone, join(clone, 'sub')]) {
+        git(repository, 'reset', '--quiet', '--soft', 'HEAD~1');
+        before.set(repository, await objects(repository));
+      }
+    };
+    await expect(rehearse(true, checked, undefined, partial)).rejects.toThrow(
+      '4 changed paths: A  .gitmodules; D  docs/a.md; A  pages/a.md; AM sub. ',
+    );
+    expect(before.size).toBe(2);
+    for (const [repository, listed] of before) expect(await objects(repository)).toEqual(listed);
+  });
+
   it('runs a body command with live: true for real, so the fan-out has the real size (#793)', async () => {
     let head = '';
     const inRepository = async (root: string) => {
-      const git = (...args: string[]) =>
-        childProcess.execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
-          cwd: root,
-          encoding: 'utf8',
-        });
-      await mkdir(join(root, 'docs'));
-      for (const name of ['a.md', 'b.md', 'c.md']) await writeFile(join(root, 'docs', name), name);
-      git('init', '--quiet');
-      git('add', 'docs');
-      git('commit', '--quiet', '-m', 'docs');
-      head = git('rev-parse', 'HEAD').trim();
+      head = await commitDocs(root);
     };
     const { result, rehearsal, commands, spawned } = await rehearse(
       true,

@@ -283,6 +283,7 @@ export type {
   FixtureDecision,
   FixtureExecCall,
   FixtureExecDiagnostics,
+  FixtureStep,
   HarnessFixtures,
 } from './harnesses/fixture.js';
 export { synthesizeOutput } from './harnesses/synthesize.js';
@@ -358,7 +359,6 @@ export type {
   ExecFunction,
   StepExecFunction,
   StepExecOptions,
-  PollExecOptions,
   ProcessRunRequest,
   ProcessRunner,
   ExecSummary,

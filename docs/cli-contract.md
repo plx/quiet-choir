@@ -540,7 +540,8 @@ and `error`, which also carries a matched exec error rule's message), `merges` (
 `ctx.merge` effects with `stepId`, `synthesized`, `commit`, `inputs`, `target`, `baseSource`
 (`resolved`, `recorded` or `placeholder`), `merged` and `conflicts`), replays, provider counts,
 nominal Claude ceiling, `staleExecFixtures`, `staleCallFixtures` (agent rules that matched no call,
-as `{ harness, index }` with per-file indices), warnings, and its in-memory run record. Failures
+as `{ harness, index }` with per-file indices), `staleDecisionFixtures` and `staleStepFixtures` (the
+IDs of unused `decisions` and `steps` entries), warnings, and its in-memory run record. Failures
 retain the usual error document and exits, adding `rehearsal` and `error.stack`; the rehearsal
 warnings and `Rehearsal: ...` stderr summary are printed on both paths. Temporary state has already
 been removed on normal exit; dry-run never overwrites the requested/default state directory.

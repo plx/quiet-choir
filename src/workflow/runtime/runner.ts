@@ -89,15 +89,10 @@ import {
   readFileResultSchema,
   writeFileResultSchema,
 } from './files.js';
-import { executeCommand, prepareExec, processRequest } from './exec.js';
+import { executeCommand, liveIsolationMessage, prepareExec, processRequest } from './exec.js';
 import { execIdentityKey, type InternalExecIdentity } from './exec-identity.js';
 import { isCompleteResult } from './exec-output.js';
-import {
-  execResultIdentitySchema,
-  execResultSchema,
-  pollExecOptionsSchema,
-  stepExecOptionsSchema,
-} from './exec-schema.js';
+import { execResultIdentitySchema, execResultSchema } from './exec-schema.js';
 import { recordInnerCommands } from './inner-commands.js';
 import { createStepExec, type StepExecDependencies, type StepExecHandle } from './step-exec.js';
 import { ExecError, failureAroundCommand } from './exec-error.js';
@@ -2426,7 +2421,7 @@ export async function runWorkflow<
                   cwd: actionCwd,
                   attempt: step.attempts,
                   signal,
-                  options: stepExecOptionsSchema,
+                  isolated: lease !== undefined,
                   active: () => !closed,
                 });
                 try {
@@ -2851,10 +2846,7 @@ export async function runWorkflow<
           prepared.settings.worktree === undefined
             ? undefined
             : resolveWorktree(prepared.settings.worktree);
-        if (live && isolation !== undefined)
-          throw new Error(
-            'live: true cannot be combined with worktree: a dry run makes no checkout to run the command in.',
-          );
+        if (live && isolation !== undefined) throw new Error(liveIsolationMessage);
         const identity = stepIdentity({
           kind: 'exec',
           ...(isolation === undefined ? {} : { worktree: isolationIdentity(isolation) }),
@@ -3674,7 +3666,7 @@ export async function runWorkflow<
           cwd: context.cwd,
           attempt: context.attempt,
           signal: context.signal,
-          options: pollExecOptionsSchema,
+          isolated: false,
           active: () => !closed,
         });
         return inEffect.run('poll', async () => {

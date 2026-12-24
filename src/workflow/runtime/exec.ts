@@ -18,6 +18,10 @@ import type {
 import { isCompleteResult } from './exec-output.js';
 import type { HarnessInvocation, JsonValue } from './model.js';
 
+/** Why a command in a runtime checkout cannot be declared `live: true`. @internal */
+export const liveIsolationMessage =
+  'live: true cannot be combined with worktree: a dry run makes no checkout to run the command in.';
+
 /** Snapshot and normalize live inputs before deriving identity or recording anything. @internal */
 export async function prepareExec(
   command: Command,
