@@ -75,7 +75,9 @@ export function bindContext(
   return {
     runId: context.runId,
     cwd: context.cwd,
-    agent: (name: Parameters<WorkflowContext['agent']>[0]) => client(context.agent(name), name),
+    // Each name has a type of its own, which a function over all of them cannot say.
+    agent: ((name: Parameters<WorkflowContext['agent']>[0]) =>
+      client(context.agent(name), name)) as WorkflowContext['agent'],
     workflow: bind(context.workflow.bind(context)),
     merge: bind(context.merge.bind(context)),
     worktree: bind(context.worktree.bind(context)),

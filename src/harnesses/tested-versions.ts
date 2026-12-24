@@ -50,6 +50,16 @@ function compare(left: Triple, right: Triple): number {
   return 0;
 }
 
+/**
+ * Whether a program's version is known to be lower than `minimum`. The suffix of a prerelease or a
+ * build does not count, and a version that cannot be read is not known to be lower. @internal
+ */
+export function isOlderVersion(version: string, minimum: string): boolean {
+  const observed = parseTriple(/^[0-9.]+/u.exec(version)?.[0] ?? '');
+  const wanted = parseTriple(minimum);
+  return observed !== null && wanted !== null && compare(observed, wanted) < 0;
+}
+
 const sameMinor = (left: Triple, right: Triple): boolean =>
   left[0] === right[0] && left[1] === right[1];
 

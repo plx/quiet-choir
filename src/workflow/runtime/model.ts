@@ -66,6 +66,7 @@ import type {
 import type { perCallOnlyKeys } from './per-call-keys.js';
 import type { ReviewRequest, ReviewingAgentClient } from './review-model.js';
 export type {
+  AgentReviewer,
   Review,
   ReviewAnswer,
   ReviewFinding,
@@ -537,6 +538,8 @@ export interface HarnessInvocation {
   readonly transcriptPath?: string | null;
   /** Resolved resource policy, outside the request fingerprint. */
   readonly policy?: ExecutionPolicy;
+  /** The version that installation discovery found for this run, or null when it found none. */
+  readonly cliVersion?: string | null;
   /** Persist the first observed native ID before consuming further output. */
   readonly onSession?: (sessionId: string) => Promise<void>;
   /**
@@ -1287,8 +1290,11 @@ export interface WorkflowContext<
    * entries; an untyped misspelled name is `undefined`.
    */
   readonly roster: RosterAgents<TRoster>;
-  /** Claude-specific headless API; a strict workflow omits role-owned keys (see {@link CallOptions}). */
-  readonly claude: AgentClient<CallOptions<'claude', BuiltInHarnesses['claude'], TStrict>>;
+  /**
+   * Claude-specific headless API; a strict workflow omits role-owned keys (see {@link CallOptions}).
+   * Its `review` runs Claude Code's own code review on commits.
+   */
+  readonly claude: ReviewingAgentClient<CallOptions<'claude', BuiltInHarnesses['claude'], TStrict>>;
   /**
    * Codex-specific headless API; a strict workflow omits role-owned keys (see {@link CallOptions}).
    * Its `review` runs Codex's own code review on commits.

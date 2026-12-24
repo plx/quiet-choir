@@ -65,6 +65,12 @@ known built-in nor `mcp__…`, and suggest the closest one. Fix the spelling. Do
 it: an unknown name counts as exec access, so under `requireGrants` a typo shows as a missing exec
 grant, and the refusal then names the tool.
 
+## Claude Code's own code review
+
+`ctx.claude.review(id, { target, focus? })` runs the built-in `/code-review` on commits and returns
+typed findings. See [code review](code-review.md) for the oldest version that can do it, its limits
+and what it refuses.
+
 ## Structured output and errors
 
 With the default `answerBy: 'native'`, object calls require an object-root schema and pass its JSON

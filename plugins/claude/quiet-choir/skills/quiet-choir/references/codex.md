@@ -81,67 +81,15 @@ providers need explicit `config` or an inherited role. Authentication still uses
 [harness isolation](harness-isolation.md); the workflow's own TypeScript remains outside this
 boundary.
 
-Calls use `--ephemeral`, except [reviews](#codexs-own-code-review), so the native thread ID is
+Calls use `--ephemeral`, except [reviews](code-review.md#codex), so the native thread ID is
 correlation metadata and no local session transcript is persisted by Codex. quiet-choir separately
 retains capped private attempt transcripts and saves `thread.started` IDs immediately; see
 [streaming and attempt evidence](agent-streaming.md).
 
 ## Codex's own code review
 
-`ctx.codex.review(id, { target, focus?, ... })` runs Codex's built-in reviewer on commits, as one
-durable step with typed findings. Prefer it to a `codex review` command: the step has a role, limits
-and a token count, and an unusable reply fails instead of looking like a clean change. For a
-question of your own, such as "does this match the issue", call an agent with a prompt.
-
-```ts
-import { defineRoster, defineWorkflow, z } from 'quiet-choir';
-import * as std from 'quiet-choir/std';
-
-export default defineWorkflow({
-  name: 'native-review',
-  version: '1',
-  input: z.object({ head: z.string() }),
-  output: z.boolean(),
-  roster: defineRoster({ NativeReviewer: std.roles.CodexNativeReviewer }),
-  async run(ctx, { head }) {
-    const review = await ctx.roster.NativeReviewer.review(ctx.id('review', head), {
-      target: { base: 'origin/main' },
-      worktree: { base: head, access: 'read' },
-      onError: 'return',
-      throwOn: ['rate-limit', 'overloaded', 'authentication'],
-    });
-    return review.ok && review.value.output.verdict === 'pass' && review.value.output.complete;
-  },
-});
-```
-
-- `target` is `{ base }` (what HEAD adds since it left that branch, tag or commit) or `{ commit }`
-  (what one commit changed). It covers commits only. An unknown name, an empty range, a first
-  commit, a merge commit or, for `base`, a changed tracked file is a configuration error before
-  anything is spent: it stops the run, also with `onError: 'return'`. A `worktree` keeps uncommitted
-  changes out of the way. For a merge, pass `target: { base: '<merge>^1' }` and
-  `worktree: { base: '<merge>' }`.
-- `focus` is a short extra instruction. There is no `prompt`. The other options are those of any
-  call; `bind` and roster entries cannot set `target` or `focus`.
-- The result is that of `object`, with
-  `output: { verdict, verdictFrom, complete, summary, findings, reviewed }`. A finding has `title`,
-  `body`, `file`, `line`, `endLine`, `severity` (P0 `critical`, P1 or no priority `high`, P2
-  `medium`, P3 `low`), `preExisting` and `native`. Check `complete` with `verdict`.
-- A reply that is no review fails with kind `schema`; a used-up usage window is `rate-limit`.
-- The identity has `target` and `focus` as written, not the commits that a name meant. Pass a commit
-  ID, and put it into the step ID, for a new review of each commit.
-- It runs in a private `CODEX_HOME` with copies of the login and the user's `AGENTS.md`, because the
-  verdict and the tokens are only in Codex's session files. When those cannot be read, a warning
-  says so, the findings come from the printed text and the usage is unknown.
-- Refused: `isolation: 'inherit'`, `images`, and `developer_instructions` or `review_model` in
-  `config`. `webSearch` has no effect on a review. The default sandbox is read-only, so a review
-  needs no grant.
-- A fixture gives the review without `reviewed` under `output`. A dry run without one answers `pass`
-  with no findings. It refuses an unknown name. The other refusals are only warnings in its report,
-  because a dry run makes no commit for the review to look at. When no earlier step commits, the
-  real run stops at them.
-
-Claude has no `review` method yet.
+`ctx.codex.review(id, { target, focus? })` runs Codex's built-in reviewer on commits and returns
+typed findings. See [code review](code-review.md).
 
 ## Structured output and protocol
 

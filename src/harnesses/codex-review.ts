@@ -1,8 +1,9 @@
-import { readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { reviewVerdict, tomlLiteral, z } from '../harness-kit.js';
 import type { AgentUsage, ReviewAnswer, ReviewFinding, ReviewRequest } from '../harness-kit.js';
 import type { ProtocolOutcome } from './protocol.js';
+import { repositoryPath } from './repository-path.js';
 import { codexUsage } from './usage.js';
 
 /*
@@ -46,20 +47,6 @@ function taggedPriority(title: string): number | null {
 
 const lineNumber = (value: number | undefined): number | null =>
   value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : null;
-
-/**
- * A path as the reviewer wrote it, relative to the repository `root`. The reviewer builds absolute
- * paths from its working directory, which can be spelled through a symbolic link.
- */
-async function repositoryPath(path: string, root: string): Promise<string> {
-  if (!isAbsolute(path)) return normalize(path).split(sep).join('/');
-  for (const place of [path, await realpath(path).catch(() => path)]) {
-    const inside = relative(root, place);
-    if (inside !== '' && inside.split(sep)[0] !== '..' && !isAbsolute(inside))
-      return inside.split(sep).join('/');
-  }
-  return path;
-}
 
 const sessionReview = z.object({
   findings: z.array(

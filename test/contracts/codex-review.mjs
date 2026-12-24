@@ -1,4 +1,4 @@
-// The `--review` job of harness-contract.mjs: the installed Codex reviews a small change against a
+// The Codex half of the `--review` job of harness-contract.mjs: the installed Codex reviews a small change against a
 // scripted model on loopback, in the private CODEX_HOME that a real review runs in. No inference.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -111,8 +111,8 @@ const cases = {
 /** Asserts what the reviewer is told; it has no capture. */
 const instructionCase = 'codex-review-instructions';
 
-/** Names of the `--review` cases. */
-export const reviewScenarios = [...Object.keys(cases), instructionCase];
+/** Names of the Codex cases of `--review`. */
+export const codexReviewScenarios = [...Object.keys(cases), instructionCase];
 
 /** Git in the throwaway repository, without the developer's own configuration. */
 function git(cwd, ...args) {
@@ -247,8 +247,8 @@ async function assertInstructions(directory, execute) {
   }
 }
 
-/** Run the selected `--review` cases; `refresh` rewrites their captures. */
-export async function runReviewContract({ directory, execute, sanitize, refresh, selected }) {
+/** Run the selected Codex cases of `--review`; `refresh` rewrites their captures. */
+export async function runCodexReviewContract({ directory, execute, sanitize, refresh, selected }) {
   const { stdout } = await execute('codex', ['--version'], '', directory, {
     PATH: process.env['PATH'],
   });

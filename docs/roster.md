@@ -302,6 +302,7 @@ changing it changes the identity of the calls that use it.
 | `Reader`              | `claude.ReadOnly`                                         | `read`         |
 | `Researcher`          | `claude.Web` + `tiers.Scribe` + `personas.Researcher`     | `read+network` |
 | `Reviewer`            | `claude.ReadOnly` + opus, high + `personas.Reviewer`      | `read`         |
+| `NativeReviewer`      | `claude.ReadOnly` + `effort: 'high'` + `limits.Hour`      | `read`         |
 | `Skeptic`             | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Skeptic`  | `read`         |
 | `Critic`              | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Critic`   | `read`         |
 | `Judge`               | `claude.ReadOnly` + `tiers.Judge` + `personas.Judge`      | `read`         |
@@ -765,13 +766,16 @@ The access class says what the agent can do to files, and whether it can contact
 
 `--grant all` covers every class, and `exec` covers all that the others do. The class follows what
 the agent is given, not how you narrow it: `WebFetch(domain:github.com)` in `allowedTools` still
-counts as `+network`, as `Bash(git status)` still counts as `exec`. A `read` agent sends its prompts
-to the provider and its queries to the provider's search, but it cannot choose a host. A
-`read+network` agent can: a page it reads can talk it into sending what it knows to any URL. If it
-does not need your files, leave out Read, Grep and Glob. An entry's access is its pinned harness's
-alone, so a tool-less Claude entry is `none` and a read-only Codex entry is `read`; the unused
-harness blocks stay at the text baseline. `workflow validate` prints the roles that can contact any
-host, the `exec` ones included, after its first line, and `--json` shows the class of every role.
+counts as `+network`, as `Bash(git status)` still counts as `exec`. The one exception is
+[Claude's own code review](code-review.md#how-claude-runs-it), whose reviewer has `Bash` and counts
+as `read`, because Claude Code refuses every command there that does more than read. A `read` agent
+sends its prompts to the provider and its queries to the provider's search, but it cannot choose a
+host. A `read+network` agent can: a page it reads can talk it into sending what it knows to any URL.
+If it does not need your files, leave out Read, Grep and Glob. An entry's access is its pinned
+harness's alone, so a tool-less Claude entry is `none` and a read-only Codex entry is `read`; the
+unused harness blocks stay at the text baseline. `workflow validate` prints the roles that can
+contact any host, the `exec` ones included, after its first line, and `--json` shows the class of
+every role.
 
 Claude Code drops a tool name it does not know without an error, so a misspelled built-in such as
 `WebSerch` leaves the role without the tool, and with `exec` access. `workflow validate` and

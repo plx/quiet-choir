@@ -233,15 +233,15 @@ attached after fingerprinting; attempts accumulate across resume, while `idempot
 `{ text, sessionId, usage?, diagnostics? }`. For structured calls, `text` must contain the
 serialized JSON value; the runtime parses it, validates it, and checkpoints the result.
 
-`HarnessInvocation` also optionally supplies resolved `policy`, requested `sessionId`,
-`transcriptPath`, `onSession`, `onOutput`, and `onProgress`. Await `onSession(id)` at first sight
-and `onOutput(stream, bytes)` for raw chunks; failures must stop the call as infrastructure errors.
-Use `onOutput` for runtime-owned transcript caps/retention instead of writing directly to the path.
-Send bounded lossy progress summaries, keep the full trace out of memory, and swallow observer
-exceptions: after the first `init` event at most one progress event per 100 ms may reach
-`onProgress`, and an exception it throws must not fail the call (`createInvocationStream` does
-both). Metadata/version probes should not feed attempt transcripts. See
-[streaming and evidence](agent-streaming.md).
+`HarnessInvocation` also optionally supplies resolved `policy`, requested `sessionId`, the
+`cliVersion` that your `metadata` found for this run, `transcriptPath`, `onSession`, `onOutput`, and
+`onProgress`. Await `onSession(id)` at first sight and `onOutput(stream, bytes)` for raw chunks;
+failures must stop the call as infrastructure errors. Use `onOutput` for runtime-owned transcript
+caps/retention instead of writing directly to the path. Send bounded lossy progress summaries, keep
+the full trace out of memory, and swallow observer exceptions: after the first `init` event at most
+one progress event per 100 ms may reach `onProgress`, and an exception it throws must not fail the
+call (`createInvocationStream` does both). Metadata/version probes should not feed attempt
+transcripts. See [streaming and evidence](agent-streaming.md).
 
 The invocation supplies `signal`, `runId`, fully qualified `stepId`, `attempt`, and
 `trackProcess({ pid, pgid, binary, cwd, startedAt, osStartTime })`. Register immediately after

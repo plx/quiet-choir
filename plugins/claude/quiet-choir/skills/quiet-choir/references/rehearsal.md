@@ -19,26 +19,25 @@ node "$QC_CHECKOUT/bin/run.js" workflow execute examples/duet.workflow.ts \
 
 `--dry-run` invokes no Claude/Codex executable, version discovery, or OS owner-identity probe. The
 only processes it may start are read-only Git commands for worktrees, merges and
-[review targets](codex.md#codexs-own-code-review) (`git rev-parse` resolving a base,
-`git --version`, `git status`, a merge target's checks and configuration reads; see
-[worktree isolation](#worktree-isolation)), a merge preview's quarantined commands, and commands
-that the workflow declares `live: true`. Checkpoint files live in a private temporary directory
-removed when the executor finishes. The normal/default state directory is not created.
-Typechecking/importing still run normally. **Local callbacks and top-level workflow code execute for
-real.** Temporary checkpoints do not undo their filesystem, subprocess, network, or external
-effects. Stub named local effects when needed: `--stub-steps 'publish/**' --stub-steps 'notify/*'`.
-These patterns match fully qualified IDs; `*` stays within a segment and `**` crosses segments.
-Matched callbacks, file reads/writes and poll observers receive synthesized results through their
-original Zod validation (a matched poll completes without calling its observer); unmatched callbacks
-run normally. To give the output of a step yourself, use [step outputs](#step-outputs) in a fixture
-file. Commands (`ctx.exec`) never spawn unless they are declared [`live: true`](#live-commands):
-they are synthesized from their schema unless the fixture file has a matching exec rule (see
-[command fixtures](#command-fixtures)). The same holds for commands a local callback or poll
-observer runs through `context.exec`, and for each check of a
-[command poll](waits.md#command-polls), whose output is synthesized from its `output` schema.
-Decisions (`ctx.decide`) never call their provider (see [decision fixtures](#decision-fixtures)).
-Durable sleeps complete immediately. Rehearsal preserves capability/roster validation and, under
-`requireGrants`, still requires declared grants.
+[review targets](code-review.md) (`git rev-parse` resolving a base, `git --version`, `git status`, a
+merge target's checks and configuration reads; see [worktree isolation](#worktree-isolation)), a
+merge preview's quarantined commands, and commands that the workflow declares `live: true`.
+Checkpoint files live in a private temporary directory removed when the executor finishes. The
+normal/default state directory is not created. Typechecking/importing still run normally. **Local
+callbacks and top-level workflow code execute for real.** Temporary checkpoints do not undo their
+filesystem, subprocess, network, or external effects. Stub named local effects when needed:
+`--stub-steps 'publish/**' --stub-steps 'notify/*'`. These patterns match fully qualified IDs; `*`
+stays within a segment and `**` crosses segments. Matched callbacks, file reads/writes and poll
+observers receive synthesized results through their original Zod validation (a matched poll
+completes without calling its observer); unmatched callbacks run normally. To give the output of a
+step yourself, use [step outputs](#step-outputs) in a fixture file. Commands (`ctx.exec`) never
+spawn unless they are declared [`live: true`](#live-commands): they are synthesized from their
+schema unless the fixture file has a matching exec rule (see [command fixtures](#command-fixtures)).
+The same holds for commands a local callback or poll observer runs through `context.exec`, and for
+each check of a [command poll](waits.md#command-polls), whose output is synthesized from its
+`output` schema. Decisions (`ctx.decide`) never call their provider (see
+[decision fixtures](#decision-fixtures)). Durable sleeps complete immediately. Rehearsal preserves
+capability/roster validation and, under `requireGrants`, still requires declared grants.
 
 ## Live commands
 

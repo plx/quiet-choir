@@ -514,12 +514,13 @@ version before you widen the tested range: it covers what quiet-choir relies on 
 change silently, such as Codex's checksum of a trusted hook. Ordinary tests use
 `test/bin/report-agent.mjs`, a fake of both programs that starts the real helper.
 
-`npm run test:contract -- --review` lets Codex review a small change against a scripted model, in
-the private `CODEX_HOME` that a real review runs in, and captures its output with the session files
-that the adapter reads into `test/fixtures/harness-review/` (see its README). It is zero-cost like
-the others. It fails when the session files or the printed text change, when the focus or the
-`AGENTS.md` files no longer reach the reviewer, or when the reviewer can write. Run it before
-widening the tested Codex range.
+`npm run test:contract -- --review` lets Codex and Claude Code review a small change against a
+scripted model, and captures what the adapters read into `test/fixtures/harness-review/` (see its
+README). It is zero-cost like the others. It fails when the session files of Codex, the printed text
+or the result of Claude's `Skill` tool change, when the focus, the level or the project's rules no
+longer reach the reviewer, or when the reviewer can write. Run it before widening either tested
+range, and with Claude Code 2.1.339, the oldest one that can review. `--cases=` with the names of
+one program leaves the other out, for example when it is not installed.
 
 `npm run test:contract:isolation` additionally verifies restricted configuration, untrusted project
 hooks, explicit opt-ins, and file-tool boundaries against local fake APIs. It also uses fresh homes
@@ -559,12 +560,15 @@ CI, and no agent may run it for you. It says what it can cost at most and waits 
 the issue, with the reason of every call that was not accepted. After such a call it also keeps the
 run with its transcripts, and prints where it is.
 
-`npm run experiment:review` (after `npm run build`) lets the Codex installed on your machine review
-a small prepared change three times, with your login (#670): once with a planted bug, once without
-one, and once with a `focus`. It shows what a loopback API cannot: what a real model replies, and
-that the login works in the private home. It uses your plan or costs money. It is never part of
+`npm run experiment:review` (after `npm run build`) lets the Codex and the Claude Code installed on
+your machine review a small prepared change, with your logins (#670): each once with a planted bug,
+once without one and once with a `focus`, and Claude Code also once at its lowest level. It shows
+what a loopback API cannot: what a real model replies, that the login works in Codex's private home,
+and that a real Claude starts its review with the exact arguments. It uses your plan or costs money.
+Each of the four Claude calls stops at $3; Codex has only a time limit. It is never part of
 `npm test`, `npm run check` or CI, and no agent may run it for you. It says what it can cost at most
-and waits for you to type `yes`; without a terminal it stops. `-- --dry-run` prints the plan and
-calls nobody. At the end it names a folder to send back. The folder holds a short result and the
-captures, without your name, your paths, email addresses and keys; look at them before you send
-them. A capture that the adapter tests should replay goes into `test/fixtures/harness-review/`.
+and waits for you to type `yes`; without a terminal it stops. `-- --only=claude` and
+`-- --only=codex` leave the other program out, and `-- --dry-run` prints the plan and calls nobody.
+At the end it names a folder to send back. The folder holds a short result and the captures, without
+your name, your paths, email addresses and keys; look at them before you send them. A capture that
+the adapter tests should replay goes into `test/fixtures/harness-review/`.

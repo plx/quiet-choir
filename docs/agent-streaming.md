@@ -93,13 +93,15 @@ All four are execution policy, outside fingerprints and sticky on CLI resume. Pa
 alias for `maxRetainedBytes`; `ctx.exec` retains its independent per-stream capture semantics.
 
 The parser discards oversized lines only when their bounded native header proves they contain
-nonessential activity, such as Codex command output. Required final messages and unknown/reordered
-oversized headers fail with `maxRetainedBytes` in the error. The separate stderr tail is 64 KiB. No
-whole trace is buffered in memory. Async session and transcript callbacks apply pipe backpressure
-and finish before child ownership is released. Transcript write failures are infrastructure errors;
-they cannot become retryable failures or settled fallback values. Transcript close and discard are
-bounded to 2 seconds after the invocation ends: a close that never settles (for example, behind a
-stalled write) is an infrastructure failure, so the run fails instead of holding its ownership.
+nonessential activity, such as Codex command output or a message of Claude Code before the last.
+`ctx.claude.review` reads those messages, so there an oversized one fails the call. Required final
+messages and unknown/reordered oversized headers fail with `maxRetainedBytes` in the error. The
+separate stderr tail is 64 KiB. No whole trace is buffered in memory. Async session and transcript
+callbacks apply pipe backpressure and finish before child ownership is released. Transcript write
+failures are infrastructure errors; they cannot become retryable failures or settled fallback
+values. Transcript close and discard are bounded to 2 seconds after the invocation ends: a close
+that never settles (for example, behind a stalled write) is an infrastructure failure, so the run
+fails instead of holding its ownership.
 
 `on-failure` retains protocol, process, cancellation, and local validation failures. It removes a
 successful transcript only after the validated outcome commits, flushing the deletion to the

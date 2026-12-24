@@ -310,6 +310,6 @@ The code is QC007, because QC006 is reserved. The lint reports QC001-QC005 and Q
 ## Amendment: reviews (#670)
 
 On 2026-12-24 `review` joined the durable client calls, for every agent whose harness has a review
-([ADR 0072](0072-run-a-harness-review-as-a-call.md)). It is declared on `ReviewingAgentClient`,
-which the lint now accepts as an owner. A method that a later change adds to a client needs both:
-its name and its owner.
+([ADR 0072](0072-run-a-harness-review-as-a-call.md)). It is declared on `AgentReviewer`, which the
+lint now accepts as an owner. A method that a later change adds to a client needs both: its name and
+its owner.

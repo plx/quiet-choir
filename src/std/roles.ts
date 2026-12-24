@@ -27,6 +27,7 @@
  * | `Reader`              | `claude.ReadOnly`                                           | `read`         |
  * | `Researcher`          | `claude.Web`, `tiers.Scribe`, `personas.Researcher`         | `read+network` |
  * | `Reviewer`            | `claude.ReadOnly`, opus at high effort, `personas.Reviewer` | `read`         |
+ * | `NativeReviewer`      | `claude.ReadOnly`, high effort, one hour, $10               | `read`         |
  * | `Skeptic`             | `claude.ReadOnly`, `tiers.Skeptic`, `personas.Skeptic`      | `read`         |
  * | `Critic`              | `claude.ReadOnly`, `tiers.Skeptic`, `personas.Critic`       | `read`         |
  * | `Judge`               | `claude.ReadOnly`, `tiers.Judge`, `personas.Judge`          | `read`         |
@@ -135,6 +136,23 @@ export const Reviewer: typeof claude.ReadOnly &
   model: 'opus',
   effort: 'high',
   ...personas.Reviewer,
+});
+
+/**
+ * Claude Code's own code review, for `ctx.roster.Name.review`: high effort, which is the level of
+ * the review, with an hour and USD 10 for a large change. It takes a target and a short focus, not a
+ * prompt; for a review with your own instructions use {@link Reviewer}. It has no persona, because
+ * the reviewer has instructions of its own.
+ */
+export const NativeReviewer: Omit<typeof claude.ReadOnly, keyof typeof limits.Hour> &
+  typeof limits.Hour & {
+    /** The level of the review. */
+    readonly effort: 'high';
+  } = Object.freeze({
+  ...claude.ReadOnly,
+  ...limits.Hour,
+  effort: 'high',
+  description: "Runs Claude Code's own code review on commits; never edits.",
 });
 
 /** Read-only refutation of a claim on Opus at medium effort, defaulting safe when unsure. */

@@ -1,12 +1,12 @@
-// PAID, and only for a person at a terminal: what does a real Codex review look like (#670, ADR 0072)?
+// PAID, and only for a person at a terminal: what does a real review look like (#670, ADR 0072)?
 //
-//   npm run build && npm run experiment:review [-- --dry-run]
+//   npm run build && npm run experiment:review [-- --only=codex|claude] [--dry-run]
 //
-// It prepares a small change in a temporary repository and lets the Codex installed here review it
-// three times, with your login. It prints what this can cost at most, waits for `yes`, and leaves a
-// folder to send back: a short result and the captures, in the form of test/fixtures/harness-review/
-// and without what names you or this machine. It is never part of npm test, npm run check or CI, and
-// it refuses to start without a terminal or under a CI variable.
+// It prepares a small change in a temporary repository and lets the Codex and the Claude Code
+// installed here review it, with your logins. It prints what this can cost at most, waits for `yes`,
+// and leaves a folder to send back: a short result and the captures, in the form of
+// test/fixtures/harness-review/ and without what names you or this machine. It is never part of npm
+// test, npm run check or CI, and it refuses to start without a terminal or under a CI variable.
 import { execFileSync } from 'node:child_process';
 import {
   chmod,
@@ -22,9 +22,18 @@ import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
-import { numberedIds, readableSession, uuid } from '../test/contracts/review-capture.mjs';
+import {
+  numberedIds,
+  readableSession,
+  readableStream,
+  recorder,
+  uuid,
+} from '../test/contracts/review-capture.mjs';
 
-export const minutesPerCall = 10;
+const minutesPerCall = 10;
+/** Claude Code stops a call at this many dollars. Codex has no such limit. */
+const dollarsPerCall = 3;
+const names = { codex: 'Codex', claude: 'Claude Code' };
 
 /** `pages.mjs` before the change under review. */
 const before = `/** How many pages of \`size\` items \`count\` items fill. */
@@ -83,24 +92,31 @@ const findsBug = ({ verdict, findings }) =>
       file === 'pages.mjs' && line <= plantedLine + 1 && (endLine ?? line) >= plantedLine - 2,
   );
 
+const findsComment = (review) =>
+  findsBug(review) &&
+  review.findings.some(({ title, body }) => /neighbours/u.test(`${title} ${body}`));
+
 /** The calls, each with what a good answer must show. */
 export const calls = [
   {
-    id: 'planted-bug',
+    harness: 'codex',
+    id: 'codex-planted-bug',
     options: { target: { base: 'main' } },
     branch: 'bug',
     expect: 'rejects the change and finds the planted mistake',
     met: findsBug,
   },
   {
-    id: 'clean',
+    harness: 'codex',
+    id: 'codex-clean',
     options: { target: { commit: 'HEAD' } },
     branch: 'clean',
     expect: 'accepts the change with an empty list',
     met: ({ verdict, findings }) => verdict === 'pass' && findings.length === 0,
   },
   {
-    id: 'focus',
+    harness: 'codex',
+    id: 'codex-focus',
     options: {
       target: { base: 'main' },
       focus:
@@ -108,62 +124,63 @@ export const calls = [
     },
     branch: 'bug',
     expect: 'finds the planted mistake and the function without a comment',
-    met: (review) =>
-      findsBug(review) &&
-      review.findings.some(({ title, body }) => /neighbours/u.test(`${title} ${body}`)),
+    met: findsComment,
+  },
+  {
+    harness: 'claude',
+    id: 'claude-planted-bug',
+    options: { target: { base: 'main' } },
+    branch: 'bug',
+    expect: 'rejects the change and finds the planted mistake',
+    met: findsBug,
+  },
+  {
+    harness: 'claude',
+    id: 'claude-clean',
+    options: { target: { commit: 'HEAD' } },
+    branch: 'clean',
+    // It is asked for minor issues too, and a real reviewer can always find one.
+    expect: 'accepts the change, with an empty list or only minor findings',
+    met: ({ verdict, complete }) => verdict === 'pass' && complete,
+  },
+  {
+    harness: 'claude',
+    id: 'claude-low',
+    // The lowest level answers in lines instead of JSON.
+    bind: { effort: 'low' },
+    options: { target: { base: 'main' } },
+    branch: 'bug',
+    expect: 'rejects the change and finds the planted mistake',
+    met: findsBug,
+  },
+  {
+    harness: 'claude',
+    id: 'claude-focus',
+    options: {
+      target: { base: 'main' },
+      // Claude Code would take a bare --fix as its own flag.
+      focus:
+        'Our linter with --fix adds no doc comments. So report every exported function that has none as a finding.',
+    },
+    branch: 'bug',
+    expect: 'finds the planted mistake and the function without a comment',
+    met: findsComment,
   },
 ];
+const callsOf = (harness) => calls.filter((call) => call.harness === harness);
 
-/** What the run can cost at most, in words. */
-export function costStatement() {
-  return (
-    `Codex: ${calls.length} calls, each stopped after ${minutesPerCall} minutes and none repeated. ` +
-    `At most ${calls.length * minutesPerCall} minutes of model time.\n` +
-    'It has no dollar limit and reports no dollars; the calls use your plan, or your API key if you log in with one.'
-  );
+/** What the calls of these programs can cost at most, in words. */
+export function costStatement(harnesses) {
+  return harnesses
+    .map((harness) => {
+      const { length } = callsOf(harness);
+      const start = `${names[harness]}: ${length} calls, each stopped after ${minutesPerCall} minutes`;
+      return harness === 'claude'
+        ? `${start} or at $${dollarsPerCall}, and none repeated. At most about $${length * dollarsPerCall}: the last request of a call can go over its limit. With a subscription the calls use your plan.`
+        : `${start} and none repeated. At most ${length * minutesPerCall} minutes of model time.\nIt has no dollar limit and reports no dollars; the calls use your plan, or your API key if you log in with one.`;
+    })
+    .join('\n');
 }
-
-/**
- * A program that runs the real Codex and keeps, for each review, its output and its session files:
- * quiet-choir removes the private CODEX_HOME when the call ends.
- */
-const recorder = (binary, raw) => `#!${process.execPath}
-import { spawn } from 'node:child_process';
-import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-const args = process.argv.slice(2);
-const review = args.includes('review');
-// Codex gets these as well, and what it wrote until then is kept.
-for (const name of ['SIGINT', 'SIGTERM']) process.on(name, () => {});
-const child = spawn(${JSON.stringify(binary)}, args, { stdio: ['inherit', 'pipe', 'pipe'] });
-const kept = { stdout: [], stderr: [] };
-for (const name of ['stdout', 'stderr'])
-  child[name].on('data', (bytes) => {
-    kept[name].push(bytes);
-    process[name].write(bytes);
-  });
-child.on('error', (error) => {
-  console.error(error.message);
-  process.exitCode = 127;
-});
-child.on('close', (code, signal) => {
-  process.exitCode = code ?? 1;
-  if (!review) return;
-  const directory = join(${JSON.stringify(raw)}, process.env.QUIET_CHOIR_STEP_ID);
-  const home = process.env.CODEX_HOME;
-  mkdirSync(directory, { recursive: true });
-  const text = (name) => Buffer.concat(kept[name]).toString('utf8');
-  writeFileSync(
-    join(directory, 'result.json'),
-    JSON.stringify({ code, signal, home, stdout: text('stdout'), stderr: text('stderr') }),
-  );
-  try {
-    cpSync(join(home, 'sessions'), join(directory, 'sessions'), { recursive: true });
-  } catch {
-    // A Codex that never started a session leaves none.
-  }
-});
-`;
 
 /**
  * Replace what names the person, the machine or this run. `places` are pairs of path and name. The
@@ -196,18 +213,24 @@ const firstLine = (text) => {
 
 /**
  * The result to send back. `results` has `{ id, expect, outcome, met, error, seconds, tokens,
- * verdictFrom, findings, warnings }` for each call that was started.
+ * dollars, verdictFrom, complete, findings, warnings }` for each call that was started. `versions`
+ * has one entry for each program that was to review.
  */
-export function resultBlock(results, version) {
+export function resultBlock(results, versions) {
   const good = results.filter(({ met }) => met).length;
+  const planned = Object.keys(versions).flatMap(callsOf).length;
   return [
     '--- review captures, from here ---',
-    `as expected ${good} of ${calls.length}${results.length < calls.length ? `, INCOMPLETE: ${results.length} of ${calls.length} calls were started` : ''}`,
-    `codex ${version ?? 'unknown'}`,
+    `as expected ${good} of ${planned}${results.length < planned ? `, INCOMPLETE: ${results.length} of ${planned} calls were started` : ''}`,
+    ...Object.entries(versions).map(([harness, version]) => `${harness} ${version ?? 'unknown'}`),
     ...results.flatMap((result, index) => [
-      `${index + 1}. ${result.id}: ${result.outcome}, ${result.met ? 'as expected' : 'LOOK'} (${result.expect}), ${result.seconds} s, ${result.tokens ?? 'unknown'} tokens`,
+      `${index + 1}. ${result.id}: ${result.outcome}, ${result.met ? 'as expected' : 'LOOK'} (${result.expect}), ${result.seconds} s, ${result.tokens ?? 'unknown'} tokens${result.dollars == null ? '' : `, $${result.dollars.toFixed(2)}`}`,
       ...(result.error === undefined ? [] : [`   why: ${firstLine(result.error)}`]),
-      ...(result.verdictFrom === undefined ? [] : [`   verdict from: ${result.verdictFrom}`]),
+      ...(result.verdictFrom === undefined
+        ? []
+        : [
+            `   verdict from: ${result.verdictFrom}${result.complete === false ? ', NOT COMPLETE' : ''}`,
+          ]),
       ...(result.findings ?? []).map(
         ({ severity, file, line, title }) =>
           `   ${severity} ${file}:${line ?? '?'} ${firstLine(title)}`,
@@ -248,19 +271,26 @@ async function prepareRepository(repo) {
 }
 
 /**
- * Make the calls and write the folder to send back, `<directory>/send-back`. `api` is quiet-choir's
- * public API, and `binary` the Codex to run.
+ * Make the calls of `harnesses` and write the folder to send back, `<directory>/send-back`. `api` is
+ * quiet-choir's public API, and `binaries` has the programs to run when they are not on the PATH.
  */
-export async function captureReviews({ api, directory, binary = 'codex', signal }) {
+export async function captureReviews({ api, directory, harnesses, binaries = {}, signal }) {
   const { CliHarness, defineWorkflow, NodeProcessRunner, runWorkflow, z } = api;
   const work = join(await realpath(directory), 'work');
   const out = join(directory, 'send-back');
-  const [repo, raw, wrapper] = ['repository', 'raw', 'codex.mjs'].map((name) => join(work, name));
+  const [repo, raw] = ['repository', 'raw'].map((name) => join(work, name));
+  const wrappers = Object.fromEntries(
+    harnesses.map((harness) => [`${harness}Binary`, join(work, `${harness}.mjs`)]),
+  );
+  const chosen = harnesses.flatMap(callsOf);
   await mkdir(work);
   await mkdir(out);
   await prepareRepository(repo);
-  await writeFile(wrapper, recorder(binary, raw));
-  await chmod(wrapper, 0o755);
+  for (const harness of harnesses) {
+    const wrapper = wrappers[`${harness}Binary`];
+    await writeFile(wrapper, recorder(binaries[harness] ?? harness, raw));
+    await chmod(wrapper, 0o755);
+  }
   const run = await runWorkflow(
     defineWorkflow({
       name: 'review-captures',
@@ -268,14 +298,15 @@ export async function captureReviews({ api, directory, binary = 'codex', signal 
       input: z.null(),
       output: z.null(),
       async run(ctx) {
-        const reviewer = ctx.codex.bind({
-          sandbox: 'read-only',
-          effort: 'high',
-          timeoutMs: minutesPerCall * 60_000,
-        });
-        for (const [index, { id, branch, options }] of calls.entries()) {
-          console.log(`${id}, ${index + 1} of ${calls.length} …`);
+        for (const [index, { harness, id, bind, branch, options }] of chosen.entries()) {
+          console.log(`${id}, ${index + 1} of ${chosen.length} …`);
           git(repo, 'checkout', '--quiet', branch);
+          const reviewer = ctx[harness].bind({
+            ...(harness === 'codex' ? { sandbox: 'read-only' } : { maxBudgetUsd: dollarsPerCall }),
+            effort: 'high',
+            timeoutMs: minutesPerCall * 60_000,
+            ...bind,
+          });
           await reviewer.review(id, { ...options, onError: 'return' });
         }
         return null;
@@ -287,9 +318,9 @@ export async function captureReviews({ api, directory, binary = 'codex', signal 
       stateDir: join(work, 'state'),
       cwd: repo,
       processRunner: new NodeProcessRunner(),
-      harness: new CliHarness({ codexBinary: wrapper }),
+      harness: new CliHarness(wrappers),
       // No session beyond the ones that were announced, whatever happens.
-      maxRunAgentAttempts: calls.length,
+      maxRunAgentAttempts: chosen.length,
       signal,
     },
   ).catch((error) => {
@@ -298,15 +329,18 @@ export async function captureReviews({ api, directory, binary = 'codex', signal 
     throw new Error(`Whatever was saved is in ${work}`);
   });
 
-  const version = run.harnesses?.['codex']?.version;
+  const versions = Object.fromEntries(
+    harnesses.map((harness) => [harness, run.harnesses?.[harness]?.version]),
+  );
   const results = [];
-  for (const { id, expect, met } of calls) {
+  for (const { harness, id, expect, met } of chosen) {
     const step = run.steps[id];
     const attempt = step?.attemptHistory?.at(-1);
     if (attempt === undefined) continue;
     // The capture first: it is what the call was paid for.
     const saved = await readFile(join(raw, id, 'result.json'), 'utf8').catch(() => null);
     const review = step.output?.output ?? step.output?.value?.output;
+    const { inputTokens, outputTokens, costUsd } = attempt.usage ?? {};
     results.push({
       id,
       expect,
@@ -314,18 +348,17 @@ export async function captureReviews({ api, directory, binary = 'codex', signal 
       met: review !== undefined && met(review),
       ...(review === undefined ? { error: attempt.error } : {}),
       seconds: Math.round((attempt.durationMs ?? 0) / 1000),
-      tokens:
-        attempt.usage?.inputTokens == null
-          ? null
-          : attempt.usage.inputTokens + (attempt.usage.outputTokens ?? 0),
+      tokens: inputTokens == null ? null : inputTokens + (outputTokens ?? 0),
+      dollars: costUsd,
       verdictFrom: review?.verdictFrom,
+      complete: review?.complete,
       findings: review?.findings,
       warnings: step.warnings,
     });
     if (saved === null) continue;
     const { home, code, signal: killedBy, stdout, stderr } = JSON.parse(saved);
     const scrub = scrubber([
-      [home, '/fixture/codex-home'],
+      ...(home === undefined ? [] : [[home, '/fixture/codex-home']]),
       [repo, '/fixture'],
       [work, '/work'],
       [join(directory, 'work'), '/work'],
@@ -345,16 +378,20 @@ export async function captureReviews({ api, directory, binary = 'codex', signal 
       (a, b) => Number(a.text.includes('"subagent"')) - Number(b.text.includes('"subagent"')),
     );
     await writeFile(
-      join(out, `codex-review-real-${id}.json`),
+      join(out, `${id.replace('-', '-review-real-')}.json`),
       `${JSON.stringify(
         {
-          provider: 'codex',
-          version,
+          provider: harness,
+          version: versions[harness],
           code,
           signal: killedBy,
-          stdout: scrub(stdout),
+          stdout: scrub(harness === 'claude' ? readableStream(stdout) : stdout),
           stderr: scrub(stderr),
-          sessions: texts.map(({ name, text }) => ({ name: scrub(name), text: scrub(text) })),
+          ...(harness === 'codex'
+            ? {
+                sessions: texts.map(({ name, text }) => ({ name: scrub(name), text: scrub(text) })),
+              }
+            : {}),
         },
         null,
         2,
@@ -364,16 +401,23 @@ export async function captureReviews({ api, directory, binary = 'codex', signal 
   const block = scrubber([
     [repo, '/fixture'],
     [work, '/work'],
-  ])(resultBlock(results, version));
+  ])(resultBlock(results, versions));
   await writeFile(join(out, 'result.txt'), `${block}\n`);
-  return { block, out, work, good: results.filter(({ met }) => met).length === calls.length };
+  return { block, out, work, good: results.filter(({ met }) => met).length === chosen.length };
 }
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.some((arg) => arg !== '--dry-run')) throw new Error('Use --dry-run or nothing.');
+  const only = args.find((arg) => arg.startsWith('--only='))?.slice('--only='.length);
+  if (
+    args.some((arg) => arg !== '--dry-run' && !arg.startsWith('--only=')) ||
+    (only !== undefined && !Object.hasOwn(names, only))
+  )
+    throw new Error('Use --only=codex, --only=claude, --dry-run or nothing.');
+  const harnesses = only === undefined ? Object.keys(names) : [only];
+  const chosen = harnesses.flatMap(callsOf);
   console.log(
-    `This lets a real model review a change of about 40 lines ${calls.length} times, with your own login. It uses your plan or costs money.\n\n${costStatement()}\n\n${calls
+    `This lets a real model review a change of about 40 lines ${chosen.length} times, with your own login. It uses your plan or costs money.\n\n${costStatement(harnesses)}\n\n${chosen
       .map(({ id, expect }) => `- ${id}: a good review ${expect}.`)
       .join('\n')}\n`,
   );
@@ -394,13 +438,18 @@ async function main() {
   const directory = await mkdtemp(join(tmpdir(), 'quiet-choir-review-captures-'));
   const stop = new AbortController();
   process.once('SIGINT', () => stop.abort(new Error('interrupted')));
-  const { block, out, work, good } = await captureReviews({ api, directory, signal: stop.signal });
+  const { block, out, work, good } = await captureReviews({
+    api,
+    directory,
+    harnesses,
+    signal: stop.signal,
+  });
   console.log(`\n${block}\n\nLook at the files, then send back this folder: ${out}`);
   // What an unexpected answer was made of may still be needed, and it was paid for.
   if (good) await rm(work, { recursive: true, force: true });
   else
     console.log(
-      `Not every review was as expected. That can be the model and not quiet-choir. The run, with everything Codex wrote, is kept in ${work}. It names you and this machine, so do not send it.`,
+      `Not every review was as expected. That can be the model and not quiet-choir. The run, with everything the programs wrote, is kept in ${work}. It names you and this machine, so do not send it.`,
     );
 }
 

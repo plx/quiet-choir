@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   z,
-  type AgentClient,
   type AgentOptions,
   type ReviewingAgentClient,
   type WorkflowContext,
@@ -54,27 +53,19 @@ export function scopedContext(ctx: WorkflowContext, prefix: string): WorkflowCon
     return ((id: string, ...args: never[]) => method(`${prefix}/${id}`, ...args)) as T;
   }
   // A bound agent's calls take the same prefix.
-  function client<O extends AgentOptions>(inner: AgentClient<O>): AgentClient<O> {
+  function client<O extends AgentOptions>(inner: ReviewingAgentClient<O>): ReviewingAgentClient<O> {
     return {
       value: prefixed(inner.value),
       text: prefixed(inner.text),
       object: prefixed(inner.object),
-      bind: (options) => client(inner.bind(options)),
-    };
-  }
-  function reviewing<O extends AgentOptions>(
-    inner: ReviewingAgentClient<O>,
-  ): ReviewingAgentClient<O> {
-    return {
-      ...client<O>(inner),
       review: prefixed(inner.review),
-      bind: (options) => reviewing(inner.bind(options)),
+      bind: (options) => client(inner.bind(options)),
     };
   }
   return {
     ...ctx,
     claude: client(ctx.claude),
-    codex: reviewing(ctx.codex),
+    codex: client(ctx.codex),
     exec: Object.assign(prefixed(ctx.exec), { json: prefixed(ctx.exec.json) }),
     readFile: prefixed(ctx.readFile),
     writeFile: prefixed(ctx.writeFile),

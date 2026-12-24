@@ -6,7 +6,9 @@
   abstraction; this is one deliberate exception),
   [0031](0031-private-codex-home-for-instruction-free-calls.md) (a second use of the private home)
   and [0041](0041-static-durability-lint.md) (a review is a durable call).
-- Codex is built. Claude Code's `/code-review` follows with the same contract.
+- Amended by #670 on 2026-12-24: Claude Code's `/code-review` has the same contract (see
+  [the amendment](#amendment-claude-code-670-2026-12-24)). It also amends
+  [0010](0010-agent-profiles-and-grants.md) (a Claude review has `Bash` and counts as `read`).
 
 ## Context
 
@@ -100,3 +102,82 @@ text without findings fails, because a clean review and an unusable reply look t
   sets.
 - The four `review` scenarios of `assertHarnessConformance` run only when a test passes its `review`
   option, because the suite does not see the harness definition.
+
+## Amendment: Claude Code (#670, 2026-12-24)
+
+`ctx.claude.review` runs Claude Code's built-in `/code-review`. The original text above describes
+only Codex; what it decides about the method, the target, the identity and the verdict holds for
+both.
+
+What the command does was measured on 2.1.283 and 2.1.358 with a fake API on loopback, and
+`npm run test:contract -- --review` passes on 2.1.339, 2.1.357 and 2.1.358. There are two ways to
+start the command without a terminal:
+
+|                       | The command as the prompt | Through the `Skill` tool |
+| --------------------- | ------------------------- | ------------------------ |
+| Output while it works | none until the end        | live                     |
+| Rate limit, login     | exit 0 and "success"      | the error of the program |
+| Dollar limit          | does not stop it          | stops it                 |
+| Findings              | prose on 2.1.358          | the list of the reviewer |
+
+**The `Skill` tool.** A short outer agent makes one tool call and says one word. No permission rule
+can hold it to that call: the program ran other skills and other arguments with every such rule. So
+the adapter compares each tool call of the outer agent with the one it asked for, while the output
+arrives, and stops the program at the first difference. The error has kind `schema`, because the
+model did not do as it was told.
+
+**The tool's own result counts**, not what the outer agent says. A list that has arrived is the
+answer, also when the program fails or hangs afterwards; the step then has a warning. This is the
+one case in which an adapter returns a success although the program reports a failure. The
+alternative is to pay for the review again.
+
+**A review that failed can look like a success.** When an API call of the reviewer fails, the
+program goes on and returns the message as the text of the review. The adapter reads the HTTP status
+from it. The message for a used-up window of a subscription has no status, so there the program's
+last rate-limit report decides. A report that the account pays for extra usage does not count,
+because the requests are served then. The failure of the review also wins over what the outer agent
+does next: when it asks for the same review again, the program is stopped, but an overload stays an
+overload.
+
+**An empty list is not enough.** `complete` is false when the second look that newer versions take
+did not finish, when a reviewer that listed nothing wrote something else beside the list, and when
+none of its tool calls succeeded. It is told to report nothing when it cannot read the change, and
+that must not look like a clean one.
+
+**Claude Code 2.1.339 or newer.** Before 2.1.328 a finding has no severity. Before 2.1.339 the flags
+that keep minor issues and old bugs in the list are read as part of the target. An older version is
+a configuration error before the program starts. The runtime passes the version that it found to the
+adapter as `HarnessInvocation.cliVersion`. When it found none, the adapter reads the version in the
+first line of the output.
+
+**The user's habits do not count.** Without a level or a limit of findings, the command takes the
+ones that the person typed last, also in an earlier session. The adapter always passes both. It also
+removes `CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_CODE_SUBAGENT_MODEL` from the environment of the
+program, because they win over the level and over the model of the role. A role that sets one of
+them in `env` keeps it.
+
+**Read-only, and `read`.** The reviewer needs `Bash` for `git diff`. In the mode `dontAsk` and with
+no rule for `Bash`, Claude Code runs only shell commands that read. Of 31 commands that were tried,
+the 12 that read ran and the other 19 were refused, also when the settings of the user allow every
+command, because `restricted` ignores those settings. So a review counts as `read`, unlike every
+other call with `Bash`, or as the role's own class if that is higher. It is a check of the program,
+not a sandbox. A role that could weaken it is refused: another `permissionMode`, for example. The
+other refused options would be dropped without a word (`systemPrompt`, `appendSystemPrompt`,
+`agent`, `agents`), would stop the review from starting (`disallowedTools` with `Bash` or `Skill`)
+or would fail a good one (`onPermissionDenied: 'fail'`).
+
+**`REVIEW.md` needs `isolation: 'inherit'`.** In the default mode the program tells its reviewer not
+to follow that file. A role may opt in. It then counts as `exec`, as before, because the repository
+can run its hooks, allow more commands and bring a skill named `code-review` that replaces the
+reviewer. A skill that does not run as an agent of its own is noticed and refused; one that does
+looks the same as the built-in one. Telling the reviewer in the focus to read the file was not
+chosen: it would contradict the program's own instructions.
+
+Consequences:
+
+- `maxTurns` does not limit the reviewer. `maxBudgetUsd` and the two deadlines do.
+- The outer agent costs two requests more than the review.
+- A new release can change the text of the tool's result without notice.
+  `npm run test:contract -- --review` shows it before the tested range is widened.
+- No real model has done such a review yet. `npm run experiment:review` makes four paid calls, which
+  only a person may start.

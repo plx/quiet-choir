@@ -2,6 +2,7 @@ import { resolveIsolation, validateAgentOptions } from '../harness-kit.js';
 import { isAbsolute, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type {
+  AgentDiagnostics,
   AgentUsage,
   Harness,
   HarnessRequestInput,
@@ -22,7 +23,16 @@ import { ConfigurationError, serveReport } from '../harness-kit.js';
 import type { ProcessResult } from '../harness-kit.js';
 import { invocationRequest, materializeInvocation, planInvocation } from './invocation.js';
 import type { CliArgumentPlan } from './invocation.js';
+import {
+  checkClaudeReviewer,
+  claudeReviewArguments,
+  claudeReviewPrompt,
+  claudeReviewScrub,
+  ClaudeReview,
+  reviewStopped,
+} from './claude-review.js';
 import { codexReviewOutcome } from './codex-review.js';
+import type { ProtocolOutcome } from './protocol.js';
 import { HarnessStream } from './stream.js';
 import {
   gradeHarnessVersion,
@@ -41,6 +51,7 @@ import {
   loadsAddedClaudeMd,
 } from './claude-instructions.js';
 import { userHomeOf } from './instruction-files.js';
+import { claudeUsage } from './usage.js';
 import {
   childEnvironment,
   validateScrubEnvironment,
@@ -64,6 +75,25 @@ function assertBuiltinRequest(
       cause: error,
     });
   }
+}
+
+/**
+ * How a program can still fail when its review has already arrived. A failure without one of these
+ * codes, such as a program that could not be stopped or a checkpoint that was not written, stands.
+ */
+const lateFailures: ReadonlySet<unknown> = new Set([
+  'ETIMEDOUT',
+  'QUIET_CHOIR_IDLE_TIMEOUT',
+  'QUIET_CHOIR_OUTPUT_LIMIT',
+  'QUIET_CHOIR_PROTOCOL',
+  reviewStopped,
+]);
+
+/** What the program reads: a review starts from its target, not from the call's prompt. */
+function standardInput({ harness, options, review }: BuiltinHarnessRequestInput): string {
+  if (!review) return options.prompt;
+  // Codex has the instructions and the target in its arguments.
+  return harness === 'codex' ? '' : claudeReviewPrompt(claudeReviewArguments(review, options));
 }
 
 const defaultTimeoutMs = 300_000;
@@ -217,8 +247,7 @@ export class NativeCliHarness implements Harness {
           ? (this.options.claudeBinary ?? 'claude')
           : (this.options.codexBinary ?? 'codex'),
       cwd: request.cwd,
-      // A review has its instructions and its target in the arguments.
-      stdin: request.review ? '' : request.options.prompt,
+      stdin: standardInput(request),
       timeoutMs: request.options.timeoutMs ?? defaultTimeoutMs,
       idleTimeoutMs: request.options.idleTimeoutMs ?? null,
       maxOutputBytes:
@@ -373,15 +402,29 @@ export class NativeCliHarness implements Harness {
     const input = await invocationRequest(request, signal);
     const plan = this.plan(input, context);
     const report = request.outputSchema === null ? undefined : context.report;
+    const model = request.options.model ?? null;
+    let claudeReview: ClaudeReview | undefined;
+    if (input.harness === 'claude' && input.review) {
+      checkClaudeReviewer(context.cliVersion);
+      claudeReview = new ClaudeReview(input.review, input.options);
+    }
     const stream = new HarnessStream(
       request.harness,
-      request.outputSchema !== null && report === undefined,
+      request.outputSchema !== null && report === undefined && !input.review,
       plan.maxRetainedBytes,
       context,
-      request.options.model ?? null,
+      model,
       report !== undefined,
+      claudeReview &&
+        ((event) => {
+          claudeReview.feed(event);
+        }),
     );
-    const environment = childEnvironment(request.options.env, this.options.scrubEnv).env;
+    const { scrubEnv } = this.options;
+    const environment = childEnvironment(
+      request.options.env,
+      claudeReview && scrubEnv !== false ? [...(scrubEnv ?? []), ...claudeReviewScrub] : scrubEnv,
+    ).env;
     // A private home copies auth.json from the home this child would otherwise use.
     const invocation = await materializeInvocation(
       plan,
@@ -392,8 +435,30 @@ export class NativeCliHarness implements Harness {
     // count.
     const streamUsage = (): { readonly usage?: AgentUsage } => {
       const { usage } = stream.protocol;
-      return input.review || usage === null ? {} : { usage };
+      return (input.review && request.harness === 'codex') || usage === null ? {} : { usage };
     };
+    const claudeReviewOutcome = (
+      review: ClaudeReview,
+      program: ProtocolOutcome,
+    ): Promise<ProtocolOutcome> =>
+      review.outcome(program, {
+        sessionId: stream.protocol.sessionId,
+        usage: stream.protocol.usage ?? claudeUsage({}, model),
+      });
+    /** The response to return, with what the cleanup of the call had to say. */
+    const answered = (
+      { response }: Extract<ProtocolOutcome, { readonly kind: 'success' }>,
+      diagnostics: AgentDiagnostics,
+      warnings: readonly string[],
+    ): HarnessResponse & { readonly usage: AgentUsage } => ({
+      ...response,
+      sessionId: response.sessionId ?? stream.protocol.sessionId,
+      diagnostics,
+      text: invocation.decode(response.text),
+      ...((response.warnings?.length ?? 0) + warnings.length
+        ? { warnings: [...(response.warnings ?? []), ...warnings] }
+        : {}),
+    });
     let processResult: ProcessResult | undefined;
     let reports: ReportServer | undefined;
     let ended = false;
@@ -441,13 +506,14 @@ export class NativeCliHarness implements Harness {
       const warnings = [...result.warnings, ...(await invocation.settle())];
       const finished = await stream.finish(result.stderr);
       const home = invocation.env?.['CODEX_HOME'];
-      const outcome =
-        input.review && home !== undefined
+      const outcome = claudeReview
+        ? await claudeReviewOutcome(claudeReview, finished)
+        : input.review && home !== undefined
           ? await codexReviewOutcome(finished, {
               review: input.review,
               home,
               sessionId: stream.protocol.sessionId,
-              requestedModel: request.options.model ?? null,
+              requestedModel: model,
             })
           : finished;
       const diagnostics = stream.diagnostics(result.stderr, result.warnings);
@@ -458,16 +524,9 @@ export class NativeCliHarness implements Harness {
         throw new ConfigurationError(
           `${request.harness} did not start the report tool, so the agent had no way to answer. ${result.stderr.trim().slice(-1024)}`.trim(),
         );
-      if (result.code === 0 && result.signal === null && outcome.kind === 'success')
-        return {
-          ...outcome.response,
-          sessionId: outcome.response.sessionId ?? stream.protocol.sessionId,
-          diagnostics,
-          text: invocation.decode(outcome.response.text),
-          ...((outcome.response.warnings?.length ?? 0) + warnings.length
-            ? { warnings: [...(outcome.response.warnings ?? []), ...warnings] }
-            : {}),
-        };
+      // A Claude review succeeds when its list has arrived, also when the closing reply failed.
+      const usable = claudeReview !== undefined || (result.code === 0 && result.signal === null);
+      if (usable && outcome.kind === 'success') return answered(outcome, diagnostics, warnings);
       const failure = new HarnessError({
         harness: request.harness,
         exit: { code: result.code, signal: result.signal },
@@ -481,7 +540,7 @@ export class NativeCliHarness implements Harness {
         stderr: result.stderr,
         stdout: stream.stdoutTail,
         diagnostics,
-        rawText: stream.protocol.text,
+        rawText: claudeReview?.text ?? stream.protocol.text,
         sessionId: stream.protocol.sessionId,
         ...streamUsage(),
         ...(outcome.kind === 'success'
@@ -504,20 +563,40 @@ export class NativeCliHarness implements Harness {
         (error instanceof Error && 'processResult' in error
           ? (error.processResult as ProcessResult)
           : undefined);
-      if (error instanceof Error && 'code' in error && error.code === 'QUIET_CHOIR_PROTOCOL') {
+      const code = error instanceof Error && 'code' in error ? error.code : undefined;
+      // What the review came to, when it had ended before the program was stopped.
+      const ended =
+        claudeReview &&
+        claudeReview.text !== null &&
+        error instanceof Error &&
+        !signal.aborted &&
+        lateFailures.has(code)
+          ? await claudeReviewOutcome(claudeReview, { kind: 'unparseable', reason: error.message })
+          : undefined;
+      if (ended?.kind === 'success')
+        return answered(
+          ended,
+          stream.diagnostics(captured?.stderr ?? '', captured?.warnings),
+          captured?.warnings ?? [],
+        );
+      if (error instanceof Error && (code === 'QUIET_CHOIR_PROTOCOL' || code === reviewStopped)) {
         const cleanup = await invocation.settle();
         const failure = new HarnessError({
           harness: request.harness,
           exit: { code: captured?.code ?? null, signal: captured?.signal ?? null },
-          failure: null,
+          // A review that had failed says why, and what the agent did after it does not.
+          failure: ended?.kind === 'failure' ? ended.failure : null,
+          ...(code === reviewStopped && !ended ? { kind: 'schema' } : {}),
           reason: error.message,
           stderr: captured?.stderr ?? '',
-          stdout: stream.stdoutTail,
+          // What an agent wrote before it was stopped is in the reason.
+          stdout: code === reviewStopped ? '' : stream.stdoutTail,
           sessionId: stream.protocol.sessionId,
           ...streamUsage(),
           diagnostics: stream.diagnostics(captured?.stderr ?? '', captured?.warnings),
-          rawText: stream.protocol.text,
+          rawText: claudeReview?.text ?? stream.protocol.text,
         });
+        if (ended) failure.message += ` Then the program was stopped: ${error.message}`;
         if (cleanup.length) failure.message += ` Cleanup: ${cleanup.join(' ')}`;
         throw failure;
       }
@@ -525,7 +604,7 @@ export class NativeCliHarness implements Harness {
         sessionId: stream.protocol.sessionId,
         usage: streamUsage().usage ?? null,
         diagnostics: stream.diagnostics(captured?.stderr ?? '', captured?.warnings),
-        ...boundedResponse(stream.protocol.text),
+        ...boundedResponse(claudeReview?.text ?? stream.protocol.text),
       });
       throw error;
     } finally {

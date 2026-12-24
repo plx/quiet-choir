@@ -12,7 +12,12 @@ export const claudeDefinition: BuiltInHarnesses['claude'] = defineHarness({
   name: 'claude',
   revision: 1,
   options: claudeOptionsSchema as z.ZodType<ClaudeOptions>,
-  capabilities: { structuredOutput: 'native', sandbox: false, sessionResume: false },
+  capabilities: {
+    structuredOutput: 'native',
+    sandbox: false,
+    sessionResume: false,
+    review: 'native',
+  },
   policy: ['timeoutMs', 'idleTimeoutMs', 'maxTurns', 'maxBudgetUsd', 'retry'],
   capabilityKeys: claudeCapabilityKeys,
   access: (options) => controlAccess('claude', options),

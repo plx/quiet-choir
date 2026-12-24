@@ -9,6 +9,7 @@ import {
   z,
   type Agent,
   type AgentClient,
+  type ReviewingAgentClient,
   type AgentResult,
   type BindOptions,
   type BoundCallOptions,
@@ -90,8 +91,10 @@ export const bound = defineWorkflow({
   async run(ctx) {
     const reviewer = ctx.claude.bind({ model: 'opus', effort: 'high', tools: ['Read', 'Grep'] });
     // For Claude the bound call options are exactly BoundCallOptions, in both directions.
+    expectTypeOf(reviewer).toExtend<ReviewingAgentClient<BoundCallOptions>>();
+    expectTypeOf<ReviewingAgentClient<BoundCallOptions>>().toExtend<typeof reviewer>();
+    // What it can do besides does not stop it from being an ordinary agent.
     expectTypeOf(reviewer).toExtend<AgentClient<BoundCallOptions>>();
-    expectTypeOf<AgentClient<BoundCallOptions>>().toExtend<typeof reviewer>();
     expectTypeOf(await reviewer.value('v', { prompt, schema: Review })).toEqualTypeOf<{
       verdict: string;
     }>();

@@ -676,6 +676,7 @@ const roleTable = {
   Reader: ['read', 'claude', undefined, undefined],
   Researcher: ['read+network', 'claude', 'sonnet', 'medium'],
   Reviewer: ['read', 'claude', 'opus', 'high'],
+  NativeReviewer: ['read', 'claude', undefined, 'high'],
   Skeptic: ['read', 'claude', 'opus', 'medium'],
   Critic: ['read', 'claude', 'opus', 'medium'],
   Judge: ['read', 'claude', 'opus', 'xhigh'],
@@ -700,6 +701,7 @@ const composition: Record<RoleName, readonly [object, personas.Persona | undefin
   Reader: [claude.ReadOnly, undefined],
   Researcher: [claude.Web, personas.Researcher],
   Reviewer: [claude.ReadOnly, personas.Reviewer],
+  NativeReviewer: [{ ...claude.ReadOnly, ...limits.Hour }, undefined],
   Skeptic: [claude.ReadOnly, personas.Skeptic],
   Critic: [claude.ReadOnly, personas.Critic],
   Judge: [claude.ReadOnly, personas.Judge],
@@ -1036,6 +1038,7 @@ describe('std.rosters', () => {
         expectTypeOf(ctx.roster.Skeptic).toExtend<Agent>();
         expectTypeOf(ctx.roster.CodexReviewer).toExtend<Agent>();
         expectTypeOf(ctx.roster.CodexNativeReviewer).toHaveProperty('review');
+        expectTypeOf(ctx.roster.NativeReviewer).toHaveProperty('review');
         // @ts-expect-error -- readers holds no editing role.
         expect(ctx.roster.Mechanic).toBeUndefined();
         // @ts-expect-error -- nor the role that can contact any host.

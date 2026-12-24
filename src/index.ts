@@ -110,6 +110,7 @@ export type {
   BoundDefaultKey,
   BoundOptionsOf,
   PerCallOnlyKey,
+  AgentReviewer,
   Review,
   ReviewAnswer,
   ReviewFinding,

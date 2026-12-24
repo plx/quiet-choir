@@ -100,6 +100,7 @@ never calls.
 | `Reader`              | `claude.ReadOnly`                                         | Reads files; the workflow's defaults pick model and effort  | `read`         | no    |
 | `Researcher`          | `claude.Web` + `tiers.Scribe` + `personas.Researcher`     | Web and file research that cites primary sources            | `read+network` | yes   |
 | `Reviewer`            | `claude.ReadOnly` + opus, high + `personas.Reviewer`      | Code review, correctness first                              | `read`         | no    |
+| `NativeReviewer`      | `claude.ReadOnly` + `effort: 'high'` + `limits.Hour`      | Claude Code's own review of commits, called with `review`   | `read`         | no    |
 | `Skeptic`             | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Skeptic`  | Refutes a claim; falls back to the prompt's safe default    | `read`         | no    |
 | `Critic`              | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Critic`   | Critiques a draft against its brief with concrete fixes     | `read`         | no    |
 | `Judge`               | `claude.ReadOnly` + `tiers.Judge` + `personas.Judge`      | The final, escalated judgement (opus, xhigh)                | `read`         | no    |
@@ -135,10 +136,10 @@ and `ShellFragment<T>` the shell a tools list gets. Codex has no standing system
 role carries no persona; prepend the persona's `appendSystemPrompt` to the prompt with
 `std.personas.join`.
 
-`std.rosters.readers` declares the thirteen `none` and `read` roles (`Clerk`, `Writer`, `Scout`,
-`Reader`, `Reviewer`, `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`, `CodexReader`,
-`CodexReviewer` and `CodexNativeReviewer`; type `ReaderRole`), so it needs no grant.
-`std.rosters.standard` declares the nineteen roles of the table (type `StandardRole`; not the
+`std.rosters.readers` declares the fourteen `none` and `read` roles (`Clerk`, `Writer`, `Scout`,
+`Reader`, `Reviewer`, `NativeReviewer`, `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`,
+`CodexReader`, `CodexReviewer` and `CodexNativeReviewer`; type `ReaderRole`), so it needs no grant.
+`std.rosters.standard` declares the twenty roles of the table (type `StandardRole`; not the
 factories) and needs grants for `Researcher`, which can contact any host, and for `Editor`,
 `Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`. Neither can be extended with a spread; to
 add an entry, name the entries to keep beside it, from `std.roles` or from either roster

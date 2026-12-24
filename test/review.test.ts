@@ -1,8 +1,8 @@
 // The review call of a harness with a reviewer of its own (ADR 0072, #670): what the runtime checks
-// before anything is spent, what it saves, and what the Codex adapter makes of a real reply.
+// before anything is spent, what it saves, and what the two adapters make of a real reply.
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, vi } from 'vitest';
 import {
   CliHarness,
@@ -23,14 +23,18 @@ import type { ReviewAnswer } from '../src/workflow/runtime/review-model.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
 import * as std from '../src/std/index.js';
 import { testInvocation } from './harness-invocation.js';
+import { cappedHang } from './setup/hang.js';
 import { it, type RunScope } from './setup/state-dir.js';
 
-// Every test drives real Git processes. measured: at most 1.7 s per case at a load average of 29 on 4 cores.
+// Every test drives real Git processes. measured: at most 1.7 s per case at a load average of 29 on
+// 4 cores, and 4.6 s for the one that waits for a deadline of 4 s.
 vi.setConfig({ testTimeout: 15_000 });
 
 const runner = new NodeProcessRunner();
 const git = new WorktreeGit(runner);
-const fakeCodex = join(dirname(fileURLToPath(import.meta.url)), 'bin', 'fake-codex.mjs');
+const bin = join(dirname(fileURLToPath(import.meta.url)), 'bin');
+const fakeCodex = join(bin, 'fake-codex.mjs');
+const fakeClaude = join(bin, 'fake-claude.mjs');
 
 let directory: string, repo: string, base: string, head: string;
 const command = (...args: string[]) => git.text(repo, args, testInvocation());
@@ -432,31 +436,23 @@ describe('who can review', () => {
       capabilities: { structuredOutput: 'native', review: 'none' },
       access: () => 'read',
     });
-    for (const [runId, pick] of [
-      ['claude', (ctx: WorkflowContext) => ctx.claude],
-      ['echo', (ctx: WorkflowContext) => ctx.agent('echo' as 'claude')],
-    ] as const) {
-      const untyped = (ctx: WorkflowContext) =>
-        (pick(ctx) as unknown as WorkflowContext['codex']).review('r', {
-          target: { base: 'main' },
-          onError: 'return',
-        });
-      await expect(
-        runs.run(
-          defineWorkflow({
-            name: 'review',
-            version: '1',
-            input: z.null(),
-            output: z.unknown(),
-            harnesses: [echo],
-            run: (ctx) => untyped(ctx),
-          }),
-          options(harness, { runId }),
-        ),
-      ).rejects.toThrow(
-        `harness ${runId} has no code review of its own. Ask an agent with a prompt instead, for example with the role std.roles.Reviewer.`,
-      );
-    }
+    const untyped = (ctx: WorkflowContext) =>
+      ctx.agent('echo' as 'claude').review('r', { target: { base: 'main' }, onError: 'return' });
+    await expect(
+      runs.run(
+        defineWorkflow({
+          name: 'review',
+          version: '1',
+          input: z.null(),
+          output: z.unknown(),
+          harnesses: [echo],
+          run: (ctx) => untyped(ctx),
+        }),
+        options(harness),
+      ),
+    ).rejects.toThrow(
+      'harness echo has no code review of its own. Ask an agent with a prompt instead, for example with the role std.roles.Reviewer.',
+    );
     expect(requests).toEqual([]);
   });
 
@@ -479,6 +475,67 @@ describe('who can review', () => {
       ),
     ).rejects.toThrow(message);
     expect(requests).toEqual([]);
+  });
+
+  const { Reviewer, NativeReviewer } = std.roles;
+  it.for<[string, object, string]>([
+    ['a persona', Reviewer, 'takes no appendSystemPrompt, because its reviewer has instructions'],
+    ['a system prompt', { systemPrompt: 'x' }, 'takes no systemPrompt'],
+    ['an agent', { agent: 'x' }, 'takes no agent'],
+    ['agents', { agents: { x: { description: 'x', prompt: 'x' } } }, 'takes no agents'],
+    // In this mode Claude Code lets a shell command change files.
+    ['a mode that edits', { permissionMode: 'acceptEdits' }, 'runs in permission mode dontAsk'],
+    ['a plan', { permissionMode: 'plan' }, 'permission mode dontAsk'],
+    ['no shell', { disallowedTools: ['Edit', 'Bash'] }, 'take Bash out of disallowedTools'],
+    ['no shell at all', { disallowedTools: ['Bash(*)'] }, 'take Bash(*) out of disallowedTools'],
+    ['no skill', { disallowedTools: ['Skill(code-review)'] }, 'take Skill(code-review) out of'],
+    ['a role that fails on a refusal', { onPermissionDenied: 'fail' }, "onPermissionDenied 'fail'"],
+  ])('refuses a Claude role with %s', async ([, extra, message], { runs }) => {
+    const { harness, requests } = reviewer();
+    const roster = defineRoster({ Native: { ...NativeReviewer, ...extra } });
+    await expect(
+      runs.run(
+        defineWorkflow({
+          name: 'review',
+          version: '1',
+          input: z.null(),
+          output: z.unknown(),
+          roster,
+          run: (ctx) =>
+            ctx.roster.Native.review('r', { target: { base: 'main' }, onError: 'return' }),
+        }),
+        options(harness),
+      ),
+    ).rejects.toThrow(message);
+    expect(requests).toEqual([]);
+  });
+
+  it('needs a grant only for a Claude role that loads the configuration of the repository', async ({
+    runs,
+  }) => {
+    const { harness, requests } = reviewer();
+    const start = (runId: string, extra: object, grants: string[] = []) =>
+      runs.run(
+        defineWorkflow({
+          name: 'review',
+          version: '1',
+          input: z.null(),
+          output: z.unknown(),
+          requireGrants: true,
+          roster: defineRoster({
+            Native: { ...NativeReviewer, disallowedTools: ['Bash(git push:*)'], ...extra },
+          }),
+          run: (ctx) => ctx.roster.Native.review('r', { target: { base: 'main' } }),
+        }),
+        options(harness, { runId, grants }),
+      );
+    await start('read', {});
+    await expect(start('inherit', { isolation: 'inherit' })).rejects.toThrow(
+      /Native requires exec access/u,
+    );
+    expect(requests).toHaveLength(1);
+    await start('granted', { isolation: 'inherit' }, ['Native']);
+    expect(requests[1]).toMatchObject({ harness: 'claude', options: { isolation: 'inherit' } });
   });
 });
 
@@ -745,5 +802,337 @@ describe('the Codex adapter', () => {
       status: 'failed',
       attemptHistory: [{ errorKind: 'rate-limit', usage: { completeness: 'unavailable' } }],
     });
+  });
+});
+
+describe('the Claude adapter', () => {
+  /** Run one review through a fake Claude Code and return its result and what it was asked. */
+  async function claudeReview(
+    runs: Pick<RunScope, 'run'>,
+    scenario: string,
+    call: object = {},
+    {
+      version = '2.1.358',
+      binary = fakeClaude,
+      ...extra
+    }: Partial<RunOptions> & {
+      version?: string;
+      binary?: string;
+    } = {},
+  ) {
+    await chmod(fakeClaude, 0o755);
+    const log = join(directory, 'log.jsonl');
+    vi.stubEnv('QUIET_CHOIR_FAKE_SCENARIO', `claude-review-${scenario}`);
+    vi.stubEnv('QUIET_CHOIR_FAKE_VERSION', version);
+    vi.stubEnv('QUIET_CHOIR_FAKE_LOG', log);
+    try {
+      const run = await runs.run(
+        workflow((ctx) =>
+          ctx.claude.review('r', { target: { base: 'main' }, onError: 'return', ...call }),
+        ),
+        options(new CliHarness({ claudeBinary: binary, killGraceMs: 50 }), extra),
+      );
+      const sent = (await readFile(log, 'utf8').catch(() => '')).trimEnd().split('\n').at(-1);
+      return {
+        result: run.output as { ok: boolean; value?: unknown; error?: unknown },
+        warnings: run.steps['r']?.warnings,
+        sent: sent ? (JSON.parse(sent) as { argv: string[]; stdin: string }) : undefined,
+      };
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  it.for(['findings', 'findings-2-1-339'])(
+    "reads the findings of %s from the tool's own result, and the tokens of the whole review",
+    async (scenario, { runs }) => {
+      const { result, warnings, sent } = await claudeReview(runs, scenario, {
+        model: 'fake',
+        effort: 'xhigh',
+        tools: ['Read'],
+        maxTurns: 1,
+        maxBudgetUsd: 7,
+        focus: 'Look at "add" and --fix.',
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        value: {
+          output: {
+            verdict: 'fail',
+            verdictFrom: 'findings',
+            findings: [
+              {
+                title: 'add subtracts. Fix: restore the plus.',
+                body: 'Because of important.',
+                file: 'math.ts',
+                line: 1,
+                endLine: null,
+                severity: 'high',
+                preExisting: false,
+                native: { severity: 'important', category: null },
+              },
+              { severity: 'medium', preExisting: true, native: { category: 'security' } },
+              { severity: 'low', line: 3 },
+            ],
+            complete: true,
+            reviewed: { from: base, to: head },
+          },
+          usage:
+            scenario === 'findings'
+              ? { inputTokens: 49, outputTokens: 21, completeness: 'reported' }
+              : { inputTokens: 35, outputTokens: 15, completeness: 'reported' },
+        },
+      });
+      expect(warnings).toEqual([
+        expect.stringContaining("REVIEW.md wasn't followed"),
+        'Role text: 1 permission denials reported (Bash).',
+      ]);
+      // The role's tools and turns do not reach the program: it needs its own to start the review.
+      const argv = sent?.argv.join(' ');
+      expect(argv).toContain(
+        '--permission-mode dontAsk --tools Read,Grep,Glob,Bash,Skill --max-turns 10 --max-budget-usd 7',
+      );
+      expect(argv).toContain(
+        '--restricted --strict-mcp-config --allowedTools Read,Grep,Glob --effort low --model fake',
+      );
+      expect(argv).not.toContain('--json-schema');
+      expect(sent?.stdin).toContain(
+        `"args":"xhigh ${base}...${head} --include-nits --include-pre-existing --max-findings default Look at \\"add\\" and \`--fix.\`"`,
+      );
+    },
+  );
+
+  it('loads the settings and REVIEW.md of the repository only on request', async ({ runs }) => {
+    const { sent } = await claudeReview(runs, 'clean', {
+      target: { commit: 'feature' },
+      isolation: 'inherit',
+    });
+    expect(sent?.argv).not.toContain('--restricted');
+    expect(sent?.stdin).toContain(`"args":"high ${base}..${head} `);
+  });
+
+  it.for<[string, object]>([
+    ['clean', { verdict: 'pass', findings: [], complete: true }],
+    ['low', { verdict: 'fail', findings: [{ line: 1 }, { line: 2 }], complete: true }],
+    ['second-look', { verdict: 'pass', findings: [], complete: false }],
+  ])('reads the capture %s', async ([scenario, output], { runs }) => {
+    const { result } = await claudeReview(runs, scenario);
+    expect(result).toMatchObject({ ok: true, value: { output } });
+  });
+
+  it.for<[string, string]>([
+    ['prose', 'schema'],
+    // Claude Code reports a success in these two, and only the text says that it failed.
+    ['api-error', 'overloaded'],
+    ['usage-window', 'rate-limit'],
+    // The window is used up here too, but the account pays for more, so the reply is what is wrong.
+    ['extra-usage', 'schema'],
+    ['budget', 'budget-limit'],
+  ])('fails %s with kind %s, and keeps what it used', async ([scenario, kind], { runs }) => {
+    const { result } = await claudeReview(runs, scenario);
+    expect(result).toMatchObject({ ok: false, error: { kind } });
+    expect((await saved())?.attemptHistory).toMatchObject([
+      { errorKind: kind, usage: { completeness: 'reported' } },
+    ]);
+  });
+
+  it("does not take the level or the reviewer's model from the environment of the person", async ({
+    runs,
+  }) => {
+    const seen = join(directory, 'seen.json');
+    const binary = join(directory, 'claude.mjs');
+    await writeFile(
+      binary,
+      `#!${process.execPath}
+      import { writeFileSync } from 'node:fs';
+      const { CLAUDE_CODE_EFFORT_LEVEL: level, CLAUDE_CODE_SUBAGENT_MODEL: model } = process.env;
+      if (!process.argv.includes('--version'))
+        writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ level, model }));
+      await import(${JSON.stringify(pathToFileURL(fakeClaude).href)});`,
+    );
+    await chmod(binary, 0o755);
+    const run = async (runId: string, call: object) => {
+      vi.stubEnv('CLAUDE_CODE_EFFORT_LEVEL', 'low');
+      vi.stubEnv('CLAUDE_CODE_SUBAGENT_MODEL', 'other');
+      expect(await claudeReview(runs, 'clean', call, { binary, runId })).toMatchObject({
+        result: { ok: true },
+      });
+      return JSON.parse(await readFile(seen, 'utf8')) as object;
+    };
+    expect(await run('a', {})).toEqual({});
+    // What the workflow itself sets is meant.
+    const env = { set: { CLAUDE_CODE_SUBAGENT_MODEL: 'mine' } };
+    expect(await run('b', { env })).toEqual({ model: 'mine' });
+  });
+
+  it('keeps a finished review when the closing reply fails', async ({ runs }) => {
+    const { result, warnings } = await claudeReview(runs, 'closing-failed');
+    expect(result).toMatchObject({
+      ok: true,
+      value: { output: { findings: [{}, {}, {}], complete: true }, usage: { inputTokens: 35 } },
+    });
+    expect(warnings).toEqual([
+      expect.stringMatching(/^The review had finished when Claude Code failed: API Error/u),
+    ]);
+  });
+
+  /**
+   * A Claude Code of this version that prints the lines of a capture up to `until`, then `more`, and
+   * never ends.
+   */
+  async function hanging(
+    until: string,
+    more: object[] = [],
+    { version = '2.1.358', capture = 'findings' } = {},
+  ) {
+    const { stdout } = JSON.parse(
+      await readFile(join(bin, `../fixtures/harness-review/claude-review-${capture}.json`), 'utf8'),
+    ) as { stdout: string };
+    const lines = stdout.split('\n');
+    const shown = lines.slice(0, lines.findIndex((line) => line.includes(until)) + 1);
+    const binary = join(directory, 'claude.mjs');
+    await writeFile(
+      binary,
+      `#!${process.execPath}
+      if (process.argv.includes('--version')) { console.log(${JSON.stringify(version)}); process.exit(); }
+      let stdin = '';
+      for await (const bytes of process.stdin) stdin += bytes;
+      const asked = /"args":"[^"]*"/u.exec(stdin)[0];
+      for (const line of ${JSON.stringify([...shown, ...more.map((line) => JSON.stringify(line))])})
+        console.log(line.replace(/"args":"high [^"]*"/u, asked));
+      (await import('node:fs')).writeFileSync(${JSON.stringify(`${binary}.printed`)}, '');
+      ${cappedHang}`,
+    );
+    await chmod(binary, 0o755);
+    return binary;
+  }
+  /** In the line of every capture with which the review returns. */
+  const returned = '"tool_use_result":{"success":true';
+  const calling = (name: string, input: object) => ({
+    type: 'assistant',
+    parent_tool_use_id: null,
+    message: { content: [{ type: 'tool_use', id: 'x', name, input }] },
+  });
+  const bash = calling('Bash', { command: 'ls' });
+
+  it('stops a Claude that does not start the review as asked', async ({ runs }) => {
+    const binary = await hanging('"subtype":"init"', [bash]);
+    const { result } = await claudeReview(runs, 'findings', {}, { binary });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: 'schema', message: expect.stringContaining('It called Bash') as unknown },
+    });
+    // It was stopped before it could say what it used.
+    expect((await saved())?.attemptHistory).toMatchObject([{ usage: null }]);
+  });
+
+  it.for<[string, object[], object, string]>([
+    ['it hangs', [], { timeoutMs: 4000 }, 'exceeded its 4000ms deadline'],
+    ['it falls silent', [], { idleTimeoutMs: 3000 }, 'no output for 3000ms'],
+    ['it starts something else', [bash], {}, 'after it had started the review'],
+  ])('keeps a finished review when %s afterwards', async ([, more, limits, reason], { runs }) => {
+    const binary = await hanging(returned, more);
+    const { result, warnings } = await claudeReview(runs, 'findings', limits, { binary });
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        output: { verdict: 'fail', findings: [{}, {}, {}], complete: true },
+        usage: { inputTokens: null, completeness: 'unavailable' },
+      },
+    });
+    expect(warnings?.at(-1)).toContain(reason);
+  });
+
+  it('skips no message for its length, because it can be the call or the list', async ({
+    runs,
+  }) => {
+    const policy = [{ maxRetainedBytes: 4096 }];
+    const reason = 'maxRetainedBytes (4096 bytes)';
+    const long = calling('Bash', { command: 'x'.repeat(5000) });
+    const early = await hanging('"subtype":"init"', [long]);
+    const { result } = await claudeReview(runs, 'findings', {}, { binary: early, policy });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: 'output-limit', message: expect.stringContaining(reason) as unknown },
+    });
+    const late = await hanging(returned, [long]);
+    const kept = await claudeReview(runs, 'findings', {}, { binary: late, policy, runId: 'kept' });
+    expect(kept.result).toMatchObject({ ok: true, value: { output: { findings: [{}, {}, {}] } } });
+    expect(kept.warnings?.at(-1)).toContain(reason);
+  });
+
+  it.for<[string, string, string]>([
+    ['api-error', 'overloaded', 'HTTP 529: API Error: 529'],
+    ['usage-window', 'rate-limit', "You've hit your"],
+    ['prose', 'schema', 'returned no review that can be read'],
+  ])(
+    'gives a review that failed with %s kind %s, also when the agent then asks again',
+    async ([capture, kind, reason], { runs }) => {
+      const again = calling('Skill', { skill: 'code-review', args: 'high a...b' });
+      const binary = await hanging(returned, [again], { capture });
+      const { result } = await claudeReview(runs, capture, {}, { binary });
+      expect(result).toMatchObject({ ok: false, error: { kind } });
+      const { message } = result.error as { message: string };
+      expect(message).toContain(reason);
+      expect(message).toMatch(/Then the program was stopped: Claude called Skill .* after it had/u);
+      expect((await saved())?.attemptHistory).toMatchObject([{ errorKind: kind }]);
+    },
+  );
+
+  it('stops the run for an overloaded reviewer that the agent asks again, and a resume reviews', async ({
+    runs,
+  }) => {
+    const call = { throwOn: ['rate-limit', 'overloaded'] };
+    const binary = await hanging(returned, [bash], { capture: 'api-error' });
+    await expect(claudeReview(runs, 'clean', call, { binary })).rejects.toThrow('HTTP 529');
+    expect(await saved()).toMatchObject({ status: 'failed' });
+    const { result } = await claudeReview(runs, 'clean', call, { resume: true });
+    expect(result).toMatchObject({ ok: true, value: { output: { verdict: 'pass' } } });
+  });
+
+  it('does not take a cancelled run for a finished review', async ({ runs }) => {
+    const binary = await hanging(returned);
+    const controller = new AbortController();
+    const review = claudeReview(runs, 'findings', {}, { binary, signal: controller.signal });
+    const cancelled = expect(review).rejects.toThrow();
+    await vi.waitFor(() => readFile(`${binary}.printed`), { timeout: 10_000 });
+    controller.abort();
+    await cancelled;
+    expect(await saved()).toMatchObject({ status: 'cancelled' });
+  });
+
+  it('refuses a Claude Code that is too old before it starts, and a resume with a newer one goes on', async ({
+    runs,
+  }) => {
+    await expect(claudeReview(runs, 'clean', {}, { version: '2.1.338' })).rejects.toThrow(
+      'A Claude review needs Claude Code 2.1.339 or newer, and this one is 2.1.338. Update Claude Code, then resume the run.',
+    );
+    await expect(readFile(join(directory, 'log.jsonl'))).rejects.toThrow('ENOENT');
+    expect(await saved()).toMatchObject({ status: 'failed' });
+    const { result } = await claudeReview(runs, 'clean', {}, { resume: true });
+    expect(result).toMatchObject({ ok: true, value: { output: { verdict: 'pass' } } });
+  });
+
+  it('reads the version from the output when discovery finds none', async ({ runs }) => {
+    const init = { type: 'system', subtype: 'init', claude_code_version: '2.1.300' };
+    const binary = await hanging('"subtype":"init"', [init], { version: 'a build of my own' });
+    await expect(claudeReview(runs, 'clean', {}, { binary })).rejects.toThrow(
+      'and this one is 2.1.300. Update Claude Code',
+    );
+  });
+
+  it('shows the plan of a dry run, and answers from a fixture', async ({ runs }) => {
+    const harness = new RehearsalHarness({ kind: 'cli', config: {} } as never);
+    const body = workflow((ctx) => ctx.claude.review('r', { target: { base: 'main' } }));
+    const run = await runs.run(body, options(harness, { rehearsal: {} }));
+    expect(run.output).toMatchObject({ output: { verdict: 'pass', reviewed: { from: base } } });
+    expect(harness.report(run).calls[0]?.plan?.stdin).toContain(`"args":"high ${base}...${head} `);
+    const answered = await runs.run(
+      body,
+      options(new FixtureHarness({ version: 1, calls: [{ step: 'r', output: clean as never }] }), {
+        runId: 'fixture',
+      }),
+    );
+    expect(answered.output).toMatchObject({ output: clean });
   });
 });

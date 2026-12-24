@@ -9,7 +9,8 @@ import { CliHarness, HarnessError } from '../dist/index.js';
 import { materializeInvocation } from '../dist/harnesses/invocation.js';
 import { parseClaude, parseCodex } from '../dist/harnesses/protocol.js';
 import { HarnessStream } from '../dist/harnesses/stream.js';
-import { reviewScenarios, runReviewContract } from './contracts/codex-review.mjs';
+import { claudeReviewScenarios, runClaudeReviewContract } from './contracts/claude-review.mjs';
+import { codexReviewScenarios, runCodexReviewContract } from './contracts/codex-review.mjs';
 import { fakeApi } from './contracts/local-api.mjs';
 import { uuid } from './contracts/review-capture.mjs';
 
@@ -59,7 +60,7 @@ const codexHttpFailures = {
   ],
 };
 const scenarios = review
-  ? reviewScenarios
+  ? [...claudeReviewScenarios, ...codexReviewScenarios]
   : tools
     ? [
         'codex-mcp-tool-success',
@@ -329,7 +330,15 @@ async function assertWebSearchModes() {
 }
 
 try {
-  if (review) await runReviewContract({ directory, execute, sanitize, refresh, selected });
+  // A program without a selected case is not needed.
+  for (const [names, run] of review
+    ? [
+        [claudeReviewScenarios, runClaudeReviewContract],
+        [codexReviewScenarios, runCodexReviewContract],
+      ]
+    : [])
+    if (!selected || names.some((name) => selected.includes(name)))
+      await run({ directory, execute, sanitize, refresh, selected });
   if (scenarios.includes(webSearchModes) && (!selected || selected.includes(webSearchModes)))
     await assertWebSearchModes();
   for (const name of (review ? [] : scenarios).filter(

@@ -72,7 +72,10 @@ export type ReviewAnswer = Readonly<{
    * is `fail` exactly when a finding that is not `preExisting` is `high` or `critical`.
    */
   verdictFrom: 'harness' | 'findings';
-  /** The reviewer's summary; empty when the harness gives none. */
+  /**
+   * The reviewer's summary. Claude gives none, so there it is what the reviewer wrote beside its
+   * findings, such as whether it followed `REVIEW.md`, and mostly empty.
+   */
   summary: string;
   /** The findings, in the harness's order. A harness may stop after a number of them. */
   findings: readonly ReviewFinding[];
@@ -109,7 +112,7 @@ export interface ReviewRequest {
 /**
  * The options of a `review` call on a client with options `O`: those of any other call, with
  * `target` and `focus` in place of the prompt. Codex `images` are left out, because its reviewer
- * takes none.
+ * takes none. What else a built-in reviewer cannot use is refused before anything is spent.
  */
 export type ReviewOptionsOf<O> = O extends unknown
   ? { readonly [K in keyof O as K extends 'prompt' | 'images' ? never : K]: O[K] } & {
@@ -120,10 +123,10 @@ export type ReviewOptionsOf<O> = O extends unknown
     }
   : never;
 
-/** An {@link AgentClient} of a harness whose capabilities say `review: 'native'` (ADR 0072). */
-export interface ReviewingAgentClient<TOptions extends AgentOptions> extends AgentClient<TOptions> {
+/** What a {@link ReviewingAgentClient} has and an ordinary {@link AgentClient} has not. */
+export interface AgentReviewer<TOptions extends AgentOptions> {
   /** Fix every option except the per-call ones, as {@link AgentClient.bind} does. */
-  bind<const B extends BindOptions<TOptions>>(
+  bind<const B extends BindOptions<TOptions> & object>(
     options: B & BindExcess<B, TOptions>,
   ): ReviewingAgentClient<BoundOptionsOf<SelectBranch<TOptions, B>, B>>;
   /**
@@ -146,3 +149,11 @@ export interface ReviewingAgentClient<TOptions extends AgentOptions> extends Age
     >,
   ): Promise<EffectResult<AgentResultOf<Review, P>, TMode>>;
 }
+
+/**
+ * An {@link AgentClient} of a harness whose capabilities say `review: 'native'` (ADR 0072), as
+ * `ctx.claude` and `ctx.codex` are. It is an intersection, not an interface of its own, so that it is
+ * an `Agent` wherever the client without a review is one.
+ */
+export type ReviewingAgentClient<TOptions extends AgentOptions> = AgentReviewer<TOptions> &
+  AgentClient<TOptions>;

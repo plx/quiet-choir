@@ -28,7 +28,8 @@ export async function replay(provider) {
         'utf8',
       ),
     );
-    console.log(`${provider} ${sample.version} (quiet-choir captured fixture)`);
+    const version = process.env['QUIET_CHOIR_FAKE_VERSION'] ?? sample.version;
+    console.log(`${provider} ${version} (quiet-choir captured fixture)`);
     return;
   }
   let stdin = '';
@@ -64,8 +65,10 @@ export async function replay(provider) {
     );
     scenario = rule?.scenario ?? scenario;
   }
-  // `codex exec ... review --base <commit>`: its captures also hold the session files.
-  const review = argv.includes('review');
+  // `codex exec ... review --base <commit>`, whose captures also hold the session files, or a prompt
+  // that has Claude Code start its /code-review with these arguments.
+  const asked = /^\{"skill":"code-review","args":(".*")\}$/mu.exec(stdin)?.[1];
+  const review = argv.includes('review') || asked !== undefined;
   scenario ??= review
     ? `${provider}-review-clean`
     : `${provider}-${schema === undefined ? 'text' : 'structured'}-success`;
@@ -79,6 +82,12 @@ export async function replay(provider) {
       )
     ).replaceAll('/fixture/', review ? `${process.cwd()}/` : '/fixture/'),
   );
+  // The captured agent did as it was asked, for the commits of its own repository.
+  if (asked !== undefined)
+    capture.stdout = capture.stdout.replace(
+      /("skill":"code-review","args":)"[^"]*"/u,
+      (_, call) => call + asked,
+    );
   if (
     (capture.harness ?? capture.provider) !== provider ||
     typeof capture.version !== 'string' ||

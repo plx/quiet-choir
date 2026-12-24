@@ -1,12 +1,14 @@
 # A harness's own code review
 
 `ctx.codex.review(id, options)` runs Codex's built-in code review on commits and returns typed
-findings. The review is one durable step, like any agent call: it has a role, limits, retries, a
-worktree and a usage record. Its instructions are the vendor's, and they change with each release of
-the program. The reasons are in [ADR 0072](decisions/0072-run-a-harness-review-as-a-call.md).
+findings. `ctx.claude.review(id, options)` does the same with Claude Code's `/code-review`. The
+review is one durable step, like any agent call: it has a role, limits, retries, a worktree and a
+usage record. Its instructions are the vendor's, and they change with each release of the program.
+The reasons are in [ADR 0072](decisions/0072-run-a-harness-review-as-a-call.md).
 
-`ctx.claude` has no `review` yet. Claude Code's `/code-review` comes with the same contract in a
-later change (#670).
+**Not tried with a real model yet.** Both reviews were tested against the real programs with a
+scripted model. How Claude Code's review behaves with a real one is open until a person has run
+[the paid script](../CONTRIBUTING.md#paid-experiments) (#670).
 
 ```ts
 import { defineRoster, defineWorkflow, z } from 'quiet-choir';
@@ -17,7 +19,7 @@ export default defineWorkflow({
   version: '1',
   input: z.object({ head: z.string() }),
   output: z.object({ ok: z.boolean(), findings: z.array(z.string()) }),
-  roster: defineRoster({ NativeReviewer: std.roles.CodexNativeReviewer }),
+  roster: defineRoster({ NativeReviewer: std.roles.CodexNativeReviewer }), // or NativeReviewer
   async run(ctx, { head }) {
     const { output: review } = await ctx.roster.NativeReviewer.review(ctx.id('review', head), {
       target: { base: 'origin/main' },
@@ -32,8 +34,9 @@ export default defineWorkflow({
 });
 ```
 
-Use an ordinary call with your own prompt for a special question, such as "does this match the
-issue". `std.roles.Reviewer` and `std.roles.CodexReviewer` are made for that.
+`std.roles.NativeReviewer` is the same role for Claude. Use an ordinary call with your own prompt
+for a special question, such as "does this match the issue". `std.roles.Reviewer` and
+`std.roles.CodexReviewer` are made for that.
 
 ## The target
 
@@ -50,11 +53,10 @@ you can fix the cause and resume:
 - a name that is no commit, or a directory outside a Git working tree;
 - a range without any changed file, because a review of nothing must not say `pass`;
 - a `{ commit }` without a parent, and a `{ base }` that shares no history with HEAD;
-- a `{ commit }` that is a merge. Codex gets only the commit, and Git shows no diff for a merge
-  without conflicts. Review what it brought in with `target: { base: '<merge>^1' }` and
-  `worktree: { base: '<merge>' }`;
-- for `{ base }`, a checkout with changed tracked files. Codex would review them, and the result
-  could not name them. A `worktree` avoids this;
+- a `{ commit }` that is a merge. Git shows no diff for a merge without conflicts. Review what it
+  brought in with `target: { base: '<merge>^1' }` and `worktree: { base: '<merge>' }`;
+- for `{ base }`, a checkout with changed tracked files. Codex would review them and Claude would
+  not, and the result could not name them. A `worktree` avoids this;
 - a repository that Git cannot read, for example with a broken index.
 
 With `{ commit }`, check out that commit, for example with `worktree: { base: commit }`. The
@@ -62,9 +64,9 @@ reviewer reads the files around the change from the checkout. When it is at anot
 gets a warning.
 
 The other options are those of any call: `cwd`, `worktree`, `timeoutMs`, `idleTimeoutMs`, `retry`,
-`onError` and `throwOn`, and on `ctx.codex` itself also the model, the effort and the sandbox. A
-review takes no `prompt`. `focus` is a short extra instruction, as text or as a
-[`Prompt`](prompts.md).
+`onError` and `throwOn`, and on `ctx.codex` and `ctx.claude` themselves also those of a role, such
+as the model and the effort. A review takes no `prompt`. `focus` is a short extra instruction, as
+text or as a [`Prompt`](prompts.md).
 
 ## The result
 
@@ -75,24 +77,28 @@ review takes no `prompt`. `focus` is a short extra instruction, as text or as a
   `high` or `critical`.
 - `complete` is false when part of the review is missing. **A gate must read it together with
   `verdict`**: an incomplete review without findings does not mean a clean change.
-- `summary` is the reviewer's own text.
+- `summary` is the reviewer's own text. Claude gives none, so there it holds only what the reviewer
+  wrote beside its list, such as whether it followed `REVIEW.md`.
 - `findings` each have `title`, `body`, `file` (relative to the repository root), `line`, `endLine`,
   `severity`, `preExisting` and `native`, the harness's own labels.
 - `reviewed` holds the full IDs of the two commits, `from` and `to`.
 
-| `severity` | Codex                                 |
-| ---------- | ------------------------------------- |
-| `critical` | P0                                    |
-| `high`     | P1, or any finding without a priority |
-| `medium`   | P2                                    |
-| `low`      | P3                                    |
+| `severity` | Codex                                 | Claude                                        |
+| ---------- | ------------------------------------- | --------------------------------------------- |
+| `critical` | P0                                    | never                                         |
+| `high`     | P1, or any finding without a priority | `important`, an unknown label, or none        |
+| `medium`   | P2                                    | `pre_existing`, always with `preExisting` set |
+| `low`      | P3                                    | `nit`                                         |
 
-A reviewer stops after some findings. When you fix them and review again, a new round can show more.
+A reviewer stops after some findings. Claude lists the most severe first. How many it may list
+depends on the level and the version: on 2.1.358 at most 10 at effort `low`, 25 at `medium` to
+`xhigh`, and 15 at `max`. When you fix them and review again, a new round can show more.
 
 ## Failures
 
-A failed review has the [kind](harness-controls.md#failure-kinds-of-codex-calls) of any Codex call.
-A used-up usage window is `rate-limit`. With
+A failed review has the kind of any call of its harness, for Codex
+[these](harness-controls.md#failure-kinds-of-codex-calls). A used-up usage window is `rate-limit`,
+unless the account pays for extra usage: the requests are served then, and the review goes on. With
 `throwOn: ['rate-limit', 'overloaded', 'authentication']` it stops the run, and a resume runs the
 review again. A reply that cannot be read as a review is `schema`, so
 `retry: { maxAttempts: 2, on: ['schema'] }` asks once more. It is never a clean review.
@@ -127,6 +133,61 @@ or `review --commit <commit>`. The flags in front are those of an
   unknown.
 - **Refused options.** `images`, and `developer_instructions` and `review_model` in `config`. Codex
   would drop them, or the review sets them itself.
+
+## How Claude runs it
+
+A review needs **Claude Code 2.1.339 or newer**. An older one is refused before anything is spent:
+update it, then resume the run.
+
+The adapter does not send `/code-review` as the prompt. Started that way, the command prints nothing
+until it ends, reports a rate limit as a success and ignores the dollar limit. So a short outer call
+at effort `low` starts it through the `Skill` tool and then says one word. That costs two extra
+requests of some thousand tokens each.
+
+- **The level.** The role's `effort` is the level of the review, `high` when the role has none. The
+  adapter also asks for minor issues and old bugs, which newer models otherwise leave out. What you
+  typed last, and `CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_CODE_SUBAGENT_MODEL` in your environment,
+  do not change a review. The reviewer can start no subagents, so `max` adds little to `xhigh`.
+- **The focus** goes along as one line. A word in it that starts with `--` gets backticks, because
+  the command would take it as a flag.
+- **Only this one call.** The adapter reads the output as it arrives. When the outer agent calls
+  another tool, or passes other arguments, the adapter stops the program at once and the step fails
+  with kind `schema`. What it had spent is then unknown. When the review itself had failed before
+  that, for example with an overload, the step has the kind of that failure.
+- **A finished review is kept.** The findings come from the tool's own result. When only the closing
+  word fails, for example because the budget is used up, the step succeeds with a warning.
+- **When it is not complete.** `complete` is false when Claude did not finish its second look at the
+  change, or when it listed nothing and wrote something else or never read the change. A warning
+  gives the reason.
+- **Access.** The reviewer has `Read`, `Grep`, `Glob` and `Bash`, whatever `tools` and
+  `allowedTools` of the role say. It counts as `read` all the same, which needs no grant, or as the
+  role's own class if that is higher. In the permission mode of a review, Claude Code itself refuses
+  each shell command that does more than read. That is a check of the program and no sandbox of the
+  operating system. The refused commands become a warning.
+- **Limits.** `timeoutMs`, `idleTimeoutMs` and `maxBudgetUsd` hold, and the last request can go over
+  the budget. **`maxTurns` does not limit a review.** The default limits of a call, 5 minutes and
+  $0.50, are too small for most reviews; `std.roles.NativeReviewer` has one hour and $10.
+- **Usage.** Tokens and dollars of the whole review, the outer call included.
+- **Refused options.** `systemPrompt`, `appendSystemPrompt`, `agent` and `agents`, because the
+  reviewer has instructions of its own; `permissionMode` other than `dontAsk`; `disallowedTools`
+  that take away `Bash` or `Skill`; and `onPermissionDenied: 'fail'`.
+
+### Project rules and `REVIEW.md`
+
+In the default `isolation: 'restricted'`, the reviewer looks for `CLAUDE.md` files itself, from
+level `medium` up. It does **not** follow `REVIEW.md`. When the repository has one, the reviewer is
+told to say so, and that line becomes a warning.
+
+With `isolation: 'inherit'` on the role, it follows the `REVIEW.md` files of the default branch of
+`origin`, never those of the change. `origin/HEAD` must be set for that; otherwise a warning says
+how to set it. Such a role loads the settings of the user and the repository, so it counts as `exec`
+and needs a grant when the workflow requires them. **Use it only for changes that you trust**: the
+repository can then run its hooks and allow more commands, and a skill of its own that is named
+`code-review` takes the place of the reviewer.
+
+```ts
+const NativeReviewer = { ...std.roles.NativeReviewer, isolation: 'inherit' } as const;
+```
 
 ## Fixtures and dry runs
 

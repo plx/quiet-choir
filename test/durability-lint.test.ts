@@ -78,21 +78,23 @@ describe('durability lint', () => {
   });
 
   it('treats a review as an effect on every client that has one', () => {
-    // Discarded (24-27) and nested in a step (33-35) on a raw client, a bound agent, a roster entry
-    // and a registered harness; a literal ID in a loop (40, 41, 43) and one that a text call already
-    // uses (45). One ID for each commit is clean.
+    // Discarded (27-32) and nested in a step (38-40) on a raw client, a bound agent, a roster entry
+    // and a registered harness; a literal ID in a loop (45, 46, 48) and one that a text call already
+    // uses (50). One ID for each commit is clean.
     expect(found('review-calls')).toEqual([
-      'QC001@24',
-      'QC001@25',
-      'QC001@26',
       'QC001@27',
-      'QC003@33',
-      'QC003@34',
-      'QC003@35',
-      'QC005@40',
-      'QC005@41',
-      'QC005@43',
+      'QC001@28',
+      'QC001@29',
+      'QC001@30',
+      'QC001@31',
+      'QC001@32',
+      'QC003@38',
+      'QC003@39',
+      'QC003@40',
       'QC005@45',
+      'QC005@46',
+      'QC005@48',
+      'QC005@50',
     ]);
   });
 

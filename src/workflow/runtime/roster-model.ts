@@ -7,8 +7,10 @@ import type {
 } from './harness-model.js';
 import type {
   Agent,
+  AgentReviewer,
   AgentOptions,
   BindOptions,
+  BoundCallOptions,
   BoundOptionsOf,
   ClaudeOptions,
   CodexOptions,
@@ -248,11 +250,11 @@ export interface RosterClaudeBindOptions extends Pick<
 }
 
 /**
- * What `ctx.roster.Name` gives for a Claude entry: an {@link Agent} whose `bind` also appends
- * `allowedTools` rules to the entry's (#745). The bound agent keeps the entry's name, limits,
- * `--profile` overrides and deny rules. Its calls have a call-site capability override: under
- * `requireGrants` they need a run-wide grant, because a named grant covers the entry as declared,
- * and `strictProfiles` refuses them. An agent's own call cannot set `allowedTools`.
+ * What `ctx.roster.Name` gives for a Claude entry: an {@link Agent} that also has `review`, and whose
+ * `bind` also appends `allowedTools` rules to the entry's (#745). The bound agent keeps the entry's
+ * name, limits, `--profile` overrides and deny rules. Its calls have a call-site capability override:
+ * under `requireGrants` they need a run-wide grant, because a named grant covers the entry as
+ * declared, and `strictProfiles` refuses them. An agent's own call cannot set `allowedTools`.
  */
 export type RosterClaudeAgent = {
   /**
@@ -262,13 +264,14 @@ export type RosterClaudeAgent = {
   bind<const B extends RosterClaudeBindOptions & object>(
     options: B & Readonly<Record<Exclude<keyof B, keyof RosterClaudeBindOptions>, never>>,
   ): RosterClaudeAgent;
-} & Agent;
+} & Agent &
+  Pick<AgentReviewer<BoundCallOptions>, 'review'>;
 
 /**
  * What `ctx.roster.Name` gives for entry `E`, typed against the registered harnesses `H`. A decider
  * entry gives a {@link RosterDecider}. An agent entry gives the type `bind` gives for the entry's
  * options ({@link RosterEntryBindOptions}). That is a {@link RosterClaudeAgent} for Claude, the Codex bound
- * client (an `Agent` that also has `review` and takes per-call `images`) for Codex, and for a registered harness `D` a
+ * client (an `Agent` that takes per-call `images`) for Codex, both with `review`, and for a registered harness `D` a
  * `RegisteredAgentClient` over `D`'s own bound call options and capabilities. A both-sides key the
  * schema requires stays required on calls unless the entry sets it, and a text-only registration
  * yields a text-only agent without `object` or a schema-bearing `value`. An entry whose harness is

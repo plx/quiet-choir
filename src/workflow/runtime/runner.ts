@@ -3448,7 +3448,10 @@ export async function runWorkflow<
             harnessInput = resolvedProfile.authored;
             const problem =
               native && reviewing
-                ? reviewOptionProblem(harness, resolvedProfile.options)
+                ? reviewOptionProblem(harness, {
+                    onPermissionDenied: profile.onPermissionDenied,
+                    ...resolvedProfile.options,
+                  })
                 : undefined;
             if (problem !== undefined) throw new ConfigurationError(problem);
             children.authority?.check(profile.name, harness, resolvedProfile.options, registration);
@@ -3858,6 +3861,7 @@ export async function runWorkflow<
                   ? {}
                   : { report: gate, signal: AbortSignal.any([context.signal, gate.overdue]) }),
                 policy: execution.policy,
+                cliVersion,
                 sessionId: attempt.requestedSessionId ?? null,
                 transcriptPath: attempt.transcript?.path ?? null,
                 onSession: async (sessionId) => {
