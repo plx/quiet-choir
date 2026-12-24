@@ -104,6 +104,7 @@ export const worktreeLedgerSchema = z.object({
       state: z.enum(['planned', 'ready', 'removed']),
       outcome: z.enum(['running', 'completed', 'failed']),
       setupPaths: z.array(text).optional(),
+      preparedPaths: z.array(text).optional(),
     }),
   ),
   handles: z.record(
@@ -144,6 +145,14 @@ export interface WorktreeLedger {
        * setup ran or it created none.
        */
       setupPaths?: readonly string[];
+      /**
+       * Everything Git ignores or does not track that preparation put in this shared checkout,
+       * named as `git status --ignored=matching` does, relative to the checkout root. A snapshot
+       * never contains it. Absent for a per-call checkout, and while setup runs: after one that did
+       * not finish, the next preparation counts everything it finds, even if the policy has no setup
+       * any more. So a handle that never had a setup has an empty list.
+       */
+      preparedPaths?: readonly string[];
     }
   >;
   /** Shared checkout identities and latest committed snapshots. */

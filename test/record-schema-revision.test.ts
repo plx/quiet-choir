@@ -123,6 +123,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '27': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 28 (#883) changed only the nested instruction source kinds, so it repeats 27.
   '28': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 29 (#913) changed only the nested worktree cache shape (preparedPaths), so it repeats 28.
+  '29': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -198,6 +200,9 @@ const codexRolesReadDigest = '7a12621aee59823b91b352568dd416dc091026a136072d966b
 // digest(readRun(...)) of the installed agent-definitions fixture, computed on unmodified base d75d88c.
 const agentDefinitionsReadDigest =
   '5803e33101b2b184eec93dc7ab5f93ea931f17038a31d8b87c705711cc6bd4a6';
+// digest(readRun(...)) of the installed prepared-worktree fixture, computed on unmodified main 5645dc3.
+const preparedWorktreeReadDigest =
+  'b7b793daf2c4c078a15d741f0cf56a30fa4816b82070ab7b8d0f443b9e7b3743';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -262,6 +267,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   '28': {
     zod: '4.6.7',
     run: 'c3ea9e088c8e0f815fa0ce4161f706646c618bd0ff47083cd64533f44b4a8465',
+    steps: '4835f00d26b405594a308bbb3b6c6486f60e27886b301a48dbedcefe73660a66',
+  },
+  '29': {
+    zod: '4.6.7',
+    run: '33e8cacbae9a464a77b3b3f2d5242dccb02ad4f29a4f46bdac0e348e7de257bb',
     steps: '4835f00d26b405594a308bbb3b6c6486f60e27886b301a48dbedcefe73660a66',
   },
 };
@@ -1931,7 +1941,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(28);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(29);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -3981,6 +3991,48 @@ describe.each([
     expect(saved.projectInstructions).toEqual([{ harness: 'claude', cwd: '/', sources }]);
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
+  });
+});
+
+describe('records before the prepared files of a handle (#913)', () => {
+  const runId = 'prepared-worktree';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/prepared-worktree-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  const caches = async () =>
+    Object.values((await readRun({ stateDir, runId })).worktrees?.caches ?? {});
+
+  it('read exactly as on main', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(28);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(preparedWorktreeReadDigest);
+    expect(await caches()).toMatchObject([{ setupPaths: ['node_modules'], state: 'ready' }]);
+  });
+
+  it('keep the names that a newer record adds, and refuse other values', async () => {
+    await install();
+    const edit = (preparedPaths: unknown) =>
+      editSnapshot(runId, (raw) => {
+        raw['schemaRevision'] = SUPPORTED_SCHEMA_REVISION;
+        const ledger = raw['worktrees'] as { caches: Record<string, object> };
+        for (const cache of Object.values(ledger.caches)) Object.assign(cache, { preparedPaths });
+      });
+    for (const names of [[], ['.env', 'node_modules']]) {
+      await edit(names);
+      expect(await caches()).toMatchObject([{ preparedPaths: names }]);
+    }
+    for (const bad of ['.env', [1], ['']]) {
+      await edit(bad);
+      await expect(caches()).rejects.toThrow();
+    }
   });
 });
 

@@ -613,7 +613,11 @@ keep their pins. A revision-26 build cannot read a record whose role sets `webSe
 (#883) is nested-only: instruction sources in `harnesses` and `projectInstructions` gain the kind
 `agent-definition`, for the agent definitions that an inherit-mode Claude call can load. Revision-27
 records read and resume unchanged. A revision-27 build cannot read a record that holds such a source
-(`run.incompatible`), and refuses to rewrite any other revision-28 record.
+(`run.incompatible`), and refuses to rewrite any other revision-28 record. Revision 29 (#913) is
+nested-only: the checkout of a `ctx.worktree` handle in `worktrees.caches` gains the optional
+`preparedPaths`, the names of what `worktrees.setup` put there. Revision-28 records read and resume
+unchanged. If such a run still has the checkout, its next step counts every ignored file in it as
+prepared. A revision-28 build refuses to rewrite a revision-29 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

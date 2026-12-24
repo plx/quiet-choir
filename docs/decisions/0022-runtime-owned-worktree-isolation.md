@@ -313,3 +313,40 @@ It would also need locks, ownership and cleanup of its own across runs. The two 
 such a branch, execute-epic-ticket and merge-down, do it in versioned local steps on a persistent
 checkout. Most of that code is their policy: when to refuse, how to rebase and what the push may
 replace. A runtime option would not replace it.
+
+## Amendment: prepared files stay out of every snapshot (#913)
+
+Capture relied on `git add` to leave out what setup made: the recorded untracked paths by an
+exclusion, everything else by the ignore rules. Neither applies to a file that is already in the
+index. An agent that ran `git add --all && git commit` put a linked `node_modules` into the
+snapshot, and one that forced in an ignored `.env`, or removed its ignore rule, put a secret there.
+`ctx.merge` then published it.
+
+- After setup, the runtime lists the ignored names as well as the untracked ones. After staging, it
+  compares the index with the starting commit and puts each listed name back to that commit's state
+  with `git reset <start> --pathspec-from-file=-`. If there was something to put back, the run
+  warns. `setupPaths` keeps its meaning, the untracked names that `git add` passes over.
+- An exclusion of the ignored names in `git add` was the first idea. Git exits with 1 when an
+  exclusion names an ignored file, so every isolated step would fail.
+- Only names are compared. The same content under another name is captured, and an agent that pushes
+  its own commit is not stopped.
+- Ignored files outlive a step on a handle, so the runtime has to tell what setup made from what an
+  earlier step left. Otherwise a build output from one step could not be committed by the next. The
+  cache entry of a handle therefore keeps the prepared names (`preparedPaths`, record schema
+  revision 29), and a preparation lists the checkout before and after setup. The list is removed
+  while setup runs. After an interrupted or failed setup there is none, and everything in the
+  checkout counts as prepared, because a file too few in a snapshot is better than a published
+  secret. Setup is not part of a step's identity, so a resume can come without one. It then uses the
+  saved list, or lists the checkout if there is none. A handle that never had a setup has an empty
+  list, so the two cases stay apart.
+- Setup can also write into what a step left. Before and after setup, the runtime reads the inode,
+  size and change time of each such file, and of everything in such a directory. What differs counts
+  as prepared, a directory as a whole. Comparing only the directory itself would miss a file that
+  setup overwrites or adds further down. The cost is about 1 to 5 seconds for 50,000 files on a busy
+  machine, only for what steps left, and only on a handle with a setup.
+- The names of a per-call checkout are not saved. Each attempt prepares a new checkout, and the
+  ledger is written often, so thousands of ignored build outputs in every call of a map would make
+  the record grow for nothing.
+- Git's output is decoded as UTF-8. A prepared name that is not valid UTF-8 cannot be passed back to
+  Git, so a step fails if such a file is staged. The runtime's own `git add` stages it unless Git
+  ignores it, so setup must not create one without an ignore rule.

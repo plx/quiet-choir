@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   capturePathspecs,
   capturedSymlinks,
+  coveringName,
   rawTreeChanges,
+  stepNames,
   symlinkEscapes,
   untrackedPaths,
 } from '../src/workflow/runtime/worktree-capture.js';
@@ -22,6 +24,36 @@ describe('untrackedPaths', () => {
     ['a missing trailing NUL', '?? last', ['last']],
   ])('%s', (_label, output, expected) => {
     expect(untrackedPaths(output)).toEqual(expected);
+  });
+
+  it('adds the ignored paths on request', () => {
+    const output = ' M file.txt\0?? new/\0!! .env\0!! node_modules/\0';
+    expect(untrackedPaths(output)).toEqual(['new']);
+    expect(untrackedPaths(output, true)).toEqual(['new', '.env', 'node_modules']);
+  });
+});
+
+describe('coveringName', () => {
+  it.each([
+    ['the name itself', 'a/.env', 'a/.env'],
+    ['a file below a named directory', 'deps/x/y.js', 'deps'],
+    ['a name that only starts the same', 'deps2/x', undefined],
+    ['a directory above a name', 'a', undefined],
+    ['another file', 'b.txt', undefined],
+  ])('%s', (_label, path, expected) => {
+    expect(coveringName(path, new Set(['deps', 'a/.env']))).toBe(expected);
+  });
+});
+
+describe('stepNames', () => {
+  it.each([
+    ['everything when nothing was prepared', ['.env', 'dist'], [], ['.env', 'dist']],
+    ['not what an earlier preparation made', ['.env', 'dist'], ['.env'], ['dist']],
+    ['not a directory in place of its prepared file', ['a', 'b'], ['a/.env'], ['b']],
+    ['not a file in place of its prepared directory', ['deps/x.js'], ['deps'], []],
+    ['a file beside a prepared one', ['a/x.js'], ['a/.env'], ['a/x.js']],
+  ])('%s', (_label, left, prior, expected) => {
+    expect(stepNames(left, prior)).toEqual(expected);
   });
 });
 
