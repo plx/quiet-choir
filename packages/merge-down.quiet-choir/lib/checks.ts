@@ -26,7 +26,7 @@ async function readText(path: string): Promise<string | null> {
  * so a manifest edit without a lockfile update invalidates installed dependencies too. Null when
  * either file is missing.
  */
-export async function dependencyKey(context: StepContext, dir: string): Promise<string | null> {
+async function dependencyKey(context: StepContext, dir: string): Promise<string | null> {
   const hashed = await run(context, ['git', 'hash-object', 'package.json', 'package-lock.json'], {
     cwd: dir,
   });
@@ -56,11 +56,6 @@ export async function provisionDependencies(
   await mkdir(join(workdir, 'node_modules'), { recursive: true });
   await writeFile(stamp, hash);
   return { hash, installed: true, failure: null };
-}
-
-/** The dependency stamp of a provisioned worktree, for a review worktree to compare against. */
-export function dependencyStamp(workdir: string): Promise<string | null> {
-  return readText(join(workdir, 'node_modules', STAMP));
 }
 
 /** Where and what {@link checkSuite} runs. A package adds whose worktree it is, such as a PR. */

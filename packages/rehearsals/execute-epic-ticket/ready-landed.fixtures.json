@@ -119,6 +119,17 @@
         "body": "",
         "headline": "Merged #42, which adds the widget for #9."
       }
+    },
+    {
+      "step": "land/codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default",
+      "harness": "codex",
+      "output": {
+        "verdict": "pass",
+        "verdictFrom": "harness",
+        "summary": "I reviewed the change and found no issues.",
+        "findings": [],
+        "complete": true
+      }
     }
   ],
   "exec": [
@@ -992,58 +1003,6 @@
     {
       "step": "land/check/check-0",
       "argvPrefix": ["bash", "-c"],
-      "stdout": ""
-    },
-    {
-      "step": "land/codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
-      "argvPrefix": ["git", "worktree", "remove"],
-      "code": 128,
-      "stdout": "",
-      "stderr": "fatal: not a working tree\n"
-    },
-    {
-      "step": "land/codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
-      "argvPrefix": ["git", "worktree", "prune"],
-      "stdout": ""
-    },
-    {
-      "step": "land/codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
-      "argvPrefix": ["git", "worktree", "add"],
-      "stdout": ""
-    },
-    {
-      "step": "land/codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
-      "argvPrefix": ["git", "hash-object", "package.json", "package-lock.json"],
-      "stdout": "5eedcafe\nb0bacafe\n"
-    },
-    {
-      "step": "land/codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
-      "argvPrefix": ["npm", "ci"],
-      "stdout": "added 300 packages\n"
-    },
-    {
-      "step": "land/codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/review",
-      "argvPrefix": ["sh", "-c"],
-      "stdout": "I reviewed the change and found no issues.\n"
-    },
-    {
-      "step": "land/codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
-      "argvPrefix": ["git", "status"],
-      "stdout": ""
-    },
-    {
-      "step": "land/codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
-      "argvPrefix": ["git", "rev-parse", "HEAD"],
-      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n"
-    },
-    {
-      "step": "land/codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
-      "argvPrefix": ["git", "worktree", "remove"],
-      "stdout": ""
-    },
-    {
-      "step": "land/codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
-      "argvPrefix": ["git", "worktree", "prune"],
       "stdout": ""
     },
     {

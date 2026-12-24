@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -476,6 +476,142 @@ it('leaves the report scenarios out for an adapter that takes no reports', async
     'report-hang',
     'report-exit',
   ]);
+});
+
+/** What the `codex-review-findings` capture holds. */
+const review: ConformanceOptions['review'] = {
+  findings: [
+    { severity: 'high', file: 'math.ts', line: 1 },
+    { severity: 'medium', file: 'math.ts', line: 2 },
+  ],
+};
+const captured = {
+  review: 'codex-review-findings',
+  'review-clean': 'codex-review-clean',
+  'review-unusable': 'codex-review-prose',
+  'review-missing-usage': 'codex-review-findings',
+} as const;
+
+/** The scripted fixture, with the real Codex adapter for a review over a captured one. */
+const codexReviews: ConformanceOptions['fixture'] = async (scenario, probe) => {
+  if (!Object.hasOwn(captured, scenario)) return scripted(undefined)(scenario, probe);
+  const name = captured[scenario as keyof typeof captured];
+  const capture = JSON.parse(
+    readFileSync(new URL(`./fixtures/harness-review/${name}.json`, import.meta.url), 'utf8'),
+  ) as { stdout: string; sessions: { name: string; text: string }[] };
+  // The second session file is the reviewer's, which has the token count.
+  const sessions = scenario === 'review-missing-usage' ? [capture.sessions[0]] : capture.sessions;
+  const binary = await createFakeBinary(
+    'fake-codex',
+    `
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    for await (const _ of process.stdin);
+    const directory = join(process.env.CODEX_HOME, 'sessions');
+    mkdirSync(directory);
+    for (const { name, text } of ${JSON.stringify(sessions)}) writeFileSync(join(directory, name), text);
+    process.stdout.write(${JSON.stringify(capture.stdout)});
+  `,
+  );
+  const { request } = await scripted(undefined)(scenario, probe);
+  return {
+    adapter: new CodexAdapter({
+      binary: binary.path,
+      killGraceMs: 25,
+    }) as unknown as HarnessAdapter,
+    request: {
+      ...request,
+      harness: 'codex',
+      options: { prompt: '', env: { set: { CODEX_HOME: probe.directory } } },
+      cwd: binary.directory,
+      review: { target: 'base', from: 'a', to: 'b', focus: null, root: '/fixture' },
+    },
+    dispose: () => binary.dispose(),
+  };
+};
+
+it(
+  'codex passes the review scenarios with its captured reviews',
+  async () => {
+    await assertHarnessConformance({ ...conformance, review, fixture: codexReviews });
+  },
+  builtinSuiteTimeoutMs,
+);
+
+it.each<[string, HarnessConformanceCase, unknown, RegExp]>([
+  ['loses a finding', 'review', { findings: [] }, /^Conformance scenario review: .*every finding/u],
+  [
+    'lowers a severity',
+    'review',
+    { findings: [{ severity: 'low' }] },
+    /^Conformance scenario review: .*with its severity/u,
+  ],
+  [
+    'invents a finding in a clean review',
+    'review-clean',
+    { findings: [{}] },
+    /^Conformance scenario review-clean: .*no findings/u,
+  ],
+  [
+    'passes a reply that is no review',
+    'review-unusable',
+    { findings: [] },
+    /^Conformance scenario review-unusable: .*took a reply that is no review as pass/u,
+  ],
+  [
+    'reports zero for missing usage',
+    'review-missing-usage',
+    { usage: { inputTokens: 0 } },
+    /^Conformance scenario review-missing-usage: .*inputTokens must stay null/u,
+  ],
+])('fails an adapter that %s', async (_name, broken, change, message) => {
+  const finding = (extra: object) => ({
+    title: 'x',
+    body: '',
+    file: 'math.ts',
+    line: 1,
+    endLine: null,
+    severity: 'high',
+    preExisting: false,
+    native: null,
+    ...extra,
+  });
+  const right: Partial<Record<HarnessConformanceCase, unknown[]>> = {
+    review: [finding({}), finding({ severity: 'medium', line: 2 })],
+    'review-missing-usage': [finding({}), finding({ severity: 'medium', line: 2 })],
+  };
+  const fixture: ConformanceOptions['fixture'] = async (scenario, probe) => {
+    const honest = await scripted(undefined)(scenario, probe);
+    if (!Object.hasOwn(captured, scenario)) return honest;
+    const { findings, usage } = (scenario === broken ? change : {}) as {
+      findings?: object[];
+      usage?: { inputTokens: number };
+    };
+    const answer = {
+      verdict: 'pass',
+      verdictFrom: 'harness',
+      summary: '',
+      findings: findings?.map(finding) ?? right[scenario] ?? [],
+      complete: true,
+    };
+    return {
+      ...honest,
+      adapter: {
+        invoke: () =>
+          Promise.resolve({
+            text:
+              scenario === 'review-unusable' && findings === undefined
+                ? 'It seems fine.'
+                : JSON.stringify(answer),
+            sessionId: null,
+            ...(usage === undefined ? {} : { usage }),
+          }),
+      },
+    };
+  };
+  await expect(assertHarnessConformance({ ...conformance, review, fixture })).rejects.toThrow(
+    message,
+  );
 });
 
 it.each([

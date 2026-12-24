@@ -319,7 +319,8 @@ export async function fakeApi(scenario, options = {}) {
           return json(response, 400, {
             detail: `The '${body.model}' model is not supported when using Codex with a ChatGPT account.`,
           });
-        let step;
+        // A scripted model: the item that answers this request.
+        let step = options.turn?.(body);
         if (scenario === 'codex-mcp-tool-success') {
           step = mcpStep(body);
           if (step.error) return json(response, 400, step.error);

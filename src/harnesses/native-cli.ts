@@ -22,6 +22,7 @@ import { ConfigurationError, serveReport } from '../harness-kit.js';
 import type { ProcessResult } from '../harness-kit.js';
 import { invocationRequest, materializeInvocation, planInvocation } from './invocation.js';
 import type { CliArgumentPlan } from './invocation.js';
+import { codexReviewOutcome } from './codex-review.js';
 import { HarnessStream } from './stream.js';
 import {
   gradeHarnessVersion,
@@ -216,7 +217,8 @@ export class NativeCliHarness implements Harness {
           ? (this.options.claudeBinary ?? 'claude')
           : (this.options.codexBinary ?? 'codex'),
       cwd: request.cwd,
-      stdin: request.options.prompt,
+      // A review has its instructions and its target in the arguments.
+      stdin: request.review ? '' : request.options.prompt,
       timeoutMs: request.options.timeoutMs ?? defaultTimeoutMs,
       idleTimeoutMs: request.options.idleTimeoutMs ?? null,
       maxOutputBytes:
@@ -386,6 +388,12 @@ export class NativeCliHarness implements Harness {
       report === undefined ? input : { ...input, outputSchema: null },
       { codexHome: resolve(plan.cwd, codexHomeOf(environment)) },
     );
+    // What the stream says a failed call used. Codex prints zero tokens for every review, which is no
+    // count.
+    const streamUsage = (): { readonly usage?: AgentUsage } => {
+      const { usage } = stream.protocol;
+      return input.review || usage === null ? {} : { usage };
+    };
     let processResult: ProcessResult | undefined;
     let reports: ReportServer | undefined;
     let ended = false;
@@ -431,7 +439,17 @@ export class NativeCliHarness implements Harness {
       processResult = result;
       // The child has exited, so a private home's refreshed credentials can be written back.
       const warnings = [...result.warnings, ...(await invocation.settle())];
-      const outcome = await stream.finish(result.stderr);
+      const finished = await stream.finish(result.stderr);
+      const home = invocation.env?.['CODEX_HOME'];
+      const outcome =
+        input.review && home !== undefined
+          ? await codexReviewOutcome(finished, {
+              review: input.review,
+              home,
+              sessionId: stream.protocol.sessionId,
+              requestedModel: request.options.model ?? null,
+            })
+          : finished;
       const diagnostics = stream.diagnostics(result.stderr, result.warnings);
       if (
         reports?.listed() === false &&
@@ -465,7 +483,7 @@ export class NativeCliHarness implements Harness {
         diagnostics,
         rawText: stream.protocol.text,
         sessionId: stream.protocol.sessionId,
-        ...(stream.protocol.usage === null ? {} : { usage: stream.protocol.usage }),
+        ...streamUsage(),
         ...(outcome.kind === 'success'
           ? {
               kind: 'process',
@@ -496,7 +514,7 @@ export class NativeCliHarness implements Harness {
           stderr: captured?.stderr ?? '',
           stdout: stream.stdoutTail,
           sessionId: stream.protocol.sessionId,
-          ...(stream.protocol.usage === null ? {} : { usage: stream.protocol.usage }),
+          ...streamUsage(),
           diagnostics: stream.diagnostics(captured?.stderr ?? '', captured?.warnings),
           rawText: stream.protocol.text,
         });
@@ -505,7 +523,7 @@ export class NativeCliHarness implements Harness {
       }
       attachHarnessEvidence(error, {
         sessionId: stream.protocol.sessionId,
-        usage: stream.protocol.usage,
+        usage: streamUsage().usage ?? null,
         diagnostics: stream.diagnostics(captured?.stderr ?? '', captured?.warnings),
         ...boundedResponse(stream.protocol.text),
       });

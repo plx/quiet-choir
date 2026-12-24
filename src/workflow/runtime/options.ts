@@ -130,6 +130,29 @@ export function validateAgentOptions(
   }
 }
 
+/**
+ * Why a built-in harness cannot review with these options, or undefined when it can. Each named
+ * option would be dropped without a word, or would load the configuration that a review leaves out
+ * (ADR 0072). @internal
+ */
+export function reviewOptionProblem(
+  harness: 'claude' | 'codex',
+  options: ClaudeOptions | CodexOptions,
+): string | undefined {
+  if (harness !== 'codex') return undefined;
+  const { images, config } = options as CodexOptions;
+  if (resolveIsolation(options).isolation === 'inherit')
+    return "a Codex review takes no isolation 'inherit': it runs in a private CODEX_HOME without config.toml.";
+  if (images?.length) return 'a Codex review takes no images.';
+  for (const [key, use] of [
+    ['developer_instructions', 'pass the text as focus'],
+    ['review_model', 'set model'],
+  ] as const)
+    if (Object.hasOwn(config ?? {}, key))
+      return `a review sets Codex config ${key} itself; ${use}.`;
+  return undefined;
+}
+
 /** Copy data descriptors while omitting undefined top-level options and the live output schema. @internal */
 export function optionData(options: object, structured: boolean): object {
   const descriptors = Object.getOwnPropertyDescriptors(options);

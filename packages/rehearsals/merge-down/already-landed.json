@@ -1,0 +1,20 @@
+{
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7
+  },
+  "expect": {
+    "status": "blocked",
+    "rebase": {
+      "status": "rebased"
+    },
+    "blocked": {
+      "stage": "rebase",
+      "reason": "the PR changes nothing against origin/main, which may have its commits already; close it, or push what is missing"
+    },
+    "localReviews": [],
+    "rounds": 0,
+    "mergeCommit": null
+  }
+}

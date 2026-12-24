@@ -26,6 +26,7 @@ import type {
 } from './model.js';
 import type { AccessClass } from './profiles-model.js';
 import type { HarnessIsolation } from './agent-isolation.js';
+import type { ReviewRequest, ReviewingAgentClient } from './review-model.js';
 import type {
   claudeCapabilityKeys,
   codexCapabilityKeys,
@@ -50,6 +51,12 @@ export interface HarnessCapabilities {
   readonly sandbox?: boolean;
   /** Informational native-session support; the runtime still starts fresh attempts. */
   readonly sessionResume?: boolean;
+  /**
+   * Whether the harness has a code review of its own (ADR 0072). `'native'` gives the client a
+   * `review` method, and the adapter answers a request that has {@link AgentRequest.review}.
+   * Omission means `'none'`: quiet-choir never imitates a review with a prompt of its own.
+   */
+  readonly review?: 'native' | 'none';
 }
 
 /** Validated agent input with durable attempt identity, independent of a model provider. */
@@ -79,6 +86,13 @@ export interface AgentRequest<O extends AgentOptions = AgentOptions> {
   readonly call: HarnessCall;
   /** Immutable bytes captured by the runtime for built-in image inputs. */
   readonly imageAttachments?: readonly ImageAttachment[];
+  /**
+   * Set for a `review` call, only for a harness with `review: 'native'`. The adapter runs the
+   * harness's own review of these commits and returns a {@link ReviewAnswer} as JSON in
+   * `response.text`; `outputSchema` holds its JSON Schema. The option `prompt` is the focus text, or
+   * empty. A reply that cannot be read as findings must fail with kind `schema`, never pass.
+   */
+  readonly review?: ReviewRequest;
 }
 
 /** One registered adapter; the runtime owns durability, validation and invocation admission. */
@@ -211,6 +225,18 @@ export interface NativeHarnessCapabilities extends HarnessCapabilities {
   readonly structuredOutput: 'native';
 }
 
+/** What a harness declares to give its client the `review` method (ADR 0072). */
+export interface ReviewCapability {
+  /** The harness has a code review of its own. */
+  readonly review: 'native';
+}
+
+/** The contract of a built-in client whose harness also has a code review of its own. */
+export interface ReviewingHarnessCapabilities extends NativeHarnessCapabilities, ReviewCapability {
+  /** The harness has a code review of its own. */
+  readonly review: 'native';
+}
+
 /** The two implicit clients available in every workflow. */
 // A type alias retains a closed key set while satisfying the registry index constraint.
 // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
@@ -226,7 +252,7 @@ export type BuiltInHarnesses = {
   readonly codex: HarnessDefinition<
     'codex',
     CodexOptions,
-    NativeHarnessCapabilities,
+    ReviewingHarnessCapabilities,
     typeof codexCapabilityKeys
   >;
 };
@@ -309,12 +335,15 @@ export type CallOptions<K extends string, D, TStrict extends boolean> = Extract<
   AgentOptions
 >;
 
-/** Client that cannot request structured responses from a text-only registration. */
+/**
+ * The client of one registration: a text-only one cannot request structured responses, and only one
+ * whose capabilities say `review: 'native'` has `review`.
+ */
 export type RegisteredAgentClient<
   O extends AgentOptions,
   C extends HarnessCapabilities,
 > = 'none' extends C['structuredOutput']
-  ? {
+  ? ReviewMethodOf<O, C> & {
       /**
        * Fix every option except the per-call ones and return a text-only agent; see
        * {@link AgentClient.bind} for the merge rules.
@@ -333,4 +362,13 @@ export type RegisteredAgentClient<
         options: O & { readonly schema?: never; readonly onError?: TMode | undefined },
       ): Promise<EffectResult<string, TMode>>;
     }
-  : AgentClient<O>;
+  : [C] extends [ReviewCapability]
+    ? ReviewingAgentClient<O>
+    : AgentClient<O>;
+
+/** The `review` method of a text-only client whose harness has a review, else nothing. */
+export type ReviewMethodOf<O extends AgentOptions, C extends HarnessCapabilities> = [C] extends [
+  ReviewCapability,
+]
+  ? Pick<ReviewingAgentClient<O>, 'review'>
+  : unknown;

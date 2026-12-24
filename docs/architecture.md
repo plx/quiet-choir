@@ -117,6 +117,13 @@ effects. The core resolves roster entries above adapter defaults, call-site poli
 overrides before invoking the adapter, and records per-attempt limits and provenance. `runWorkflow`
 and `readRun` share working-directory and storage resolution.
 
+A harness that declares `review: 'native'` also has `review()`: its own code reviewer, run as an
+ordinary agent effect. The core resolves the target to commits before the adapter is called, and
+owns the result schema, the marker in the identity and the rule that a count of only zeros is
+unknown (`src/workflow/runtime/review.ts` and `review-schema.ts`). The adapter owns how the reviewer
+is started and read (`src/harnesses/codex-review.ts`). See
+[ADR 0072](decisions/0072-run-a-harness-review-as-a-call.md) and [code review](code-review.md).
+
 The plain-data roster publishes a capability manifest without running the body. Strict call sites,
 an opt-in (`strictProfiles: true`), prohibit raw capability replacements. Under the opt-in
 `requireGrants` layer the core preflights write, network and exec grants for roster entries, checks

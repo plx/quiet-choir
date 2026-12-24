@@ -293,8 +293,14 @@ names (a schema that accepts any key, such as `z.looseObject`, is made strict, s
 declare fails validation, and a key its type does not declare fails typecheck), and its object-level
 refinements check each complete call after entry and default merging (roster entries are checked
 field by field); `ctx.agent(name)` infers options and removes structured methods when
-`structuredOutput: 'none'`. Claude/Codex shorthands remain available. A model-service option may be
-called `provider`; the request's harness name identifies the adapter instead.
+`structuredOutput: 'none'`. `review: 'native'` in `capabilities` says that the harness has a code
+review of its own and gives its client `review(id, { target, focus? })`. The adapter then gets
+requests with `review` (`target`, the full commit IDs `from` and `to`, `focus`, the repository
+`root`) and the focus or an empty text as `prompt`. It answers with a `ReviewAnswer` as JSON in
+`text`; the kit exports `reviewAnswerSchema`, which the runtime checks it with, and
+`reviewVerdict(findings)` for a program that gives no verdict. Claude/Codex shorthands remain
+available. A model-service option may be called `provider`; the request's harness name identifies
+the adapter instead.
 
 `HarnessAdapter.invoke(request, signal, invocation?)` performs one attempt. Runtime calls supply the
 optional ownership context. Lookup is `RunOptions.adapters[name]`, then the legacy catch-all
@@ -342,11 +348,15 @@ Import `runProcess`, `createFakeBinary`, and `assertHarnessConformance` from
 precedes input. The streams of a `ProcessRequest` are text. A `CommandProcessRequest` (`capture`
 `truncate`, `head` or `tail`) lets the process finish past its cap, and returns such a stream as
 `{ head, tail, omittedBytes }`. The conformance suite passes the adapter a recording
-`HarnessInvocation` in every scenario and requires caller-supplied fakes for thirteen scenarios, in
+`HarnessInvocation` in every scenario and requires caller-supplied fakes for these scenarios, in
 order: `text`, `structured`, `missing-usage`, `protocol-error` (failure on exit zero),
 `nonzero-stdout`, `abort`, `registration-before-input`, `session`, `transcript`, `timeout`,
-`rate-limit`, `env` and `progress`. The fixture receives `(scenario, probe)`; the probe holds
-absolute paths of marker files the fake writes, so the suite needs no knowledge of your protocol:
+`rate-limit`, `env` and `progress`. With its option `review`, for a harness that declares
+`review: 'native'`, it adds `review`, `review-clean`, `review-unusable` and `review-missing-usage`:
+the findings that the option lists must come back with their severity, file and line, a reply that
+is no review must fail with kind `schema`, and missing usage must stay null. The fixture receives
+`(scenario, probe)`; the probe holds absolute paths of marker files the fake writes, so the suite
+needs no knowledge of your protocol:
 
 - `probe.started`: create it as soon as the fake starts. `registration-before-input` holds
   `trackProcess` open for 250 ms after it appears.

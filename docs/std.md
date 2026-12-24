@@ -92,26 +92,27 @@ spread it to adjust it: `{ ...std.roles.Mechanic, ...std.limits.Long }`. Under `
 every entry above `read` access in a roster needs a grant before the body runs, even one the body
 never calls.
 
-| Role            | Composition                                               | Use                                                         | Access         | Grant |
-| --------------- | --------------------------------------------------------- | ----------------------------------------------------------- | -------------- | ----- |
-| `Clerk`         | `claude.Text` + `tiers.Clerk` + `personas.Clerk`          | Mechanical text work: copy, extract, format                 | `none`         | no    |
-| `Writer`        | `claude.Text` + `tiers.Scribe` + `personas.Scribe`        | Prose from the prompt alone; `expectsToolUse: false`        | `none`         | no    |
-| `Scout`         | `claude.ReadOnly` + `tiers.Copyist` + `personas.Scout`    | A quick, broad survey that returns leads                    | `read`         | no    |
-| `Reader`        | `claude.ReadOnly`                                         | Reads files; the workflow's defaults pick model and effort  | `read`         | no    |
-| `Researcher`    | `claude.Web` + `tiers.Scribe` + `personas.Researcher`     | Web and file research that cites primary sources            | `read+network` | yes   |
-| `Reviewer`      | `claude.ReadOnly` + opus, high + `personas.Reviewer`      | Code review, correctness first                              | `read`         | no    |
-| `Skeptic`       | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Skeptic`  | Refutes a claim; falls back to the prompt's safe default    | `read`         | no    |
-| `Critic`        | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Critic`   | Critiques a draft against its brief with concrete fixes     | `read`         | no    |
-| `Judge`         | `claude.ReadOnly` + `tiers.Judge` + `personas.Judge`      | The final, escalated judgement (opus, xhigh)                | `read`         | no    |
-| `Planner`       | `claude.ReadOnly` + `tiers.Planner` + `personas.Planner`  | Grounded implementation plans                               | `read`         | no    |
-| `Scribe`        | `claude.ReadOnly` + `tiers.Scribe` + `personas.Scribe`    | Prose from given facts; `expectsToolUse: false`             | `read`         | no    |
-| `Editor`        | `claude.Edit`                                             | Edits files; the workflow's defaults pick model and effort  | `write`        | yes   |
-| `Mechanic`      | `claude.Edit` + `tiers.Mechanic` + `personas.Implementer` | Mechanical implementation of a plan                         | `write`        | yes   |
-| `Surgeon`       | `claude.Edit` + `tiers.Surgeon` + `personas.Surgeon`      | Subtle changes; takes over when a mechanic fails            | `write`        | yes   |
-| `CodexReader`   | `codex.ReadOnly`                                          | A Codex reader                                              | `read`         | no    |
-| `CodexReviewer` | `codex.ReadOnly` + `effort: 'high'`                       | A Codex reviewer; prepend `personas.Reviewer` to the prompt | `read`         | no    |
-| `CodexEditor`   | `codex.Edit`                                              | A Codex editor                                              | `write`        | yes   |
-| `CodexMechanic` | `codex.Edit` + `effort: 'high'`                           | A Codex implementer; prepend `personas.Implementer`         | `write`        | yes   |
+| Role                  | Composition                                               | Use                                                         | Access         | Grant |
+| --------------------- | --------------------------------------------------------- | ----------------------------------------------------------- | -------------- | ----- |
+| `Clerk`               | `claude.Text` + `tiers.Clerk` + `personas.Clerk`          | Mechanical text work: copy, extract, format                 | `none`         | no    |
+| `Writer`              | `claude.Text` + `tiers.Scribe` + `personas.Scribe`        | Prose from the prompt alone; `expectsToolUse: false`        | `none`         | no    |
+| `Scout`               | `claude.ReadOnly` + `tiers.Copyist` + `personas.Scout`    | A quick, broad survey that returns leads                    | `read`         | no    |
+| `Reader`              | `claude.ReadOnly`                                         | Reads files; the workflow's defaults pick model and effort  | `read`         | no    |
+| `Researcher`          | `claude.Web` + `tiers.Scribe` + `personas.Researcher`     | Web and file research that cites primary sources            | `read+network` | yes   |
+| `Reviewer`            | `claude.ReadOnly` + opus, high + `personas.Reviewer`      | Code review, correctness first                              | `read`         | no    |
+| `Skeptic`             | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Skeptic`  | Refutes a claim; falls back to the prompt's safe default    | `read`         | no    |
+| `Critic`              | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Critic`   | Critiques a draft against its brief with concrete fixes     | `read`         | no    |
+| `Judge`               | `claude.ReadOnly` + `tiers.Judge` + `personas.Judge`      | The final, escalated judgement (opus, xhigh)                | `read`         | no    |
+| `Planner`             | `claude.ReadOnly` + `tiers.Planner` + `personas.Planner`  | Grounded implementation plans                               | `read`         | no    |
+| `Scribe`              | `claude.ReadOnly` + `tiers.Scribe` + `personas.Scribe`    | Prose from given facts; `expectsToolUse: false`             | `read`         | no    |
+| `Editor`              | `claude.Edit`                                             | Edits files; the workflow's defaults pick model and effort  | `write`        | yes   |
+| `Mechanic`            | `claude.Edit` + `tiers.Mechanic` + `personas.Implementer` | Mechanical implementation of a plan                         | `write`        | yes   |
+| `Surgeon`             | `claude.Edit` + `tiers.Surgeon` + `personas.Surgeon`      | Subtle changes; takes over when a mechanic fails            | `write`        | yes   |
+| `CodexReader`         | `codex.ReadOnly`                                          | A Codex reader                                              | `read`         | no    |
+| `CodexReviewer`       | `codex.ReadOnly` + `effort: 'high'`                       | A Codex reviewer; prepend `personas.Reviewer` to the prompt | `read`         | no    |
+| `CodexNativeReviewer` | `codex.ReadOnly` + `effort: 'high'`, one hour             | Codex's own review of commits, called with `review`         | `read`         | no    |
+| `CodexEditor`         | `codex.Edit`                                              | A Codex editor                                              | `write`        | yes   |
+| `CodexMechanic`       | `codex.Edit` + `effort: 'high'`                           | A Codex implementer; prepend `personas.Implementer`         | `write`        | yes   |
 
 No role in the table has a shell, since an allowlist is project-specific. Three factories in
 `std.roles` give one from `std.bash` rules; `deny` defaults to `std.bash.noPush`:
@@ -134,13 +135,13 @@ and `ShellFragment<T>` the shell a tools list gets. Codex has no standing system
 role carries no persona; prepend the persona's `appendSystemPrompt` to the prompt with
 `std.personas.join`.
 
-`std.rosters.readers` declares the twelve `none` and `read` roles (`Clerk`, `Writer`, `Scout`,
-`Reader`, `Reviewer`, `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`, `CodexReader` and
-`CodexReviewer`; type `ReaderRole`), so it needs no grant. `std.rosters.standard` declares the
-eighteen roles of the table (type `StandardRole`; not the factories) and needs grants for
-`Researcher`, which can contact any host, and for `Editor`, `Mechanic`, `Surgeon`, `CodexEditor` and
-`CodexMechanic`. Neither can be extended with a spread; to add an entry, name the entries to keep
-beside it, from `std.roles` or from either roster
+`std.rosters.readers` declares the thirteen `none` and `read` roles (`Clerk`, `Writer`, `Scout`,
+`Reader`, `Reviewer`, `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`, `CodexReader`,
+`CodexReviewer` and `CodexNativeReviewer`; type `ReaderRole`), so it needs no grant.
+`std.rosters.standard` declares the nineteen roles of the table (type `StandardRole`; not the
+factories) and needs grants for `Researcher`, which can contact any host, and for `Editor`,
+`Mechanic`, `Surgeon`, `CodexEditor` and `CodexMechanic`. Neither can be extended with a spread; to
+add an entry, name the entries to keep beside it, from `std.roles` or from either roster
 ([subsets and supersets](roster.md#subsets-and-supersets)).
 
 ```ts

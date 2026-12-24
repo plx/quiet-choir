@@ -58,4 +58,5 @@ runs. Flag any non-runtime file added under a package root.
 
 `packages:rehearse` checks validation, the package section, every rehearsal (unused fixture rules,
 unexpected command failures, step order, child frames), raw `ctx.claude`/`ctx.codex`/`ctx.agent`
-calls and multi-line literals in `workflows/`. `durability:check` lints the workflow modules.
+calls (except merge-down's Codex review) and multi-line literals in `workflows/`. `durability:check`
+lints the workflow modules.

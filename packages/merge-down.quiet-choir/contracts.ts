@@ -54,10 +54,7 @@ export const MergeDownInput = z.object({
     .string()
     .regex(/^[\w.:-]+$/)
     .default('gpt-6-astra'),
-  codexEffort: z
-    .string()
-    .regex(/^[\w.:-]+$/)
-    .optional(),
+  codexEffort: z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']).optional(),
   maxCodexRounds: z.int().nonnegative().default(3),
   codexRoundsHardCap: z.int().nonnegative().default(5),
   maxCiRepairs: z.int().nonnegative().default(2),
@@ -127,7 +124,7 @@ export type Review = z.output<typeof Review>;
 /** Decisions on threads that arrived after the first review. */
 export const Triage = z.object({ threads: z.array(Thread), notes: z.array(z.string()) });
 
-/** Decisions on a local `codex review`'s findings: fixes, follow-ups or recorded rejections. */
+/** Decisions on the findings of a local Codex review: fixes, follow-ups or recorded rejections. */
 export const CodexTriage = z.object({
   findings: z.array(
     z.object({
@@ -345,11 +342,9 @@ export const MergeDownResult = z.object({
     z.object({
       round: z.int(),
       sha: z.string().nullable(),
+      verdict: z.enum(['pass', 'fail']).nullable(),
       findings: z.int(),
-      priorities: z.record(z.string(), z.int()).nullable(),
-      elapsedSeconds: z.number().nullable(),
-      file: z.string().nullable(),
-      deps: z.string().nullable(),
+      severities: z.record(z.string(), z.int()),
       error: z.string().nullable(),
     }),
   ),

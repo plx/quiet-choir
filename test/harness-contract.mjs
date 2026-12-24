@@ -9,12 +9,15 @@ import { CliHarness, HarnessError } from '../dist/index.js';
 import { materializeInvocation } from '../dist/harnesses/invocation.js';
 import { parseClaude, parseCodex } from '../dist/harnesses/protocol.js';
 import { HarnessStream } from '../dist/harnesses/stream.js';
+import { reviewScenarios, runReviewContract } from './contracts/codex-review.mjs';
 import { fakeApi } from './contracts/local-api.mjs';
+import { uuid } from './contracts/review-capture.mjs';
 
 const refresh = process.argv.includes('--refresh');
 const usage = process.argv.includes('--usage');
 const stream = process.argv.includes('--stream');
 const tools = process.argv.includes('--tools');
+const review = process.argv.includes('--review');
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const mcpServerPath = join(repositoryRoot, 'test', 'contracts', 'mcp-server.mjs');
 const requestedSessionId = '5697cc90-cb47-5a1f-8896-cbf83255e506';
@@ -55,36 +58,39 @@ const codexHttpFailures = {
     'authentication',
   ],
 };
-const scenarios = tools
-  ? [
-      'codex-mcp-tool-success',
-      'codex-tool-call-success',
-      'codex-web-search-success',
-      webSearchModes,
-    ]
-  : usage
-    ? ['codex-usage-success']
-    : [
-        'claude-text-success',
-        'claude-structured-success',
-        'claude-turn-limit',
-        'claude-structured-retries',
-        'claude-api-error',
-        'codex-text-success',
-        'codex-structured-success',
-        'codex-invalid-schema',
-        'codex-reconnect-success',
-        // A stream capture of them would hold the same bytes.
-        ...(stream ? [] : Object.keys(codexHttpFailures)),
-      ];
+const scenarios = review
+  ? reviewScenarios
+  : tools
+    ? [
+        'codex-mcp-tool-success',
+        'codex-tool-call-success',
+        'codex-web-search-success',
+        webSearchModes,
+      ]
+    : usage
+      ? ['codex-usage-success']
+      : [
+          'claude-text-success',
+          'claude-structured-success',
+          'claude-turn-limit',
+          'claude-structured-retries',
+          'claude-api-error',
+          'codex-text-success',
+          'codex-structured-success',
+          'codex-invalid-schema',
+          'codex-reconnect-success',
+          // A stream capture of them would hold the same bytes.
+          ...(stream ? [] : Object.keys(codexHttpFailures)),
+        ];
 assert(
   process.argv
     .slice(2)
     .every(
       (arg) =>
-        ['--refresh', '--stream', '--usage', '--tools'].includes(arg) || arg.startsWith('--cases='),
+        ['--refresh', '--stream', '--usage', '--tools', '--review'].includes(arg) ||
+        arg.startsWith('--cases='),
     ),
-  'Use --refresh, --stream, --usage, --tools and/or --cases=<comma-separated scenario names>.',
+  'Use --refresh, --stream, --usage, --tools, --review and/or --cases=<comma-separated scenario names>.',
 );
 assert(
   !selected || selected.every((name) => scenarios.includes(name)),
@@ -167,16 +173,14 @@ function expiredLogin() {
     last_refresh: '2001-01-01T00:00:00Z',
   };
 }
-function sanitize(text) {
+/** `ids` gives the replacement of a UUID; by default every one becomes the same. */
+function sanitize(text, ids = () => '00000000-0000-4000-8000-000000000000') {
   return text
     .replaceAll(directory, '/fixture')
     .replaceAll(mcpServerPath, '/fixture/mcp-server.mjs')
     .replaceAll(repositoryRoot, '/repo')
     .replaceAll(process.execPath, '/fixture/node')
-    .replace(
-      /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu,
-      '00000000-0000-4000-8000-000000000000',
-    )
+    .replace(uuid, (id) => ids(id))
     .replace(/127\.0\.0\.1:\d+/gu, '127.0.0.1:12345')
     .replace(/sk-(?:ant-)?quiet-choir-fake/gu, '<fake-key>');
 }
@@ -325,9 +329,10 @@ async function assertWebSearchModes() {
 }
 
 try {
+  if (review) await runReviewContract({ directory, execute, sanitize, refresh, selected });
   if (scenarios.includes(webSearchModes) && (!selected || selected.includes(webSearchModes)))
     await assertWebSearchModes();
-  for (const name of scenarios.filter(
+  for (const name of (review ? [] : scenarios).filter(
     (name) => name !== webSearchModes && (!selected || selected.includes(name)),
   )) {
     const provider = name.startsWith('claude') ? 'claude' : 'codex';

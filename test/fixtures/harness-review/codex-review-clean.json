@@ -1,0 +1,18 @@
+{
+  "provider": "codex",
+  "version": "0.180.0",
+  "code": 0,
+  "signal": null,
+  "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000001\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"The change is fine.\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":0,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":0,\"reasoning_output_tokens\":0}}\n",
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"/fixture/codex-home\" under the system temporary directory \"/tmp\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\nWarning: -c/--config for model_reasoning_effort is deprecated. Use --effort <LEVEL>.\n",
+  "sessions": [
+    {
+      "name": "rollout-2026-12-24T17-14-44-00000000-0000-4000-8000-000000000001.jsonl",
+      "text": "{\"type\":\"session_meta\",\"payload\":{\"session_id\":\"00000000-0000-4000-8000-000000000001\",\"id\":\"00000000-0000-4000-8000-000000000001\",\"cli_version\":\"0.180.0\",\"source\":\"exec\"}}\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"thread_id\":\"00000000-0000-4000-8000-000000000001\",\"turn_id\":\"00000000-0000-4000-8000-000000000002\",\"item\":{\"type\":\"ExitedReviewMode\",\"id\":\"00000000-0000-4000-8000-000000000003\",\"review_output\":{\"findings\":[],\"overall_correctness\":\"patch is correct\",\"overall_explanation\":\"The change is fine.\",\"overall_confidence_score\":0.9}},\"started_at_ms\":1798132484496,\"completed_at_ms\":1798132484496}}\n"
+    },
+    {
+      "name": "rollout-2026-12-24T17-14-44-00000000-0000-4000-8000-000000000004.jsonl",
+      "text": "{\"type\":\"session_meta\",\"payload\":{\"session_id\":\"00000000-0000-4000-8000-000000000001\",\"id\":\"00000000-0000-4000-8000-000000000004\",\"parent_thread_id\":\"00000000-0000-4000-8000-000000000001\",\"cli_version\":\"0.180.0\",\"source\":{\"subagent\":\"review\"}}}\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":10,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":3,\"reasoning_output_tokens\":0,\"total_tokens\":13},\"last_token_usage\":{\"input_tokens\":10,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":3,\"reasoning_output_tokens\":0,\"total_tokens\":13},\"last_usage_includes_reasoning\":false,\"model_context_window\":258400}}}\n"
+    }
+  ]
+}

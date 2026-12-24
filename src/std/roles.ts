@@ -19,26 +19,27 @@
  * });
  * ```
  *
- * | Role            | Composition                                                 | Access         |
- * | --------------- | ----------------------------------------------------------- | -------------- |
- * | `Clerk`         | `claude.Text`, `tiers.Clerk`, `personas.Clerk`              | `none`         |
- * | `Writer`        | `claude.Text`, `tiers.Scribe`, `personas.Scribe`            | `none`         |
- * | `Scout`         | `claude.ReadOnly`, `tiers.Copyist`, `personas.Scout`        | `read`         |
- * | `Reader`        | `claude.ReadOnly`                                           | `read`         |
- * | `Researcher`    | `claude.Web`, `tiers.Scribe`, `personas.Researcher`         | `read+network` |
- * | `Reviewer`      | `claude.ReadOnly`, opus at high effort, `personas.Reviewer` | `read`         |
- * | `Skeptic`       | `claude.ReadOnly`, `tiers.Skeptic`, `personas.Skeptic`      | `read`         |
- * | `Critic`        | `claude.ReadOnly`, `tiers.Skeptic`, `personas.Critic`       | `read`         |
- * | `Judge`         | `claude.ReadOnly`, `tiers.Judge`, `personas.Judge`          | `read`         |
- * | `Planner`       | `claude.ReadOnly`, `tiers.Planner`, `personas.Planner`      | `read`         |
- * | `Scribe`        | `claude.ReadOnly`, `tiers.Scribe`, `personas.Scribe`        | `read`         |
- * | `Editor`        | `claude.Edit`                                               | `write`        |
- * | `Mechanic`      | `claude.Edit`, `tiers.Mechanic`, `personas.Implementer`     | `write`        |
- * | `Surgeon`       | `claude.Edit`, `tiers.Surgeon`, `personas.Surgeon`          | `write`        |
- * | `CodexReader`   | `codex.ReadOnly`                                            | `read`         |
- * | `CodexReviewer` | `codex.ReadOnly`, high effort                               | `read`         |
- * | `CodexEditor`   | `codex.Edit`                                                | `write`        |
- * | `CodexMechanic` | `codex.Edit`, high effort                                   | `write`        |
+ * | Role                  | Composition                                                 | Access         |
+ * | --------------------- | ----------------------------------------------------------- | -------------- |
+ * | `Clerk`               | `claude.Text`, `tiers.Clerk`, `personas.Clerk`              | `none`         |
+ * | `Writer`              | `claude.Text`, `tiers.Scribe`, `personas.Scribe`            | `none`         |
+ * | `Scout`               | `claude.ReadOnly`, `tiers.Copyist`, `personas.Scout`        | `read`         |
+ * | `Reader`              | `claude.ReadOnly`                                           | `read`         |
+ * | `Researcher`          | `claude.Web`, `tiers.Scribe`, `personas.Researcher`         | `read+network` |
+ * | `Reviewer`            | `claude.ReadOnly`, opus at high effort, `personas.Reviewer` | `read`         |
+ * | `Skeptic`             | `claude.ReadOnly`, `tiers.Skeptic`, `personas.Skeptic`      | `read`         |
+ * | `Critic`              | `claude.ReadOnly`, `tiers.Skeptic`, `personas.Critic`       | `read`         |
+ * | `Judge`               | `claude.ReadOnly`, `tiers.Judge`, `personas.Judge`          | `read`         |
+ * | `Planner`             | `claude.ReadOnly`, `tiers.Planner`, `personas.Planner`      | `read`         |
+ * | `Scribe`              | `claude.ReadOnly`, `tiers.Scribe`, `personas.Scribe`        | `read`         |
+ * | `Editor`              | `claude.Edit`                                               | `write`        |
+ * | `Mechanic`            | `claude.Edit`, `tiers.Mechanic`, `personas.Implementer`     | `write`        |
+ * | `Surgeon`             | `claude.Edit`, `tiers.Surgeon`, `personas.Surgeon`          | `write`        |
+ * | `CodexReader`         | `codex.ReadOnly`                                            | `read`         |
+ * | `CodexReviewer`       | `codex.ReadOnly`, high effort                               | `read`         |
+ * | `CodexNativeReviewer` | `codex.ReadOnly`, high effort, one hour                     | `read`         |
+ * | `CodexEditor`         | `codex.Edit`                                                | `write`        |
+ * | `CodexMechanic`       | `codex.Edit`, high effort                                   | `write`        |
  *
  * The limits are the capability's (`std.limits.Standard` for read-only roles, `Extended` for
  * editing ones); spread a larger `std.limits` fragment for long tasks. No role has a shell, since
@@ -75,6 +76,7 @@
 import { noPush } from './bash.js';
 import * as claude from './claude.js';
 import * as codex from './codex.js';
+import * as limits from './limits.js';
 import * as personas from './personas.js';
 import * as tiers from './tiers.js';
 
@@ -219,6 +221,22 @@ export const CodexReviewer: typeof codex.ReadOnly & {
   ...codex.ReadOnly,
   effort: 'high',
   description: 'Reviews through a read-only Codex sandbox at high effort; never edits.',
+});
+
+/**
+ * Codex's own code review, for `ctx.roster.Name.review`: a read-only sandbox at high effort, with an
+ * hour for a large change. It takes a target and a short focus, not a prompt; for a review with your
+ * own instructions use {@link CodexReviewer} or {@link Reviewer}.
+ */
+export const CodexNativeReviewer: Omit<typeof codex.ReadOnly, 'timeoutMs'> &
+  Pick<typeof limits.Hour, 'timeoutMs'> & {
+    /** Codex reasoning effort. */
+    readonly effort: 'high';
+  } = Object.freeze({
+  ...codex.ReadOnly,
+  timeoutMs: limits.Hour.timeoutMs,
+  effort: 'high',
+  description: "Runs Codex's own code review on commits in a read-only sandbox; never edits.",
 });
 
 /** `std.codex.Edit` under a role name: a Codex agent in a workspace-write sandbox. */

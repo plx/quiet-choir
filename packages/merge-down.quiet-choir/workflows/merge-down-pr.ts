@@ -59,6 +59,7 @@ import {
   latestMajor,
   leftToCi,
   majorBump,
+  missingDecisions,
   plain,
   reopenNote,
   replyFor,
@@ -238,6 +239,8 @@ export default defineWorkflow({
     });
     const SYNC = synced;
     let reviewHead = SYNC.newHead;
+    // The summary line of the PR's own diff: empty when it changes nothing.
+    let ownStat = SYNC.stat;
     record.rebase = {
       status: SYNC.status,
       forkSource: SYNC.forkSource,
@@ -346,11 +349,19 @@ export default defineWorkflow({
           `rebase kept ${String(verified.value.ownCommits)} of ${String(SYNC.originalCommits)} commits (some became empty); check the history`,
         );
       reviewHead = verified.value.head;
+      ownStat = verified.value.stat;
       Object.assign(record.rebase, {
         resolutions: resolution.value.resolutions,
         concerns: resolution.value.concerns,
       });
     }
+    // Nobody can review a change of nothing: the Codex review refuses it, and so does every resume. A
+    // dependency PR still gets its review, which can close it.
+    if (kind === 'change' && ownStat === '')
+      return blocked(
+        'rebase',
+        `the PR changes nothing against origin/${DEF}, which may have its commits already; close it, or push what is missing`,
+      );
     const rebase = {
       status: SYNC.status,
       upstreamDelta: SYNC.upstreamDelta ?? '',
@@ -363,11 +374,10 @@ export default defineWorkflow({
     const reviewAt = (label: string, sha: string): Promise<LocalReview> =>
       localCodexReview(ctx, {
         label,
-        paths,
         base: DEF,
         sha,
         model: A.codexModel,
-        effort: A.codexEffort ?? null,
+        effort: A.codexEffort,
       });
     const check = (label: string) =>
       runCheck(ctx, ctx.id('check', label), {
@@ -448,27 +458,26 @@ export default defineWorkflow({
       record.localReviews.push({
         round,
         sha: result.sha.slice(0, 12),
-        findings: result.findings,
-        priorities: result.priorities,
-        elapsedSeconds: result.elapsedSeconds,
-        file: result.file,
-        deps: result.deps,
+        verdict: result.verdict,
+        findings: result.findings.length,
+        severities: { ...result.severities },
         error: result.error,
       });
-      if (result.deps === 'missing')
+      if (result.verdict === null) {
         record.notes.push(
-          `local Codex review in round ${String(round)} ran without dependencies (npm ci failed)`,
-        );
-      if (result.error !== null || result.file === null) {
-        record.notes.push(
-          `local Codex review in round ${String(round)} failed (${result.error ?? 'no output'}); proceeding without it`,
+          `local Codex review in round ${String(round)} failed (${String(result.error)}); proceeding without it`,
         );
         return none;
       }
+      if (result.partial)
+        record.notes.push(
+          `local Codex review in round ${String(round)} is not complete; proceeding with the ${String(result.findings.length)} finding(s) it lists`,
+        );
       ctx.log(
-        `Local Codex review r${String(round)}: ${String(result.findings)} finding(s) in ${String(result.elapsedSeconds)}s`,
+        `Local Codex review r${String(round)}: ${result.verdict}, ${String(result.findings.length)} finding(s)`,
       );
-      if (!result.findings) return none;
+      if (!result.findings.length) return none;
+      const { verdict, summary } = result;
       // Note, follow-up and deferred decisions settle a repeat; a fix that Codex reports again may
       // not have worked, so it is checked against the code.
       const deferredKeys = new Map((record.deferredFindings ?? []).map((d) => [d.key, d]));
@@ -481,45 +490,41 @@ export default defineWorkflow({
         ([id, f]) =>
           `- ${id}: ${f.title} (${f.verdict ? `${f.verdict}, ` : ''}${f.disposition}${outcome(id, f.disposition)})`,
       );
-      const ask = (shortfall: { covered: number; ids: string[] } | null) =>
-        R.Reviewer.value(ctx.id('codex-triage', round, shortfall ? 'retry' : 'first'), {
+      const ask = (missing: string[]) =>
+        R.Reviewer.value(ctx.id('codex-triage', round, missing.length ? 'retry' : 'first'), {
           ...place,
           prompt: prompts.TriageLocalReview({
             situation,
             standingNotes,
             sha: result.sha.slice(0, 12),
-            file: result.file ?? '',
-            findings: result.findings,
+            verdict,
+            summary,
+            findings: result.findings.map((f) => ({ ...f })),
             known,
             round,
             ...roundCaps,
-            shortfall,
+            missing,
           }),
           schema: CodexTriage,
         });
-      let triage = await ask(null);
+      let triage = await ask([]);
       if (!triage.ok) return { error: 'triage of the local Codex review returned nothing' };
-      // Every tagged finding needs an entry, or one could merge unhandled. The count can overcount
-      // (a tag quoted in prose), so a shortfall is retried once and then blocks only when triage
-      // returned no finding at all; a partial shortfall is recorded in the notes instead.
-      if (triage.value.findings.length < result.findings) {
-        const covered = triage.value.findings;
+      // Every finding needs a decision under its own number, or one could merge unhandled.
+      let undecided = missingDecisions(result.findings, triage.value.findings);
+      if (undecided.length) {
         ctx.log(
-          `Local Codex triage r${String(round)} covered ${String(covered.length)} of ${String(result.findings)} finding(s); retrying`,
+          `Local Codex triage r${String(round)} left out ${undecided.join(', ')} of ${String(result.findings.length)} finding(s); retrying`,
         );
-        triage = await ask({ covered: covered.length, ids: covered.map((f) => f.id) });
+        triage = await ask(undecided);
         if (!triage.ok)
           return { error: 'triage of the local Codex review returned nothing on retry' };
+        undecided = missingDecisions(result.findings, triage.value.findings);
       }
-      const decided = triage.value;
-      if (!decided.findings.length)
+      if (undecided.length)
         return {
-          error: `triage of the local Codex review covered 0 of ${String(result.findings)} findings`,
+          error: `triage of the local Codex review left out ${undecided.join(', ')} of ${String(result.findings.length)} finding(s) twice`,
         };
-      if (decided.findings.length < result.findings)
-        record.notes.push(
-          `triage of the local Codex review in round ${String(round)} covered ${String(decided.findings.length)} of ${String(result.findings)} tagged finding(s); proceeding with those`,
-        );
+      const decided = triage.value;
       if (decided.notes.length)
         record.triageNotes = [...(record.triageNotes ?? []), ...decided.notes];
       const findings = decided.findings.map((f) => ({
@@ -1179,15 +1184,15 @@ export default defineWorkflow({
       if (late) return blocked('gate', late);
       const codexVerdict = reviewed0.by.find((b) => b.name === 'codex')?.status ?? null;
       ctx.log(
-        `Round ${String(r)}: CI ${IGNORE_CI ? 'not consulted' : ci.status}; Codex ${LOCAL ? (wantCodex ? `local, ${localReview?.error ? 'failed' : `${String(localReview?.findings ?? 0)} finding(s)`}` : 'not run') : String(codexVerdict)}`,
+        `Round ${String(r)}: CI ${IGNORE_CI ? 'not consulted' : ci.status}; Codex ${LOCAL ? (wantCodex ? `local, ${localReview?.error ? 'failed' : `${String(localReview?.findings.length ?? 0)} finding(s)`}` : 'not run') : String(codexVerdict)}`,
       );
       let ciFailed = ci.status === 'failure';
       let failedChecks = ci.failed.map((f) => f.name);
       if (githubCodex && codexVerdict === 'error')
         record.notes.push(`Codex review errored in round ${String(r)}; proceeding on ${gatedOn}`);
-      // GitHub Codex findings arrive as threads; local ones as a review file triaged separately.
+      // GitHub Codex findings arrive as threads; local ones as a review triaged separately.
       const codexFindings = githubCodex && codexVerdict === 'findings';
-      const localFindings = localReview?.error === null && localReview.findings > 0;
+      const localFindings = (localReview?.findings.length ?? 0) > 0;
       // Anything else unanswered: code-scanning threads or alerts, other bots, humans.
       const attention = reviewed.untriagedThreads.length + reviewed.openAlerts.length;
       let needsTriage = codexFindings || attention > 0;

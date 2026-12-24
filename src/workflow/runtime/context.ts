@@ -1,4 +1,4 @@
-import type { AgentClient, AgentOptions, WorkflowContext } from './model.js';
+import type { AgentClient, AgentOptions, ReviewingAgentClient, WorkflowContext } from './model.js';
 import { bindAgent, bindRole, type BindHooks } from './bound-agent.js';
 import type { DecisionBinding } from './decisions.js';
 import type { NameFrame, NameScopes } from './names.js';
@@ -39,16 +39,19 @@ export function bindContext(
     return { markFatal, reject: reject && bind(reject) };
   }
   // A bound agent wraps this prefixed client, never the inner one, so it keeps the prefix; a
-  // rejected bound call launches under the prefix too.
+  // rejected bound call launches under the prefix too. Every client of the runtime has `review`,
+  // which refuses a harness without one; the public types name it only where it works.
   function client<TOptions extends AgentOptions>(
-    inner: AgentClient<TOptions>,
+    prefixed: AgentClient<TOptions>,
     harness: string,
-  ): AgentClient<TOptions> {
+  ): ReviewingAgentClient<TOptions> {
+    const inner = prefixed as ReviewingAgentClient<TOptions>;
     const scoped = scopedHooks(harness);
-    const wrapped: AgentClient<TOptions> = {
+    const wrapped: ReviewingAgentClient<TOptions> = {
       value: bind(inner.value.bind(inner)),
       text: bind(inner.text.bind(inner)),
       object: bind(inner.object.bind(inner)),
+      review: bind(inner.review.bind(inner)),
       bind: (options) => bindAgent(wrapped, options, scoped),
     };
     return wrapped;

@@ -58,6 +58,8 @@ import { filePath } from './files.js';
 import type { ProcessRunner } from './exec-model.js';
 import { commandText, hookCommand } from './configuration-layers.js';
 import { digest } from './json.js';
+import { resolveReview, type ReviewedCommits } from './review.js';
+import type { ReviewTarget } from './review-model.js';
 import { refusedMerge } from './merge-refusal.js';
 import type { HarnessInvocation, StepContext } from './model.js';
 import { rawTreeChanges } from './worktree-capture.js';
@@ -770,6 +772,53 @@ export class WorktreeRehearsal {
         ...(preparation && { preparation }),
       },
     };
+  }
+
+  /**
+   * The commits of a rehearsed review, with the checks of the real one. A name that is no commit is
+   * refused; what depends on the work of earlier steps, such as an empty range, is a warning. A call
+   * with a worktree looks from the commit that its checkout would have. Where the rehearsal has only
+   * placeholders (no process runner, no repository, or a checkout of a placeholder commit), so has the
+   * review.
+   */
+  public async review(
+    target: ReviewTarget,
+    cwd: string,
+    step: StepRecord,
+    invocation: HarnessInvocation,
+  ): Promise<ReviewedCommits> {
+    const { git, readOnly } = this;
+    const { worktree } = step;
+    const repo =
+      worktree === undefined
+        ? await readOnly
+            ?.text(cwd, ['rev-parse', '--show-toplevel'], invocation)
+            .catch((cause: unknown) => {
+              if (cause instanceof CheckpointError || invocation.signal.aborted) throw cause;
+              return null;
+            })
+        : await this.repo(invocation);
+    const head = worktree && (worktree.commit ?? worktree.base);
+    if (!git || !readOnly || !repo || head === placeholderCommit)
+      return {
+        target: target.base === undefined ? 'commit' : 'base',
+        from: placeholderCommit,
+        to: placeholderCommit,
+        root: cwd,
+        // A checkout has its own warning, and nobody reads those of the probe.
+        warnings:
+          readOnly && worktree === undefined
+            ? [`${cwd} is in no Git working tree, so a real review would be refused.`]
+            : [],
+      };
+    // Only a checkout that exists has a status to read.
+    if (head === undefined) await this.refuseLazyFetch(repo, invocation, 'status');
+    return resolveReview(target, {
+      git: head === undefined ? readOnly : git,
+      cwd: worktree === undefined ? cwd : repo,
+      invocation,
+      rehearsal: { head },
+    });
   }
 
   /**

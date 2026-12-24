@@ -18,9 +18,10 @@ node "$QC_CHECKOUT/bin/run.js" workflow execute examples/duet.workflow.ts \
 ```
 
 `--dry-run` invokes no Claude/Codex executable, version discovery, or OS owner-identity probe. The
-only processes it may start are read-only Git commands for worktrees and merges (`git rev-parse`
-resolving a base, `git --version`, `git status`, a merge target's checks and configuration reads;
-see [worktree isolation](#worktree-isolation)), a merge preview's quarantined commands, and commands
+only processes it may start are read-only Git commands for worktrees, merges and
+[review targets](codex.md#codexs-own-code-review) (`git rev-parse` resolving a base,
+`git --version`, `git status`, a merge target's checks and configuration reads; see
+[worktree isolation](#worktree-isolation)), a merge preview's quarantined commands, and commands
 that the workflow declares `live: true`. Checkpoint files live in a private temporary directory
 removed when the executor finishes. The normal/default state directory is not created.
 Typechecking/importing still run normally. **Local callbacks and top-level workflow code execute for

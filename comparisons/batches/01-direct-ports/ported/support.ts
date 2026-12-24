@@ -3,6 +3,7 @@ import {
   z,
   type AgentClient,
   type AgentOptions,
+  type ReviewingAgentClient,
   type WorkflowContext,
   type ClaudeOptions,
 } from 'quiet-choir';
@@ -61,10 +62,19 @@ export function scopedContext(ctx: WorkflowContext, prefix: string): WorkflowCon
       bind: (options) => client(inner.bind(options)),
     };
   }
+  function reviewing<O extends AgentOptions>(
+    inner: ReviewingAgentClient<O>,
+  ): ReviewingAgentClient<O> {
+    return {
+      ...client<O>(inner),
+      review: prefixed(inner.review),
+      bind: (options) => reviewing(inner.bind(options)),
+    };
+  }
   return {
     ...ctx,
     claude: client(ctx.claude),
-    codex: client(ctx.codex),
+    codex: reviewing(ctx.codex),
     exec: Object.assign(prefixed(ctx.exec), { json: prefixed(ctx.exec.json) }),
     readFile: prefixed(ctx.readFile),
     writeFile: prefixed(ctx.writeFile),

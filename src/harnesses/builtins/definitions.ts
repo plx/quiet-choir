@@ -23,7 +23,12 @@ export const codexDefinition: BuiltInHarnesses['codex'] = defineHarness({
   name: 'codex',
   revision: 1,
   options: codexOptionsSchema as z.ZodType<CodexOptions>,
-  capabilities: { structuredOutput: 'native', sandbox: true, sessionResume: false },
+  capabilities: {
+    structuredOutput: 'native',
+    sandbox: true,
+    sessionResume: false,
+    review: 'native',
+  },
   policy: ['timeoutMs', 'idleTimeoutMs', 'retry'],
   capabilityKeys: codexCapabilityKeys,
   access: (options) => controlAccess('codex', options),

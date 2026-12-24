@@ -1,0 +1,18 @@
+{
+  "provider": "codex",
+  "version": "0.180.0",
+  "code": 1,
+  "signal": null,
+  "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000001\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"error\",\"message\":\"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Jan 1st, 2030 12:00 AM.\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"Review was interrupted. Please re-run /review and wait for it to complete.\"}}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Jan 1st, 2030 12:00 AM.\"}}\n",
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"/fixture/codex-home\" under the system temporary directory \"/tmp\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\nWarning: -c/--config for model_reasoning_effort is deprecated. Use --effort <LEVEL>.\n",
+  "sessions": [
+    {
+      "name": "rollout-2026-12-24T17-14-18-00000000-0000-4000-8000-000000000001.jsonl",
+      "text": "{\"type\":\"session_meta\",\"payload\":{\"session_id\":\"00000000-0000-4000-8000-000000000001\",\"id\":\"00000000-0000-4000-8000-000000000001\",\"cli_version\":\"0.180.0\",\"source\":\"exec\"}}\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"thread_id\":\"00000000-0000-4000-8000-000000000001\",\"turn_id\":\"00000000-0000-4000-8000-000000000002\",\"item\":{\"type\":\"ExitedReviewMode\",\"id\":\"00000000-0000-4000-8000-000000000003\",\"review_output\":null},\"started_at_ms\":1798132458225,\"completed_at_ms\":1798132458225}}\n"
+    },
+    {
+      "name": "rollout-2026-12-24T17-14-18-00000000-0000-4000-8000-000000000004.jsonl",
+      "text": "{\"type\":\"session_meta\",\"payload\":{\"session_id\":\"00000000-0000-4000-8000-000000000001\",\"id\":\"00000000-0000-4000-8000-000000000004\",\"parent_thread_id\":\"00000000-0000-4000-8000-000000000001\",\"cli_version\":\"0.180.0\",\"source\":{\"subagent\":\"review\"}}}\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":null}}\n"
+    }
+  ]
+}

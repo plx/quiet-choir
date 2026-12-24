@@ -11,20 +11,24 @@
 // `workflow inspect --json --summary`. A case with `agents: [{ step, role, includes, excludes }]`
 // must run those agent calls as that roster entry and send them a prompt and launch arguments that
 // hold every `includes` text and no `excludes` text, and a case with `logs` must log each of those lines. A case that differs from
-// another one only in its input names that case in `fixtures` instead of copying its fixture file.
+// another one only in its input names that case in `fixtures` instead of copying its fixture file, and
+// `calls` replaces the fixture rules of the agent calls that it names.
 // A case with `fails: { step, kind }` first fails that agent call with an error of this kind, in a
 // durable run: the run must fail there, without a result. Then a rehearsed resume with the unchanged
 // fixtures must make the call again and end as the case named in `fixtures` expects.
+// The runs start in a throwaway repository, where the made-up heads of the fixtures are real commits
+// (rehearsal-repository.mjs).
 // Run after `npm run build`; the CLI runs from dist.
 //
 //   node scripts/rehearse-packages.mjs [case | package/case ...]
 import { execFile } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import ts from 'typescript';
+import { createRehearsalRepository } from './rehearsal-repository.mjs';
 
 const run = promisify(execFile);
 const repository = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -110,13 +114,18 @@ const PACKAGES = [
   root: join(repository, 'packages', p.dir),
   caseDir: join(repository, 'packages', 'rehearsals', p.cases),
 }));
+const scratch = await mkdtemp(join(tmpdir(), 'rehearse-packages-'));
+const target = join(scratch, 'repository');
+
 const problems = [];
 const fail = (message) => problems.push(message);
 
 async function quietChoir(args) {
   try {
     const { stdout } = await run(process.execPath, [cli, ...args], {
-      cwd: repository,
+      cwd: target,
+      // Checkouts of a durable run, and nothing in the developer's own state directory.
+      env: { ...process.env, XDG_STATE_HOME: join(scratch, 'state') },
       maxBuffer: 256 * 1024 * 1024,
     });
     return JSON.parse(stdout);
@@ -175,11 +184,15 @@ async function checkValidate(pkg) {
 // ── Authoring rules ──────────────────────────────────────────────────────────────────────────
 async function checkSources(pkg) {
   // Every agent call goes through ctx.roster (or a team slot filled from it) with a prompts.*
-  // function; codex review is a command effect, not ctx.codex.
+  // function. The one exception is Codex's own review, whose model comes from the run's input, which
+  // a roster entry cannot take; it has no prompt.
   for (const file of await sources(pkg.root)) {
     const text = await readFile(file, 'utf8');
     for (const [index, line] of text.split('\n').entries())
-      if (/\bctx\.(claude|codex)\b|\bctx\.agent\(/.test(line))
+      if (
+        /\bctx\.(claude|codex)\b|\bctx\.agent\(/.test(line) &&
+        !(basename(file) === 'codex.ts' && line.trim() === 'const reviewer = ctx.codex.bind({')
+      )
         fail(
           `${relative(repository, file)}:${String(index + 1)}: raw harness call; use ctx.roster`,
         );
@@ -241,6 +254,7 @@ async function rehearse(pkg, name) {
     agents = [],
     logs = [],
     fixtures = name,
+    calls,
     child,
     fails,
   } = JSON.parse(await readFile(join(pkg.caseDir, `${name}.json`), 'utf8'));
@@ -248,7 +262,19 @@ async function rehearse(pkg, name) {
   try {
     const inputFile = join(root, 'input.json');
     await writeFile(inputFile, JSON.stringify(pkg.input(input, root)));
-    const fixtureFile = join(pkg.caseDir, `${fixtures}.fixtures.json`);
+    let fixtureFile = join(pkg.caseDir, `${fixtures}.fixtures.json`);
+    if (calls) {
+      const rules = JSON.parse(await readFile(fixtureFile, 'utf8'));
+      const replaced = new Set(calls.map((call) => call.step));
+      fixtureFile = join(root, 'replaced.fixtures.json');
+      await writeFile(
+        fixtureFile,
+        JSON.stringify({
+          ...rules,
+          calls: [...calls, ...rules.calls.filter((call) => !replaced.has(call.step))],
+        }),
+      );
+    }
     if (fails) {
       await rehearseFailure(pkg, name, { root, inputFile, fixtureFile, fixtures, fails });
       return;
@@ -411,6 +437,7 @@ for (const pkg of PACKAGES) {
 }
 if (selected.length === 0) fail(`no rehearsal case matches ${wanted.join(', ')}`);
 for (const pkg of PACKAGES) await checkSources(pkg);
+await createRehearsalRepository(target);
 // The workers share one iterator, so each takes the next task when it finishes its last.
 const tasks = [
   ...PACKAGES.map((pkg) => () => checkValidate(pkg)),
@@ -425,6 +452,7 @@ await Promise.all(
     for (const task of tasks) await task();
   }),
 );
+await rm(scratch, { recursive: true, force: true });
 if (problems.length > 0) {
   for (const problem of problems) console.error(problem);
   console.error(`Package rehearsals failed: ${String(problems.length)} problem(s).`);

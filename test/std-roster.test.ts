@@ -686,6 +686,7 @@ const roleTable = {
   Surgeon: ['write', 'claude', 'opus', 'high'],
   CodexReader: ['read', 'codex', undefined, undefined],
   CodexReviewer: ['read', 'codex', undefined, 'high'],
+  CodexNativeReviewer: ['read', 'codex', undefined, 'high'],
   CodexEditor: ['write', 'codex', undefined, undefined],
   CodexMechanic: ['write', 'codex', undefined, 'high'],
 } as const;
@@ -709,6 +710,7 @@ const composition: Record<RoleName, readonly [object, personas.Persona | undefin
   Surgeon: [claude.Edit, personas.Surgeon],
   CodexReader: [codex.ReadOnly, undefined],
   CodexReviewer: [codex.ReadOnly, undefined],
+  CodexNativeReviewer: [{ ...codex.ReadOnly, timeoutMs: 3_600_000 }, undefined],
   CodexEditor: [codex.Edit, undefined],
   CodexMechanic: [codex.Edit, undefined],
 };
@@ -770,7 +772,13 @@ describe('std.roles', () => {
   );
 
   it('carries no Claude keys on a Codex role', () => {
-    for (const name of ['CodexReader', 'CodexReviewer', 'CodexEditor', 'CodexMechanic'] as const)
+    for (const name of [
+      'CodexReader',
+      'CodexReviewer',
+      'CodexNativeReviewer',
+      'CodexEditor',
+      'CodexMechanic',
+    ] as const)
       for (const key of claudeOnlyKeys)
         expect(roles[name], `${name}.${key}`).not.toHaveProperty(key);
   });
@@ -1027,6 +1035,7 @@ describe('std.rosters', () => {
       async run(ctx) {
         expectTypeOf(ctx.roster.Skeptic).toExtend<Agent>();
         expectTypeOf(ctx.roster.CodexReviewer).toExtend<Agent>();
+        expectTypeOf(ctx.roster.CodexNativeReviewer).toHaveProperty('review');
         // @ts-expect-error -- readers holds no editing role.
         expect(ctx.roster.Mechanic).toBeUndefined();
         // @ts-expect-error -- nor the role that can contact any host.

@@ -1,5 +1,5 @@
-import { appendFile, readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 
 function matches(pattern, value) {
   if (typeof pattern !== 'string' || !/^[a-zA-Z0-9*][a-zA-Z0-9._:/*-]{0,199}$/u.test(pattern))
@@ -64,10 +64,20 @@ export async function replay(provider) {
     );
     scenario = rule?.scenario ?? scenario;
   }
-  scenario ??= `${provider}-${schema === undefined ? 'text' : 'structured'}-success`;
+  // `codex exec ... review --base <commit>`: its captures also hold the session files.
+  const review = argv.includes('review');
+  scenario ??= review
+    ? `${provider}-review-clean`
+    : `${provider}-${schema === undefined ? 'text' : 'structured'}-success`;
   if (!/^[a-z0-9-]+$/u.test(scenario)) throw new Error('Invalid capture scenario name.');
   const capture = JSON.parse(
-    await readFile(new URL(`../fixtures/harness/${scenario}.json`, import.meta.url), 'utf8'),
+    // The captured repository is /fixture; the replayed one is where the review runs.
+    (
+      await readFile(
+        new URL(`../fixtures/harness${review ? '-review' : ''}/${scenario}.json`, import.meta.url),
+        'utf8',
+      )
+    ).replaceAll('/fixture/', review ? `${process.cwd()}/` : '/fixture/'),
   );
   if (
     (capture.harness ?? capture.provider) !== provider ||
@@ -92,6 +102,9 @@ export async function replay(provider) {
       }) + '\n',
       { mode: 0o600 },
     );
+  const sessions = join(process.env['CODEX_HOME'] ?? '', 'sessions', '2026', '12', '24');
+  if (capture.sessions?.length) await mkdir(sessions, { recursive: true });
+  for (const { name, text } of capture.sessions ?? []) await writeFile(join(sessions, name), text);
   process.stdout.write(capture.stdout);
   process.stderr.write(capture.stderr);
   process.exitCode = capture.code;

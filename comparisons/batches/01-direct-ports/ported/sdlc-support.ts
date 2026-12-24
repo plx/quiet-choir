@@ -2,6 +2,7 @@ import {
   z,
   type AgentClient,
   type AgentOptions,
+  type ReviewingAgentClient,
   type WorkflowContext,
   type JsonValue,
 } from 'quiet-choir';
@@ -65,5 +66,15 @@ export function withStageAnswer(
       bind: (options) => client(inner.bind(options)),
     };
   }
-  return { ...ctx, claude: client(ctx.claude), codex: client(ctx.codex) };
+  // A code review has no prompt to carry it.
+  function reviewing<O extends AgentOptions>(
+    inner: ReviewingAgentClient<O>,
+  ): ReviewingAgentClient<O> {
+    return {
+      ...client<O>(inner),
+      review: inner.review,
+      bind: (options) => reviewing(inner.bind(options)),
+    };
+  }
+  return { ...ctx, claude: client(ctx.claude), codex: reviewing(ctx.codex) };
 }

@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { tsImport } from 'tsx/esm/api';
 import { CliHarness, defineWorkflow, readRun, runWorkflow, stepId, z } from '../dist/index.js';
 import { packages, repository, sourceExample } from '../scripts/check-skills.mjs';
+import { createRehearsalRepository } from '../scripts/rehearsal-repository.mjs';
 import { fences } from '../scripts/skill-markdown.mjs';
 import { groupCap } from './setup/hang.ts';
 
@@ -276,13 +277,17 @@ async function runCommandRecipe(pkg, directory, target, env) {
     assert.equal(viaZsh.workflow.name, 'farewell');
   }
 
-  // merge-down rehearsed from its clean-land fixtures. The rehearsal input points `root` at a
-  // temporary directory for its state files; the live input's root stays untouched.
+  // merge-down rehearsed from its clean-land fixtures, for a target that has their pull request head.
+  // The rehearsal input points `root` at a temporary directory for its state files; the live input's
+  // root stays untouched.
   const cases = join(repository, 'packages/rehearsals/merge-down');
   const clean = JSON.parse(await readFile(join(cases, 'clean-land.json'), 'utf8'));
   const liveRoot = join(root, 'merge-down-live');
   const rehearsalRoot = await mkdtemp(join(root, 'merge-down-'));
+  const mergeTarget = join(directory, 'rehearsal-repository');
+  await createRehearsalRepository(mergeTarget);
   const mergeDown = {
+    QC_TARGET: mergeTarget,
     QC_WORKFLOW: join(repository, 'packages/merge-down.quiet-choir'),
     QC_WORKFLOW_NAME: 'merge-down-pr',
     QC_FIXTURES: join(cases, 'clean-land.fixtures.json'),

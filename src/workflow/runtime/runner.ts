@@ -228,8 +228,17 @@ import {
   type PolicyOverride,
 } from './policy.js';
 import { OperationTracker } from './tracking.js';
-import { answerBySchema, optionData, validateAgentOptions } from './options.js';
+import {
+  answerBySchema,
+  optionData,
+  reviewOptionProblem,
+  validateAgentOptions,
+} from './options.js';
 import { ReportGate } from './report-gate.js';
+import { resolveReview, reviewCall, reviewUsage, type ReviewedCommits } from './review.js';
+import type { Review, ReviewTarget, ReviewingAgentClient } from './review-model.js';
+import { reviewAnswerSchema, reviewIdentityVersion, reviewSchema } from './review-schema.js';
+import { WorktreeGit } from '../../worktrees/git.js';
 import { promptRoots } from '../prompts/check.js';
 import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
@@ -557,12 +566,13 @@ export interface RunOptions extends WorkflowCodeOptions {
     readonly notice?: (message: string) => void;
   };
   /**
-   * Process integration for worktree Git (provisioning, snapshots, merges) and for what prepares new
-   * checkouts (the copying of ignored files and the hooks), always, and for commands when
-   * `execRunner` is unset; the core never spawns. Under `rehearsal` it serves only
-   * read-only Git (the `git rev-parse` that resolves a synthesized base, `git --version`, a
-   * `git status` of the source checkout, a merge target's `git check-ref-format`, `git worktree
-   * list` and `git symbolic-ref -q`, and configuration reads), a merge preview's `git merge-tree`,
+   * Process integration for worktree Git (provisioning, snapshots, merges), for what prepares new
+   * checkouts (the copying of ignored files and the hooks) and for the Git that resolves a review's
+   * target, always, and for commands when `execRunner` is unset; the core never spawns. Under
+   * `rehearsal` it serves only read-only Git (the `git rev-parse` that resolves a synthesized base,
+   * `git --version`, a `git status` of the source checkout, a merge target's `git check-ref-format`,
+   * `git worktree list` and `git symbolic-ref -q`, a review target's `git merge-base`, and
+   * configuration reads), a merge preview's `git merge-tree`,
    * `git commit-tree` and `git var` against a temporary object directory, plus a command declared
    * `live: true`; every other Git command of a worktree effect is refused before it reaches the
    * runner.
@@ -3161,6 +3171,30 @@ export async function runWorkflow<
       });
     }
 
+    /**
+     * The commits of one review attempt. A dry run makes no checkout and may see a repository that
+     * the real run would not, so its commits come from the rehearsal.
+     */
+    async function resolveCommits(
+      id: string,
+      target: ReviewTarget,
+      directory: string,
+      context: Pick<StepContext, 'signal' | 'attempt'>,
+      step: StepRecord,
+    ): Promise<ReviewedCommits> {
+      const invocation = processInvocation(id, context);
+      if (rehearsalWorktrees) return rehearsalWorktrees.review(target, directory, step, invocation);
+      if (!options.processRunner)
+        throw new ConfigurationError(
+          'A review requires RunOptions.processRunner (for example, NodeProcessRunner).',
+        );
+      return resolveReview(target, {
+        git: new WorktreeGit(options.processRunner),
+        cwd: directory,
+        invocation,
+      });
+    }
+
     // Keyed by registration; a Map (not WeakMap) so draining can release abandoned discovery.
     const metadataRequests = new Map<object, Promise<HarnessMetadata | undefined>>();
     // Project instruction detection, keyed by registration and then by isolation mode, env edits,
@@ -3199,13 +3233,18 @@ export async function runWorkflow<
         throw failure;
       }
     }
-    function client<TOptions extends AgentOptions>(harness: string): AgentClient<TOptions> {
+    // Every client has `review`; a harness without one refuses the call, and its type omits the
+    // method.
+    function client<TOptions extends AgentOptions>(
+      harness: string,
+    ): ReviewingAgentClient<TOptions> {
       function invoke<T, TMode extends ErrorMode, TResult>(
         leaf: string,
-        agentOptions: TOptions & { readonly onError?: TMode | undefined },
+        agentOptions: Omit<TOptions, 'prompt'> & { readonly onError?: TMode | undefined },
         outputSchema: () => z.ZodType<T>,
         structured: boolean,
         select: (result: EffectResult<AgentResult<T>, TMode>) => TResult,
+        reviewing = false,
       ): Promise<TResult> {
         const id = names.qualify(leaf);
         const phase = observations.phase;
@@ -3224,6 +3263,10 @@ export async function runWorkflow<
             );
           if (structured && registration.capabilities.structuredOutput === 'none')
             throw new Error(`Harness ${harness} does not support structured output.`);
+          if (reviewing && registration.capabilities.review !== 'native')
+            throw new ConfigurationError(
+              `Step ${id}: harness ${harness} has no code review of its own. Ask an agent with a prompt instead, for example with the role std.roles.Reviewer.`,
+            );
           const native = harness === 'claude' || harness === 'codex';
           // Top-level option keys of a registered harness; request options are filtered to them.
           const shape =
@@ -3240,8 +3283,11 @@ export async function runWorkflow<
           // spells it as `profile`, so its identity, fingerprints and records are those of a
           // `profile: 'Name'` call before #726.
           const role = roleOf(agentOptions);
+          const { options: callOptions, target: reviewTarget } = reviewing
+            ? reviewCall(id, agentOptions as TOptions)
+            : { options: agentOptions as TOptions, target: undefined };
           const authored: RoleRequest<TOptions> =
-            role === undefined ? agentOptions : { profile: role, ...agentOptions };
+            role === undefined ? callOptions : { profile: role, ...callOptions };
           // The template name is observational (ADR 0064 section 5): it goes to the request
           // summary only, never into identity.
           const promptTemplate = promptTemplateOf(authored);
@@ -3280,6 +3326,11 @@ export async function runWorkflow<
             );
             profile = resolvedProfile.profile;
             harnessInput = resolvedProfile.authored;
+            const problem =
+              native && reviewing
+                ? reviewOptionProblem(harness, resolvedProfile.options)
+                : undefined;
+            if (problem !== undefined) throw new ConfigurationError(problem);
             children.authority?.check(profile.name, harness, resolvedProfile.options, registration);
             schema = outputSchema();
             legacyRequest = jsonValue({
@@ -3371,7 +3422,11 @@ export async function runWorkflow<
                 revision: registration.revision,
                 options: resolvedProfile.options,
                 cwd: resolve(cwd, data.options.cwd ?? '.'),
-                outputSchema: structured ? schemaJson(schema) : null,
+                outputSchema: structured
+                  ? schemaJson(schema)
+                  : reviewing
+                    ? schemaJson(reviewAnswerSchema)
+                    : null,
               },
               `Step "${id}" agent request`,
             ) as unknown as HarnessRequestInput<ClaudeOptions & CodexOptions>;
@@ -3414,6 +3469,11 @@ export async function runWorkflow<
               : profile.onPermissionDenied;
           if (onPermissionDenied === 'fail')
             Object.assign(identity, { onPermissionDenied: digest('fail') });
+          // As written: a resume runs the body again, and HEAD has often moved by then (ADR 0072).
+          if (reviewTarget)
+            Object.assign(identity, {
+              review: digest({ version: reviewIdentityVersion, target: reviewTarget }),
+            });
           const applied = { ...request.options };
           delete applied.retry;
           delete applied.onError;
@@ -3449,9 +3509,28 @@ export async function runWorkflow<
             action: async (context, step, attempt, _release, transcript, reservedPermit) => {
               // A missing adapter rejects as ConfigurationError: never settled or retried.
               const liveAdapter = adapter ?? registry.adapter(registration);
+              const reviewCwd = isolation === undefined ? request.cwd : context.cwd;
+              const reviewed =
+                reviewTarget && (await resolveCommits(id, reviewTarget, reviewCwd, context, step));
+              if (reviewed)
+                attempt.diagnostics = {
+                  ...attempt.diagnostics,
+                  review: jsonValue({ ...reviewTarget, from: reviewed.from, to: reviewed.to }),
+                };
               const liveRequest: HarnessRequest = {
                 ...request,
                 ...(isolation === undefined ? {} : { cwd: context.cwd }),
+                ...(reviewed
+                  ? {
+                      review: {
+                        target: reviewed.target,
+                        from: reviewed.from,
+                        to: reviewed.to,
+                        focus: request.options.prompt || null,
+                        root: reviewed.root,
+                      },
+                    }
+                  : {}),
                 revision: request.revision ?? 1,
                 runId: options.runId,
                 stepId: id,
@@ -3698,6 +3777,11 @@ export async function runWorkflow<
                       }
                       return ended;
                     });
+                  if (reviewed?.warnings.length)
+                    response = {
+                      ...response,
+                      warnings: [...reviewed.warnings, ...(response.warnings ?? [])],
+                    };
                 } finally {
                   gate?.close();
                   permit.release();
@@ -3730,6 +3814,7 @@ export async function runWorkflow<
                 throw idleTimeoutError(error, id, profile.name, execution);
               }
               attempt.usage = normalizeUsage(response.usage, request.options.model ?? null);
+              if (reviewing) attempt.usage = reviewUsage(attempt.usage);
               attempt.sessionId = preserveFirstSessionId(attempt, response.sessionId);
               const evidence = boundedResponse(response.text);
               attempt.response = evidence.rawText;
@@ -3772,10 +3857,17 @@ export async function runWorkflow<
               try {
                 const raw: unknown = gate
                   ? gate.answer(harness, response)
-                  : structured
+                  : structured || reviewing
                     ? JSON.parse(response.text)
                     : response.text;
-                output = schema.parse(raw);
+                output = schema.parse(
+                  reviewed
+                    ? {
+                        ...reviewAnswerSchema.parse(raw),
+                        reviewed: { from: reviewed.from, to: reviewed.to },
+                      }
+                    : raw,
+                );
               } catch (error) {
                 if (error instanceof z.ZodError)
                   attempt.validationIssues = jsonValue(error.issues) as JsonValue[];
@@ -3896,11 +3988,25 @@ export async function runWorkflow<
           (result) => result,
         );
       }
-      const agentClient: AgentClient<TOptions> = {
+      function review<TMode extends ErrorMode = 'throw'>(
+        id: string,
+        agentOptions: Omit<TOptions, 'prompt'> & { readonly onError?: TMode | undefined },
+      ): Promise<EffectResult<AgentResult<Review>, TMode>> {
+        return invoke(
+          id,
+          agentOptions,
+          () => reviewSchema,
+          false,
+          (result) => result,
+          true,
+        );
+      }
+      const agentClient: ReviewingAgentClient<TOptions> = {
         // Cast: the public signatures type the result's worktree from the call's options.
         // agentResultIdentitySchema requires it for every call that passes one, also on replay.
         text: text as AgentClient<TOptions>['text'],
         object: object as AgentClient<TOptions>['object'],
+        review: review as unknown as ReviewingAgentClient<TOptions>['review'],
         value,
         bind: (bound) => bindAgent(agentClient, bound, bindHooks(harness)),
       };

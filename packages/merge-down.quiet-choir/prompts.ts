@@ -87,18 +87,27 @@ export const prompts = definePrompts(import.meta.dirname + '/prompts', {
   },
   TriageLocalReview: {
     file: 'TriageLocalReview.md',
-    description: 'Turn a local codex review into fixes, follow-ups or recorded rejections.',
+    description: 'Turn a local Codex review into fixes, follow-ups or recorded rejections.',
     params: z.object({
       situation: Situation,
       standingNotes,
       sha: z.string(),
-      file: z.string(),
-      findings: z.int(),
+      verdict: z.enum(['pass', 'fail']),
+      summary: z.string(),
+      findings: z.array(
+        z.object({
+          id: z.string(),
+          title: z.string(),
+          severity: z.string(),
+          place: z.string(),
+          body: z.string(),
+        }),
+      ),
       known: z.array(z.string()),
       round: z.int(),
       maxCodexRounds: z.int(),
       hardCap: z.int(),
-      shortfall: z.object({ covered: z.int(), ids: z.array(z.string()) }).nullable(),
+      missing: z.array(z.string()),
     }),
   },
   TriageThreads: {

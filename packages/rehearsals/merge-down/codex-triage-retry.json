@@ -1,0 +1,141 @@
+{
+  "fixtures": "clean-land",
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7
+  },
+  "calls": [
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default",
+      "output": {
+        "verdict": "fail",
+        "verdictFrom": "harness",
+        "summary": "Two problems.",
+        "findings": [
+          {
+            "title": "Handle empty input",
+            "body": "render throws on [P0] input.",
+            "file": "src/widget.ts",
+            "line": 10,
+            "endLine": 10,
+            "severity": "high",
+            "preExisting": false,
+            "native": {
+              "priority": 1
+            }
+          },
+          {
+            "title": "Close the handle",
+            "body": "The file stays open.",
+            "file": "src/widget.ts",
+            "line": null,
+            "endLine": null,
+            "severity": "medium",
+            "preExisting": false,
+            "native": {
+              "priority": 1
+            }
+          }
+        ],
+        "complete": true
+      }
+    },
+    {
+      "step": "codex-triage/0/first",
+      "output": {
+        "findings": [
+          {
+            "id": "F1",
+            "title": "Handle empty input",
+            "verdict": "invalid",
+            "disposition": "note",
+            "severity": "minor",
+            "complexity": "mechanical",
+            "detail": "The caller checks this already.",
+            "plan": "",
+            "files": []
+          }
+        ],
+        "notes": []
+      }
+    },
+    {
+      "step": "codex-triage/0/retry",
+      "output": {
+        "findings": [
+          {
+            "id": "F1",
+            "title": "Handle empty input",
+            "verdict": "invalid",
+            "disposition": "note",
+            "severity": "minor",
+            "complexity": "mechanical",
+            "detail": "The caller checks this already.",
+            "plan": "",
+            "files": []
+          },
+          {
+            "id": "F2",
+            "title": "Close the handle",
+            "verdict": "invalid",
+            "disposition": "note",
+            "severity": "minor",
+            "complexity": "mechanical",
+            "detail": "The caller checks this already.",
+            "plan": "",
+            "files": []
+          }
+        ],
+        "notes": []
+      }
+    }
+  ],
+  "expect": {
+    "status": "merged",
+    "codexReviewsRequested": 0,
+    "localReviews": [
+      {
+        "round": 0,
+        "verdict": "fail",
+        "findings": 2,
+        "severities": {
+          "high": 1,
+          "medium": 1
+        },
+        "error": null
+      }
+    ],
+    "codexFindings": [
+      {
+        "id": "cx0-F1",
+        "verdict": "invalid"
+      },
+      {
+        "id": "cx0-F2",
+        "verdict": "invalid"
+      }
+    ]
+  },
+  "agents": [
+    {
+      "step": "codex-triage/0/first",
+      "role": "Reviewer",
+      "includes": [
+        "verdict is fail, and it lists 2 finding(s)",
+        "F1 (high) Handle empty input\nat src/widget.ts:10\nrender throws on [P0] input.",
+        "F2 (medium) Close the handle\nat src/widget.ts\nThe file stays open."
+      ],
+      "excludes": ["had no entry"]
+    },
+    {
+      "step": "codex-triage/0/retry",
+      "includes": ["Your previous answer had no entry for F2."]
+    },
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default",
+      "includes": ["review\n--base", "read-only", "review_model=\"gpt-6-astra\""]
+    }
+  ],
+  "logs": ["Local Codex triage r0 left out F2 of 2 finding(s); retrying"]
+}

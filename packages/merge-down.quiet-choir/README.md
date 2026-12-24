@@ -13,7 +13,7 @@ documents the behavior this port keeps. The native script was removed in
 (commit 657334c).
 
 It rebases the PR onto the default branch in a dedicated worktree, reviews it against its issue
-(with a local `codex review`), triages its review threads, fixes what is in scope, files follow-ups
+(with a local Codex review), triages its review threads, fixes what is in scope, files follow-ups
 for what is not, gates on CI and the reviewers, merges at the gated head (a squash unless
 `mergeMethod` says otherwise), and records what happened on the issue.
 
@@ -61,9 +61,9 @@ node bin/run.js workflow execute packages/merge-down.quiet-choir \
 - When an agent call fails because the usage window is used up (`rate-limit`), the provider is
   `overloaded` or the login has expired (`authentication`), the run fails there instead of ending
   `blocked` or going on without the agent. Wait for the window or sign in again, then resume it with
-  the same command. Any other failure of an agent still selects the documented fallback. The local
-  Codex review is a command, not an agent call: when it fails, the run goes on without it and notes
-  that, whatever the reason.
+  the same command. Any other failure of an agent still selects the documented fallback: after a
+  failed local Codex review the run goes on without it, and notes that. The local Codex review is an
+  agent call too, so a used-up Codex window stops the run, and the resume reviews the head again.
 - Read the ledger record with `node bin/run.js workflow inspect merge-down-pr-<PR> --json` (the
   run's `output`).
 - A zero-publish rehearsal of a real PR: the same command with `"until":"review"` in the input and a
@@ -164,14 +164,20 @@ the changes listed in the log and excerpt so the repair commits or discards them
 may delete an untracked file with `git clean -f -- <path>`), and a HEAD that moves while the suite
 runs fails as `HEAD moved`.
 
-The local Codex review is a command effect, not an agent call:
-`codex review --base origin/<default>` with the native `-c model`, `review_model`,
-`sandbox_mode="workspace-write"` and effort settings, in a throwaway worktree at the reviewed SHA
-under `state/pr-N/review-<sha12>` (dependencies cloned copy-on-write when package.json and the
-lockfile match, else `npm ci`), with a 54-minute deadline, and removed in a `finally`, after a
-failed setup too. Its IDs are keyed by round, SHA, model and effort, so a resume reuses a finished
-review; the runtime's process lifecycle replaces the native start, wait, stop and reap subcommands.
-Tags are counted in pure code.
+The local Codex review is Codex's own reviewer as an agent step, `ctx.codex.review` (ADR 0072), on
+what the head adds to `origin/<default>`. It runs in a checkout of its own at the reviewed SHA, with
+a 54-minute deadline and in a read-only sandbox, so it runs no tests and installs no dependencies;
+the check suite runs beside it. `workflow inspect` shows its model, limits and tokens. Its step ID
+holds the round, SHA, model and effort, so a resume reuses a finished review.
+
+`Reviewer` triages the findings by number, F1 to Fn, and has to return a decision for each number.
+It is asked once more for the numbers it left out; when some are still missing, the run blocks. A
+review that cannot be read, or that is not complete and lists nothing, is a failed review and never
+a clean one: `notes` says that the run went on without it, and after a failed first review the
+gate's first round reviews the head again. An incomplete review with findings gates on them, and
+`notes` says that it was not complete. A PR that changes nothing against `origin/<default>`, for
+example because its commits are there already, has nothing to review: it is `blocked` at `rebase`
+before any review starts. A dependency PR still gets its own review, which can close it.
 
 A red CI run is judged by CI, not by the fixer. When the gate has nothing else to do, it first
 re-runs the failed jobs once. Otherwise the failure goes to the fixer with the round's threads, and
@@ -191,9 +197,9 @@ A merge always needs green CI at the gated head (unless `ci` is `ignore`).
 | `root`               | `<main checkout>-merge-down-package` | Directory for `worktree/` and `state/`.                                                                                                                                                                             |
 | `until`              | `merge`                              | `prepare`, `review`, `fix` or `merge`. Anything before `merge` publishes nothing.                                                                                                                                   |
 | `codex`              | `auto`                               | `auto`, `always` or `never`, as natively.                                                                                                                                                                           |
-| `codexMode`          | `local`                              | `local` (`codex review`) or `github` (comment `@codex review` and wait for the Codex app).                                                                                                                          |
-| `codexModel`         | `gpt-6-astra`                        | Model of the local review (`model` and `review_model`).                                                                                                                                                             |
-| `codexEffort`        | Codex's configuration                | Reasoning effort of the local review.                                                                                                                                                                               |
+| `codexMode`          | `local`                              | `local` (Codex's own reviewer) or `github` (comment `@codex review` and wait for the Codex app).                                                                                                                    |
+| `codexModel`         | `gpt-6-astra`                        | Model of the local review.                                                                                                                                                                                          |
+| `codexEffort`        | Codex's default for the model        | Reasoning effort of the local review: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`.                                                                                                                 |
 | `maxCodexRounds`     | 3                                    | Base number of Codex re-reviews; past it only while the latest round found a valid major or blocker.                                                                                                                |
 | `codexRoundsHardCap` | 5                                    | Upper bound on Codex re-reviews; the gate also stops after `codexRoundsHardCap + 3` rounds.                                                                                                                         |
 | `maxCiRepairs`       | 2                                    | CI repair attempts.                                                                                                                                                                                                 |
@@ -312,8 +318,9 @@ npm run build && npm run packages:rehearse
 ```
 
 [`scripts/rehearse-packages.mjs`](../../scripts/rehearse-packages.mjs) validates the package and
-checks its `package` section, refuses `ctx.claude`, `ctx.codex` and `ctx.agent(` in the package and
-any multi-line literal in `workflows/`, and rehearses the cases in
+checks its `package` section, refuses `ctx.claude`, `ctx.codex` and `ctx.agent(` in the package
+(except for the Codex review, whose model comes from the input) and any multi-line literal in
+`workflows/`, and rehearses the cases in
 [`packages/rehearsals/merge-down/`](../rehearsals/merge-down) (kept outside the package root, which
 is fingerprinted) with `execute --dry-run --harness fixture:<case>.fixtures.json`: `clean-land` (a
 stacked PR retargeted to `main` with nothing to push, noted, merged in round 1; the report scribe is
@@ -341,23 +348,33 @@ whose failed jobs were already re-run: the gate still waits, records the flake a
 `land-red-ci` (a CodeQL check that settles without alerts and green CI at the gate, but the
 land-time wait sees red: blocked at `land`, no merge), `land-required-check` (a required check that
 the gate and the land-time wait see green is missing from the land guards' rollup: blocked at
-`land`, no merge), `fork-head` (a PR whose head is in a fork: blocked at `prepare` before any git
-command or push), `land-retry` (the first merge attempt passes its guards but its PUT fails; the
-retry rereads them, finds a new unanswered thread and blocks at `land` without a second PUT),
-`multi-issue` (a PR that closes three issues of its repository and one of another: reviewed against
-its own three, of which land confirms two and leaves the one whose closing reference is gone by the
-merge), `multi-issue-keep-open` (the review finds one of them unfinished: blocked at `review` before
-any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed and whose body names an issue
-that does not exist: no CI wait or rollup read, merged without a linked issue and with the note that
-CI was not consulted), `ci-ignore-codex-limit` (the same PR with `maxCodexRounds: 1`: the fix of a
-finding from the last Codex round is noted as gated on the local check suite only), `toolchain`
-(`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer run as `Reviewer` and
-`Mechanic` and get its shell rules and guidance and no npm ones), and `rate-limited-review` (the
-reviewer's usage window is used up: the run fails at `review` instead of ending `blocked`, and its
-resume ends as `stop-at-fix` does). Every agent call and command is answered by its fixtures
+`land`, no merge), `already-landed` (the rebase drops the PR's only commit, because `main` has it:
+blocked at `rebase` before any agent call), `fork-head` (a PR whose head is in a fork: blocked at
+`prepare` before any git command or push), `land-retry` (the first merge attempt passes its guards
+but its PUT fails; the retry rereads them, finds a new unanswered thread and blocks at `land`
+without a second PUT), `multi-issue` (a PR that closes three issues of its repository and one of
+another: reviewed against its own three, of which land confirms two and leaves the one whose closing
+reference is gone by the merge), `multi-issue-keep-open` (the review finds one of them unfinished:
+blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed
+and whose body names an issue that does not exist: no CI wait or rollup read, merged without a
+linked issue and with the note that CI was not consulted), `ci-ignore-codex-limit` (the same PR with
+`maxCodexRounds: 1`: the fix of a finding from the last Codex round is noted as gated on the local
+check suite only), `toolchain` (`fix-round`'s fixtures with a `toolchain` input: the reviewer and
+the fixer run as `Reviewer` and `Mechanic` and get its shell rules and guidance and no npm ones),
+`rate-limited-review` (the reviewer's usage window is used up: the run fails at `review` instead of
+ending `blocked`, and its resume ends as `stop-at-fix` does), `rate-limited-codex` (the Codex window
+is used up: the run fails at the Codex review, and its resume reviews the head and ends as
+`clean-land` does), `incomplete-codex-review` (`clean-land`, but the first Codex review is not
+complete and lists nothing: it is noted as failed, and round 1 reviews the head again), and
+`codex-triage-retry` (`clean-land` with two Codex findings, of which the first triage answers one:
+it is asked again for the other). Every agent call and command is answered by its fixtures
 (`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case
 lists in `failures`, and a case's `order` lists steps that must start in that order (the retarget
 before the push). It runs in `npm run check` and in the Package rehearsals CI job.
+
+The script starts the runs in a throwaway repository, where the made-up heads of the fixtures are
+real commits: a dry run looks up the head of the local Codex review with Git. Start a rehearsal of
+your own from fixtures in a repository that has the head commit, or outside any repository.
 
 ## Measurements
 
@@ -392,9 +409,6 @@ TypeScript. The prose moved out of the control flow nearly unchanged in size.
 
 ## API follow-ups
 
-Awkwardness met in the port, filed against the ADRs rather than worked around here, under the
-follow-up epic #594:
-
-| Gap                                                                         | ADR  | Issue |
-| --------------------------------------------------------------------------- | ---- | ----- |
-| The Codex harness has no review mode, so `codex review` is a command effect | 0063 | #670  |
+The gaps met in the port were filed against the ADRs, under the follow-up epic #594, rather than
+worked around here. The last one, a command for Codex's review, went away with `ctx.codex.review`
+(ADR 0072).

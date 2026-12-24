@@ -14,10 +14,60 @@ import {
   type DeadlineOutcome,
   type ErrorMode,
   type PollContext,
+  type IsolatedAgentResult,
   type PollOutcome,
+  type Review,
   type Settled,
   type WorkflowContext,
 } from '../../src/index.js';
+
+const reviewed = {
+  ...{ revision: 1, options: z.object({ prompt: z.string() }) },
+  capabilities: { structuredOutput: 'none', review: 'native' },
+} as const;
+
+/** Only a harness that declares a review has the method, and it takes a target instead of a prompt. */
+export const reviews = defineWorkflow({
+  name: 'reviews',
+  version: '1',
+  input: z.null(),
+  output: z.null(),
+  harnesses: [
+    defineHarness({ ...reviewed, name: 'own' }),
+    defineHarness({ ...reviewed, name: 'none', capabilities: { structuredOutput: 'native' } }),
+  ],
+  async run(ctx) {
+    const target = { base: 'main' };
+    const { output } = await ctx.codex.review('r', { target, focus: 'x', model: 'm' });
+    const verdict: 'pass' | 'fail' = output.verdict;
+    // Findings are data that a later step can take as its input.
+    await ctx.step('s', { input: output.findings, schema: z.null(), run: () => null });
+    const isolated: IsolatedAgentResult<Review> = await ctx.codex
+      .bind({ model: 'm' })
+      .review('w', { target: { commit: 'HEAD' }, worktree: true, timeoutMs: 1 });
+    const settled = await ctx.codex.review('t', { target, onError: 'return' });
+    if (!settled.ok) keep(settled.error.kind);
+    await ctx.agent('own').review('o', { target });
+    await ctx.agent('own').bind({}).review('b', { target });
+    // Each rejected call fits on one line, as in polls().
+    // @ts-expect-error A review has a target instead of a prompt.
+    await ctx.codex.review('p', { target, prompt: 'x' });
+    // @ts-expect-error A review needs a target.
+    await ctx.codex.review('n', { focus: 'x' });
+    // @ts-expect-error A target is a base or a commit, not both.
+    await ctx.codex.review('2', { target: { base: 'a', commit: 'b' } });
+    // @ts-expect-error Codex's reviewer takes no images.
+    await ctx.codex.review('i', { target, images: ['a.png'] });
+    // @ts-expect-error A bound agent keeps its model.
+    await ctx.codex.bind({ model: 'm' }).review('m', { target, model: 'n' });
+    // @ts-expect-error A harness without a review of its own has no such method.
+    keep(ctx.agent('none').review);
+    // @ts-expect-error A text-only harness with a review still has no schema calls.
+    keep(ctx.agent('own').object);
+    keep(verdict, isolated);
+    return null;
+  },
+});
 
 /** Marks compile-only bindings as used without the `void` operator. */
 function keep(...values: unknown[]): unknown[] {

@@ -45,7 +45,8 @@ export const addedEntries: readonly string[] = [
  * - `config --name-only --get-regexp <pattern>`, which lists configuration names, and
  *   `config --type=bool --get <name>`, which reads one boolean.
  * - `ls-files --stage -z`, which lists the index's entries (the rehearsal finds gitlinks in it).
- * - `merge-base --is-ancestor <commit> <commit>`, which compares two commits (#768).
+ * - `merge-base --is-ancestor <commit> <commit>`, which compares two commits (#768), and
+ *   `merge-base <commit> <commit>`, which finds where a reviewed branch started (#670).
  * - The search for untracked files that a checkout merge would overwrite (#759): what one commit
  *   adds to another, `diff-tree -r -z --no-renames --diff-filter=A <commit> <commit>`, and which of
  *   the given paths Git does not track, `ls-files --others -z -- <path>...`.
@@ -91,7 +92,9 @@ function readOnlyCommand(args: readonly string[]): boolean {
         args.slice(addedEntries.length).every(operand)
       );
     case 'merge-base':
-      return args.length === 4 && first === '--is-ancestor' && operand(second) && operand(third);
+      return first === '--is-ancestor'
+        ? args.length === 4 && operand(second) && operand(third)
+        : args.length === 3 && operand(first) && operand(second);
     case 'config':
       return (
         args.length === 4 &&
@@ -105,7 +108,7 @@ function readOnlyCommand(args: readonly string[]): boolean {
 
 /** The forms {@link readOnlyCommand} accepts, as its refusal names them. */
 const readOnlyForms =
-  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=no|normal --no-renames, ls-files --stage -z, ls-files --others -z -- <path>..., merge-base --is-ancestor <commit> <commit>, diff-tree -r -z --no-renames --diff-filter=A <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
+  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=no|normal --no-renames, ls-files --stage -z, ls-files --others -z -- <path>..., merge-base [--is-ancestor] <commit> <commit>, diff-tree -r -z --no-renames --diff-filter=A <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
 
 /**
  * Quote one `GIT_ALTERNATE_OBJECT_DIRECTORIES` entry as a C-style string when Git would otherwise
@@ -141,7 +144,7 @@ export class WorktreeGit {
   /**
    * @param mode - `true` refuses, before it reaches the runner, every command except `rev-parse`,
    * `--version`, a `config --name-only --get-regexp` listing, a `config --type=bool --get` read, an
-   * `ls-files --stage -z` index listing, a `merge-base --is-ancestor <commit> <commit>` comparison,
+   * `ls-files --stage -z` index listing, a `merge-base [--is-ancestor] <commit> <commit>` comparison,
    * the search for untracked files in a merge's way ({@link addedEntries} and `ls-files --others -z --
    * <path>...`) and the exact merge target checks (`check-ref-format <ref>`, `symbolic-ref -q <ref>`,
    * `worktree list --porcelain -z` and `status --porcelain --untracked-files=no --no-renames`, or

@@ -11,6 +11,7 @@ import { readFileResultSchema, writeFileResultSchema } from '../src/workflow/run
 import { agentIdentity } from '../src/workflow/runtime/identity.js';
 import { digest } from '../src/workflow/runtime/json.js';
 import { approvalSchema } from '../src/workflow/runtime/question-schema.js';
+import { reviewIdentityVersion, reviewSchema } from '../src/workflow/runtime/review-schema.js';
 import { schemaJson } from '../src/workflow/runtime/schema.js';
 import {
   mergeResultIdentitySchema,
@@ -518,6 +519,18 @@ describe('agent result identity wrapper', () => {
       'registered harness agent identity',
       digest(identity),
       '75d2ba829239b9c070e44dd0890c4a6b5d4cc04b4819f9d1048dec6f5de74a0c',
+    );
+  });
+});
+
+describe('review result', () => {
+  // A changed result shape or marker makes every saved review run again (ADR 0072).
+  it('pins the JSON Schema and the marker that a review step puts into its identity', () => {
+    pinned('review marker', reviewIdentityVersion, 'review/1');
+    pinned(
+      'review result wrapper',
+      digest(schemaJson(agentResultIdentitySchema(reviewSchema, false))),
+      '263b931c1ea680df4947a15a171139329f63288bc95a4bac30061cae5287a2bd',
     );
   });
 });

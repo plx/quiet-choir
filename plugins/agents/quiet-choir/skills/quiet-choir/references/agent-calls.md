@@ -7,7 +7,8 @@ just the answer: text without `schema`, or a locally validated value with `schem
 result and effect identity. Use `onError: 'return'` for a durable `Settled` outcome; cancellation,
 checkpoint, and pre-launch configuration failures still reject. Add
 `throwOn: ['rate-limit', 'overloaded', 'authentication']` so that a used-up usage window or an
-expired login is not saved as that outcome. See
+expired login is not saved as that outcome. On Codex, `review` runs the harness's own code review on
+commits ([Codex](codex.md#codexs-own-code-review)). See
 [failure handling](workflow-authoring.md#failure-handling).
 
 ## Shared options and enforcement

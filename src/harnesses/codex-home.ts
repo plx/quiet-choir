@@ -19,9 +19,10 @@ import { pidState, processIdentity } from '../processes/identity.js';
 import { syncDirectory, syncHandle } from '../workflow/runtime/storage-io.js';
 
 /*
- * Private CODEX_HOME for `instructions: 'none'` calls (ADR 0031). The child sees a fresh 0700
- * directory holding only a 0600 copy of the real auth.json, so Codex finds no user AGENTS.md,
- * skills or memories. After the child exits, a refreshed auth.json is written back to the real
+ * Private CODEX_HOME for `instructions: 'none'` calls (ADR 0031) and for reviews, whose session files
+ * the adapter reads there (ADR 0072). The child sees a fresh 0700 directory holding a 0600 copy of
+ * the real auth.json, so Codex finds no user AGENTS.md, skills or memories. A review with native
+ * instructions also gets a copy of the user's AGENTS files. After the child exits, a refreshed auth.json is written back to the real
  * home with compare-and-swap under a cross-process lock in os.tmpdir(). A lock whose owner is gone is
  * reclaimed silently; a lock file that is not an owner record (corrupt, or foreign) is reclaimed with
  * a warning once it is older than a threshold. Warnings name paths only; credential bytes never
@@ -96,8 +97,13 @@ export function decideWriteBack(input: WriteBackInput): WriteBackDecision {
     : { action: 'keep-real' };
 }
 
-/** Lock tuning; tests shorten the wait. @internal */
+/** The user-level instruction files that a review's private home can hold a copy of. */
+const userInstructionFiles = ['AGENTS.md', 'AGENTS.override.md'] as const;
+
+/** What the home holds, and lock tuning; tests shorten the wait. @internal */
 export interface CodexHomeOptions {
+  /** Also copy the user's `AGENTS.md` and `AGENTS.override.md`; default false. */
+  readonly userInstructions?: boolean;
   /** Longest wait for the cross-process auth.json lock; default 10 s. */
   readonly lockTimeoutMs?: number;
   /** Directory holding lock files; default os.tmpdir(). */
@@ -336,7 +342,8 @@ async function replaceFile(target: string, bytes: Uint8Array): Promise<void> {
 }
 
 /**
- * Create a private CODEX_HOME holding only a copy of `source`'s auth.json. A missing auth.json
+ * Create a private CODEX_HOME holding a copy of `source`'s auth.json, and of its AGENTS files with
+ * `userInstructions`. A missing auth.json
  * gives an empty home and no write-back (API-key and env_key providers need none). @internal
  */
 export async function prepareCodexHome(
@@ -358,6 +365,10 @@ export async function prepareCodexHome(
     if (original !== null) {
       await writeFile(join(path, 'auth.json'), original, { mode: 0o600, flag: 'wx' });
       await chmod(join(path, 'auth.json'), 0o600);
+    }
+    for (const name of options.userInstructions === true ? userInstructionFiles : []) {
+      const bytes = await readIfPresent(join(home, name));
+      if (bytes !== null) await writeFile(join(path, name), bytes, { mode: 0o600, flag: 'wx' });
     }
   } catch (error) {
     await rm(path, { recursive: true, force: true });

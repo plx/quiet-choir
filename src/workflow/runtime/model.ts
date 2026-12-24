@@ -64,6 +64,16 @@ import type {
   RosterRoleNames,
 } from './roster-model.js';
 import type { perCallOnlyKeys } from './per-call-keys.js';
+import type { ReviewRequest, ReviewingAgentClient } from './review-model.js';
+export type {
+  Review,
+  ReviewAnswer,
+  ReviewFinding,
+  ReviewOptionsOf,
+  ReviewRequest,
+  ReviewTarget,
+  ReviewingAgentClient,
+} from './review-model.js';
 import type {
   DecideOptions,
   DecisionAnswers,
@@ -386,6 +396,8 @@ export type BuiltinHarnessRequestInput = (
   readonly outputSchema: JsonValue | null;
   /** Runtime image bytes corresponding to options.images; immutable for this invocation. */
   readonly imageAttachments?: readonly ImageAttachment[];
+  /** Set for a review: the resolved commits to run the harness's own review on. */
+  readonly review?: ReviewRequest;
 };
 
 /** Plain-data agent options before durable attempt identity is attached. */
@@ -402,6 +414,8 @@ export interface HarnessRequestInput<O extends AgentOptions = AgentOptions> {
   readonly outputSchema: JsonValue | null;
   /** Immutable image bytes for adapters supporting image inputs. */
   readonly imageAttachments?: readonly ImageAttachment[];
+  /** Set for a review: the resolved commits to run the harness's own review on. */
+  readonly review?: ReviewRequest;
 }
 
 /** Durable identity of one attempt, attached after semantic fingerprinting. */
@@ -1275,8 +1289,11 @@ export interface WorkflowContext<
   readonly roster: RosterAgents<TRoster>;
   /** Claude-specific headless API; a strict workflow omits role-owned keys (see {@link CallOptions}). */
   readonly claude: AgentClient<CallOptions<'claude', BuiltInHarnesses['claude'], TStrict>>;
-  /** Codex-specific headless API; a strict workflow omits role-owned keys (see {@link CallOptions}). */
-  readonly codex: AgentClient<CallOptions<'codex', BuiltInHarnesses['codex'], TStrict>>;
+  /**
+   * Codex-specific headless API; a strict workflow omits role-owned keys (see {@link CallOptions}).
+   * Its `review` runs Codex's own code review on commits.
+   */
+  readonly codex: ReviewingAgentClient<CallOptions<'codex', BuiltInHarnesses['codex'], TStrict>>;
   /** Save a JSON result and reuse it on resume when its inputs match. */
   step<T>(
     id: string,
