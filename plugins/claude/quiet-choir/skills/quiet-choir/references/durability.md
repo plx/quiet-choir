@@ -561,9 +561,11 @@ deleting it, so a SIGKILL at any step leaves a run that a plain resume recovers.
 sweeps dead acquirers' `.tmp` directories and the tombstones of owners that are gone. A refusal, a
 tick `locked` entry or a prune warning that says a lock "could not be put back" names a tombstone
 with a displaced owner's lock: check whether the process in its `owner.json` still runs before you
-resume or remove the run, since `workflow rm` deletes the run's tombstones with it. Dead/released
-same-host owners can be recovered only after checking child records in `processes/<pgid>.json` (PID
-on Windows). One recoverer at a time holds an atomically linked `recovery.json` (PID, host, birth
+resume the run. `workflow rm` and `workflow prune` refuse with `run.locked` (`details.role`
+`displaced`, `details.tombstone`) while that process is alive or unverifiable; once you know that it
+no longer works on the run, delete that tombstone directory and retry. Dead/released same-host
+owners can be recovered only after checking child records in `processes/<pgid>.json` (PID on
+Windows). One recoverer at a time holds an atomically linked `recovery.json` (PID, host, birth
 identity, token) in the lock; a live, unknown or remote recoverer refuses others with "lock recovery
 is in progress", and the next acquire reclaims a dead recoverer's marker. Live and foreign-host
 owners are refused. Confirmed live or unverified children cause exit 3 before replacement work.

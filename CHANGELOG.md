@@ -2,6 +2,12 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Refuse `workflow rm` and `workflow prune` while a live process owns a lock that was moved aside in
+  the run's directory (#864; amends ADR 0049). They deleted that lock and its child records with the
+  run, without a word. `rm` now fails with `run.locked`, also with `--force`, `--unreadable` or for
+  an interrupted removal, and names the process and the tombstone. Prune lists such a run as
+  `locked`. If the process no longer works on the run, delete the tombstone directory and retry.
+  `workflow inspect` shows the lock in a `Lock moved aside` line and in `ownership.displaced`.
 - Point a repeated `workflow cancel` at the next tick after a force-kill, not at `workflow unlock`
   (#491; amends ADR 0058). Following the old advice made the kept cancel request useless. The
   `run.locked` refusal now says that the next `workflow tick` ends the run, with

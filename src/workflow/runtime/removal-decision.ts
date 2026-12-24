@@ -6,7 +6,9 @@
  * Precedence, first match wins:
  * 1. `locked`: a lock (primary or legacy guard) whose owner is alive, unknown or remote, whose
  *    owner metadata is missing or unreadable, or whose recovery marker is alive, unknown or remote.
- *    `--force` never overrides it; only the owner's exit or `workflow unlock` clears it.
+ *    `--force` never overrides it; only the owner's exit or `workflow unlock` clears it. After
+ *    those, a primary lock that was moved aside to a tombstone in `<runId>/` while its owner is
+ *    alive or unknown: removing the run would delete it.
  * 2. `orphans`: every owner is dead or released, but a recorded child is alive or unverifiable.
  * 3. `active` (only without `--force`): the recorded status is running or suspended, or a step is
  *    still waiting, so a pending wait or answer may still need the run.
@@ -33,7 +35,8 @@ export type RemovalVerdict =
       readonly kind: 'locked';
       /** The lock that holds the run, or null when only the top-level observation says so. */
       readonly lock: Pick<RunLockView, 'kind' | 'path'> | null;
-      readonly role: 'owner' | 'recovery';
+      /** `displaced` is the owner of a lock that was moved aside; `lock.path` is then its tombstone. */
+      readonly role: 'owner' | 'recovery' | 'displaced';
       /** Why it holds: the holder's liveness, or `unreadable` for missing or damaged metadata. */
       readonly reason: 'alive' | 'unknown' | 'remote' | 'unreadable';
       readonly pid: number | null;
@@ -115,6 +118,17 @@ export function ownershipHold(ownership: RunOwnership): OwnershipHold | null {
         warning: owner === null ? (ownership.warning ?? 'owner.json: unreadable') : null,
       };
   }
+  const displaced = ownership.displaced?.[0];
+  if (displaced)
+    return {
+      kind: 'locked',
+      lock: { kind: 'primary', path: displaced.path },
+      role: 'displaced',
+      reason: displaced.state,
+      pid: displaced.pid,
+      host: displaced.host,
+      warning: null,
+    };
   if (ownership.processes.some((entry) => entry.state === 'alive' || entry.state === 'unknown'))
     return { kind: 'orphans', owner: ownership.owner, processes: ownership.processes };
   return null;
@@ -283,6 +297,16 @@ export function removalRefusal(
     };
   }
   const pid = String(verdict.pid);
+  if (verdict.role === 'displaced') {
+    const tombstone = verdict.lock?.path ?? null;
+    return {
+      code: 'run.locked',
+      message: `A lock of run ${runId} was moved aside to ${String(tombstone)}, and its owner PID ${pid} on ${verdict.host ?? 'unknown'} is ${
+        verdict.reason === 'alive' ? 'alive' : 'unverifiable'
+      }; removing the run would delete that lock, and --force does not override it. Check whether that process still works on the run: if so, wait for it to exit or stop it; if not, delete that directory. Then retry.`,
+      details: { ...details, tombstone },
+    };
+  }
   if (verdict.reason === 'remote') {
     const host = verdict.host ?? 'unknown';
     const entry = unlockNext(launcher, stateDir, runId, {

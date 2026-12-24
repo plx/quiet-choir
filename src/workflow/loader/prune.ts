@@ -387,7 +387,7 @@ const quietCodes: ReadonlySet<CliErrorCode> = new Set([
   'run.not_found',
 ]);
 
-/** Whether a finish failed only because the leftover is held or changed, and left no lock aside. */
+/** Whether a finish failed only because the leftover is held or changed, and names no tombstone. */
 const quietRefusal = (error: unknown): boolean =>
   error instanceof RunRefusedError && quietCodes.has(error.code) && !reportsStrandedLock(error);
 
@@ -396,7 +396,7 @@ const quietRefusal = (error: unknown): boolean =>
  * (ADR 0061). A dry run lists the leftovers ownership does not hold; a real run finishes each one
  * through `finishInterruptedRemoval`, which judges ownership and re-checks under the run lock. A
  * leftover that is held or changed (usually a run being created) is skipped silently. Any other
- * failure, and a refusal that left a live owner's lock aside, becomes a warning. A signal stops it between leftovers, or inside one, with `error` set.
+ * failure, and a refusal that names a live owner's lock at a tombstone, becomes a warning. A signal stops it between leftovers, or inside one, with `error` set.
  * `attributed` holds every path of the listed leftovers, for the project-root judgement.
  */
 async function sweepInterruptedRemovals(
@@ -420,7 +420,16 @@ async function sweepInterruptedRemovals(
       const { runId, stateDir } = removal;
       if (dryRun) {
         const ownership = await inspectRunOwnership({ runId, stateDir }).catch(() => null);
-        if (ownership === null || ownershipHold(ownership)) continue;
+        if (ownership === null) continue;
+        const hold = ownershipHold(ownership);
+        if (hold) {
+          // As for a real run: nothing else says where the displaced lock is.
+          if (hold.kind === 'locked' && hold.role === 'displaced')
+            warnings.push(
+              `Could not finish the interrupted removal of ${removal.path}: ${removalRefusal(runId, stateDir, hold, live.commandLauncher).message}`,
+            );
+          continue;
+        }
       } else
         try {
           const beforeLock = live.beforeLock;

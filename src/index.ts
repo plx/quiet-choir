@@ -125,6 +125,7 @@ export type {
   ProjectInstructionsRecord,
   RunOwnership,
   RunLockView,
+  DisplacedLockView,
   MapRecord,
   MapComponents,
   MapItemRecord,

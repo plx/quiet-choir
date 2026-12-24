@@ -419,6 +419,10 @@ export function formatRunSummary(
         : `Recent: ${event.at}${event.phase ? ` [${event.phase}]` : ''} ${event.message ?? event.type}${event.data === null ? '' : ` ${JSON.stringify(event.data)}`}`,
     );
   for (const lock of run.ownership.locks) lines.push(lockLine(lock));
+  for (const lock of run.ownership.displaced ?? [])
+    lines.push(
+      `Lock moved aside ${lock.path}: owner pid ${String(lock.pid)} (${lock.state}) on ${lock.host}`,
+    );
   const hint = unlockHint(run, launcher);
   if (hint !== null) lines.push(hint);
   if (worktreeAdminLock) lines.push(...worktreeAdminLines(worktreeAdminLock, launcher, now));

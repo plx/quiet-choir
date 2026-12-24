@@ -385,6 +385,9 @@ describe('workflow prune selection', () => {
     await plant(join(stateDir, 'locked', 'lock'), { owner: liveOwner('live') });
     await completedRun('recovering', project);
     await plant(join(stateDir, 'recovering', 'lock'), { recovery: liveOwner('rec') });
+    await completedRun('displaced', project);
+    const tombstone = join(stateDir, 'displaced', `lock.1.${randomUUID()}.gone`);
+    await plant(tombstone, { owner: liveOwner('aside') });
     await completedRun('plain', project);
     await rm(project, { recursive: true });
     const everyFilter = { olderThanMs: 0, missingCwd: true };
@@ -407,6 +410,7 @@ describe('workflow prune selection', () => {
       queued: ['queued-answer', null],
       locked: ['locked', 'run.locked'],
       recovering: ['locked', 'run.locked'],
+      displaced: ['locked', 'run.locked'],
     });
     const queued = preview.skipped.find((run) => run.runId === 'queued');
     expect(queued?.message).toContain(`quiet-choir workflow rm queued --state-dir ${stateDir}.`);
@@ -416,6 +420,9 @@ describe('workflow prune selection', () => {
     );
     expect(preview.skipped.find((run) => run.runId === 'locked')).toMatchObject({
       details: { kind: 'primary', role: 'owner', state: 'alive' },
+    });
+    expect(preview.skipped.find((run) => run.runId === 'displaced')).toMatchObject({
+      details: { role: 'displaced', pid: process.pid, state: 'alive', tombstone },
     });
 
     // Through the command: the same selection, and the protected runs stay on disk.
@@ -436,14 +443,24 @@ describe('workflow prune selection', () => {
     expect(document.kind).toBe('workflow.prune.result');
     expect(ids(document.removed)).toEqual(['plain']);
     expect(Object.keys(reasons(document)).sort()).toEqual([
+      'displaced',
       'locked',
       'queued',
       'recovering',
       'waiting',
     ]);
-    for (const runId of ['asked', 'stale', 'waiting', 'queued', 'locked', 'recovering'])
+    for (const runId of [
+      'asked',
+      'stale',
+      'waiting',
+      'queued',
+      'locked',
+      'recovering',
+      'displaced',
+    ])
       expect((await readRun({ stateDir, runId })).id).toBe(runId);
     expect(await gone(join(stateDir, 'plain'))).toBe(true);
+    expect(await gone(tombstone)).toBe(false);
     // Statuses that only a direct caller could pass are refused before any I/O.
     const refused = await executor.execute(plan({ statuses: ['running' as 'completed'] }));
     assert(!refused.ok);
@@ -812,6 +829,23 @@ describe('workflow prune and interrupted flat-run removals', () => {
     expect(result.warnings[0]).toContain(`stays at ${tombstone};`);
     expect(await readFile(join(tombstone, 'owner.json'), 'utf8')).toBe(displaced);
     expect(await readFile(join(lock, 'owner.json'), 'utf8')).toBe(third);
+  });
+
+  it('warns that a displaced live lock keeps one, in a dry run too', async () => {
+    const leftover = await interruptedRemoval('kept');
+    const tombstone = join(leftover, `lock.1.${randomUUID()}.gone`);
+    await plant(tombstone, { owner: liveOwner('displaced') });
+    const before = await snapshot(stateDir);
+    for (const dryRun of [true, false]) {
+      const result = await prune({ statuses: ['completed'], dryRun });
+      expect(result).toMatchObject({ unfinishedRemovals: [], skipped: [] });
+      expect(result.warnings).toEqual([
+        expect.stringContaining(
+          `Could not finish the interrupted removal of ${leftover}: A lock of run kept was moved aside to ${tombstone}, `,
+        ),
+      ]);
+    }
+    expect(await snapshot(stateDir)).toEqual(before);
   });
 
   it('skips one that became a run before the lock, keeping the run', async () => {

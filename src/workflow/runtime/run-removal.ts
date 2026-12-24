@@ -22,7 +22,7 @@ import {
   type LeftoverLaunch,
 } from './launch-leftovers.js';
 import { inspectInterruptedRemoval, type InterruptedRemoval } from './interrupted-removal.js';
-import { isErrno, sweepStrays, withRunGuard } from './lock.js';
+import { displacedRunLocks, isErrno, sweepStrays, withRunGuard } from './lock.js';
 import { legacyRunPath, resolveStateDir, runDirectory } from './paths.js';
 import { OrphanProcessesError } from './process-registry.js';
 import { holdsRun, missingRunError, readRequiredRun } from './read-required-run.js';
@@ -435,7 +435,8 @@ export async function removeRun(
 /**
  * Take the run lock without a working directory, run `body` under it and release it: every lock on
  * a failure, as one error with the release's, and the legacy guard last once the run is removed,
- * when a failed release only warns. A blocked outcome releases both locks.
+ * when a failed release only warns. A blocked outcome releases both locks. A recovery after the
+ * inspection can have moved a live owner's lock aside, so that is judged again before `body`.
  */
 async function withOwnedRun(
   stateDir: string,
@@ -451,6 +452,14 @@ async function withOwnedRun(
   });
   let outcome: RunRemovalOutcome;
   try {
+    const hold = ownershipHold({
+      locked: false,
+      owner: null,
+      processes: [],
+      locks: [],
+      displaced: await displacedRunLocks(stateDir, runId),
+    });
+    if (hold) throw refusalError(runId, stateDir, hold, live.commandLauncher);
     outcome = await body(owned);
   } catch (error) {
     try {

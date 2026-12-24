@@ -182,6 +182,23 @@ export interface RunLockView {
   readonly warning?: string;
 }
 
+/**
+ * A lock of the run that was moved aside to a `<runId>/lock.<pid>.<uuid>.gone` tombstone although its
+ * recorded owner may still be running: another process moved it by mistake and could not put it back,
+ * or its owner could not delete it after releasing it. It no longer excludes other writers, but
+ * `workflow rm` and `workflow prune` refuse to delete it with the run.
+ */
+export interface DisplacedLockView {
+  /** Absolute tombstone path. */
+  readonly path: string;
+  /** Recorded process ID of the owner. */
+  readonly pid: number;
+  /** Host on which the owner acquired the lock; always this machine. */
+  readonly host: string;
+  /** Current local liveness of the owner. */
+  readonly state: 'alive' | 'unknown';
+}
+
 /** Ephemeral ownership diagnostics; never included in replay identity or the saved checkpoint. */
 export interface RunOwnership {
   /** Whether a lock currently exists. */
@@ -217,6 +234,8 @@ export interface RunOwnership {
    * owner and any recovery marker. Empty when the run is not locked.
    */
   readonly locks: readonly RunLockView[];
+  /** Set only when a lock of the run was moved aside and its owner may still be running. */
+  readonly displaced?: readonly DisplacedLockView[];
 }
 
 function message(error: unknown): string {
@@ -270,6 +289,13 @@ async function inspectLock(
 
 /** Read owner and child liveness without importing workflow code or changing any files. */
 export async function inspectRunOwnership(options: ReadRunOptions): Promise<RunOwnership> {
+  const ownership = await inspectLocks(options);
+  // After the locks: a run being released holds its guard until its tombstone is deleted.
+  const displaced = await displacedRunLocks(resolveStateDir(options), options.runId);
+  return displaced.length ? { ...ownership, displaced } : ownership;
+}
+
+async function inspectLocks(options: ReadRunOptions): Promise<RunOwnership> {
   const stateDir = resolveStateDir(options);
   const lockPath = runLockPath(stateDir, options.runId);
   const locks = (
@@ -676,16 +702,40 @@ export async function markOwnerReleased(
 }
 
 /**
- * Whether the owner recorded in a tombstone may still be running. It is then either retiring its own
- * lock, which it deletes itself, or a {@link StrandedLock}. A remote owner does not count: its lock
- * was retired on an operator's word that the host is gone.
+ * The owner recorded in a tombstone while it may still be running, else undefined. It is then either
+ * retiring its own lock, which it deletes itself, or a {@link StrandedLock}. A remote owner does not
+ * count: its lock was retired on an operator's word that the host is gone.
  */
-async function ownerMayLive(tombstone: string): Promise<boolean> {
+async function displacedLock(tombstone: string): Promise<DisplacedLockView | undefined> {
   try {
-    return ['alive', 'unknown'].includes(ownerState(await readOwner(tombstone)));
+    const owner = await readOwner(tombstone);
+    const state = ownerState(owner);
+    return state === 'alive' || state === 'unknown'
+      ? { path: tombstone, pid: owner.pid, host: owner.host, state }
+      : undefined;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/**
+ * The tombstones in `<runId>/` that {@link sweepStrays} would leave because their owner may still be
+ * running. The legacy guard's are not listed: they are beside the run, so removing it keeps them. An
+ * unreadable directory has none; removing that run fails anyway. @internal
+ */
+export async function displacedRunLocks(
+  stateDir: string,
+  runId: string,
+): Promise<DisplacedLockView[]> {
+  const directory = runDirectory(stateDir, runId);
+  const entries = await readdir(directory).catch((): string[] => []);
+  const found = await Promise.all(
+    entries
+      .filter((entry) => parseStray('lock', entry)?.kind === 'gone')
+      .sort()
+      .map((entry) => displacedLock(join(directory, entry))),
+  );
+  return found.filter((lock) => lock !== undefined);
 }
 
 /**
@@ -706,7 +756,7 @@ export async function sweepStrays(lockPath: string): Promise<void> {
     const stray = parseStray(name, entry);
     if (!stray || (stray.kind === 'tmp' && pidState(stray.pid) !== 'dead')) continue;
     const path = join(directory, entry);
-    if (stray.kind === 'gone' && (await ownerMayLive(path))) continue;
+    if (stray.kind === 'gone' && (await displacedLock(path))) continue;
     // A stray is harmless; one that cannot be removed must never block ownership.
     await rm(path, { recursive: true, force: true }).catch(() => undefined);
   }
