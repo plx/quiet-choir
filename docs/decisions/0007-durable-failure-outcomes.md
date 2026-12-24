@@ -35,7 +35,8 @@ packages do not save either). Amended by #23 on 2026-12-24 (a resume can complet
 interrupted agent attempt with the report that it saved; a settled failure stays as it is; see
 [ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)). Amended
 by #950 on 2026-12-24 (a connection that failed or was lost is `network`, one of the transient
-kinds, and is not saved either).
+kinds, and is not saved either). Amended by #962 on 2026-12-24 (Claude Code's own time limits are
+`timeout`, and its used-up usage limit is `rate-limit`).
 
 ## Context
 
@@ -664,3 +665,19 @@ Measured with no login, no paid call and only loopback or no route: Claude Code 
 `computer_slept` was read in the program and not printed: a Claude Code that was stopped for six
 minutes sent its request again by itself. The record needs schema revision 38. A failure that an
 older build saved as `unknown` keeps that kind.
+
+## Amendment: the other failures that Claude Code names (#962, 2026-12-24)
+
+`api_error` has more values than the two for a connection. The adapter now also reads
+`request_timeout`, `no_response` and `stream_idle_timeout` as `timeout`, because they are Claude
+Code's own time limits, and `usage_limit_reached` as `rate-limit`. The program describes the values
+itself, says that new ones are added over time, and asks readers to treat an unknown one as absent.
+So only listed values count. `unexpected_response`, `gateway_content_type` and the certificate
+values stay `unknown`, because waiting does not fix them.
+
+Measured on loopback with a dummy key: 2.1.335 and 2.1.358 give `request_timeout` when a server
+never answers, and `usage_limit_reached` together with HTTP 429 when a plan window is used up. When
+an answer stalls, 2.1.283, 2.1.335 and 2.1.358 print `API Error: stream idle: no bytes for <n>ms`
+without the field, so that sentence is read as well, and so is `Request timed out`, which 2.1.283
+prints without the field. `no_response` and `stream_idle_timeout` were read in the program and not
+printed. The record keeps its schema revision, because both kinds exist already.

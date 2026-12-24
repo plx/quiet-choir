@@ -138,11 +138,22 @@ const codexNetwork: ReadonlySet<string> = new Set(
 );
 // While it cannot reach the server Codex prints this again and again, and never gives up by itself.
 const codexWaiting = 'Reconnecting... waiting for network (';
-// What Claude Code says about a connection in the field `api_error`, from 2.1.314 or earlier on.
-const claudeNetworkErrors: ReadonlySet<unknown> = new Set(['connection_failed', 'computer_slept']);
+// What Claude Code names in the field `api_error`, from 2.1.314 or earlier on. New values are added
+// over time, and one that is not listed here says nothing. The three timeouts are its own limits.
+const claudeErrorKinds: ReadonlyMap<unknown, ErrorKind> = new Map<unknown, ErrorKind>([
+  ['connection_failed', 'network'],
+  ['computer_slept', 'network'],
+  ['request_timeout', 'timeout'],
+  ['no_response', 'timeout'],
+  ['stream_idle_timeout', 'timeout'],
+  ['usage_limit_reached', 'rate-limit'],
+]);
 // The sentences of older versions, which have no such field, up to the error code of the connection.
 const claudeNetwork =
   /^API Error: (?:Connection dropped|Connection refused — a firewall or proxy may be blocking it|Can't reach the API server — check your internet or DNS|No internet route — check your connection or VPN|Couldn't connect through your proxy|Connection to the API was lost) \(\w+\)/u;
+// Its limits on a request, before that field, and on the silence inside an answer, which has no field
+// on any version.
+const claudeTimeout = /^(?:Request timed out$|API Error: stream idle: no bytes for \d+ms\b)/u;
 // Claude Code tags an unknown model on its own stderr line.
 const claudeUnknownModel = /^\[claude-code:unrecognized_model\]/mu;
 
@@ -168,12 +179,14 @@ function codexKind(error: ApiError | undefined, notices: readonly string[]): Err
     : undefined;
 }
 
-/** Whether a failed Claude `result` envelope says that the connection failed or was lost. */
-function claudeLostNetwork(data: Readonly<Record<string, unknown>>): boolean {
-  if (data['terminal_reason'] !== 'api_error') return false;
-  return data['api_error'] === undefined
-    ? data['api_error_status'] == null && claudeNetwork.test(string(data['result']) ?? '')
-    : claudeNetworkErrors.has(data['api_error']);
+/** The kind that a failed Claude `result` envelope names beside its HTTP status, if any. */
+function claudeKind(data: Readonly<Record<string, unknown>>): ErrorKind | undefined {
+  if (data['terminal_reason'] !== 'api_error') return undefined;
+  if (data['api_error'] !== undefined) return claudeErrorKinds.get(data['api_error']);
+  if (data['api_error_status'] != null) return undefined;
+  const result = string(data['result']) ?? '';
+  if (claudeNetwork.test(result)) return 'network';
+  return claudeTimeout.test(result) ? 'timeout' : undefined;
 }
 
 /**
@@ -197,6 +210,7 @@ function classifyClaudeResult(
       usage,
     };
     if (data['is_error'] === true || data['subtype'] !== 'success') {
+      const kind = claudeKind(data);
       return {
         kind: 'failure',
         failure: {
@@ -205,7 +219,7 @@ function classifyClaudeResult(
           subtype: string(data['subtype']),
           terminalReason: string(data['terminal_reason']),
           apiStatus: number(data['api_error_status']),
-          ...(claudeLostNetwork(data) ? { kind: 'network' } : {}),
+          ...(kind === undefined ? {} : { kind }),
         },
       };
     }

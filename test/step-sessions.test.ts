@@ -350,6 +350,10 @@ describe('the advice', () => {
     expect(change(3, 'schema')).toBe(
       'Change the prompt or schema of plan (a changed refinement alone starts no new count)',
     );
+    // The limit can be one of the program's own (#962).
+    expect(change(2, 'timeout')).toBe(
+      'Raise timeoutMs, or the limit that the error names, or change the prompt of plan',
+    );
     // The run cannot see a file that the agent missed.
     expect(change(2, 'declined')).toBe(
       'Change the prompt or tools of plan, so that its agent has what it said it was missing',

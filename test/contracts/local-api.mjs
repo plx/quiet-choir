@@ -273,6 +273,12 @@ export async function fakeApi(scenario, options = {}) {
       if (request.url.includes('count_tokens')) return json(response, 200, { input_tokens: 7 });
       if (request.url.startsWith('/v1/messages')) {
         if (scenario === 'claude-connection-lost') return loseConnection(response);
+        if (scenario === 'claude-request-timeout') return;
+        if (scenario === 'claude-stream-idle') {
+          response.writeHead(200, { 'content-type': 'text/event-stream' });
+          response.write(': \n\n');
+          return;
+        }
         if (scenario === 'claude-api-error')
           return json(response, 400, {
             type: 'error',

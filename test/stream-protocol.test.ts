@@ -481,7 +481,7 @@ it('classifies a Codex that ended while it waited for the network', () => {
   expect(codex([started, waiting, answer, { type: 'turn.completed' }]).kind).toBe('success');
 });
 
-describe('a connection that Claude lost (#950)', () => {
+describe('a failure that Claude names itself (#950, #962)', () => {
   const kindOf = (fields: Record<string, unknown>) =>
     failureKind(
       parseClaude(
@@ -501,8 +501,13 @@ describe('a connection that Claude lost (#950)', () => {
   it.each([
     ['connection_failed', 'network'],
     ['computer_slept', 'network'],
+    ['request_timeout', 'timeout'],
+    ['no_response', 'timeout'],
+    ['stream_idle_timeout', 'timeout'],
+    ['usage_limit_reached', 'rate-limit'],
     ['unexpected_response', undefined],
-    ['stream_idle_timeout', undefined],
+    ['tls_untrusted_ca', undefined],
+    ['a_newer_value', undefined],
     [null, undefined],
     [['connection_failed'], undefined],
   ])('reads the field api_error %j as %s', (value, kind) => {
@@ -528,11 +533,23 @@ describe('a connection that Claude lost (#950)', () => {
     expect(kindOf({ result: `The tool said: ${result}` })).toBeUndefined();
   });
 
+  // 2.1.283 printed both, and 2.1.335 and 2.1.358 the second one, on loopback.
+  it.each(['Request timed out', 'API Error: stream idle: no bytes for 180000ms'])(
+    'reads a time limit without the field: %s',
+    (result) => {
+      expect(kindOf({ result })).toBe('timeout');
+      expect(kindOf({ result, api_error: 'unexpected_response' })).toBeUndefined();
+      expect(kindOf({ result, api_error_status: 500 })).toBeUndefined();
+      expect(kindOf({ result: `The tool said: ${result}` })).toBeUndefined();
+    },
+  );
+
   it('keeps other sentences unknown', () => {
     for (const sentence of [
       'Unable to connect to API. Check your internet connection',
       'Unable to connect to API: SSL certificate has expired',
       'Connection refused by the reviewer (me)',
+      'Request timed out',
     ])
       expect(kindOf({ result: `API Error: ${sentence}` })).toBeUndefined();
   });

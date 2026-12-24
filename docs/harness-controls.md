@@ -334,8 +334,24 @@ it from what each program says itself:
   the last thing it printed when `timeoutMs` or `idleTimeoutMs` stops it, the failure is `network`
   and not a timeout.
 
-A rejected certificate, an answer that stalls and a proxy that returns a broken answer stay
-`unknown`, or `timeout` when a time limit ends the call.
+A rejected certificate and a proxy that returns a broken answer stay `unknown`. So does a Codex
+answer that stalls, unless a time limit ends the call as `timeout`.
+
+## Failures that Claude Code names itself
+
+Claude Code also has time limits of its own on a request, such as `API_TIMEOUT_MS`, and gives up
+when an answer stalls. Beside the HTTP status, the adapter reads these values of `api_error`:
+
+| `api_error`                                             | Kind         |
+| ------------------------------------------------------- | ------------ |
+| `connection_failed`, `computer_slept`                   | `network`    |
+| `request_timeout`, `no_response`, `stream_idle_timeout` | `timeout`    |
+| `usage_limit_reached`                                   | `rate-limit` |
+
+Every other value says nothing about the kind, also one that a later version adds. Without the field
+the adapter reads the fixed sentences `Request timed out` (2.1.283) and
+`API Error: stream idle: no bytes for <n>ms` (2.1.283, 2.1.335 and 2.1.358) as `timeout`. For such a
+`timeout`, raising the step's `timeoutMs` does not help: the limit is Claude Code's own.
 
 ## Failure kinds of Codex calls
 

@@ -321,7 +321,8 @@ function remedy(
     case 'output-limit':
       return `Raise maxRetainedBytes or change the prompt of ${stepId}`;
     case 'timeout':
-      return `Raise timeoutMs or change the prompt of ${stepId}`;
+      // A program has time limits of its own too, and its message says so.
+      return `Raise timeoutMs, or the limit that the error names, or change the prompt of ${stepId}`;
     case 'idle-timeout':
       return `Raise idleTimeoutMs or change the prompt of ${stepId}`;
     case 'rate-limit':

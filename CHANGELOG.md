@@ -2,6 +2,12 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Give a Claude call that ran into a time limit of Claude Code itself the kind `timeout` (#962;
+  amends ADR 0007). It was `unknown`, so `retry: { on: ['transient'] }` did not repeat it. The
+  adapter reads `request_timeout`, `no_response` and `stream_idle_timeout` in the field `api_error`,
+  and `usage_limit_reached` as `rate-limit`. For a stalled answer Claude Code fills in no such
+  field, so its sentence `API Error: stream idle: no bytes for ...` is read. Other values stay
+  `unknown`. A failure that is already saved keeps its kind.
 - Let a Claude call's `effort` win over `CLAUDE_CODE_EFFORT_LEVEL` (#959; amends ADR 0043). Claude
   Code takes that variable first, so on the machine of a person who had it set, a role with
   `effort: 'low'` ran at their level, and the attempt still recorded `low`. The variable is now
