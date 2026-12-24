@@ -200,8 +200,8 @@ interface Converter extends CoverageProvider {
   ): Promise<Record<string, FileCounts>>;
 }
 
-// Vitest's module, and not this one, keeps the session of a worker: `vi.resetModules()` in a test
-// makes a second instance of this module.
+// Vitest's module, and not this one, keeps the session of a worker. If Vitest and not Node loads this
+// module, `vi.resetModules()` in a test makes a second instance of it.
 const vitestV8 = v8 as CoverageProviderModule & { session: Session | null };
 
 const provider: CoverageProviderModule = {

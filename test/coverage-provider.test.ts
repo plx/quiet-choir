@@ -66,6 +66,12 @@ describe('coverage provider', () => {
     });
   });
 
+  it('is loaded by Node, because --merge-reports restores transformed modules without their code', () => {
+    const external = vitestConfig.test?.server?.deps?.external ?? [];
+    const path = fileURLToPath(new URL('./setup/coverage-provider.ts', import.meta.url));
+    expect(external.some((pattern) => pattern instanceof RegExp && pattern.test(path))).toBe(true);
+  });
+
   it('reports what ran in the modules that tsx loaded', async ({ cwd, runs }) => {
     const modules = dirname(dirname(createRequire(import.meta.url).resolve('vitest/package.json')));
     await symlink(modules, join(cwd, 'node_modules'));
