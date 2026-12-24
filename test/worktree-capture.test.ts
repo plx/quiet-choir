@@ -3,8 +3,8 @@ import {
   capturePathspecs,
   capturedSymlinks,
   coveringName,
-  preparedNames,
   rawTreeChanges,
+  stepNames,
   symlinkEscapes,
   untrackedPaths,
 } from '../src/workflow/runtime/worktree-capture.js';
@@ -45,16 +45,15 @@ describe('coveringName', () => {
   });
 });
 
-describe('preparedNames', () => {
+describe('stepNames', () => {
   it.each([
-    ['everything in a new checkout', ['.env', 'deps'], [], [], ['.env', 'deps']],
-    ['not what a step left', ['.env', 'dist'], ['dist'], [], ['.env']],
-    ['what an earlier preparation made', ['.env', 'dist'], ['.env', 'dist'], ['.env'], ['.env']],
-    ['nothing that is gone', ['dist'], ['dist'], ['.env'], []],
-    ['a directory in place of its file', ['a'], ['a'], ['a/.env'], ['a']],
-    ['a file in place of its directory', ['deps/x.js'], ['deps/x.js'], ['deps'], ['deps/x.js']],
-  ])('%s', (_label, present, left, prior, expected) => {
-    expect(preparedNames(present, left, prior)).toEqual(expected);
+    ['everything when nothing was prepared', ['.env', 'dist'], [], ['.env', 'dist']],
+    ['not what an earlier preparation made', ['.env', 'dist'], ['.env'], ['dist']],
+    ['not a directory in place of its prepared file', ['a', 'b'], ['a/.env'], ['b']],
+    ['not a file in place of its prepared directory', ['deps/x.js'], ['deps'], []],
+    ['a file beside a prepared one', ['a/x.js'], ['a/.env'], ['a/x.js']],
+  ])('%s', (_label, left, prior, expected) => {
+    expect(stepNames(left, prior)).toEqual(expected);
   });
 });
 

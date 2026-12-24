@@ -2,7 +2,7 @@ import { commitTree, integrate, type CommitIdentity } from './worktree-merge.js'
 import type { MergeOptions, MergeResult, WorktreeChange } from './worktree-model.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, readlink, realpath } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readlink, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { WorktreeGit, changedFiles, commitId } from '../../worktrees/git.js';
 import type { ProcessRunner } from './exec-model.js';
@@ -37,8 +37,8 @@ import {
   capturePathspecs,
   capturedSymlinks,
   coveringName,
-  preparedNames,
   rawTreeChanges,
+  stepNames,
   symlinkEscapes,
   untrackedPaths,
 } from './worktree-capture.js';
@@ -167,6 +167,35 @@ async function holdsBlob(file: string, oid: string): Promise<boolean> {
   hash.update(`blob ${String(info.size)}\0`);
   for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
   return hash.digest('hex') === oid;
+}
+
+/**
+ * A text that changes when the file at `path`, or anything in the directory there, is written,
+ * replaced, added or removed. It reads metadata only, no contents.
+ */
+async function fileState(path: string): Promise<string> {
+  try {
+    const stat = await lstat(path);
+    const own = `${String(stat.ino)} ${String(stat.size)} ${String(stat.ctimeMs)}`;
+    if (!stat.isDirectory()) return own;
+    const hash = createHash('sha256').update(own);
+    // One at a time: a dependency tree can hold a hundred thousand files.
+    for (const name of (await readdir(path)).sort())
+      hash.update(`\0${name}\0${await fileState(join(path, name))}`);
+    return hash.digest('hex');
+  } catch {
+    // What this process cannot read, setup normally cannot write either.
+    return 'unreadable';
+  }
+}
+
+/** The {@link fileState} of each of `names` below `root`. */
+async function fileStates(root: string, names: Iterable<string>): Promise<Map<string, string>> {
+  return new Map(
+    await Promise.all(
+      Array.from(names, async (name) => [name, await fileState(join(root, name))] as const),
+    ),
+  );
 }
 
 /** One handle cannot be prepared again until its prior outcome has committed. @internal */
@@ -522,10 +551,11 @@ export class RunWorktrees {
 
   /**
    * Run setup in a ready checkout and return the names of what preparation put there: everything
-   * that Git ignores or does not track, except what an earlier step on the handle left. A whole
-   * ignored or new directory is one name. The untracked names are saved, because staging passes over
-   * them. All names are saved only for a handle, whose ignored files outlive this step and a resume;
-   * the ledger is written often, and a build in setup can leave thousands of them.
+   * that Git ignores or does not track, except what an earlier step on the handle left and this
+   * setup did not change. A whole ignored or new directory is one name. The untracked names are
+   * saved, because staging passes over them. All names are saved only for a handle, whose ignored
+   * files outlive this step and a resume; the ledger is written often, and a build in setup can
+   * leave thousands of them.
    */
   private async setUp(
     context: WorktreeSetupContext,
@@ -534,7 +564,8 @@ export class RunWorktrees {
     invocation: HarnessInvocation,
   ): Promise<ReadonlySet<string>> {
     const prior = cache.preparedPaths;
-    if (this.policy.setup === undefined) return new Set(prior);
+    // A handle without the list is new, or had a setup that did not finish: list what is there.
+    if (this.policy.setup === undefined && (prior || !shared)) return new Set(prior);
     const status = async (): Promise<string> =>
       (
         await this.driver().run(
@@ -543,19 +574,22 @@ export class RunWorktrees {
           invocation,
         )
       ).stdout;
-    let left: string[] = [];
+    let before = new Map<string, string>();
     if (prior) {
-      left = untrackedPaths(await status(), true);
+      before = await fileStates(cache.path, stepNames(untrackedPaths(await status(), true), prior));
       // Without the list, a preparation after an interrupted setup counts everything it finds.
       delete cache.preparedPaths;
       await this.save();
     }
-    await this.policy.setup(context);
+    await this.policy.setup?.(context);
+    const after = await fileStates(cache.path, before.keys());
     const present = await status();
     const untracked = untrackedPaths(present);
     if (untracked.length) cache.setupPaths = untracked;
     else delete cache.setupPaths;
-    const prepared = preparedNames(untrackedPaths(present, true), left, prior ?? []);
+    const prepared = untrackedPaths(present, true).filter(
+      (name) => !before.has(name) || before.get(name) !== after.get(name),
+    );
     if (shared) cache.preparedPaths = prepared;
     await this.save();
     return new Set(prepared);

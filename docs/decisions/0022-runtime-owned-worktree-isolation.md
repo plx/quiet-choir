@@ -336,9 +336,17 @@ snapshot, and one that forced in an ignored `.env`, or removed its ignore rule, 
   revision 29), and a preparation lists the checkout before and after setup. The list is removed
   while setup runs. After an interrupted or failed setup there is none, and everything in the
   checkout counts as prepared, because a file too few in a snapshot is better than a published
-  secret.
+  secret. Setup is not part of a step's identity, so a resume can come without one. It then uses the
+  saved list, or lists the checkout if there is none. A handle that never had a setup has an empty
+  list, so the two cases stay apart.
+- Setup can also write into what a step left. Before and after setup, the runtime reads the inode,
+  size and change time of each such file, and of everything in such a directory. What differs counts
+  as prepared, a directory as a whole. Comparing only the directory itself would miss a file that
+  setup overwrites or adds further down. The cost is about 1 to 5 seconds for 50,000 files on a busy
+  machine, only for what steps left, and only on a handle with a setup.
 - The names of a per-call checkout are not saved. Each attempt prepares a new checkout, and the
   ledger is written often, so thousands of ignored build outputs in every call of a map would make
   the record grow for nothing.
 - Git's output is decoded as UTF-8. A prepared name that is not valid UTF-8 cannot be passed back to
-  Git, so a step that adds such a file fails instead of being captured.
+  Git, so a step fails if such a file is staged. The runtime's own `git add` stages it unless Git
+  ignores it, so setup must not create one without an ignore rule.

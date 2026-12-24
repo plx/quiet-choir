@@ -40,23 +40,15 @@ export function coveringName(path: string, names: ReadonlySet<string>): string |
 }
 
 /**
- * The names in `present`, listed after preparation, that preparation put in the checkout: all but
- * those that a step had left there. `left` was listed before this preparation, and `prior` is what
- * earlier preparations had put there. After a change of the ignore rules Git can name a directory
- * instead of its files, or the reverse, so a name above or below a `prior` one counts as prepared.
- * @internal
+ * The names in `left`, listed before a preparation, that steps left in the checkout: all but those
+ * in `prior`, which earlier preparations had put there. After a change of the ignore rules Git can
+ * name a directory instead of its files, or the reverse, so a name above or below a `prior` one
+ * does not count as a step's. @internal
  */
-export function preparedNames(
-  present: readonly string[],
-  left: readonly string[],
-  prior: readonly string[],
-): string[] {
+export function stepNames(left: readonly string[], prior: readonly string[]): string[] {
   const names = new Set(prior);
   const above = new Set(prior.flatMap(withParents));
-  const steps = new Set(
-    left.filter((name) => !above.has(name) && coveringName(name, names) === undefined),
-  );
-  return present.filter((name) => !steps.has(name));
+  return left.filter((name) => !above.has(name) && coveringName(name, names) === undefined);
 }
 
 /**

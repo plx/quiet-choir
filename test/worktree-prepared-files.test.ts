@@ -1,6 +1,6 @@
 // What `worktrees.setup` puts in a checkout stays out of the captured snapshot, also when an agent
 // commits it, forces it in or changes the ignore rules (#913).
-import { access, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, vi } from 'vitest';
 import {
@@ -70,22 +70,20 @@ function start(
     output: z.unknown(),
     run: body,
   });
+  const root = join(directory, 'caches');
   const options = {
     runId: 'prepared',
     cwd: repo,
     stateDir,
     harness,
     processRunner: new NodeProcessRunner(),
-    worktrees: { root: join(directory, 'caches'), ...worktrees },
+    worktrees: { root, ...worktrees },
   };
   return {
     run: () => runs.run(definition, { ...options, input: null }),
-    resume: (changed: WorktreePolicy = {}) =>
-      runs.run(definition, {
-        ...options,
-        worktrees: { ...options.worktrees, ...changed },
-        resume: true,
-      }),
+    /** Resumes with the policy `changed` in place of the first one. */
+    resume: (changed = worktrees) =>
+      runs.run(definition, { ...options, worktrees: { root, ...changed }, resume: true }),
     caches: async () =>
       Object.values((await readRun({ stateDir, runId: 'prepared' })).worktrees?.caches ?? {}),
   };
@@ -245,16 +243,26 @@ it('leaves out names with special characters, and counts them after the tenth', 
 });
 
 // macOS refuses such a name.
-it.skipIf(process.platform !== 'linux')(
-  'fails rather than capture a prepared file whose name is not UTF-8',
-  async () => {
-    const setup: WorktreePolicy['setup'] = ({ path }) =>
-      writeFile(Buffer.concat([Buffer.from(`${path}/caf`), Buffer.of(0xe9)]), secret);
-    await expect(start(call, { edit: commitAll }, { setup }).run()).rejects.toThrow(
+describe.skipIf(process.platform !== 'linux')('a prepared file whose name is not UTF-8', () => {
+  const setup: WorktreePolicy['setup'] = ({ path }) =>
+    writeFile(Buffer.concat([Buffer.from(`${path}/caf`), Buffer.of(0xe9)]), secret);
+
+  it.for([
+    ['the agent commits it', commitAll],
+    ['Git does not ignore it', edit],
+  ] as const)('fails the step when %s', async ([, work]) => {
+    await expect(start(call, { edit: work }, { setup }).run()).rejects.toThrow(
       'Cannot leave files that worktrees.setup created out of the snapshot, because their names are not valid UTF-8: caf\uFFFD.',
     );
-  },
-);
+  });
+
+  it('does no harm while Git ignores it', async () => {
+    await writeFile(join(repo, '.gitignore'), 'caf*\n');
+    await command('commit', '-qam', 'ignore');
+    const { output } = await start(call, { edit }, { setup }).run();
+    expect(output).toMatchObject({ files: [{ path: 'a.txt', status: 'modified' }] });
+  });
+});
 
 it('tells prepared files on a handle from those that an earlier step left, also after a resume', async () => {
   let stop = true;
@@ -299,7 +307,7 @@ it('still leaves them out on a handle that a changed setup no longer prepares', 
   );
   await expect(run.run()).rejects.toThrow('stopped');
   stop = false;
-  const { output, warnings } = await run.resume({ setup: () => undefined });
+  const { output, warnings } = await run.resume({ keep: 'all', setup: () => undefined });
   expect(output).toEqual({ base, commit: null, ref: null, files: [] });
   expect(warnings).toEqual([warning('.env', 'track')]);
 });
@@ -346,6 +354,114 @@ it('counts everything in the checkout as prepared after an interrupted setup', a
   ).run();
   expect(await snapshot(output)).toEqual(committed);
   expect(warnings).toEqual([warning('late.env')]);
+});
+
+it.for([
+  ['the first preparation', 'tree'],
+  ['the preparation of a step', 'edit'],
+] as const)(
+  'counts everything as prepared when the resume has no setup after a failure in %s',
+  async ([, failing]) => {
+    const run = start(
+      onHandle('edit'),
+      { edit: (cwd) => edit(cwd).then(() => inGit(['add', '-f', '.env'])(cwd)) },
+      {
+        async setup({ path, stepId }) {
+          await writeFile(join(path, '.env'), secret);
+          if (stepId === failing) throw new Error('npm ci failed');
+        },
+      },
+    );
+    await expect(run.run()).rejects.toThrow('npm ci failed');
+    expect((await run.caches())[0]).not.toHaveProperty('preparedPaths');
+    const { output, warnings } = await run.resume({});
+    expect(await snapshot(output)).toEqual(committed);
+    expect(warnings).toEqual([warning('.env')]);
+  },
+);
+
+it('still leaves them out when the resume has no setup after a completed one', async () => {
+  let stop = true;
+  const run = start(
+    onHandle('build', 'track'),
+    {
+      build: (cwd) => writeFile(join(cwd, 'dist', 'built.js'), 'built\n'),
+      async track(cwd) {
+        if (stop) throw new Error('stopped');
+        await inGit(['add', '-f', '.env', 'dist'])(cwd);
+      },
+    },
+    { setup: env },
+  );
+  await expect(run.run()).rejects.toThrow('stopped');
+  stop = false;
+  const { output, warnings } = await run.resume({});
+  expect(await snapshot(output)).toEqual([...committed, 'dist/built.js'].sort());
+  expect(warnings).toEqual([warning('.env', 'track')]);
+});
+
+it('tells them from earlier build output when only the resume has a setup', async () => {
+  let stop = true;
+  const run = start(
+    onHandle('build', 'track'),
+    {
+      build: (cwd) => writeFile(join(cwd, 'dist', 'built.js'), 'built\n'),
+      async track(cwd) {
+        if (stop) throw new Error('stopped');
+        await inGit(['add', '-f', '.env', 'dist'])(cwd);
+      },
+    },
+    {},
+  );
+  await expect(run.run()).rejects.toThrow('stopped');
+  expect(await run.caches()).toMatchObject([{ preparedPaths: [] }]);
+  stop = false;
+  const { output, warnings } = await run.resume({ setup: env });
+  expect(await snapshot(output)).toEqual([...committed, 'dist/built.js'].sort());
+  expect(warnings).toEqual([warning('.env', 'track')]);
+});
+
+it.for([
+  [
+    'writes an ignored file that',
+    '.env',
+    (path: string) => writeFile(join(path, '.env'), 'SECRET=2\n'),
+  ],
+  [
+    'replaces an ignored file that',
+    '.env',
+    async (path: string) => {
+      await writeFile(join(path, 'new.env'), secret);
+      await rename(join(path, 'new.env'), join(path, '.env'));
+    },
+  ],
+  [
+    'adds a file to an ignored directory that',
+    'node_modules',
+    (path: string) => writeFile(join(path, 'node_modules', '.npmrc'), secret),
+  ],
+  [
+    'writes a file deep in an ignored directory that',
+    'node_modules',
+    (path: string) => writeFile(join(path, 'node_modules', 'x', 'y.js'), secret),
+  ],
+] as const)('leaves out what setup made when it %s an earlier step left', async ([, name, act]) => {
+  const { output, warnings } = await start(
+    onHandle('build', 'track'),
+    {
+      async build(cwd) {
+        await writeFile(join(cwd, '.env'), 'EXAMPLE=1\n');
+        await mkdir(join(cwd, 'node_modules', 'x'), { recursive: true });
+        await writeFile(join(cwd, 'node_modules', 'x', 'y.js'), 'SAMPLE=1\n');
+      },
+      track: inGit(['add', '-f', '.env', 'node_modules']),
+    },
+    { setup: ({ path, stepId }) => (stepId === 'track' ? act(path) : undefined) },
+  ).run();
+  // The other one is the step's own, so it is captured.
+  const other = name === '.env' ? 'node_modules/x/y.js' : '.env';
+  expect(await snapshot(output)).toEqual([...committed, other].sort());
+  expect(warnings).toEqual([warning(name, 'track')]);
 });
 
 it('forgets the names with the checkout, and saves none for a per-call one', async () => {

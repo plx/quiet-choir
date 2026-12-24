@@ -279,7 +279,8 @@ const change = {
 const merged = await ctx.merge('integrate', [change]);
 ```
 
-`worktrees.captureExclude` keeps known by-products out of every snapshot instead.
+`worktrees.captureExclude` keeps known by-products out of the snapshots instead, unless the agent
+stages or commits them itself.
 
 Handles belong to one run. Forks create new handles; immutable `WorktreeChange` results can be
 reused from the source run. Cleaning a fork never removes source-owned caches or pins.
@@ -554,18 +555,25 @@ are:
 - Names count, not contents. A copy under another name is captured.
 - A step cannot start to track a file that setup makes, such as a generated `dist/`. Create it in a
   step instead.
-- If an agent adds a prepared file whose name is not valid UTF-8, the step fails, because the
-  runtime cannot name it to Git.
+- If a prepared file whose name is not valid UTF-8 is staged, the step fails, because the runtime
+  cannot name it to Git. The runtime itself stages what Git does not ignore, so every isolated step
+  fails if setup creates such a file without an ignore rule.
+- The step also fails if the names take more than 16 MiB. An ignored directory is one name, so
+  ignore the directory instead of a very large number of files in it, such as `*.o`.
 
 On a handle, ignored files stay between steps. The names of the prepared ones are saved with the
-run, so they are still left out after a resume. An ignored file that an earlier step made is not
-prepared, and a later step can add it to Git. If setup fails or is interrupted on a handle, the
-runtime cannot tell the two apart, and every ignored file in the checkout then counts as prepared.
+run, so they are still left out after a resume, even when the resumed run has no setup. An ignored
+file that an earlier step made is not prepared, and a later step can add it to Git. But if setup
+changes that file, or anything in an ignored directory that a step made, the file or the whole
+directory counts as prepared from then on. If setup fails or is interrupted on a handle, the runtime
+cannot tell the two apart, and every ignored file in the checkout then counts as prepared.
 
 `captureExclude` lists Git glob pathspecs, relative to the repository root, that capture never
 stages. `*` stays within one directory and `**` spans directories: `tmp/**` is everything under
 `tmp`, `*.log` is top-level logs, and `**/*.log` is logs at any depth. A matching tracked file keeps
-its previous content in the snapshot. Files that match neither list are still captured.
+its previous content in the snapshot. Files that match neither list are still captured. The patterns
+apply only to what the runtime stages: a matching file that the agent itself staged or committed is
+captured.
 
 A captured symlink whose target is absolute, or climbs out of the repository from the link's
 directory (judged lexically, without following other links), adds a worktree warning naming the
