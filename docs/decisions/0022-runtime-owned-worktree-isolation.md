@@ -171,7 +171,7 @@ completed, where neither `retry` nor `onError` could act on it. A per-call check
 - `ctx.worktree` does not take it: a handle exists to be written by several effects.
 
 The guide does not promise that a read-only call has its checkout to itself, which leaves room for
-readers of one commit to share a checkout (#771).
+readers of one commit to share a checkout (#771, decided below).
 
 ## Amendment: completed checkouts are removed once saved (#795)
 
@@ -376,3 +376,22 @@ now one local step that fails, as ADR 0007 has it for any effect that did not su
 `assertClean` step of an earlier build is a command, not a local step, so its run does not resume.
 `std` builds on the public entry point only (ADR 0068), so the helper does not share the merge's
 code. With `allowUntracked: true` it asks Git the same question.
+
+## Amendment: one base pin per commit, and no shared checkouts (#771, 2026-12-24)
+
+Each per-call isolation pinned its base under its own step, so twenty readers of one commit left
+twenty equal refs. A run now pins each base commit once, in the ref of `base:<commit>`.
+
+- An execution remembers the pins that it made, and concurrent calls wait for one `update-ref`. Two
+  of them that both expect a missing ref would otherwise race. The shared command follows the run
+  and not the scope of the first call, whose cancellation must not fail the others. A failed pin is
+  forgotten, so a retry tries again.
+- Pins of handles, snapshots and merges keep their own refs, because each of them can move or name
+  another commit. The ledger's shape is the same, and old pins stay until `workflow clean --refs`.
+
+Sharing one checkout between readers was considered and not taken. The saving is one
+`git worktree add` per reader, and no workflow in this repository reads one commit widely enough to
+need it. The price is the guarantee of #770: in a shared checkout, nobody can tell which of several
+overlapping readers wrote a file. So one stray write would fail all of them, or leave verdicts about
+a tree that was not the pinned commit. A pool behind `access: 'read'` can still follow without an
+API change, which is why the guide does not promise readers a checkout of their own.

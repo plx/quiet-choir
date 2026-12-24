@@ -1,5 +1,6 @@
 // An isolated agent call that declares `access: 'read'` fails when it changes its checkout, instead
-// of having the change captured (#770).
+// of having the change captured (#770). Calls that start from one commit share its base pin, but not
+// a checkout (#771).
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -235,5 +236,140 @@ describe('a read-only isolated call', () => {
     await expect(
       runWorkflow(workflow(review), { ...options(harness, policy), runId: 'edits', input: null }),
     ).rejects.toThrow(violation('modified package-lock.json'));
+  });
+});
+
+describe('isolated calls that start from one commit', () => {
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+  /** The real runner, which hands the `update-ref` commands that create a pin to `work`. */
+  type Pin = () => ReturnType<ProcessRunner['run']>;
+  const pinning = (work: (pin: Pin) => ReturnType<Pin>) => {
+    let pins = 0;
+    const runner: ProcessRunner = {
+      async run(request, invocation) {
+        const argv: readonly string[] = 'shell' in request.command ? [] : request.command;
+        const next = () => real.run(request, invocation);
+        if (!argv.includes('update-ref')) return next();
+        pins++;
+        return work(next);
+      },
+    };
+    return { runner, pins: () => pins };
+  };
+
+  it('share one base pin, also with a retry, a writer and a resume, but no checkout', async () => {
+    await writeFile(join(repo, 'later.txt'), 'later\n');
+    await command('add', '--all');
+    await command('commit', '-qm', 'later');
+    const later = await command('rev-parse', 'HEAD');
+    let attempts = 0;
+    const { harness, directories } = reader(async (cwd) => {
+      if (++attempts === 1) await writeFile(join(cwd, 'notes.txt'), 'n');
+    });
+    let tail = true;
+    const definition = workflow(async (ctx) => {
+      await ctx.map('readers', [0, 1, 2, 3], { concurrency: 4 }, () =>
+        ctx.claude.value('read', {
+          prompt: 'x',
+          worktree: { base: { commit: base }, access: 'read' },
+          retry: { maxAttempts: 2, delayMs: 0, on: ['permission'] },
+        }),
+      );
+      await ctx.claude.text('other', { prompt: 'x', worktree: true });
+      if (tail) throw new Error('tail');
+      return ctx.claude.value('late', { prompt: 'x', worktree: { base: { commit: base } } });
+    });
+    const { runner, pins } = pinning((pin) => pin());
+    const settings = { ...options(harness, { keep: 'all' }), processRunner: runner };
+    await expect(runWorkflow(definition, { ...settings, input: null })).rejects.toThrow('tail');
+    // Four readers and a retry on one commit, one call on another: five calls, six checkouts.
+    expect(new Set(directories).size).toBe(6);
+    expect((await snapshotRefs()).split('\n').sort()).toEqual([base, later].sort());
+    expect(pins()).toBe(2);
+    tail = false;
+    expect((await runWorkflow(definition, { ...settings, resume: true })).status).toBe('completed');
+    expect(new Set(directories).size).toBe(7);
+    expect((await snapshotRefs()).split('\n').sort()).toEqual([base, later].sort());
+  });
+
+  it('keep the pin when the call that started it is cancelled', async () => {
+    const { harness } = reader(() => Promise.resolve());
+    const started = deferred();
+    const cancelled = deferred();
+    const { runner, pins } = pinning(async (pin) => {
+      started.resolve();
+      await cancelled.promise;
+      return pin();
+    });
+    const definition = workflow(async (ctx) => {
+      const steps: Record<string, () => Promise<unknown>> = {
+        review: () => review(ctx),
+        // Says when this map's scope is cancelled, which `fail` causes.
+        watch: () =>
+          ctx.step('watch', {
+            input: null,
+            schema: z.null(),
+            run: ({ signal }) =>
+              new Promise<null>((_resolve, reject) => {
+                signal.addEventListener('abort', () => {
+                  cancelled.resolve();
+                  reject(new Error('cancelled'));
+                });
+              }),
+          }),
+        fail: () =>
+          ctx.step('fail', {
+            input: null,
+            schema: z.null(),
+            async run() {
+              await started.promise;
+              throw new Error('fail');
+            },
+          }),
+      };
+      const first = ctx.map(
+        'first',
+        Object.keys(steps),
+        { concurrency: 3, cancelSiblings: true, onError: 'return' },
+        async (item) => {
+          await steps[item]?.();
+          return null;
+        },
+      );
+      await started.promise;
+      const second = ctx.claude.value('second', { prompt: 'x', worktree: read });
+      const [items, text] = await Promise.all([first, second]);
+      return { failed: items.filter((item) => !item.ok).length, text };
+    });
+    const { output } = await runWorkflow(definition, {
+      ...options(harness),
+      processRunner: runner,
+      input: null,
+    });
+    expect(output).toEqual({ failed: 3, text: 'clean' });
+    expect(pins()).toBe(1);
+  });
+
+  it('try the pin again after it failed', async () => {
+    const { harness } = reader(() => Promise.resolve());
+    const { runner, pins } = pinning((pin) =>
+      pins() === 1 ? Promise.reject(new Error('no space left')) : pin(),
+    );
+    const definition = workflow((ctx) =>
+      ctx.claude.value('review', { prompt: 'x', worktree: read, retry: { maxAttempts: 2 } }),
+    );
+    const { output } = await runWorkflow(definition, {
+      ...options(harness),
+      processRunner: runner,
+      input: null,
+    });
+    expect(output).toBe('clean');
+    expect(pins()).toBe(2);
   });
 });

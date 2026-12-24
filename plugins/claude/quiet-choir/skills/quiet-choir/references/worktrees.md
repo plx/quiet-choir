@@ -87,7 +87,8 @@ at once, `std.patterns.isolatedEdits` does this check for each item.
 
 Use `worktree: { base: 'branch-name' }` or `worktree: { base: { commit: 'full-object-id' } }` to
 select a base. The default is `HEAD`. The runtime resolves and saves the base before invocation;
-resume does not follow a moved ref. Logical options enter the effect identity. Disposable attempt
+resume does not follow a moved ref. It also pins the commit under `refs/quiet-choir/`, once per run
+however many calls start from it. Logical options enter the effect identity. Disposable attempt
 paths do not. Relative `cwd` retains its position within the source repository, including when the
 run starts in a monorepo subdirectory.
 
@@ -143,9 +144,10 @@ const verdicts = await ctx.map(
 
 A commit that the agent makes counts as a change. Ignored files, what `worktrees.setup` created or
 modified, and `worktrees.captureExclude` matches do not. This is a check after the call, not a
-sandbox: give the role read-only tools as well. A read-only call is not promised a checkout of its
-own. `'write'` is the default, and only `'read'` enters the step identity. A `ctx.worktree` handle
-takes no `access`.
+sandbox: give the role read-only tools as well. Every call has a checkout of its own, also when many
+read the same commit, so a stray write is blamed on exactly one call. That is not a promise: a later
+version may let such readers share one. `'write'` is the default, and only `'read'` enters the step
+identity. A `ctx.worktree` handle takes no `access`.
 
 ### Commands and steps in a fresh checkout
 

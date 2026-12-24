@@ -87,6 +87,10 @@
   role to a limit whatever the run grants, map it in `options.profiles`. The refusal of an elevated
   child role now names the grant that would admit it. The run's `--profile` rules reach every depth,
   also past a child without the role.
+- Pin the start of isolated calls once per commit instead of once per call (#771; amends ADR 0022).
+  Twenty readers of one commit left twenty equal refs under `refs/quiet-choir/`, and each ran three
+  Git commands to make one. They now share one. Every call still has a checkout of its own. Pins of
+  earlier runs stay as they are, and `workflow clean --refs` still removes them.
 - Publish to a checkout that has untracked files, and check a working tree again on resume (#759;
   amends ADR 0016 and ADR 0022).
   - `ctx.merge` with `target: 'checkout'` refused any untracked file, so a run that wrote a new file
