@@ -122,6 +122,27 @@ async function replaceRegistrationFile(
   }
 }
 
+/**
+ * Whether a checkout that Git does not list lost its registration: Git had not linked it yet, or its
+ * `.git` file names a registration of this repository that is gone. A checkout linked to anything
+ * else is not ours to judge. @internal
+ */
+export async function lostRegistration(
+  path: string,
+  common: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const pointer = await regularText(join(path, '.git'), signal);
+  if (pointer === undefined) return true;
+  const target = /^gitdir: (.+)\n?$/u.exec(pointer)?.[1];
+  if (target === undefined) return false;
+  const metadata = resolve(path, target);
+  return (
+    dirname(metadata) === join(common, 'worktrees') &&
+    (await lstatIfPresent(metadata)) === undefined
+  );
+}
+
 // A removed or only partially created metadata directory is validation, not a filesystem crash:
 // surface it the same way as every other pre-launch registration check.
 const missingMetadataCodes = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);

@@ -174,6 +174,24 @@ const moments: readonly { at: string; rewind: (path: string) => Promise<void> }[
       await rm(join(path, '.git'));
     },
   },
+  {
+    at: 'before it wrote gitdir',
+    async rewind(path) {
+      await rewindToHead(path);
+      await rm(join(metadata(path), 'HEAD'));
+      await rm(join(metadata(path), 'gitdir'));
+      await rm(join(path, '.git'));
+      expect(await registered()).toEqual([]);
+    },
+  },
+  {
+    at: 'while it removed its unfinished checkout',
+    async rewind(path) {
+      await rm(metadata(path), { recursive: true });
+      await rm(join(path, '.git'));
+      expect(await readdir(path)).not.toEqual([]);
+    },
+  },
 ];
 async function rewindToHead(path: string): Promise<void> {
   for (const name of await readdir(path))
@@ -184,13 +202,23 @@ async function rewindToHead(path: string): Promise<void> {
   await writeFile(join(metadata(path), 'HEAD'), `${'0'.repeat(40)}\n`);
 }
 
-it.for(moments)('cleans a checkout whose git worktree add was killed $at', async ({ rewind }) => {
-  const path = await killedCheckout(isolated);
-  await rewind(path);
-  expect(await clean()).toMatchObject({ directories: [path], warnings: [] });
-  expect(await exists(path)).toBe(false);
-  expect(await registered()).toEqual([]);
-});
+/** A kill while Git writes commondir, which makes every Git worktree command fail. */
+async function emptyCommondir(path: string): Promise<void> {
+  await rewindToHead(path);
+  await writeFile(join(metadata(path), 'commondir'), '');
+  await expect(registered()).rejects.toThrow('commondir');
+}
+
+it.for([...moments, { at: 'while it wrote commondir', rewind: emptyCommondir }])(
+  'cleans a checkout whose git worktree add was killed $at',
+  async ({ rewind }) => {
+    const path = await killedCheckout(isolated);
+    await rewind(path);
+    expect(await clean()).toMatchObject({ directories: [path], warnings: [] });
+    expect(await exists(path)).toBe(false);
+    expect(await registered()).toEqual([]);
+  },
+);
 
 it.for(moments)('creates a handle again after its add was killed $at', async ({ rewind }) => {
   const path = await killedCheckout(handle);
@@ -202,18 +230,122 @@ it.for(moments)('creates a handle again after its add was killed $at', async ({ 
   expect(output).toBe('base\n');
   expect(worktreeWarnings).toBeUndefined();
   expect(await registered()).toEqual([path]);
-  expect(await exists(join(metadata(path), 'locked'))).toBe(false);
+  expect(await command('worktree', 'list', '--porcelain')).not.toContain('locked');
 });
 
 it('creates a handle again after the empty commondir of its killed add was repaired', async () => {
   const path = await killedCheckout(handle);
-  await rewindToHead(path);
-  await writeFile(join(metadata(path), 'commondir'), '');
-  await expect(registered()).rejects.toThrow('commondir');
+  await emptyCommondir(path);
   const { output, worktreeWarnings } = await runs.run(handle, { ...options(), resume: true });
   expect(output).toBe('base\n');
   expect(worktreeWarnings).toEqual([expect.stringContaining('Repaired interrupted')]);
   expect(await registered()).toEqual([]);
+});
+
+it('repairs an empty commondir before it removes the other checkouts of the run', async () => {
+  let tail = true;
+  const definition = workflow(async (ctx) => {
+    await ctx.claude.text('first', { prompt: 'edit', worktree: true });
+    if (tail) throw new Error('tail');
+    await ctx.claude.text('second', { prompt: 'edit', worktree: true });
+    return null;
+  });
+  const settings = options({ keep: 'all' });
+  await writeFile(gate, '');
+  await expect(runs.run(definition, { ...settings, input: null })).rejects.toThrow('tail');
+  await rm(gate);
+  await rm(started);
+  tail = false;
+  await expect(
+    runs.run(definition, { ...settings, processRunner: killing(), resume: true }),
+  ).rejects.toThrow('Git worktree failed');
+  // The ledger orders caches by digest, so either can come first.
+  const saved = await caches();
+  expect(saved.map(({ stepId, state }) => [stepId, state]).sort()).toEqual([
+    ['first', 'ready'],
+    ['second', 'planned'],
+  ]);
+  const killed = saved.find(({ stepId }) => stepId === 'second')?.path ?? '';
+  await emptyCommondir(killed);
+  expect(await clean()).toMatchObject({ directories: saved.map(({ path }) => path), warnings: [] });
+  expect(await registered()).toEqual([]);
+  expect((await readRun({ runId: 'killed', stateDir, cwd: repo })).worktreeWarnings).toEqual([
+    `Repaired interrupted Git worktree registration: ${killed}`,
+  ]);
+});
+
+it('does not repair an empty commondir whose registration names another checkout', async () => {
+  const path = await killedCheckout(isolated);
+  await emptyCommondir(path);
+  await writeFile(join(metadata(path), 'gitdir'), `${join(directory, 'other', '.git')}\n`);
+  expect(await clean()).toMatchObject({
+    directories: [],
+    warnings: [expect.stringContaining('commondir')],
+  });
+  expect(await readFile(join(metadata(path), 'commondir'), 'utf8')).toBe('');
+  expect(await exists(join(path, '.git'))).toBe(true);
+});
+
+// On a cancellation or at its time limit, Git deletes the registration before the files, in
+// directory order, and is killed one second later.
+it('creates a handle again after a clean of the checkout that Git was removing', async () => {
+  const path = await killedCheckout(handle);
+  await rm(metadata(path), { recursive: true });
+  expect(await readdir(path)).toContain('.git');
+  await expect(runs.run(handle, { ...options(), resume: true })).rejects.toThrow(
+    'metadata is missing',
+  );
+  expect(await clean()).toMatchObject({ directories: [path], warnings: [] });
+  expect(await exists(path)).toBe(false);
+  expect((await runs.run(handle, { ...options(), resume: true })).output).toBe('base\n');
+});
+
+it.for<{ what: string; relink: (path: string) => Promise<void> }>([
+  {
+    what: 'whose registration names another checkout',
+    relink: (path) =>
+      writeFile(join(metadata(path), 'gitdir'), `${join(directory, 'other', '.git')}\n`),
+  },
+  {
+    what: 'linked to a missing registration of another repository',
+    async relink(path) {
+      await rm(metadata(path), { recursive: true });
+      await writeFile(
+        join(path, '.git'),
+        `gitdir: ${join(directory, 'other', '.git', 'worktrees', basename(path))}\n`,
+      );
+    },
+  },
+  {
+    what: 'with a .git file that is no link',
+    async relink(path) {
+      await rm(metadata(path), { recursive: true });
+      await writeFile(join(path, '.git'), 'junk\n');
+    },
+  },
+])('keeps an unregistered killed checkout $what', async ({ relink }) => {
+  const path = await killedCheckout(isolated);
+  await relink(path);
+  const files = await readdir(path);
+  expect(await clean()).toMatchObject({
+    directories: [],
+    warnings: [expect.stringContaining('Unregistered directory exists')],
+  });
+  expect(await readdir(path)).toEqual(files);
+});
+
+it('keeps a complete checkout that lost its registration and its .git file', async () => {
+  await writeFile(gate, '');
+  await runs.run(isolated, { ...options({ keep: 'all' }), input: null });
+  const [cache] = await caches();
+  const path = cache?.path ?? '';
+  await rm(metadata(path), { recursive: true });
+  await rm(join(path, '.git'));
+  expect(await clean()).toMatchObject({
+    directories: [],
+    warnings: [expect.stringContaining('Unregistered directory exists')],
+  });
+  expect(await readFile(join(path, 'file.txt'), 'utf8')).toBe('edit');
 });
 
 it('removes a killed checkout when the resumed run completes', async () => {

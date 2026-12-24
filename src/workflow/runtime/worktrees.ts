@@ -22,6 +22,7 @@ import {
   creationLockReason,
   deleteOwnedCache,
   isUnlinked,
+  lostRegistration,
   lstatIfPresent,
   repairWorktreeRegistrations,
 } from './worktree-recovery.js';
@@ -115,6 +116,11 @@ export function defaultWorktreeRoot(repo: string): string {
   return join(dirname(defaultStateDir(repo)), 'worktrees');
 }
 
+/** The warning a run records when it repairs the registration of the checkout at `path`. */
+function repairedRegistration(path: string): string {
+  return `Repaired interrupted Git worktree registration: ${path}`;
+}
+
 /** One entry of `git worktree list`. */
 interface WorktreeRegistration {
   /** Why it is locked, empty when no reason was given; undefined when it is not locked. */
@@ -134,8 +140,9 @@ function worktreeRegistration(output: string, path: string): WorktreeRegistratio
 /**
  * Whether Git was killed while it created this checkout. Git holds its own lock until the checkout
  * is complete, and the cache stays `planned` until then. Only this run creates the path: its earlier
- * processes are gone once it owns the run, and a live `git worktree add` of this process holds the
- * administration lock that listed the registration. Any other lock is someone else's.
+ * recorded processes are gone once it owns the run, and a live `git worktree add` of this process
+ * holds the administration lock that listed the registration. A Git process that its killed owner
+ * had not recorded yet is not seen (ADR 0022). Any other lock is someone else's.
  */
 function creationWasKilled(
   cache: WorktreeLedger['caches'][string],
@@ -412,8 +419,7 @@ export class RunWorktrees {
         const repaired = await administer(common, signal, () =>
           repairWorktreeRegistrations(ledger, this.record.id, common, signal),
         );
-        for (const path of repaired)
-          this.warn(`Repaired interrupted Git worktree registration: ${path}`);
+        for (const path of repaired) this.warn(repairedRegistration(path));
         if (repaired.length) await this.save();
       })().catch((error: unknown) => {
         // Memoize only success, matching initialization, so a transient failure can retry.
@@ -1047,6 +1053,28 @@ export class RunWorktrees {
   }
 
   /**
+   * Repair an empty commondir of any planned cache before a removal, because it stops every Git
+   * worktree command. Call it under the administration lock. What the repair refuses stays as it is,
+   * and the removal then reports Git's own failure.
+   */
+  private async repairPlanned(
+    ledger: WorktreeLedger,
+    common: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    for (const [key, cache] of Object.entries(ledger.caches)) {
+      if (cache.state !== 'planned') continue;
+      const repaired = await repairWorktreeRegistrations(
+        { ...ledger, caches: { [key]: cache } },
+        this.record.id,
+        common,
+        signal,
+      ).catch(() => []);
+      for (const path of repaired) this.warn(repairedRegistration(path));
+    }
+  }
+
+  /**
    * Remove one cache that belongs to this run, under the bounded administration lock, and mark it
    * removed. A failure is recorded as a warning and returned.
    */
@@ -1070,17 +1098,29 @@ export class RunWorktrees {
         idempotencyKey: `${this.record.id}/${cache.stepId}`,
       });
       const key = await this.adminKey(ledger, invocation);
-      const registered = await administerBounded(key, () =>
-        this.driver().run(ledger.repo, ['worktree', 'list', '--porcelain', '-z'], invocation, {
-          timeoutMs: 10_000,
-        }),
-      );
+      const registered = await administerBounded(key, async () => {
+        await this.repairPlanned(ledger, key, invocation.signal);
+        return this.driver().run(
+          ledger.repo,
+          ['worktree', 'list', '--porcelain', '-z'],
+          invocation,
+          { timeoutMs: 10_000 },
+        );
+      });
       const registration = worktreeRegistration(registered.stdout, cache.path);
       if (registration === undefined) {
-        if (await lstatIfPresent(cache.path))
-          throw new Error(
-            'Unregistered directory exists at the cache path; refusing to remove it.',
-          );
+        if (await lstatIfPresent(cache.path)) {
+          // Git was killed before it registered the checkout, or while it removed an unfinished one
+          // after a cancellation or its time limit. Nothing has used a planned checkout yet.
+          if (
+            cache.state !== 'planned' ||
+            !(await lostRegistration(cache.path, key, invocation.signal))
+          )
+            throw new Error(
+              'Unregistered directory exists at the cache path; refusing to remove it.',
+            );
+          await deleteOwnedCache(ledger, this.record.id, cache);
+        }
       } else {
         // Git refuses to remove a checkout that it had not linked yet, but it drops the registration
         // of a missing one. The second --force is for the lock.

@@ -241,10 +241,23 @@ again. Every cleanup only warned, `workflow rm` stopped, and a handle could not 
 - It deletes the directory first, with the checks of #889, and then runs `git worktree remove` or
   `add` with a second `--force`. Git refuses to remove a checkout that it had not linked yet, even
   with both, but it accepts a registered path that is missing.
-- Nothing is discarded while Git may still run. Only the run itself creates the path, and it opens
-  only when no recorded process of an earlier owner is alive. In the same process, a running
-  `git worktree add` holds the administration lock of ADR 0032, which listing the registration
-  needs. A process that its killed owner had not recorded yet is not seen, as
-  [process ownership](../process-lifecycle.md) says.
+- Nothing is discarded while a recorded Git process still runs. Only the run itself creates the
+  path, and it opens only when no recorded process of an earlier owner is alive. In the same
+  process, a running `git worktree add` holds the administration lock of ADR 0032, which listing the
+  registration needs.
+- A Git process that its killed owner had not recorded yet is not seen, as
+  [process ownership](../process-lifecycle.md) says. If it still runs, a resume deletes its checkout
+  and creates it again at the same path. That Git then fails, because nothing reads its output, and
+  deletes the new checkout and its registration. The step that uses the checkout fails, and another
+  resume creates it again. Before this change the resume failed instead and deleted nothing. The gap
+  lasts only until the process record is written, so the runtime accepts it.
 - The repair of an empty `commondir` on resume now passes over a registration that has this lock and
   no `commondir` yet, and an empty `.git` file. Both stopped the resume. Git can still list these.
+- A cleanup now makes the same repair for each `planned` cache before it lists the registrations.
+  Otherwise one empty file blocks the removal of every checkout until the run is resumed.
+- Git can also leave a directory that it does not list: before it has written the registration's
+  `gitdir`, or when it is killed while it undoes its own work after a cancellation or a time limit.
+  A cleanup deletes such a directory only for a `planned` cache, and only if it has no `.git` file
+  or one that names a missing registration of the recorded repository. A `ready` cache can hold
+  work, so an unregistered one is still refused. A resume still refuses a `.git` file that names a
+  missing registration, as before; `workflow clean` removes the checkout first.
