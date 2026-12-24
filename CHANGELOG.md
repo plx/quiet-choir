@@ -256,17 +256,11 @@
   root down to `cwd`, the user's `rules/`, `@` imports, the auto-memory index, and the skills and
   commands of `addDirs` directories. A call that restores
   `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` through `env.set` also gets the `CLAUDE.md` and
-  rule files of its `addDirs`, in restricted mode too. `docs/harness-isolation.md` has the rules and
-  what is still not detected, such as the project's own `.claude/skills`. Detection now also runs
-  once per distinct `addDirs`, for custom adapters too. The public `InstructionSource.kind` gains
-  `rule`, `command` and `memory`. That is record schema revision 26: older records read and resume
-  unchanged, and an older build refuses a record that holds a new kind. `configuration doctor` names
-  the first five files an inherit call would load. Step identity does not change.
   rule files of its `addDirs`, in restricted mode too. Detection does not parse Markdown, so it also
   lists a file that an `@path` in code names. `docs/harness-isolation.md` has the rules and what is
   still not detected, such as the project's own skills, agent definitions and output styles.
   Detection now also runs once per distinct `addDirs`, for custom adapters too. The public
-  `InstructionSource.kind` gains `rule`, `command` and `memory`. That is record schema revision 23:
+  `InstructionSource.kind` gains `rule`, `command` and `memory`. That is record schema revision 26:
   older records read and resume unchanged, and an older build refuses a record that holds a new
   kind. `configuration doctor` names the first five files an inherit call would load. Step identity
   does not change.
