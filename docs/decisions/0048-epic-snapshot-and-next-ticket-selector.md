@@ -149,7 +149,9 @@ the checklist names, in checklist order, then the sub-issues it does not name.
   request's number is an answer and not an error. For a number that names nothing, GitHub answers
   null and a `NOT_FOUND` error, and gh exits 1. The read accepts that exit code, and its schema
   accepts only that error at a number that came back null. Both kinds of line are reported, never
-  dropped, and the selector still lists an unchecked one as `not-a-sub-issue`.
+  dropped, and the selector still lists an unchecked one as `not-a-sub-issue`. A number too large
+  for a GraphQL `Int` would fail the whole query, so the text parsers read it as no issue, like
+  `#0`.
 - **Complete or throw, still.** `withChecklistItems` throws when a number was not read, and adds
   only what it was given to `total`, so an incomplete snapshot stays incomplete for `nextTicket`.
 

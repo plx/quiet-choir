@@ -97,7 +97,9 @@
   checklist hid the rest. `checklistOnly(snapshot)` lists them, `gh.epic.items` reads up to 100, and
   `withChecklistItems` makes them items in checklist order. Each item now has an `origin`.
   `epic.snapshot` alone keeps its command and its meaning. execute-epic-ticket and epic-burndown now
-  work through the whole list, and also an epic that has a checklist and no sub-issues.
+  work through the whole list, and also an epic that has a checklist and no sub-issues. In an epic's
+  text, a number above 2147483647, the largest GitHub's GraphQL API takes, no longer counts as an
+  issue number.
 - Let `gh.issue.create` find an issue that another run filed (#683; amends ADR 0046). Give it a
   `key`, a name of your own for the issue: a run started again under a new run ID then gets the open
   issue with that key and `created: false` instead of a duplicate. An issue under another parent

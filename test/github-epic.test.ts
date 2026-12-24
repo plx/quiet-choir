@@ -597,8 +597,8 @@ describe('headRefPrefix: pull requests linked by head branch', () => {
       ['epic-99/164-work', 'epic-99/', 164],
       ['epic-99/164', 'epic-99/', 164],
       ['issue-164-work', 'issue-', 164],
-      ['epic-99/9007199254740992-x', 'epic-99/', null],
-      ['epic-99/9007199254740991-x', 'epic-99/', 9007199254740991],
+      ['epic-99/2147483648-x', 'epic-99/', null],
+      ['epic-99/2147483647-x', 'epic-99/', 2147483647],
       ['epic-99/0-x', 'epic-99/', null],
       ['epic-99/-x', 'epic-99/', null],
     ])('reads %s under %s as %s', (name, prefix, expected) => {
@@ -1711,6 +1711,11 @@ describe('parseEpicChecklist', () => {
     ['the epic itself skipped', '- [ ] #99 self\n- [ ] #19', [[19, false]]],
     ['#0 is not an issue', '- [ ] #0 title\n- [ ] #0 then #34', [[34, false]]],
     ['a number beyond the safe range is not an issue', '- [ ] #99999999999999999999 title', []],
+    [
+      'a number GraphQL cannot take is not an issue',
+      '- [ ] #2147483648 title\n- [ ] #2147483647',
+      [[2147483647, false]],
+    ],
     ['the first line wins', '- [x] #20 first\n- [ ] #20 again', [[20, true]]],
     ['backtick fence', '```\n- [ ] #21\n```\n- [ ] #22', [[22, false]]],
     ['tilde fence with info string', '~~~md\n- [ ] #23\n~~~\n- [ ] #24', [[24, false]]],

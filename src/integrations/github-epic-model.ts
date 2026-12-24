@@ -489,9 +489,14 @@ const NUMBER_LIST = String.raw`(\d+(?:\s*,\s*\d+)*)`;
 const DEP_MARKER = new RegExp(String.raw`<!--\s*epic:depends-on\s+${NUMBER_LIST}\s*-->`, 'giu');
 const SPLIT_MARKER = new RegExp(String.raw`<!--\s*epic:split\s+${NUMBER_LIST}\s*-->`, 'giu');
 
-/** Whether `number` can be an issue number: a positive safe integer, as GitHub reads require. */
-const isIssueNumber = (number: number): boolean => Number.isSafeInteger(number) && number > 0;
-/** The issue numbers in a marker's list; `0` and numbers beyond the safe range are dropped. */
+/**
+ * The largest number a GraphQL `Int` holds. GitHub's queries take issue numbers as `Int`, so one
+ * larger number in the text would fail the whole read that asks for it.
+ */
+const MAX_ISSUE_NUMBER = 2 ** 31 - 1;
+/** Whether `number`, an integer read from text, can be an issue number. */
+const isIssueNumber = (number: number): boolean => number > 0 && number <= MAX_ISSUE_NUMBER;
+/** The issue numbers in a marker's list; `0` and numbers that are too large are dropped. */
 const numbersIn = (text: string): number[] =>
   (text.match(/\d+/gu) ?? []).map(Number).filter(isIssueNumber);
 const sameRepository = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -499,7 +504,7 @@ const lines = (text: string): string[] => text.split(/\r?\n/u);
 
 /**
  * `repo`'s issue numbers referenced in `text`, in order; other repositories are skipped, and so are
- * `#0` and numbers beyond the safe range, which name no issue.
+ * `#0` and numbers above {@link MAX_ISSUE_NUMBER}, which name no issue.
  */
 function ownRefs(text: string, repo: string): number[] {
   const found: number[] = [];
@@ -1386,7 +1391,7 @@ export function headRefPrefixOf(prefix: unknown, label: string): string {
 
 /**
  * The issue number a head branch names under `prefix`: `prefix` + N, or `prefix` + N + `-` and
- * anything, with N a decimal number without a leading zero and within the safe range; else null.
+ * anything, with N an issue number without a leading zero; else null.
  * `epic-172/357-slug` names 357 under `epic-172/`; `epic-172/3570x`, `epic-172/0357` and
  * `epic-171/357` name nothing. @internal
  */

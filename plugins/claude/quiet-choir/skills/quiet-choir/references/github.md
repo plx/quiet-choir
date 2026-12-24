@@ -248,8 +248,8 @@ Issue bodies and comments are read as Markdown with these rules:
   indentation (nested items count); only fenced code is skipped, so put an example checklist in a
   fenced block. Each line counts for its first reference to the repository, `#N` or `OWNER/REPO#N`
   (case-insensitive); lines naming only other repositories, anchors such as `page#12`, and the epic
-  itself are skipped, and the first line wins when a number is listed twice. `#0` and numbers beyond
-  JavaScript's safe-integer range name no issue.
+  itself are skipped, and the first line wins when a number is listed twice. `#0` and numbers above
+  2147483647, the largest GitHub's GraphQL API takes, name no issue.
 - **Dependencies** (`dependsOn`), from an item's body and all its comments, by any author: the
   phrases "depends on", "blocked by" and "requires" followed by a list such as `#4, #5 and #6`, and
   the marker `<!-- epic:depends-on 3,4 -->`. Only issues of the item's own repository count, and
