@@ -402,7 +402,10 @@ schema revision 15) and export turns them into exec rules. Choices:
   logic. A runner rejection (spawn failure, timeout, cancellation) is recorded as `{kind, message}`
   and exports no rule, like a top-level one; a result with a signal, no exit code or truncated
   output exports none either, since a rule can carry no signal and a truncated `exec.json` result
-  would replay as a schema error instead of `output-limit`.
+  would replay as a schema error instead of `output-limit`. (Superseded in part by the
+  [#507](#amendment-exported-command-failures-507) and
+  [#865](#amendment-truncated-results-in-exec-rules-865) amendments: most rejections now export an
+  error rule, and a result with truncated output a result rule with `truncated: true`.)
 - Store only `envSha256` and `inputSha256`, the digests the rules filter on; environment values and
   stdin are never stored.
 - A step's record is replaced when an attempt's callback settles (after its inner commands are
@@ -559,7 +562,7 @@ they use, a dry run reads the same counts, and a real run returns them as warnin
 ## Amendment: an op filter for exec rules (#675)
 
 One check of a GitHub wait runs several reads at once, so `call` cannot tell them apart and a rule
-had to repeat each read's whole GraphQL query. The bundled packages' fixtures held 78 such queries,
+had to repeat each read's whole GraphQL query. The bundled packages' fixtures held 72 such queries,
 and a changed query broke every rule that spelled it. Exec rules gain an optional `op`. Choices:
 
 - It matches the `op` in the command's `meta`, which the GitHub reads already recorded, exactly and
