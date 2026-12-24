@@ -2,6 +2,10 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Accept calls on an agent bound from a harness whose option schema is typed `z.ZodType<any>`
+  (#885). A call with only a prompt failed typecheck, and so did `cwd`, `timeoutMs` and the other
+  per-call options, on `ctx.agent(name).bind(...)` and on a roster entry of that harness. Such an
+  agent now takes every `BoundCallOptions` key. Only types change.
 - Never save a step callback's own `AbortError` as a `cancelled` item of an `onError: 'return'` map
   (#878; amends ADR 0008). When a nested map reported it, the outer item settled as `cancelled`; the
   outer map now rejects, as it does without the nested map and as a settled child does. When the

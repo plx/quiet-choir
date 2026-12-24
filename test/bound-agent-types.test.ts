@@ -4,6 +4,7 @@
 import { expect, expectTypeOf, it } from 'vitest';
 import {
   defineHarness,
+  defineRoster,
   defineWorkflow,
   z,
   type Agent,
@@ -51,6 +52,25 @@ const strictDeadline = defineHarness({
 const plainDeadline = defineHarness({
   ...strictDeadline,
   name: 'plain-deadline',
+  capabilities: { structuredOutput: 'none' },
+});
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the case under test (#885).
+const untypedOptions: z.ZodType<any> = z.object({
+  prompt: z.string(),
+  mode: z.string(),
+  addDirs: z.array(z.string()).optional(),
+});
+const untyped = defineHarness({
+  name: 'untyped',
+  revision: 1,
+  options: untypedOptions,
+  capabilities: { structuredOutput: 'native' },
+  capabilityKeys: ['mode', 'addDirs'],
+});
+const plainUntyped = defineHarness({
+  ...untyped,
+  name: 'plain-untyped',
   capabilities: { structuredOutput: 'none' },
 });
 
@@ -261,6 +281,59 @@ export const strict = defineWorkflow({
   },
 });
 
+/** Options typed `any` name no key, so a bound agent takes every bound call key (#885). */
+export const boundUntyped = defineWorkflow({
+  ...base,
+  name: 'bound-untyped',
+  harnesses: [untyped, plainUntyped],
+  roster: defineRoster(
+    { Any: { harness: 'untyped', mode: 'a' }, Plain: { harness: 'plain-untyped', mode: 'a' } },
+    { harnesses: [untyped, plainUntyped] },
+  ),
+  async run(ctx) {
+    const agent = ctx.agent('untyped').bind({ mode: 'a' });
+    expectTypeOf(agent).toEqualTypeOf<Agent>();
+    await agent.text('t', { prompt });
+    await agent.text('placed', { prompt, cwd: 'docs', addDirs: ['a'], timeoutMs: 1 });
+    expectTypeOf(await agent.value('v', { prompt, cwd: 'docs', schema: Review })).toEqualTypeOf<{
+      verdict: string;
+    }>();
+    expectTypeOf(
+      (await agent.object('o', { prompt, worktree: true, schema: Review })).worktree,
+    ).not.toBeNullable();
+    await reviewWith(agent.bind({ timeoutMs: 1 }));
+    // @ts-expect-error -- mode is fixed by bind.
+    await agent.value('t', { prompt, mode: 'b' });
+    // @ts-expect-error -- a bound call key keeps its type.
+    await agent.value('t', { prompt, cwd: 1 });
+    // @ts-expect-error -- the prompt stays required.
+    await agent.value('t', { cwd: 'docs' });
+
+    expectTypeOf(ctx.roster.Any).toEqualTypeOf<Agent>();
+    await ctx.roster.Any.text('t', { prompt, cwd: 'docs' });
+
+    const quiet = ctx.agent('plain-untyped').bind({ mode: 'a' });
+    expectTypeOf(await quiet.value('t', { prompt, cwd: 'docs' })).toEqualTypeOf<string>();
+    expectTypeOf(quiet).not.toHaveProperty('object');
+    await summarize(ctx.roster.Plain);
+    return null;
+  },
+});
+
+export const strictUntyped = defineWorkflow({
+  ...base,
+  name: 'strict-untyped',
+  strictProfiles: true,
+  harnesses: [untyped],
+  async run(ctx) {
+    const agent = ctx.agent('untyped').bind({ timeoutMs: 1 });
+    await agent.value('t', { prompt, cwd: 'docs' });
+    // @ts-expect-error -- strict: addDirs belong to a roster entry, also with options typed any.
+    await agent.value('t', { prompt, addDirs: ['a'] });
+    return null;
+  },
+});
+
 it('derives the bind and bound option types from the client options', () => {
   // Spelled out, because the type is derived from the tuple that bind and rosters read.
   expectTypeOf<PerCallOnlyKey>().toEqualTypeOf<
@@ -282,4 +355,5 @@ it('derives the bind and bound option types from the client options', () => {
   expectTypeOf<BoundDefaultKey<unknown>>().toBeNever();
   expect(bound.name).toBe('bound-types');
   expect(strict.strictProfiles).toBe(true);
+  expect([boundUntyped.name, strictUntyped.name]).toEqual(['bound-untyped', 'strict-untyped']);
 });
