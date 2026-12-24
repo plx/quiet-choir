@@ -1,8 +1,8 @@
 # 0041: Static durability lint at load time
 
 - Status: accepted; amended by #339 (QC006 retired), #326 (identifier-bound zones and same-file
-  helpers), #327 (literal prefixes and within receivers), #612 (agent receivers) and #532 (`let` and
-  `var`)
+  helpers), #327 (literal prefixes and within receivers), #612 (agent receivers), #532 (`let` and
+  `var`) and #932 (QC007, captured streams used as text)
 - Issue: #154
 
 ## Context
@@ -283,3 +283,26 @@ The ticket also proposed following a view into a same-file helper or a nested fu
 its body per call would report both IDs as reused, and a false positive fails `workflow validate`.
 The runtime still refuses a real duplicate there, and `workflow execute --dry-run --stub-steps '**'`
 finds one on the path it takes, without running a local step.
+
+## Amendment: captured streams used as text (#932)
+
+Since #764 (ADR 0021), `stdout` and `stderr` of a plain command are a string, or
+`{ head, tail, omittedBytes }` when the stream was longer than its cap. TypeScript accepts any value
+in a template literal, so `` `Diff:\n${result.stdout}` `` compiles and works until a command prints
+more than its cap. Then the prompt says `[object Object]`, and nothing fails. This is not a replay
+hazard, but it has the same cost: a wrong effect that no run reports. The lint already runs at the
+right moment, so it gets a rule instead of a second lint.
+
+- **Rule.** QC007 reports an operand of a template literal, `+` or `+=` whose type at that point is
+  the runtime's `OutputExcerpt` or a union with it. `OutputExcerpt` is resolved by the declaration
+  of its `omittedBytes` member, never by a name in the workflow. The message names both fixes:
+  `overflow: 'fail'` and `std.text.excerpt`.
+- **Scope.** Every linted file, inside and outside workflow functions and callback zones, because
+  the mistake is the same in a helper and in a step callback.
+- **Not reported.** A stream of a call with `overflow: 'fail'`, whose type is `string`; one rendered
+  by `std.text.excerpt`; and one that `typeof x === 'string'` narrowed.
+- **Limits.** `String(x)`, `join`, `concat` and a tagged template are not checked. The rule follows
+  types only, so text built after a check of `result.truncated` is still reported. `typeof` says the
+  same and narrows the type.
+
+The code is QC007, because QC006 is reserved. The lint reports QC001-QC005 and QC007.

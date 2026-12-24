@@ -63,6 +63,7 @@ describe('durability lint in the loader', { timeout: 60_000 }, () => {
     ['m08-nested-step', 'QC003', 13],
     ['m08b-nested-exec', 'QC003', 14],
     ['m20-race', 'QC004', 10],
+    ['qc007-forms', 'QC007', 23],
   ])('fails validate of %s with %s at its line', async (name, rule, line) => {
     const result = await executor().execute({
       kind: 'workflow.validate',

@@ -72,6 +72,12 @@
   message that is already saved replays as it was. Code that parsed the JSON out of `error.message`
   has to change. An agent attempt and a decision keep the raw issues in `validationIssues`. A local
   step, `ctx.exec.json` and the input or output of a child keep only the lines.
+- Report a captured command stream that is put straight into text (#932; amends ADR 0041).
+  `` `Diff:\n${result.stdout}` `` compiles, but a stream longer than its cap is an object, so the
+  prompt said `[object Object]`. The new durability rule QC007 reports a template literal, `+` or
+  `+=` with such an operand. `workflow validate` fails on it, and the running commands warn. Pass
+  `overflow: 'fail'` to the command, or render the stream with `std.text.excerpt`. A stream narrowed
+  with `typeof` is not reported.
 - Fail `workflow validate` on a prompt template that uses a filter or test that does not exist
   (#915; amends ADR 0064). `{{ commit | or_nome }}` or `{% if n is evne %}` in a branch that a
   rehearsal did not take failed only in a real run, after paid calls. Every load-time check now

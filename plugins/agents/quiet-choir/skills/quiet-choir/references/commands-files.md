@@ -89,7 +89,8 @@ TypeScript therefore asks you to say what a long stream means before you read on
 whole text, pass `overflow: 'fail'`: both streams of the result are then plain strings. Otherwise
 check `typeof result.stdout === 'string'`, or render the stream with `std.text.excerpt`, which marks
 the gap. Do not put a stream straight into a template literal: TypeScript accepts it there, and an
-excerpt prints as `[object Object]`.
+excerpt prints as `[object Object]`. `workflow validate` reports it, as QC007 of the
+[durability lint](patterns.md#qc007).
 
 <!-- skills-check: fragment; reason: commands of a workflow body; ctx and std come from the surrounding workflow. -->
 
